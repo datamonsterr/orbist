@@ -258,43 +258,39 @@ fn required_acp_instructions_need_explicit_append_support() {
                 resume,
                 ..Opening::in_directory(Path::new("/fixture/work"))
             };
-            let error = match converse(Harness::Antigravity, &mut wire, &opening, "hi") {
-                Err(error) => error,
-                Ok(_) => panic!("missing ACP append capability must refuse"),
-            };
-            assert!(
-                matches!(error, DriveError::Refused(ref message) if message.contains("required system prompt instructions"))
-            );
-            assert_eq!(
-                wire.sent
-                    .iter()
-                    .filter_map(|sent| sent["method"].as_str())
-                    .collect::<Vec<_>>(),
-                ["initialize"]
-            );
+            assert!(matches!(
+                converse(Harness::Antigravity, &mut wire, &opening, "hi"),
+                Err(DriveError::Refused(message)) if message.contains("required system prompt instructions")
+            ));
+            assert_eq!(wire.sent.len(), 1);
+            assert_eq!(wire.sent[0]["method"], "initialize");
         }
     }
 }
 
 #[test]
-fn acp_load_appends_instructions_when_capability_is_explicit() -> Result<(), DriveError> {
-    let mut wire = Recorded::new(AGY);
-    wire.replies[0]["result"]["agentCapabilities"]["_meta"]["antigravity"]["systemPrompt"]["append"] =
-        json!(true);
-    let opening = Opening {
-        instructions: Some("scoped rules"),
-        resume: Some("existing-session"),
-        ..Opening::in_directory(Path::new("/fixture/work"))
-    };
-    converse(Harness::Antigravity, &mut wire, &opening, "hi")?;
-    let loaded = wire
-        .sent
-        .iter()
-        .find(|sent| sent["method"] == "session/load");
-    assert_eq!(
-        loaded.map(|sent| sent["params"]["_meta"]["antigravity"]["systemPrompt"]["append"].clone()),
-        Some(json!("scoped rules"))
-    );
+fn append_instructions_to_the_stock_acp_prompt() -> Result<(), DriveError> {
+    for (resume, method) in [
+        (None, "session/new"),
+        (Some("existing-session"), "session/load"),
+    ] {
+        let mut wire = Recorded::new(AGY);
+        wire.replies[0]["result"]["agentCapabilities"]["_meta"]["antigravity"]["systemPrompt"]["append"] =
+            json!(true);
+        let opening = Opening {
+            instructions: Some("scoped rules"),
+            resume,
+            ..Opening::in_directory(Path::new("/fixture/work"))
+        };
+        converse(Harness::Antigravity, &mut wire, &opening, "hi")?;
+        let session = wire.sent.iter().find(|sent| sent["method"] == method);
+        assert_eq!(
+            session.map(
+                |sent| sent["params"]["_meta"]["antigravity"]["systemPrompt"]["append"].clone()
+            ),
+            Some(json!("scoped rules"))
+        );
+    }
     Ok(())
 }
 

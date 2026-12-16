@@ -45,5 +45,8 @@ orbist-headless = { path = "../headless", features = ["testing"] }
 tempfile = "3"
 gpui = { package = "gpui-pre", version = "=0.3.16", features = ["test-support"] }
 
+[target."cfg(windows)".dependencies]
+interprocess = "2"
+
 [lints]
 workspace = true

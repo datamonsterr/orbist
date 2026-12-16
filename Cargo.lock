@@ -6103,6 +6103,7 @@ dependencies = [
  "gpui-pre",
  "gpui-pre-platform",
  "image",
+ "interprocess",
  "jiff 0.2.46",
  "notify-rust",
  "orbist-cloud",

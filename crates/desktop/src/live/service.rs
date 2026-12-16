@@ -1,7 +1,10 @@
+#[cfg(unix)]
+use std::os::unix::process::CommandExt as _;
+#[cfg(windows)]
+use std::os::windows::process::CommandExt as _;
 use std::{
     env, fs,
     io::{self, Read as _, Seek as _, SeekFrom},
-    os::unix::process::CommandExt,
     path::{Path, PathBuf},
     process::{Command, Stdio},
     thread,
@@ -17,6 +20,8 @@ const PATIENCE: Duration = Duration::from_secs(60);
 const POLL: Duration = Duration::from_millis(50);
 const LOOPBACK: &[&str] = &["--node", "loopback", "--tailnet", "local", "--port", "0"];
 const FALLBACK: &str = "fallback";
+#[cfg(windows)]
+const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
 
 pub struct Launched {
     pub started: Option<u32>,
@@ -78,7 +83,8 @@ fn spawn(
         .append(true)
         .open(folder.join("service.log"))?;
     let from = log.metadata()?.len();
-    let mut child = Command::new(program)
+    let mut command = Command::new(program);
+    command
         .args(prefix)
         .args(node)
         .args(["--name", "This computer", "--state"])
@@ -86,8 +92,12 @@ fn spawn(
         .args(extra)
         .stdin(Stdio::null())
         .stdout(log.try_clone()?)
-        .stderr(log.try_clone()?)
-        .process_group(0)
+        .stderr(log.try_clone()?);
+    #[cfg(unix)]
+    command.process_group(0);
+    #[cfg(windows)]
+    command.creation_flags(CREATE_NEW_PROCESS_GROUP);
+    let mut child = command
         .spawn()
         .with_context(|| format!("cannot start {}", program.display()))?;
     let deadline = Instant::now() + PATIENCE;

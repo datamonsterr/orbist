@@ -197,4 +197,88 @@ class PhoneRecordRulesTest {
         assertNotEquals(PhoneRecord.browserLineRead(taken), PhoneRecord.browserLineRead(answering))
         assertEquals(PhoneRecord.browserLineRead(taken), PhoneRecord.browserLineRead(task(mapOf("updatedAt" to JsonPrimitive(updated + 60_000)))))
     }
+
+    @Test fun coordinatorTaskProjectionsAndEligibility() {
+        fun coordinatorTask(
+            status: String,
+            activity: String? = null,
+            startedAt: Long? = 1_700_000_000_000L,
+            waitingCardId: String? = null,
+            needsYou: Boolean = false,
+            blocked: Boolean = false,
+            continueOk: Boolean = false,
+        ): PhoneTask {
+            val map = mutableMapOf<String, Any?>(
+                "id" to "t1",
+                "key" to "p1-t1",
+                "projectId" to "project/1",
+                "kind" to "work",
+                "title" to "Fix contrast",
+                "goal" to "Fix contrast on headers",
+                "status" to status,
+                "createdAt" to 1_700_000_000_000L,
+                "blockedBy" to emptyList<String>(),
+                "moves" to mapOf(
+                    "start-task" to mapOf("ok" to false),
+                    "continue-task" to mapOf("ok" to continueOk),
+                ),
+                "flags" to mapOf("blocked" to blocked, "held" to false, "needsYou" to needsYou, "ready" to continueOk),
+            )
+            if (startedAt != null) map["startedAt"] = startedAt
+            if (activity != null) map["activity"] = activity
+            if (waitingCardId != null) map["waitingCardId"] = waitingCardId
+            return PhoneTask.read(json(map))
+        }
+
+        val working = coordinatorTask("active", activity = "running")
+        assertTrue(PhoneRecord.canSteer(working, coordinator = true))
+        assertTrue(PhoneRecord.canStop(working, live = null, coordinator = true))
+        assertEquals(false, PhoneRecord.canContinue(working, coordinator = true))
+
+        val asking = coordinatorTask("active", activity = "idle", waitingCardId = "c1", needsYou = true, blocked = true)
+        assertEquals(false, PhoneRecord.canSteer(asking, coordinator = true))
+        assertEquals(false, PhoneRecord.canStop(asking, live = null, coordinator = true))
+        assertEquals(false, PhoneRecord.canContinue(asking, coordinator = true))
+
+        val failed = coordinatorTask("active", activity = "interrupted", continueOk = true)
+        assertEquals(false, PhoneRecord.canSteer(failed, coordinator = true))
+        assertEquals(false, PhoneRecord.canStop(failed, live = null, coordinator = true))
+        assertTrue(PhoneRecord.canContinue(failed, coordinator = true))
+
+        val landed = coordinatorTask("done", activity = "idle", continueOk = true)
+        assertEquals(false, PhoneRecord.canSteer(landed, coordinator = true))
+        assertEquals(false, PhoneRecord.canStop(landed, live = null, coordinator = true))
+        assertEquals(false, PhoneRecord.canContinue(landed, coordinator = true))
+
+        val queued = coordinatorTask("open", activity = null, startedAt = null)
+        assertEquals(false, PhoneRecord.canSteer(queued, coordinator = true))
+        assertEquals(false, PhoneRecord.canStop(queued, live = null, coordinator = true))
+        assertEquals(false, PhoneRecord.canContinue(queued, coordinator = true))
+
+        val inactiveIdle = coordinatorTask("active", activity = "idle", needsYou = false, waitingCardId = null)
+        assertEquals(false, PhoneRecord.canSteer(inactiveIdle, coordinator = true))
+
+        val unrecognized = coordinatorTask("active", activity = "mystery", needsYou = true)
+        assertEquals(false, PhoneRecord.canSteer(unrecognized, coordinator = true))
+
+        val runningMissingStartedAt = coordinatorTask("active", activity = "running", startedAt = null)
+        assertEquals(false, PhoneRecord.canSteer(runningMissingStartedAt, coordinator = true))
+        assertEquals(false, PhoneRecord.canStop(runningMissingStartedAt, live = null, coordinator = true))
+
+        val runningZeroStartedAt = coordinatorTask("active", activity = "running", startedAt = 0L)
+        assertEquals(false, PhoneRecord.canSteer(runningZeroStartedAt, coordinator = true))
+        assertEquals(false, PhoneRecord.canStop(runningZeroStartedAt, live = null, coordinator = true))
+
+        val stopping = coordinatorTask("active", activity = "stopping")
+        assertEquals(false, PhoneRecord.canSteer(stopping, coordinator = true))
+        assertEquals(false, PhoneRecord.canStop(stopping, live = null, coordinator = true))
+
+        val starting = coordinatorTask("active", activity = "starting")
+        assertEquals(false, PhoneRecord.canSteer(starting, coordinator = true))
+        assertEquals(false, PhoneRecord.canStop(starting, live = null, coordinator = true))
+
+        // Non-coordinator preserves existing steer behavior.
+        assertTrue(PhoneRecord.canSteer(asking, coordinator = false))
+        assertTrue(PhoneRecord.canSteer(inactiveIdle, coordinator = false))
+    }
 }

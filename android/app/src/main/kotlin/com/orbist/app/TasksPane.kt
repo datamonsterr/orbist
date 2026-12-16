@@ -58,6 +58,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -74,6 +75,7 @@ import com.orbist.kit.PhoneBoard
 import com.orbist.kit.PhoneIntent
 import com.orbist.kit.PhoneMessages
 import com.orbist.kit.PhoneReach
+import com.orbist.kit.PhoneRecord
 import com.orbist.kit.PhoneRequest
 import com.orbist.kit.PhoneRowMoves
 import com.orbist.kit.PhoneRowOpening
@@ -102,10 +104,14 @@ private const val SEARCH_MOST = 200
 @Composable
 fun TasksPane(session: PhoneSession, focus: ProjectFocus, findAsked: Boolean, found: () -> Unit, openTask: (String) -> Unit, modifier: Modifier) {
     val palette = LocalPalette.current
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val board by session.taskBoard.collectAsState()
     val cards by session.cards.collectAsState()
     val reach by session.reach.collectAsState()
+    val workspaceV1 by session.homeHasWorkspaceV1.collectAsState()
+    val isCoordinator = workspaceV1 && !session.isSample
+    val unsupportedReason = context.getString(R.string.task_control_action_unsupported)
     // Changes go off the moment the computer leaves reach, well before the reach line says so; the rows follow them.
     val changesOff by session.changesOff.collectAsState()
     val canChange = changesOff == null
@@ -130,7 +136,7 @@ fun TasksPane(session: PhoneSession, focus: ProjectFocus, findAsked: Boolean, fo
     // A search also reads older closed work the board does not carry, once the computer is in reach.
     LaunchedEffect(query, reach) {
         earlier = emptyList(); problem = null
-        val asked = query
+        val asked = query.trim()
         if (asked.isEmpty() || reach != PhoneReach.InReach) return@LaunchedEffect
         if (asked.length > SEARCH_MOST) { problem = PhoneMessages.`phoneTasksSearchTooLong`(); return@LaunchedEffect }
         attempt { session.read(PhoneRequest.`search`.raw, listOf(JsonPrimitive(asked))) }
@@ -159,7 +165,10 @@ fun TasksPane(session: PhoneSession, focus: ProjectFocus, findAsked: Boolean, fo
         for (card in aside) session.launch { attempt { bringBack(card.id) } }
         when (val opening = PhoneBoard.opening(task, cards, back = aside.map { it.id }.toSet(), canChange = session.canChange)) {
             is PhoneRowOpening.card -> { focus.letThrough(opening.id); session.show(opening.id) }
-            PhoneRowOpening.showCard -> scope.launch {
+            PhoneRowOpening.showCard -> if (isCoordinator) {
+                val cardId = task.waitingCardId?.takeIf { id -> cards.any { it.id == id } }
+                if (cardId != null) { focus.letThrough(cardId); session.show(cardId) } else openTask(task.id)
+            } else scope.launch {
                 attempt { session.change(PhoneRequest.`run`, listOf(JsonPrimitive(task.id), JsonPrimitive("show-card"))) }
                     .onFailure { openTask(task.id) }
             }
@@ -173,6 +182,16 @@ fun TasksPane(session: PhoneSession, focus: ProjectFocus, findAsked: Boolean, fo
     /** A move the phone draws no intent for: the list moves the row once the computer's board does, and a refusal says why. */
     fun run(args: List<JsonElement>, channel: PhoneRequest = PhoneRequest.`run`) {
         if (!session.canChange) return
+        if (isCoordinator) {
+            val op = (args.getOrNull(1) as? JsonPrimitive)?.content
+            if (channel != PhoneRequest.`run` || op != "continue-task") { say(unsupportedReason); return }
+            val taskId = (args.getOrNull(0) as? JsonPrimitive)?.content
+            val liveTask = taskId?.let { id -> session.taskBoard.value?.tasks?.firstOrNull { it.id == id } }
+            if (liveTask == null) { say(context.getString(R.string.task_control_task_removed)); return }
+            if (!PhoneRecord.canContinue(liveTask, coordinator = true)) {
+                say(context.getString(R.string.task_control_continue_unavailable)); return
+            }
+        }
         scope.launch {
             attempt { PhoneAnswer.read(session.change(channel, args)) }
                 .onSuccess { if (!it.ok) say(it.text ?: PhoneMessages.`phoneTaskChangeRefused`()) }
@@ -183,6 +202,14 @@ fun TasksPane(session: PhoneSession, focus: ProjectFocus, findAsked: Boolean, fo
     /** Start and Continue show the task starting at the tap; the session takes a refused one back and says why. */
     fun start(task: PhoneTask, move: String) {
         if (!session.canChange) return
+        if (isCoordinator) {
+            if (move != "continue-task") { say(unsupportedReason); return }
+            val liveTask = session.taskBoard.value?.tasks?.firstOrNull { it.id == task.id }
+            if (liveTask == null) { say(context.getString(R.string.task_control_task_removed)); return }
+            if (!PhoneRecord.canContinue(liveTask, coordinator = true)) {
+                say(context.getString(R.string.task_control_continue_unavailable)); return
+            }
+        }
         session.launch { attempt { change(PhoneIntent.Kind.Start(task.id, move), PhoneRequest.`run`, listOf(JsonPrimitive(task.id), JsonPrimitive(move))) } }
     }
 
@@ -209,6 +236,10 @@ fun TasksPane(session: PhoneSession, focus: ProjectFocus, findAsked: Boolean, fo
 
     /** One entry, as the Mac runs it: the row's Start and Continue at once with no ask, every other move to its lane or to Drop task. */
     fun act(entry: PhoneRowMoves.Entry, task: PhoneTask, lane: PhoneRowMoves.Lane?) {
+        if (isCoordinator && (entry.disabled || entry.id !in setOf(PhoneRowMoves.Entry.ID.open, PhoneRowMoves.Entry.ID.card, PhoneRowMoves.Entry.ID.`continue`))) {
+            say(entry.detail ?: unsupportedReason)
+            return
+        }
         when (entry.id) {
             PhoneRowMoves.Entry.ID.open -> openTask(task.id)
             PhoneRowMoves.Entry.ID.card -> open(task)
@@ -269,7 +300,7 @@ fun TasksPane(session: PhoneSession, focus: ProjectFocus, findAsked: Boolean, fo
             Row(Modifier.fillMaxWidth().padding(horizontal = PhoneTheme.space2), horizontalArrangement = Arrangement.End) {
                 IconButton(
                     onClick = { searchOpen = true; focusAsked += 1 },
-                    modifier = Modifier.size(44.dp).testTag("tasks-search-open").semantics { contentDescription = PhoneMessages.`phoneTasksFind`() },
+                    modifier = Modifier.size(48.dp).testTag("tasks-search-open").semantics { contentDescription = PhoneMessages.`phoneTasksFind`() },
                 ) { Icon(PhoneIcons.search, contentDescription = null, tint = palette.secondary, modifier = Modifier.size(18.dp)) }
             }
         }
@@ -298,7 +329,7 @@ fun TasksPane(session: PhoneSession, focus: ProjectFocus, findAsked: Boolean, fo
                             Text(rest.title.uppercase(), style = PhoneFonts.micro, color = palette.muted,
                                 modifier = Modifier.padding(top = PhoneTheme.space2, bottom = 2.dp).semantics { heading() }.testTag("subline-${rest.raw}"))
                         }
-                        TaskRow(session, canChange, row, part, list, { open(it) }, ::act, { start(it, "start-task") }, row == part.rows.last() && part.aside.isEmpty())
+                        TaskRow(session, canChange, isCoordinator, unsupportedReason, row, part, list, { open(it) }, ::act, { start(it, "start-task") }, row == part.rows.last() && part.aside.isEmpty())
                     }
                     items(part.aside, key = { "aside-${part.id}-${it.id}" }) { card ->
                         Row(
@@ -306,7 +337,7 @@ fun TasksPane(session: PhoneSession, focus: ProjectFocus, findAsked: Boolean, fo
                                 scope.launch { attempt { session.bringBack(card.id) } }
                                 focus.letThrough(card.id)
                                 session.show(card.id)
-                            }.heightIn(min = 44.dp).padding(vertical = PhoneTheme.space3).testTag("aside-${card.id}")
+                            }.heightIn(min = 48.dp).padding(vertical = PhoneTheme.space3).testTag("aside-${card.id}")
                                 .semantics { stateDescription = PhoneMessages.`phoneTasksRestoreHint`() },
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -342,7 +373,7 @@ private fun SearchField(query: String, change: (String) -> Unit, focus: FocusReq
             )
         }
         IconButton(
-            onClick = close, modifier = Modifier.size(44.dp).testTag("tasks-search-close")
+            onClick = close, modifier = Modifier.size(48.dp).testTag("tasks-search-close")
                 .semantics { contentDescription = PhoneMessages.`phoneTasksCloseSearch`() },
         ) { Icon(PhoneIcons.close, contentDescription = null, tint = palette.secondary, modifier = Modifier.size(16.dp)) }
     }
@@ -355,7 +386,7 @@ private fun GroupHeader(part: PhoneTaskList.Part, open: Boolean, toggle: () -> U
     val title = part.section.title.uppercase()
     if (part.section.folds) {
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable(role = Role.Button, onClick = toggle).testTag("group-${part.id}")
+            Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button, onClick = toggle).testTag("group-${part.id}")
                 .semantics {
                     contentDescription = "${part.section.title}, ${part.count}"
                     stateDescription = if (open) PhoneMessages.`phoneTasksGroupExpanded`() else PhoneMessages.`phoneTasksGroupCollapsed`()
@@ -367,7 +398,7 @@ private fun GroupHeader(part: PhoneTaskList.Part, open: Boolean, toggle: () -> U
             Icon(if (open) PhoneIcons.chevronDown else PhoneIcons.chevronRight, contentDescription = null, tint = palette.secondary, modifier = Modifier.size(14.dp))
         }
     } else {
-        Box(Modifier.fillMaxWidth().heightIn(min = 44.dp).semantics { heading() }.testTag("group-${part.id}"), contentAlignment = Alignment.CenterStart) {
+        Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics { heading() }.testTag("group-${part.id}"), contentAlignment = Alignment.CenterStart) {
             Text(title, style = PhoneFonts.micro, color = palette.muted)
         }
     }
@@ -384,6 +415,8 @@ private fun TaskRow(
     // Passed in rather than read from the session inside: the row skips recomposition when its arguments are unchanged,
     // so a reach change would leave its Start and moves as they were.
     canChange: Boolean,
+    isCoordinator: Boolean,
+    unsupportedReason: String,
     row: PhoneTaskList.Row,
     part: PhoneTaskList.Part,
     list: PhoneTaskList,
@@ -424,7 +457,7 @@ private fun TaskRow(
                     } else false
                 }
                 .semantics { contentDescription = spoken }
-                .padding(start = (row.depth * 20).dp).heightIn(min = 44.dp).padding(vertical = PhoneTheme.space3)
+                .padding(start = (row.depth * 20).dp).heightIn(min = 48.dp).padding(vertical = PhoneTheme.space3)
                 .testTag("task-${task.id}"),
             verticalAlignment = Alignment.Top,
         ) {
@@ -456,7 +489,7 @@ private fun TaskRow(
         // The long press stands in for resting the pointer on the Mac's row: the board's moves, each naming what it does
         // or why it cannot, dim.
         DropdownMenu(menu, onDismissRequest = { menu = false }, containerColor = palette.panel) {
-            for (item in PhoneRowMoves.longPress(task, lane, controls)) {
+            for (item in PhoneRowMoves.longPress(task, lane, controls, coordinator = isCoordinator, unsupportedReason = unsupportedReason)) {
                 when (item) {
                     PhoneRowMoves.Item.separator -> HorizontalDivider(color = palette.line)
                     is PhoneRowMoves.Item.entry -> {

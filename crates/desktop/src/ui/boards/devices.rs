@@ -16,7 +16,7 @@ use super::{Head, act, card, divided, floating, item, outline, row, section, seg
 use crate::flows::{Constraint, Enrollment, Pairing, Profile};
 use crate::keys::keycap_for;
 use crate::pages::{Intent, PageState};
-use crate::sources::{Device, DeviceAction, DeviceBoard, Mate, PhoneInvite};
+use crate::sources::{Device, DeviceAction, DeviceBoard, Mate, PhoneInvite, TailscaleState};
 use crate::theme;
 
 const SPOTS: [(f32, f32); 4] = [(170.0, 60.0), (170.0, 180.0), (590.0, 60.0), (590.0, 180.0)];
@@ -606,24 +606,37 @@ fn connections(board: &DeviceBoard, cx: &mut Context<Shell>) -> AnyElement {
     .into_any_element()
 }
 
-fn tailscale(address: Option<&String>) -> AnyElement {
-    let state = if address.is_some() {
-        tr!("Connected")
-    } else {
-        tr!("Not connected")
-    };
-    let shown = address.cloned().unwrap_or_default();
+#[must_use]
+pub fn tailscale_presentation(state: &TailscaleState) -> (&'static str, &str, bool) {
+    orbist_trace::skip!("Pure presentation helper; the probe thread records state changes");
+    match state {
+        TailscaleState::Joined(address) => (tr!("Connected"), address.as_str(), true),
+        TailscaleState::Unused(address) => (
+            tr!("Tailscale is running, but Orbist has not joined"),
+            address.as_str(),
+            false,
+        ),
+        TailscaleState::SignedOut => (tr!("Tailscale is not signed in"), "", false),
+        TailscaleState::Missing => (tr!("Tailscale is not running on this computer"), "", false),
+        TailscaleState::Unreadable => (tr!("Cannot read Tailscale status"), "", false),
+        TailscaleState::Pending => (tr!("Checking Tailscale…"), "", false),
+    }
+}
+
+fn tailscale(state: &TailscaleState) -> AnyElement {
+    orbist_trace::skip!("Render only; the probe thread records state changes");
+    let (label, address, connected) = tailscale_presentation(state);
     card()
         .child(
             row(tr!(
                 "Tailscale: {state} {shown}",
-                state = state,
-                shown = shown
+                state = label,
+                shown = address
             ))
-            .child(div().flex_1().text_size(size_of(14.0)).child(state))
-            .child(mono(shown.clone(), 12.0).text_color(theme::quiet()))
+            .child(div().flex_1().text_size(size_of(14.0)).child(label))
+            .child(mono(address.to_owned(), 12.0).text_color(theme::quiet()))
             .child(dot(
-                if address.is_some() {
+                if connected {
                     theme::accent()
                 } else {
                     theme::idle()
@@ -713,6 +726,7 @@ fn in_effect(board: &DeviceBoard) -> AnyElement {
 }
 
 pub fn view(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
+    orbist_trace::skip!("Render only; device actions and probes record state changes");
     let board = shell.sources().devices();
     shell.desktop_request.set(board.requests.first().cloned());
     let mut body = Vec::new();
@@ -759,7 +773,7 @@ pub fn view(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head,
     ));
     body.push(section(
         tr!("Tailscale on this computer"),
-        tailscale(board.tailscale.as_ref()),
+        tailscale(&board.tailscale),
     ));
     body.push(section(tr!("Standby"), standby(&board)));
     body.push(section(
@@ -778,12 +792,48 @@ pub fn view(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head,
 
 #[cfg(test)]
 mod tests {
+    use super::tailscale_presentation;
+    use crate::sources::TailscaleState;
+
     #[test]
     fn invitation_lists_only_phone_addresses() {
         let link = "orbist://join?as=view&at=100.64.0.1:47624&key=pin&code=secret&also=[::1]:1234,192.168.1.2:47624";
         assert_eq!(
             super::invite_addresses(link).collect::<Vec<_>>(),
             ["100.64.0.1:47624", "[::1]:1234", "192.168.1.2:47624"]
+        );
+    }
+
+    #[test]
+    fn tailscale_labels_cover_every_system_state() {
+        crate::locale::choose("English");
+        assert_eq!(
+            tailscale_presentation(&TailscaleState::Joined("100.64.0.3".to_owned())),
+            ("Connected", "100.64.0.3", true)
+        );
+        assert_eq!(
+            tailscale_presentation(&TailscaleState::Unused("100.64.0.3".to_owned())),
+            (
+                "Tailscale is running, but Orbist has not joined",
+                "100.64.0.3",
+                false
+            )
+        );
+        assert_eq!(
+            tailscale_presentation(&TailscaleState::SignedOut),
+            ("Tailscale is not signed in", "", false)
+        );
+        assert_eq!(
+            tailscale_presentation(&TailscaleState::Missing),
+            ("Tailscale is not running on this computer", "", false)
+        );
+        assert_eq!(
+            tailscale_presentation(&TailscaleState::Unreadable),
+            ("Cannot read Tailscale status", "", false)
+        );
+        assert_eq!(
+            tailscale_presentation(&TailscaleState::Pending),
+            ("Checking Tailscale…", "", false)
         );
     }
 }

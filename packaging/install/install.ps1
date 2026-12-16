@@ -133,7 +133,7 @@ try {
     }
     Write-Output "Installed $target"
     Write-Output "Add $($dir.FullName) to PATH to run orbist from your shell."
-    if ($Headless) { Write-Output "Run & '$($target.Replace("'", "''"))' --headless" "Pair separately after startup." }
+    if ($Headless) { $quoted = $target.Replace("'", "''"); Write-Output "Start the coordinator with & '$quoted' --headless coordinator" "Start a worker with & '$quoted' --headless worker --join <PAIRING_TOKEN>" "Pair separately after startup." }
 } finally {
     [Net.ServicePointManager]::SecurityProtocol = $protocol
     if ($stage) { [IO.File]::Delete($stage) }

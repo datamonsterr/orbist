@@ -42,7 +42,11 @@ fn directory(root: &Path, name: &str) -> io::Result<PathBuf> {
     if !fs::symlink_metadata(&dir)?.is_dir() {
         return Err(io::Error::other("Expected a private handoff directory"));
     }
-    dir.canonicalize()
+    let real = dir.canonicalize()?;
+    Ok(real
+        .to_str()
+        .and_then(|path| path.strip_prefix(r"\\?\"))
+        .map_or_else(|| real.clone(), PathBuf::from))
 }
 
 fn save(path: &Path, body: &impl Serialize) -> io::Result<()> {
@@ -378,7 +382,11 @@ mod tests {
     #[test]
     fn verified_restore_before_successor_with_two_lost_replies() -> Result<()> {
         let temp = tempfile::tempdir()?;
-        let base = temp.path().canonicalize()?;
+        let real = temp.path().canonicalize()?;
+        let base = real
+            .to_str()
+            .and_then(|path| path.strip_prefix(r"\\?\"))
+            .map_or_else(|| real.clone(), std::path::PathBuf::from);
         let src = base.join("first");
         let dst = base.join("second");
         fs::create_dir_all(&src)?;

@@ -165,15 +165,38 @@ class CleanHost(Installer):
     def test_missing_prerequisite(self):
         if WINDOWS:
             self.env["ORBIST_INSTALL_ARCH"] = "x86"
-            expected = "Requires Windows"
+            cases = [("", "Requires Windows")]
         else:
-            (self.root / "uname").symlink_to(shutil.which("uname"))
+            for tool in ("uname", "sed", "tr"):
+                (self.root / tool).symlink_to(shutil.which(tool))
             self.env["PATH"] = str(self.root)
-            expected = "Install Python 3"
-        result = self.install("--yes", manifest=self.manifest(self.release()))
-        self.assertNotEqual(result.returncode, 0, result)
-        self.assertIn(expected, result.stderr)
-        self.assertFalse(self.prefix.exists())
+            release = self.root / "os-release"
+            self.env["ORBIST_OS_RELEASE"] = str(release)
+            cases = [
+                ("ID=debian", "sudo apt-get install -y python3"),
+                ('ID=rocky\nID_LIKE="rhel fedora"', "sudo dnf install -y python3"),
+                ("ID=alpine", "sudo apk add python3"),
+                ("ID=arch", "sudo pacman -S --needed python"),
+                ("ID=unknown", "Use your package manager"),
+            ]
+            if platform.system() == "Darwin":
+                cases = [("ID=debian", "brew install python")]
+        manifest = self.manifest(self.release())
+        for content, expected in cases:
+            with self.subTest(content=content):
+                if not WINDOWS:
+                    release.write_text(content + "\n")
+                result = self.install("--yes", manifest=manifest)
+                self.assertNotEqual(result.returncode, 0, result)
+                self.assertIn(expected, result.stderr)
+                if not WINDOWS:
+                    self.assertIn("Install Python 3", result.stderr)
+                    self.assertIn("Then rerun the installer.", result.stderr)
+                    if content == "ID=debian" and platform.system() == "Linux":
+                        self.assertIn("Debian", result.stderr)
+                    if content == "ID=unknown":
+                        self.assertNotRegex(result.stderr, "sudo|brew")
+                self.assertFalse(self.prefix.exists())
 
     @unittest.skipIf(WINDOWS, "shell installer")
     def test_headless_never_falls_back_to_desktop(self):
@@ -247,10 +270,11 @@ class CleanHost(Installer):
             env = dict(self.env, PATH=str(target.parent))
             subprocess.run(["cmd.exe", "/c", "orbist"] if WINDOWS else ["orbist"],
                            env=env, cwd=self.root, check=True, capture_output=True, timeout=10)
-        self.assertIn(f"'{self.target}' --headless", headless.stdout)
+        self.assertIn(f"'{self.target}' --headless coordinator", headless.stdout)
+        self.assertIn(f"'{self.target}' --headless worker --join <PAIRING_TOKEN>", headless.stdout)
         self.assertIn("pair separately", headless.stdout.lower())
         if platform.system() == "Linux":
-            self.assertIn(f"systemd-run --user --unit=orbist '{self.target}' --headless", headless.stdout)
+            self.assertIn(f"systemd-run --user --unit=orbist '{self.target}' --headless coordinator", headless.stdout)
             self.assertIn("systemctl --user status orbist.service", headless.stdout)
 
 

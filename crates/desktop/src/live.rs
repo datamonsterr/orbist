@@ -439,6 +439,24 @@ impl LiveWorkspace {
         }
     }
 
+    fn add_notices(&mut self, id: &str) {
+        orbist_trace::skip!("Copies the shown notices of one mate for display only");
+        let notices = self.shown.as_ref().map_or(&[][..], |view| &view.notices);
+        for notice in notices.iter().filter(|notice| notice.mate == id) {
+            let text = tr!(
+                "{key}: {question}",
+                key = &notice.task,
+                question = &notice.id
+            );
+            let shown = Notice {
+                id: notice.id.clone(),
+                text,
+            };
+            self.notices
+                .push((shown, id.to_owned(), notice.task.clone()));
+        }
+    }
+
     fn add_mate(&mut self, target: NavigationTarget, project: Option<&desktop::Project>) {
         orbist_trace::skip!("Assembles a mate view from the already shown state for display only");
         let id = target.conversation().0;
@@ -500,20 +518,6 @@ impl LiveWorkspace {
             }
             crew.push(mate);
         }
-        for notice in view.map_or(&[][..], |view| &view.notices) {
-            if notice.mate == id {
-                let text = tr!(
-                    "{key}: {question}",
-                    key = &notice.task,
-                    question = &notice.id
-                );
-                let shown = Notice {
-                    id: notice.id.clone(),
-                    text,
-                };
-                self.notices.push((shown, id.clone(), notice.task.clone()));
-            }
-        }
         let history = seen
             .map_or(&[][..], |mate| &mate.history)
             .iter()
@@ -525,6 +529,7 @@ impl LiveWorkspace {
         if let Some(mate) = seen {
             order_cards(&mut cards, &self.projected_cards, mate);
         }
+        self.add_notices(&id);
         self.cards.insert(id.clone(), cards);
         self.first_mates.push(FirstMate {
             id,

@@ -90,7 +90,11 @@ struct RepoFixture {
 
 impl RepoFixture {
     fn new(label: &str) -> TestResult<Self> {
-        let root = fs::canonicalize(scratch(label)?)?;
+        let real = fs::canonicalize(scratch(label)?)?;
+        let root = real
+            .to_str()
+            .and_then(|path| path.strip_prefix(r"\\?\"))
+            .map_or_else(|| real.clone(), PathBuf::from);
         let src = root.join("src");
         let dst = root.join("dst");
         let staging = root.join("staging");

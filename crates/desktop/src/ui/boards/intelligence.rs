@@ -553,10 +553,10 @@ fn chain_name(chain: &[DecisionTarget]) -> String {
 }
 
 fn decisions(s: &System1Snapshot, state: &PageState, cx: &mut Context<Shell>) -> AnyElement {
+    use DecisionTarget::{CheapestSlotted, Clairic, Clef, Gemini, Jev};
     orbist_trace::skip!(
         "decisions only builds view elements from current state and changes nothing"
     );
-    use DecisionTarget::{CheapestSlotted, Clairic, Clef, Gemini, Jev};
     let config = s.pending.as_ref().unwrap_or(&s.effective);
     let scope = match &s.project {
         Some(project) => tr!(

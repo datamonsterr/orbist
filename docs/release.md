@@ -49,16 +49,26 @@ CI runs `scripts/release-notes.py whats-new-md --out site/src/content/docs/docs/
 
 After the first Pages deployment from `main`, its public copies of [install.sh](../packaging/install/install.sh) and [install.ps1](../packaging/install/install.ps1) will support these commands. Review the scripts before granting execution. For non-interactive automation, pipe to `sh -s -- --yes` or invoke the downloaded PowerShell script with `-Yes`. Today run the local files with `--dry-run` or `-DryRun`. For a library build clone the repository, enter it and run `cargo build --locked --workspace`.
 
+The installer on macOS, Linux and WSL requires `curl`, Python 3 and either `sha256sum` or `shasum`. If Python 3 is missing, run the command for your system.
+
+- Debian/Ubuntu — `sudo apt-get install -y python3`
+- Fedora/RHEL — `sudo dnf install -y python3`
+- Alpine — `sudo apk add python3`
+- Arch — `sudo pacman -S --needed python`
+- macOS — `brew install python`
+
 ```sh
 curl -fsSL https://datamonsterr.github.io/orbist/install.sh | sh
 curl -fsSL https://datamonsterr.github.io/orbist/install.sh | sh -s -- --headless
 ```
 
+Windows requires PowerShell 5.1+.
+
 ```powershell
 irm https://datamonsterr.github.io/orbist/install.ps1 | iex
 ```
 
-macOS, Linux and WSL require curl, Python 3 and sha256sum or shasum. Windows requires PowerShell 5.1+. Add the prefix's bin directory to PATH. Defaults are `~/.local` and `%LOCALAPPDATA%\Orbist`. On Unix, `--headless` selects a separate archive containing the standalone service as `orbist`. Headless mode prints startup instructions including a Linux systemd user service. Pair separately using [N02](product.md#n02).
+Add the prefix's bin directory to PATH. Defaults are `~/.local` and `%LOCALAPPDATA%\Orbist`. On Unix, `--headless` selects a separate archive containing the standalone service as `orbist`. Headless mode prints startup instructions including a Linux systemd user service. Pair separately using [N02](product.md#n02).
 
 Stable resolves GitHub Releases `latest/download/update-manifest.json`. Pin with `--version v1.0.0` or `--channel alpha --version v1.1.0-alpha.1` under `download/<tag>/`. PowerShell uses `-Channel`, `-Version`, `-Headless`, `-Prefix` and `-BaseUrl`. Installer `--base-url` replaces the GitHub releases root. `ORBIST_MANIFEST_URL` selects an exact trusted manifest, including a local `file://` fixture. Verify SHA-256 before extracting the single executable. A digest relies on trust in the manifest host. Require signed metadata and platform signature checks before automatic upgrades.
 

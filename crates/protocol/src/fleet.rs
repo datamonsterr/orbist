@@ -127,3 +127,11 @@ pub struct View {
     pub authority: Option<u64>,
     pub last_confirmed_ms: Option<u64>,
 }
+
+impl View {
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        orbist_trace::skip!("Pure serde predicate over an in-memory view");
+        *self == Self::default()
+    }
+}

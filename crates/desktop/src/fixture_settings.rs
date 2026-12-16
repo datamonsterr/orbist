@@ -968,8 +968,8 @@ impl DeviceSource for FixtureSettings {
 }
 
 fn models() -> ModelBoard {
-    orbist_trace::skip!("models only builds view elements from current state and changes nothing");
     use crate::sources::DecisionTarget::{CheapestSlotted, Clairic, Clef, Jev};
+    orbist_trace::skip!("models only builds view elements from current state and changes nothing");
     let level = |name: &str, preferred: &str, fallback: &str, reasoning: &str| Level {
         name: name.to_owned(),
         preferred: preferred.to_owned(),

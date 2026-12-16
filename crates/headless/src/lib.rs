@@ -55,8 +55,19 @@ pub fn start(service_prefix: &[&str], arguments: impl IntoIterator<Item = OsStri
 
 pub type OpenCloud = fn(&Path) -> io::Result<CloudRuntime>;
 
+const IMPLIED_NOTICE: &str = "No subcommand given; starting the coordinator. Run 'orbist --headless --help' to see the subcommands.";
+
 pub fn headless_command(arguments: &mut Vec<OsString>) -> Option<usize> {
     orbist_trace::skip!("Argument parsing precedes trace startup and may include credentials");
+    let (command, implied) = rewrite(arguments)?;
+    if implied {
+        eprintln!("{IMPLIED_NOTICE}");
+    }
+    Some(command)
+}
+
+fn rewrite(arguments: &mut Vec<OsString>) -> Option<(usize, bool)> {
+    orbist_trace::skip!("Pure argument rewrite that runs before trace startup");
     let flag = 1 + usize::from(arguments.get(1).is_some_and(|arg| arg == "--debug"));
     if arguments.get(flag)? != "--headless" {
         return None;
@@ -64,10 +75,11 @@ pub fn headless_command(arguments: &mut Vec<OsString>) -> Option<usize> {
     arguments.remove(flag);
     arguments[0] = "orbist --headless".into();
     let command = 1 + usize::from(arguments.get(1).is_some_and(|arg| arg == "--debug"));
-    if arguments.len() == command {
+    let implied = arguments.len() == command;
+    if implied {
         arguments.push("coordinator".into());
     }
-    Some(command)
+    Some((command, implied))
 }
 
 pub fn start_with_cloud(
@@ -128,7 +140,10 @@ fn recognizes_only_leading_headless_and_debug_flags() {
     assert_eq!(headless_command(&mut plain), None);
     for flags in [["--debug", "--headless"], ["--headless", "--debug"]] {
         let mut args = vec!["orbist".into(), flags[0].into(), flags[1].into()];
-        assert_eq!(headless_command(&mut args), Some(2));
+        assert_eq!(rewrite(&mut args), Some((2, true)));
         assert_eq!(args, ["orbist --headless", "--debug", "coordinator"]);
     }
+    let mut named = vec!["orbist".into(), "--headless".into(), "worker".into()];
+    assert_eq!(rewrite(&mut named), Some((1, false)));
+    assert_eq!(named, ["orbist --headless", "worker"]);
 }

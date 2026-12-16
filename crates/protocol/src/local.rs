@@ -279,7 +279,7 @@ pub enum LocalReply {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LocalView {
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "crate::fleet::View::is_empty")]
     pub fleet: crate::fleet::View,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cloud: Option<Box<CloudView>>,

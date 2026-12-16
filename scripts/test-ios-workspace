@@ -70,7 +70,7 @@ xcodebuild test \
     -testRegion US \
     -only-testing:InfinitaryUITests/ConversationSampleTests 2>&1 | awk '
     BEGIN {
-        n = split("testConversationOpensBeforeFirstSendAndLeadsToTheWaitingQuestion testSearchFindsALoadedRoundSaysNoMatchesAndClears testEachProjectKeepsItsOwnDraft", methods, " ")
+        n = split("testConversationOpensBeforeFirstSendAndLeadsToTheWaitingQuestion testSearchFindsALoadedRoundSaysNoMatchesAndClears testEachProjectKeepsItsOwnDraft testEachProjectSearchFindsOnlyItsRoundsOnItsSideAtLargeText", methods, " ")
     }
     { print }
     /^Test [Cc]ase '\''([^'\'']*[^[:alnum:]_])?ConversationSampleTests[ .][^'\'']*'\'' passed (\(|on )/ {

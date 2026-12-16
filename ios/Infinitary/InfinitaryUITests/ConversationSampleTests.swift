@@ -5,7 +5,8 @@ import XCTest
 /// harness, so it runs on a fresh simulator with a hardware keyboard. Data: the sample's own English words, its Garden
 /// club project (`p-sample`) and its Observatory project (`p-observatory`). Completion: Conversation opens before the
 /// first send and opens a waiting question on Home; a search finds one loaded round, says when nothing matches and
-/// clears; and each project keeps its own unsent draft.
+/// clears; each project keeps its own unsent draft; and on its side at the largest standard text size, each project's
+/// Conversation loads and finds only that project's messages, while All projects loads and finds every project's.
 ///
 /// Run: xcodebuild -project ios/Infinitary/Infinitary.xcodeproj -scheme Infinitary -configuration Debug
 ///   -xcconfig ios/Infinitary/SimulatorTests.xcconfig -destination "platform=iOS Simulator,id=$SIMULATOR_UDID"
@@ -15,11 +16,12 @@ import XCTest
     private let photoTitle = "Pick the photo for the garden club’s home page"
     private let wait: TimeInterval = 15
 
-    /// Every test launches its own fresh sample.
-    private func launchSample() {
+    /// Every test launches its own fresh sample, upright; `textSize` is a UIContentSizeCategory's name.
+    private func launchSample(textSize: String? = nil) {
         continueAfterFailure = false
         app.launchEnvironment["INFINITARY_ISOLATED_PHONE_TEST"] = "1"
         app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        if let textSize { app.launchArguments += ["-UIPreferredContentSizeCategoryName", textSize] }
         XCUIDevice.shared.orientation = .portrait
         app.launch()
         let open = app.buttons["open-sample"]
@@ -95,7 +97,77 @@ import XCTest
         XCTAssertTrue(holds(box, "sky draft"), "Observatory's draft comes back")
     }
 
+    /// On its side, where the Conversation moves its Everything/Cards picker into the bar, at the largest standard text
+    /// size. Every message carries "Quill"; each project's own word is "orbit" or "tulip"; the sample's reply holds none
+    /// of them. The search's count names how many rounds are loaded, so it proves which rounds a scope read without
+    /// looking for rows a lazy list may not have built; the one row a unique search leaves is the only row looked for.
+    func testEachProjectSearchFindsOnlyItsRoundsOnItsSideAtLargeText() {
+        launchSample(textSize: "UICTContentSizeCategoryXXXL")
+        defer { XCUIDevice.shared.orientation = .portrait }
+        turnPhone(to: .landscapeLeft, in: app, moving: app.buttons["project-filter"])
+        XCTAssertEqual(phoneTurnedLayout(app), .onItsSide, app.debugDescription)
+
+        choose("p-observatory")
+        send("Quill orbit dome")
+        send("Quill orbit lens")
+        choose("p-sample")
+        send("Quill tulip bed")
+        send("Quill tulip compost")
+
+        searchConversation(loaded: 2, absent: "orbit", unique: "tulip bed", oldest: "Quill tulip bed")
+        choose("p-observatory")
+        searchConversation(loaded: 2, absent: "tulip", unique: "orbit dome", oldest: "Quill orbit dome")
+        choose("all-projects")
+        searchConversation(loaded: 4, absent: "zzqx", unique: "orbit dome", oldest: "Quill orbit dome")
+    }
+
     // MARK: steps
+
+    /// In the Conversation for the focus held now: "quill" matches all `loaded` rounds and the count says exactly that
+    /// many are loaded; `absent` matches none; `unique` matches one, `oldest`, which shows. Clear empties the search
+    /// each time, and the same search box takes each query.
+    private func searchConversation(loaded: Int, absent: String, unique: String, oldest: String) {
+        tap(app.buttons["open-conversation"])
+        let search = element("conversation-search")
+        XCTAssertTrue(search.waitForExistence(timeout: wait), "Everything offers a search")
+
+        find("quill", in: search)
+        XCTAssertTrue(counted("\(loaded) matching rounds in \(loaded) loaded rounds"), "Only this scope's rounds are loaded")
+        XCTAssertFalse(element("conversation-no-matches").exists)
+        clear(search)
+
+        find(absent, in: search)
+        XCTAssertTrue(element("conversation-no-matches").waitForExistence(timeout: wait), "No matches is said for \(absent)")
+        XCTAssertTrue(counted("0 matching rounds in \(loaded) loaded rounds"), "\(absent) matches no loaded round")
+        clear(search)
+
+        find(unique, in: search)
+        XCTAssertTrue(counted("1 matching round in \(loaded) loaded rounds"), "\(unique) matches one loaded round")
+        XCTAssertTrue(said(oldest).waitForExistence(timeout: wait), "\(oldest) is found\n\(app.debugDescription)")
+        clear(search)
+
+        tap(app.buttons["close-conversation"])
+        XCTAssertTrue(waitGone(element("conversation-show")), "Done closes the Conversation")
+    }
+
+    /// Focuses the search, with a hardware keyboard or the phone's own, and types `words` into it.
+    private func find(_ words: String, in search: XCUIElement) {
+        tap(search)
+        XCTAssertTrue(waitFor(NSPredicate(format: "hasKeyboardFocus == true"), search), "The search takes the keyboard")
+        search.typeText(words)
+        XCTAssertTrue(holds(search, words), "The search holds \(words)")
+    }
+
+    private func clear(_ search: XCUIElement) {
+        tap(app.buttons["conversation-clear-search"])
+        XCTAssertTrue(holds(search, nil), "Clear empties the search")
+        XCTAssertTrue(waitGone(element("conversation-no-matches")), "Clear shows every loaded round again")
+    }
+
+    /// The search's count line reads exactly `words`.
+    private func counted(_ words: String) -> Bool {
+        app.staticTexts.matching(NSPredicate(format: "label == %@", words)).firstMatch.waitForExistence(timeout: wait)
+    }
 
     private func element(_ identifier: String) -> XCUIElement {
         app.descendants(matching: .any).matching(identifier: identifier).firstMatch

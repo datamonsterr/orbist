@@ -32,6 +32,8 @@ struct AddressJoin: Equatable {
     static let sampleHomeId = "sample" // i18n-exempt: internal draft scope key
     let drafts = PhoneDraftOwner()
     private var knownPairingIds: [String: String] = [:]
+    private var outboxCoordinators: [String: PhoneOutboxSessionCoordinator] = [:]
+    private let outboxFolder: URL
     var connection: ReadOnlySession?
     /// The made-up computer the first screen offers (docs/ios.md, "The sample"), while it shows. It keeps nothing: no
     /// kept computer, key, push or Secrets approval belongs to it, and a joined computer always shows in its place.
@@ -120,6 +122,7 @@ struct AddressJoin: Equatable {
         let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         let files = PhoneKeptMacsFiles(folder: folder)
         self.files = files
+        outboxFolder = folder.appendingPathComponent("outbox", isDirectory: true)
         trustedURL = folder.appendingPathComponent("TrustedHomes.json")
         self.loadIdentity = loadIdentity
         self.protectedDataAvailable = protectedDataAvailable
@@ -300,6 +303,7 @@ struct AddressJoin: Equatable {
                 kept = next
                 drafts.store.purgeHome(mac.pin)
                 knownPairingIds.removeValue(forKey: mac.pin)
+                await purgeOutbox(for: mac.pin)
                 keptPushes()
                 proposal = nil; removed = false; failedTailscaleJoinLink = nil; CharacterCues.greetOnNextSight(); showKept()
                 connection?.noteUsage(.ftueJoined)
@@ -485,6 +489,7 @@ struct AddressJoin: Equatable {
             kept = next
             drafts.store.purgeHome(pin)
             knownPairingIds.removeValue(forKey: pin)
+            Task { await self.purgeOutbox(for: pin) }
             forgotPushes(pin)
             glance.forgot(computer: pin)
             lookAtOthers()
@@ -497,6 +502,7 @@ struct AddressJoin: Equatable {
             if let pin {
                 drafts.store.purgeHome(pin)
                 knownPairingIds.removeValue(forKey: pin)
+                Task { await self.purgeOutbox(for: pin) }
             }
             forgotPushes(pin)
             glance.none()
@@ -522,6 +528,9 @@ struct AddressJoin: Equatable {
     }
 
     private func close() {
+        if let pin = connection?.mac.pin {
+            outboxCoordinators[pin]?.unbind()
+        }
         connection?.stop(); connection = nil; secrets = nil; google = nil; settings = nil; tailscaleReport.stop()
         pushes?.left()
     }
@@ -635,6 +644,34 @@ struct AddressJoin: Equatable {
         drafts.store.purgeHome(Self.sampleHomeId)
     }
 
+    func outbox(for session: ReadOnlySession?) -> PhoneOutboxSessionCoordinator? {
+        guard let session, !session.isSample else { return nil }
+        return outboxCoordinators[session.mac.pin]
+    }
+
+    private func ensureOutboxCoordinator(for mac: JoinedMac, phone: PhoneIdentity) -> PhoneOutboxSessionCoordinator? {
+        guard let phonePin = PhoneIdentity.pin(of: phone.certificate),
+              let id = PhoneOutboxIdentity(hostPin: mac.pin, phonePin: phonePin) else { return nil }
+        if let existing = outboxCoordinators[mac.pin], !existing.isPurged, existing.identity == id {
+            return existing
+        }
+        guard let store = try? PhoneOutboxStore.openPerInstall(folder: outboxFolder, identity: id) else {
+            return nil
+        }
+        let coordinator = PhoneOutboxSessionCoordinator(identity: id, outbox: PhoneOutbox(store: store))
+        outboxCoordinators[mac.pin] = coordinator
+        Task { @MainActor in
+            await coordinator.restore()
+        }
+        return coordinator
+    }
+
+    private func purgeOutbox(for pin: String) async {
+        if let coordinator = outboxCoordinators.removeValue(forKey: pin) {
+            await coordinator.purge()
+        }
+    }
+
     func notePairingId(_ pairingId: String?, for pin: String) {
         guard let pairingId, !pairingId.isEmpty else { return }
         if let previous = knownPairingIds[pin], previous != pairingId {
@@ -647,6 +684,7 @@ struct AddressJoin: Equatable {
         guard let identity else { return }
         leaveSample()
         let session = ReadOnlySession(mac: mac, phone: identity)
+        ensureOutboxCoordinator(for: mac, phone: identity)?.bind(session: session)
         session.tailscaleEnabledProvider = { [weak self] in self?.tailscale.enabled ?? false }
         session.tailscaleProxyProvider = { [weak self] in await self?.tailscale.activeProxy(waitUpTo: .seconds(10)) }
         tailscale.onReady = { [weak self] in
@@ -671,6 +709,7 @@ struct AddressJoin: Equatable {
             let pin = session.mac.pin
             drafts.store.purgeHome(pin)
             knownPairingIds.removeValue(forKey: pin)
+            Task { await self.purgeOutbox(for: pin) }
             LiveCardAlerts.disable(pin)
             do { try forget(); glance.none() } catch {
                 // Not forgotten: the removed screen stays on this computer, and its Forget tries again.

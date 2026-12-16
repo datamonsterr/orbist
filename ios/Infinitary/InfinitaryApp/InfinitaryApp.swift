@@ -411,6 +411,7 @@ struct PhoneView: View {
         return workspace
             .environment(model.secrets)
             .environment(model.drafts)
+            .environment(\.phoneOutbox, model.outbox(for: session))
             .onChange(of: session.orbistPairingId, initial: true) { _, pairingId in
                 if !session.isSample { model.notePairingId(pairingId, for: session.mac.pin) }
             }

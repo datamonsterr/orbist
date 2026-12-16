@@ -13,6 +13,8 @@ extension EnvironmentValues {
     @Entry var phoneTailscaleJoinOffer: (@MainActor () -> Void)? = nil
     /// Focus ring state for the join-error banner's Turn on Tailscale in this app button.
     @Entry var phoneTailscaleJoinRing: Binding<Bool> = .constant(false)
+    /// Durable encrypted outbox coordinator for the shown paired computer, nil for sample.
+    @Entry var phoneOutbox: PhoneOutboxSessionCoordinator? = nil
 }
 
 /// Only the entry actually on screen points a message at its card or task.

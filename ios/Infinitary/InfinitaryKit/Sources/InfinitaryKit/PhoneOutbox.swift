@@ -51,6 +51,23 @@ public enum PhoneOutboxScope: Codable, Equatable, Hashable, Sendable {
         case .project(let id): return id
         }
     }
+
+    /// `focusedProjectId` wire value for `inf:converse`: omitted for `.allProjects` and `.global`.
+    public var wireFocusedProjectId: String? {
+        switch self {
+        case .allProjects, .global: return nil
+        case .project(let id): return id
+        }
+    }
+
+    /// Whether this scope belongs in the Everything pending list under `filterFocus`.
+    public func matches(filterFocus: String?) -> Bool {
+        guard let filterFocus, !filterFocus.isEmpty else { return true }
+        if filterFocus == "global" {
+            return self == .global || self == .allProjects
+        }
+        return self == .project(id: filterFocus)
+    }
 }
 
 /// Minimal project metadata kept for offline scope display and reconnect verification.
@@ -214,6 +231,7 @@ public enum PhoneOutboxError: Error, Equatable, Sendable {
     case askNotFound
     case invalidStateTransition
     case projectVanished(String)
+    case purged
 }
 
 /// Backing storage abstraction injected into `PhoneOutbox`.
@@ -266,6 +284,7 @@ public actor PhoneOutbox {
     private var loadState: LoadState = .unloaded
     private var activeDispatch: ActiveDispatch?
     private var securityLockout = false
+    private var closed = false
 
     public init(store: any PhoneOutboxBackingStore) {
         self.store = store
@@ -273,6 +292,9 @@ public actor PhoneOutbox {
 
     /// Loads persisted state from the backing store and completes any interrupted purge.
     public func restore() throws -> PhoneOutboxSnapshot {
+        if closed {
+            throw PhoneOutboxError.purged
+        }
         if securityLockout {
             throw PhoneOutboxError.writeFailed
         }
@@ -351,13 +373,30 @@ public actor PhoneOutbox {
         }
 
         let wasQueueable = record.canQueueOffline
+        let downgradedToReadOnly = !grant.fullAccess
         record.identity = grant.identity
         record.pairingID = incomingPairing
         record.canQueueOffline = grant.supportsOfflineQueue
         record.identityBlocked = false
         record.lastContactAtMs = grant.contactAtMs
         record.projects = grant.projects
-        if wasQueueable && !record.canQueueOffline {
+        if downgradedToReadOnly {
+            var revokedAny = false
+            for idx in record.pending.indices {
+                switch record.pending[idx].status {
+                case .queued, .uncertain:
+                    record.pending[idx].status = .refused(.revoked)
+                    revokedAny = true
+                case .refused:
+                    break
+                }
+            }
+            if revokedAny || activeDispatch != nil {
+                activeDispatch = nil
+                record.epoch &+= 1
+            }
+        }
+        if (wasQueueable && !record.canQueueOffline) || downgradedToReadOnly {
             try persistSecurityUpdate(record)
         } else {
             try persist(record)
@@ -614,8 +653,23 @@ public actor PhoneOutbox {
     }
 
     /// Purges all pending asks, cached history, and pairing state (used on remove/revoke/forget).
-    /// Writes a `pendingPurge` tombstone first so an interrupted erase completes on next `restore()`.
+    /// Atomically closes this instance so no delayed callback or mutation can resurrect data,
+    /// and writes a `pendingPurge` tombstone first so an interrupted erase completes on next `restore()`.
     public func purge() throws {
+        let alreadyClosed = closed
+        closed = true
+        activeDispatch = nil
+        if alreadyClosed {
+            do {
+                try store.erase()
+            } catch {
+                loadState = .failed(.purged)
+                throw PhoneOutboxError.storageUnavailable
+            }
+            loadState = .failed(.purged)
+            return
+        }
+
         let nextEpoch: UInt64
         if case .loaded(let existing) = loadState {
             nextEpoch = existing.epoch &+ 1
@@ -623,18 +677,24 @@ public actor PhoneOutbox {
             nextEpoch = 2
         }
 
-        activeDispatch = nil
         var tombstone = Record.empty(epoch: nextEpoch)
         tombstone.pendingPurge = true
-        try persistSecurityUpdate(tombstone)
+        do {
+            let data = try JSONEncoder().encode(tombstone)
+            try store.save(data)
+        } catch {
+            securityLockout = true
+            loadState = .failed(.purged)
+            throw PhoneOutboxError.writeFailed
+        }
 
         do {
             try store.erase()
         } catch {
-            loadState = .failed(.storageUnavailable)
+            loadState = .failed(.purged)
             throw PhoneOutboxError.storageUnavailable
         }
-        loadState = .loaded(Record.empty(epoch: nextEpoch))
+        loadState = .failed(.purged)
     }
 
     /// Explicitly approved re-pair: purges old pending asks and history even for the same pin.
@@ -647,6 +707,9 @@ public actor PhoneOutbox {
     // MARK: - Helpers
 
     private func requireLoaded() throws -> Record {
+        if closed {
+            throw PhoneOutboxError.purged
+        }
         switch loadState {
         case .loaded(let record):
             return record
@@ -658,6 +721,7 @@ public actor PhoneOutbox {
     }
 
     private func persist(_ record: Record) throws {
+        guard !closed else { throw PhoneOutboxError.purged }
         let data: Data
         do {
             data = try JSONEncoder().encode(record)
@@ -678,7 +742,7 @@ public actor PhoneOutbox {
         } catch {
             activeDispatch = nil
             securityLockout = true
-            loadState = .failed(.writeFailed)
+            loadState = .failed(closed ? .purged : .writeFailed)
             throw error
         }
     }
@@ -700,6 +764,20 @@ public actor PhoneOutbox {
 
         guard !record.identityBlocked else {
             throw PhoneOutboxError.identityBlocked
+        }
+        if !verified.fullAccess {
+            for idx in record.pending.indices {
+                switch record.pending[idx].status {
+                case .queued, .uncertain:
+                    record.pending[idx].status = .refused(.revoked)
+                case .refused:
+                    break
+                }
+            }
+            record.canQueueOffline = false
+            record.epoch &+= 1
+            try persistSecurityUpdate(record)
+            throw PhoneOutboxError.offlineQueueUnsupported
         }
         guard verified.supportsOfflineQueue,
               let existingPairing = record.pairingID,

@@ -289,11 +289,12 @@ bytes=$(wc -c < "$target")
 tenths=$(( (bytes * 10 + 524288) / 1048576 ))
 printf 'Installed %s (%s.%s MB)\n' "$target" "$(( tenths / 10 ))" "$(( tenths % 10 ))"
 printf 'Add %s to PATH to run orbist from your shell.\n' "$prefix/bin"
+if [ -n "$enroll_home" ]; then
+    "$target" --headless enroll --home "$enroll_home" "--pin=$pin"
+fi
 if [ -n "$trusted_home" ]; then
     "$target" --headless config apply --repo "$trusted_home" --trust --inherit --install-tools
 fi
-if [ -n "$enroll_home" ]; then
-    "$target" --headless enroll --home "$enroll_home" --pin "$pin"
-else
+if [ -z "$enroll_home" ]; then
     headless_help
 fi

@@ -198,10 +198,11 @@ fn checkpoint_folder_turns_refuse_restore_before_writing() {
     drop(first);
 
     saved.files.insert("note".into(), "missing".into());
-    assert!(matches!(
-        restore(&copy, &saved, &folder),
-        Err(CheckpointError::Invalid(_))
-    ));
+    let result = restore(&copy, &saved, &folder);
+    assert!(
+        matches!(result, Err(CheckpointError::Invalid(_))),
+        "{result:?}"
+    );
     let _retry = Reservation::restore(&folder, None).unwrap();
 }
 

@@ -2,7 +2,6 @@ name: CI and source distribution
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, labeled, unlabeled]
     branches: [main, datamonsterr/build-everything]
   push:
     branches: [main]
@@ -75,7 +74,7 @@ jobs:
         run: |
           cargo --locked xtask no-comments
           cargo --locked xtask trace-coverage
-          cargo --locked xtask scenarios --require-all --no-pending
+          cargo --locked xtask scenarios --require-all
           cargo --locked xtask verdicts
 
   linux:

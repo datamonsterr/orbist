@@ -368,7 +368,7 @@ def download_run_artifacts(
         target.mkdir()
         proc = runner(
             ["gh", "run", "download", run_id, "--repo", repo, "-n", name, "-D", str(target)],
-            timeout=180,
+            timeout=900,
         )
         if proc.returncode:
             detail = (proc.stderr or proc.stdout).strip()

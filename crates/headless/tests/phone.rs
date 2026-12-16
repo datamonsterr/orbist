@@ -724,3 +724,220 @@ async fn unread_text_ask_survives_restart_and_its_retry_lands_once_in_its_projec
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn a_new_grant_for_the_same_phone_does_not_inherit_its_old_request_keys() -> Result<()> {
+    const KEY: &str = "shared-outbox-key";
+    const OLD: &str = "water the tomatoes";
+    const NEW: &str = "sweep the observatory dome";
+    let mut w = seeded(false).await?;
+    let root = w._folder.path().to_owned();
+    let garden = project(&mut w.local, &mut w.line, &root, "garden").await?;
+    let sky = project(&mut w.local, &mut w.line, &root, "observatory").await?;
+    let sent = w.line.ask(OLD, Some(&garden), KEY).await?;
+    assert_eq!(
+        sent["value"]["ok"], true,
+        "the first grant's ask is accepted"
+    );
+    let first = w.welcome["orbistPairingId"]
+        .as_str()
+        .context("welcome carries no orbistPairingId string")?
+        .to_owned();
+    let device = orbist_mobile::tls::pin(&w.phone.certificate)?;
+    assert_eq!(
+        w.local.call(&LocalRequest::RemovePhone {
+            device: device.clone()
+        }),
+        LocalReply::Done
+    );
+    let refused = w.phone.connect(w.address, &w.pin).await;
+    assert!(refused.is_err(), "a revoked grant cannot connect");
+
+    let (address, pin, code) = invite(&mut w.local)?;
+    assert!(pin == w.pin, "the host kept its TLS pin");
+    let paired = w.phone.pair(address, &pin, &code).await?;
+    anyhow::ensure!(paired.starts_with("HTTP/1.1 201"), "pairing again failed");
+    assert!(
+        orbist_mobile::tls::pin(&w.phone.certificate)? == device,
+        "the phone kept its TLS pin"
+    );
+    let old = w.line.call("inf:tasks:board", json!([])).await;
+    assert!(
+        !matches!(&old, Ok(reply) if reply["ok"] == true),
+        "the revoked grant's socket still reads"
+    );
+    for round in 0..2 {
+        let (mut line, welcome) = join(&w.phone, address, &pin).await?;
+        assert!(
+            welcome["orbistPairingId"]
+                .as_str()
+                .is_some_and(|id| id != first),
+            "the new grant has its own pairing id"
+        );
+        let again = line.ask(NEW, Some(&sky), KEY).await?;
+        assert_eq!(
+            again["value"]["ok"], true,
+            "round {round}: the new grant's ask is accepted"
+        );
+        w.line = line;
+    }
+    let board = w.line.read("inf:tasks:board", json!([])).await?;
+    let tasks = board["tasks"].as_array().context("no tasks")?;
+    let titled = |title: &str| {
+        tasks
+            .iter()
+            .filter(|t| t["title"] == title)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(titled(OLD).len(), 1, "the first grant delivered once");
+    assert_eq!(
+        titled(NEW).len(),
+        1,
+        "the new grant delivered once despite the reused key"
+    );
+    assert_eq!(titled(OLD)[0]["projectId"], json!(garden));
+    assert_eq!(titled(NEW)[0]["projectId"], json!(sky));
+    assert_eq!(tasks.len(), 2);
+    let sky_rounds = said(&w.line.thread(json!({"projectId":sky,"limit":50})).await?);
+    assert_eq!(
+        sky_rounds,
+        [NEW],
+        "Observatory holds the new grant's ask once"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn warmup_reads_with_a_stale_project_focus_leak_nothing_and_fail_closed() -> Result<()> {
+    let mut w = workspace().await?;
+    let root = w._folder.path().to_owned();
+    let attic = project(&mut w.local, &mut w.line, &root, "attic").await?;
+    let number: u64 = attic
+        .strip_prefix("project/")
+        .context("project ids read project/N")?
+        .parse()?;
+    assert_eq!(
+        w.local
+            .call(&LocalRequest::RemoveProject { project: number }),
+        LocalReply::Done
+    );
+    let listed = |board: &Value| {
+        board["projects"]
+            .as_array()
+            .is_some_and(|all| all.iter().any(|p| p["id"] == attic.as_str()))
+    };
+    for _ in 0..50 {
+        if !listed(&w.line.read("inf:tasks:board", json!([])).await?) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    anyhow::ensure!(
+        !listed(&w.line.read("inf:tasks:board", json!([])).await?),
+        "the removed project is still listed"
+    );
+    let before = w.line.read("inf:tasks:board", json!([])).await?["tasks"]
+        .as_array()
+        .map_or(0, Vec::len);
+    let words: Vec<&str> = GARDEN
+        .iter()
+        .chain(SKY.iter())
+        .copied()
+        .chain([GLOBAL])
+        .collect();
+    let (mut line, _) = join(&w.phone, w.address, &w.pin).await?;
+    for stale in [json!(attic), json!("project/999999")] {
+        let turn = line
+            .call("inf:conversation:last-turn", json!([{"projectId":stale}]))
+            .await?;
+        assert_eq!(turn["ok"], true, "a stale focus can still warm up");
+        assert!(
+            turn["value"].is_null() || turn["value"] == json!({}),
+            "a stale focus has no last turn"
+        );
+        let state = line
+            .call("inf:conversation:state", json!([{"projectId":stale}]))
+            .await?;
+        assert_eq!(state["ok"], true, "a stale focus can read its state");
+        assert_eq!(state["value"]["busy"], false, "a stale focus is not busy");
+        for reply in [&turn, &state] {
+            let text = reply.to_string();
+            assert!(
+                !words.iter().any(|word| text.contains(word)),
+                "a stale focus shows another project's words"
+            );
+        }
+        let thread = line
+            .call(
+                "inf:conversation:thread",
+                json!([{"projectId":stale,"limit":5}]),
+            )
+            .await?;
+        assert_eq!(thread["ok"], false, "a stale focus cannot read history");
+        let ask = line
+            .call(
+                "inf:converse",
+                json!([{"text":"left on a stale focus","focusedProjectId":stale,"key":"stale-1"}]),
+            )
+            .await?;
+        assert!(
+            ask["value"]["ok"] != true,
+            "an ask to a stale project is refused"
+        );
+    }
+    for malformed in [json!(7), json!(["project/1"]), json!({"id":"project/1"})] {
+        let turn = line
+            .call(
+                "inf:conversation:last-turn",
+                json!([{"projectId":malformed}]),
+            )
+            .await?;
+        let text = turn.to_string();
+        assert!(
+            !words.iter().any(|word| text.contains(word)),
+            "a malformed focus shows a project's words"
+        );
+        let thread = line
+            .call(
+                "inf:conversation:thread",
+                json!([{"projectId":malformed,"limit":5}]),
+            )
+            .await?;
+        assert_eq!(thread["ok"], false, "a malformed project id is refused");
+        let ask = line
+            .call(
+                "inf:converse",
+                json!([{"text":"left on a malformed focus","focusedProjectId":malformed,"key":"stale-2"}]),
+            )
+            .await?;
+        assert!(
+            ask["value"]["ok"] != true,
+            "an ask to a malformed project is refused"
+        );
+    }
+    let board = line.read("inf:tasks:board", json!([])).await?;
+    let tasks = board["tasks"].as_array().context("no tasks")?;
+    assert_eq!(tasks.len(), before, "no stale or malformed ask made work");
+    let mut garden = said(
+        &line
+            .thread(json!({"projectId":w.garden.clone(),"limit":50}))
+            .await?,
+    );
+    garden.sort();
+    let mut expected: Vec<String> = GARDEN.iter().map(|s| (*s).to_owned()).collect();
+    expected.sort();
+    assert_eq!(garden, expected, "the same socket resumes a valid scope");
+    let turn = line
+        .read(
+            "inf:conversation:last-turn",
+            json!([{"projectId":w.garden.clone()}]),
+        )
+        .await?;
+    assert!(
+        turn["you"]
+            .as_str()
+            .is_some_and(|you| GARDEN.contains(&you)),
+        "Garden's last turn is one of its asks"
+    );
+    Ok(())
+}

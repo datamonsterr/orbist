@@ -62,7 +62,8 @@ struct PhoneTaskRecord: View {
             boardTask: boardTask,
             boardLoaded: session.board != nil,
             wasOnBoard: wasOnBoard,
-            detailFailedMissing: detailFailedMissing
+            detailFailedMissing: detailFailedMissing,
+            coordinator: isCoordinator
         )
     }
     private var task: PhoneTask { session.shown(resolved.task) }
@@ -115,7 +116,10 @@ struct PhoneTaskRecord: View {
             .sensoryFeedback(.phone, trigger: sent)
             .onAppear {
                 messageContext.taskID = initial.id
-                wasOnBoard = boardTask != nil
+                if boardTask != nil { wasOnBoard = true }
+            }
+            .onChange(of: boardTask != nil) { _, present in
+                if present { wasOnBoard = true }
             }
             .onChange(of: task.status) { _, _ in
                 if !actions.end.enabled || actions.bar?.end == nil { dropping = false }
@@ -611,8 +615,24 @@ struct PhoneTaskRecord: View {
         if let text = live?.text, !text.isEmpty { Text(text).accessibilityIdentifier("crew-live") }
     }
 
+    private var crewStopButton: some View {
+        let stopping = task.activity == "stopping"
+        return Button(stopping ? PhoneRecordWords.crewStopping : PhoneRecordWords.crewStop) {
+            change(.interrupt(task: task.id), .interrupt, args: [task.id], from: "crew-stop")
+        }.buttonStyle(PhoneChoiceStyle(.secondary)).fixedSize()
+            .disabled(stopping || busy || !actions.stop.enabled)
+            .keyboardShortcut("c", modifiers: .control).accessibilityIdentifier("crew-stop")
+    }
+
+    private var crewContinueButton: some View {
+        let label = PhoneRecordWords.next[PhoneRecord.Next.continue.rawValue] ?? PhoneRecord.Next.continue.rawValue
+        return choice(label, id: "continue-task", kind: .primary) {
+            change(.start(task: task.id, move: "continue-task"), .run, args: [task.id, "continue-task"], from: "continue-task")
+        }.fixedSize().disabled(!actions.next.enabled)
+    }
+
     /// Working with how long its turn has run and Stop, Paused, Waiting on you or Idle; nothing once the task closed.
-    @ViewBuilder private var crewStatus: some View {
+    @ViewBuilder private func crewStatus(showsContinue: Bool) -> some View {
         let state = PhoneRecord.crewState(task, live: live)
         if let words = PhoneRecord.crewWords(state) {
             HStack(spacing: PhoneTheme.space2) {
@@ -627,11 +647,10 @@ struct PhoneTaskRecord: View {
                         }
                     }
                     Spacer(minLength: PhoneTheme.space2)
-                    let stopping = task.activity == "stopping"
-                    Button(stopping ? PhoneRecordWords.crewStopping : PhoneRecordWords.crewStop) {
-                        change(.interrupt(task: task.id), .interrupt, args: [task.id], from: "crew-stop")
-                    }.buttonStyle(PhoneChoiceStyle(.secondary)).disabled(stopping || busy || !actions.stop.enabled)
-                        .keyboardShortcut("c", modifiers: .control).accessibilityIdentifier("crew-stop")
+                    crewStopButton
+                } else if showsContinue {
+                    Spacer(minLength: PhoneTheme.space2)
+                    crewContinueButton
                 } else { Spacer(minLength: 0) }
             }.font(PhoneFont.callout).foregroundStyle(PhoneTheme.secondary).frame(minHeight: 44)
         }
@@ -646,6 +665,7 @@ struct PhoneTaskRecord: View {
         let closed = PhoneRecord.crewState(task, live: live) == .closed
         let showsBar = !crewmate && bar.map { $0.end != nil || $0.next != nil } == true
         let compactIME = crewmate && steerFocused && phoneOnItsSide(verticalSize)
+        let footer = PhoneRecord.crewmateFooterPolicy(task, live: live, actions: actions, compactIME: compactIME)
         if crewmate || showsBar || problem != nil || session.changeNotice != nil || taskRemoved {
             VStack(alignment: .leading, spacing: compactIME ? PhoneTheme.space2 : PhoneTheme.space3) {
                 if taskRemoved {
@@ -660,13 +680,45 @@ struct PhoneTaskRecord: View {
                     Text(notice.words).font(PhoneFont.callout).foregroundStyle(PhoneTheme.warning).accessibilityIdentifier("task-change-notice")
                 }
                 if crewmate {
-                    if !compactIME { crewStatus }
-                    if closed { Text(PhoneRecordWords.crewClosed).font(PhoneFont.callout).foregroundStyle(PhoneTheme.muted).accessibilityIdentifier("crew-closed") }
-                    else { steerBox }
+                    if closed {
+                        Text(PhoneRecordWords.crewClosed).font(PhoneFont.callout).foregroundStyle(PhoneTheme.muted).accessibilityIdentifier("crew-closed")
+                    } else if footer.showsCompactRow {
+                        compactSteerFooter(footer)
+                    } else {
+                        if footer.showsCrewStatus { crewStatus(showsContinue: footer.showsContinue) }
+                        steerBox
+                    }
                 } else if let bar, showsBar { recordBar(bar) }
             }.padding(compactIME ? PhoneTheme.space2 : PhoneTheme.space4).frame(maxWidth: PhoneColumn.width).frame(maxWidth: .infinity)
                 .background(PhoneTheme.panel)
                 .overlay(alignment: .top) { Rectangle().fill(PhoneTheme.line).frame(height: 1) }
+        }
+    }
+
+    @ViewBuilder private func compactSteerFooter(_ footer: PhoneRecord.CrewmateFooterPolicy) -> some View {
+        VStack(alignment: .leading, spacing: PhoneTheme.space2) {
+            if !actions.steer.enabled, let reason = actions.steer.reason, !reason.isEmpty {
+                Text(reason).font(PhoneFont.caption).foregroundStyle(PhoneTheme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("steer-disabled-reason")
+            }
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .center, spacing: PhoneTheme.space2) {
+                    if footer.showsCompactStop { crewStopButton }
+                    if footer.showsContinue { crewContinueButton }
+                    steerFieldPill(photosOffered: false)
+                }
+                VStack(alignment: .leading, spacing: PhoneTheme.space2) {
+                    steerFieldPill(photosOffered: false)
+                    if footer.showsCompactStop || footer.showsContinue {
+                        HStack(spacing: PhoneTheme.space2) {
+                            if footer.showsCompactStop { crewStopButton }
+                            if footer.showsContinue { crewContinueButton }
+                            Spacer(minLength: 0)
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -747,10 +799,7 @@ struct PhoneTaskRecord: View {
     /// The Mac's Crewmate tab box: words, and with a home that lists `crewmate-tab-files` photos from the library, which
     /// may go with no words, as the message box's do (docs/task-card-tabs.md, "Typing").
     private var steerBox: some View {
-        let working = PhoneRecord.crewState(task, live: live) == .working
         let photosOffered = actions.allowsSteerMedia && session.homeTakesCrewmateFiles
-        let sizes = steerPhotos.map(\.data.count)
-        let sendable = PhoneRecord.steerFits(draft, coordinator: isCoordinator) || (photosOffered && !steerPhotos.isEmpty)
         return VStack(alignment: .leading, spacing: PhoneTheme.space2) {
             if !actions.steer.enabled, let reason = actions.steer.reason, !reason.isEmpty {
                 Text(reason).font(PhoneFont.caption).foregroundStyle(PhoneTheme.muted)
@@ -758,41 +807,48 @@ struct PhoneTaskRecord: View {
                     .accessibilityIdentifier("steer-disabled-reason")
             }
             if photosOffered && !steerPhotos.isEmpty { PhonePhotoChips(photos: $steerPhotos, identifier: "steer-photo-chip") }
-            HStack(alignment: .center, spacing: PhoneTheme.space2) {
-                if photosOffered {
-                    PhotosPicker(selection: $steerSelection,
-                                 maxSelectionCount: PhonePictureBudget.selectionLimit(held: sizes, sets: session.homeTakesPictureSets),
-                                 matching: .images) {
-                        Label(PhoneMessages.phoneComposerPhotos(), systemImage: "photo").labelStyle(.iconOnly)
-                            .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-                    }.disabled(steerLoading || busy || !actions.steer.enabled
-                               || !PhonePictureBudget.hasRoom(held: sizes, sets: session.homeTakesPictureSets))
-                        .accessibilityIdentifier("steer-photos")
-                }
-                // INF-2553: the steer shows in the transcript at the tap, so the box stays open for the next one.
-                TextField(working ? PhoneRecordWords.crewPlaceholderWorking : PhoneRecordWords.crewPlaceholderIdle, text: $draft, axis: .vertical)
-                    .lineLimit(1...4).accessibilityLabel(PhoneRecordWords.crewField).accessibilityIdentifier("steer-box")
-                    .disabled(!actions.steer.enabled)
-                    // The captain: steering from a record in the panel's place brings the panel above the fold.
-                    .focused($steerFocused).phonePanelField(steerFocused)
-                    // A copied picture goes in as the Photos button's do, only where that button shows and works.
-                    .pastesPhotos(when: photosOffered && !steerLoading && !busy && actions.steer.enabled) { pictures in
-                        Task { await pasteSteerPhotos(pictures) }
-                    }
-                Button { steer(photosOffered: photosOffered) } label: {
-                    Label(PhoneMessages.phoneRecordSteer(), systemImage: "arrow.up.circle.fill").labelStyle(.iconOnly)
-                        .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-                }.disabled(!sendable || steerLoading || busy || !actions.steer.enabled)
-                    // In the panel's place Home's message box shares the window, so Steer takes the key only while its box
-                    // holds focus; a sheet's record keeps it throughout.
-                    .keyboardShortcut(steerFocused || !inPlace ? KeyboardShortcut(.return, modifiers: .command) : nil)
-                    .accessibilityIdentifier("steer-task")
-            }.font(PhoneFont.callout)
-                // The photo glyph, about 22 points wide in its 44, sits 16 points in, as in the message box.
-                .padding(.leading, photosOffered ? 5 : PhoneTheme.space4).padding(.trailing, PhoneTheme.space2)
-                .background(PhoneTheme.surface, in: Capsule())
-                .overlay { Capsule().strokeBorder(PhoneTheme.line) }
+            steerFieldPill(photosOffered: photosOffered)
         }.task(id: steerSelection) { await loadSteerPhotos() }
+    }
+
+    private func steerFieldPill(photosOffered: Bool) -> some View {
+        let working = PhoneRecord.crewState(task, live: live) == .working
+        let sizes = steerPhotos.map(\.data.count)
+        let sendable = PhoneRecord.steerFits(draft, coordinator: isCoordinator) || (photosOffered && !steerPhotos.isEmpty)
+        return HStack(alignment: .center, spacing: PhoneTheme.space2) {
+            if photosOffered {
+                PhotosPicker(selection: $steerSelection,
+                             maxSelectionCount: PhonePictureBudget.selectionLimit(held: sizes, sets: session.homeTakesPictureSets),
+                             matching: .images) {
+                    Label(PhoneMessages.phoneComposerPhotos(), systemImage: "photo").labelStyle(.iconOnly)
+                        .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                }.disabled(steerLoading || busy || !actions.steer.enabled
+                           || !PhonePictureBudget.hasRoom(held: sizes, sets: session.homeTakesPictureSets))
+                    .accessibilityIdentifier("steer-photos")
+            }
+            // INF-2553: the steer shows in the transcript at the tap, so the box stays open for the next one.
+            TextField(working ? PhoneRecordWords.crewPlaceholderWorking : PhoneRecordWords.crewPlaceholderIdle, text: $draft, axis: .vertical)
+                .lineLimit(1...4).accessibilityLabel(PhoneRecordWords.crewField).accessibilityIdentifier("steer-box")
+                .disabled(!actions.steer.enabled)
+                // The captain: steering from a record in the panel's place brings the panel above the fold.
+                .focused($steerFocused).phonePanelField(steerFocused)
+                // A copied picture goes in as the Photos button's do, only where that button shows and works.
+                .pastesPhotos(when: photosOffered && !steerLoading && !busy && actions.steer.enabled) { pictures in
+                    Task { await pasteSteerPhotos(pictures) }
+                }
+            Button { steer(photosOffered: photosOffered) } label: {
+                Label(PhoneMessages.phoneRecordSteer(), systemImage: "arrow.up.circle.fill").labelStyle(.iconOnly)
+                    .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+            }.disabled(!sendable || steerLoading || busy || !actions.steer.enabled)
+                // In the panel's place Home's message box shares the window, so Steer takes the key only while its box
+                // holds focus; a sheet's record keeps it throughout.
+                .keyboardShortcut(steerFocused || !inPlace ? KeyboardShortcut(.return, modifiers: .command) : nil)
+                .accessibilityIdentifier("steer-task")
+        }.font(PhoneFont.callout)
+            // The photo glyph, about 22 points wide in its 44, sits 16 points in, as in the message box.
+            .padding(.leading, photosOffered ? 5 : PhoneTheme.space4).padding(.trailing, PhoneTheme.space2)
+            .background(PhoneTheme.surface, in: Capsule())
+            .overlay { Capsule().strokeBorder(PhoneTheme.line) }
     }
 
     /// The line goes with the box's photos beside its words, as the Mac's box sends them (`inf:task:steer`'s third value).
@@ -867,13 +923,17 @@ struct PhoneTaskRecord: View {
     /// reads the record again; a refusal stays in the foot, as on the Mac.
     private func run(_ op: String, args: [Any]? = nil) {
         guard !busy, session.canChange, !taskRemoved else { return }
-        if isCoordinator && !PhoneRowMoves.allowsCoordinatorRun(op) {
-            problem = actions.end.reason ?? actions.next.reason
-            return
+        if isCoordinator {
+            let auth = authorizeLive(.run, args: args ?? [task.id, op])
+            guard auth.enabled else { problem = auth.reason; return }
         }
         busy = true; pressed = op == "stop-task" || op == "drop-task" ? "drop-confirm" : op; problem = nil
         Task {
             defer { busy = false }
+            if isCoordinator {
+                let auth = authorizeLive(.run, args: args ?? [task.id, op])
+                guard auth.enabled else { problem = auth.reason; return }
+            }
             do {
                 let answer: PhoneAnswer = try await session.request(.run, args: args ?? [task.id, op])
                 guard !Task.isCancelled else { return }
@@ -883,15 +943,33 @@ struct PhoneTaskRecord: View {
         }
     }
 
+    private var validWaitingCardIDs: Set<String> {
+        Set(session.cards.filter {
+            $0.value["ended"] == .null && ($0.awaiting == nil || $0.sentBackAt != nil)
+        }.map(\.id))
+    }
+
     /// Show the card, through the one move the Mac runs it by: once the computer shows the card again, Home shows it.
     private func showCard() {
         guard !busy, !taskRemoved else { return }
         if !actions.showCardUsesRun {
-            if let card = task.waitingCardId {
+            let auth = PhoneRecord.authorizeAction(
+                .showCard,
+                boardTask: boardTask,
+                boardLoaded: session.board != nil,
+                wasOnBoard: wasOnBoard,
+                detail: detail,
+                detailFailedMissing: detailFailedMissing,
+                initial: initial,
+                coordinator: isCoordinator,
+                canChange: session.canChange,
+                validWaitingCardIDs: validWaitingCardIDs
+            )
+            if auth.enabled, let card = resolved.task.waitingCardId {
                 messageContext.restoring = card
                 leave()
             } else {
-                problem = actions.next.reason
+                problem = auth.reason
             }
             return
         }
@@ -911,26 +989,39 @@ struct PhoneTaskRecord: View {
         }
     }
 
+    private func authorizeLive(_ channel: PhoneRequest, args: [Any]) -> PhoneRecord.ActionState {
+        let request: PhoneRecord.CoordinatorActionRequest
+        switch channel {
+        case .steer: request = .steer
+        case .interrupt: request = .stop
+        case .run:
+            let op = (args.dropFirst().first as? String) ?? ""
+            request = .run(op)
+        default:
+            return PhoneRecord.ActionState(enabled: false, reason: nil)
+        }
+        return PhoneRecord.authorizeAction(
+            request,
+            boardTask: boardTask,
+            boardLoaded: session.board != nil,
+            wasOnBoard: wasOnBoard,
+            detail: detail,
+            detailFailedMissing: detailFailedMissing,
+            initial: initial,
+            coordinator: isCoordinator,
+            canChange: session.canChange,
+            validWaitingCardIDs: validWaitingCardIDs
+        )
+    }
+
     /// INF-2553: the record shows the change at the tap and a steer's draft clears; the session takes a refused change
     /// back, says why in the foot and puts the draft back.
     private func change(_ kind: PhoneIntent.Kind, _ channel: PhoneRequest, args: [Any], clearDraft: Bool = false,
                         photos: [PhonePhoto] = [], from control: String) {
         guard !busy, session.canChange, !taskRemoved else { return }
         if isCoordinator {
-            switch channel {
-            case .steer:
-                guard actions.steer.enabled else { problem = actions.steer.reason; return }
-            case .interrupt:
-                guard actions.stop.enabled else { problem = actions.stop.reason; return }
-            case .run:
-                let op = (args.dropFirst().first as? String) ?? ""
-                guard actions.next.enabled, PhoneRowMoves.allowsCoordinatorRun(op) else {
-                    problem = actions.next.reason
-                    return
-                }
-            default:
-                return
-            }
+            let auth = authorizeLive(channel, args: args)
+            guard auth.enabled else { problem = auth.reason; return }
         }
         if clearDraft && !PhoneRecord.steerFits(draft, coordinator: isCoordinator) && (!actions.allowsSteerMedia || steerPhotos.isEmpty) {
             problem = PhoneMessages.phoneRecordSteerTooLong()
@@ -950,6 +1041,14 @@ struct PhoneTaskRecord: View {
         }
         Task {
             defer { busy = false }
+            if isCoordinator {
+                let auth = authorizeLive(channel, args: args)
+                guard auth.enabled else {
+                    problem = auth.reason
+                    restore?()
+                    return
+                }
+            }
             do {
                 try await session.change(kind, channel, args: args, restore: restore)
                 sent += 1

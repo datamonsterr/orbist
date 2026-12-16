@@ -33,11 +33,19 @@ struct PhoneCoordinatorTaskControlsTests {
         #expect(!(workActions.end.reason ?? "").isEmpty)
         #expect(!workActions.showCardUsesRun)
 
-        // Steer text-only byte limit: 16,384 UTF-8 bytes allowed, 16,385 rejected, whitespace-only rejected.
+        // Steer text-only byte limit: 16,384 UTF-8 bytes allowed, 16,385 rejected, whitespace-only rejected,
+        // including multi-byte Unicode characters.
         let maxText = String(repeating: "a", count: 16_384)
         #expect(PhoneRecord.steerFits(maxText, coordinator: true))
         #expect(!PhoneRecord.steerFits(maxText + "b", coordinator: true))
         #expect(!PhoneRecord.steerFits("   \n\t ", coordinator: true))
+        let maxEmoji = String(repeating: "😀", count: 4_096) // 4 bytes * 4096 = 16,384 UTF-8 bytes
+        #expect(maxEmoji.utf8.count == 16_384)
+        #expect(PhoneRecord.steerFits(maxEmoji, coordinator: true))
+        #expect(!PhoneRecord.steerFits(maxEmoji + "a", coordinator: true))
+        let maxCJK = String(repeating: "漢", count: 5_461) // 3 bytes * 5461 = 16,383 UTF-8 bytes
+        #expect(PhoneRecord.steerFits(maxCJK + "a", coordinator: true))
+        #expect(!PhoneRecord.steerFits(maxCJK + "ab", coordinator: true))
 
         let failed = try decodeTask("""
         {
@@ -243,5 +251,292 @@ struct PhoneCoordinatorTaskControlsTests {
         #expect(!removedActions.steer.enabled)
         #expect(!removedActions.stop.enabled)
         #expect(!removedActions.next.enabled)
+    }
+
+    @Test func coordinatorExecutionApprovalAndFailedContinueRules() throws {
+        // Execution approval (requiredAction present even while activity == "running") is asking, so Steer and Stop are disabled.
+        let execApproval = try decodeTask("""
+        {
+          "id": "t-exec",
+          "key": "p1-t-exec",
+          "projectId": "project/1",
+          "kind": "work",
+          "title": "Approve command",
+          "status": "active",
+          "createdAt": 1700000000000,
+          "startedAt": 1700000001000,
+          "activity": "running",
+          "requiredAction": {"kind": "approval", "state": "ready", "summary": "Run tests"},
+          "blockedBy": [],
+          "moves": {"start-task": {"ok": false}, "continue-task": {"ok": false}}
+        }
+        """)
+        let execActions = PhoneRecord.recordActions(execApproval, coordinator: true, canChange: true)
+        #expect(!execActions.steer.enabled)
+        #expect(!execActions.stop.enabled)
+
+        // Missing or zero startedAt disables Steer and Stop even if active + running.
+        let unstarted = try decodeTask("""
+        {
+          "id": "t-nostart",
+          "key": "p1-t-nostart",
+          "projectId": "project/1",
+          "kind": "work",
+          "title": "No start time",
+          "status": "active",
+          "createdAt": 1700000000000,
+          "startedAt": 0,
+          "activity": "running",
+          "blockedBy": [],
+          "moves": {"start-task": {"ok": false}, "continue-task": {"ok": false}}
+        }
+        """)
+        let unstartedActions = PhoneRecord.recordActions(unstarted, coordinator: true, canChange: true)
+        #expect(!unstartedActions.steer.enabled)
+        #expect(!unstartedActions.stop.enabled)
+
+        // Failed dropped coordinator item can Continue (start-again) when move is allowed, but user-dropped cannot.
+        let failedDropped = try decodeTask("""
+        {
+          "id": "t-fdrop",
+          "key": "p1-t-fdrop",
+          "projectId": "project/1",
+          "kind": "work",
+          "title": "Failed run",
+          "status": "dropped",
+          "closedReason": "failed",
+          "createdAt": 1700000000000,
+          "startedAt": 1700000001000,
+          "blockedBy": [],
+          "moves": {"start-again": {"ok": true}}
+        }
+        """)
+        let fdropActions = PhoneRecord.recordActions(failedDropped, coordinator: true, canChange: true)
+        #expect(fdropActions.bar?.next == .startAgain)
+        #expect(fdropActions.next.enabled)
+
+        let userDropped = try decodeTask("""
+        {
+          "id": "t-udrop",
+          "key": "p1-t-udrop",
+          "projectId": "project/1",
+          "kind": "work",
+          "title": "Dropped manually",
+          "status": "dropped",
+          "createdAt": 1700000000000,
+          "blockedBy": [],
+          "moves": {"start-again": {"ok": true}}
+        }
+        """)
+        let udropActions = PhoneRecord.recordActions(userDropped, coordinator: true, canChange: true)
+        #expect(!udropActions.next.enabled)
+    }
+
+    @Test func resolveTaskAndAuthorizeActionPreventStaleAndRemovedWrites() throws {
+        let staleDetail = try decodeTask("""
+        {
+          "id": "t-1",
+          "key": "p1-t-1",
+          "projectId": "project/1",
+          "kind": "work",
+          "title": "Export SVG",
+          "status": "active",
+          "updatedAt": 2000,
+          "createdAt": 1700000000000,
+          "startedAt": 1700000001000,
+          "activity": "interrupted",
+          "blockedBy": [],
+          "moves": {"continue-task": {"ok": true}}
+        }
+        """)
+        let boardRevoked = try decodeTask("""
+        {
+          "id": "t-1",
+          "key": "p1-t-1",
+          "projectId": "project/1",
+          "kind": "work",
+          "title": "Export SVG",
+          "status": "active",
+          "updatedAt": 1000,
+          "createdAt": 1700000000000,
+          "startedAt": 1700000001000,
+          "activity": "interrupted",
+          "blockedBy": [],
+          "moves": {"continue-task": {"ok": false, "text": "Move revoked"}}
+        }
+        """)
+        // Same status/activity, detail arrived later (updatedAt 2000 > 1000), board revoked continue-task.
+        let resolved = PhoneRecord.resolveTask(
+            initial: staleDetail,
+            detail: staleDetail,
+            boardTask: boardRevoked,
+            boardLoaded: true,
+            wasOnBoard: true,
+            detailFailedMissing: false,
+            coordinator: true
+        )
+        #expect(!resolved.removed)
+        #expect(resolved.task.moves?["continue-task"]?.ok == false)
+
+        // Detail-only task (never seen on board) does not fail closed as removed.
+        let detailOnly = PhoneRecord.resolveTask(
+            initial: staleDetail,
+            detail: staleDetail,
+            boardTask: nil,
+            boardLoaded: true,
+            wasOnBoard: false,
+            detailFailedMissing: false,
+            coordinator: true
+        )
+        #expect(!detailOnly.removed)
+
+        // Exact move authorization: no current board -> refused; wrong move -> refused; valid move -> allowed.
+        let noBoard = PhoneRecord.authorizeAction(
+            .run("continue-task"),
+            boardTask: nil,
+            boardLoaded: false,
+            wasOnBoard: true,
+            detail: staleDetail,
+            detailFailedMissing: false,
+            initial: staleDetail,
+            coordinator: true,
+            canChange: true
+        )
+        #expect(!noBoard.enabled)
+
+        let wrongMove = PhoneRecord.authorizeAction(
+            .run("start-task"),
+            boardTask: staleDetail,
+            boardLoaded: true,
+            wasOnBoard: true,
+            detail: staleDetail,
+            detailFailedMissing: false,
+            initial: staleDetail,
+            coordinator: true,
+            canChange: true
+        )
+        #expect(!wrongMove.enabled)
+
+        let validMove = PhoneRecord.authorizeAction(
+            .run("continue-task"),
+            boardTask: staleDetail,
+            boardLoaded: true,
+            wasOnBoard: true,
+            detail: staleDetail,
+            detailFailedMissing: false,
+            initial: staleDetail,
+            coordinator: true,
+            canChange: true
+        )
+        #expect(validMove.enabled)
+
+        // Show card only when waiting card is still valid in session cards.
+        let waiting = try decodeTask("""
+        {
+          "id": "t-wait",
+          "key": "p1-t-wait",
+          "projectId": "project/1",
+          "kind": "work",
+          "title": "Answer",
+          "status": "active",
+          "createdAt": 1700000000000,
+          "startedAt": 1700000001000,
+          "activity": "idle",
+          "waitingCardId": "card-1",
+          "blockedBy": []
+        }
+        """)
+        let validCardAuth = PhoneRecord.authorizeAction(
+            .showCard,
+            boardTask: waiting,
+            boardLoaded: true,
+            wasOnBoard: true,
+            detail: waiting,
+            detailFailedMissing: false,
+            initial: waiting,
+            coordinator: true,
+            canChange: true,
+            validWaitingCardIDs: ["card-1"]
+        )
+        #expect(validCardAuth.enabled)
+
+        let staleCardAuth = PhoneRecord.authorizeAction(
+            .showCard,
+            boardTask: waiting,
+            boardLoaded: true,
+            wasOnBoard: true,
+            detail: waiting,
+            detailFailedMissing: false,
+            initial: waiting,
+            coordinator: true,
+            canChange: true,
+            validWaitingCardIDs: []
+        )
+        #expect(!staleCardAuth.enabled)
+    }
+
+    @Test func crewmateFooterPolicyAndSwiftUISourcePreserveStopSteerAndContinue() throws {
+        let working = try decodeTask("""
+        {
+          "id": "t-work",
+          "key": "p1-t-work",
+          "projectId": "project/1",
+          "kind": "work",
+          "title": "Fix contrast",
+          "status": "active",
+          "createdAt": 1700000000000,
+          "startedAt": 1700000001000,
+          "activity": "running",
+          "blockedBy": []
+        }
+        """)
+        let workActions = PhoneRecord.recordActions(working, coordinator: true, canChange: true)
+        let compactWork = PhoneRecord.crewmateFooterPolicy(working, live: nil, actions: workActions, compactIME: true)
+        #expect(compactWork.showsCompactRow)
+        #expect(compactWork.showsCompactStop)
+        #expect(!compactWork.showsCrewStatus)
+        #expect(!compactWork.showsContinue)
+
+        let interrupted = try decodeTask("""
+        {
+          "id": "t-int",
+          "key": "p1-t-int",
+          "projectId": "project/1",
+          "kind": "work",
+          "title": "Resume work",
+          "status": "active",
+          "createdAt": 1700000000000,
+          "startedAt": 1700000001000,
+          "activity": "interrupted",
+          "blockedBy": [],
+          "moves": {"continue-task": {"ok": true}}
+        }
+        """)
+        let intActions = PhoneRecord.recordActions(interrupted, coordinator: true, canChange: true)
+        let normalInt = PhoneRecord.crewmateFooterPolicy(interrupted, live: nil, actions: intActions, compactIME: false)
+        #expect(normalInt.showsCrewStatus)
+        #expect(!normalInt.showsCompactRow)
+        #expect(normalInt.showsContinue)
+
+        // Parse PhoneTaskRecord.swift to verify the SwiftUI view uses the policy and does not hide crew-stop under !compactIME.
+        let recordPath = URL(fileURLWithPath: #filePath)
+            .resolvingSymlinksInPath()
+            .deletingLastPathComponent() // InfinitaryKitTests
+            .deletingLastPathComponent() // Tests
+            .deletingLastPathComponent() // InfinitaryKit
+            .deletingLastPathComponent() // Infinitary
+            .appendingPathComponent("InfinitaryApp/PhoneTaskRecord.swift")
+        let source = try String(contentsOf: recordPath, encoding: .utf8)
+        #expect(!source.contains("if !compactIME { crewStatus }"))
+        #expect(source.contains("crewmateFooterPolicy"))
+        #expect(source.contains("accessibilityIdentifier(\"crew-stop\")"))
+        #expect(source.contains("id: \"continue-task\""))
+        #expect(source.contains("ViewThatFits"))
+        #expect(source.contains("authorizeLive"))
+        #expect(source.contains("restore?()"))
+
+        let tasksPath = recordPath.deletingLastPathComponent().appendingPathComponent("PhoneTasks.swift")
+        let tasksSource = try String(contentsOf: tasksPath, encoding: .utf8)
+        #expect(tasksSource.contains("authorizeCoordinatorListMove"))
     }
 }

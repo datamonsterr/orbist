@@ -542,14 +542,42 @@ struct PhoneTasks: View {
         }
     }
 
+    private func authorizeCoordinatorListMove(taskID: String, op: String, fallback: PhoneTask) -> PhoneRecord.ActionState {
+        let boardLoaded = session.board != nil
+        let current = session.board?.tasks.first(where: { $0.id == taskID })
+        return PhoneRecord.authorizeAction(
+            .run(op),
+            boardTask: current,
+            boardLoaded: boardLoaded,
+            wasOnBoard: true,
+            detail: nil,
+            detailFailedMissing: false,
+            initial: fallback,
+            coordinator: true,
+            canChange: session.canChange
+        )
+    }
+
     /// A move the phone draws no intent for: the list moves the row once the computer's board does, and a refusal says why.
     private func run(_ task: PhoneTask, args: [Any]) {
         guard session.canChange else { return }
+        let op = (args.dropFirst().first as? String) ?? ""
         if isCoordinator {
-            let op = (args.dropFirst().first as? String) ?? ""
-            guard PhoneRowMoves.allowsCoordinatorRun(op) else { return }
+            let auth = authorizeCoordinatorListMove(taskID: task.id, op: op, fallback: task)
+            guard auth.enabled else {
+                if let reason = auth.reason { say(reason) }
+                return
+            }
         }
         Task {
+            guard session.canChange else { return }
+            if isCoordinator {
+                let auth = authorizeCoordinatorListMove(taskID: task.id, op: op, fallback: task)
+                guard auth.enabled else {
+                    if let reason = auth.reason { say(reason) }
+                    return
+                }
+            }
             do {
                 let answer: PhoneAnswer = try await session.request(.run, args: args)
                 if !answer.ok { say(answer.text ?? PhoneMessages.phoneTaskChangeRefused()) }
@@ -561,13 +589,23 @@ struct PhoneTasks: View {
     private func start(_ task: PhoneTask, move: String) {
         guard session.canChange else { return }
         if isCoordinator {
-            let actions = PhoneRecord.recordActions(task, coordinator: true, canChange: session.canChange)
-            guard actions.next.enabled, PhoneRowMoves.allowsCoordinatorRun(move) else {
-                if let reason = actions.next.reason { say(reason) }
+            let auth = authorizeCoordinatorListMove(taskID: task.id, op: move, fallback: task)
+            guard auth.enabled else {
+                if let reason = auth.reason { say(reason) }
                 return
             }
         }
-        Task { try? await session.change(.start(task: task.id, move: move), .run, args: [task.id, move]) }
+        Task {
+            guard session.canChange else { return }
+            if isCoordinator {
+                let auth = authorizeCoordinatorListMove(taskID: task.id, op: move, fallback: task)
+                guard auth.enabled else {
+                    if let reason = auth.reason { say(reason) }
+                    return
+                }
+            }
+            try? await session.change(.start(task: task.id, move: move), .run, args: [task.id, move])
+        }
     }
 
     private func say(_ why: String) { session.changeNotice = PhoneChangeNotice(words: why) }
@@ -618,9 +656,25 @@ struct PhoneTasks: View {
     private func showCard(_ task: PhoneTask) {
         problem = nil
         if isCoordinator {
-            if case .card(let card) = PhoneBoard.opening(task, in: session.cards, canChange: false) {
+            let current = session.board?.tasks.first(where: { $0.id == task.id }) ?? task
+            let validIDs = Set(session.cards.filter {
+                $0.value["ended"] == .null && ($0.awaiting == nil || $0.sentBackAt != nil)
+            }.map(\.id))
+            let auth = PhoneRecord.authorizeAction(
+                .showCard,
+                boardTask: session.board?.tasks.first(where: { $0.id == task.id }),
+                boardLoaded: session.board != nil,
+                wasOnBoard: session.board?.tasks.contains(where: { $0.id == task.id }) ?? false,
+                detail: nil,
+                detailFailedMissing: false,
+                initial: current,
+                coordinator: true,
+                canChange: session.canChange,
+                validWaitingCardIDs: validIDs
+            )
+            if auth.enabled, let card = current.waitingCardId {
                 messageContext.restoring = card
-            } else { openRecord(task) }
+            } else { openRecord(current) }
             return
         }
         Task {

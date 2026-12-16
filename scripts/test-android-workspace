@@ -296,9 +296,15 @@ def seed(host: Host, targets: dict, w: dict, nonce: str) -> None:
           lambda: not any(c["status"] == "working" for m in host.mates() for c in m["crew"]), 60)
 
 
+def tag_of(node: SnapshotNode) -> str:
+    """A node's whole test tag. lib.driver's short_id keeps only what follows the first '/', but Compose tags such as
+    filter-project/1 hold one; only an Android view id (package:id/name) drops its package."""
+    return node.resource_id.split(":id/", 1)[1] if ":id/" in node.resource_id else node.resource_id
+
+
 def innermost(snap: Snapshot, text: str, exact: bool = False) -> list[SnapshotNode]:
     """Visible nodes holding the words, outer wrappers of the same words dropped; the search field never counts."""
-    hits = [n for n in snap.nodes if n.short_id != "conversation-search" and not n.editable
+    hits = [n for n in snap.nodes if tag_of(n) != "conversation-search" and not n.editable
             and (n.text == text if exact else text.lower() in n.text.lower())]
 
     def holds(outer: SnapshotNode, inner: SnapshotNode) -> bool:
@@ -320,13 +326,14 @@ def newest_at_bottom(snap: Snapshot, texts: list[str]):
 
 def pending_entries(snap: Snapshot) -> list[SnapshotNode]:
     """The pending-ask-<id> cards, without their reason lines."""
-    return [n for n in snap.all_by_id_prefix("pending-ask-") if n.short_id != "pending-ask-reason"]
+    return [n for n in snap.nodes if tag_of(n).startswith("pending-ask-") and tag_of(n) != "pending-ask-reason"]
 
 
 class Journey:
     def __init__(self, device: Device, host: Host, timeout: float, settle: float) -> None:
         self.device, self.host, self.timeout, self.settle = device, host, timeout, settle
         self.last: Snapshot | None = None
+        self.density: int | None = None
 
     # Screen helpers -------------------------------------------------------------------------------------
 
@@ -340,7 +347,7 @@ class Journey:
         try:
             return until(what, seen, timeout or self.timeout)
         except Failure as failure:
-            tags = sorted({n.short_id for n in (self.last.nodes if self.last else []) if n.short_id})
+            tags = sorted({tag_of(n) for n in (self.last.nodes if self.last else []) if tag_of(n)})
             raise Failure(f"{failure}; visible tags: {tags[:40]}") from None
 
     def tag(self, tag: str, timeout: float | None = None) -> SnapshotNode:
@@ -365,21 +372,96 @@ class Journey:
         hits = {n.bounds for n in snap.nodes if inside(n) and n.text.strip() == text}
         return len(hits)
 
-    def focus(self, project: str) -> None:
+    def dp(self, value: float) -> int:
+        """Pixels for `value` dp at the emulator's density (its override when set), read once."""
+        if self.density is None:
+            found = re.findall(r"density: (\d+)", self.device.shell("wm", "density", check=False))
+            self.density = int(found[-1]) if found else 320
+        return round(value * self.density / 160)
+
+    @staticmethod
+    def filter_rows(snap: Snapshot) -> list[SnapshotNode]:
+        """Filter's project rows (filter-all, filter-global, filter-project/N), never the sheet or a paired-home row."""
+        return [n for n in snap.nodes if tag_of(n).startswith("filter-") and tag_of(n) != "filter-sheet"
+                and not tag_of(n).startswith("filter-home-")]
+
+    def swipe_sheet(self, sheet: SnapshotNode, up: bool) -> None:
+        x, top, bottom = sheet.bounds.center[0], sheet.bounds.y, sheet.bounds.bottom
+        low, high = bottom - (bottom - top) // 4, top + (bottom - top) // 4
+        start, end = (low, high) if up else (high, low)
+        self.device.shell("input", "swipe", str(x), str(start), str(x), str(end), "400")
+
+    def open_filter(self) -> None:
+        self.hide_keyboard()  # the keyboard would cover the half-height sheet's lower rows
         self.tap("project-filter")
-        self.tag("filter-sheet")
+        self.see("the Filter's rows", lambda s: s.by_id("filter-sheet") and self.filter_rows(s))
 
-        def row(snap: Snapshot):
-            rows = [n for n in snap.nodes if n.short_id.startswith("filter-") and n.short_id not in ("filter-sheet", "filter-all")]
-            return next((r for r in rows if self.within(snap, r, project)), None)
+    def pick_row(self, what: str, pick, later_first: bool = True) -> None:
+        """Taps the Filter row `pick(snap, rows)` names once at least 48 dp of it (all of a shorter row) lies clear of
+        the bottom 48 dp, where Android's navigation draws over the edge-to-edge sheet; scrolls the sheet otherwise,
+        first toward later rows unless told otherwise, then back."""
+        was = None
+        for attempt in range(10):
+            snap = self.look()
+            sheet = snap.by_id("filter-sheet")
+            if sheet:
+                row = pick(snap, self.filter_rows(snap))
+                if row:
+                    screen = max(n.bounds.bottom for n in snap.nodes)
+                    top = max(row.bounds.y, sheet.bounds.y)
+                    bottom = min(row.bounds.bottom, sheet.bounds.bottom, screen - self.dp(48))
+                    if bottom - top >= min(self.dp(48), row.bounds.height):
+                        self.device.shell("input", "tap", str(row.bounds.center[0]), str((top + bottom) // 2))
+                        return
+                    if was == row.bounds:  # the sheet scrolls no further
+                        raise Failure(f"{what} keeps only {max(0, bottom - top) * 160 // (self.density or 160)} dp "
+                                      "clear of the navigation bar, under the 48 dp a target needs")
+                    was = row.bounds
+                    self.swipe_sheet(sheet, up=row.bounds.y >= sheet.bounds.y)
+                else:
+                    self.swipe_sheet(sheet, up=(attempt < 5) == later_first)
+            elif opener := snap.by_id("project-filter"):  # a swipe past the top can drag the sheet closed
+                self.device.tap(opener)
+            time.sleep(0.5)
+        self.see(what, lambda s: None, 1)  # fails with the visible tags
 
-        self.device.tap(self.see(f"the {project} row in the filter", row))
+    def focus(self, project: str) -> None:
+        self.open_filter()
+
+        def named(snap: Snapshot, rows: list[SnapshotNode]):
+            hits = [r for r in rows if self.within(snap, r, project)]
+            if len(hits) > 1:
+                raise Failure(f"the Filter shows {len(hits)} rows named {project}")
+            return hits[0] if hits else None
+
+        self.pick_row(f"the {project} row in the filter", named)
         self.gone("filter-sheet")
 
     def focus_all(self) -> None:
-        self.tap("project-filter")
-        self.tap("filter-all")
+        self.open_filter()
+        self.pick_all()
+
+    def pick_all(self) -> None:
+        self.pick_row("All projects in the filter",
+                      lambda _snap, rows: next((r for r in rows if tag_of(r) == "filter-all"), None), later_first=False)
         self.gone("filter-sheet")
+
+    def filter_names(self) -> set[str]:
+        """Every row's words in the open Filter, scrolling it from top to bottom."""
+        names: set[str] = set()
+        for _ in range(8):
+            snap = self.look()
+            sheet = snap.by_id("filter-sheet")
+            if not sheet:
+                break
+            seen = {n.text.strip() for r in self.filter_rows(snap) for n in snap.nodes if n.text.strip()
+                    and r.bounds.x <= n.bounds.center[0] <= r.bounds.right and r.bounds.y <= n.bounds.center[1] <= r.bounds.bottom}
+            if seen <= names:
+                break
+            names |= seen
+            self.swipe_sheet(sheet, up=True)
+            time.sleep(0.5)
+        return names
 
     def open_conversation(self) -> SnapshotNode:
         self.tap("open-conversation")
@@ -480,7 +562,7 @@ class Journey:
         device.open_link(link)
         first = self.see("the workspace or Join confirmation",
                          lambda s: s.by_id("message-input") or s.by_id("join-confirm"))
-        if first.short_id == "join-confirm":
+        if tag_of(first) == "join-confirm":
             device.tap(first)
         self.tag("message-input")
         until("the coordinator to record one phone", lambda: len(host.phones()) == 1, self.timeout)
@@ -497,7 +579,7 @@ class Journey:
     def signed_out(self, texts: dict[str, str], why: str) -> None:
         # Removed or Join, never a workspace: take Join again, then reopen and stay on Join while nothing leaks.
         shown = self.see("the removed or Join screen", self.joined_out, self.timeout * 2)
-        if shown.short_id == "join-again":
+        if tag_of(shown) == "join-again":
             self.device.tap(shown)
         self.see("the Join screen", lambda s: self.joined_out(s) and any(s.by_id(t) for t in JOIN_TAGS))
         self.device.restart_app()
@@ -867,16 +949,13 @@ class Journey:
         self.steady(hold)
 
     def offered(self, removed: str, kept: str) -> None:
-        self.tap("project-filter")
-        sheet = self.tag("filter-sheet")
-        snap = self.look()
-        area = snap.by_id("filter-sheet") or sheet
-        if self.within(snap, area, removed):
+        self.open_filter()
+        names = self.filter_names()
+        if removed in names:
             raise Failure(f"the Filter still offers the removed {removed}")
-        if not self.within(snap, area, kept):
+        if kept not in names:
             raise Failure(f"the Filter no longer offers {kept}")
-        self.tap("filter-all")
-        self.gone("filter-sheet")
+        self.pick_all()
 
     def refused(self, text: str) -> None:
         """Opens Conversation on exactly one pending entry: the words, a non-empty reason inside it, and no Retry."""
@@ -888,7 +967,7 @@ class Journey:
                 return None
             card = cards[0].bounds
             return any((r.text or r.content_desc).strip() and card.x <= r.bounds.center[0] <= card.right
-                       and card.y <= r.bounds.center[1] <= card.bottom for r in snap.all_by_id_prefix("pending-ask-reason"))
+                       and card.y <= r.bounds.center[1] <= card.bottom for r in snap.nodes if tag_of(r) == "pending-ask-reason")
 
         self.see("the one refused entry with its reason", entry, self.timeout * 2)
         if self.last.by_id("retry-ask"):
@@ -1003,7 +1082,7 @@ def unsafe(xml: str) -> str | None:
         return "no readable screen"
     if set(re.findall(r'\bpackage="([^"]*)"', xml)) != {ANDROID_PACKAGE}:
         return "a screen that is not only Orbist's"
-    tags = {n.short_id for n in parse_uiautomator_xml(xml).nodes}
+    tags = {tag_of(n) for n in parse_uiautomator_xml(xml).nodes}
     if tags & set(JOIN_TAGS) or any(JOIN_WORDS & set(tag.split("-")) for tag in tags):
         return "a Join, invitation or pairing screen"
     if scrub(xml) != xml or re.search(r"orbist://|[?&](?:at|key|code)=", xml):
@@ -1038,7 +1117,7 @@ def keep(folder: Path, device: Device, host: Host | None) -> None:
         else:
             picture.unlink(missing_ok=True)
             if why != "a screen that is not only Orbist's" and "<hierarchy" in xml:
-                tags = sorted({n.short_id for n in parse_uiautomator_xml(xml).nodes if n.short_id})
+                tags = sorted({tag_of(n) for n in parse_uiautomator_xml(xml).nodes if tag_of(n)})
                 (folder / "screen-tags.txt").write_text(scrub("\n".join(tags)) + "\n")
             say(f"screen not kept: {why}")
         say(f"artifacts kept in {folder}")

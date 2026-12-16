@@ -152,4 +152,95 @@ struct PhoneWorkspaceTests {
         let focused = PhoneConversation.prioritizedWaiting([noteCard, decisionCard, otherProjectCard], focus: "project/1", board: board)
         #expect(focused.map(\.id) == ["c-dec", "c-note"])
     }
+
+    @Test func welcomeRejectsWhitespaceAndMalformedPairingIds() {
+        for bad in ["", "   ", "\n\t", " pair-1", "pair-1 ", "pair 1", "pair\u{0000}1"] {
+            let frame: [String: Any] = [
+                "t": "welcome",
+                "changes": [PhoneWorkspaceContract.orbistWorkspace],
+                "orbistPairingId": bad,
+            ]
+            #expect(PhoneWorkspaceWelcome.read(from: frame).orbistPairingId == nil)
+        }
+        let nonString: [String: Any] = [
+            "t": "welcome",
+            "changes": [PhoneWorkspaceContract.orbistWorkspace],
+            "orbistPairingId": 12345,
+        ]
+        #expect(PhoneWorkspaceWelcome.read(from: nonString).orbistPairingId == nil)
+    }
+
+    @Test func conversePayloadUsesImagesWireKeyAndOmitsNullOrEmptyFocus() {
+        let img: [String: Any] = ["data": "abc", "mimeType": "image/png"]
+        let payload = PhoneScopedQuery.conversePayload(
+            text: "Look at Observatory",
+            focusedProjectId: "project/1",
+            key: "ask-1",
+            replaces: "ask-0",
+            images: [img]
+        )
+        #expect(payload["text"] as? String == "Look at Observatory")
+        #expect(payload["focusedProjectId"] as? String == "project/1")
+        #expect(payload["key"] as? String == "ask-1")
+        #expect(payload["replaces"] as? String == "ask-0")
+        #expect((payload["images"] as? [[String: Any]])?.count == 1)
+        #expect(payload["pictures"] == nil)
+
+        let globalPayload = PhoneScopedQuery.conversePayload(text: "Hello", focusedProjectId: nil)
+        #expect(globalPayload["focusedProjectId"] == nil)
+        #expect(globalPayload["images"] == nil)
+    }
+
+    @Test func sampleProjectFocusNeverReadsOrWritesUserDefaults() throws {
+        let suite = "PhoneWorkspaceTests.sample.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        defaults.set("p-observatory", forKey: PhoneProjectFocus.savedKey + "sample")
+        #expect(PhoneProjectFocus.saved(computer: "sample", in: defaults) == nil)
+        PhoneProjectFocus.save("p-observatory", computer: "sample", in: defaults)
+        #expect(defaults.string(forKey: PhoneProjectFocus.savedKey + "sample") == "p-observatory")
+
+        PhoneProjectFocus.save("p-observatory", computer: "pin-real", in: defaults)
+        #expect(PhoneProjectFocus.saved(computer: "pin-real", in: defaults) == "p-observatory")
+    }
+
+    @Test func workspaceEventAndPreBoardDeferralPolicy() {
+        // Defer scoped reads before board only when workspace-v1 is active and a saved focus exists.
+        #expect(PhoneWorkspaceEventPolicy.shouldDeferScopedRead(
+            homeSupportsWorkspace: true, boardLoaded: false, savedProjectFocus: "p-1", channel: PhoneRequest.lastTurn.rawValue
+        ))
+        #expect(PhoneWorkspaceEventPolicy.shouldDeferScopedRead(
+            homeSupportsWorkspace: true, boardLoaded: false, savedProjectFocus: "p-1", channel: PhoneRequest.conversationState.rawValue
+        ))
+        #expect(!PhoneWorkspaceEventPolicy.shouldDeferScopedRead(
+            homeSupportsWorkspace: true, boardLoaded: false, savedProjectFocus: "p-1", channel: PhoneRequest.board.rawValue
+        ))
+        #expect(!PhoneWorkspaceEventPolicy.shouldDeferScopedRead(
+            homeSupportsWorkspace: true, boardLoaded: false, savedProjectFocus: nil, channel: PhoneRequest.lastTurn.rawValue
+        ))
+        #expect(!PhoneWorkspaceEventPolicy.shouldDeferScopedRead(
+            homeSupportsWorkspace: false, boardLoaded: false, savedProjectFocus: "p-1", channel: PhoneRequest.lastTurn.rawValue
+        ))
+        #expect(!PhoneWorkspaceEventPolicy.shouldDeferScopedRead(
+            homeSupportsWorkspace: true, boardLoaded: true, savedProjectFocus: "p-1", channel: PhoneRequest.lastTurn.rawValue
+        ))
+
+        // Nil focus (All projects) must refresh on scoped user_turn / firstmate_reply / task events.
+        #expect(PhoneWorkspaceEventPolicy.shouldRefreshOnConversationEvent(focus: nil, eventProjectId: "project/1"))
+        #expect(PhoneWorkspaceEventPolicy.shouldRefreshOnConversationEvent(focus: nil, eventProjectId: "global"))
+        #expect(PhoneWorkspaceEventPolicy.shouldRefreshOnConversationEvent(focus: nil, eventProjectId: nil))
+        #expect(PhoneWorkspaceEventPolicy.shouldRefreshOnConversationEvent(focus: "project/1", eventProjectId: "project/1"))
+        #expect(PhoneWorkspaceEventPolicy.shouldRefreshOnConversationEvent(focus: "project/1", eventProjectId: nil))
+        #expect(!PhoneWorkspaceEventPolicy.shouldRefreshOnConversationEvent(focus: "project/1", eventProjectId: "project/2"))
+        #expect(!PhoneWorkspaceEventPolicy.shouldRefreshOnConversationEvent(focus: "project/1", eventProjectId: "global"))
+
+        // Scoped idle on nil focus must re-read aggregate state; scoped busy on wrong focus must not supersede.
+        #expect(PhoneWorkspaceEventPolicy.firstmateState(focus: nil, eventProjectId: "project/1", busy: false) == .refreshAggregateState)
+        #expect(PhoneWorkspaceEventPolicy.firstmateState(focus: nil, eventProjectId: "project/1", busy: true) == .apply(busy: true, supersedePending: true))
+        #expect(PhoneWorkspaceEventPolicy.firstmateState(focus: nil, eventProjectId: nil, busy: false) == .apply(busy: false, supersedePending: true))
+        #expect(PhoneWorkspaceEventPolicy.firstmateState(focus: "project/1", eventProjectId: "project/2", busy: true) == .ignore)
+        #expect(PhoneWorkspaceEventPolicy.firstmateState(focus: "project/1", eventProjectId: nil, busy: false) == .ignore)
+        #expect(PhoneWorkspaceEventPolicy.firstmateState(focus: "project/1", eventProjectId: "project/1", busy: false) == .apply(busy: false, supersedePending: true))
+    }
 }

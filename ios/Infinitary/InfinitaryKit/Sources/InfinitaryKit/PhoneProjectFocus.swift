@@ -154,10 +154,12 @@ public enum PhoneProjectFocus {
     /// The captain's answer "Its own, saved on the phone for each computer": one focus per kept computer, by its pin,
     /// kept on the phone alone; nothing is written to the computer.
     public static func saved(computer pin: String, in defaults: UserDefaults = .standard) -> String? {
-        defaults.string(forKey: savedKey + pin)
+        guard pin != "sample" else { return nil }
+        return defaults.string(forKey: savedKey + pin)
     }
 
     public static func save(_ focus: String?, computer pin: String, in defaults: UserDefaults = .standard) {
+        guard pin != "sample" else { return }
         if let focus { defaults.set(focus, forKey: savedKey + pin) } else { defaults.removeObject(forKey: savedKey + pin) }
     }
 

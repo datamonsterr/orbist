@@ -158,7 +158,7 @@ final class PhoneSampleHome: @unchecked Sendable {
             let roundId = String(rounds.count)
             roundScopes[roundId] = scope
             rounds.append(["id": roundId, "kind": "message", "at": at, "you": you, "reply": reply])
-            return [result(["ok": true]), push("inf:event", ["type": "firstmate_reply"])]
+            return [result(["ok": true]), push("inf:event", ["type": "firstmate_reply", "projectId": scope])]
         default: break
         }
         return [["t": "result", "id": id, "ok": false, "error": ["message": PhoneMessages.phoneSampleRefused()]]]

@@ -25,12 +25,19 @@ public struct PhoneWorkspaceWelcome: Equatable, Sendable {
     public static func read(from frame: [String: Any]) -> PhoneWorkspaceWelcome {
         let listed = Set(PhoneChangeNames.listed(inWelcome: frame))
         let rawID = frame["orbistPairingId"] as? String
-        let pairingID = rawID.flatMap { $0.isEmpty ? nil : $0 }
+        let pairingID = rawID.flatMap { isValidPairingId($0) ? $0 : nil }
         return PhoneWorkspaceWelcome(
             hasOrbistWorkspace: listed.contains(PhoneWorkspaceContract.orbistWorkspace),
             hasOrbistKeyedAsks: listed.contains(PhoneWorkspaceContract.orbistKeyedAsks),
             orbistPairingId: pairingID
         )
+    }
+
+    private static func isValidPairingId(_ id: String) -> Bool {
+        guard !id.isEmpty else { return false }
+        return !id.unicodeScalars.contains {
+            CharacterSet.whitespacesAndNewlines.contains($0) || CharacterSet.controlCharacters.contains($0)
+        }
     }
 }
 
@@ -47,16 +54,63 @@ public enum PhoneScopedQuery {
         focusedProjectId: String?,
         key: String? = nil,
         replaces: String? = nil,
-        pictures: [[String: Any]] = [],
-        files: [[String: Any]] = []
+        images: [[String: Any]] = []
     ) -> [String: Any] {
         var payload: [String: Any] = ["text": text]
-        if let focusedProjectId { payload["focusedProjectId"] = focusedProjectId }
+        if let focusedProjectId, !focusedProjectId.isEmpty { payload["focusedProjectId"] = focusedProjectId }
         if let key, !key.isEmpty { payload["key"] = key }
         if let replaces, !replaces.isEmpty { payload["replaces"] = replaces }
-        if !pictures.isEmpty { payload["pictures"] = pictures }
-        if !files.isEmpty { payload["files"] = files }
+        if !images.isEmpty { payload["images"] = images }
         return payload
+    }
+}
+
+/// Pure scope/event policy for workspace-v1 sessions, shared by `ReadOnlySession` and portable unit tests.
+public enum PhoneWorkspaceEventPolicy {
+    public enum FirstmateStateEffect: Equatable, Sendable {
+        case apply(busy: Bool, supersedePending: Bool)
+        case refreshAggregateState
+        case ignore
+    }
+
+    /// Defer scoped `lastTurn` and `conversationState` until the initial board reconciles a saved focus.
+    public static func shouldDeferScopedRead(
+        homeSupportsWorkspace: Bool,
+        boardLoaded: Bool,
+        savedProjectFocus: String?,
+        channel: String
+    ) -> Bool {
+        guard homeSupportsWorkspace, !boardLoaded, savedProjectFocus != nil else { return false }
+        return channel == PhoneRequest.lastTurn.rawValue || channel == PhoneRequest.conversationState.rawValue
+    }
+
+    /// All projects (`focus == nil`) refreshes on any `user_turn` / `firstmate_reply`; focused views ignore other scopes.
+    public static func shouldRefreshOnConversationEvent(focus: String?, eventProjectId: String?) -> Bool {
+        guard let focus else { return true }
+        return eventProjectId == nil || eventProjectId == focus
+    }
+
+    /// All projects refreshes on any task/board event; focused views ignore events for other projects.
+    public static func shouldRefreshOnTaskEvent(focus: String?, eventProjectId: String?) -> Bool {
+        guard let focus else { return true }
+        return eventProjectId == nil || eventProjectId == focus
+    }
+
+    /// Decides how a workspace-v1 `firstmate_state` event updates busy state and pending reads.
+    public static func firstmateState(
+        focus: String?,
+        eventProjectId: String?,
+        busy: Bool
+    ) -> FirstmateStateEffect {
+        if let focus {
+            guard eventProjectId == focus else { return .ignore }
+            return .apply(busy: busy, supersedePending: true)
+        }
+        if eventProjectId != nil, !busy {
+            // One project becoming idle does not prove other projects are idle; re-read aggregate state.
+            return .refreshAggregateState
+        }
+        return .apply(busy: busy, supersedePending: true)
     }
 }
 

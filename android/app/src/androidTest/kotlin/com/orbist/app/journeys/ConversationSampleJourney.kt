@@ -68,7 +68,8 @@ class ConversationSampleJourney {
         assertNoHome("before the sample opens")
         waitFor("the first screen or a sample left open") { exists(hasTestTag("open-sample")) || sampleOpen() }
         leaveSample()
-        compose.onNodeWithTag("open-sample").performClick()
+        // The first screen scrolls, and on a short window or with large text the sample's button sits below its fold.
+        compose.onNodeWithTag("open-sample").performScrollTo().performClick()
         waitFor("the sample's photo card") { exists(photo) }
     }
 
@@ -174,6 +175,7 @@ class ConversationSampleJourney {
      * cannot fake a pass.
      */
     @Test fun searchStaysAboveTheKeyboardOnItsSide() {
+        var failure: Throwable? = null
         try {
             device.setOrientationLeft()
             waitFor("the window on its side") {
@@ -200,11 +202,27 @@ class ConversationSampleJourney {
             waitFor("Clear to empty the search") { fieldText("conversation-search") == "" }
             waitFor("the result for nothing to go") { !exists(hasTestTag("conversation-no-matches")) }
             assertFalse("Clear leaves with the words", exists(hasTestTag("conversation-clear-search")))
+        } catch (error: Throwable) {
+            failure = error
+            throw error
         } finally {
-            runCatching { device.setOrientationNatural() }
-            runCatching { device.unfreezeRotation() }
-            runCatching { waitFor("the window upright again") { device.displayWidth < device.displayHeight } }
+            upright(failure)
         }
+    }
+
+    /**
+     * Turns the phone upright and frees its rotation, trying every step. A step that fails joins the case's own failure
+     * when there is one, so neither hides the other, and fails the case when it otherwise passed.
+     */
+    private fun upright(failure: Throwable?) {
+        val steps = listOf(
+            { device.setOrientationNatural() },
+            { device.unfreezeRotation() },
+            { waitFor("the window upright again") { device.displayWidth < device.displayHeight } },
+        )
+        val problems = steps.mapNotNull { step -> runCatching(step).exceptionOrNull() }
+        if (failure != null) problems.forEach(failure::addSuppressed)
+        else problems.firstOrNull()?.let { first -> problems.drop(1).forEach(first::addSuppressed); throw first }
     }
 
     /**

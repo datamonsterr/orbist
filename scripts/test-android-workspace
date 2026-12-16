@@ -1,0 +1,552 @@
+#!/usr/bin/env python3
+"""Installed-APK journey: one Android emulator against a private, disposable orbist-headless coordinator.
+
+The journey pairs by a one-use link, focuses the empty Moonrise project, sends and finds a message in
+Conversation, stops only its own coordinator, explicitly queues a second message in Moonrise while
+disconnected, keeps an ordinary unsent draft in Harbor, restarts the phone process and the coordinator
+with the same state, checks both asks reach Moonrise exactly once and the draft never leaves the phone,
+reconnects twice without repeats, checks the pending list clears, optionally stops and continues a
+crewmate, revokes the phone through the local API and expects the Join screen.
+
+It never builds or installs anything. Install the APK first, then run:
+
+    scripts/test-android-workspace --serial emulator-5554 --disposable-phone \
+        --headless target/debug/orbist-headless
+
+--disposable-phone confirms the emulator may lose its Orbist app data (pm clear dev.orbist.android).
+Physical devices are refused. Nothing else on the device or the computer is touched.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import secrets as tokens
+import shutil
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / ".agents/skills/mobile-test/scripts"))
+from lib.config import ANDROID_ACTIVITY, ANDROID_PACKAGE, find_adb, redact  # noqa: E402
+from lib.driver import Snapshot, SnapshotNode, escape_adb_text, parse_uiautomator_xml  # noqa: E402
+
+SERIAL = re.compile(r"emulator-\d+")
+JOIN_TAGS = ("join-paste-field", "join-nearby", "get-orbist", "join-by-address")
+SECRETS: list[str] = []
+
+
+class Refusal(Exception):
+    """A safeguard refused to run; nothing was changed."""
+
+
+class Failure(Exception):
+    """The journey did not behave as expected."""
+
+
+def say(text: str) -> None:
+    print(redact(text, SECRETS), flush=True)
+
+
+class Device:
+    """A minimal ADB client bound to one explicit emulator serial."""
+
+    def __init__(self, adb: str, serial: str) -> None:
+        self.adb, self.serial = adb, serial
+
+    def run(self, *args: str, timeout: float = 30, stdin: bytes | None = None, check: bool = True) -> str:
+        what = " ".join(args[:2])
+        try:
+            done = subprocess.run(
+                [self.adb, "-s", self.serial, *args], input=stdin, capture_output=True, timeout=timeout
+            )
+        except subprocess.TimeoutExpired:
+            raise Failure(f"adb {what} timed out after {timeout:.0f}s") from None
+        out = done.stdout.decode("utf-8", "replace")
+        if check and done.returncode != 0:
+            detail = redact(done.stderr.decode("utf-8", "replace").strip()[-300:], SECRETS)
+            raise Failure(f"adb {what} failed (exit {done.returncode}): {detail}")
+        return out
+
+    def shell(self, *args: str, timeout: float = 30, check: bool = True) -> str:
+        return self.run("shell", *args, timeout=timeout, check=check)
+
+    def snapshot(self) -> Snapshot:
+        xml = self.run("exec-out", "uiautomator", "dump", "/dev/tty", timeout=20, check=False)
+        return parse_uiautomator_xml(xml if "<hierarchy" in xml else "")
+
+    def tap(self, node: SnapshotNode) -> None:
+        x, y = node.bounds.center
+        self.shell("input", "tap", str(x), str(y))
+
+    def type(self, text: str) -> None:
+        self.shell("input", "text", escape_adb_text(text))
+
+    def back(self) -> None:
+        self.shell("input", "keyevent", "KEYCODE_BACK")
+
+    def open_link(self, link: str) -> None:
+        # The link carries the pairing key and code: send it on stdin so it never appears in a command line.
+        component = f"{ANDROID_PACKAGE}/{ANDROID_ACTIVITY}"
+        quoted = "'" + link.replace("'", "'\\''") + "'"
+        command = f"am start -W -a android.intent.action.VIEW -n {component} -d {quoted}\n"
+        out = self.run("shell", "sh", stdin=command.encode(), timeout=90)
+        if "Status: ok" not in out:
+            raise Failure("the join link did not open the Orbist activity")
+
+    def restart_app(self) -> None:
+        self.shell("am", "force-stop", ANDROID_PACKAGE)
+        self.shell("am", "start", "-W", "-n", f"{ANDROID_PACKAGE}/{ANDROID_ACTIVITY}", timeout=60)
+
+    def screenshot(self, path: Path) -> None:
+        path.write_bytes(subprocess.run([self.adb, "-s", self.serial, "exec-out", "screencap", "-p"],
+                                        capture_output=True, timeout=30).stdout)
+
+
+class Host:
+    """The private coordinator: its own folder, socket, state, confined programs and loopback phone port."""
+
+    def __init__(self, binary: Path, root: Path, port: int) -> None:
+        self.binary, self.root, self.port = binary, root, port
+        self.state, self.programs, self.home = root / "state", root / "programs", root / "home"
+        self.log = root / "coordinator.log"
+        self.hold = root / "hold"
+        self.process: subprocess.Popen[bytes] | None = None
+        for folder in (self.programs, self.home, root / "work/Moonrise", root / "work/Harbor"):
+            folder.mkdir(parents=True)
+        # The crewmate stand-in: answers --version, then idles only while the hold file exists.
+        dummy = self.programs / "claude"
+        dummy.write_text(
+            '#!/bin/sh\n[ "$1" = --version ] && echo 9.9 && exit 0\nread line\n'
+            f"while [ -e '{self.hold}' ]; do /bin/sleep 1; done\nexit 0\n"
+        )
+        dummy.chmod(0o755)
+
+    def start(self, timeout: float) -> None:
+        argv = [str(self.binary), "coordinator", "--node", "loopback", "--name", "desk", "--tailnet", "acme",
+                "--port", "0", "--state", str(self.state), "--confine-programs", str(self.programs),
+                "--phone-listen", f"127.0.0.1:{self.port}"]
+        env = {"HOME": str(self.home), "PATH": "/usr/bin:/bin", "TMPDIR": str(self.root)}
+        with self.log.open("ab") as log:
+            self.process = subprocess.Popen(argv, cwd=self.root, env=env, stdin=subprocess.DEVNULL, stdout=log,
+                                            stderr=subprocess.STDOUT, start_new_session=True)
+
+        def ready() -> bool:
+            if self.process.poll() is not None:
+                raise Failure(f"the coordinator exited with code {self.process.returncode}")
+            try:
+                self.call("view")
+                with socket.create_connection(("127.0.0.1", self.port), timeout=2):
+                    return True
+            except OSError:
+                return False
+
+        until("the coordinator and its phone port", ready, timeout)
+
+    def stop(self) -> None:
+        process, self.process = self.process, None
+        if process is None or process.poll() is not None:
+            return
+        try:
+            self.call("shutdown")
+            process.wait(timeout=30)
+        except (OSError, Failure, subprocess.TimeoutExpired):
+            pass
+        for sig in (signal.SIGTERM, signal.SIGKILL):
+            try:
+                os.killpg(process.pid, sig)
+                process.wait(timeout=10)
+            except (ProcessLookupError, subprocess.TimeoutExpired):
+                pass
+
+    def call(self, op: str, **body: object) -> dict:
+        data = {"type": op, **({"body": body} if body else {})}
+        message = json.dumps(data).encode()
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as line:
+            line.settimeout(90)
+            line.connect(str(self.state / "local.sock"))
+            line.sendall(struct.pack(">I", len(message)) + message)
+            with line.makefile("rb") as reply:
+                head = reply.read(4)
+                if len(head) != 4:
+                    raise OSError("the local socket closed")
+                return json.loads(reply.read(struct.unpack(">I", head)[0]))
+
+    def done(self, op: str, **body: object) -> dict:
+        reply = self.call(op, **body)
+        if reply.get("type") == "refused":
+            raise Failure(f"{op} was refused: {redact(str(reply.get('body')), SECRETS)}")
+        return reply
+
+    def said(self, text: str, project: str | None = None) -> int:
+        # Each project has its own mate, so a mate's history is that project's asks.
+        mates = self.done("view")["body"]["mates"]
+        return sum(entry == text for m in mates if project in (None, m["name"]) for entry in m["history"])
+
+    def crew(self, title: str) -> str | None:
+        mates = self.done("view")["body"]["mates"]
+        return next((c["status"] for m in mates for c in m["crew"] if c["title"] == title), None)
+
+    def phones(self) -> list[str]:
+        records = self.done("records", scope="engine")["body"]["records"]
+        return [r["value"]["pin"] for r in records if r["key"].startswith("phone/device/")]
+
+
+def until(what: str, check, timeout: float, poll: float = 0.5):
+    deadline = time.monotonic() + timeout
+    while True:
+        found = check()
+        if found:
+            return found
+        if time.monotonic() > deadline:
+            raise Failure(f"timed out after {timeout:.0f}s waiting for {what}")
+        time.sleep(poll)
+
+
+class Journey:
+    def __init__(self, device: Device, host: Host, timeout: float, settle: float) -> None:
+        self.device, self.host, self.timeout, self.settle = device, host, timeout, settle
+        self.last: Snapshot | None = None
+
+    # Screen helpers -------------------------------------------------------------------------------------
+
+    def look(self) -> Snapshot:
+        self.last = self.device.snapshot()
+        return self.last
+
+    def see(self, what: str, check, timeout: float | None = None):
+        def seen():
+            return check(self.look())
+        try:
+            return until(what, seen, timeout or self.timeout)
+        except Failure as failure:
+            tags = sorted({n.short_id for n in (self.last.nodes if self.last else []) if n.short_id})
+            raise Failure(f"{failure}; visible tags: {tags[:40]}") from None
+
+    def tag(self, tag: str, timeout: float | None = None) -> SnapshotNode:
+        return self.see(f"tag {tag}", lambda s: s.by_id(tag), timeout)
+
+    def gone(self, tag: str) -> None:
+        self.see(f"tag {tag} to go", lambda s: s.by_id(tag) is None)
+
+    def tap(self, tag: str) -> None:
+        self.device.tap(self.tag(tag))
+
+    def write(self, tag: str, text: str) -> None:
+        self.tap(tag)
+        self.device.type(text)
+        self.see(f"{tag} to hold the typed words", lambda s: s.by_id(tag) and s.by_text(text))
+
+    @staticmethod
+    def within(snap: Snapshot, area: SnapshotNode, text: str) -> int:
+        def inside(node: SnapshotNode) -> bool:
+            x, y = node.bounds.center
+            return area.bounds.x <= x <= area.bounds.right and area.bounds.y <= y <= area.bounds.bottom
+        hits = {n.bounds for n in snap.nodes if inside(n) and n.text.strip() == text}
+        return len(hits)
+
+    def focus(self, project: str) -> None:
+        self.tap("project-filter")
+        self.tag("filter-sheet")
+
+        def row(snap: Snapshot):
+            rows = [n for n in snap.nodes if n.short_id.startswith("filter-") and n.short_id not in ("filter-sheet", "filter-all")]
+            return next((r for r in rows if self.within(snap, r, project)), None)
+
+        self.device.tap(self.see(f"the {project} row in the filter", row))
+        self.gone("filter-sheet")
+
+    def open_conversation(self) -> SnapshotNode:
+        self.tap("open-conversation")
+        return self.tag("conversation-sheet")
+
+    def close_conversation(self) -> None:
+        self.device.back()
+        self.see("Conversation to close", lambda s: s.by_id("conversation-sheet") is None and s.by_id("message-input"))
+
+    def shown_once(self, project: str, present: list[str], absent: list[str]) -> None:
+        self.focus(project)
+        self.open_conversation()
+
+        def counted(snap: Snapshot):
+            sheet = snap.by_id("conversation-sheet")
+            return sheet and all(self.within(snap, sheet, t) == 1 for t in present) and not any(
+                self.within(snap, sheet, t) for t in absent)
+
+        self.see(f"{project} Conversation to show {len(present)} ask(s) once each and none of {len(absent)} others", counted)
+        self.close_conversation()
+
+    def in_reach(self) -> None:
+        self.see("the phone to be in reach", lambda s: s.by_id("reach-line") is None and s.by_id("message-input"),
+                 self.timeout * 2)
+
+    def out_of_reach(self) -> None:
+        self.tag("reach-line", self.timeout * 2)
+
+    def counts(self, texts: dict[str, str], why: str) -> None:
+        seen = {name: (self.host.said(text), self.host.said(text, "Moonrise")) for name, text in texts.items()}
+        wanted = {name: (0, 0) if name == "draft" else (1, 1) for name in texts}
+        if seen != wanted:
+            raise Failure(f"{why}: (anywhere, in Moonrise) counts are {seen}, expected {wanted}")
+
+    def steady(self, texts: dict[str, str], why: str) -> None:
+        # A negative check: keep reading for the settle window so a late repeat cannot slip through.
+        deadline = time.monotonic() + self.settle
+        while True:
+            self.counts(texts, why)
+            if time.monotonic() > deadline:
+                return
+            time.sleep(1)
+
+    # The journey ----------------------------------------------------------------------------------------
+
+    def run(self, crew: bool) -> None:
+        nonce = tokens.token_hex(3)
+        fresh, queued, draft = f"moonrise fresh {nonce}", f"moonrise queued {nonce}", f"harbor draft {nonce}"
+        texts = {"fresh": fresh, "queued": queued, "draft": draft}
+        host, device = self.host, self.device
+
+        step("reset the disposable Orbist app data")
+        device.shell("am", "force-stop", ANDROID_PACKAGE)
+        device.shell("pm", "clear", ANDROID_PACKAGE)
+
+        step("start the private coordinator with Moonrise and Harbor")
+        host.start(self.timeout)
+        for name, goal in (("Moonrise", "Garden"), ("Harbor", "Boats")):
+            host.done("add_project", folder=str(host.root / "work" / name), goal=goal)
+
+        step("pair by a one-use link")
+        link = host.done("invite_phone")["body"]["link"]
+        SECRETS.extend([link, *re.findall(r"(?:key|code)=([^&]+)", link)])
+        at = re.search(r"[?&]at=([^&]+)", link)
+        if not at or at.group(1) != f"127.0.0.1:{host.port}":
+            raise Failure("the invitation does not point at the private loopback phone port")
+        device.open_link(link)
+        first = self.see("the workspace or Join confirmation",
+                         lambda s: s.by_id("message-input") or s.by_id("join-confirm"))
+        if first.short_id == "join-confirm":
+            device.tap(first)
+        self.tag("message-input")
+        until("the coordinator to record one phone", lambda: len(host.phones()) == 1, self.timeout)
+
+        step("focus Moonrise and send a fresh message")
+        self.focus("Moonrise")
+        self.write("message-input", fresh)
+        self.tap("send-button")
+        until("the fresh message to reach the coordinator", lambda: host.said(fresh, "Moonrise") == 1, self.timeout)
+
+        step("search Conversation")
+        self.open_conversation()
+        self.tap("conversation-search")
+        device.type(nonce)
+        self.see("a matching round", lambda s: s.by_text(fresh))
+        self.tap("conversation-clear-search")
+        self.close_conversation()
+
+        step("take the computer offline and queue a second message in Moonrise")
+        host.stop()
+        self.out_of_reach()
+        self.write("message-input", queued)
+        self.tap("queue-ask")
+        self.check_pending(queued, pending=True)
+
+        step("leave an ordinary unsent draft in Harbor")
+        self.focus("Harbor")
+        self.write("message-input", draft)
+
+        step("restart the phone process while the computer is offline")
+        device.restart_app()
+        self.tag("message-input")
+        self.focus("Moonrise")
+        self.check_pending(queued, pending=True)
+
+        step("restart the computer with the same state")
+        host.start(self.timeout)
+        self.in_reach()
+        until("the queued message to reach the coordinator", lambda: host.said(queued, "Moonrise") == 1, self.timeout * 2)
+        self.steady(texts, "after the first reconnect")
+        self.shown_once("Moonrise", [fresh, queued], [draft])
+        self.shown_once("Harbor", [], [fresh, queued])
+
+        for turn in (1, 2):
+            step(f"reconnect again ({turn} of 2) without repeats")
+            host.stop()
+            self.out_of_reach()
+            host.start(self.timeout)
+            self.in_reach()
+            self.steady(texts, f"after reconnect {turn}")
+        self.focus("Moonrise")
+        self.check_pending(queued, pending=False)
+        self.counts(texts, "after the pending list cleared")
+
+        if crew:
+            self.crewmate(nonce)
+        else:
+            step("crewmate Stop and Continue: excluded by --no-crew")
+
+        step("revoke the phone through the local API and return to Join")
+        pins = host.phones()
+        if len(pins) != 1:
+            raise Failure(f"expected one paired phone, found {len(pins)}")
+        SECRETS.extend(pins)
+        host.done("remove_phone", device=pins[0])
+        self.see("the Join screen", lambda s: any(s.by_id(t) for t in JOIN_TAGS), self.timeout * 2)
+        if host.phones():
+            raise Failure("the coordinator still lists the revoked phone")
+
+    def check_pending(self, text: str, pending: bool) -> None:
+        self.open_conversation()
+        if pending:
+            self.see("the queued entry under pending asks", lambda s: s.by_id("pending-asks") and s.by_text(text))
+        else:
+            self.see("the pending list to clear", lambda s: s.by_id("conversation-sheet") and s.by_id("pending-asks") is None)
+        self.close_conversation()
+
+    def crewmate(self, nonce: str) -> None:
+        host, device = self.host, self.device
+        title = f"crew check {nonce}"
+        step("find a working task and stop it from Crewmate")
+        host.hold.touch()
+        self.write("message-input", title)
+        self.tap("send-button")
+        until("the crewmate to work", lambda: host.crew(title) == "working", self.timeout)
+        self.tap("tab-tasks")
+        self.tap("tasks-search-open")
+        self.write("tasks-search", nonce)
+        device.tap(self.see("the task found by search", lambda s: s.by_text(title)))
+        self.tag("task-record")
+        self.tap("record-tab-crewmate")
+        self.tap("crewmate-stop")
+        self.confirm()
+        until("the crewmate to stop", lambda: host.crew(title) == "failed", self.timeout)
+
+        step("continue the stopped task from Info")
+        self.tap("record-tab-info")
+        self.tap("record-continue")
+        self.confirm()
+        until("the crewmate to work again", lambda: host.crew(title) == "working", self.timeout)
+        self.tap("record-tab-crewmate")
+        self.tap("crewmate-stop")
+        self.confirm()
+        until("the crewmate to stop again", lambda: host.crew(title) == "failed", self.timeout)
+        host.hold.unlink()
+        device.back()
+        self.gone("task-record")
+        self.tap("tab-home")
+
+    def confirm(self) -> None:
+        # A confirmation is optional: take it when it shows, without waiting a fixed time when it does not.
+        try:
+            self.tap_soon("row-ask-confirm")
+        except Failure:
+            pass
+
+    def tap_soon(self, tag: str) -> None:
+        self.device.tap(self.see(f"tag {tag}", lambda s: s.by_id(tag), 4))
+
+
+def step(text: str) -> None:
+    say(f"-- {text}")
+
+
+def free_port() -> int:
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+def preflight(args: argparse.Namespace) -> tuple[Device, Path]:
+    if not SERIAL.fullmatch(args.serial):
+        raise Refusal("--serial must name an emulator as emulator-<digits>; physical devices are refused")
+    if not args.disposable_phone:
+        raise Refusal("pass --disposable-phone to confirm this emulator's Orbist app data may be cleared")
+    binary = Path(args.headless).resolve()
+    if not (binary.is_file() and os.access(binary, os.X_OK)):
+        raise Refusal(f"no executable coordinator at {binary}; build it first (this script never builds)")
+    adb = args.adb or find_adb()
+    if not adb:
+        raise Refusal("adb not found")
+    device = Device(adb, args.serial)
+    if device.run("get-state", timeout=10, check=False).strip() != "device":
+        raise Refusal(f"{args.serial} is not an attached, ready device")
+    qemu = {device.shell("getprop", p, timeout=10, check=False).strip() for p in ("ro.kernel.qemu", "ro.boot.qemu")}
+    if "1" not in qemu:
+        raise Refusal(f"{args.serial} does not report the emulator property; refusing")
+    if "package:" not in device.shell("pm", "path", ANDROID_PACKAGE, timeout=15, check=False):
+        raise Refusal(f"{ANDROID_PACKAGE} is not installed on {args.serial}; install the APK first")
+    return device, binary
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0],
+                                     formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__.split("\n\n", 1)[1])
+    parser.add_argument("--serial", required=True, help="explicit emulator serial, emulator-<digits>")
+    parser.add_argument("--disposable-phone", action="store_true",
+                        help="confirm the emulator's Orbist app data may be cleared")
+    parser.add_argument("--headless", default=str(ROOT / "target/debug/orbist-headless"),
+                        help="prebuilt orbist-headless binary (default: target/debug/orbist-headless)")
+    parser.add_argument("--adb", help="adb binary (default: found on PATH or in the Android SDK)")
+    parser.add_argument("--timeout", type=float, default=120, help="seconds for each wait (rejoin waits double)")
+    parser.add_argument("--settle", type=float, default=8, help="seconds to watch for repeats after each reconnect")
+    parser.add_argument("--no-crew", action="store_true", help="exclude the crewmate Stop and Continue steps")
+    parser.add_argument("--artifacts", type=Path, help="folder for a redacted log, UI dump and screenshot on failure")
+    args = parser.parse_args()
+
+    try:
+        device, binary = preflight(args)
+    except (Refusal, Failure) as refusal:
+        say(f"refused: {refusal}")
+        return 2
+
+    root = Path(tempfile.mkdtemp(prefix="oaw-", dir="/tmp" if os.name == "posix" else None))
+    reversed_port: int | None = None
+    host: Host | None = None
+    try:
+        port = free_port()
+        if f"tcp:{port}" in device.run("reverse", "--list", timeout=10).split():
+            raise Refusal(f"tcp:{port} is already reversed on {args.serial}; refusing to reuse it")
+        host = Host(binary, root, port)
+        device.run("reverse", f"tcp:{port}", f"tcp:{port}", timeout=10)
+        reversed_port = port
+        Journey(device, host, args.timeout, args.settle).run(crew=not args.no_crew)
+        say("PASS: installed Android workspace journey")
+        return 0
+    except Refusal as refusal:
+        say(f"refused: {refusal}")
+        return 2
+    except Exception as failure:  # report every failure redacted, then clean up
+        say(f"FAIL: {type(failure).__name__}: {failure}")
+        if args.artifacts:
+            keep(args.artifacts, device, host)
+        return 1
+    finally:
+        if host:
+            host.stop()
+        if reversed_port is not None:
+            device.run("reverse", "--remove", f"tcp:{reversed_port}", timeout=10, check=False)
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def keep(folder: Path, device: Device, host: Host | None) -> None:
+    folder.mkdir(parents=True, exist_ok=True)
+    try:
+        if host and host.log.exists():
+            (folder / "coordinator.log").write_text(redact(host.log.read_text("utf-8", "replace"), SECRETS))
+        xml = device.run("exec-out", "uiautomator", "dump", "/dev/tty", timeout=20, check=False)
+        (folder / "screen.xml").write_text(redact(xml, SECRETS))
+        device.screenshot(folder / "screen.png")
+        say(f"artifacts kept in {folder}")
+    except (OSError, Failure, subprocess.TimeoutExpired) as error:
+        say(f"could not keep every artifact: {error}")
+
+
+if __name__ == "__main__":
+    sys.exit(main())

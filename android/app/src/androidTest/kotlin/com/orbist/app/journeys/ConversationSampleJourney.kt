@@ -1,5 +1,6 @@
 package com.orbist.app.journeys
 
+import android.view.KeyEvent
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeTimeoutException
@@ -14,9 +15,15 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.orbist.app.JoinedStore
 import com.orbist.app.MainActivity
+import com.orbist.app.PhoneKeys
+import com.orbist.kit.PhoneKeptMacs
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -24,6 +31,8 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.File
+import java.security.KeyStore
 
 /**
  * Conversation and project scope in the sample (design/gpui-redesign/design.md, "Home and scope" and "Conversation";
@@ -35,17 +44,34 @@ import org.junit.runner.RunWith
  *
  * Run: `adb shell am instrument -w -e class com.orbist.app.journeys.ConversationSampleJourney
  * dev.orbist.android.test/androidx.test.runner.AndroidJUnitRunner` on an emulator with the app's data cleared.
+ *
+ * Each case stands alone. The sample outlives the Activity the rule recreates for every case, so a case starts by
+ * leaving any sample still open, with its keyboard and sheets put away, and opening a new one; and it ends by leaving
+ * it again. A joined computer stops every case before the sample opens, so no case can reach a real home.
  */
 @RunWith(AndroidJUnit4::class)
 class ConversationSampleJourney {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
 
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val photo = hasTestTag("card-sample-photo")
 
     @Before fun openSample() {
-        waitFor("the first screen") { exists(hasTestTag("open-sample")) }
+        assertNoHome("before the sample opens")
+        waitFor("the first screen or a sample left open") { exists(hasTestTag("open-sample")) || sampleOpen() }
+        leaveSample()
         compose.onNodeWithTag("open-sample").performClick()
         waitFor("the sample's photo card") { exists(photo) }
+    }
+
+    @After fun closeSample() {
+        try {
+            leaveSample()
+        } finally {
+            assertNoHome("after the case")
+            val keys = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+            assertFalse("The sample made no phone key", keys.containsAlias(PhoneKeys.ALIAS))
+        }
     }
 
     @Test fun conversationOpensBeforeFirstSendAndLeadsToTheWaitingQuestion() {
@@ -146,10 +172,57 @@ class ConversationSampleJourney {
 
     /** Picks a project, or all projects, in the Filter sheet, which closes on the pick. */
     private fun choose(project: String) {
+        hideKeyboard()
         compose.onNodeWithTag("project-filter").performClick()
         waitFor("the Filter sheet") { exists(hasTestTag("filter-sheet")) }
         compose.onNodeWithTag("filter-$project").performScrollTo().performClick()
         waitFor("the Filter sheet to close") { !exists(hasTestTag("filter-sheet")) }
+    }
+
+    private fun sampleOpen(): Boolean = exists(hasTestTag("leave-sample")) || exists(hasTestTag("message-input"))
+
+    /** Leaves a sample still open, once its keyboard and sheets are put away, and waits for the first screen. */
+    private fun leaveSample() {
+        if (!sampleOpen()) return
+        hideKeyboard()
+        closeSheets()
+        waitFor("Leave the sample") { exists(hasTestTag("leave-sample")) }
+        compose.onNodeWithTag("leave-sample").performClick()
+        waitFor("the first screen after leaving the sample") { exists(hasTestTag("open-sample")) && !sampleOpen() }
+    }
+
+    /**
+     * Closes open sheets with Back, one press at a time: a second press sent while a sheet still slides away would reach
+     * the workspace and could finish the Activity.
+     */
+    private fun closeSheets() {
+        val open = { SHEETS.any { exists(hasTestTag(it)) } }
+        repeat(SHEETS.size) {
+            if (!open()) return
+            instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+            try {
+                compose.waitUntil(SHEET_MS) { !open() }
+            } catch (_: ComposeTimeoutException) {
+                // Still open, for example when the first Back only put a keyboard away: press again.
+            }
+        }
+        waitFor("every sheet to close") { !open() }
+    }
+
+    /** Puts the soft keyboard away and waits until the window no longer makes room for it. */
+    private fun hideKeyboard() {
+        val window = compose.activity.window
+        compose.runOnUiThread { WindowCompat.getInsetsController(window, window.decorView).hide(WindowInsetsCompat.Type.ime()) }
+        waitFor("the keyboard to close") {
+            compose.runOnUiThread { ViewCompat.getRootWindowInsets(window.decorView)?.isVisible(WindowInsetsCompat.Type.ime()) != true }
+        }
+    }
+
+    /** The sample is standalone: a joined computer would let a case reach a real home, so it stops the case. */
+    private fun assertNoHome(whenever: String) {
+        val files = instrumentation.targetContext.noBackupFilesDir
+        assertEquals("No joined computer is kept $whenever", PhoneKeptMacs(), JoinedStore(files).read())
+        assertFalse("No joined computers file is written $whenever", File(files, "kept.json").exists())
     }
 
     private fun said(words: String): Boolean =
@@ -171,6 +244,9 @@ class ConversationSampleJourney {
 
     private companion object {
         const val WAIT_MS = 15_000L
+        /** How long one Back waits for a sheet to slide away before the next press. */
+        const val SHEET_MS = 3_000L
+        val SHEETS = listOf("conversation-sheet", "filter-sheet", "settings-sheet")
         const val PHOTO_TITLE = "Pick the photo for the garden club’s home page"
         const val SAMPLE_REPLY = "This is a sample, so your message stayed on this phone."
     }

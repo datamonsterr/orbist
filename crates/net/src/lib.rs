@@ -43,6 +43,11 @@ pub enum NetError {
     TimedOut,
     #[error("frame of {0} bytes exceeds the limit")]
     FrameTooLarge(usize),
+    #[error("cannot listen on {address}: {source}")]
+    Bind {
+        address: SocketAddr,
+        source: io::Error,
+    },
     #[error(transparent)]
     Io(#[from] io::Error),
     #[error(transparent)]

@@ -54,6 +54,12 @@ pub(crate) enum RunError {
     Store(#[from] StoreError),
     #[error(transparent)]
     Net(#[from] NetError),
+    #[error("cannot listen on {address}: {source}{}", advice(.source.kind(), .option))]
+    Listen {
+        address: SocketAddr,
+        option: &'static str,
+        source: io::Error,
+    },
     #[error(transparent)]
     Coordinator(#[from] CoordinatorError),
     #[error(transparent)]
@@ -66,6 +72,36 @@ pub(crate) enum RunError {
     Replication(#[from] io::Error),
     #[error(transparent)]
     Update(#[from] update::CheckError),
+}
+
+fn advice(kind: io::ErrorKind, option: &str) -> String {
+    orbist_trace::skip!("Pure text for the bind failure the caller already reports");
+    match kind {
+        io::ErrorKind::AddrInUse => format!(
+            ". Another Orbist coordinator may already be running on it. Stop it, or choose a different address with {option}"
+        ),
+        io::ErrorKind::AddrNotAvailable => format!(
+            ". This device has no such address. Check that the network is up, or choose another with {option}"
+        ),
+        io::ErrorKind::PermissionDenied => {
+            format!(". This user may not listen on it. Choose a port above 1023 with {option}")
+        }
+        _ => String::new(),
+    }
+}
+
+pub(crate) fn listening(error: NetError, option: &'static str) -> RunError {
+    match error {
+        NetError::Bind { address, source } => {
+            orbist_trace::event!("node.bind_failed", "option": option, "kind": format!("{:?}", source.kind()));
+            RunError::Listen {
+                address,
+                option,
+                source,
+            }
+        }
+        other => other.into(),
+    }
 }
 
 enum Task {
@@ -167,6 +203,12 @@ async fn start_node(
         "updates": node.update.manifest.is_some(), "phone": node.phone_listen.is_some(),
         "remote": node.remote_listen.is_some());
     let directory = state::directory(node.state.clone(), role)?;
+    if role == "coordinator" {
+        eprintln!(
+            "Starting the coordinator; state directory {}",
+            directory.display()
+        );
+    }
     let updater = update::configure(node.update.clone(), &directory, restart)?;
     let programs = node
         .confine_programs
@@ -201,7 +243,9 @@ async fn start_node(
             perform(Arc::new(transport), &directory, agents, task).await
         }
         NodeKind::System => {
-            let system = SystemNode::bind(LocalApi::system(), port).await?;
+            let system = SystemNode::bind(LocalApi::system(), port)
+                .await
+                .map_err(|error| listening(error, "--port"))?;
             tailnet(TailscaleTransport::new(system), &directory, agents, task).await
         }
         NodeKind::Embedded => {
@@ -215,7 +259,9 @@ async fn start_node(
             tailnet(TailscaleTransport::new(embedded), &directory, agents, task).await
         }
         NodeKind::Loopback => {
-            let loopback = LoopbackNode::bind(loopback_identity(&node), port).await?;
+            let loopback = LoopbackNode::bind(loopback_identity(&node), port)
+                .await
+                .map_err(|error| listening(error, "--port"))?;
             tailnet(TailscaleTransport::new(loopback), &directory, agents, task).await
         }
     }

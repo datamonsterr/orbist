@@ -69,11 +69,12 @@ printf 'Orbist %s %s/%s headless=%s\nManifest: %s\nInstall to: %s\n' "$channel" 
 headless_help() {
     "$headless" || return 0
     quoted=$(printf '%s' "$target" | sed "s/'/'\\\\''/g")
-    printf "Run '%s' --headless\\n" "$quoted"
+    printf "Start the coordinator with '%s' --headless coordinator\\n" "$quoted"
+    printf "Start a worker with '%s' --headless worker --join <PAIRING_TOKEN>\\n" "$quoted"
     echo 'Pair separately after startup.'
     if [ "$os" = linux ]; then
         echo "With systemd, start a transient user service with"
-        printf "systemd-run --user --unit=orbist '%s' --headless\n" "$quoted"
+        printf "systemd-run --user --unit=orbist '%s' --headless coordinator\n" "$quoted"
         echo "Check with systemctl --user status orbist.service"
     fi
 }

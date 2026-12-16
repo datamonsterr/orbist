@@ -231,6 +231,9 @@ jobs:
       - name: Check desktop
         run: cargo check --locked -p orbist-desktop --all-targets
 
+      - name: Desktop pipe timeouts
+        run: cargo test --locked -p orbist-desktop --lib live::link
+
   model-sweep:
     needs: gates
     if: needs.gates.outputs.run_heavy == 'true'

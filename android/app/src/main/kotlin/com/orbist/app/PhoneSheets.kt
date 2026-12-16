@@ -4,6 +4,7 @@ import android.os.Build
 import android.view.WindowManager
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -39,6 +40,7 @@ fun PhoneSheet(
     frosted: Boolean,
     onClose: () -> Unit,
     tall: Boolean = false,
+    showDragHandle: Boolean = true,
     onEnter: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -52,6 +54,7 @@ fun PhoneSheet(
     ModalBottomSheet(
         onDismissRequest = onClose,
         sheetState = state,
+        dragHandle = if (showDragHandle) { { BottomSheetDefaults.DragHandle() } } else null,
         containerColor = if (frosted) palette.panel.copy(alpha = 0.78f) else palette.panel,
         contentColor = palette.text,
         scrimColor = palette.background.copy(alpha = if (frosted) 0.2f else 0.45f),

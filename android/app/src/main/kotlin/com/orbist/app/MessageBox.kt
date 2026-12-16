@@ -161,7 +161,7 @@ fun MessageBox(
     val photos = draft.photos
     var problem by draft.problem
     // Photos still being read, from the picker and pastes alike: Send waits for every one of them.
-    var adding by remember { mutableIntStateOf(0) }
+    var adding by draft.adding
     val loading = adding > 0
     var sending by draft.sending
 
@@ -172,30 +172,45 @@ fun MessageBox(
     var sentFrom by draft.sentFrom
     var lost by draft.lost
     LaunchedEffect(lastTurn, draft) { if (draft.sending.value != null && TurnMark.of(lastTurn) != draft.sentFrom.value) draft.sending.value = null }
-    LaunchedEffect(intents, lost, draft) { if (draft.lost.value && intents.none { it.kind is PhoneIntent.Kind.Send }) { draft.lost.value = false; draft.sending.value = null } }
+    LaunchedEffect(intents, lost, draft, focus) {
+        if (draft.lost.value && intents.none { (it.kind as? PhoneIntent.Kind.Send)?.scope == focus }) {
+            draft.lost.value = false
+            draft.sending.value = null
+        }
+    }
 
     /**
      * Reads the photos into the box. A picture a keyboard hands over can be read only until the InputContentInfo inside
      * `grant` is collected, so the read holds `grant` until it ends.
      */
-    fun addPhotos(picked: List<Uri>, grant: Any? = null) {
+    fun addPhotos(picked: List<Uri>, grant: Any? = null, targetDraft: MessageDraft = draft) {
         scope.launch {
-            adding++
+            targetDraft.adding.value++
             try {
-                problem = addPickedPhotos(context.contentResolver, picked, { photos }, { photos.add(it) }, sets, PhoneMessages.`phoneComposerPhotoFailed`())
+                targetDraft.problem.value = addPickedPhotos(
+                    context.contentResolver,
+                    picked,
+                    { targetDraft.photos },
+                    { targetDraft.photos.add(it) },
+                    sets,
+                    PhoneMessages.`phoneComposerPhotoFailed`(),
+                )
             } finally {
-                adding--
+                targetDraft.adding.value--
                 Reference.reachabilityFence(grant)
             }
         }
     }
 
+    var pickerTargetDraft by remember { mutableStateOf<MessageDraft?>(null) }
     val picker = rememberLauncherForActivityResult(
         // The picker takes no fewer than two; one more than the room left is weighed and refused like any other.
         PhonePictureBudget.selectionLimit(photos.map { it.data.size }, sets)
             ?.let { ActivityResultContracts.PickMultipleVisualMedia(maxOf(2, it)) } ?: ActivityResultContracts.PickMultipleVisualMedia(),
     ) { picked ->
-        if (picked.isNotEmpty()) addPhotos(picked)
+        val target = pickerTargetDraft ?: draft
+        pickerTargetDraft = null
+        if (picked.isNotEmpty()) addPhotos(picked, targetDraft = target)
     }
 
     /**
@@ -283,17 +298,19 @@ fun MessageBox(
         )
         val mark = TurnMark.of(lastTurn)
         val targetDraft = draft
+        val targetFocus = focus
         targetDraft.text.clearText(); targetDraft.photos.clear(); targetDraft.problem.value = null; targetDraft.replacing.value = null
         targetDraft.sending.value = words.trim().ifEmpty { PhoneMessages.`phoneComposerPictureOnly`() }
         targetDraft.sentFrom.value = mark
         targetDraft.lost.value = false
         sendScope.launch {
             try {
-                val intent = PhoneIntent.Kind.Send(words.trim(), mark)
+                val intent = PhoneIntent.Kind.Send(words.trim(), mark, targetFocus)
                 val restore: () -> Unit = {
                     targetDraft.text.setTextAndPlaceCursorAtEnd(if (targetDraft.text.text.isEmpty()) words else words + "\n" + targetDraft.text.text)
                     val kept = PhonePictureBudget.kept(pictures + targetDraft.photos, sets) { it.data.size }
                     targetDraft.photos.clear(); targetDraft.photos.addAll(kept)
+                    if (replaced != null && targetDraft.replacing.value == null) targetDraft.replacing.value = replaced
                 }
                 if (replaced != null) session.replace(replaced, intent, args, restore)
                 else session.change(intent, PhoneRequest.`converse`, args, restore = restore)
@@ -351,7 +368,10 @@ fun MessageBox(
                 ) { Icon(PhoneIcons.messageSquare, contentDescription = null, tint = palette.secondary, modifier = Modifier.size(20.dp)) }
                 if (canChange) {
                     IconButton(
-                        onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                        onClick = {
+                            pickerTargetDraft = draft
+                            picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        },
                         enabled = !loading && PhonePictureBudget.hasRoom(photos.map { it.data.size }, sets),
                         modifier = Modifier.size(48.dp).testTag("photos-button")
                             .semantics { contentDescription = PhoneMessages.`phoneComposerPhotos`() },
@@ -559,6 +579,7 @@ class MessageDraft(
     val sending: MutableState<String?> = mutableStateOf(null),
     val sentFrom: MutableState<TurnMark?> = mutableStateOf(null),
     val lost: MutableState<Boolean> = mutableStateOf(false),
+    val adding: MutableState<Int> = mutableIntStateOf(0),
 )
 
 class MessageDraftStore {

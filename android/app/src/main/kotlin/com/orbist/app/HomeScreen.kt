@@ -225,7 +225,7 @@ internal fun ScopeStatusLine(session: PhoneSession, focus: ProjectFocus, onPress
         stringResource(R.string.scope_connected_at, since(context, it))
     } ?: stringResource(R.string.scope_connected)
     FlowRow(
-        Modifier.fillMaxWidth().heightIn(min = 28.dp).clickable(onClick = onPress)
+        Modifier.fillMaxWidth().heightIn(min = 28.dp).semantics(mergeDescendants = true) {}
             .padding(horizontal = PhoneTheme.space4, vertical = 2.dp).testTag("scope-line"),
         horizontalArrangement = Arrangement.spacedBy(PhoneTheme.space3, Alignment.CenterHorizontally),
         verticalArrangement = Arrangement.Center,

@@ -1,10 +1,16 @@
 package com.orbist.app
 
 import android.app.Application
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -13,6 +19,7 @@ import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.orbist.kit.JoinedMac
 import com.orbist.kit.PhoneJson
@@ -144,5 +151,84 @@ class ConversationSheetSearchAndCacheTest {
         compose.onNodeWithTag("conversation-round-r-2").assertIsDisplayed()
         compose.onNodeWithTag("conversation-scroll").performScrollToNode(hasTestTag("conversation-round-r-0"))
         compose.onNodeWithTag("conversation-round-r-0").assertIsDisplayed()
+    }
+
+    @Test fun searchInputIsAtLeast48dp() {
+        val computer = StandInComputer()
+        val session = PhoneSession(mac, { computer }, scope, appVersion = "1.0.0", decoding = Dispatchers.Main)
+        val home = PhoneHome(context, scope, "1.0.0")
+        session.start()
+        until { computer.sent.isNotEmpty() }
+        computer.welcome(0, "reload", changes = listOf(PhoneSession.WORKSPACE_V1_CHANGE), orbistPairingId = "pair-1")
+        until { computer.invokes.size >= 7 }
+        computer.answer(cards = JsonArray(emptyList()))
+        until { session.reach.value == PhoneReach.InReach }
+
+        compose.setContent { PhoneLook(dark = false) { HomeScreen(home, session) } }
+        compose.onNodeWithTag("open-conversation").performClick()
+        compose.onNodeWithTag("conversation-search").assertHeightIsAtLeast(48.dp)
+    }
+
+    @Test @Config(qualifiers = "w640dp-h360dp-xxhdpi", fontScale = 1.35f)
+    fun compactLandscapeSearchWithImeOmitsChromeAndKeepsSearchClearAndResultVisible() {
+        val computer = StandInComputer()
+        val session = PhoneSession(mac, { computer }, scope, appVersion = "1.0.0", decoding = Dispatchers.Main)
+        session.start()
+        until { computer.sent.isNotEmpty() }
+        computer.welcome(0, "reload", changes = listOf(PhoneSession.WORKSPACE_V1_CHANGE), orbistPairingId = "pair-1")
+        until { computer.invokes.size >= 7 }
+        computer.answer(cards = JsonArray(emptyList()))
+        until { session.reach.value == PhoneReach.InReach }
+
+        var imeUp by mutableStateOf(true)
+        compose.setContent {
+            PhoneLook(dark = false) {
+                val focus = rememberProjectFocus(session)
+                ConversationSheet(session, focus, frosted = false, onClose = {}, imeUp = imeUp)
+            }
+        }
+        until { computer.invokes.any { it["channel"].text == PhoneRequest.`conversation`.raw } }
+        val conv = computer.invokes.last { it["channel"].text == PhoneRequest.`conversation`.raw }
+        computer.frame("t" to "result", "id" to conv["id"].whole, "ok" to true, "value" to page(emptyList(), more = false))
+        compose.waitForIdle()
+
+        compose.onNodeWithTag("conversation-search").performTextInput("nova")
+        compose.waitForIdle()
+
+        // Chrome (Everything/Cards segmented buttons) hidden while compact IME search is active.
+        compose.onNodeWithTag("conversation-show").assertDoesNotExist()
+        compose.onNodeWithTag("conversation-search").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+        compose.onNodeWithTag("conversation-clear-search")
+            .assertIsDisplayed()
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+        compose.onNodeWithTag("conversation-no-matches").assertIsDisplayed()
+
+        // Chrome returns when IME hides.
+        imeUp = false
+        compose.waitForIdle()
+        compose.onNodeWithTag("conversation-show").assertIsDisplayed()
+    }
+
+    @Test fun searchQueryPreservedAcrossRotation() {
+        val computer = StandInComputer()
+        val session = PhoneSession(mac, { computer }, scope, appVersion = "1.0.0", decoding = Dispatchers.Main)
+        val home = PhoneHome(context, scope, "1.0.0")
+        session.start()
+        until { computer.sent.isNotEmpty() }
+        computer.welcome(0, "reload", changes = listOf(PhoneSession.WORKSPACE_V1_CHANGE), orbistPairingId = "pair-1")
+        until { computer.invokes.size >= 7 }
+        computer.answer(cards = JsonArray(emptyList()))
+        until { session.reach.value == PhoneReach.InReach }
+
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent { PhoneLook(dark = false) { HomeScreen(home, session) } }
+        compose.onNodeWithTag("open-conversation").performClick()
+        compose.onNodeWithTag("conversation-search").performTextInput("sunflowers")
+        compose.waitForIdle()
+
+        restoration.emulateSavedInstanceStateRestore()
+        compose.waitForIdle()
+        compose.onNodeWithTag("conversation-search").assertTextContains("sunflowers")
     }
 }

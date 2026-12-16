@@ -202,7 +202,7 @@ fun PhoneWorkspace(
     // Filter opened from the keys starts on its checked row, for the arrows to move from; opened by a tap it does not.
     var filterFromKeys by remember { mutableStateOf(false) }
     fun openFilter(fromKeys: Boolean) { filterFromKeys = fromKeys; sheet = PhoneSheet.Filter }
-    val draftStore = retain { MessageDraftStore() }
+    val draftStore = remember(home, session) { home.draftStore(session) }
     val workspaceScope = rememberCoroutineScope()
     val pagerKeys = remember { PagerKeys() }
     // A press of the find key asks the list to open its search and take focus, even when Tasks is already shown; the list

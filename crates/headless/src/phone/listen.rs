@@ -1,4 +1,7 @@
-use std::{future::Future, io, net::SocketAddr, path::Path, pin::Pin, sync::Arc, time::Duration};
+use std::{
+    collections::HashMap, future::Future, io, net::SocketAddr, path::Path, pin::Pin, sync::Arc,
+    time::Duration,
+};
 
 use aws_lc_rs::rand::SecureRandom as _;
 use orbist_mobile::Backend;
@@ -95,6 +98,7 @@ async fn accept(listener: TcpListener, acceptor: TlsAcceptor, shared: Shared, pi
             {
                 return;
             }
+            let last_replies = reply_snapshot(&shared.views.borrow());
             let backend = Session {
                 grant: None,
                 phone_pin: None,
@@ -104,7 +108,9 @@ async fn accept(listener: TcpListener, acceptor: TlsAcceptor, shared: Shared, pi
                 node,
                 _slot: Arc::new(slot),
                 seq: 0,
-                pending: 0,
+                pending_board: false,
+                pending_reply: None,
+                last_replies,
             };
             orbist_trace::event!("phone.connected");
             orbist_mobile::serve_connection(stream, acceptor, backend).await;
@@ -136,7 +142,33 @@ struct Session {
     grant: Option<String>,
     phone_pin: Option<String>,
     seq: u64,
-    pending: u8,
+    pending_board: bool,
+    pending_reply: Option<(String, String)>,
+    last_replies: HashMap<String, String>,
+}
+
+fn reply_snapshot(view: &LocalView) -> HashMap<String, String> {
+    orbist_trace::skip!("Pure snapshot of non-empty crew replies for change detection");
+    view.mates
+        .iter()
+        .flat_map(|mate| mate.crew.iter())
+        .filter(|crew| !crew.note.is_empty())
+        .map(|crew| (crew.task.clone(), crew.note.clone()))
+        .collect()
+}
+
+fn changed_reply(view: &LocalView, previous: &HashMap<String, String>) -> Option<(String, String)> {
+    orbist_trace::skip!("Pure diff of crew replies to avoid synthetic firstmate_reply events");
+    for mate in &view.mates {
+        for crew in &mate.crew {
+            if !crew.note.is_empty()
+                && previous.get(&crew.task).map(String::as_str) != Some(crew.note.as_str())
+            {
+                return Some((mate.id.clone(), crew.note.clone()));
+            }
+        }
+    }
+    None
 }
 
 fn authorized(
@@ -271,23 +303,36 @@ impl Backend for Session {
 
     async fn change(&mut self, pin: String, changes: &mut Self::Changes) -> anyhow::Result<Value> {
         orbist_trace::skip!("Forwards local view changes as phone push frames");
-        if self.pending == 1 {
-            self.pending = 2;
-            let payload = self.invoke(pin, 0, "inf:tasks:board".to_owned(), vec![]).await?;
+        if self.pending_board {
+            self.pending_board = false;
+            let payload = self
+                .invoke(pin, 0, "inf:tasks:board".to_owned(), vec![])
+                .await?;
             self.seq += 1;
             return Ok(json!({"t":"push","seq":self.seq,"channel":"inf:tasks","payload":payload}));
         }
-        if self.pending == 2 {
-            self.pending = 0;
+        if let Some((project_id, text)) = self.pending_reply.take() {
             self.seq += 1;
-            return Ok(json!({"t":"push","seq":self.seq,"channel":"inf:event","payload":{"type":"firstmate_reply"}}));
+            return Ok(json!({
+                "t": "push",
+                "seq": self.seq,
+                "channel": "inf:event",
+                "payload": {"type": "firstmate_reply", "projectId": project_id, "text": text}
+            }));
         }
         match tokio::time::timeout(REFRESH, changes.changed()).await {
             Err(_) => return Ok(Value::Null),
             Ok(update) => update?,
         }
-        self.pending = 1;
-        let payload = self.invoke(pin, 0, "inf:cards:list".to_owned(), vec![]).await?;
+        {
+            let view = changes.borrow();
+            self.pending_reply = changed_reply(&view, &self.last_replies);
+            self.last_replies = reply_snapshot(&view);
+        }
+        self.pending_board = true;
+        let payload = self
+            .invoke(pin, 0, "inf:cards:list".to_owned(), vec![])
+            .await?;
         self.seq += 1;
         Ok(json!({"t":"push","seq":self.seq,"channel":"inf:cards","payload":payload}))
     }

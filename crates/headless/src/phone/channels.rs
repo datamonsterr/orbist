@@ -28,7 +28,7 @@ fn task_key(project_id: &str, task_id: &str) -> String {
 fn strip_phone_photos(text: &str) -> &str {
     orbist_trace::skip!("Pure text sanitizer for server-appended phone photo paths");
     let marker = "\n\nPhotos from the phone:\n";
-    let Some((head, tail)) = text.split_once(marker) else {
+    let Some((head, tail)) = text.rsplit_once(marker) else {
         return text;
     };
     let mut has_path = false;
@@ -37,7 +37,9 @@ fn strip_phone_photos(text: &str) -> &str {
             continue;
         }
         let is_photo_path = (line.contains("phone/photos/") || line.contains("phone\\photos\\"))
-            && (line.ends_with(".jpg") || line.ends_with(".png"));
+            && std::path::Path::new(line).extension().is_some_and(|ext| {
+                ext.eq_ignore_ascii_case("jpg") || ext.eq_ignore_ascii_case("png")
+            });
         if !is_photo_path {
             return text;
         }
@@ -54,11 +56,15 @@ struct Meta {
 }
 
 impl Meta {
-    fn collect(home: &Coordinator, view: &PhoneView) -> Self {
-        orbist_trace::skip!("Collects read-only metadata per project for phone views");
+    fn for_scope(home: &Coordinator, view: &PhoneView, scope: Option<&str>) -> Self {
+        orbist_trace::skip!("Collects read-only metadata for scoped projects in phone views");
         let mut created_at = HashMap::new();
         let mut full_text = HashMap::new();
-        for project in &view.projects {
+        for project in view
+            .projects
+            .iter()
+            .filter(|project| scope.is_none_or(|id| project.id == id))
+        {
             if let Ok(turns) = orbist_engine::work::history(home, project.target) {
                 for turn in turns {
                     if let Some(ms) = turn.received_at_ms {
@@ -87,16 +93,29 @@ impl Meta {
         }
     }
 
+    fn for_task(home: &Coordinator, view: &PhoneView, task_id: &str) -> Self {
+        orbist_trace::skip!("Collects read-only metadata for a single task's project");
+        let project = view
+            .tasks
+            .iter()
+            .find(|row| row.task == task_id)
+            .map(|row| row.project.as_str());
+        Self::for_scope(home, view, project)
+    }
+
     fn task_created_at(&self, row: &PhoneTask) -> u64 {
         orbist_trace::skip!("Pure lookup of task creation timestamp");
-        self.created_at.get(&row.task).copied().unwrap_or(row.started)
+        self.created_at.get(&row.task).copied().unwrap_or(0)
     }
 
     fn task_goal(&self, row: &PhoneTask) -> String {
         orbist_trace::skip!("Pure lookup of sanitized task goal");
         self.full_text
             .get(&row.task)
-            .map_or_else(|| strip_phone_photos(&row.title), |text| strip_phone_photos(text))
+            .map_or_else(
+                || strip_phone_photos(&row.title),
+                |text| strip_phone_photos(text),
+            )
             .to_owned()
     }
 }
@@ -201,202 +220,91 @@ fn card(row: &CardView) -> Value {
     json!({"id":card_id(row),"taskId":row.task,"author":"firstmate","title":title,"body":format!("<p>{body}</p>"),"createdAt":0,"actions":[]})
 }
 
-fn scoped_project_id<'a>(view: &PhoneView, args: &'a [Value]) -> Result<Option<&'a str>, String> {
+enum ProjectScope<'a> {
+    All,
+    Project(&'a str),
+    Missing,
+}
+
+fn scoped_project_id<'a>(view: &PhoneView, args: &'a [Value]) -> Result<ProjectScope<'a>, String> {
     orbist_trace::skip!("Validates optional projectId against current coordinator projects");
     let Some(first) = args.first() else {
-        return Ok(None);
+        return Ok(ProjectScope::All);
     };
     if first.is_null() {
-        return Ok(None);
+        return Ok(ProjectScope::All);
     }
     let obj = first.as_object().ok_or("invalid arguments")?;
     let Some(value) = obj.get("projectId") else {
-        return Ok(None);
+        return Ok(ProjectScope::All);
     };
     let id = value
         .as_str()
         .filter(|id| !id.is_empty())
         .ok_or("invalid projectId")?;
     if !view.projects.iter().any(|p| p.id == id) {
-        return Err("unknown project".into());
+        return Ok(ProjectScope::Missing);
     }
-    Ok(Some(id))
+    Ok(ProjectScope::Project(id))
 }
 
-fn round_json(row: &PhoneTask, created_at: u64) -> Value {
+fn round_json(row: &PhoneTask, goal: &str, created_at: u64) -> Value {
     orbist_trace::skip!("Pure JSON projection of a conversation round");
     json!({
         "id": row.task,
         "kind": "message",
-        "you": strip_phone_photos(&row.title),
+        "you": goal,
         "reply": {"text": row.note},
         "at": created_at
     })
 }
 
-fn turn_json(row: &PhoneTask, created_at: u64) -> Value {
+fn turn_json(row: &PhoneTask, goal: &str, created_at: u64) -> Value {
     orbist_trace::skip!("Pure JSON projection of a last-turn round");
     json!({
-        "you": strip_phone_photos(&row.title),
+        "you": goal,
         "sentAt": created_at,
         "reply": {"text": row.note}
     })
 }
 
-fn read(
+fn project_row(row: &PhoneTask, meta: &Meta, log: Option<Vec<Value>>) -> Value {
+    orbist_trace::skip!("Pure JSON projection of a phone task with collected metadata");
+    task_with_meta(
+        row,
+        meta.task_created_at(row),
+        (row.started > 0).then_some(row.started),
+        &meta.task_goal(row),
+        meta.waiting_card.get(&row.task).map(String::as_str),
+        log,
+    )
+}
+
+#[allow(clippy::cast_precision_loss, clippy::float_cmp)]
+fn retain_before(ordered: &mut Vec<(u64, &PhoneTask)>, before_at: f64, before_id: &str) {
+    orbist_trace::skip!("Pure cursor filter for conversation pagination");
+    ordered.retain(|(at, row)| {
+        let at_f = *at as f64;
+        at_f < before_at || (at_f == before_at && row.task.as_str() < before_id)
+    });
+}
+
+fn read_conversation(
     home: &Coordinator,
     view: &PhoneView,
-    meta: &Meta,
     channel: &str,
     args: &[Value],
-    host: &str,
-) -> Result<Option<Value>, String> {
-    orbist_trace::skip!("Read-only phone channel dispatch");
+) -> Result<Value, String> {
+    orbist_trace::skip!("Read-only conversation channel dispatch");
     let first = args.first().unwrap_or(&Value::Null);
-    let project_row = |row: &PhoneTask, log: Option<Vec<Value>>| {
-        task_with_meta(
-            row,
-            meta.task_created_at(row),
-            (row.started > 0).then_some(row.started),
-            &meta.task_goal(row),
-            meta.waiting_card.get(&row.task).map(String::as_str),
-            log,
-        )
-    };
-    Ok(Some(match channel {
-        "inf:tasks:board" => {
-            let projects = view
-                .projects
-                .iter()
-                .map(|p| {
-                    if p.id == "global" {
-                        json!({"id": p.id, "key": project_key(&p.id), "name": p.name})
-                    } else {
-                        json!({"id": p.id, "key": project_key(&p.id), "name": p.name, "repo": {"name": p.name}})
-                    }
-                })
-                .collect::<Vec<_>>();
-            json!({
-                "seq": 0,
-                "tasks": view.tasks.iter().map(|row| project_row(row, None)).collect::<Vec<_>>(),
-                "projects": projects,
-                "links": [],
-                "moves": view.moves
-            })
-        }
-        "inf:tasks:detail" => {
-            let id = first
-                .as_str()
-                .filter(|id| !id.is_empty())
-                .ok_or("missing task")?;
-            let row = view
-                .tasks
-                .iter()
-                .find(|row| row.task == id)
-                .ok_or("unknown task")?;
-            let created_at = meta.task_created_at(row);
-            let log = desktop::turns(home, &row.task)
-                .map_err(|e| e.to_string())?
-                .into_iter()
-                .enumerate()
-                .map(|(idx, turn)| {
-                    json!({
-                        "id": idx,
-                        "at": created_at,
-                        "kind": "note",
-                        "text": turn.message
-                    })
-                })
-                .collect();
-            project_row(row, Some(log))
-        }
-        "inf:tasks:search" => {
-            if args.len() != 1 {
-                return Err("invalid search arguments".into());
-            }
-            let query = first.as_str().ok_or("invalid search query")?;
-            if query.encode_utf16().count() > 200 {
-                return Err("search query too long".into());
-            }
-            let needle = query.trim().to_lowercase();
-            if needle.is_empty() {
-                return Ok(Some(json!([])));
-            }
-            let found = view
-                .tasks
-                .iter()
-                .filter(|row| {
-                    let key = task_key(&row.project, &row.task).to_lowercase();
-                    let title = strip_phone_photos(&row.title).to_lowercase();
-                    let goal = meta.task_goal(row).to_lowercase();
-                    row.task.to_lowercase().contains(&needle)
-                        || key.contains(&needle)
-                        || title.contains(&needle)
-                        || goal.contains(&needle)
-                        || row.note.to_lowercase().contains(&needle)
-                })
-                .map(|row| project_row(row, None))
-                .collect::<Vec<_>>();
-            Value::Array(found)
-        }
-        "inf:tasks:crewmate" => {
-            if args.is_empty() || args.len() > 2 {
-                return Err("invalid crewmate arguments".into());
-            }
-            let id = first
-                .as_str()
-                .filter(|id| !id.is_empty())
-                .ok_or("missing task")?;
-            let row = view
-                .tasks
-                .iter()
-                .find(|row| row.task == id)
-                .ok_or("unknown task")?;
-            let turns = desktop::turns(home, &row.task).map_err(|e| e.to_string())?;
-            let mut lines = vec![json!({
-                "id": "brief",
-                "kind": "brief",
-                "text": meta.task_goal(row)
-            })];
-            for (idx, turn) in turns.iter().enumerate() {
-                lines.push(json!({
-                    "id": format!("turn-{idx}"),
-                    "kind": "said",
-                    "text": turn.message
-                }));
-            }
-            json!({
-                "taskId": row.task,
-                "earlier": 0,
-                "lines": lines,
-                "revision": format!("{}:{}", row.task, turns.len())
-            })
-        }
-        "inf:tasks:crewmate:live" => {
-            if args.len() != 1 {
-                return Err("invalid crewmate live arguments".into());
-            }
-            let id = first
-                .as_str()
-                .filter(|id| !id.is_empty())
-                .ok_or("missing task")?;
-            let row = view
-                .tasks
-                .iter()
-                .find(|row| row.task == id)
-                .ok_or("unknown task")?;
-            let since = if row.status == CrewStatus::Working && row.started > 0 {
-                json!(row.started)
-            } else {
-                Value::Null
-            };
-            json!({"text": row.note, "since": since})
-        }
-        "inf:cards:list" => Value::Array(view.cards.iter().map(card).collect()),
-        "inf:cards:thread" => json!({"cardId": first, "messages": []}),
-        "inf:cards:seen" | "inf:cards:seen-update" => json!({}),
+    match channel {
         "inf:conversation:last-turn" => {
-            let scope = scoped_project_id(view, args)?;
+            let scope = match scoped_project_id(view, args)? {
+                ProjectScope::All => None,
+                ProjectScope::Project(id) => Some(id),
+                ProjectScope::Missing => return Ok(Value::Null),
+            };
+            let meta = Meta::for_scope(home, view, scope);
             let mut ordered: Vec<(u64, &PhoneTask)> = view
                 .tasks
                 .iter()
@@ -404,37 +312,47 @@ fn read(
                 .map(|t| (meta.task_created_at(t), t))
                 .collect();
             ordered.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.task.cmp(&a.1.task)));
-            match ordered.first() {
+            Ok(match ordered.first() {
                 None => Value::Null,
                 Some(&(at, newest)) => {
-                    let mut val = turn_json(newest, at);
+                    let mut val = turn_json(newest, &meta.task_goal(newest), at);
                     if let Some(&(prev_at, prev)) = ordered.get(1) {
-                        val["previous"] = turn_json(prev, prev_at);
+                        val["previous"] = turn_json(prev, &meta.task_goal(prev), prev_at);
                     }
                     val
                 }
-            }
+            })
         }
         "inf:conversation:state" => {
-            let scope = scoped_project_id(view, args)?;
+            let scope = match scoped_project_id(view, args)? {
+                ProjectScope::All => None,
+                ProjectScope::Project(id) => Some(id),
+                ProjectScope::Missing => return Ok(json!({"busy": false})),
+            };
             let busy = view
                 .tasks
                 .iter()
                 .filter(|t| scope.is_none_or(|pid| t.project == pid))
                 .any(|t| t.status == CrewStatus::Working);
-            json!({"busy": busy})
+            Ok(json!({"busy": busy}))
         }
         "inf:conversation:thread" => {
             if args.len() != 1 {
                 return Err("invalid thread arguments".into());
             }
             let obj = first.as_object().ok_or("invalid thread query")?;
-            let scope = scoped_project_id(view, args)?;
-            let limit = obj
-                .get("limit")
-                .and_then(Value::as_u64)
-                .filter(|&n| (1..=200).contains(&n))
-                .ok_or("invalid limit")? as usize;
+            let scope = match scoped_project_id(view, args)? {
+                ProjectScope::All => None,
+                ProjectScope::Project(id) => Some(id),
+                ProjectScope::Missing => return Err("unknown project".into()),
+            };
+            let limit = usize::try_from(
+                obj.get("limit")
+                    .and_then(Value::as_u64)
+                    .filter(|&n| (1..=200).contains(&n))
+                    .ok_or("invalid limit")?,
+            )
+            .map_err(|_| "invalid limit")?;
             let before = match obj.get("before") {
                 None => None,
                 Some(b) => {
@@ -452,6 +370,7 @@ fn read(
                     Some((at, id))
                 }
             };
+            let meta = Meta::for_scope(home, view, scope);
             let mut ordered: Vec<(u64, &PhoneTask)> = view
                 .tasks
                 .iter()
@@ -460,39 +379,197 @@ fn read(
                 .collect();
             ordered.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.task.cmp(&a.1.task)));
             if let Some((before_at, before_id)) = before {
-                ordered.retain(|(at, row)| {
-                    let at_f = *at as f64;
-                    at_f < before_at || (at_f == before_at && row.task.as_str() < before_id)
-                });
+                retain_before(&mut ordered, before_at, before_id);
             }
             let more = ordered.len() > limit;
             let rounds = ordered
                 .into_iter()
                 .take(limit)
-                .map(|(at, row)| round_json(row, at))
+                .map(|(at, row)| round_json(row, &meta.task_goal(row), at))
                 .collect::<Vec<_>>();
-            json!({"rounds": rounds, "more": more})
+            Ok(json!({"rounds": rounds, "more": more}))
         }
-        "inf:feed:recent" => Value::Array(
-            view.activity
+        _ => unreachable!(),
+    }
+}
+
+fn find_task<'a>(view: &'a PhoneView, first: &Value) -> Result<&'a PhoneTask, String> {
+    orbist_trace::skip!("Pure task lookup by id for phone task reads");
+    let id = first
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .ok_or("missing task")?;
+    view.tasks
+        .iter()
+        .find(|row| row.task == id)
+        .ok_or_else(|| "unknown task".into())
+}
+
+#[allow(clippy::too_many_lines)]
+fn read_task(
+    home: &Coordinator,
+    view: &PhoneView,
+    channel: &str,
+    args: &[Value],
+) -> Result<Value, String> {
+    orbist_trace::skip!("Read-only task channel dispatch");
+    let first = args.first().unwrap_or(&Value::Null);
+    match channel {
+        "inf:tasks:board" => {
+            let meta = Meta::for_scope(home, view, None);
+            let projects = view
+                .projects
                 .iter()
-                .rev()
-                .take(50)
-                .map(|turn| {
-                    let tkey = meta
-                        .task_project
-                        .get(&turn.task)
-                        .map(|pid| task_key(pid, &turn.task));
-                    let at = meta.created_at.get(&turn.task).copied().unwrap_or(0);
+                .map(|p| {
+                    if p.id == "global" {
+                        json!({"id": p.id, "key": project_key(&p.id), "name": p.name})
+                    } else {
+                        json!({"id": p.id, "key": project_key(&p.id), "name": p.name, "repo": {"name": p.name}})
+                    }
+                })
+                .collect::<Vec<_>>();
+            Ok(json!({
+                "seq": 0,
+                "tasks": view.tasks.iter().map(|row| project_row(row, &meta, None)).collect::<Vec<_>>(),
+                "projects": projects,
+                "links": [],
+                "moves": view.moves
+            }))
+        }
+        "inf:tasks:detail" => {
+            let row = find_task(view, first)?;
+            let meta = Meta::for_task(home, view, &row.task);
+            let log = desktop::turns(home, &row.task)
+                .map_err(|e| e.to_string())?
+                .into_iter()
+                .enumerate()
+                .map(|(idx, turn)| {
                     json!({
-                        "kind": "firstmate_note",
-                        "taskKey": tkey,
-                        "text": turn.message,
-                        "at": at
+                        "id": idx,
+                        "at": 0,
+                        "kind": "note",
+                        "text": turn.message
                     })
                 })
-                .collect(),
-        ),
+                .collect();
+            Ok(project_row(row, &meta, Some(log)))
+        }
+        "inf:tasks:search" => {
+            if args.len() != 1 {
+                return Err("invalid search arguments".into());
+            }
+            let query = first.as_str().ok_or("invalid search query")?;
+            if query.encode_utf16().count() > 200 {
+                return Err("search query too long".into());
+            }
+            let needle = query.trim().to_lowercase();
+            if needle.is_empty() {
+                return Ok(json!([]));
+            }
+            let meta = Meta::for_scope(home, view, None);
+            let found = view
+                .tasks
+                .iter()
+                .filter(|row| {
+                    let key = task_key(&row.project, &row.task).to_lowercase();
+                    let title = strip_phone_photos(&row.title).to_lowercase();
+                    let goal = meta.task_goal(row).to_lowercase();
+                    row.task.to_lowercase().contains(&needle)
+                        || key.contains(&needle)
+                        || title.contains(&needle)
+                        || goal.contains(&needle)
+                        || row.note.to_lowercase().contains(&needle)
+                })
+                .map(|row| project_row(row, &meta, None))
+                .collect::<Vec<_>>();
+            Ok(Value::Array(found))
+        }
+        "inf:tasks:crewmate" => {
+            if args.is_empty() || args.len() > 2 {
+                return Err("invalid crewmate arguments".into());
+            }
+            let row = find_task(view, first)?;
+            let meta = Meta::for_task(home, view, &row.task);
+            let turns = desktop::turns(home, &row.task).map_err(|e| e.to_string())?;
+            let mut lines = vec![json!({
+                "id": "brief",
+                "kind": "brief",
+                "text": meta.task_goal(row)
+            })];
+            for (idx, turn) in turns.iter().enumerate() {
+                lines.push(json!({
+                    "id": format!("turn-{idx}"),
+                    "kind": "said",
+                    "text": turn.message
+                }));
+            }
+            Ok(json!({
+                "taskId": row.task,
+                "earlier": 0,
+                "lines": lines,
+                "revision": format!("{}:{}", row.task, turns.len())
+            }))
+        }
+        "inf:tasks:crewmate:live" => {
+            if args.len() != 1 {
+                return Err("invalid crewmate live arguments".into());
+            }
+            let row = find_task(view, first)?;
+            let since = if row.status == CrewStatus::Working && row.started > 0 {
+                json!(row.started)
+            } else {
+                Value::Null
+            };
+            Ok(json!({"text": row.note, "since": since}))
+        }
+        _ => unreachable!(),
+    }
+}
+
+fn read(
+    home: &Coordinator,
+    view: &PhoneView,
+    channel: &str,
+    args: &[Value],
+    host: &str,
+) -> Result<Option<Value>, String> {
+    orbist_trace::skip!("Read-only phone channel dispatch");
+    let first = args.first().unwrap_or(&Value::Null);
+    Ok(Some(match channel {
+        "inf:tasks:board"
+        | "inf:tasks:detail"
+        | "inf:tasks:search"
+        | "inf:tasks:crewmate"
+        | "inf:tasks:crewmate:live" => read_task(home, view, channel, args)?,
+        "inf:cards:list" => Value::Array(view.cards.iter().map(card).collect()),
+        "inf:cards:thread" => json!({"cardId": first, "messages": []}),
+        "inf:cards:seen" | "inf:cards:seen-update" => json!({}),
+        "inf:conversation:last-turn" | "inf:conversation:state" | "inf:conversation:thread" => {
+            read_conversation(home, view, channel, args)?
+        }
+        "inf:feed:recent" => {
+            let meta = Meta::for_scope(home, view, None);
+            Value::Array(
+                view.activity
+                    .iter()
+                    .rev()
+                    .take(50)
+                    .map(|turn| {
+                        let tkey = meta
+                            .task_project
+                            .get(&turn.task)
+                            .map(|pid| task_key(pid, &turn.task));
+                        let at = meta.created_at.get(&turn.task).copied().unwrap_or(0);
+                        json!({
+                            "kind": "firstmate_note",
+                            "taskKey": tkey,
+                            "text": turn.message,
+                            "at": at
+                        })
+                    })
+                    .collect(),
+            )
+        }
         "inf:app:first-run" => json!({"done": true, "gateOpen": false, "firstTurnAt": 1}),
         "inf:computers:presence" => json!([{"id": host, "name": "Orbist", "inReach": true}]),
         _ => return Ok(None),
@@ -667,9 +744,8 @@ pub(super) fn invoke(
         else {
             return Err("view unavailable".into());
         };
-        let meta = Meta::collect(home, &view);
         let host = &service.door().ok_or("closed")?.pin;
-        if let Some(value) = read(home, &view, &meta, channel, args, host)? {
+        if let Some(value) = read(home, &view, channel, args, host)? {
             return Ok(value);
         }
         write(&view, channel, args, key)?

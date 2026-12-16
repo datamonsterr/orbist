@@ -68,6 +68,16 @@ struct Ask<'a> {
     target: NavigationTarget,
 }
 
+pub fn receipt_exists(
+    home: &Coordinator,
+    principal: &str,
+    request: &RequestId,
+) -> Result<bool, ReplicaError> {
+    orbist_trace::skip!("Read-only check for an existing durable intake receipt");
+    let receipt_key = format!("receipt/{principal}/{}", request.0);
+    Ok(journal::get::<Accepted>(home, &receipt_key)?.is_some())
+}
+
 pub fn submit(
     home: &mut Coordinator,
     principal: &str,

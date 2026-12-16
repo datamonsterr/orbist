@@ -458,10 +458,16 @@ impl Service {
         if let Some(existing) = applied.iter().find(|record| record.key == key) {
             return match existing.value.as_str() {
                 Some(held) if held == digest => LocalReply::Done,
-                Some(_) => refused(&"this key already names another request"),
-                None if matches!(request, LocalRequest::Submit(_)) => self.answer(home, request),
-                None if existing.value.is_null() => LocalReply::Done,
-                None => refused(&"this key already names another request"),
+                None if existing.value.is_null() => match request {
+                    LocalRequest::Submit(Command::Ask {
+                        request: ref req_id,
+                        ..
+                    }) if matches!(work::receipt_exists(home, PRINCIPAL, req_id), Ok(true)) => {
+                        self.answer(home, request)
+                    }
+                    _ => refused(&"this key already names another request"),
+                },
+                Some(_) | None => refused(&"this key already names another request"),
             };
         }
         self.batch.begin();
@@ -798,6 +804,98 @@ mod tests {
         assert_eq!(count(&home, "keyed/"), KEPT_KEYS);
         assert!(!kept(2));
         assert!(kept(3) && kept(KEPT_KEYS + 2));
+    }
+
+    #[test]
+    fn null_keyed_record_refuses_different_request_and_eviction_keeps_receipt() {
+        let folder = tempfile::tempdir().unwrap();
+        let (mut home, mut service) = open(folder.path());
+        home.commit_with(
+            None,
+            &[Change::Put(Record {
+                scope: Scope::Engine,
+                key: "keyed/legacy-null".to_owned(),
+                updated_at: 1,
+                value: Value::Null,
+            })],
+        )
+        .unwrap();
+
+        let stop = keyed(
+            "legacy-null",
+            LocalRequest::Stop {
+                task: "t1".to_owned(),
+            },
+        );
+        assert!(matches!(
+            call(&mut home, &mut service, stop),
+            LocalReply::Refused { .. }
+        ));
+
+        let unreceipted = keyed(
+            "legacy-null",
+            LocalRequest::Submit(Command::Ask {
+                request: orbist_protocol::RequestId("missing-receipt".to_owned()),
+                target: orbist_domain::projects::NavigationTarget::Global,
+                capture: orbist_protocol::Capture::Typed("should fail".to_owned()),
+            }),
+        );
+        assert!(matches!(
+            call(&mut home, &mut service, unreceipted),
+            LocalReply::Refused { .. }
+        ));
+
+        let ask_cmd = Command::Ask {
+            request: orbist_protocol::RequestId("phone-pair1-ask1".to_owned()),
+            target: orbist_domain::projects::NavigationTarget::Global,
+            capture: orbist_protocol::Capture::Typed("durable ask".to_owned()),
+        };
+        let first = call(
+            &mut home,
+            &mut service,
+            keyed("pair1-ask1", LocalRequest::Submit(ask_cmd.clone())),
+        );
+        let LocalReply::Accepted { task } = first else {
+            panic!("expected Accepted, got {first:?}");
+        };
+
+        for number in 0..KEPT_KEYS + 5 {
+            assert_eq!(
+                call(
+                    &mut home,
+                    &mut service,
+                    keyed(
+                        &format!("evict-{number}"),
+                        LocalRequest::SaveSecret {
+                            name: "K".to_owned(),
+                            use_note: number.to_string(),
+                        },
+                    ),
+                ),
+                LocalReply::Done
+            );
+        }
+
+        let replay = call(
+            &mut home,
+            &mut service,
+            keyed("pair1-ask1", LocalRequest::Submit(ask_cmd)),
+        );
+        assert_eq!(replay, LocalReply::Accepted { task });
+
+        let changed = call(
+            &mut home,
+            &mut service,
+            keyed(
+                "pair1-ask1",
+                LocalRequest::Submit(Command::Ask {
+                    request: orbist_protocol::RequestId("phone-pair1-ask1".to_owned()),
+                    target: orbist_domain::projects::NavigationTarget::Global,
+                    capture: orbist_protocol::Capture::Typed("changed ask".to_owned()),
+                }),
+            ),
+        );
+        assert!(matches!(changed, LocalReply::Refused { .. }));
     }
 }
 

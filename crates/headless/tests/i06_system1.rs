@@ -173,6 +173,20 @@ fn fence_proxy_launch() {
         }),
         LocalReply::Done
     );
+    assert!(matches!(
+        api.call(&LocalRequest::EditSystem1 {
+            scope: orbist_system1::Scope::Computer {
+                machine: "desk".into()
+            },
+            revision: 0,
+            computer_revision: 0,
+            overrides: orbist_system1::Overrides {
+                enabled: Some(true),
+                ..orbist_system1::Overrides::default()
+            }
+        }),
+        LocalReply::System1(_)
+    ));
     let server = dir.path().join("server");
     let write_server = |version: &str| {
         std::fs::write(

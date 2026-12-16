@@ -152,7 +152,10 @@ async fn enroll(engine: &mut orbist_fleet::Coordinator, name: &str) -> NodeKey {
 async fn tasks_are_assigned_only_through_the_dispatch_gate() {
     let path = scratch("desktop-assign");
     let mut engine = home(&path);
-    let id = project(&mut engine, &path, "Ship");
+    let rail = folder(&path, "rail");
+    let id = work::register(&mut engine, &rail, std::slice::from_ref(&rail)).unwrap();
+    work::finish_setup(&mut engine, id).unwrap();
+    work::create_project(&mut engine, id, "Ship").unwrap();
     let task = ask(&mut engine, id, "Fix login");
     let target = orbist_domain::projects::NavigationTarget::Project(id);
 

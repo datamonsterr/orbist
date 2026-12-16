@@ -502,11 +502,7 @@ impl LiveWorkspace {
         }
         for notice in view.map_or(&[][..], |view| &view.notices) {
             if notice.mate == id {
-                let text = tr!(
-                    "{key}: {question}",
-                    key = &notice.task,
-                    question = &notice.id
-                );
+                let text = tr!("{key}: {question}", key = &notice.task, question = &notice.id);
                 let shown = Notice {
                     id: notice.id.clone(),
                     text,

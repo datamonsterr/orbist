@@ -6322,6 +6322,7 @@ dependencies = [
  "orbist-domain",
  "orbist-remote",
  "orbist-system1",
+ "orbist-trace",
  "serde",
  "serde_json",
  "strum_macros",

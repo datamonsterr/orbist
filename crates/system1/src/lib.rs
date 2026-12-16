@@ -569,6 +569,7 @@ fn traces_validated_fallback_without_question_or_answer() {
     }
     let mut events = orbist_trace::subscribe();
     let config = Config {
+        enabled: true,
         chain: vec![Target::OpenRouterJev, Target::CheapestSlotted],
         ..Config::default()
     };

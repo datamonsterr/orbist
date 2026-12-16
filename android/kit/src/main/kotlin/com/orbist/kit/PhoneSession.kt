@@ -197,6 +197,25 @@ class PhoneSession(
     val projectFocus: StateFlow<String?> = _projectFocus.asStateFlow()
     private val pendingScopes = HashMap<Int, String?>()
     private val scopedIds = HashSet<Int>()
+    private val conversationCache = HashMap<String, CachedConversation>()
+
+    data class CachedConversation(
+        val rounds: List<PhoneConversationRound>,
+        val more: Boolean,
+        val read: Boolean,
+        val partial: Boolean,
+        val readAt: PhoneLastTurn?,
+    )
+
+    fun cachedConversation(scope: String?): CachedConversation? = conversationCache[scope ?: ALL_SCOPES_CACHE_KEY]
+
+    fun cacheConversation(scope: String?, entry: CachedConversation) {
+        conversationCache[scope ?: ALL_SCOPES_CACHE_KEY] = entry
+    }
+
+    fun clearConversationCache() {
+        conversationCache.clear()
+    }
     private val _pastCards = MutableStateFlow<List<PhoneCard>>(emptyList())
     /** Closed cards the computer opened again, newest first, each as its last read gave it (the iPhone's `pastCards`). */
     val pastCards: StateFlow<List<PhoneCard>> = _pastCards.asStateFlow()
@@ -881,7 +900,11 @@ class PhoneSession(
         val changes = (frame["changes"].list + frame["laterChanges"].list).mapNotNull { it.text }.toSet()
         _homeHasWorkspaceV1.value = WORKSPACE_V1_CHANGE in changes
         _homeHasKeyedAsksV1.value = KEYED_ASKS_V1_CHANGE in changes
-        _orbistPairingId.value = frame["orbistPairingId"].text?.takeIf { it.isNotEmpty() }
+        val nextPairingId = frame["orbistPairingId"].text?.takeIf { it.isNotEmpty() }
+        if (nextPairingId != null && _orbistPairingId.value != null && _orbistPairingId.value != nextPairingId) {
+            clearConversationCache()
+        }
+        _orbistPairingId.value = nextPairingId
         val major = frame["protocolVersion"].text?.substringBefore('.')?.toIntOrNull() ?: 0
         olderComputer = major in 1 until (PhoneContract.version.substringBefore('.').toIntOrNull() ?: 0)
         refreshChangesOff()
@@ -1639,6 +1662,7 @@ class PhoneSession(
 
     private fun clearContent() {
         wakeReachWaiters()
+        clearConversationCache()
         syncedCards = emptyList(); syncedThreads = emptyMap(); ledger.clear(); restorers.clear(); owedSightings.clear()
         syncedBoard = null
         _notice.value = null; unprime()
@@ -1736,6 +1760,7 @@ class PhoneSession(
         const val AWAY_KEEP_MS = 30_000L
         const val WORKSPACE_V1_CHANGE = "orbist-workspace-v1"
         const val KEYED_ASKS_V1_CHANGE = "orbist-keyed-asks-v1"
+        private const val ALL_SCOPES_CACHE_KEY = "__all__"
 
         /** The contract changes this phone understands, which the computer reads in its hello. */
         val HELLO_CHANGES = listOf(

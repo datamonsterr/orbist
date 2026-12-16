@@ -137,4 +137,32 @@ class PhoneConversationTest {
         assertEquals(listOf("Usage this week", "A panel that charts your backlog"), answered.map { it.card.title })
         assertEquals(listOf("Got it", "Approve and build"), answered.map { it.round.you })
     }
+
+    @Test fun searchChecksVisibleWordsRepliesCardsAndAnswersIgnoresCaseAndExcludesWithdrawnOrHidden() {
+        val rounds = reading.whole.rounds
+        val withdrawn = rounds[0].copy(
+            id = "withdrawn-1",
+            you = "secret withdrawn",
+            reply = PhoneConversationRound.Reply("hidden reply secret", false, null, "hidden words", withdrawn = true),
+            replaces = "hidden replaced draft",
+        )
+        val bothMatch = rounds[0].copy(
+            id = "both-1",
+            you = "sunflowers in you",
+            reply = PhoneConversationRound.Reply("sunflowers in reply", false, null, null, withdrawn = false),
+        )
+        val all = rounds + withdrawn + bothMatch
+
+        // Blank query returns all rounds.
+        assertEquals(all.size, PhoneConversation.search(all, "   ").size)
+
+        // Case-insensitive match across you, reply, card title, answer; counts round once even if both sides match.
+        assertEquals(listOf("both-1"), PhoneConversation.search(all, "SUNFLOWERS").map { it.id })
+        assertEquals(listOf(rounds[1].id), PhoneConversation.search(all, "usage this week").map { it.id })
+        assertEquals(listOf(rounds[3].id), PhoneConversation.search(all, "bars it is").map { it.id })
+
+        // Excludes withdrawn reply text and hidden `replaces` text.
+        assertTrue(PhoneConversation.search(all, "hidden reply").isEmpty())
+        assertTrue(PhoneConversation.search(all, "hidden replaced").isEmpty())
+    }
 }

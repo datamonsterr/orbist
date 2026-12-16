@@ -538,6 +538,11 @@ impl Coordinator {
         })
     }
 
+    pub fn member_nodes(&self) -> impl Iterator<Item = &NodeKey> {
+        orbist_trace::skip!("Read-only iterator over enrolled member keys");
+        self.members.keys()
+    }
+
     #[must_use]
     pub fn member_name(&self, node: &NodeKey) -> Option<&str> {
         self.members.get(node).map(|member| member.name.as_str())

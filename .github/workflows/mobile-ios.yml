@@ -34,6 +34,7 @@ concurrency:
 
 jobs:
   host:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: xcode-27
     timeout-minutes: 60
     env: &xcode
@@ -65,7 +66,7 @@ jobs:
         run: scripts/test-ios-workspace
 
   device:
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: xcode-27
     timeout-minutes: 60
     env: *xcode
@@ -116,9 +117,9 @@ jobs:
     steps: *device
 
   ios:
-    if: always()
+    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     needs: [host, device, device-after-host]
-    runs-on: ubuntu-24.04
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.ORBIST_RUNNER_LINUX || 'ubuntu-24.04' }}
     steps:
       - run: |
           test "${{ needs.host.result }}" = success

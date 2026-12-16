@@ -124,6 +124,30 @@ scripts/test-android-workspace --serial "${ANDROID_SERIAL:?}" --disposable-phone
 
 Run `python3 -B -m unittest scripts/android_workspace_tools_test.py` to check relay timing and screen measurements without an emulator.
 
+## Dedicated Android phone
+
+[Android device](../.github/workflows/android-device.yml) runs nightly at 02:23 UTC, manually, on Android or workflow changes pushed to main and on same-repository PRs labelled `device-test`. Create that label and leave the check optional. Review every labelled branch update. Keep `ORBIST_RUNNER_LINUX` on a separate build host or unset it for Ubuntu.
+
+Use an isolated, disposable Linux runner with labels `self-hosted,linux,android-phone`, preferably ephemeral or JIT, running under a dedicated non-root service account. Install Android platform-tools (`adb`) and GNU coreutils. Restrict its [runner group](https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/manage-access) to this repository, explicitly allowing public repositories. In Settings → Actions → General enable **Require approval for all outside collaborators**. Never approve fork workflow changes that could target the runner. Labels alone cannot protect a public runner.
+
+Connect one dedicated Android 10+ phone with no personal accounts or secrets. Both packages and their data are removed after each run and logcat is uploaded. Enable Developer options, USB debugging, Stay awake while charging and battery protection around 80–85% where available. Disable the screen lock and enable USB installs if required by the vendor.
+
+Give the service account USB access via a dedicated `android-phone` Unix group. Add the account to it, then put the following in `/etc/udev/rules.d/51-android-phone.rules`, replacing `18d1` with the vendor ID from `lsusb`.
+
+```udev
+SUBSYSTEM=="usb", ATTR{idVendor}=="18d1", MODE="0660", GROUP="android-phone"
+```
+
+Run `sudo udevadm control --reload-rules`, reconnect USB and restart the service for group membership. As the service user run `adb devices`, authorize its RSA key on the phone and disable animations.
+
+```sh
+adb shell settings put global window_animation_scale 0
+adb shell settings put global transition_animation_scale 0
+adb shell settings put global animator_duration_scale 0
+```
+
+For an offline phone run `adb kill-server` then `adb devices` as the same user. Reconnect and reauthorize if needed. Verify setup with a manual workflow run.
+
 ## Open journeys
 
 On both platforms, verify sample isolation. Scan once, confirm the computer and reject a reused code or mismatched identity. Exchange messages, answer a question and review an annotated reply after reconnecting. Rotate a narrow phone with the keyboard open and check that the composer and card actions stay reachable. Check alert opt-in, denial and opt-out with a new card. Revoke the phone and try to reconnect.

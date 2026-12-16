@@ -12,6 +12,7 @@ A headless machine runs without the desktop window. Run `orbist --headless <SUBC
 | `standby` | Run a standby replica that follows the home coordinator. |
 | `witness` | Run a witness replica that follows the home coordinator. |
 | `service-unit` | Print a service unit that starts a headless command at boot. |
+| `status` | Show each fleet member's health as the running coordinator sees it. |
 | `mcp` | Serve Orbist actions to a coding agent over MCP on stdio. |
 | `request-desktop` | Queue a desktop key and role for approval on this computer and print a link. |
 | `allow-desktop` | Allow a desktop key and role on this computer and print a link. |
@@ -20,6 +21,20 @@ A headless machine runs without the desktop window. Run `orbist --headless <SUBC
 | `remote-join` | Save a home link so this computer can reach its home computer. |
 | `remote-leave` | Forget the saved home link. |
 | `remote` | Proxy the home computer's local API over the saved link. |
+
+## Check the fleet
+
+Run `orbist --headless status` on the coordinator's computer to list every member with its role, health and last contact. Pass `--state DIR` when the coordinator uses a non-default state directory and `--json` for machine-readable output.
+
+```text
+desk (coordinator): connected, last contact just now
+box (worker): connected, last contact 3s ago
+lab (worker): unreachable, last seen 2026-12-16T10:00:00Z (45s ago)
+  last failure: no heartbeat for 45s
+  recovery: check that lab is online, then restart it with orbist --headless worker --state <its state directory>
+```
+
+A member is `unreachable` after three missed heartbeats (15 seconds) and returns to `connected` as soon as the restarted worker contacts the coordinator. A revoked or retired member shows `retired`. Without a running coordinator the command exits non-zero and names the state directory instead of printing an operating system error.
 
 ## Choose the machine that stays awake
 
@@ -77,6 +92,11 @@ Both sides pin each other's key fingerprint. The offer carries the coordinator's
 4. `--join TOKEN` still works but prints a warning: argv is visible to other local users and stored in shell history. The token is a single-use secret scoped to that device and role. Request a new offer if it leaks or expires.
 
 Adding an offer currently requires restarting the coordinator with the new `--offer`.
+
+### Troubleshooting remote and pinning
+
+- A worker that reports `refused: the coordinator refused this computer (not pinned or trusted)` has a key the coordinator does not know. On the worker, run `orbist --headless remote-key --state DIR`, then restart the coordinator with `--pin NAME=FINGERPRINT`. The coordinator log shows the worker address and the first characters of the key, so you can match the fingerprint. A worker that reports only `connection closed` is talking to a coordinator that predates this reason; check its pins the same way.
+- `orbist --headless remote --state DIR` reports `no saved home link at DIR/remote.json` when that directory has not joined a home. Run `orbist --headless remote-join <link> --state DIR` first, or pass the `--state` you joined with.
 
 ## Close the laptop
 

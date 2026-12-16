@@ -98,7 +98,7 @@ The [journeys workflow](../.github/workflows/journeys.yml) runs these journeys o
 | J09 checkpoints and recovery | N06 | [J09](../.agents/skills/multidevice-test/journeys/J09-checkpoints-recovery.json) | fast | — |
 | J10 revoke and rejoin | I07, N10 | [J10](../.agents/skills/multidevice-test/journeys/J10-revoke-rejoin.json) | fast | — |
 | J11 phone pairing and revoke | I07 | Real tier only | — | Scan the pairing QR code on a phone |
-| J12 desktop walk | I01, I02, N01 | [`desktop_walk_matches_stored_fixtures`](../crates/desktop/tests/j12_walk.rs) under xvfb with a software Vulkan driver, against stored fixtures in `crates/desktop/tests/fixtures/j12` | fast | — |
+| J12 desktop walk | I01, I02, N01 | [`desktop_walk_matches_stored_fixtures`](../crates/desktop/tests/j12_walk.rs) under xvfb with a software Vulkan driver, against [stored fixtures](../crates/desktop/tests/fixtures/j12) | fast | — |
 
 ### Real-device rounds
 

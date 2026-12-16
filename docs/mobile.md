@@ -74,7 +74,9 @@ adb -s "$ANDROID_SERIAL" shell am instrument -w \
 scripts/test-android-workspace --serial "$ANDROID_SERIAL" --disposable-phone
 ```
 
-The [live Android journey](../scripts/test-android-workspace) starts a private coordinator on loopback. It pairs, selects an empty project, sends a message, searches, disconnects and queues text. It restarts the phone process and reconnects repeatedly. The host's history must show each ask exactly once in the selected project and no copy of an unsent draft. The journey also steers, stops and continues a confined test program, then revokes the phone and checks access stays removed after relaunch. It opens the invitation link directly, so camera scanning still needs a separate check.
+The [live Android journey](../scripts/test-android-workspace) starts a private coordinator on loopback. It pairs, selects an empty project, sends a message, searches, disconnects and queues text. After the phone process restarts offline, the saved round and pending entry should appear only in the original project. Across three reconnects the coordinator must receive each ask once and the ordinary draft must stay unsent.
+
+The journey steers, stops and continues a confined test program. It then queues another ask, closes the app and revokes the phone. The phone must return to Join. Even after a fresh pairing to the same computer, the revoked ask must never arrive. A final online revocation checks that an open session also loses access. The journey opens invitation links directly, so camera scanning needs a separate check.
 
 ## Open journeys
 

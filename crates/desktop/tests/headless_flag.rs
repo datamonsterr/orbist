@@ -185,3 +185,85 @@ fn debug_startup_failure_reports_error_for_desktop_and_headless_defaults() {
         );
     }
 }
+
+fn headless(state: &Path, args: &[&str]) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_orbist"))
+        .args(args)
+        .env_remove("DISPLAY")
+        .env_remove("WAYLAND_DISPLAY")
+        .env("XDG_STATE_HOME", state)
+        .output()
+        .expect("the binary runs")
+}
+
+#[test]
+fn bare_headless_says_it_starts_the_coordinator() {
+    use std::io::{BufRead, BufReader};
+    use std::process::Stdio;
+
+    let state = tempfile::tempdir().expect("state directory");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_orbist"))
+        .arg("--headless")
+        .env_remove("DISPLAY")
+        .env_remove("WAYLAND_DISPLAY")
+        .env("XDG_STATE_HOME", state.path())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("the binary runs");
+    let stderr = child.stderr.take().expect("piped stderr");
+    let mut seen = String::new();
+    for line in BufReader::new(stderr).lines() {
+        let line = line.expect("stderr line");
+        seen.push_str(&line);
+        seen.push('\n');
+        if line.starts_with("Starting the coordinator; state directory") {
+            break;
+        }
+    }
+    child.kill().expect("the coordinator stops");
+    child.wait().expect("the coordinator is reaped");
+    assert!(
+        seen.starts_with("No subcommand given; starting the coordinator."),
+        "{seen}"
+    );
+    assert!(seen.contains("orbist --headless --help"), "{seen}");
+    assert!(
+        seen.contains("Starting the coordinator; state directory"),
+        "{seen}"
+    );
+    let named = headless(state.path(), &["--headless", "worker", "--help"]);
+    assert!(!String::from_utf8_lossy(&named.stderr).contains("No subcommand given"));
+}
+
+#[test]
+fn a_taken_coordinator_port_names_the_address_and_the_fix() {
+    let state = tempfile::tempdir().expect("state directory");
+    let taken = std::net::TcpListener::bind("127.0.0.1:0").expect("a free port");
+    let address = taken.local_addr().expect("the bound address");
+    let port = address.port().to_string();
+    let ran = headless(
+        state.path(),
+        &[
+            "--headless",
+            "coordinator",
+            "--node",
+            "loopback",
+            "--port",
+            &port,
+            "--tailnet",
+            "test",
+        ],
+    );
+    let text = String::from_utf8_lossy(&ran.stderr);
+    assert!(!ran.status.success(), "{text}");
+    assert!(
+        text.contains(&format!("cannot listen on {address}")),
+        "{text}"
+    );
+    assert!(
+        text.contains("Another Orbist coordinator may already be running"),
+        "{text}"
+    );
+    assert!(text.contains("--port"), "{text}");
+}

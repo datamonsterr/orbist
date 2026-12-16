@@ -1,6 +1,6 @@
 use std::{
     collections::HashMap,
-    net::SocketAddr,
+    net::{Ipv4Addr, SocketAddr},
     sync::{Mutex, PoisonError},
     time::Duration,
 };
@@ -24,7 +24,10 @@ pub(crate) struct LoopbackNode {
 
 impl LoopbackNode {
     pub(crate) async fn bind(identity: PeerIdentity, port: u16) -> Result<Self, NetError> {
-        let listener = TcpListener::bind(("127.0.0.1", port)).await?;
+        let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+        let listener = TcpListener::bind(address)
+            .await
+            .map_err(|source| NetError::Bind { address, source })?;
         let address = listener.local_addr()?;
         Ok(Self {
             identity,

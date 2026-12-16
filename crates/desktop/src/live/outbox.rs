@@ -1,7 +1,8 @@
+#[cfg(unix)]
+use std::os::unix::fs::OpenOptionsExt as _;
 use std::{
     fs,
     io::{self, Write as _},
-    os::unix::fs::OpenOptionsExt as _,
     path::PathBuf,
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -128,6 +129,9 @@ impl Outbox {
     }
 
     fn save(&self) {
+        orbist_trace::skip!(
+            "outbox mutations are recorded by callers via desktop.outbox_resend and desktop.outbox_discard, and save logs write failures to stderr"
+        );
         if self.closed {
             return;
         }
@@ -135,13 +139,11 @@ impl Outbox {
         let written = serde_json::to_vec(&self.pending)
             .map_err(io::Error::from)
             .and_then(|saved| {
-                fs::OpenOptions::new()
-                    .create(true)
-                    .truncate(true)
-                    .write(true)
-                    .mode(0o600)
-                    .open(&next)?
-                    .write_all(&saved)
+                let mut options = fs::OpenOptions::new();
+                options.create(true).truncate(true).write(true);
+                #[cfg(unix)]
+                options.mode(0o600);
+                options.open(&next)?.write_all(&saved)
             })
             .and_then(|()| fs::rename(&next, &self.path));
         if let Err(error) = written {

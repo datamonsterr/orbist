@@ -1,8 +1,9 @@
+use std::{io, path::Path};
+#[cfg(unix)]
 use std::{
-    io::{self, Read, Write},
+    io::{Read, Write},
     net::Shutdown,
     os::unix::net::UnixStream,
-    path::Path,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -12,9 +13,11 @@ use std::{
 };
 
 use orbist_protocol::{CrewStatus, LocalView};
+#[cfg(unix)]
+use orbist_trace::{FRAME_LIMIT, HANDSHAKE_ACK, HANDSHAKE_MAGIC, HANDSHAKE_SENTINEL};
 use serde_json::{Map, Value};
 
-use orbist_trace::{FRAME_LIMIT, HANDSHAKE_ACK, HANDSHAKE_MAGIC, HANDSHAKE_SENTINEL};
+#[cfg(unix)]
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(2);
 
 pub(super) fn snapshot(view: &LocalView) {
@@ -35,12 +38,17 @@ pub(super) fn snapshot(view: &LocalView) {
     }
 }
 
+#[cfg(unix)]
 pub(super) struct Subscription {
     stop: Arc<AtomicBool>,
     stream: UnixStream,
     reader: Option<JoinHandle<()>>,
 }
 
+#[cfg(windows)]
+pub(super) struct Subscription;
+
+#[cfg(unix)]
 impl Drop for Subscription {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
@@ -52,6 +60,7 @@ impl Drop for Subscription {
     }
 }
 
+#[cfg(unix)]
 fn handshake(socket: &Path) -> io::Result<UnixStream> {
     orbist_trace::skip!("attach records the result without exposing the local socket path");
     let mut stream = UnixStream::connect(socket)?;
@@ -69,6 +78,7 @@ fn handshake(socket: &Path) -> io::Result<UnixStream> {
     Ok(stream)
 }
 
+#[cfg(unix)]
 pub(super) fn attach(socket: &Path) -> Option<Subscription> {
     if !orbist_trace::enabled() {
         return None;
@@ -85,6 +95,16 @@ pub(super) fn attach(socket: &Path) -> Option<Subscription> {
     }
 }
 
+#[cfg(windows)]
+pub(super) fn attach(_socket: &Path) -> Option<Subscription> {
+    if !orbist_trace::enabled() {
+        return None;
+    }
+    orbist_trace::event!("trace.link.unsupported", "reason": "windows");
+    None
+}
+
+#[cfg(unix)]
 fn connect(socket: &Path) -> io::Result<Subscription> {
     orbist_trace::skip!("attach reports the outcome after the reader starts");
     let stream = handshake(socket)?;
@@ -101,6 +121,7 @@ fn connect(socket: &Path) -> io::Result<Subscription> {
     })
 }
 
+#[cfg(unix)]
 fn read_frame(stream: &mut UnixStream) -> io::Result<Vec<u8>> {
     orbist_trace::skip!("read_loop reports invalid frames and disconnects without the payload");
     let mut header = [0u8; 4];
@@ -117,6 +138,7 @@ fn read_frame(stream: &mut UnixStream) -> io::Result<Vec<u8>> {
     Ok(payload)
 }
 
+#[cfg_attr(not(unix), allow(dead_code))]
 fn forward(payload: &[u8]) -> io::Result<()> {
     let Value::Object(mut frame) = serde_json::from_slice(payload)? else {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid_frame"));
@@ -150,6 +172,7 @@ fn forward(payload: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
+#[cfg(unix)]
 fn read_loop(mut stream: UnixStream, stop: &AtomicBool) {
     let reason = loop {
         if stop.load(Ordering::Acquire) {
@@ -171,7 +194,7 @@ fn read_loop(mut stream: UnixStream, stop: &AtomicBool) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use std::{
         io::{self, Read, Write},

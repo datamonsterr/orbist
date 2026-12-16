@@ -228,6 +228,9 @@ jobs:
       - name: Test
         run: cargo test --locked --no-fail-fast -p orbist-net -p orbist-engine -p orbist-headless -p orbist-fleet -p orbist-protocol -p orbist-store
 
+      - name: Check desktop
+        run: cargo check --locked -p orbist-desktop --all-targets
+
   model-sweep:
     needs: gates
     if: needs.gates.outputs.run_heavy == 'true'

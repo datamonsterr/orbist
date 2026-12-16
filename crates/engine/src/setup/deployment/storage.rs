@@ -86,7 +86,7 @@ pub(super) fn directory(path: &Path, create: bool) -> io::Result<PathBuf> {
                 link == Path::new("private").join(folder.file_name().unwrap_or_default())
             })
         {
-            continue;
+            folder = folder.canonicalize()?;
         }
         match metadata(&folder)? {
             Some(m) if !m.is_dir() => {

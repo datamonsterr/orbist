@@ -25,7 +25,11 @@ fn changed_permille(stored: &RgbaImage, captured: &RgbaImage) -> usize {
     let changed = stored
         .pixels()
         .zip(captured.pixels())
-        .filter(|(a, b)| a.0.iter().zip(b.0).any(|(x, y)| x.abs_diff(y) > CHANNEL_SLACK))
+        .filter(|(a, b)| {
+            a.0.iter()
+                .zip(b.0)
+                .any(|(x, y)| x.abs_diff(y) > CHANNEL_SLACK)
+        })
         .count();
     changed * 1000 / stored.pixels().len().max(1)
 }
@@ -39,7 +43,9 @@ fn desktop_walk_matches_stored_fixtures() {
         let captured_path = captures().join(format!("j12-{name}.png"));
         orbist_desktop::snapshot::capture(state, &captured_path, width, height)
             .expect("capture walk state");
-        let captured = image::open(&captured_path).expect("read capture").to_rgba8();
+        let captured = image::open(&captured_path)
+            .expect("read capture")
+            .to_rgba8();
         let stored_path = fixtures().join(format!("j12-{name}.png"));
         if update {
             std::fs::create_dir_all(fixtures()).expect("create fixture directory");

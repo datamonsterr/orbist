@@ -106,6 +106,7 @@ pub fn restrict_project(
 }
 
 pub fn project_enabled(home: &Coordinator, project: ProjectId) -> Result<bool, ReplicaError> {
+    orbist_trace::skip!("Read-only project enablement check");
     Ok(load(home, project)?.blocked.is_none())
 }
 
@@ -197,6 +198,7 @@ fn hold_reason(
     dispatch: &Dispatch<'_>,
     capabilities: &BTreeSet<String>,
 ) -> Result<Option<Hold>, ReplicaError> {
+    orbist_trace::skip!("Read-only hold reason computation for dispatch");
     let project = load(home, dispatch.project)?;
     let briefed = last_brief(home, dispatch.principal)?.map(|brief| {
         brief

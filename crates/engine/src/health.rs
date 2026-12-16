@@ -142,6 +142,7 @@ impl<'a> Device<'a> {
         format!("health/{}", self.0.0)
     }
     pub fn history(&self, db: &impl Durable, now: u64) -> Result<History, ReplicaError> {
+        orbist_trace::skip!("Read-only history load; maintain records the outcome");
         let mut state: History = journal::read(db, &self.key())?.unwrap_or_default();
         for record in &mut state.outcomes {
             if matches!(record.attempt.action, Action::Sleep | Action::Wake)
@@ -196,6 +197,7 @@ impl<'a> Device<'a> {
         check: impl FnOnce() -> Activity,
         apply: impl FnOnce() -> Outcome,
     ) -> Result<Outcome, ReplicaError> {
+        orbist_trace::event!("health.maintained", "now": now);
         let mut state = self.history(db, now)?;
         if let Some(previous) = state.outcomes.iter().find(|o| o.attempt.id == attempt.id) {
             return Ok(if previous.attempt == attempt {
@@ -376,6 +378,7 @@ pub fn project(
     device: orbist_protocol::cloud::Id,
     history: &History,
 ) -> orbist_protocol::cloud::HealthView {
+    orbist_trace::skip!("Pure projection of history into a health view");
     let mut host = orbist_protocol::cloud::HealthView {
         device,
         last_contact: history.last_contact(),

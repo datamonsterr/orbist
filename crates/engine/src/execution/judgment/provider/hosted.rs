@@ -118,6 +118,9 @@ pub fn with_chain<R>(
     session: &Session<'_>,
     work: impl FnOnce(&mut Chain<'_, Journal<'_>, Local>) -> R,
 ) -> Option<R> {
+    orbist_trace::skip!(
+        "Builds the judgment chain from provider bindings and vault keys; those are sensitive"
+    );
     if !session.snapshot.effective.enabled {
         return None;
     }

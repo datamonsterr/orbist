@@ -47,6 +47,7 @@ fn expired(home: &Coordinator, task: &TaskId, cutoff: u64) -> Result<bool, Repli
 }
 
 fn removals(home: &Coordinator, task: &TaskId) -> Result<Vec<Change>, ReplicaError> {
+    orbist_trace::skip!("Pure removal list builder; the retention caller records the removal");
     let owned = [
         format!("inbox/{}/", task.0),
         format!("mail/{}/", task.0),

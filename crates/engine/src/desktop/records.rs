@@ -79,6 +79,7 @@ pub fn approve_proposal(
 }
 
 pub fn record_turn(home: &mut Coordinator, task: &str, turn: &Turn) -> Result<(), ReplicaError> {
+    orbist_trace::event!("turn.recorded", "task": task);
     commit(home, &[turn_change(home, task, turn)?])
 }
 
@@ -87,6 +88,7 @@ pub(super) fn turn_change(
     task: &str,
     turn: &Turn,
 ) -> Result<orbist_store::Change, ReplicaError> {
+    orbist_trace::skip!("Pure change assembly; record_turn records the committed turn");
     let position = turns(home, task)?.len();
     journal::put(format!("{TURNS}{task}/{position:010}"), turn)
 }

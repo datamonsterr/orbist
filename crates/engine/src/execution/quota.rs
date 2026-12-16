@@ -402,6 +402,7 @@ pub fn record_token_usage(
     event: &UsageEvent,
     at: u64,
 ) -> Result<bool, ReplicaError> {
+    orbist_trace::event!("usage.recorded", "account": account, "effect": id);
     let confirmed = effect(journal, id)?.is_some_and(|record| record.result.is_some());
     let mut ledger = ledger(journal, account)?;
     if ledger.charges.iter().any(|known| known == id) {
@@ -437,6 +438,7 @@ pub fn token_breakdown(
     account: &str,
     id: &str,
 ) -> Result<Option<TokenCounts>, ReplicaError> {
+    orbist_trace::skip!("Read-only token breakdown lookup");
     Ok(ledger(journal, account)?.token_breakdowns.get(id).copied())
 }
 
@@ -444,6 +446,7 @@ pub fn account_token_totals(
     journal: &impl Durable,
     account: &str,
 ) -> Result<TokenCounts, ReplicaError> {
+    orbist_trace::skip!("Read-only token total aggregation");
     let mut totals = TokenCounts::default();
     for counts in ledger(journal, account)?.token_breakdowns.values() {
         totals.add_assign(counts);

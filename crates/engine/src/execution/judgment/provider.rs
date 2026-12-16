@@ -38,6 +38,7 @@ pub struct Binding {
 }
 
 fn looks_like_jwt(value: &str) -> bool {
+    orbist_trace::skip!("Pure shape check on a credential candidate; the value is never traced");
     if value.starts_with("eyJ") {
         return true;
     }
@@ -48,6 +49,7 @@ fn looks_like_jwt(value: &str) -> bool {
 }
 
 fn valid_api_key(raw: &str) -> bool {
+    orbist_trace::skip!("Pure validation of a credential candidate; the value is never traced");
     !raw.is_empty()
         && raw.len() <= 4096
         && raw
@@ -64,6 +66,7 @@ fn valid_api_key(raw: &str) -> bool {
 
 impl Binding {
     fn valid(&self) -> bool {
+        orbist_trace::skip!("Pure validation of a provider binding configuration");
         self.destination
             .parse::<ureq::http::Uri>()
             .is_ok_and(|uri| uri.scheme_str() == Some("https") && uri.host().is_some())
@@ -74,6 +77,7 @@ impl Binding {
     }
 
     fn token(&self, vault: &dyn Vault) -> Result<SecretString, Failure> {
+        orbist_trace::skip!("Loads a credential from the vault; the credential is never traced");
         let key = vault
             .load(&self.key)
             .ok()
@@ -90,6 +94,9 @@ pub fn store_token(
     name: &str,
     input: Option<String>,
 ) -> std::io::Result<()> {
+    orbist_trace::skip!(
+        "Stores a provider credential; nothing about the secret or its input may be traced"
+    );
     let token = input.map(SecretString::from);
     if !bindings(data)
         .iter()
@@ -114,6 +121,7 @@ pub fn store_token(
 
 #[must_use]
 pub fn available(data: &std::path::Path, config: &Config) -> bool {
+    orbist_trace::skip!("Read-only availability poll of the provider chain");
     if !config.enabled {
         return false;
     }
@@ -207,6 +215,9 @@ impl Context {
         binding: &Binding,
         body: &Scrubbed,
     ) -> Result<(String, Operation), Failure> {
+        orbist_trace::skip!(
+            "Builds a provider request from scrubbed content; the payload is never traced"
+        );
         if !binding.valid()
             || [&self.project, &self.session, &self.operation]
                 .iter()
@@ -430,6 +441,7 @@ impl<J: Durable, A: Authority> Judge for Chain<'_, J, A> {
     }
 
     fn tiers_enabled(&self) -> bool {
+        orbist_trace::skip!("Pure configuration flag read");
         self.config.enabled && self.config.tiers
     }
 
@@ -473,6 +485,9 @@ struct Ready<'a> {
 
 impl<'b, J: Durable, A: Authority> Round<'_, 'b, J, A> {
     fn prepare(&self, binding: &'b Binding, q: &Question) -> Result<Ready<'b>, Failure> {
+        orbist_trace::skip!(
+            "Prepares a provider request with credentials and scrubbed payload; neither may be traced"
+        );
         let chain = &self.chain;
         if (chain.remaining_ms)() == 0 {
             return Err(Failure::Exhausted);

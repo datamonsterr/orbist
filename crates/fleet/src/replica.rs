@@ -141,6 +141,7 @@ impl Replica {
     }
 
     pub(crate) fn lookup(&self, scope: Scope, key: &str) -> Result<Option<Record>, ReplicaError> {
+        orbist_trace::skip!("Read-only store lookup");
         Ok(self.store.lookup(scope, key)?)
     }
 
@@ -311,6 +312,7 @@ impl Replica {
     }
 
     fn stage(&self, moving: &str, projects: &[String]) -> Result<(), String> {
+        orbist_trace::event!("replica.stage", "projects": projects.len());
         let staging = self
             .staging
             .as_ref()

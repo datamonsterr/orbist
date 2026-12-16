@@ -44,6 +44,7 @@ pub struct Wait<'a> {
 
 impl Default for Wait<'_> {
     fn default() -> Self {
+        orbist_trace::skip!("Pure default wait settings");
         Self {
             timeout: TURN_WAIT,
             stop: None,
@@ -61,6 +62,7 @@ struct Lease {
 
 impl Lease {
     fn usable(&self) -> bool {
+        orbist_trace::skip!("Pure lease path predicate");
         self.path.is_absolute()
     }
 }
@@ -68,10 +70,12 @@ impl Lease {
 static CONFIGURED: OnceLock<PathBuf> = OnceLock::new();
 
 pub fn configure(directory: PathBuf) -> bool {
+    orbist_trace::event!("checkout.leases_configured");
     CONFIGURED.set(directory).is_ok()
 }
 
 fn canonical(path: &Path) -> io::Result<PathBuf> {
+    orbist_trace::skip!("Pure path canonicalisation");
     let absolute = std::path::absolute(path)?;
     for parent in absolute.ancestors() {
         match parent.canonicalize() {
@@ -93,10 +97,12 @@ fn canonical(path: &Path) -> io::Result<PathBuf> {
 }
 
 fn overlaps(left: &Path, right: &Path) -> bool {
+    orbist_trace::skip!("Pure path overlap predicate");
     left.starts_with(right) || right.starts_with(left)
 }
 
 fn conflicts(target: &Lease, active: &Lease, insensitive: bool) -> bool {
+    orbist_trace::skip!("Pure lease conflict predicate; acquire records the refusal");
     if target.run.is_some() && active.run.is_some() {
         return false;
     }
@@ -110,6 +116,7 @@ fn conflicts(target: &Lease, active: &Lease, insensitive: bool) -> bool {
 
 impl Wait<'_> {
     fn check_stop(self) -> io::Result<()> {
+        orbist_trace::skip!("Frequent stop flag poll inside the lease wait loop");
         if self.stop.is_some_and(|stop| stop.load(Ordering::SeqCst)) {
             return Err(io::Error::new(io::ErrorKind::Interrupted, "stopped"));
         }
@@ -117,6 +124,7 @@ impl Wait<'_> {
     }
 
     fn pause(self, until: Instant) -> io::Result<()> {
+        orbist_trace::skip!("Frequent sleep step inside the lease wait loop");
         self.check_stop()?;
         let remaining = until.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
@@ -142,11 +150,13 @@ static MEMORY: Mutex<Leases> = Mutex::new(Vec::new());
 static NEXT: AtomicU64 = AtomicU64::new(1);
 
 fn memory() -> MutexGuard<'static, Leases> {
+    orbist_trace::skip!("Pure in-memory lease table accessor");
     MEMORY.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Registry {
     fn ambient() -> Self {
+        orbist_trace::skip!("Pure registry selection from the resolved directory");
         directory().map_or_else(
             |error| Self::Memory {
                 reason: error.to_string(),
@@ -156,6 +166,7 @@ impl Registry {
     }
 
     fn gate(&self, until: Instant, wait: Wait<'_>) -> io::Result<(File, &Path, Vec<Lease>)> {
+        orbist_trace::skip!("Admission gate polling inside acquire; acquire records the outcome");
         let root = match self {
             Self::Memory { reason } => return Err(io::Error::other(reason.clone())),
             Self::Files(root) => root,
@@ -174,6 +185,7 @@ impl Registry {
 }
 
 fn directory() -> io::Result<PathBuf> {
+    orbist_trace::skip!("Pure lease directory resolution");
     resolve(
         CONFIGURED.get().map(PathBuf::as_path),
         std::env::var_os(LEASES_ENV),
@@ -182,6 +194,7 @@ fn directory() -> io::Result<PathBuf> {
 }
 
 fn home_directory() -> Option<PathBuf> {
+    orbist_trace::skip!("Reads the home directory environment value; the value is not traced");
     #[cfg(unix)]
     {
         std::env::var_os("HOME")
@@ -197,6 +210,7 @@ fn resolve(
     environment: Option<std::ffi::OsString>,
     home: Option<PathBuf>,
 ) -> io::Result<PathBuf> {
+    orbist_trace::skip!("Pure lease directory precedence selection");
     if let Some(directory) = configured {
         return Ok(directory.to_owned());
     }
@@ -208,6 +222,7 @@ fn resolve(
 }
 
 fn prepare(root: &Path) -> io::Result<()> {
+    orbist_trace::skip!("Creates the lease directory with private permissions");
     let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
     {
@@ -218,6 +233,7 @@ fn prepare(root: &Path) -> io::Result<()> {
 }
 
 fn open(path: &Path) -> io::Result<File> {
+    orbist_trace::skip!("Opens the admission lock file");
     File::options()
         .create(true)
         .truncate(false)
@@ -227,6 +243,7 @@ fn open(path: &Path) -> io::Result<File> {
 }
 
 fn publish(root: &Path, lease: &Lease) -> io::Result<File> {
+    orbist_trace::event!("checkout.lease_published", "run": lease.run);
     let id = orbist_remote::handoff::generate_handoff_id().map_err(io::Error::other)?;
     let path = root.join(format!("{id}.lease"));
     let owner = File::create_new(&path)?;
@@ -236,6 +253,7 @@ fn publish(root: &Path, lease: &Lease) -> io::Result<File> {
 }
 
 fn scan(root: &Path) -> io::Result<Vec<Lease>> {
+    orbist_trace::skip!("Scans lease files while the gate is held; acquire records the outcome");
     let mut live = Vec::new();
     for item in fs::read_dir(root)? {
         let path = item?.path();
@@ -269,16 +287,19 @@ pub struct Reservation {
 
 impl Drop for Reservation {
     fn drop(&mut self) {
+        orbist_trace::event!("checkout.released");
         memory().retain(|(id, _)| *id != self.id);
     }
 }
 
 impl Reservation {
     pub fn turn(directory: &Path, run: &str) -> io::Result<Self> {
+        orbist_trace::skip!("Delegates to turn_waiting, which records the request");
         Self::turn_waiting(directory, run, &Wait::default())
     }
 
     pub fn turn_waiting(directory: &Path, run: &str, wait: &Wait<'_>) -> io::Result<Self> {
+        orbist_trace::event!("checkout.turn_requested", "run": run);
         if run.trim().is_empty() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -290,6 +311,7 @@ impl Reservation {
     }
 
     pub fn restore(directory: &Path, except_run: Option<&str>) -> Result<Self, CheckpointError> {
+        orbist_trace::event!("checkout.restore_requested", "except_run": except_run);
         let wait = Wait {
             timeout: GATE_WAIT,
             stop: None,
@@ -298,11 +320,13 @@ impl Reservation {
     }
 
     pub fn tree(directory: &Path, except_run: Option<&str>) -> Result<Self, CheckpointError> {
+        orbist_trace::skip!("Delegates to restore, which records the request");
         Self::restore(directory, except_run)
     }
 
     #[must_use]
     pub fn degraded(&self) -> Option<&str> {
+        orbist_trace::skip!("Read-only degraded reason accessor");
         self.degraded.as_deref()
     }
 }
@@ -314,6 +338,7 @@ fn acquire(
     except: Option<&str>,
     wait: Wait<'_>,
 ) -> io::Result<Result<Reservation, CheckoutBusy>> {
+    orbist_trace::event!("checkout.acquire", "run": run, "except": except);
     let until = Instant::now()
         .checked_add(wait.timeout)
         .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;

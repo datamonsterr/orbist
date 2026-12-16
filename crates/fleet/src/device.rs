@@ -75,6 +75,7 @@ pub struct Device {
 }
 
 fn wall_ms() -> Result<u64, SessionError> {
+    orbist_trace::skip!("Pure wall clock reading");
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .ok()
@@ -85,6 +86,7 @@ fn wall_ms() -> Result<u64, SessionError> {
 impl Device {
     #[must_use]
     pub fn new(key: DeviceKey, role: Role) -> Self {
+        orbist_trace::skip!("Pure device constructor");
         Self {
             key,
             role,
@@ -112,6 +114,7 @@ impl Device {
     }
 
     pub fn persistent(key: DeviceKey, role: Role, ledger: Store) -> Result<Self, ReplicaError> {
+        orbist_trace::event!("device.ledger_loaded");
         let mut device = Self::new(key, role);
         for record in ledger.records(Scope::Ledger)? {
             match serde_json::from_value(record.value)? {
@@ -148,6 +151,7 @@ impl Device {
     }
 
     pub fn accept_offer(&mut self, offer: PairingOffer) {
+        orbist_trace::event!("device.offer_accepted");
         self.session = None;
         self.credential = Some((offer.offer_id, offer.secret));
         self.home = Some(offer.home);
@@ -162,6 +166,7 @@ impl Device {
     }
 
     pub fn set_free_slots(&mut self, free_slots: u32) {
+        orbist_trace::event!("device.slots_set", "free_slots": free_slots);
         self.capacity = Some(free_slots);
     }
 
@@ -186,6 +191,7 @@ impl Device {
 
     #[must_use]
     pub fn complete(&mut self, attempt: &AttemptRef, output: &str) -> Option<()> {
+        orbist_trace::event!("device.attempt_completed", "task": attempt.task_id.0, "attempt": attempt.attempt_id.0);
         if self.launches.contains_key(attempt) {
             return None;
         }
@@ -204,6 +210,7 @@ impl Device {
         state: AttemptState,
         launch: Option<Launch>,
     ) -> Result<(), ReplicaError> {
+        orbist_trace::event!("device.attempt_noted", "task": attempt.task_id.0, "attempt": attempt.attempt_id.0);
         let entry = LedgerEntry::Attempt {
             attempt: attempt.clone(),
             state: state.clone(),
@@ -234,6 +241,7 @@ impl Device {
     }
 
     pub async fn sync<T: Transport>(&mut self, transport: &T) -> Result<(), SessionError> {
+        orbist_trace::skip!("Delegates to sync_work, which exchanges the poll");
         self.sync_work(transport, None).await.map(drop)
     }
 
@@ -285,6 +293,9 @@ impl Device {
     }
 
     fn remember_homes(&self) -> Result<(), ReplicaError> {
+        orbist_trace::skip!(
+            "Persistence helper for the stored home list; set callers record the change"
+        );
         let entry = LedgerEntry::Homes {
             generation: self.generation,
             standbys: self.standbys.clone(),
@@ -300,6 +311,9 @@ impl Device {
         poll: Option<&Poll>,
         permit: Option<&BrainPermit>,
     ) -> Result<Option<Batch>, SessionError> {
+        orbist_trace::skip!(
+            "Frequent home poll exchange; message payloads and proofs are not traced"
+        );
         let mut connection = transport.connect(home.address, &home.identity).await?;
         let nonce = match self.receive(&mut connection).await? {
             Message::Challenge { nonce } => nonce,
@@ -395,6 +409,7 @@ impl Device {
         nonce: &[u8; 32],
         poll: Option<&Poll>,
     ) -> Result<Message, SessionError> {
+        orbist_trace::skip!("Builds the signed greeting; proofs and nonces are not traced");
         let proof = self.key.prove(&Transcript {
             nonce,
             identity: local,
@@ -427,6 +442,7 @@ impl Device {
         poll: &Poll,
         permit: Option<&BrainPermit>,
     ) -> Result<Option<Batch>, SessionError> {
+        orbist_trace::skip!("Frequent work poll exchange; message payloads are not traced");
         let mut authenticated = poll.clone();
         let now = wall_ms()?;
         if !permit.is_some_and(|p| p.valid_at(self.authenticated_generation(), Instant::now(), now))
@@ -455,6 +471,7 @@ impl Device {
     }
 
     fn heartbeat(&mut self) -> Message {
+        orbist_trace::skip!("Frequent heartbeat construction");
         self.sequence += 1;
         Message::Heartbeat(Heartbeat {
             sequence: self.sequence,

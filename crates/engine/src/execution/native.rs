@@ -669,12 +669,14 @@ fn acp_permission(
 
 impl From<String> for DriveError {
     fn from(message: String) -> Self {
+        orbist_trace::skip!("Pure error conversion from an owned message");
         Self::Other(message)
     }
 }
 
 impl From<&str> for DriveError {
     fn from(message: &str) -> Self {
+        orbist_trace::skip!("Pure error conversion from a borrowed message");
         Self::Other(message.to_owned())
     }
 }
@@ -700,6 +702,9 @@ pub struct CutOff {
 }
 
 fn failure(harness: Harness, error: &Value) -> DriveError {
+    orbist_trace::skip!(
+        "Pure classification of a provider error payload; the raw payload is not traced"
+    );
     let mut signed_out = false;
     for value in [
         error,
@@ -821,6 +826,7 @@ fn rpc(wire: &mut impl Wire) -> Result<Value, DriveError> {
 }
 
 fn answer(wire: &mut impl Wire, id: u64, harness: Harness) -> Result<Value, DriveError> {
+    orbist_trace::skip!("Reads wire messages from the harness driver; raw payloads are not traced");
     loop {
         let message = rpc(wire)?;
         if refuse_request(wire, &message)? || message["id"] != id {
@@ -1212,6 +1218,7 @@ fn pi(wire: &mut impl Wire, opening: &Opening<'_>, text: &str) -> Result<Turn, D
 }
 
 fn response(wire: &mut impl Wire, id: &str) -> Result<Value, DriveError> {
+    orbist_trace::skip!("Reads wire messages from the harness driver; raw payloads are not traced");
     loop {
         let message = next(wire)?;
         if !message["type"].is_string() {
@@ -1241,6 +1248,7 @@ pub(super) struct Driver(pub(super) Box<dyn ChildWrapper>);
 
 impl Driver {
     pub(super) fn spawn(command: Command) -> io::Result<Self> {
+        orbist_trace::skip!("Process spawn wrapper; Process::spawn_checked records the launch");
         let mut command = CommandWrap::from(command);
         #[cfg(unix)]
         command.wrap(process_wrap::std::ProcessGroup::leader());
@@ -1250,6 +1258,7 @@ impl Driver {
     }
 
     pub(super) fn success(&mut self) -> io::Result<Option<bool>> {
+        orbist_trace::skip!("Frequent non-blocking child exit poll");
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
             use rustix::process::{Pid, WaitId, WaitIdOptions as Options, waitid};
@@ -1271,6 +1280,7 @@ impl Driver {
 
 impl Drop for Driver {
     fn drop(&mut self) {
+        orbist_trace::skip!("Drop-time child cleanup; the owner records why the driver ended");
         if self.0.kill().is_err() {
             drop(self.0.inner_mut().kill());
             drop(self.0.wait());
@@ -1307,6 +1317,7 @@ impl Process {
         run: &str,
         stop: Arc<AtomicBool>,
     ) -> io::Result<Self> {
+        orbist_trace::skip!("Thin wrapper over spawn_checked, which records the launch");
         Self::spawn_checked(launch, programs, directory, run, stop, || Ok(()))
     }
 
@@ -1318,6 +1329,7 @@ impl Process {
         stop: Arc<AtomicBool>,
         check: impl FnOnce() -> io::Result<()>,
     ) -> io::Result<Self> {
+        orbist_trace::event!("driver.launched", "run": run);
         let checkout = Reservation::turn_waiting(
             directory,
             run,
@@ -1370,11 +1382,13 @@ impl Process {
 
     #[must_use]
     pub fn guard_degraded(&self) -> Option<&str> {
+        orbist_trace::skip!("Read-only guard status accessor");
         self.checkout.degraded()
     }
 
     #[must_use]
     pub fn id(&self) -> u32 {
+        orbist_trace::skip!("Read-only process id accessor");
         self.driver.0.id()
     }
 
@@ -1448,6 +1462,7 @@ pub(super) fn append_descriptions(
     prior: &str,
     selected: &[&orbist_system1::Skill],
 ) -> String {
+    orbist_trace::skip!("Pure prompt assembly from skill descriptions; prompt text is not traced");
     if !config.enabled {
         return prior.to_owned();
     }
@@ -1498,6 +1513,7 @@ pub fn claude_hooks_config(
     config: &orbist_system1::Config,
     managed_prompt: bool,
 ) -> Option<Value> {
+    orbist_trace::skip!("Pure hook configuration builder; binary paths are not traced");
     if !config.enabled || !valid_binary(orbist) {
         return None;
     }
@@ -1534,6 +1550,7 @@ pub fn codex_hooks_config(
     config: &orbist_system1::Config,
     managed_prompt: bool,
 ) -> Option<Value> {
+    orbist_trace::skip!("Pure hook configuration builder; binary paths are not traced");
     if !config.enabled
         || !valid_binary(orbist)
         || managed_prompt

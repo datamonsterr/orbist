@@ -44,6 +44,7 @@ pub fn set_explicit_only(
     machine: &str,
     enabled: bool,
 ) -> Result<(), ReplicaError> {
+    orbist_trace::event!("routing.explicit_only_set", "machine": machine, "enabled": enabled);
     store(journal, format!("explicit-only/{machine}"), &enabled)
 }
 
@@ -52,6 +53,7 @@ pub fn set_long_job(
     task: &str,
     enabled: bool,
 ) -> Result<(), ReplicaError> {
+    orbist_trace::event!("routing.long_job_set", "task": task, "enabled": enabled);
     store(journal, format!("long-job/{task}"), &enabled)
 }
 
@@ -668,6 +670,7 @@ fn worker(
     hour: u8,
     snapshot: Option<&observations::Snapshot>,
 ) -> Result<Worker<'static>, ReplicaError> {
+    orbist_trace::skip!("Pure worker snapshot assembly for placement");
     let machine = station.machine.id;
     let capacity = capacity(journal, machine)?;
     let telemetry = telemetry(journal, &station.peer.node_key)?;
@@ -812,6 +815,7 @@ pub struct PlacementReview {
 type Reasons = BTreeMap<String, String>;
 
 fn rejection(hold: PlacementHold) -> Blocked {
+    orbist_trace::skip!("Pure mapping from placement hold to refusal");
     match hold {
         PlacementHold::Router(reason) => Blocked::Held(reason),
         PlacementHold::ExplicitOnly => Blocked::ExplicitOnly,
@@ -836,6 +840,7 @@ fn eligible<'a>(
     task: &Task<'_>,
     reasons: &mut Reasons,
 ) -> Result<Eligible<'a>, Blocked> {
+    orbist_trace::skip!("Pure eligibility computation; review_placement records the decision");
     let long_job = stored::<bool>(journal, &format!("long-job/{}", launch.task))?;
     let mut hold = None;
     let active_reservations = reservations(journal)?;
@@ -941,6 +946,7 @@ fn choices<'a>(
     eligible: &Eligible<'a>,
     reasons: &mut Reasons,
 ) -> Result<Choices<'a>, Blocked> {
+    orbist_trace::skip!("Pure account choice computation; review_placement records the decision");
     let mut choices = Choices {
         offers: Vec::new(),
         accounts: BTreeMap::new(),
@@ -1013,6 +1019,7 @@ fn select_machine(
     stations: &[Station<'_>],
     small: &mut dyn Judge,
 ) -> Result<Routed, Blocked> {
+    orbist_trace::skip!("Thin wrapper over review_placement, which records the decision");
     review_placement(journal, home, launch, stations, small).decision
 }
 
@@ -1023,6 +1030,7 @@ pub fn admit(
     stations: &[Station<'_>],
     small: &mut dyn Judge,
 ) -> Result<Routed, Blocked> {
+    orbist_trace::event!("routing.admitted", "task": launch.task);
     let routed = route(journal, home, launch, stations, small)?;
     journal.record(&claim(launch.task, &routed)?)?;
     Ok(routed)
@@ -1035,6 +1043,7 @@ pub fn review_placement(
     stations: &[Station<'_>],
     small: &mut dyn Judge,
 ) -> PlacementReview {
+    orbist_trace::event!("routing.reviewed", "task": launch.task);
     let mut reasons = Reasons::new();
     let decision = resolve(journal, home, launch, stations, small, &mut reasons);
     if let Ok(chosen) = &decision

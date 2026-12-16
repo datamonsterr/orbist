@@ -10,6 +10,7 @@ struct Preview(Vec<Record>);
 
 impl Durable for Preview {
     fn records(&self, scope: Scope) -> Result<Vec<Record>, ReplicaError> {
+        orbist_trace::skip!("Read-only record listing for the preview journal");
         Ok(self
             .0
             .iter()
@@ -19,6 +20,7 @@ impl Durable for Preview {
     }
 
     fn record(&mut self, changes: &[Change]) -> Result<(), ReplicaError> {
+        orbist_trace::skip!("In-memory preview journal write that never reaches storage");
         for change in changes {
             match change {
                 Change::Put(record) => {
@@ -36,10 +38,12 @@ struct Deterministic;
 
 impl Judge for Deterministic {
     fn legacy_worker_judgment(&self) -> bool {
+        orbist_trace::skip!("Constant judge answer");
         false
     }
 
     fn choose(&mut self, _: &str, _: &[&str]) -> Option<String> {
+        orbist_trace::skip!("Constant judge answer");
         None
     }
 }
@@ -51,6 +55,7 @@ pub fn review_nodes(
     pinned: Option<&NodeKey>,
     now: u64,
 ) -> Result<PlacementReview, ReplicaError> {
+    orbist_trace::event!("routing.nodes_reviewed", "task": task, "nodes": nodes.len());
     let local = home.identity();
     let mut peers = BTreeMap::new();
     for node in nodes {

@@ -73,6 +73,7 @@ pub fn reserve_launch(
     digest: &str,
     now_ms: u64,
 ) -> Result<(), OrderError> {
+    orbist_trace::event!("order.launch_reserved", "approval": approval, "now_ms": now_ms);
     match standing(log, approval, digest, now_ms) {
         Err(OrderError::Unknown) => {
             let window = crate::coordinator::HEARTBEAT_TIMEOUT.as_secs() * 1000;

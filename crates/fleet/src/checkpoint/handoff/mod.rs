@@ -31,26 +31,31 @@ pub struct PackOffer {
 impl PackOffer {
     #[must_use]
     pub fn changed_paths(&self) -> &[String] {
+        orbist_trace::skip!("Read-only accessor for changed paths");
         &self.paths
     }
 
     #[must_use]
     pub fn manifest(&self) -> &HandoffManifest {
+        orbist_trace::skip!("Read-only manifest accessor");
         &self.manifest
     }
 
     #[must_use]
     pub fn chunk_count(&self) -> usize {
+        orbist_trace::skip!("Read-only chunk count accessor");
         self.manifest.chunk_count()
     }
 
     #[must_use]
     pub fn pack_bytes(&self) -> usize {
+        orbist_trace::skip!("Read-only pack size accessor");
         self.pack.len()
     }
 
     #[must_use]
     pub fn chunk(&self, index: u32) -> Option<HandoffChunk> {
+        orbist_trace::skip!("Read-only chunk slice accessor; chunk bytes are not traced");
         let i = usize::try_from(index).ok()?;
         let sha256 = self.manifest.chunk_sha256.get(i)?.clone();
         let start = i.checked_mul(HANDOFF_CHUNK_BYTES)?;
@@ -74,10 +79,12 @@ pub struct CaptureRequest<'a> {
 }
 
 pub(super) fn invalid(detail: impl Into<String>) -> HandoffError {
+    orbist_trace::skip!("Pure error constructor");
     HandoffError::new(HandoffRefusal::InvalidHandoff, detail)
 }
 
 pub(super) fn git_answer(git: &GitRunner, cwd: &Path, args: &[&str]) -> Result<bool, HandoffError> {
+    orbist_trace::skip!("Git yes or no probe; the handoff caller records the result");
     let out = git.run(
         cwd,
         args,
@@ -101,6 +108,7 @@ pub(super) fn single_line(
     cwd: &Path,
     args: &[&str],
 ) -> Result<String, HandoffError> {
+    orbist_trace::skip!("Git single line probe; the handoff caller records the result");
     let out = git.run(cwd, args, &GitOptions::default())?;
     let text = out.stdout_text()?;
     let line = text.trim_end_matches(['\n', '\r']);
@@ -114,6 +122,7 @@ pub(super) fn single_line(
 }
 
 pub(super) fn commit_exists(git: &GitRunner, cwd: &Path, oid: &str) -> Result<bool, HandoffError> {
+    orbist_trace::skip!("Git commit existence probe; the handoff caller records the result");
     git_answer(
         git,
         cwd,
@@ -122,6 +131,7 @@ pub(super) fn commit_exists(git: &GitRunner, cwd: &Path, oid: &str) -> Result<bo
 }
 
 pub fn repository_haves(repository: &Path) -> Result<Vec<String>, HandoffError> {
+    orbist_trace::skip!("Read-only listing of repository commits the destination may have");
     let hardened = harden(repository, &[])?;
     let run = &hardened.run;
     let git_dir = run.run(
@@ -186,6 +196,7 @@ pub fn repository_haves(repository: &Path) -> Result<Vec<String>, HandoffError> 
 }
 
 pub fn capture_pack(request: &CaptureRequest<'_>) -> Result<PackOffer, HandoffError> {
+    orbist_trace::event!("handoff.pack_capture", "haves": request.destination_haves.len());
     let haves = request.destination_haves;
     if haves.is_empty() || haves.len() > MAX_DESTINATION_HAVES {
         return Err(invalid(format!(
@@ -243,6 +254,7 @@ fn pack_snapshot(
     object_format: &str,
     request: &CaptureRequest<'_>,
 ) -> Result<PackOffer, HandoffError> {
+    orbist_trace::skip!("Builds the pack from validated ranges; capture_pack records the offer");
     let prerequisites = common_ancestors(&hardened.run, source, tip, request.destination_haves)?;
     let links = validate::check_range(
         &hardened.validate,
@@ -331,6 +343,7 @@ fn common_ancestors(
     tip: &str,
     haves: &[String],
 ) -> Result<Vec<String>, HandoffError> {
+    orbist_trace::skip!("Git ancestor discovery; capture_pack records the offer");
     let mut found = Vec::new();
     for have in haves {
         if !commit_exists(git, cwd, have)? {

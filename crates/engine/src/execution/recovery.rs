@@ -21,6 +21,7 @@ pub struct Interrupted {
 
 impl Interrupted {
     pub(crate) fn interrupted_in(&self, start: usize) -> bool {
+        orbist_trace::skip!("Pure predicate over a stored recovery record");
         !self.finished
             && self.started_in < start
             && self.resumed_in < start
@@ -28,6 +29,7 @@ impl Interrupted {
     }
 
     pub(crate) fn effective_state(&self, current: RecoveryState) -> RecoveryState {
+        orbist_trace::skip!("Pure recovery state resolution");
         if self.finished {
             RecoveryState::Settled
         } else if self.recovery_state != RecoveryState::Interrupted {
@@ -38,6 +40,7 @@ impl Interrupted {
     }
 
     fn recover(mut self, start: usize) -> Result<Change, ReplicaError> {
+        orbist_trace::event!("recovery.charged", "task": self.task, "consecutive": self.consecutive_recoveries);
         self.resumed_in = start;
         self.consecutive_recoveries = self.consecutive_recoveries.saturating_add(1);
         journal::put(key(&self.task), &self)
@@ -71,6 +74,7 @@ fn keep(journal: &mut impl Durable, known: &Interrupted) -> Result<(), ReplicaEr
 }
 
 fn fresh(task: &str) -> Interrupted {
+    orbist_trace::skip!("Pure default recovery record");
     Interrupted {
         task: task.to_owned(),
         point: None,
@@ -87,6 +91,7 @@ pub(crate) fn reset_attempt(
     task: &str,
     point: Option<String>,
 ) -> Result<Change, ReplicaError> {
+    orbist_trace::event!("recovery.attempt_reset", "task": task);
     let mut attempt = fresh(task);
     attempt.started_in = service_starts(journal)?.len() - 1;
     attempt.point = point;
@@ -108,6 +113,7 @@ pub fn start_attempt(journal: &mut impl Durable, task: &str) -> Result<(), Repli
 }
 
 pub fn request_stop(journal: &mut impl Durable, task: &str) -> Result<(), ReplicaError> {
+    orbist_trace::event!("recovery.stop_requested", "task": task);
     let mut known = tracked(journal, task)?.unwrap_or_else(|| fresh(task));
     known.recovery_state = RecoveryState::Stopped;
     keep(journal, &known)
@@ -132,6 +138,7 @@ pub(crate) fn finish_change(
     journal: &impl Durable,
     task: &str,
 ) -> Result<Option<Change>, ReplicaError> {
+    orbist_trace::event!("recovery.finished", "task": task);
     let Some(mut known) = tracked(journal, task)? else {
         return Ok(None);
     };
@@ -166,6 +173,7 @@ pub fn record_start(journal: &mut impl Durable, cause: &str) -> Result<(), Repli
 }
 
 pub fn interrupted(journal: &impl Durable) -> Result<Vec<Interrupted>, ReplicaError> {
+    orbist_trace::skip!("Read-only list of interrupted recoveries");
     let start = service_starts(journal)?.len() - 1;
     let held = super::held_assignments(journal)?;
     Ok(attempts(journal)?
@@ -179,6 +187,7 @@ pub(crate) fn recovery_change(
     task: &str,
     state: RecoveryState,
 ) -> Result<Result<Change, RecoveryState>, ReplicaError> {
+    orbist_trace::event!("recovery.change_evaluated", "task": task);
     let known = tracked(journal, task)?.unwrap_or_else(|| fresh(task));
     let state = known.effective_state(state);
     if !may_auto_recover(state, known.consecutive_recoveries) {

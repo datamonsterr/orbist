@@ -357,6 +357,7 @@ pub fn restore(
     checkpoint: &Checkpoint,
     destination: &Path,
 ) -> Result<(), CheckpointError> {
+    orbist_trace::skip!("Delegates to restore_except, which records the restore");
     restore_except(source, checkpoint, destination, None)
 }
 
@@ -366,6 +367,7 @@ pub fn restore_except(
     destination: &Path,
     except_run: Option<&str>,
 ) -> Result<(), CheckpointError> {
+    orbist_trace::event!("checkpoint.restore_started", "except_run": except_run);
     let _reservation = checkout::Reservation::restore(destination, except_run)?;
     restore_reserved(source, checkpoint, destination)
 }
@@ -375,6 +377,7 @@ pub(crate) fn restore_reserved(
     checkpoint: &Checkpoint,
     destination: &Path,
 ) -> Result<(), CheckpointError> {
+    orbist_trace::event!("checkpoint.restore_applied");
     let blobs: BTreeMap<String, serde_json::Value> = source
         .records(Scope::Blobs)?
         .into_iter()

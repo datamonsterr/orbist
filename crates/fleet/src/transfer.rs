@@ -40,11 +40,13 @@ pub struct Move {
 }
 
 fn denied<T>() -> Result<T, Refusal> {
+    orbist_trace::skip!("Pure refusal constructor");
     Err(Refusal::OutOfScope)
 }
 
 impl Move {
     pub fn list(home: &Coordinator) -> Result<Vec<Self>, ReplicaError> {
+        orbist_trace::skip!("Read-only move listing");
         home.records(Scope::Moves)?
             .into_iter()
             .filter(|r| r.key.starts_with(PREFIX))
@@ -53,24 +55,31 @@ impl Move {
     }
 
     pub fn change(&self) -> Result<Change, ReplicaError> {
+        orbist_trace::skip!("Pure change builder; the move transitions record what they save");
         put(Scope::Moves, &format!("{PREFIX}{}", self.id), self, 0)
     }
 
     pub fn save(&self, home: &mut Coordinator) -> Result<(), Refusal> {
+        orbist_trace::event!("transfer.move_saved", "move": self.id.to_string());
         let change = self.change().map_err(|_| Refusal::StorageUnavailable)?;
         home.commit_with(None, &[change])
     }
 
     #[must_use]
     pub fn open(&self) -> bool {
+        orbist_trace::skip!("Pure open stage predicate");
         !matches!(self.stage, Stage::Finished | Stage::Cancelled)
     }
 
     fn manifest(&self) -> Result<&HandoffManifest, Refusal> {
+        orbist_trace::skip!("Read-only manifest accessor");
         self.manifest.as_deref().ok_or(Refusal::OutOfScope)
     }
 
     fn verify_chunk(&self, index: u32, base64: &str) -> Result<(), Refusal> {
+        orbist_trace::skip!(
+            "Chunk verification whose refusal is returned and recorded by accept; chunk bytes are not traced"
+        );
         let manifest = self.manifest()?;
         let i = usize::try_from(index).map_err(|_| Refusal::OutOfScope)?;
         let expected = manifest.chunk_sha256.get(i).ok_or(Refusal::OutOfScope)?;
@@ -86,6 +95,7 @@ impl Move {
     }
 
     fn accept(&mut self, peer: &NodeKey, message: &Transfer) -> Result<(), Refusal> {
+        orbist_trace::event!("transfer.accepted", "move": self.id.to_string());
         let source = peer == &self.from;
         let target = peer == &self.successor.worker;
         if !source && !target {
@@ -174,6 +184,7 @@ impl Move {
     }
 
     fn outbound(&self, peer: &NodeKey) -> Option<Transfer> {
+        orbist_trace::skip!("Frequent poll step that selects the next outbound transfer message");
         let source = peer == &self.from;
         let target = peer == &self.successor.worker;
         let id = self.id.clone();
@@ -205,6 +216,7 @@ impl Move {
 
 #[must_use]
 pub fn reply_id(message: &Transfer) -> Option<&str> {
+    orbist_trace::skip!("Pure reply id extraction");
     match message {
         Transfer::Manifest { manifest, .. } => Some(&manifest.handoff_id),
         Transfer::Chunk { id, .. }
@@ -221,6 +233,7 @@ pub(crate) fn exchange(
     peer: &NodeKey,
     incoming: Option<&Transfer>,
 ) -> Result<Option<Transfer>, Refusal> {
+    orbist_trace::event!("transfer.exchange", "node": peer.0.to_string(), "incoming": incoming.is_some());
     let mut moves = Move::list(home).map_err(|_| Refusal::StorageUnavailable)?;
     if let Some(message) = incoming {
         let id = reply_id(message).ok_or(Refusal::OutOfScope)?;

@@ -7,6 +7,7 @@ pub trait Durable: Send {
     fn records(&self, scope: Scope) -> Result<Vec<Record>, ReplicaError>;
 
     fn lookup(&self, scope: Scope, key: &str) -> Result<Option<Record>, ReplicaError> {
+        orbist_trace::skip!("Read-only default store lookup");
         Ok(self
             .records(scope)?
             .into_iter()
@@ -22,6 +23,7 @@ pub trait Durable: Send {
 
 impl Durable for Store {
     fn lookup(&self, scope: Scope, key: &str) -> Result<Option<Record>, ReplicaError> {
+        orbist_trace::skip!("Read-only store lookup");
         Ok(Store::lookup(self, scope, key)?)
     }
 
@@ -54,6 +56,7 @@ impl<F: Follower> Replicated<F> {
 
 impl<F: Follower + Send> Durable for Replicated<F> {
     fn lookup(&self, scope: Scope, key: &str) -> Result<Option<Record>, ReplicaError> {
+        orbist_trace::skip!("Read-only replicated store lookup");
         self.home.lock().lookup(scope, key)
     }
 
@@ -89,6 +92,7 @@ pub(crate) fn find<V: DeserializeOwned>(
     scope: Scope,
     key: &str,
 ) -> Result<Option<V>, ReplicaError> {
+    orbist_trace::skip!("Read-only typed record lookup");
     source
         .lookup(scope, key)?
         .map(|record| serde_json::from_value(record.value))

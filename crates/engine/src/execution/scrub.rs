@@ -99,6 +99,7 @@ impl Scrubber {
     }
 
     fn mask(&self, text: &str) -> String {
+        orbist_trace::skip!("Pure text masking of secrets; the text is not traced");
         let mut spans: Vec<(usize, usize)> = self
             .matcher
             .find_overlapping_iter(text)

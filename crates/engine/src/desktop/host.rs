@@ -170,6 +170,7 @@ pub(super) fn save(home: &mut Coordinator, run: &Run) -> Result<(), ReplicaError
 }
 
 pub fn runs(home: &Coordinator) -> Result<Vec<Run>, ReplicaError> {
+    orbist_trace::skip!("Read-only run listing with live projections");
     let mut all = journal::list(home, RUNS)?;
     super::fleet::project_runs(home, &mut all);
     Ok(all)
@@ -180,11 +181,13 @@ pub(super) fn run_of(home: &Coordinator, task: &str) -> Result<Option<Run>, Repl
 }
 
 pub(crate) fn working(journal: &impl Durable, task: &str) -> Result<bool, ReplicaError> {
+    orbist_trace::skip!("Read-only check whether a run is working");
     Ok(journal::read::<Run>(journal, &format!("{RUNS}{task}"))?
         .is_some_and(|run| run.state == RunState::Working))
 }
 
 pub fn queue_run(home: &mut Coordinator, task: &str) -> Result<(), ReplicaError> {
+    orbist_trace::event!("run.queued", "task": task);
     let mut journal = Journal(home);
     let attempt = execution::tracked_attempt(&journal, task)?
         .map(|known| execution::reset_attempt(&journal, task, known.point))
@@ -223,6 +226,7 @@ fn queue_changes(
     task: &str,
     source: Option<checkpoints::Restart>,
 ) -> Result<Vec<orbist_store::Change>, ReplicaError> {
+    orbist_trace::skip!("Pure change assembly; queue_run records the queued run");
     let key = checkpoints::restart_key(task);
     let restart = match source {
         Some(source) => journal::put(key, &source)?,
@@ -235,6 +239,7 @@ fn queue_changes(
 }
 
 pub fn resume_pools(home: &mut Coordinator, at: u64) -> Result<(), ReplicaError> {
+    orbist_trace::event!("pools.resume", "at": at);
     for task in execution::held_assignments(&Journal(home))? {
         let Some(run) = run_of(home, &task)? else {
             continue;
@@ -258,6 +263,7 @@ pub fn resume_pools(home: &mut Coordinator, at: u64) -> Result<(), ReplicaError>
 }
 
 fn pool_logins(home: &mut Coordinator, provider: &str) -> Result<Vec<String>, ReplicaError> {
+    orbist_trace::event!("pools.logins_registered", "provider": provider);
     let mut ids = Vec::new();
     for login in execution::logins(&Journal(home))? {
         if login.owned
@@ -272,6 +278,7 @@ fn pool_logins(home: &mut Coordinator, provider: &str) -> Result<Vec<String>, Re
 }
 
 pub fn recover_runs(home: &mut Coordinator, setup: Setup<'_>) -> Result<(), ReplicaError> {
+    orbist_trace::event!("run.recovery_started", "runs": 0);
     execution::record_start(&mut Journal(home), "desktop")?;
     register_logins(home, &setup.installed())?;
     let cut: Vec<Run> = journal::list::<Run>(home, RUNS)?
@@ -288,6 +295,7 @@ pub fn recover_runs(home: &mut Coordinator, setup: Setup<'_>) -> Result<(), Repl
 }
 
 pub(super) fn resume_answered(home: &mut Coordinator, task: &str) -> Result<(), ReplicaError> {
+    orbist_trace::event!("run.resume_answered", "task": task);
     if let Some(run) = run_of(home, task)?.filter(|run| run.state == RunState::WaitingOnUser) {
         recover_run(home, run, true)?;
     }
@@ -295,6 +303,7 @@ pub(super) fn resume_answered(home: &mut Coordinator, task: &str) -> Result<(), 
 }
 
 fn recovery_state(home: &Coordinator, task: &str) -> Result<RecoveryState, ReplicaError> {
+    orbist_trace::skip!("Read-only recovery state classification");
     if work::finished_tasks(home)?.iter().any(|id| id == task) {
         Ok(RecoveryState::Settled)
     } else if !work::blocked(home, task)?.is_empty()
@@ -358,6 +367,7 @@ fn hold_recovery(
     mut run: Run,
     state: RecoveryState,
 ) -> Result<(), ReplicaError> {
+    orbist_trace::event!("run.recovery_held", "task": run.task);
     match state {
         RecoveryState::WaitingOnUser => {
             if run.state != RunState::Working {
@@ -385,6 +395,7 @@ fn hold_recovery(
 }
 
 fn release(home: &mut Coordinator, setup: Setup<'_>, task: &str) -> Result<(), ReplicaError> {
+    orbist_trace::event!("pool.released", "task": task);
     commit(home, &[execution::release_pool(task)])?;
     match execution::finish_agent(&mut Journal(home), &setup.logins(), task) {
         Err(AgentError::Journal(error)) => Err(error),
@@ -475,6 +486,7 @@ fn workspace(
     setup: Setup<'_>,
     task: &work::Task,
 ) -> Result<Result<PathBuf, String>, ReplicaError> {
+    orbist_trace::event!("run.workspace_prepared", "task": task.id.0.to_string());
     if let NavigationTarget::Project(project) = task.target
         && !work::owns_folder(home, project)?
     {
@@ -718,6 +730,7 @@ fn record_local_attempt(
     setup: Setup<'_>,
     info: LocalStamp<'_>,
 ) -> Result<(), ReplicaError> {
+    orbist_trace::event!("attempt.recorded", "task": info.run.task);
     let run = info.run;
     execution::bind_pool(
         &mut Journal(home),
@@ -759,6 +772,7 @@ fn record_local_attempt(
 }
 
 fn compose_prompt(prompt: String, resumed: bool, messages: &[(String, String)]) -> String {
+    orbist_trace::skip!("Pure prompt composition; the prompt text is not traced");
     if !messages.is_empty() {
         let updates = messages
             .iter()
@@ -782,6 +796,7 @@ fn save_started(
     working: &Run,
     messages: Vec<(String, String)>,
 ) -> Result<(), ReplicaError> {
+    orbist_trace::skip!("Thin save wrapper; begin and save callers record the transition");
     if messages.is_empty() {
         save(home, working)
     } else {
@@ -796,6 +811,7 @@ fn apply_native_env(
     resume: Option<&str>,
     compress: bool,
 ) {
+    orbist_trace::skip!("Pure environment assembly; environment values are not traced");
     if let Some(instructions) = instructions {
         *native = native.clone().instructed(harness, instructions);
     }
@@ -808,6 +824,7 @@ fn apply_native_env(
 }
 
 fn local_busy(home: &Coordinator) -> Result<Vec<Run>, ReplicaError> {
+    orbist_trace::skip!("Read-only list of working runs");
     Ok(journal::list::<Run>(home, RUNS)?
         .into_iter()
         .filter(|other| other.state == RunState::Working)
@@ -815,6 +832,7 @@ fn local_busy(home: &Coordinator) -> Result<Vec<Run>, ReplicaError> {
 }
 
 fn task_prompt(home: &Coordinator, task: &work::Task) -> Result<String, ReplicaError> {
+    orbist_trace::skip!("Pure prompt selection; prompt text is not traced");
     match task.target {
         NavigationTarget::Project(id) => work::preference_prompt(home, id, &task.input),
         NavigationTarget::Global => Ok(task.input.clone()),
@@ -825,6 +843,9 @@ fn session_target(
     home: &mut Coordinator,
     run: &Run,
 ) -> Result<(bool, Option<String>), ReplicaError> {
+    orbist_trace::skip!(
+        "Read-only session reuse decision; launch_login and prepare record the outcome"
+    );
     let held = execution::agent_session(&Journal(home), &run.task)?;
     let switched = held
         .as_ref()
@@ -843,6 +864,7 @@ fn switched_prompt(
     original: String,
     messages: &[(String, String)],
 ) -> Result<String, ReplicaError> {
+    orbist_trace::skip!("Pure handoff prompt assembly; prompt text is not traced");
     let mut history = checkpoints::evidence(home, run)?;
     history.objective = original;
     for entry in history
@@ -868,6 +890,7 @@ fn launch_login(
     task: &str,
     mode: &str,
 ) -> Result<Option<String>, ReplicaError> {
+    orbist_trace::event!("login.launched", "task": task);
     let binding = execution::assignment(&Journal(home), task)?;
     let chosen = binding
         .as_ref()
@@ -905,6 +928,7 @@ fn prepare(
     installed: &[execution::Installed],
     run: Run,
 ) -> Result<Option<Order>, ReplicaError> {
+    orbist_trace::event!("run.prepared", "task": run.task);
     let busy = local_busy(home)?;
     if busy.len() >= MAX_RUNS {
         return Ok(None);
@@ -1004,6 +1028,7 @@ fn prepare(
 }
 
 pub fn drive(order: &Order, client: &dyn Client) -> Result<Turn, DriveError> {
+    orbist_trace::skip!("Thin wrapper over drive_checked, which carries the turn");
     drive_checked(order, client, || Ok(()))
 }
 

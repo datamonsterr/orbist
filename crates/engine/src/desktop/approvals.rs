@@ -194,6 +194,7 @@ pub fn decide_waiting(
     approval: &Approval,
     allow: bool,
 ) -> Result<bool, ReplicaError> {
+    orbist_trace::event!("approval.decided", "task": approval.task, "allowed": allow);
     let allowed = decide_approval(home, approval, allow)?;
     keep(home, approval, Some(allowed))?;
     host::resume_answered(home, &approval.task)?;

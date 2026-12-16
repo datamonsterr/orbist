@@ -37,6 +37,7 @@ pub struct WorkerProfile {
 impl WorkerProfile {
     #[must_use]
     pub fn standard_worker() -> Self {
+        orbist_trace::skip!("Pure worker profile constructor");
         Self {
             name: "standard-worker".to_owned(),
             participation: Participation::Automatic,
@@ -47,6 +48,7 @@ impl WorkerProfile {
 
     #[must_use]
     pub fn explicit_only_worker() -> Self {
+        orbist_trace::skip!("Pure worker profile constructor");
         Self {
             name: "explicit-only-worker".to_owned(),
             participation: Participation::ExplicitOnly,
@@ -57,6 +59,7 @@ impl WorkerProfile {
 
     #[must_use]
     pub fn paused_worker() -> Self {
+        orbist_trace::skip!("Pure worker profile constructor");
         Self {
             name: "paused-worker".to_owned(),
             participation: Participation::Paused,
@@ -66,6 +69,7 @@ impl WorkerProfile {
     }
 
     fn validate(&self) -> Result<(), EnrollmentError> {
+        orbist_trace::skip!("Pure profile name validation");
         let trimmed = self.name.trim();
         if trimmed.is_empty() || trimmed.len() > MAX_NAME_LEN {
             return Err(EnrollmentError::InvalidRequest("invalid profile name"));
@@ -94,6 +98,7 @@ pub enum EnrollmentRetrievalOp {
 
 impl EnrollmentRetrievalOp {
     const fn tag(self) -> &'static str {
+        orbist_trace::skip!("Pure operation tag mapping");
         match self {
             Self::Status => "status",
             Self::Claim => "claim",
@@ -127,6 +132,9 @@ pub struct EnrollmentDraft {
 
 impl EnrollmentRequest {
     pub fn sign(key: &DeviceKey, draft: EnrollmentDraft) -> Result<Self, EnrollmentError> {
+        orbist_trace::skip!(
+            "Signs an enrollment request with the device key; key material and proofs are not traced"
+        );
         let request_nonce = nonce().map_err(|_| EnrollmentError::InvalidRequest("entropy"))?;
         let digest = submission_digest(&draft, &request_nonce)?;
         let proof = key
@@ -150,6 +158,7 @@ impl EnrollmentRequest {
     }
 
     pub fn verify(&self) -> Result<(), EnrollmentError> {
+        orbist_trace::skip!("Verifies an enrollment proof; proof material is not traced");
         let draft = EnrollmentDraft {
             request_id: self.request_id.clone(),
             home_fingerprint: self.home_fingerprint.clone(),
@@ -174,6 +183,7 @@ impl EnrollmentRequest {
 
     #[must_use]
     pub fn compare_code(&self) -> String {
+        orbist_trace::skip!("Pure comparison code derivation");
         compare_code(
             &self.request_id,
             &self.home_fingerprint,
@@ -205,6 +215,9 @@ impl EnrollmentRetrieval {
         operation: EnrollmentRetrievalOp,
         requested_at: Timestamp,
     ) -> Result<Self, EnrollmentError> {
+        orbist_trace::skip!(
+            "Signs a retrieval request with the device key; key material and proofs are not traced"
+        );
         let retrieval_nonce = nonce().map_err(|_| EnrollmentError::InvalidRequest("entropy"))?;
         let digest = retrieval_digest(
             &request_id,
@@ -311,6 +324,7 @@ struct EnrollmentRecord {
 
 impl EnrollmentRecord {
     fn effective_status(&self, now: Timestamp) -> EnrollmentStatus {
+        orbist_trace::skip!("Pure enrollment status derivation from the expiry");
         match self.status {
             EnrollmentStatus::Pending | EnrollmentStatus::Approved if now >= self.expires_at => {
                 EnrollmentStatus::Expired
@@ -320,6 +334,7 @@ impl EnrollmentRecord {
     }
 
     fn summary(&self, now: Timestamp) -> EnrollmentSummary {
+        orbist_trace::skip!("Pure enrollment summary projection");
         EnrollmentSummary {
             request_id: self.request_id.clone(),
             device_name: self.worker.device_name.clone(),
@@ -339,6 +354,7 @@ impl EnrollmentRecord {
     }
 
     fn record_nonce(&mut self, seen: [u8; 32]) {
+        orbist_trace::skip!("Replay nonce bookkeeping; nonces are not traced");
         if self.seen_nonces.len() >= MAX_SEEN_NONCES {
             self.seen_nonces.remove(0);
         }
@@ -346,6 +362,9 @@ impl EnrollmentRecord {
     }
 
     fn change(&self, now: Timestamp) -> Result<Change, EnrollmentError> {
+        orbist_trace::skip!(
+            "Pure change builder; the enrollment transitions record what they save"
+        );
         Ok(Change::Put(Record {
             scope: Scope::Engine,
             key: record_key(&self.request_id),
@@ -398,10 +417,12 @@ pub enum EnrollmentError {
 }
 
 fn record_key(request_id: &str) -> String {
+    orbist_trace::skip!("Pure journal key formatter for enrollment records");
     format!("{ENROLLMENT_PREFIX}{request_id}")
 }
 
 fn valid_id(id: &str) -> bool {
+    orbist_trace::skip!("Pure identifier validation");
     !id.is_empty()
         && id.len() <= MAX_ID_LEN
         && id
@@ -410,20 +431,24 @@ fn valid_id(id: &str) -> bool {
 }
 
 fn valid_fingerprint(fingerprint: &str) -> bool {
+    orbist_trace::skip!("Pure fingerprint validation");
     !fingerprint.trim().is_empty() && fingerprint.len() <= MAX_ID_LEN
 }
 
 fn valid_device_name(name: &str) -> bool {
+    orbist_trace::skip!("Pure device name validation");
     let trimmed = name.trim();
     !trimmed.is_empty() && trimmed.len() <= MAX_NAME_LEN
 }
 
 fn ct_str_eq(left: &str, right: &str) -> bool {
+    orbist_trace::skip!("Constant time comparison of secret strings; nothing is traced");
     left.len() == right.len() && bool::from(left.as_bytes().ct_eq(right.as_bytes()))
 }
 
 #[must_use]
 pub fn normalize_compare_code(code: &str) -> String {
+    orbist_trace::skip!("Pure comparison code normalisation");
     let hex: String = code
         .chars()
         .filter(|ch| !ch.is_whitespace() && *ch != '-')
@@ -445,6 +470,7 @@ pub fn compare_code(
     role: Role,
     expires_at: Timestamp,
 ) -> String {
+    orbist_trace::skip!("Pure comparison code derivation from public keys");
     let mut hasher = Sha256::new();
     hasher.update(COMPARE_DOMAIN.as_bytes());
     hasher.update([0]);
@@ -470,6 +496,7 @@ pub fn compare_code(
 }
 
 const fn role_tag(role: Role) -> &'static str {
+    orbist_trace::skip!("Pure role tag mapping");
     match role {
         Role::Coordinator => "coordinator",
         Role::Standby => "standby",
@@ -480,6 +507,7 @@ const fn role_tag(role: Role) -> &'static str {
 }
 
 pub fn generate_request_id() -> Result<String, EnrollmentError> {
+    orbist_trace::skip!("Generates a random request id; entropy is not traced");
     let bytes = nonce().map_err(|_| EnrollmentError::InvalidRequest("entropy"))?;
     Ok(URL_SAFE_NO_PAD.encode(&bytes[..16]))
 }
@@ -488,6 +516,7 @@ pub fn submission_digest(
     draft: &EnrollmentDraft,
     request_nonce: &[u8; 32],
 ) -> Result<[u8; 32], EnrollmentError> {
+    orbist_trace::skip!("Pure digest of a signed submission");
     let payload = serde_json::to_vec(&(
         SUBMIT_DOMAIN,
         &draft.request_id,
@@ -510,6 +539,7 @@ pub fn retrieval_digest(
     retrieval_nonce: &[u8; 32],
     requested_at: Timestamp,
 ) -> Result<[u8; 32], EnrollmentError> {
+    orbist_trace::skip!("Pure digest of a signed retrieval");
     let payload = serde_json::to_vec(&(
         RETRIEVE_DOMAIN,
         request_id,
@@ -524,6 +554,7 @@ pub fn retrieval_digest(
 
 impl Coordinator {
     fn require_enrollment_authority(&self) -> Result<(), EnrollmentError> {
+        orbist_trace::skip!("Read-only authority check; callers record the refusal");
         if self.store.is_none() {
             return Err(EnrollmentError::StorageUnavailable);
         }
@@ -533,6 +564,7 @@ impl Coordinator {
     }
 
     fn load_enrollment_records(&self) -> Result<Vec<EnrollmentRecord>, EnrollmentError> {
+        orbist_trace::skip!("Read-only enrollment record loading");
         let records = self
             .records(Scope::Engine)
             .map_err(|_| EnrollmentError::StorageUnavailable)?;
@@ -551,6 +583,7 @@ impl Coordinator {
         &self,
         request_id: &str,
     ) -> Result<Option<EnrollmentRecord>, EnrollmentError> {
+        orbist_trace::skip!("Read-only enrollment record lookup");
         let key = record_key(request_id);
         let records = self
             .records(Scope::Engine)
@@ -570,6 +603,7 @@ impl Coordinator {
         request: &EnrollmentRequest,
         now: Timestamp,
     ) -> Result<EnrollmentResponse, EnrollmentError> {
+        orbist_trace::event!("enrollment.submitted", "request": request.request_id);
         self.require_enrollment_authority()?;
         if !valid_id(&request.request_id) {
             return Err(EnrollmentError::InvalidRequest("invalid request id"));
@@ -651,6 +685,7 @@ impl Coordinator {
         &self,
         now: Timestamp,
     ) -> Result<Vec<EnrollmentSummary>, EnrollmentError> {
+        orbist_trace::skip!("Read-only enrollment listing");
         let mut summaries: Vec<EnrollmentSummary> = self
             .load_enrollment_records()?
             .into_iter()
@@ -669,6 +704,7 @@ impl Coordinator {
         request_id: &str,
         now: Timestamp,
     ) -> Result<Option<EnrollmentSummary>, EnrollmentError> {
+        orbist_trace::skip!("Read-only enrollment summary lookup");
         Ok(self
             .load_enrollment(request_id)?
             .map(|record| record.summary(now)))
@@ -679,6 +715,7 @@ impl Coordinator {
         approval: &EnrollmentApproval,
         now: Timestamp,
     ) -> Result<EnrollmentSummary, EnrollmentError> {
+        orbist_trace::event!("enrollment.approved", "request": approval.request_id);
         self.require_enrollment_authority()?;
         approval.profile.validate()?;
         if approval.approver_device.trim().is_empty() {
@@ -745,6 +782,7 @@ impl Coordinator {
         request_id: &str,
         now: Timestamp,
     ) -> Result<EnrollmentSummary, EnrollmentError> {
+        orbist_trace::skip!("Delegates to transition_terminal, which records the denial");
         self.transition_terminal(request_id, EnrollmentStatus::Denied, now)
     }
 
@@ -753,6 +791,7 @@ impl Coordinator {
         request_id: &str,
         now: Timestamp,
     ) -> Result<EnrollmentSummary, EnrollmentError> {
+        orbist_trace::skip!("Delegates to transition_terminal, which records the revocation");
         self.transition_terminal(request_id, EnrollmentStatus::Revoked, now)
     }
 
@@ -762,6 +801,7 @@ impl Coordinator {
         target: EnrollmentStatus,
         now: Timestamp,
     ) -> Result<EnrollmentSummary, EnrollmentError> {
+        orbist_trace::event!("enrollment.terminal", "request": request_id);
         self.require_enrollment_authority()?;
         let mut record = self
             .load_enrollment(request_id)?
@@ -791,6 +831,7 @@ impl Coordinator {
         retrieval: &EnrollmentRetrieval,
         now: Timestamp,
     ) -> Result<EnrollmentResponse, EnrollmentError> {
+        orbist_trace::event!("enrollment.retrieved", "request": retrieval.request_id);
         self.require_enrollment_authority()?;
         let mut record = self
             .load_enrollment(&retrieval.request_id)?

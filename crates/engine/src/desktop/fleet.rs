@@ -36,26 +36,34 @@ const WAKE: &str = "desktop/wake/";
 const RETIRE_PREVIEW: &str = "desktop/retirement_preview/";
 
 fn mode_key(node: &NodeKey) -> String {
+    orbist_trace::skip!("Pure journal key formatter for a participation record");
     format!("desktop/participation/{}", node.0)
 }
 
 fn placement_key(project: ProjectId) -> String {
+    orbist_trace::skip!("Pure journal key formatter for a placement record");
     format!("desktop/placement/{}", project.0)
 }
 
 fn retire_preview_key(node: &str) -> String {
+    orbist_trace::skip!("Pure journal key formatter for a retirement preview");
     format!("{RETIRE_PREVIEW}{node}")
 }
 
 pub fn placement(home: &Coordinator, project: ProjectId) -> Result<Placement, ReplicaError> {
+    orbist_trace::skip!("Read-only lookup of the stored placement; set_placement records changes");
     Ok(journal::get(home, &placement_key(project))?.unwrap_or_default())
 }
 
 pub fn participation(home: &Coordinator, node: &NodeKey) -> Result<Participation, ReplicaError> {
+    orbist_trace::skip!(
+        "Read-only lookup of the stored participation mode; set_participation records changes"
+    );
     Ok(journal::get(home, &mode_key(node))?.unwrap_or_default())
 }
 
 fn commit(home: &mut Coordinator, change: Change) -> Result<(), ReplicaError> {
+    orbist_trace::skip!("Thin commit wrapper; each caller records the transition it commits");
     home.commit_with(None, &[change])
         .map_err(|_| ReplicaError::Unreplicated)
 }
@@ -65,6 +73,7 @@ pub fn set_participation(
     node: &NodeKey,
     mode: Participation,
 ) -> Result<(), ReplicaError> {
+    orbist_trace::event!("fleet.participation_set", "node": node.0.to_string());
     if home
         .status(node, home.now())
         .is_none_or(|s| !s.role.runs_work() || s.liveness == Liveness::Revoked)
@@ -75,6 +84,7 @@ pub fn set_participation(
 }
 
 fn project_folder(home: &Coordinator, id: ProjectId) -> Result<Option<PathBuf>, ReplicaError> {
+    orbist_trace::skip!("Read-only project folder lookup");
     Ok(projects(home)?
         .into_iter()
         .find(|p| p.id == id)
@@ -87,6 +97,7 @@ pub fn set_placement(
     choice: &Placement,
     now: u64,
 ) -> Result<(), String> {
+    orbist_trace::event!("fleet.placement_set", "project": project.0.to_string());
     let folder = project_folder(home, project)
         .map_err(text)?
         .ok_or("Unknown project")?;
@@ -120,12 +131,14 @@ pub fn set_placement(
 }
 
 fn text<E: std::fmt::Display>(error: E) -> String {
+    orbist_trace::skip!("Pure error to message conversion; the message is not traced");
     let message = error.to_string();
     drop(error);
     message
 }
 
 fn workers(home: &Coordinator, now: u64) -> Result<Vec<fleet::Worker>, ReplicaError> {
+    orbist_trace::skip!("Read-only assembly of worker view rows from the coordinator");
     let mut workers = Vec::new();
     for (node, profiles, observed, capacity) in home.worker_profiles() {
         let Some(status) = home.status(node, Timestamp(now)) else {
@@ -184,6 +197,7 @@ struct Origin {
 }
 
 pub fn delegate(home: &mut Coordinator, parent: &str, task: &str) -> Result<(), ReplicaError> {
+    orbist_trace::event!("task.delegated", "parent": parent, "task": task);
     let Some(source) = super::task_of(home, parent)? else {
         return Err(ReplicaError::NotLeader);
     };
@@ -202,10 +216,12 @@ pub fn delegate(home: &mut Coordinator, parent: &str, task: &str) -> Result<(), 
 }
 
 fn origin(home: &Coordinator, task: &str) -> Result<Option<Origin>, ReplicaError> {
+    orbist_trace::skip!("Read-only lookup of the stored delegation origin");
     journal::get(home, &format!("{ORIGIN}{task}"))
 }
 
 fn effective_grants(home: &Coordinator, task: &work::Task) -> Result<Vec<String>, ReplicaError> {
+    orbist_trace::skip!("Pure grant intersection; delegate and task_order record the outcome");
     let mut grants = work::grants(home, &task.target.conversation().0)?;
     if let Some(inherited) = origin(home, &task.id.0)? {
         grants.retain(|g| inherited.grants.contains(g));
@@ -220,6 +236,7 @@ fn task_order(
     profile: &Profile,
     attempt: AttemptRef,
 ) -> Result<Order, ReplicaError> {
+    orbist_trace::skip!("Pure order assembly from stored grants; place records the placement");
     let mut applied = profile.clone();
     let allowed = effective_grants(home, task)?;
     applied.grants.retain(|g| allowed.contains(g));
@@ -238,6 +255,7 @@ fn task_order(
 
 #[must_use]
 pub fn next_attempt(home: &Coordinator, task: &TaskId) -> Option<AttemptRef> {
+    orbist_trace::skip!("Read-only computation of the next attempt id");
     let previous = home
         .assignments()
         .filter(|(a, _)| a.task_id == *task)
@@ -251,6 +269,7 @@ pub fn next_attempt(home: &Coordinator, task: &TaskId) -> Option<AttemptRef> {
 }
 
 fn hold(home: &mut Coordinator, run: &Run, message: &str) -> Result<bool, ReplicaError> {
+    orbist_trace::event!("run.held", "task": run.task);
     if run.detail != message {
         host::save(
             home,
@@ -270,6 +289,7 @@ fn candidate<'a>(
     repo: &str,
     mode: &str,
 ) -> Option<&'a Profile> {
+    orbist_trace::skip!("Pure profile match for a worker; place records the chosen worker");
     let (_, profiles, _, _) = home
         .worker_profiles()
         .find(|(n, _, _, _)| *n == &worker.id)?;
@@ -285,6 +305,7 @@ fn rank_worker<'a>(
     workers: &'a [fleet::Worker],
     eligible: &BTreeMap<&str, &Profile>,
 ) -> Option<&'a NodeKey> {
+    orbist_trace::skip!("Pure worker ranking; place records the chosen worker");
     let task = Task {
         required_permissions: &[],
         config: "applied",
@@ -330,6 +351,7 @@ pub(super) fn place(
     local_ready: bool,
     now: u64,
 ) -> Result<bool, ReplicaError> {
+    orbist_trace::event!("run.placed", "task": run.task, "local_ready": local_ready);
     if home
         .assignments()
         .any(|(a, b)| a.task_id.0 == run.task && b.execution.is_some() && !b.state.is_final())
@@ -402,6 +424,7 @@ pub(super) fn place(
 }
 
 fn state_of(execution: &Execution) -> &'static str {
+    orbist_trace::skip!("Pure status to label mapping");
     match execution.events.last().map(|event| event.report.status) {
         Some(Status::Completed) => "Completed",
         Some(Status::Failed | Status::Blocked) => "Failed",
@@ -414,6 +437,7 @@ fn state_of(execution: &Execution) -> &'static str {
 }
 
 fn presentation(home: &Coordinator, execution: &Execution, at_ms: u64) -> Run {
+    orbist_trace::skip!("Pure projection of an execution into a run row");
     let last = execution.events.last();
     let stamp = execution.events.iter().find_map(|e| e.started.as_ref());
     let state = match last.map(|e| e.report.status) {
@@ -453,6 +477,7 @@ fn presentation(home: &Coordinator, execution: &Execution, at_ms: u64) -> Run {
 }
 
 fn live(home: &Coordinator) -> impl Iterator<Item = (&AttemptRef, &Execution)> {
+    orbist_trace::skip!("Read-only iterator over live assignments");
     home.assignments().filter_map(|(id, a)| {
         a.execution
             .as_deref()
@@ -462,6 +487,7 @@ fn live(home: &Coordinator) -> impl Iterator<Item = (&AttemptRef, &Execution)> {
 }
 
 pub fn project_runs(home: &Coordinator, runs: &mut [Run]) {
+    orbist_trace::skip!("Read-only projection of live executions onto run rows");
     for (id, execution) in live(home) {
         if let Some(slot) = runs.iter_mut().find(|r| r.task == id.task_id.0) {
             *slot = presentation(home, execution, 0);
@@ -470,6 +496,7 @@ pub fn project_runs(home: &Coordinator, runs: &mut [Run]) {
 }
 
 fn children(home: &Coordinator, root: &str) -> Result<BTreeSet<String>, ReplicaError> {
+    orbist_trace::skip!("Read-only transitive child lookup over delegation links");
     let links = journal::entries::<Origin>(home, ORIGIN)?;
     let mut subjects = BTreeSet::from([root.to_owned()]);
     loop {
@@ -486,6 +513,7 @@ fn children(home: &Coordinator, root: &str) -> Result<BTreeSet<String>, ReplicaE
 }
 
 pub fn stop(home: &mut Coordinator, id: &AttemptRef, tree: bool) -> Result<(), String> {
+    orbist_trace::event!("attempt.stop_requested", "task": id.task_id.0, "attempt": id.attempt_id.0, "tree": tree);
     if !live(home).any(|(held, _)| held == id) {
         return Err("This attempt is no longer running.".into());
     }
@@ -510,6 +538,7 @@ pub fn preview_retirement(
     home: &Coordinator,
     worker: &NodeKey,
 ) -> Result<RetirementPreview, RetirementError> {
+    orbist_trace::skip!("Read-only preview of what retirement would affect");
     personal_cloud::preview_retirement(home, worker, &FleetProfile::default())
 }
 
@@ -518,6 +547,7 @@ pub fn retire_worker(
     worker: &NodeKey,
     now_ms: u64,
 ) -> Result<RetirementRecord, RetirementError> {
+    orbist_trace::event!("retirement.requested", "node": worker.0.to_string());
     personal_cloud::retire_machine(
         home,
         worker,
@@ -533,6 +563,7 @@ pub fn abort_retirement(
     worker: &NodeKey,
     now_ms: u64,
 ) -> Result<RetirementRecord, RetirementError> {
+    orbist_trace::event!("retirement.abort_requested", "node": worker.0.to_string());
     personal_cloud::abort_retirement(home, worker, now_ms)
 }
 
@@ -542,10 +573,12 @@ pub fn emergency_revoke(
     reason: &str,
     now_ms: u64,
 ) -> Result<EmergencyRevocationReceipt, RetirementError> {
+    orbist_trace::event!("revocation.requested", "node": worker.0.to_string());
     personal_cloud::emergency_revoke_machine(home, worker, reason, now_ms)
 }
 
 fn retirement_detail(preview: &RetirementPreview) -> String {
+    orbist_trace::skip!("Pure summary formatting of retirement blockers");
     let blockers = preview.blockers();
     if blockers.is_empty() {
         "No active tasks".to_owned()
@@ -559,6 +592,7 @@ fn retirement_detail(preview: &RetirementPreview) -> String {
 }
 
 pub fn apply(home: &mut Coordinator, action: &fleet::Action, now_ms: u64) -> Result<(), String> {
+    orbist_trace::skip!("Dispatches to operations that record their own transitions");
     match action {
         fleet::Action::Learning { enabled } => {
             work::set_preference_learning(home, *enabled).map_err(text)
@@ -611,6 +645,7 @@ pub fn apply(home: &mut Coordinator, action: &fleet::Action, now_ms: u64) -> Res
 }
 
 pub fn view(home: &Coordinator, now: u64) -> Result<fleet::View, ReplicaError> {
+    orbist_trace::skip!("Read-only assembly of the fleet view");
     let mut result = fleet::View {
         learning: work::preference_learning(home)?,
         workers: workers(home, now)?,
@@ -673,6 +708,7 @@ pub fn view(home: &Coordinator, now: u64) -> Result<fleet::View, ReplicaError> {
 }
 
 fn attempts(home: &Coordinator) -> Result<Vec<fleet::Attempt>, ReplicaError> {
+    orbist_trace::skip!("Read-only assembly of the attempt view rows");
     let mut attempts = Vec::new();
     for (id, assignment) in home.assignments() {
         let Some(execution) = assignment.execution.as_deref() else {
@@ -729,10 +765,12 @@ fn attempts(home: &Coordinator) -> Result<Vec<fleet::Attempt>, ReplicaError> {
 }
 
 fn wake_prefix(task: &str) -> String {
+    orbist_trace::skip!("Pure journal key formatter for wake messages");
     format!("{WAKE}{}/{task}/", task.len())
 }
 
 fn turn_key(task: &str, id: &AttemptRef) -> String {
+    orbist_trace::skip!("Pure journal key formatter for remote turns");
     format!(
         "{}{task}/remote-{}-{}",
         records::TURNS,
@@ -742,6 +780,7 @@ fn turn_key(task: &str, id: &AttemptRef) -> String {
 }
 
 pub(super) fn reconcile(home: &mut Coordinator, now_ms: u64) -> Result<(), ReplicaError> {
+    orbist_trace::event!("fleet.reconciled", "now_ms": now_ms);
     let ended: Vec<_> = home
         .assignments()
         .filter(|(_, a)| {
@@ -822,6 +861,7 @@ pub(super) fn follow_ups(
     home: &Coordinator,
     task: &str,
 ) -> Result<Vec<(String, String)>, ReplicaError> {
+    orbist_trace::skip!("Read-only bounded list of queued follow-up messages");
     let mut messages = journal::entries(home, &wake_prefix(task))?;
     messages.sort_by(|(a, _), (b, _)| a.cmp(b));
     messages.truncate(8);
@@ -829,6 +869,7 @@ pub(super) fn follow_ups(
 }
 
 pub(super) fn pending_prompt(task: &str) -> String {
+    orbist_trace::skip!("Pure journal key formatter for pending prompts");
     format!("desktop/pending-prompt/{task}")
 }
 
@@ -837,6 +878,7 @@ pub(super) fn begin(
     run: &Run,
     messages: Vec<(String, String)>,
 ) -> Result<(), ReplicaError> {
+    orbist_trace::event!("run.begun", "task": run.task, "messages": messages.len());
     let mut changes = vec![journal::put(format!("{}{}", host::RUNS, run.task), run)?];
     let key = pending_prompt(&run.task);
     let mut pending: Vec<String> = journal::get(home, &key)?.unwrap_or_default();

@@ -13,6 +13,7 @@ struct TempIndex(PathBuf);
 
 impl Drop for TempIndex {
     fn drop(&mut self) {
+        orbist_trace::skip!("Drop-time removal of a temporary index file");
         drop(fs::remove_file(&self.0));
         let mut lock = self.0.as_os_str().to_os_string();
         lock.push(".lock");
@@ -32,6 +33,7 @@ pub(super) struct CapturedSnapshot {
 
 impl CapturedSnapshot {
     pub(super) fn cleanup(&mut self) -> Result<(), HandoffError> {
+        orbist_trace::event!("handoff.snapshot_cleanup");
         if !self.armed {
             return Ok(());
         }
@@ -56,6 +58,7 @@ impl CapturedSnapshot {
 
 impl Drop for CapturedSnapshot {
     fn drop(&mut self) {
+        orbist_trace::skip!("Drop-time cleanup that delegates to cleanup, which records it");
         if self.armed {
             drop(self.cleanup());
         }
@@ -63,10 +66,12 @@ impl Drop for CapturedSnapshot {
 }
 
 fn unsupported(detail: impl Into<String>) -> HandoffError {
+    orbist_trace::skip!("Pure error constructor");
     HandoffError::new(HandoffRefusal::UnsupportedWorkspace, detail)
 }
 
 fn records(bytes: &[u8]) -> Result<Vec<String>, HandoffError> {
+    orbist_trace::skip!("Pure parser of a NUL separated path list");
     if bytes.is_empty() {
         return Ok(Vec::new());
     }
@@ -86,6 +91,9 @@ fn records(bytes: &[u8]) -> Result<Vec<String>, HandoffError> {
 }
 
 fn verify_tree_entries(git: &GitRunner, root: &Path, tree: &str) -> Result<(), HandoffError> {
+    orbist_trace::skip!(
+        "Git verification whose refusal is returned and recorded by capture_snapshot"
+    );
     let listing = git.run(
         root,
         &["ls-tree", "-r", "-z", tree],
@@ -123,6 +131,7 @@ fn verify_tree_entries(git: &GitRunner, root: &Path, tree: &str) -> Result<(), H
 }
 
 fn identity_env() -> Vec<(String, String)> {
+    orbist_trace::skip!("Pure identity environment constants for temporary commits");
     vec![
         ("GIT_AUTHOR_NAME".to_owned(), "Orbist".to_owned()),
         (
@@ -141,6 +150,9 @@ fn ensure_supported_worktree(
     git: &GitRunner,
     source: &Path,
 ) -> Result<(PathBuf, String, String), HandoffError> {
+    orbist_trace::skip!(
+        "Git inspection whose refusal is returned and recorded by capture_snapshot"
+    );
     let inside = git.run(
         source,
         &["rev-parse", "--is-inside-work-tree"],
@@ -233,6 +245,9 @@ fn write_worktree_tree(
     head: &str,
     common: &str,
 ) -> Result<String, HandoffError> {
+    orbist_trace::skip!(
+        "Builds the snapshot tree through git; capture_snapshot records the result"
+    );
     let additions = git.run(
         root,
         &[
@@ -337,6 +352,7 @@ pub(super) fn capture_snapshot(
     git: &GitRunner,
     source: &Path,
 ) -> Result<CapturedSnapshot, HandoffError> {
+    orbist_trace::event!("handoff.capture_started");
     let (root, head, common) = ensure_supported_worktree(git, source)?;
     let head_tree = single_line(git, &root, &["rev-parse", "--verify", "HEAD^{tree}"])?;
     let staged_tree = single_line(git, &root, &["write-tree"])?;
@@ -417,6 +433,7 @@ pub fn verify_checkout(
     source: &Path,
     manifest: &super::HandoffManifest,
 ) -> Result<(), HandoffError> {
+    orbist_trace::event!("handoff.checkout_verified");
     manifest.validate()?;
     let hardened = super::hardening::harden(source, &[])?;
     super::validate::refuse_filtered_paths(&hardened, source)?;

@@ -75,6 +75,7 @@ struct EmptyHooks(PathBuf);
 #[cfg(windows)]
 impl Drop for EmptyHooks {
     fn drop(&mut self) {
+        orbist_trace::skip!("Drop-time removal of an empty hooks folder");
         drop(fs::remove_dir(&self.0));
     }
 }
@@ -106,10 +107,12 @@ pub struct GitOutput {
 impl GitOutput {
     #[must_use]
     pub fn success(&self) -> bool {
+        orbist_trace::skip!("Pure git exit predicate");
         self.exit_code == Some(0) && !self.stdout_truncated
     }
 
     pub fn stdout_text(&self) -> Result<String, HandoffError> {
+        orbist_trace::skip!("Pure conversion of git output to text; the text is not traced");
         String::from_utf8(self.stdout_bytes.clone()).map_err(|_| {
             HandoffError::new(
                 HandoffRefusal::InvalidHandoff,
@@ -131,6 +134,7 @@ impl GitRunner {
         env_pairs: &[(String, String)],
         keep: Keep,
     ) -> Self {
+        orbist_trace::skip!("Pure git runner construction from a profile");
         let config_args = config
             .iter()
             .flat_map(|(k, v)| ["-c".to_owned(), format!("{k}={v}")])
@@ -148,6 +152,9 @@ impl GitRunner {
         args: &[&str],
         opts: &GitOptions<'_>,
     ) -> Result<GitOutput, HandoffError> {
+        orbist_trace::skip!(
+            "Frequent git subprocess runner; arguments, environment and output are not traced"
+        );
         let mut cmd = Command::new("git");
         for key in ENV_REMOVE {
             cmd.env_remove(key);
@@ -228,6 +235,7 @@ impl GitRunner {
 }
 
 fn read_bounded<R: Read>(pipe: Option<R>, limit: Option<usize>) -> (Vec<u8>, bool) {
+    orbist_trace::skip!("Bounded pipe reader for git output; the bytes are not traced");
     let Some(pipe) = pipe else {
         return (Vec::new(), false);
     };
@@ -235,6 +243,7 @@ fn read_bounded<R: Read>(pipe: Option<R>, limit: Option<usize>) -> (Vec<u8>, boo
 }
 
 fn read_stream_bounded<R: Read>(mut reader: R, limit: Option<usize>) -> (Vec<u8>, bool) {
+    orbist_trace::skip!("Bounded stream reader for git output; the bytes are not traced");
     match limit {
         None => {
             let mut buf = Vec::new();
@@ -257,6 +266,7 @@ fn read_stream_bounded<R: Read>(mut reader: R, limit: Option<usize>) -> (Vec<u8>
 
 #[cfg(windows)]
 fn hooks_path() -> Result<(String, Keep), HandoffError> {
+    orbist_trace::skip!("Creates an empty hooks folder for the hardened git profile");
     let id = orbist_remote::handoff::generate_handoff_id()?;
     let dir = env::temp_dir().join(format!("orbist-handoff-hooks-{id}"));
     fs::create_dir(&dir).map_err(|e| {
@@ -278,12 +288,16 @@ fn hooks_path() -> Result<(String, Keep), HandoffError> {
 }
 
 fn pairs(list: &[(&str, &str)]) -> Vec<(String, String)> {
+    orbist_trace::skip!("Pure pair conversion for git profile settings");
     list.iter()
         .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
         .collect()
 }
 
 pub fn harden(cwd: &Path, extra_env: &[(String, String)]) -> Result<Hardened, HandoffError> {
+    orbist_trace::skip!(
+        "Builds the hardened git profile; environment and settings values are not traced"
+    );
     #[cfg(windows)]
     let (hooks, keep) = hooks_path()?;
     #[cfg(not(windows))]
@@ -328,6 +342,7 @@ pub fn harden(cwd: &Path, extra_env: &[(String, String)]) -> Result<Hardened, Ha
 }
 
 fn config_records(bytes: &[u8]) -> Result<Vec<(String, Option<String>)>, HandoffError> {
+    orbist_trace::skip!("Pure parser of git config records; the values are not traced");
     let bad = || HandoffError::new(HandoffRefusal::InvalidHandoff, "Non-UTF-8 git setting.");
     bytes
         .split(|b| *b == 0)
@@ -347,6 +362,7 @@ fn get_regexp(
     cwd: &Path,
     args: &[&str],
 ) -> Result<Vec<(String, Option<String>)>, HandoffError> {
+    orbist_trace::skip!("Reads git configuration; the values are not traced");
     let mut all = vec!["config", "-z"];
     all.extend(args);
     let out = git.run(
@@ -371,6 +387,7 @@ fn user_content_settings(
     user: &GitRunner,
     cwd: &Path,
 ) -> Result<Vec<(String, String)>, HandoffError> {
+    orbist_trace::skip!("Reads user content filter settings; the paths and values are not traced");
     let mut effective: Vec<(String, String)> = Vec::new();
     for (key, value) in get_regexp(
         user,
@@ -390,6 +407,7 @@ fn user_content_settings(
 }
 
 fn filter_drivers(git: &GitRunner, cwd: &Path) -> Result<Vec<String>, HandoffError> {
+    orbist_trace::skip!("Reads filter driver names from git configuration");
     let mut drivers: Vec<String> = Vec::new();
     for (key, _) in get_regexp(git, cwd, &["--get-regexp", r"^filter\."])? {
         if let Some((driver, _)) = key
@@ -410,6 +428,7 @@ fn filter_drivers(git: &GitRunner, cwd: &Path) -> Result<Vec<String>, HandoffErr
 }
 
 pub fn user_filter_drivers(user: &GitRunner, cwd: &Path) -> Result<Vec<String>, HandoffError> {
+    orbist_trace::skip!("Reads user filter driver names from git configuration");
     let mut commands: Vec<(String, bool)> = Vec::new();
     for (key, value) in get_regexp(
         user,
@@ -439,6 +458,7 @@ pub fn refuse_includes_inside(
     cwd: &Path,
     target: &Path,
 ) -> Result<(), HandoffError> {
+    orbist_trace::skip!("Validation whose refusal is returned and recorded by the handoff caller");
     let target = resolve_existing(target);
     let out = git.run(
         cwd,
@@ -503,6 +523,7 @@ pub fn refuse_includes_inside(
 }
 
 fn resolve_existing(path: &Path) -> PathBuf {
+    orbist_trace::skip!("Pure path resolution against existing parents");
     let mut lexical = PathBuf::new();
     for part in path.components() {
         match part {

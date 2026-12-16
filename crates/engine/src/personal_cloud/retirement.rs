@@ -49,34 +49,42 @@ struct StoredSchedule {
 }
 
 fn record_key(node: &NodeKey) -> String {
+    orbist_trace::skip!("Pure journal key formatter for retirement records");
     format!("{RECORD_PREFIX}{}", node.0)
 }
 
 fn forgotten_key(node: &NodeKey) -> String {
+    orbist_trace::skip!("Pure journal key formatter for forgotten machines");
     format!("{FORGOTTEN_PREFIX}{}", node.0)
 }
 
 fn emergency_key(node: &NodeKey) -> String {
+    orbist_trace::skip!("Pure journal key formatter for emergency receipts");
     format!("{EMERGENCY_PREFIX}{}", node.0)
 }
 
 fn capacity_key(machine: &str) -> String {
+    orbist_trace::skip!("Pure journal key formatter for capacity records");
     format!("capacity/{machine}")
 }
 
 fn barred_key(device: &str) -> String {
+    orbist_trace::skip!("Pure journal key formatter for barred devices");
     format!("barred/{device}")
 }
 
 fn matches_node(candidate: &str, node: &NodeKey, member_name: Option<&str>) -> bool {
+    orbist_trace::skip!("Pure name comparison");
     candidate == node.0 || member_name.is_some_and(|name| !name.is_empty() && candidate == name)
 }
 
 fn count_u32(value: usize) -> u32 {
+    orbist_trace::skip!("Pure saturating count conversion");
     u32::try_from(value).unwrap_or(u32::MAX)
 }
 
 fn commit(home: &mut Coordinator, changes: &[Change]) -> Result<(), RetirementError> {
+    orbist_trace::skip!("Thin commit wrapper; each retirement stage records its own transition");
     if changes.is_empty() {
         return Ok(());
     }
@@ -89,11 +97,15 @@ fn save_record(
     node: &NodeKey,
     record: &RetirementRecord,
 ) -> Result<(), RetirementError> {
+    orbist_trace::skip!(
+        "Persistence helper; the retirement stages record the transition they save"
+    );
     let change = journal::put(record_key(node), record)?;
     commit(home, &[change])
 }
 
 fn node_names<'a>(node: &'a NodeKey, member_name: Option<&'a str>) -> BTreeSet<&'a str> {
+    orbist_trace::skip!("Pure candidate name set");
     let mut names = BTreeSet::new();
     names.insert(node.0.as_str());
     if let Some(name) = member_name
@@ -109,6 +121,7 @@ fn pause_admission_changes(
     node: &NodeKey,
     member_name: Option<&str>,
 ) -> Result<Vec<Change>, RetirementError> {
+    orbist_trace::skip!("Pure change builder; the retirement drain stage records the pause");
     let mut changes = Vec::new();
     for name in node_names(node, member_name) {
         let key = capacity_key(name);
@@ -123,6 +136,7 @@ fn bar_device_changes(
     node: &NodeKey,
     member_name: Option<&str>,
 ) -> Result<Vec<Change>, RetirementError> {
+    orbist_trace::skip!("Pure change builder; the revoke stage records the bar");
     let mut changes = Vec::new();
     for name in node_names(node, member_name) {
         changes.push(journal::put(barred_key(name), &true)?);
@@ -135,6 +149,7 @@ fn count_active_and_undelivered(
     node: &NodeKey,
     member_name: Option<&str>,
 ) -> Result<(u32, u32), RetirementError> {
+    orbist_trace::skip!("Read-only count of active attempts and undelivered reports");
     let mut active_attempts = BTreeSet::new();
     let mut active_tasks = BTreeSet::new();
     let mut undelivered_reports: u32 = 0;
@@ -184,6 +199,7 @@ fn count_voter_roles(
     node: &NodeKey,
     member_name: Option<&str>,
 ) -> u32 {
+    orbist_trace::skip!("Pure count of voter roles held by a node");
     let Some(topology) = topology else {
         return 0;
     };
@@ -207,6 +223,7 @@ pub fn preview_retirement(
     node: &NodeKey,
     profile: &FleetProfile,
 ) -> Result<RetirementPreview, RetirementError> {
+    orbist_trace::skip!("Read-only preview of what retirement would affect");
     let member_name = home.member_name(node);
     let (active_runs, stored_undelivered) = count_active_and_undelivered(home, node, member_name)?;
     let undelivered_reports = stored_undelivered.saturating_add(profile.undelivered_reports);
@@ -258,14 +275,17 @@ pub fn retirement_status(
     home: &Coordinator,
     node: &NodeKey,
 ) -> Result<Option<RetirementRecord>, RetirementError> {
+    orbist_trace::skip!("Read-only retirement record lookup");
     Ok(journal::get(home, &record_key(node))?)
 }
 
 pub fn list_retirements(home: &Coordinator) -> Result<Vec<RetirementRecord>, RetirementError> {
+    orbist_trace::skip!("Read-only retirement record listing");
     Ok(journal::list(home, RECORD_PREFIX)?)
 }
 
 pub fn is_machine_forgotten(home: &Coordinator, node: &NodeKey) -> Result<bool, RetirementError> {
+    orbist_trace::skip!("Read-only forgotten machine check");
     Ok(journal::get(home, &forgotten_key(node))?.unwrap_or(false))
 }
 
@@ -273,6 +293,7 @@ pub fn emergency_revoke_receipt(
     home: &Coordinator,
     node: &NodeKey,
 ) -> Result<Option<EmergencyRevocationReceipt>, RetirementError> {
+    orbist_trace::skip!("Read-only emergency receipt lookup");
     Ok(journal::get(home, &emergency_key(node))?)
 }
 
@@ -284,6 +305,7 @@ pub fn retire_machine(
     dry_run: bool,
     now_ms: u64,
 ) -> Result<RetirementRecord, RetirementError> {
+    orbist_trace::event!("retirement.started", "node": node.0.to_string(), "dry_run": dry_run);
     orbist_remote::retire::validate_options(&options)?;
 
     let existing = retirement_status(home, node)?;
@@ -336,6 +358,7 @@ fn run_stage(
     profile: &FleetProfile,
     now_ms: u64,
 ) -> Result<bool, RetirementError> {
+    orbist_trace::event!("retirement.stage_run", "node": node.0.to_string());
     match stage {
         RetirementStage::Drain => run_drain(home, node, record, now_ms),
         RetirementStage::WaitRuns => run_wait_runs(home, node, record, profile, now_ms),
@@ -353,6 +376,7 @@ fn run_drain(
     record: &mut RetirementRecord,
     now_ms: u64,
 ) -> Result<bool, RetirementError> {
+    orbist_trace::event!("retirement.drain_run", "node": node.0.to_string());
     let member_name = home.member_name(node).map(str::to_owned);
     orbist_remote::retire::set_stage(
         record,
@@ -384,6 +408,7 @@ fn run_wait_runs(
     profile: &FleetProfile,
     now_ms: u64,
 ) -> Result<bool, RetirementError> {
+    orbist_trace::event!("retirement.wait_runs_checked", "node": node.0.to_string());
     let preview = preview_retirement(home, node, profile)?;
     orbist_remote::retire::update_preview(record, preview, now_ms);
     orbist_remote::retire::wait_runs(record, now_ms);
@@ -398,6 +423,7 @@ fn run_resolve_dependencies(
     profile: &FleetProfile,
     now_ms: u64,
 ) -> Result<bool, RetirementError> {
+    orbist_trace::event!("retirement.dependencies_checked", "node": node.0.to_string());
     let preview = preview_retirement(home, node, profile)?;
     orbist_remote::retire::update_preview(record, preview, now_ms);
     match orbist_remote::retire::check_removal_ready(record) {
@@ -433,6 +459,7 @@ fn run_revoke_trust(
     record: &mut RetirementRecord,
     now_ms: u64,
 ) -> Result<bool, RetirementError> {
+    orbist_trace::event!("retirement.trust_revocation_run", "node": node.0.to_string());
     let member_name = home.member_name(node).map(str::to_owned);
     orbist_remote::retire::set_stage(
         record,
@@ -466,6 +493,7 @@ fn run_forget_machine(
     record: &mut RetirementRecord,
     now_ms: u64,
 ) -> Result<bool, RetirementError> {
+    orbist_trace::event!("retirement.forget_machine_run", "node": node.0.to_string());
     orbist_remote::retire::set_stage(
         record,
         RetirementStage::ForgetMachine,
@@ -496,6 +524,7 @@ pub fn abort_retirement(
     node: &NodeKey,
     now_ms: u64,
 ) -> Result<RetirementRecord, RetirementError> {
+    orbist_trace::event!("retirement.aborted", "node": node.0.to_string());
     let mut record = retirement_status(home, node)?.ok_or(RetirementError::NotEnrolled)?;
     let _ = orbist_remote::retire::abort(&mut record, now_ms)?;
     save_record(home, node, &record)?;
@@ -508,6 +537,7 @@ pub fn emergency_revoke_machine(
     reason: impl Into<String>,
     now_ms: u64,
 ) -> Result<EmergencyRevocationReceipt, RetirementError> {
+    orbist_trace::event!("revocation.emergency", "node": node.0.to_string());
     if home.status(node, home.now()).is_none() {
         return Err(RetirementError::NotEnrolled);
     }
@@ -530,5 +560,8 @@ pub fn emergency_revoke_machine(
 }
 
 pub fn revoke_cloud_device(custody: &mut Custody, recipient: Recipient) -> Result<(), CloudReason> {
+    orbist_trace::skip!(
+        "Custody revocation of a recipient key; key material and recipients are not traced"
+    );
     custody.revoke(recipient)
 }

@@ -35,6 +35,9 @@ pub struct Reporter {
 
 impl Reporter {
     pub fn record(&mut self, usage: &Usage, scrubber: &Scrubber, settings: &Settings) {
+        orbist_trace::skip!(
+            "Accumulates scrubbed usage totals; account labels and counts pass through the scrubber"
+        );
         let account = scrubber.text(&usage.account).value().clone();
         let label = account.as_str().unwrap_or_default().to_owned();
         let entry = self.totals.entry(label).or_default();
@@ -55,6 +58,9 @@ impl Reporter {
         scrubber: &Scrubber,
         settings: &Settings,
     ) -> bool {
+        orbist_trace::skip!(
+            "Accumulates scrubbed token usage deltas; the counts pass through the scrubber"
+        );
         let delta = if let Some(id) = report.snapshot_id.map(str::trim).filter(|s| !s.is_empty()) {
             let key = (report.provider.to_owned(), id.to_owned());
             if let Some(prior) = self.seen_snapshots.get_mut(&key) {
@@ -104,6 +110,7 @@ impl Reporter {
 
     #[must_use]
     pub fn token_breakdown(&self, account: &str) -> Option<TokenCounts> {
+        orbist_trace::skip!("Read-only token breakdown lookup");
         self.breakdowns.get(account).copied()
     }
 

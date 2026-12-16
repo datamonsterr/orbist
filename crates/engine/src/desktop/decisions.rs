@@ -47,6 +47,7 @@ pub fn answer(
     question: &str,
     answer: &str,
 ) -> Result<(), work::ReplyError> {
+    orbist_trace::event!("decision.answered", "task": task);
     let waiting = work::blocked(home, task).map_err(|_| Refusal::StorageUnavailable)?;
     if waiting.iter().any(|asked| asked == question) {
         record_decision(home, task, question, answer).map_err(|_| Refusal::StorageUnavailable)?;

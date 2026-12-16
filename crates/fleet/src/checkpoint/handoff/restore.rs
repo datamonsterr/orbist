@@ -74,6 +74,7 @@ struct Quarantine {
 
 impl Quarantine {
     fn create(run: &GitRunner, cwd: &Path) -> Result<Self, HandoffError> {
+        orbist_trace::event!("handoff.quarantine_created");
         let common = single_line(
             run,
             cwd,
@@ -98,6 +99,7 @@ impl Quarantine {
     }
 
     fn env(&self) -> Vec<(String, String)> {
+        orbist_trace::skip!("Pure quarantine environment pairs; paths are not traced");
         vec![
             ("GIT_OBJECT_DIRECTORY".to_owned(), self.dir.clone()),
             (
@@ -111,11 +113,13 @@ impl Quarantine {
 
 impl Drop for Quarantine {
     fn drop(&mut self) {
+        orbist_trace::skip!("Drop-time removal of the quarantine folder");
         drop(fs::remove_dir_all(&self.dir));
     }
 }
 
 fn sweep_quarantines(objects: &Path) {
+    orbist_trace::event!("handoff.quarantine_swept");
     let Ok(entries) = fs::read_dir(objects) else {
         return;
     };
@@ -145,6 +149,7 @@ pub enum RestoreError {
 
 impl From<RestoreError> for HandoffError {
     fn from(error: RestoreError) -> Self {
+        orbist_trace::skip!("Pure error conversion");
         match error {
             RestoreError::Busy(busy) => Self::new(HandoffRefusal::WorkspaceBusy, busy.to_string()),
             RestoreError::Refused(error) => error,
@@ -157,6 +162,7 @@ pub fn restore_pack(
     target: &RestoreTarget,
     policy: &SensitivePathPolicy,
 ) -> Result<RestoreReceipt, HandoffError> {
+    orbist_trace::skip!("Delegates to restore_pack_except, which records the restore");
     Ok(restore_pack_except(pack, target, policy, None)?)
 }
 
@@ -166,6 +172,7 @@ pub fn restore_pack_except(
     policy: &SensitivePathPolicy,
     except_run: Option<&str>,
 ) -> Result<RestoreReceipt, RestoreError> {
+    orbist_trace::event!("handoff.restore_started", "except_run": except_run);
     let manifest = pack.manifest();
     manifest.validate()?;
     pack.verify()?;
@@ -191,6 +198,7 @@ fn restore_reserved(
     target: &RestoreTarget,
     policy: &SensitivePathPolicy,
 ) -> Result<RestoreReceipt, HandoffError> {
+    orbist_trace::event!("handoff.restore_reserved");
     let manifest = pack.manifest();
     let (cwd, branch, checkout) = match target {
         RestoreTarget::FreshWorktree {
@@ -262,6 +270,7 @@ pub fn import_pack(
     pack: &VerifiedPack,
     request: &ImportRequest<'_>,
 ) -> Result<ImportOutcome, HandoffError> {
+    orbist_trace::event!("handoff.import_started");
     let manifest = pack.manifest();
     manifest.validate()?;
     pack.verify()?;
@@ -335,12 +344,14 @@ pub fn import_pack(
 }
 
 fn restore_marker(restored: &RestoreReceipt, pack_sha256: &str) -> Result<String, HandoffError> {
+    orbist_trace::skip!("Pure restore marker hash");
     let bytes = serde_json::to_vec(&(restored, pack_sha256))
         .map_err(|_| invalid("Cannot encode restore marker."))?;
     Ok(sha256_hex(&bytes))
 }
 
 fn load_stored_import(path: &Path) -> Result<Option<StoredImport>, HandoffError> {
+    orbist_trace::skip!("Reads a stored import receipt; the contents are not traced");
     match fs::read(path) {
         Ok(bytes) => serde_json::from_slice(&bytes)
             .map(Some)
@@ -354,6 +365,7 @@ fn load_stored_import(path: &Path) -> Result<Option<StoredImport>, HandoffError>
 }
 
 fn save_stored_import(path: &Path, stored: &StoredImport) -> Result<(), HandoffError> {
+    orbist_trace::event!("handoff.import_receipt_saved");
     let parent = path
         .parent()
         .ok_or_else(|| invalid("Receipt path has no parent directory."))?;
@@ -407,6 +419,9 @@ fn ensure_git_destination(
     cwd: &Path,
     target: &RestoreTarget,
 ) -> Result<(), HandoffError> {
+    orbist_trace::skip!(
+        "Git destination validation whose refusal is returned and recorded by the restore caller"
+    );
     let git_dir = run.run(
         cwd,
         &["rev-parse", "--git-dir"],
@@ -446,6 +461,7 @@ fn unpack(
     pack: &VerifiedPack,
     policy: &SensitivePathPolicy,
 ) -> Result<(), HandoffError> {
+    orbist_trace::event!("handoff.unpack");
     let manifest = pack.manifest();
     let max_input = format!("--max-input-size={MAX_HANDOFF_PACK_BYTES}");
     checked
@@ -520,6 +536,7 @@ fn admit(
     cwd: &Path,
     manifest: &HandoffManifest,
 ) -> Result<(), HandoffError> {
+    orbist_trace::event!("handoff.admit");
     let mut revs = format!("{}\n", manifest.snapshot);
     for prerequisite in &manifest.prerequisites {
         revs.push('^');
@@ -567,6 +584,9 @@ fn admit(
 }
 
 fn check_new_branch(git: &GitRunner, cwd: &Path, branch: &str) -> Result<(), HandoffError> {
+    orbist_trace::skip!(
+        "Branch name validation whose refusal is returned and recorded by the restore caller"
+    );
     if branch.starts_with('-') || !git_answer(git, cwd, &["check-ref-format", "--branch", branch])?
     {
         return Err(invalid(format!("{branch:?} is not a valid branch name.")));
@@ -579,6 +599,9 @@ fn check_new_branch(git: &GitRunner, cwd: &Path, branch: &str) -> Result<(), Han
 }
 
 fn ensure_clean_checkout(git: &GitRunner, worktree: &Path) -> Result<(), HandoffError> {
+    orbist_trace::skip!(
+        "Clean checkout validation whose refusal is returned and recorded by the restore caller"
+    );
     let top = single_line(git, worktree, &["rev-parse", "--show-toplevel"])?;
     if fs::canonicalize(&top).ok() != fs::canonicalize(worktree).ok() {
         return Err(invalid("Restore in place needs the checkout's top folder."));
@@ -604,6 +627,7 @@ fn ensure_clean_checkout(git: &GitRunner, worktree: &Path) -> Result<(), Handoff
 }
 
 fn commit_parents(git: &GitRunner, cwd: &Path, oid: &str) -> Result<Vec<String>, HandoffError> {
+    orbist_trace::skip!("Git parent lookup for restore validation");
     let out = git
         .run(cwd, &["cat-file", "commit", oid], &GitOptions::default())?
         .stdout_text()?;
@@ -616,6 +640,7 @@ fn commit_parents(git: &GitRunner, cwd: &Path, oid: &str) -> Result<Vec<String>,
 }
 
 fn delete_branch(run: &GitRunner, cwd: &Path, branch: &str, tip: &str) -> Result<(), HandoffError> {
+    orbist_trace::event!("handoff.branch_deleted");
     let full = format!("refs/heads/{branch}");
     run.run(
         cwd,
@@ -632,6 +657,7 @@ fn restore_fresh(
     branch: &str,
     manifest: &HandoffManifest,
 ) -> Result<PathBuf, HandoffError> {
+    orbist_trace::event!("handoff.restore_fresh");
     let path_arg = path
         .to_str()
         .ok_or_else(|| invalid("Non-UTF-8 worktree path."))?;
@@ -690,6 +716,7 @@ fn restore_in_place(
     branch: &str,
     manifest: &HandoffManifest,
 ) -> Result<PathBuf, HandoffError> {
+    orbist_trace::event!("handoff.restore_in_place");
     let current = run.run(
         worktree,
         &["symbolic-ref", "--quiet", "--short", "HEAD"],
@@ -738,6 +765,7 @@ fn rollback_in_place(
     previous: &[String],
     added: &[String],
 ) -> Result<(), String> {
+    orbist_trace::event!("handoff.rollback_in_place");
     for path in added {
         drop(fs::remove_file(worktree.join(path)));
     }
@@ -779,6 +807,7 @@ fn diff_entries(
     base: &str,
     commit: &str,
 ) -> Result<Vec<DiffEntry>, HandoffError> {
+    orbist_trace::skip!("Parses the git diff listing for restore; contents are not traced");
     let diff = git.run(
         cwd,
         &[
@@ -803,6 +832,7 @@ fn write_snapshot(
     manifest: &HandoffManifest,
     added: &mut Vec<String>,
 ) -> Result<(), HandoffError> {
+    orbist_trace::skip!("Writes snapshot files during restore_in_place, which records the restore");
     let entries = diff_entries(run, worktree, &manifest.tip, &manifest.snapshot)?;
     for entry in entries.iter().filter(|e| e.added) {
         let parts: Vec<&str> = entry.path.split('/').collect();
@@ -891,6 +921,7 @@ fn verify_materialized(
     cwd: &Path,
     entries: &[DiffEntry],
 ) -> Result<(), HandoffError> {
+    orbist_trace::skip!("Hash verification of restored files; restore callers record the outcome");
     let files: Vec<_> = entries
         .iter()
         .filter(|e| e.mode == "100644" || e.mode == "100755")

@@ -71,10 +71,12 @@ pub fn preferences(home: &Coordinator, project: ProjectId) -> Result<Vec<String>
 }
 
 pub fn preference_learning(home: &Coordinator) -> Result<bool, ReplicaError> {
+    orbist_trace::skip!("Read-only learning flag lookup");
     Ok(journal::get(home, LEARNING)?.unwrap_or(false))
 }
 
 pub fn set_preference_learning(home: &mut Coordinator, enabled: bool) -> Result<(), MemoryError> {
+    orbist_trace::event!("preferences.learning_set", "enabled": enabled);
     if enabled != preference_learning(home)? {
         home.commit_with(None, &[journal::put(LEARNING.to_owned(), &enabled)?])?;
     }
@@ -93,6 +95,7 @@ const FORBIDDEN_ROLE_PREFIXES: &[&str] = &[
 ];
 
 fn safe_for_prompt(preference: &str) -> bool {
+    orbist_trace::skip!("Pure prompt safety filter; preference text is not traced");
     !preference.trim().is_empty()
         && preference.lines().all(|line| {
             let lower = line.trim().to_ascii_lowercase();
@@ -111,6 +114,7 @@ pub fn preference_prompt(
     project: ProjectId,
     prompt: &str,
 ) -> Result<String, ReplicaError> {
+    orbist_trace::skip!("Pure prompt composition from preferences; prompt text is not traced");
     if !preference_learning(home)? {
         return Ok(prompt.to_owned());
     }

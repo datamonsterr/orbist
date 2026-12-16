@@ -81,6 +81,7 @@ pub fn read(journal: &impl Durable, scope: &Scope) -> Result<Snapshot, Error> {
 }
 
 pub fn active(journal: &impl Durable, scope: &Scope, data: &Path) -> Option<Snapshot> {
+    orbist_trace::skip!("Read-only check whether the system1 snapshot is active");
     let snapshot = read(journal, scope).ok()?;
     crate::execution::provider::available(data, &snapshot.effective).then_some(snapshot)
 }
@@ -91,6 +92,7 @@ fn validate(
     overrides: &Overrides,
     data: Option<&Path>,
 ) -> Result<(), Error> {
+    orbist_trace::skip!("Pure validation of a requested settings edit");
     let mut config = Config::default();
     if matches!(scope, Scope::Project { .. }) {
         config = resolve(&config, &applied(base)).map_err(|_| Error::Invalid)?;
@@ -113,6 +115,7 @@ pub fn edit(
     overrides: &Overrides,
     local: Option<&Path>,
 ) -> Result<Result<Snapshot, Snapshot>, Error> {
+    orbist_trace::event!("system1.edit_attempted", "revision": revision, "computer_revision": computer_revision);
     let key = name(scope);
     let mut current = setting(journal, &key)?;
     let base = setting(journal, &name(&computer(scope)))?;
@@ -222,6 +225,7 @@ pub fn install(
     wanted: &Applied,
     data: &Path,
 ) -> Result<bool, Error> {
+    orbist_trace::event!("system1.settings_installed", "node": peer.node_key.0.to_string());
     if wanted.name != name(scope)
         || !belongs_to(&wanted.name, &peer.node_key.0)
         || wanted.revision == 0

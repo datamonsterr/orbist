@@ -93,6 +93,7 @@ pub fn register(
     folder: &Path,
     repositories: &[PathBuf],
 ) -> Result<ProjectId, RegistryError> {
+    orbist_trace::event!("project.register_requested", "repositories": repositories.len());
     if let Some(existing) = all(home)?.into_iter().find(|known| known.folder == folder) {
         return Ok(ProjectId(existing.id));
     }
@@ -116,6 +117,7 @@ pub fn register(
 }
 
 pub fn local_folder(home: &Coordinator, project: ProjectId) -> Result<bool, ReplicaError> {
+    orbist_trace::skip!("Read-only folder locality check");
     let registration: Option<Registration> = journal::get(home, &key(project.0))?;
     Ok(registration.is_some_and(|r| r.repositories.is_empty()))
 }
@@ -125,6 +127,7 @@ pub(crate) fn folder_elsewhere(
     project: ProjectId,
     worker: &NodeKey,
 ) -> Result<bool, ReplicaError> {
+    orbist_trace::skip!("Read-only folder ownership check");
     let registration: Option<Registration> = journal::get(home, &key(project.0))?;
     Ok(registration.is_some_and(|r| {
         r.repositories.is_empty()
@@ -136,6 +139,7 @@ pub(crate) fn owns_folder(
     home: &mut Coordinator,
     project: ProjectId,
 ) -> Result<bool, ReplicaError> {
+    orbist_trace::event!("project.folder_ownership_checked", "project": project.0.to_string());
     let Some(mut registration) = journal::get::<Registration>(home, &key(project.0))? else {
         return Ok(false);
     };
@@ -248,6 +252,9 @@ pub fn run_git(
 }
 
 pub fn repository_identity(directory: &Path) -> std::io::Result<String> {
+    orbist_trace::skip!(
+        "Pure repository identity hash from the checkout; file contents are not traced"
+    );
     use sha2::{Digest, Sha256};
     let invalid = || std::io::Error::other("Select a Git checkout with a complete initial commit.");
     let metadata = directory

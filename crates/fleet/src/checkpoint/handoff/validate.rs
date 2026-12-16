@@ -26,10 +26,12 @@ pub(super) struct RangeLinks {
 }
 
 fn oid_valid(oid: &str) -> bool {
+    orbist_trace::skip!("Pure object id format check");
     matches!(oid.len(), 40 | 64) && hex_valid(oid, oid.len())
 }
 
 pub(super) fn parse_diff(bytes: &[u8]) -> Result<Vec<DiffEntry>, HandoffError> {
+    orbist_trace::skip!("Pure parser of the git diff listing; paths are not traced");
     if bytes.is_empty() {
         return Ok(Vec::new());
     }
@@ -92,6 +94,9 @@ pub(super) fn check_range(
     prerequisites: &[String],
     policy: &SensitivePathPolicy,
 ) -> Result<RangeLinks, HandoffError> {
+    orbist_trace::skip!(
+        "Range validation whose refusal is returned and recorded by the handoff caller"
+    );
     let max = format!("--max-count={}", MAX_HANDOFF_COMMITS + 1);
     let mut args = vec!["rev-list", max.as_str(), snapshot, "--not"];
     args.extend(prerequisites.iter().map(String::as_str));
@@ -168,6 +173,9 @@ pub(super) fn check_symlinks(
     trees: &[&str],
     range: &RangeLinks,
 ) -> Result<(), HandoffError> {
+    orbist_trace::skip!(
+        "Symlink validation whose refusal is returned and recorded by the handoff caller"
+    );
     let mut links: Vec<(String, String)> = range.changed.clone();
     for tree in trees {
         let listing = git.run(
@@ -222,6 +230,7 @@ fn read_blobs(
     cwd: &Path,
     links: &[(String, String)],
 ) -> Result<Vec<Vec<u8>>, HandoffError> {
+    orbist_trace::skip!("Reads blob contents for symlink validation; the contents are not traced");
     let mut stdin = String::new();
     for (_, oid) in links {
         stdin.push_str(oid);
@@ -258,6 +267,9 @@ fn read_blobs(
 }
 
 pub(super) fn refuse_filtered_paths(hardened: &Hardened, cwd: &Path) -> Result<(), HandoffError> {
+    orbist_trace::skip!(
+        "Filtered path validation whose refusal is returned and recorded by the handoff caller"
+    );
     let drivers = user_filter_drivers(&hardened.user, cwd)?;
     if drivers.is_empty() {
         return Ok(());

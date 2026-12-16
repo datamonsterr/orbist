@@ -33,6 +33,7 @@ pub fn observe_worker(
     pressure: WorkerPressure,
     learn: bool,
 ) -> Result<WorkerObservation, ReplicaError> {
+    orbist_trace::event!("worker.observed", "node": node.0.to_string(), "learn": learn);
     let key = format!("awake/{}", node.0);
     let previous = journal::read::<AwakeLog>(journal, &key)?;
     let availability = if learn {
@@ -55,6 +56,7 @@ pub fn observe_worker(
 }
 
 pub(super) fn observation_key(node: &NodeKey) -> String {
+    orbist_trace::skip!("Pure journal key formatter for worker observations");
     format!("worker-observation/{}", node.0)
 }
 
@@ -72,6 +74,7 @@ pub fn report_telemetry(
     report: &TelemetryReport,
     now: u64,
 ) -> Result<(), Blocked> {
+    orbist_trace::event!("worker.telemetry_reported", "node": peer.node_key.0.to_string());
     report_worker(
         journal,
         home,
@@ -92,6 +95,7 @@ pub fn report_worker(
     observation: &WorkerObservation,
     now: u64,
 ) -> Result<(), Blocked> {
+    orbist_trace::event!("worker.observation_reported", "node": peer.node_key.0.to_string());
     identified(home, peer).map_err(Blocked::Distrusted)?;
     let node = &peer.node_key;
     let report = &observation.report;
@@ -141,6 +145,7 @@ pub fn report_worker(
 
 impl WorkerObservation {
     pub(super) fn uptime(&self) -> AvailabilityObservation {
+        orbist_trace::skip!("Pure conversion of an observation into uptime data");
         AvailabilityObservation::new(
             self.availability,
             self.report.observed_at.saturating_mul(1000),

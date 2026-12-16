@@ -67,6 +67,7 @@ pub fn driver_command(harness: Harness) -> Option<(&'static str, &'static [&'sta
 }
 
 fn harness_driver_id(harness: Harness) -> &'static str {
+    orbist_trace::skip!("Pure harness to driver id mapping");
     match harness {
         Harness::Codex => "codex",
         Harness::Claude => "claude",
@@ -89,6 +90,9 @@ pub fn driver_name(harness: Harness) -> Option<String> {
 
 #[must_use]
 pub fn probe_harness_version(programs: &Programs, harness: Harness) -> Option<String> {
+    orbist_trace::skip!(
+        "Cached version probe that is polled frequently; discover consumers record installs"
+    );
     let (program, _) = driver_command(harness)?;
     let path = programs.resolve(program)?;
     VERSION_CACHE
@@ -103,6 +107,7 @@ pub fn probe_harness_version(programs: &Programs, harness: Harness) -> Option<St
 
 #[must_use]
 pub fn discover(programs: &Programs) -> Vec<Installed> {
+    orbist_trace::skip!("Read-only harness discovery from the cached probe");
     Harness::ALL
         .into_iter()
         .filter_map(|harness| {
@@ -118,6 +123,9 @@ pub fn capture_attempt_stamp(
     request: AttemptStampRequest,
     account: Option<&str>,
 ) -> RuntimeStamp {
+    orbist_trace::skip!(
+        "Pure stamp assembly from the request and cached probe; record_attempt_stamp records the stored stamp"
+    );
     let cli_version = request
         .cli_version
         .as_deref()
@@ -156,6 +164,9 @@ const PROBE_POLL: Duration = Duration::from_millis(20);
 const PROBE_MAX_BYTES: u64 = 4096;
 
 fn version_of(program: &Path, programs: &Programs) -> Option<String> {
+    orbist_trace::skip!(
+        "Version probe spawned for the cache; only the cached result matters and it is polled frequently"
+    );
     let mut command = Command::new(program);
     NativeLaunch::apply_base_env(&mut command, false);
     if let Some(path) = programs.launch_path() {
@@ -201,6 +212,7 @@ fn key(machine: &str) -> String {
 }
 
 fn stamp_key(attempt_id: &str) -> String {
+    orbist_trace::skip!("Pure journal key formatter for attempt stamps");
     format!("{ATTEMPT_STAMPS}{attempt_id}")
 }
 
@@ -209,6 +221,7 @@ pub fn record_attempt_stamp(
     attempt_id: &str,
     stamp: &RuntimeStamp,
 ) -> Result<bool, ReplicaError> {
+    orbist_trace::event!("attempt.stamp_recorded", "attempt": attempt_id);
     if attempt_id.trim().is_empty() {
         return Ok(false);
     }
@@ -224,6 +237,7 @@ pub fn attempt_stamp(
     journal: &impl Durable,
     attempt_id: &str,
 ) -> Result<Option<RuntimeStamp>, ReplicaError> {
+    orbist_trace::skip!("Read-only lookup of a stored attempt stamp");
     if attempt_id.trim().is_empty() {
         return Ok(None);
     }

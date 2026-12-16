@@ -30,10 +30,12 @@ impl Coordinator {
 
     #[must_use]
     pub fn caller_key(task: &str) -> String {
+        orbist_trace::skip!("Pure journal key formatter for phone callers");
         format!("phone/caller/{task}")
     }
 
     fn pairing(&self, key: &str) -> Result<Option<Pairing>, Refusal> {
+        orbist_trace::skip!("Read-only pairing lookup");
         self.lookup(Scope::Engine, key)
             .map_err(|_| Refusal::StorageUnavailable)?
             .map(|r| Pairing::deserialize(r.value).map_err(|_| Refusal::StorageUnavailable))
@@ -41,6 +43,9 @@ impl Coordinator {
     }
 
     pub fn check_caller(&self, task: &str) -> Result<(), Refusal> {
+        orbist_trace::skip!(
+            "Frequent read-only authority check; the refusal is returned to callers that record it"
+        );
         self.generation()?;
         let Some(caller) = self.pairing(&Self::caller_key(task))? else {
             return Ok(());
@@ -53,6 +58,7 @@ impl Coordinator {
     }
 
     pub fn replace_phone(&mut self, pin: &str, changes: &[Change]) -> Result<(), Refusal> {
+        orbist_trace::event!("phone.replaced");
         self.generation()?;
         self.withdraw_orders(None, changes, |home, task| {
             Ok(home
@@ -67,6 +73,7 @@ impl Coordinator {
         changes: &[Change],
         revoked: impl Fn(&Self, &str) -> Result<bool, Refusal>,
     ) -> Result<(), Refusal> {
+        orbist_trace::event!("coordinator.orders_withdrawn", "node": node.map(|n| n.0.to_string()));
         let mut withdrawn = Vec::new();
         for (id, held) in &self.assignments {
             if held.state.is_final()
@@ -96,10 +103,12 @@ impl Coordinator {
 
     #[must_use]
     pub fn authority_generation(&self) -> Option<u64> {
+        orbist_trace::skip!("Read-only authority generation accessor");
         self.generation().ok()
     }
 
     pub fn worker_profiles(&self) -> impl Iterator<Item = (&NodeKey, &[Profile], u64, u32)> {
+        orbist_trace::skip!("Read-only worker profile iterator");
         self.profiles.iter().filter_map(|(node, observed)| {
             self.eligible_worker(node).ok()?;
             Some((
@@ -112,6 +121,7 @@ impl Coordinator {
     }
 
     pub fn dispatch_order(&mut self, order: Order, extra: &[Change]) -> Result<(), Refusal> {
+        orbist_trace::event!("coordinator.order_dispatched", "task": order.attempt.task_id.0, "attempt": order.attempt.attempt_id.0, "worker": order.worker.0.to_string());
         self.check_caller(&order.attempt.task_id.0)?;
         if !valid_order_scope(&order) {
             return Err(Refusal::OutOfScope);
@@ -164,6 +174,7 @@ impl Coordinator {
     }
 
     pub fn stop_order(&mut self, attempt: &AttemptRef) -> Result<(), Refusal> {
+        orbist_trace::event!("coordinator.stop_ordered", "task": attempt.task_id.0, "attempt": attempt.attempt_id.0);
         self.generation()?;
         let current = self.assignments.get(attempt).ok_or(Refusal::OutOfScope)?;
         let exec = current.execution.as_deref().ok_or(Refusal::OutOfScope)?;
@@ -182,6 +193,7 @@ impl Coordinator {
         attempt: &AttemptRef,
         extra: &[Change],
     ) -> Result<bool, Refusal> {
+        orbist_trace::skip!("Delegates to settle_attempt, which records the settlement");
         self.settle_attempt(attempt, extra, false)
     }
 
@@ -190,6 +202,7 @@ impl Coordinator {
         attempt: &AttemptRef,
         local: &[Change],
     ) -> Result<bool, Refusal> {
+        orbist_trace::skip!("Delegates to settle_attempt, which records the settlement");
         self.settle_attempt(attempt, local, true)
     }
 
@@ -199,6 +212,7 @@ impl Coordinator {
         extra: &[Change],
         revoked: bool,
     ) -> Result<bool, Refusal> {
+        orbist_trace::event!("coordinator.attempt_settled", "task": attempt.task_id.0, "attempt": attempt.attempt_id.0, "revoked": revoked);
         self.generation()?;
         let current = self.assignments.get(attempt).ok_or(Refusal::OutOfScope)?;
         let exec = current.execution.as_deref().ok_or(Refusal::OutOfScope)?;
@@ -229,6 +243,9 @@ impl Coordinator {
         poll: Poll,
         now: Timestamp,
     ) -> Result<Message, Refusal> {
+        orbist_trace::skip!(
+            "Frequent work poll; record_event and dispatch_order record the transitions"
+        );
         let generation = self.generation()?;
         self.check_session(session)?;
         let node = session.peer.node_key.clone();
@@ -275,6 +292,7 @@ impl Coordinator {
     }
 
     fn eligible_worker(&self, node: &NodeKey) -> Result<(), Refusal> {
+        orbist_trace::skip!("Read-only worker eligibility check; callers record the refusal");
         let member = self.members.get(node).ok_or(Refusal::NotEnrolled)?;
         if member.revoked {
             return Err(Refusal::Revoked);
@@ -286,6 +304,7 @@ impl Coordinator {
     }
 
     fn is_profile_fresh(&self, observed_ms: u64) -> bool {
+        orbist_trace::skip!("Pure profile freshness predicate");
         self.clock
             .0
             .checked_sub(observed_ms)
@@ -293,6 +312,7 @@ impl Coordinator {
     }
 
     fn pending_executions(&self, node: &NodeKey) -> usize {
+        orbist_trace::skip!("Read-only count of pending executions");
         self.assignments
             .values()
             .filter(|assignment| {
@@ -307,6 +327,7 @@ impl Coordinator {
     }
 
     fn record_event(&mut self, node: &NodeKey, event: Event) -> Result<Receipt, Refusal> {
+        orbist_trace::event!("coordinator.event_recorded", "node": node.0.to_string());
         let attempt = AttemptRef {
             task_id: TaskId(event.report.scope.task.clone()),
             attempt_id: AttemptId(event.report.scope.run.clone()),
@@ -361,6 +382,7 @@ impl Coordinator {
     }
 
     fn stop_requests_for(&self, node: &NodeKey) -> Vec<AttemptRef> {
+        orbist_trace::skip!("Read-only list of attempts that need a stop");
         self.assignments
             .iter()
             .filter(|(_, assignment)| {
@@ -376,6 +398,9 @@ impl Coordinator {
     }
 
     fn next_order_for(&mut self, node: &NodeKey) -> Result<Option<Order>, Refusal> {
+        orbist_trace::skip!(
+            "Frequent poll step that selects the next order; dispatch_order records the dispatch"
+        );
         if self.awaits_update(node) {
             return Ok(None);
         }
@@ -400,6 +425,7 @@ impl Coordinator {
 }
 
 fn valid_order_scope(order: &Order) -> bool {
+    orbist_trace::skip!("Pure order scope validation");
     [
         order.origin.as_str(),
         order.attempt.task_id.0.as_str(),
@@ -411,6 +437,7 @@ fn valid_order_scope(order: &Order) -> bool {
 }
 
 fn profile_matches(reported: &Profile, requested: &Profile) -> bool {
+    orbist_trace::skip!("Pure profile comparison");
     reported.project == requested.project
         && reported.repository == requested.repository
         && reported.revision == requested.revision
@@ -423,6 +450,7 @@ fn profile_matches(reported: &Profile, requested: &Profile) -> bool {
 }
 
 fn valid_stamp(order: &Order, stamp: &Started) -> bool {
+    orbist_trace::skip!("Pure start stamp validation");
     !stamp.machine.trim().is_empty()
         && stamp.driver == order.profile.driver
         && stamp.revision == order.profile.revision
@@ -431,6 +459,7 @@ fn valid_stamp(order: &Order, stamp: &Started) -> bool {
 }
 
 fn validate_event(exec: &Execution, event: &Event) -> Result<AttemptState, Refusal> {
+    orbist_trace::skip!("Pure event validation; record_event records the accepted event");
     let has_started = exec
         .events
         .iter()

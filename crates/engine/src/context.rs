@@ -61,6 +61,9 @@ pub(crate) struct Handoff {
 }
 
 pub(crate) fn handoff(evidence: &TurnEvidence, new_prompt: &str, window: Option<usize>) -> Handoff {
+    orbist_trace::skip!(
+        "Pure prompt budgeting over the supplied evidence; the caller records the switch that uses it"
+    );
     let window = window.unwrap_or(128_000);
     let reserve = window.div_ceil(4).max(16_000).min(window.div_ceil(2));
     let start = format!(

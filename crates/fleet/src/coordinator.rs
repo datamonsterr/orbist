@@ -97,6 +97,7 @@ pub struct Coordinator {
 impl Coordinator {
     #[must_use]
     pub fn new(identity: PeerIdentity, address: SocketAddr) -> Self {
+        orbist_trace::skip!("Pure coordinator constructor");
         Self {
             identity,
             address,
@@ -220,6 +221,7 @@ impl Coordinator {
         message: Message,
         now: Timestamp,
     ) -> Result<Message, Refusal> {
+        orbist_trace::event!("coordinator.message_received", "node": session.peer.node_key.0.to_string());
         self.generation()?;
         self.clock = self.clock.max(now);
         match message {
@@ -361,6 +363,7 @@ impl Coordinator {
     }
 
     pub fn lookup(&self, scope: Scope, key: &str) -> Result<Option<Record>, ReplicaError> {
+        orbist_trace::skip!("Read-only store lookup");
         self.store
             .as_ref()
             .map_or(Ok(None), |store| store.lookup(scope, key))
@@ -423,6 +426,9 @@ impl Coordinator {
         node: &NodeKey,
         attempt: AttemptRef,
     ) -> Result<Vec<(AttemptRef, Assignment)>, Refusal> {
+        orbist_trace::skip!(
+            "Binding computation; acknowledge and dispatch_order record the transitions"
+        );
         self.generation()?;
         let member = self.members.get(node).ok_or(Refusal::NotEnrolled)?;
         if member.revoked {
@@ -650,6 +656,7 @@ impl Coordinator {
     }
 
     fn admit(&self, session: &mut Session, advertisement: &Advertisement) {
+        orbist_trace::event!("coordinator.session_admitted", "node": session.peer.node_key.0.to_string());
         session.authenticated = true;
         session.capabilities.clone_from(&advertisement.capabilities);
         session.reconcile = self
@@ -718,6 +725,7 @@ impl Coordinator {
         attempt: &AttemptRef,
         accepted: bool,
     ) -> Result<(), Refusal> {
+        orbist_trace::event!("coordinator.attempt_acknowledged", "node": node.0.to_string(), "accepted": accepted);
         if self
             .assignments
             .get(attempt)
@@ -739,6 +747,7 @@ impl Coordinator {
     }
 
     fn reconcile(&mut self, node: &NodeKey, reports: Vec<AttemptReport>) -> Result<(), Refusal> {
+        orbist_trace::event!("coordinator.reconciled", "node": node.0.to_string(), "reports": reports.len());
         if reports.iter().any(|report| {
             self.assignments
                 .get(&report.attempt)
@@ -763,6 +772,7 @@ impl Coordinator {
         attempt: &AttemptRef,
         state: AttemptState,
     ) -> Option<Assignment> {
+        orbist_trace::skip!("Pure assignment update computation");
         let current = self.assignments.get(attempt).filter(|assignment| {
             assignment.execution.is_none()
                 && assignment.node == *node
@@ -850,6 +860,7 @@ impl Coordinator {
     }
 
     fn next_for(&mut self, session: &mut Session) -> Message {
+        orbist_trace::skip!("Frequent poll step that selects the next outgoing message");
         if !session.reconcile.is_empty() {
             return Message::ReconcileRequest {
                 attempts: std::mem::take(&mut session.reconcile).into_iter().collect(),

@@ -57,6 +57,7 @@ enum Decision {
 }
 
 fn recovery(held: &Assignment, reset: Option<u64>, cut_off_at: u64, now: u64) -> Option<Decision> {
+    orbist_trace::skip!("Pure recovery decision; resume_pool records the arm or switch");
     let Choice::Pinned {
         account,
         failover: false,
@@ -111,6 +112,7 @@ pub(crate) fn disarm_switched_pool(
     task: &str,
     mode: &str,
 ) -> Result<(), ReplicaError> {
+    orbist_trace::event!("pool.resume_disarmed", "task": task);
     if let Some(mut held) = assignment(journal, task)?
         && held.mode != mode
         && held.resume.take().is_some()
@@ -235,6 +237,7 @@ fn barrier(known: &Weighed) -> Option<Barrier> {
 }
 
 fn states<'a>(weighed: &'a [Weighed], pool: &str, reset: Option<u64>) -> Vec<AccountState<'a>> {
+    orbist_trace::skip!("Pure account state projection for ranking");
     weighed
         .iter()
         .map(|known| {
@@ -304,6 +307,7 @@ fn run(
     held: &mut Assignment,
     recovery: Vec<Change>,
 ) -> Result<(), ReplicaError> {
+    orbist_trace::event!("pool.run_recorded", "task": task);
     held.held = false;
     held.cut_off = false;
     held.failure = None;
@@ -324,6 +328,7 @@ pub fn select_account(
     pool: &str,
     mode: &str,
 ) -> Result<Assignment, ReplicaError> {
+    orbist_trace::event!("account.selected", "task": task, "pool": pool);
     let weighed = weigh(journal, pool, task)?;
     let ranked: Vec<String> = rank_accounts(
         &states(&weighed, pool, None),
@@ -361,6 +366,7 @@ pub fn register_pool(
     account: &str,
     pool: &str,
 ) -> Result<(), ReplicaError> {
+    orbist_trace::event!("pool.registered", "account": account, "pool": pool);
     let mut known = pool_account(journal, account)?;
     if !known.pools.contains_key(pool) {
         known.pools.insert(pool.into(), vec![]);
@@ -375,6 +381,7 @@ pub fn available(
     pool: &str,
     now: u64,
 ) -> Result<bool, ReplicaError> {
+    orbist_trace::skip!("Read-only account availability check");
     Ok(pool_account(journal, account)?
         .pools
         .get(pool)
@@ -392,6 +399,7 @@ pub fn bind_pool(
     pool: &str,
     mode: &str,
 ) -> Result<(), ReplicaError> {
+    orbist_trace::event!("pool.bound", "task": task, "account": account, "pool": pool);
     register_pool(journal, account, pool)?;
     let mut held = assignment(journal, task)?.unwrap_or_default();
     held.account = Some(account.into());
@@ -402,10 +410,12 @@ pub fn bind_pool(
 
 #[must_use]
 pub fn release_pool(task: &str) -> Change {
+    orbist_trace::skip!("Pure change builder; the caller records the release");
     journal::delete(format!("pool-running/{task}"))
 }
 
 pub fn cut_off(journal: &mut impl Durable, task: &str, now: u64) -> Result<(), ReplicaError> {
+    orbist_trace::skip!("Delegates to record_cut_off, which records the cut-off");
     record_cut_off(journal, task, now, None, |_| Ok(None))
 }
 
@@ -416,6 +426,7 @@ pub fn record_cut_off(
     failure: Option<&super::CutOff>,
     hold_change: impl FnOnce(&Assignment) -> Result<Option<Change>, ReplicaError>,
 ) -> Result<(), ReplicaError> {
+    orbist_trace::event!("pool.cut_off_recorded", "task": task, "now": now);
     let Some(mut held) = assignment(journal, task)? else {
         return Ok(());
     };
@@ -503,6 +514,7 @@ pub fn record_cut_off(
 }
 
 pub fn next_turn(journal: &mut impl Durable, task: &str, point: &str) -> Result<(), ReplicaError> {
+    orbist_trace::event!("pool.turn_started", "task": task, "point": point);
     let Some(mut held) = assignment(journal, task)? else {
         return Ok(());
     };
@@ -545,6 +557,7 @@ fn dispatch_turn(
     point: &str,
     recovery: Vec<Change>,
 ) -> Result<(), ReplicaError> {
+    orbist_trace::event!("pool.turn_dispatched", "task": task, "point": point);
     if let Some(account) = &held.account {
         held.turns.push(format!("{account}:{point}"));
     }
@@ -552,6 +565,7 @@ fn dispatch_turn(
 }
 
 pub fn resume_pools(journal: &mut impl Durable, now: u64) -> Result<(), ReplicaError> {
+    orbist_trace::event!("pools.resume_swept", "now": now);
     for task in held_assignments(journal)? {
         resume_pool(journal, &task, now, None, vec![])?;
     }
@@ -565,6 +579,7 @@ pub(crate) fn resume_pool(
     eligible: Option<&[String]>,
     mut changes: Vec<Change>,
 ) -> Result<(), ReplicaError> {
+    orbist_trace::event!("pool.resume_evaluated", "task": task, "now": now);
     let Some(mut held) = assignment(journal, task)?.filter(|a| a.held && a.cut_off) else {
         return Ok(());
     };
@@ -632,6 +647,7 @@ pub(crate) fn resume_pool(
 }
 
 pub fn held_assignments(journal: &impl Durable) -> Result<Vec<String>, ReplicaError> {
+    orbist_trace::skip!("Read-only list of held assignments");
     Ok(journal::entries_in::<Assignment>(journal, ASSIGNMENTS)?
         .into_iter()
         .filter(|(_, held)| held.held)

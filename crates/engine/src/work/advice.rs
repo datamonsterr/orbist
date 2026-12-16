@@ -81,6 +81,7 @@ fn note(
     subject: &str,
     evidence: &str,
 ) -> Result<bool, MemoryError> {
+    orbist_trace::event!("advice.noted", "project": project.0.to_string());
     if subject.trim().is_empty()
         || evidence.trim().is_empty()
         || (kind == Advice::Preference && !preference_learning(home)?)
@@ -101,6 +102,7 @@ pub fn note_correction(
     correction: &str,
     evidence: &str,
 ) -> Result<(), MemoryError> {
+    orbist_trace::skip!("Delegates to note, which records the advice");
     note(home, project, Advice::Preference, correction, evidence)?;
     Ok(())
 }
@@ -112,6 +114,7 @@ pub fn note_failure(
     evidence: &str,
     reproducible: bool,
 ) -> Result<(), MemoryError> {
+    orbist_trace::skip!("Delegates to note, which records the advice");
     if reproducible {
         note(home, project, Advice::Guard, failure, evidence)?;
     }
@@ -125,6 +128,7 @@ pub fn correct(
     correction: &str,
     evidence: &str,
 ) -> Result<(), MemoryError> {
+    orbist_trace::skip!("Delegates to note, which records the advice");
     if note(home, project, Advice::Preference, correction, evidence)? {
         interaction.corrections.push(correction.to_owned());
     }
@@ -137,6 +141,7 @@ pub fn dismiss(
     kind: Advice,
     subject: &str,
 ) -> Result<(), MemoryError> {
+    orbist_trace::event!("advice.dismissed", "project": project.0.to_string());
     let mut known = observed(home, project, kind, subject)?;
     if known.evidence == known.dismissed {
         return Ok(());
@@ -149,6 +154,7 @@ pub fn suggestions(
     home: &Coordinator,
     project: ProjectId,
 ) -> Result<Vec<Suggestion>, ReplicaError> {
+    orbist_trace::skip!("Read-only listing of advice suggestions");
     let (scope, lasting) = if preference_learning(home)? {
         (prefix(project), preferences(home, project)?)
     } else {

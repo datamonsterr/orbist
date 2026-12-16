@@ -68,7 +68,7 @@ fn follow_only_deploys_committed_main() {
                 .status()
                 .unwrap()
                 .success()
-        )
+        );
     };
     git(&["init", "-b", "main"]);
     let file = repo.join(".orbist/config.toml");

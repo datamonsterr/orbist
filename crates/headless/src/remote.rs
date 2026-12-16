@@ -1989,6 +1989,25 @@ mod tests {
         Ok(ping)
     }
 
+    async fn test_relay(home_pin: &str) -> TestResult<(RelayServer, RelayEndpoint, RelayTap)> {
+        let relay_tap = RelayTap::default();
+        let relay_token = "valid-relay-token".to_owned();
+        let relay_server = RelayServer::bind_observed(
+            SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+            [(home_pin.to_owned(), relay_token.clone())],
+            relay_tap.clone(),
+        )
+        .await?;
+        let relay_endpoint = RelayEndpoint {
+            address: relay_server.local_address(),
+            token: relay_token,
+            primary: true,
+            enabled: true,
+        };
+
+        Ok((relay_server, relay_endpoint, relay_tap))
+    }
+
     async fn setup_harness(
         scripted: Option<mpsc::UnboundedSender<HomeLine>>,
     ) -> TestResult<RelayTestHarness> {
@@ -2015,21 +2034,8 @@ mod tests {
         );
         let direct_addr = home_transport.local_address();
 
-        let relay_tap = RelayTap::default();
-        let relay_token = "valid-relay-token".to_owned();
-        let relay_server = RelayServer::bind_observed(
-            SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
-            [(home_pin.clone(), relay_token.clone())],
-            relay_tap.clone(),
-        )
-        .await?;
-        let relay_endpoint = RelayEndpoint {
-            address: relay_server.local_address(),
-            token: relay_token.clone(),
-            primary: true,
-            enabled: true,
-        };
-
+        let (relay_server, relay_endpoint, relay_tap) = test_relay(&home_pin).await?;
+        let relay_token = relay_endpoint.token.clone();
         let roles: Allowed = Arc::new(RwLock::new(BTreeMap::from([(client_pin, Role::Worker)])));
         let (calls_tx, calls_rx) = mpsc::channel::<Call>(32);
         let (views_tx, views_rx) = watch::channel(test_view("v1"));

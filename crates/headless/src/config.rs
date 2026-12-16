@@ -27,7 +27,7 @@ enum Action {
 #[derive(Args)]
 #[allow(clippy::struct_excessive_bools)]
 pub(crate) struct Options {
-    #[arg(value_enum)]
+    #[arg(value_enum, help = "Configuration operation to perform")]
     action: Action,
     #[arg(
         help = "Checkout containing .orbist, or new destination for migration",
@@ -37,15 +37,31 @@ pub(crate) struct Options {
     repo: PathBuf,
     #[arg(help = "Orbist coordinator data directory", long)]
     store: Option<PathBuf>,
-    #[arg(long, default_value = "default")]
+    #[arg(
+        long,
+        default_value = "default",
+        help = "Managed login to inspect or provision"
+    )]
     account: String,
-    #[arg(long, default_value = "codex", value_parser = ["codex","claude","agy","pi"])]
+    #[arg(long,help="Native configuration format for the selected account", default_value = "codex", value_parser = ["codex","claude","agy","pi"])]
     harness: String,
-    #[arg(long, default_value = "")]
+    #[arg(
+        long,
+        default_value = "",
+        help = "Device name for per-machine overrides"
+    )]
     device: String,
-    #[arg(long, default_value = "")]
+    #[arg(
+        long,
+        default_value = "",
+        help = "Configuration profile (defaults to the harness name)"
+    )]
     profile: String,
-    #[arg(long, default_value = "")]
+    #[arg(
+        long,
+        default_value = "",
+        help = "Project identifier for project overrides"
+    )]
     project: String,
     #[arg(help = "Manage this native home instead of the isolated account", long)]
     standalone: Option<PathBuf>,
@@ -192,7 +208,7 @@ impl Options {
         };
         if self.action == Action::Rollback {
             let (store, account) = paths()?;
-            return deployment::reconcile("rollback", &store, &account, "", &Default::default());
+            return deployment::reconcile("rollback", &store, &account, "", &home::Files::new());
         }
         let (effective, inputs) = home::capture(repo, &target)?;
         let files = home::render(&effective, &self.harness)?;

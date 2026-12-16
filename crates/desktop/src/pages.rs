@@ -399,6 +399,19 @@ fn toggle_menu(intent: &Intent, state: &mut PageState) {
     };
 }
 
+fn change_project(
+    sources: &dyn SettingsSources,
+    state: &mut PageState,
+    project: usize,
+    change: &ProjectChange,
+) {
+    orbist_trace::skip!("The project change is recorded by the settings source");
+    sources.change_project(project, change);
+    if *change == ProjectChange::Remove {
+        state.tab = SettingsTab::Projects;
+    }
+}
+
 pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageState) -> Effect {
     orbist_trace::skip!("Pure page-state reducer for view navigation");
     toggle_menu(intent, state);
@@ -416,12 +429,7 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         | Intent::Toggle(..)
         | Intent::Wash(..)
         | Intent::Volume(..) => return look(intent, sources),
-        Intent::Project(project, change) => {
-            sources.change_project(*project, change);
-            if *change == ProjectChange::Remove {
-                state.tab = SettingsTab::Projects;
-            }
-        }
+        Intent::Project(project, change) => change_project(sources, state, *project, change),
         Intent::Delivery(project, delivery) => sources.set_delivery(*project, *delivery),
         Intent::Autonomy(project, autonomy) => sources.set_autonomy(*project, *autonomy),
         Intent::Preset(preset) => sources.set_preset(*preset),

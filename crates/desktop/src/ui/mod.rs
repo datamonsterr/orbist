@@ -323,9 +323,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        orbist_trace::skip!(
-            "Shell construction initializes local view state before a settings action"
-        );
+        orbist_trace::skip!("Shell construction initializes view state before user actions");
         crate::locale::choose(&workspace.sources().appearance().language);
         let composer = cx.new(|cx| {
             InputState::new(window, cx)
@@ -333,8 +331,6 @@ impl Shell {
         });
         let query = hinted(tr!("Search commands, cards and settings"), window, cx);
         let reply = hinted(tr!("Reply to your first mate…"), window, cx);
-        let new_goal = hinted(tr!("What it is for"), window, cx);
-        let wording = hinted(tr!("Reword it before you approve"), window, cx);
         let forms = Forms::new(window, cx);
         let mut subscriptions = forms.watch(window, cx);
         subscriptions.extend([
@@ -408,8 +404,8 @@ impl Shell {
             configuration: crate::configuration::State::default(),
             desktop_request: std::cell::Cell::default(),
             new_folder: hinted("~/work/project", window, cx),
-            new_goal,
-            wording,
+            new_goal: hinted(tr!("What it is for"), window, cx),
+            wording: hinted(tr!("Reword it before you approve"), window, cx),
             forms,
             recording: None,
             collision: None,

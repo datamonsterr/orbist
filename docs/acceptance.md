@@ -88,6 +88,7 @@ Topology: thinkbook (Linux desktop), dat-home and tophost (Linux headless), join
 | --- | --- | --- | --- | --- |
 | `20261216T102604Z` | `f5d5237` | local build | thinkbook | J04, J07 and J10 pass. J01, J08 and J09 failed on local artifacts (desktop libraries and glibc 2.38 on older hosts). J02, J03 and J06 failed in the runner and were fixed. J12 needs a focused desktop session. J05 and J11 need a human |
 | `20261216T130109Z` | `de4c744` | CI run `49788847314`, headless archive `sha256:6f84a863…` | tophost | J01, J02, J03, J06, J08 and J09 pass |
+| `20261216T172053Z` | `ae15af8` | CI run `49852213033`, headless archive `sha256:d55738a9…` | dat-home | Rerun after the heartbeat authority confirmation and the owner-scoped reset: J02 and J08 pass |
 
 ### Outstanding release journeys
 

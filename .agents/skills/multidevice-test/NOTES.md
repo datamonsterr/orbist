@@ -29,7 +29,7 @@ tokens, or private user data.
 ### 2026-12-16 — Real rounds @ f5d5237, de4c744 (PR #86, datamonsterr/n02-b)
 - **Tier / Coordinator**: real only. thinkbook (round `20261216T102604Z`), tophost (`20261216T130109Z`).
 - **Stock installs (`s1`/`s2`)**: not run (containers tier skipped).
-- **Scripted journeys**: with CI artifacts J01, J02, J03, J06, J08 and J09 pass. J04, J07 and J10 passed in the first round. J05 and J11 are `needs_human`. J12 blocked: no focused Orbist window, and its local snapshot build could not get a `heavy` slot within 30 minutes.
+- **Scripted journeys**: with CI artifacts J01, J02, J03, J06, J08 and J09 pass. Rerun `20261216T172053Z` @ ae15af8 (dat-home, reused dry run `49852213033`): J02 and J08 pass. J04, J07 and J10 passed in the first round. J05 and J11 are `needs_human`. J12 blocked: no focused Orbist window, and its local snapshot build could not get a `heavy` slot within 30 minutes.
 - **Explorer goals**: not run.
 - **Stale or drifted commands**: none.
 - **Infra / host quirks**: `--artifacts local` builds on thinkbook need glibc 2.38+ and pull desktop libraries into J01, so real rounds need CI artifacts. Netfault rollback quoting broke `block-direct` and `drop-peer` with `$5: unbound variable` (fixed). Reset left `/tmp/orbist-jNN-*` state, so J02 found the worker already enrolled (fixed: reset deletes only those directories owned by the test user). Release binaries took longer than the 25-minute wait and 66 MB downloads took longer than 180 s. The fetcher now reuses a dry run for the same commit and allows 15 minutes per download. It recognizes dry runs by the `(dry run)` run name and dispatches a new one when a reused run's artifacts can't be downloaded.

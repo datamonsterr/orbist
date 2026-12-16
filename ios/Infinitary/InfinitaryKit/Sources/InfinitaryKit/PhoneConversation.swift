@@ -34,6 +34,9 @@ public struct PhoneConversationRound: Decodable, Identifiable, Sendable, Equatab
             text = reply.text; problem = reply.problem; eligibility = reply.eligibility; words = reply.words
             withdrawn = reply.withdrawn
         }
+        init(cachedText: String) {
+            text = cachedText; problem = nil; eligibility = nil; words = cachedText; withdrawn = nil
+        }
         /// The line as the phone shows it: its own words for a message withdrawn unread.
         public var shown: String { withdrawn == true ? PhoneMessages.shellLastTurnRevertedUnread() : text }
         /// The whole reply as the Conversation shows it.
@@ -108,6 +111,26 @@ public struct PhoneConversationRound: Decodable, Identifiable, Sendable, Equatab
         sent = nil; files = round.files ?? []; words = round.words
     }
 
+    /// Reconstructs a text-only round from the encrypted offline cache.
+    public init(cached: PhoneOutboxCachedRound) {
+        self.id = cached.id
+        self.at = Double(cached.atMs)
+        self.kind = .message
+        self.you = cached.you
+        self.card = nil
+        self.reply = cached.reply.map(Reply.init(cachedText:))
+        self.answer = nil
+        self.through = false
+        self.typedAsMessage = false
+        self.takenBack = false
+        self.replaces = nil
+        self.askId = nil
+        self.sentAt = nil
+        self.sent = nil
+        self.files = []
+        self.words = cached.you
+    }
+
     /// The same round with what the last turn holds of it: the reply line, which a live reply reaches first, the id and
     /// time a take back names, and whether it was taken back.
     func replying(_ held: PhoneLastRound) -> PhoneConversationRound {
@@ -134,6 +157,26 @@ public struct PhoneConversationPage: Decodable, Sendable, Equatable {
 public enum PhoneConversation {
     /// The plan's rounds at rest: the strip shows the last two.
     public static let roundsAtRest = 2
+
+    /// Filters conversation rounds down to safe bounded text-only entries for encrypted offline caching.
+    /// Excludes held-on-phone rounds, withdrawn/taken-back items, choices, card answers (which may hold secrets),
+    /// and media/file attachments.
+    public static func safeCachedRounds(from rounds: [PhoneConversationRound]) -> [PhoneOutboxCachedRound] {
+        rounds.compactMap { round in
+            guard round.at > 0, !round.takenBack, round.kind != .choice else { return nil }
+            guard round.kind == .message || round.typedAsMessage else { return nil }
+            guard round.reply?.withdrawn != true else { return nil }
+            let you = round.shown.trimmingCharacters(in: .whitespacesAndNewlines)
+            let replyText = round.reply?.whole.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !you.isEmpty || !(replyText?.isEmpty ?? true) else { return nil }
+            return PhoneOutboxCachedRound(
+                id: round.id,
+                atMs: Int64(round.at.rounded()),
+                you: you,
+                reply: replyText.flatMap { $0.isEmpty ? nil : $0 }
+            )
+        }
+    }
 
     /// Newest first: a later time, then the greater id (`newerRound`).
     public static func newer(_ a: PhoneConversationRound, _ b: PhoneConversationRound) -> Bool {

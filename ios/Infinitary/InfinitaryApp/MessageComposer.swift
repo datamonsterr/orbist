@@ -7,6 +7,7 @@ struct MessageComposer: View {
     let session: ReadOnlySession
     @Environment(PhoneMessageContext.self) private var messageContext
     @Environment(PhoneDraftOwner.self) private var draftOwner
+    @Environment(\.phoneOutbox) private var outbox
     @State private var selection: [PhotosPickerItem] = []
     @State private var sent = 0
     @FocusState private var focused: Bool
@@ -36,6 +37,7 @@ struct MessageComposer: View {
     private var loading: Bool { currentDraft.isLoading }
     private var problem: String? { currentDraft.problem }
     private var replacing: String? { currentDraft.replacing }
+    private var queueing: Bool { currentDraft.isQueueing }
 
     private var textBinding: Binding<String> {
         let key = draftKey
@@ -60,9 +62,19 @@ struct MessageComposer: View {
     }
 
     private var canSend: Bool {
-        session.canMessage && !loading && !(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && photos.isEmpty)
-            && (session.canChange || photos.isEmpty)
-            && PhoneComposerDrafts<PhonePhoto>.allowsSend(canChange: session.canChange, projectId: session.projectFocus)
+        draftOwner.store.allowsSend(for: draftKey, canMessage: session.canMessage, canChange: session.canChange)
+    }
+
+    private var pendingCount: Int {
+        outbox?.pendingCount(for: session.conversationFocus) ?? 0
+    }
+
+    private var showQueueButton: Bool {
+        !session.isSample && session.contact != "in-reach" && outbox?.canQueueOffline == true
+    }
+
+    private var canQueueAsk: Bool {
+        draftOwner.store.allowsQueue(for: draftKey, showQueueButton: showQueueButton, replaces: replaces)
     }
 
     private struct TurnReading: Equatable {
@@ -127,9 +139,23 @@ struct MessageComposer: View {
                         conversation.history.searchQuery = ""
                         conversationOpen = ConversationOpening(landing: nil)
                     } label: {
-                        Label(PhoneMessages.shellConversationHeading(), systemImage: "bubble.left.and.bubble.right")
-                            .labelStyle(.iconOnly).frame(width: 44, height: 48).contentShape(Rectangle())
-                    }.accessibilityIdentifier("open-conversation")
+                        ZStack(alignment: .topTrailing) {
+                            Label(PhoneMessages.shellConversationHeading(), systemImage: "bubble.left.and.bubble.right")
+                                .labelStyle(.iconOnly).frame(width: 44, height: 48).contentShape(Rectangle())
+                            if pendingCount > 0 {
+                                Text("\(pendingCount)")
+                                    .font(PhoneFont.micro.weight(.semibold))
+                                    .foregroundStyle(PhoneTheme.onAccent)
+                                    .padding(.horizontal, 5)
+                                    .frame(minWidth: 17, minHeight: 17)
+                                    .background(PhoneTheme.warning, in: Capsule())
+                                    .offset(x: -4, y: 6)
+                                    .accessibilityIdentifier("pending-asks-badge")
+                            }
+                        }
+                    }
+                    .accessibilityValue(pendingCount > 0 ? String(format: String(localized: "outboxConversationPendingBadge", table: "Workspace"), pendingCount) : "")
+                    .accessibilityIdentifier("open-conversation")
                     PhotosPicker(selection: $selection, maxSelectionCount: PhonePictureBudget.selectionLimit(held: photoSizes, sets: session.homeTakesPictureSets), matching: .images) {
                         // The glyph is about 22 points wide, centered in its 44: 5 + 11 puts it 16 in. The inset stays
                         // inside the button, so its frame starts where the box does, on the reading column.
@@ -150,28 +176,57 @@ struct MessageComposer: View {
                         .simultaneousGesture(TapGesture().onEnded { messageContext.replyTucked = false })
                         // A copied picture goes in as the Photos button's do, and not while only words can go.
                         .pastesPhotos(when: !session.messagesWhileReading) { pictures in Task { await pastePhotos(pictures) } }
-                    Button { send() } label: {
-                        Image(systemName: "arrow.up").font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(PhoneTheme.onAccent)
-                            .frame(width: 32, height: 32)
-                            .background(canSend ? PhoneTheme.accent : PhoneTheme.muted, in: Circle())
-                            .frame(width: 44, height: 48).padding(.trailing, 2).contentShape(Rectangle())
-                    }
-                        // INF-1208's direction C: a panel's own field beside Home on a foldable's pages, such as a
-                        // record's steer box, takes Command-Return for its own send while it holds focus.
-                        .keyboardShortcut(messageContext.panelFieldFocused ? nil : KeyboardShortcut(.return, modifiers: .command))
-                        .disabled(!canSend)
-                        .accessibilityLabel(PhoneMessages.phoneCommonSend())
-                        .accessibilityIdentifier("send-message")
-                        // INF-3106 direction B: the keyboard-down circle before send, matching its 32 points.
+                    if showQueueButton {
+                        Button { queueAsk() } label: {
+                            Text(String(localized: "outboxQueueButton", table: "Workspace"))
+                                .font(PhoneFont.callout.weight(.semibold))
+                                .foregroundStyle(PhoneTheme.onAccent)
+                                .padding(.horizontal, 14)
+                                .frame(minWidth: 44, minHeight: 36)
+                                .background(canQueueAsk ? PhoneTheme.warning : PhoneTheme.muted, in: Capsule())
+                                .frame(minWidth: 44, minHeight: 48).padding(.trailing, 4).contentShape(Rectangle())
+                        }
+                        .disabled(!canQueueAsk)
+                        .accessibilityLabel(String(localized: "outboxQueueAccessibilityLabel", table: "Workspace"))
+                        .accessibilityIdentifier("queue-ask")
                         .hidesKeyboardBefore(focused && messageContext.keyboardUp, diameter: 32, height: 48)
+                    } else {
+                        Button { send() } label: {
+                            Image(systemName: "arrow.up").font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(PhoneTheme.onAccent)
+                                .frame(width: 32, height: 32)
+                                .background(canSend ? PhoneTheme.accent : PhoneTheme.muted, in: Circle())
+                                .frame(width: 44, height: 48).padding(.trailing, 2).contentShape(Rectangle())
+                        }
+                            // INF-1208's direction C: a panel's own field beside Home on a foldable's pages, such as a
+                            // record's steer box, takes Command-Return for its own send while it holds focus.
+                            .keyboardShortcut(messageContext.panelFieldFocused ? nil : KeyboardShortcut(.return, modifiers: .command))
+                            .disabled(!canSend)
+                            .accessibilityLabel(PhoneMessages.phoneCommonSend())
+                            .accessibilityIdentifier("send-message")
+                            // INF-3106 direction B: the keyboard-down circle before send, matching its 32 points.
+                            .hidesKeyboardBefore(focused && messageContext.keyboardUp, diameter: 32, height: 48)
+                    }
                 }
                     // INF-589 item 11: out of reach, the input dims; a draft stays typeable and is kept. INF-3462: only what
                     // the box holds dims, so its glass keeps blurring the crew scene that passes behind it.
-                    .opacity(session.canMessage ? 1 : 0.5)
+                    .opacity(session.canMessage || showQueueButton ? 1 : 0.5)
                     .phoneInput(floating: true)
             }
             if loading { ProgressView(PhoneMessages.phoneComposerAddingPhotos()) }
+            if showQueueButton && !photos.isEmpty {
+                Text(String(localized: "outboxQueuePhotosKeptHint", table: "Workspace"))
+                    .font(PhoneFont.caption).foregroundStyle(PhoneTheme.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, PhoneTheme.space2)
+                    .accessibilityIdentifier("outbox-photos-kept-hint")
+            }
+            if !session.isSample && session.contact != "in-reach", let offlineHint = offlineStatusHint {
+                Text(offlineHint)
+                    .font(PhoneFont.caption).foregroundStyle(outbox?.offlineReason == .identityChanged ? PhoneTheme.danger : PhoneTheme.secondary)
+                    .frame(maxWidth: .infinity).multilineTextAlignment(.center)
+                    .accessibilityIdentifier("outbox-offline-reason")
+            }
             // INF-4012 piece 2: reading only, the first mate still hears plain words, and the line says so.
             if let words = session.messageLine ?? session.changesOffLine {
                 Text(words).font(PhoneFont.caption).foregroundStyle(PhoneTheme.secondary)
@@ -216,7 +271,14 @@ struct MessageComposer: View {
             // INF-589 item 12: a soft tap once the computer accepts the message.
             .sensoryFeedback(.phone, trigger: sent)
             .sheet(item: $conversationOpen) { opening in
-                PhoneConversationSheet(session: session, model: conversation, landing: opening.landing, openCard: openCard)
+                PhoneConversationSheet(
+                    session: session,
+                    model: conversation,
+                    landing: opening.landing,
+                    openCard: openCard,
+                    onCopyToDraft: { recovery in copyToDraft(recovery) }
+                )
+                .environment(\.phoneOutbox, outbox)
             }
             // A card a tile opened: once Home showed it and it left, the Conversation comes back as it was.
             .onChange(of: messageContext.card) { _, card in
@@ -468,6 +530,67 @@ struct MessageComposer: View {
                 sent += 1
             } catch {}
         }
+    }
+
+    private var offlineStatusHint: String? {
+        if showQueueButton {
+            return String(localized: "outboxOfflineCanQueueHint", table: "Workspace")
+        }
+        guard let reason = outbox?.offlineReason else { return nil }
+        switch reason {
+        case .notVerified:
+            return String(localized: "outboxOfflineNotVerified", table: "Workspace")
+        case .readOnly:
+            return String(localized: "outboxOfflineReadOnly", table: "Workspace")
+        case .unsupportedHost:
+            return String(localized: "outboxOfflineUnsupported", table: "Workspace")
+        case .identityChanged:
+            return String(localized: "outboxOfflineIdentityChanged", table: "Workspace")
+        case .storageUnavailable:
+            return String(localized: "outboxOfflineStorageUnavailable", table: "Workspace")
+        }
+    }
+
+    private func queueAsk() {
+        guard canQueueAsk, let outbox else { return }
+        let key = draftKey
+        let rawText = text
+        let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        guard trimmed.utf8.count <= PhoneOutboxLimits.maxTextUTF8Bytes else {
+            draftOwner.store.setProblem(String(localized: "outboxTextTooLong", table: "Workspace"), for: key)
+            return
+        }
+        let scope = PhoneOutboxScope.focused(key.projectId)
+        guard let ticket = draftOwner.store.beginQueue(for: key) else { return }
+        Task { @MainActor in
+            do {
+                _ = try await outbox.enqueue(text: rawText, scope: scope)
+                guard !outbox.isPurged, draftOwner.store.finishQueue(ticket, succeeded: true) else { return }
+                focused = false
+                sent += 1
+            } catch PhoneOutboxError.purged {
+                _ = draftOwner.store.finishQueue(ticket, succeeded: false, problem: nil)
+            } catch PhoneOutboxError.queueFull {
+                _ = draftOwner.store.finishQueue(ticket, succeeded: false, problem: String(localized: "outboxQueueFull", table: "Workspace"))
+            } catch PhoneOutboxError.textTooLong {
+                _ = draftOwner.store.finishQueue(ticket, succeeded: false, problem: String(localized: "outboxTextTooLong", table: "Workspace"))
+            } catch {
+                _ = draftOwner.store.finishQueue(ticket, succeeded: false, problem: String(localized: "outboxSaveFailed", table: "Workspace"))
+            }
+        }
+    }
+
+    private func copyToDraft(_ recovery: PhoneOutboxSessionCoordinator.ResolvedDraftRecovery) {
+        guard outbox?.isPurged != true else { return }
+        let targetProjectId = recovery.targetProjectID
+        if session.projectFocus != targetProjectId {
+            session.savedProjectFocus = targetProjectId
+        }
+        let targetKey = PhoneComposerDraftKey(homeId: homeId, projectId: targetProjectId)
+        draftOwner.store.recoverText(recovery.text, to: targetKey)
+        conversationOpen = nil
+        focused = true
     }
 
     private func loadPhotos() async {

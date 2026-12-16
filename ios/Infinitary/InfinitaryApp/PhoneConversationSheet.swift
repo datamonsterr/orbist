@@ -31,12 +31,25 @@ import SwiftUI
         "\(session.mac.pin)::\(session.orbistPairingId ?? "")"
     }
 
-    func syncScope(_ session: ReadOnlySession) {
+    func syncScope(_ session: ReadOnlySession, outbox: PhoneOutboxSessionCoordinator? = nil) {
         let focus = session.conversationFocus
         let home = homeKey(for: session)
         let changed = history.homeKey != home || history.readFor != focus
-        history.activateScope(homeKey: home, focus: focus, cached: session.cachedConversation(for: focus))
+        let cached = session.cachedConversation(for: focus)
+        history.activateScope(homeKey: home, focus: focus, cached: cached)
         if changed { unavailableCard = nil }
+        if cached == nil, let outbox {
+            Task { @MainActor [weak self, weak session] in
+                guard let self, let session, self.history.homeKey == home, self.history.readFor == focus,
+                      !self.history.read else { return }
+                let restored = await outbox.loadCachedConversationRounds(for: focus)
+                guard !restored.isEmpty, self.history.homeKey == home, self.history.readFor == focus,
+                      !self.history.read else { return }
+                let entry = PhoneConversationCache.Entry(rounds: restored, more: false, read: true, partial: false, readAt: nil)
+                session.cacheConversation(entry, for: focus)
+                self.history.activateScope(homeKey: home, focus: focus, cached: entry)
+            }
+        }
     }
 
     /// What Everything draws, newest first: the pages read, with the last turn's live reply and a message sent since
@@ -51,8 +64,8 @@ import SwiftUI
 
     /// The newest page again; rounds read earlier for the same focus stay, and how many remain keeps the deepest
     /// page's word.
-    func readNewest(_ session: ReadOnlySession) async {
-        syncScope(session)
+    func readNewest(_ session: ReadOnlySession, outbox: PhoneOutboxSessionCoordinator? = nil) async {
+        syncScope(session, outbox: outbox)
         let turn = session.lastTurn
         let focus = session.conversationFocus
         let home = homeKey(for: session)
@@ -68,6 +81,7 @@ import SwiftUI
                 currentHome: homeKey(for: session)
             ) {
                 session.cacheConversation(entry, for: focus)
+                await outbox?.cacheConversationRounds(entry.rounds, for: focus)
             }
         } catch PhoneError.refused, PhoneError.invalidReply {
             if let entry = history.applyReadNewestFailure(
@@ -83,7 +97,7 @@ import SwiftUI
     }
 
     /// The page before the oldest round read.
-    func readEarlier(_ session: ReadOnlySession) async {
+    func readEarlier(_ session: ReadOnlySession, outbox: PhoneOutboxSessionCoordinator? = nil) async {
         guard history.read, !history.partial, history.more, !history.readingEarlier,
               let oldest = history.rounds.last else { return }
         let focus = session.conversationFocus
@@ -101,15 +115,16 @@ import SwiftUI
             currentHome: homeKey(for: session)
         ) {
             session.cacheConversation(entry, for: focus)
+            await outbox?.cacheConversationRounds(entry.rounds, for: focus)
         }
     }
 
     /// Reads back until `id` is among the rounds, for a strip round older than the first page; `id` is one a page gave,
     /// never one the phone holds (`PhoneConversation.heldOnPhone`), which no page reaches.
-    func reach(_ id: String, _ session: ReadOnlySession) async {
+    func reach(_ id: String, _ session: ReadOnlySession, outbox: PhoneOutboxSessionCoordinator? = nil) async {
         while history.read, !history.partial, history.more, !history.rounds.contains(where: { $0.id == id }) {
             let before = history.rounds.count
-            await readEarlier(session)
+            await readEarlier(session, outbox: outbox)
             if history.rounds.count == before { return }
         }
     }
@@ -124,10 +139,14 @@ struct PhoneConversationSheet: View {
     /// The strip round pressed to open it, brought into view once read.
     let landing: String?
     let openCard: (String) -> Void
+    var onCopyToDraft: ((PhoneOutboxSessionCoordinator.ResolvedDraftRecovery) -> Void)? = nil
+    @Environment(\.phoneOutbox) private var outbox
     @Environment(\.dismiss) private var dismiss
     @Environment(\.verticalSizeClass) private var verticalSize
     @State private var position: String?
     @State private var pending: String?
+    @State private var discardConfirmAsk: PhoneOutboxAsk?
+    @State private var retryingAskID: String?
 
     private var compact: Bool { verticalSize == .compact }
 
@@ -173,12 +192,12 @@ struct PhoneConversationSheet: View {
         .presentationSizing(.page)
         .phoneSheetSurface()
         .onAppear {
-            model.syncScope(session)
+            model.syncScope(session, outbox: outbox)
             pending = landing
             position = landing ?? model.place ?? model.shown(session.lastTurn).first?.id
         }
-        .onChange(of: session.conversationFocus) { _, _ in model.syncScope(session) }
-        .onChange(of: session.orbistPairingId) { _, _ in model.syncScope(session) }
+        .onChange(of: session.conversationFocus) { _, _ in model.syncScope(session, outbox: outbox) }
+        .onChange(of: session.orbistPairingId) { _, _ in model.syncScope(session, outbox: outbox) }
         .onDisappear { model.place = position }
         // Read on opening, again whenever the newest rounds changed or the project focus moved, once the computer is
         // back in reach after a read that could not finish, and for a reading the composer started afresh while the
@@ -186,8 +205,31 @@ struct PhoneConversationSheet: View {
         .task(id: ReadKey(revision: session.conversationRevision, focus: session.conversationFocus,
                           inReach: session.contact == "in-reach", pairingId: session.orbistPairingId,
                           model: ObjectIdentifier(model))) {
-            await model.readNewest(session)
-            if let pending { await model.reach(pending, session) }
+            await model.readNewest(session, outbox: outbox)
+            if let pending { await model.reach(pending, session, outbox: outbox) }
+        }
+        .confirmationDialog(
+            String(localized: "outboxDiscardConfirmTitle", table: "Workspace"),
+            isPresented: Binding(
+                get: { discardConfirmAsk != nil },
+                set: { if !$0 { discardConfirmAsk = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: discardConfirmAsk
+        ) { ask in
+            Button(String(localized: "outboxDiscardConfirmRemove", table: "Workspace"), role: .destructive) {
+                let id = ask.id
+                discardConfirmAsk = nil
+                Task { try? await outbox?.discard(askID: id) }
+            }
+            .accessibilityIdentifier("discard-ask-confirm")
+            Button(String(localized: "outboxDiscardConfirmKeep", table: "Workspace"), role: .cancel) {
+                discardConfirmAsk = nil
+            }
+        } message: { ask in
+            if ask.status == .uncertain {
+                Text(String(format: String(localized: "outboxDiscardUncertainWarning", table: "Workspace"), session.mac.name))
+            }
         }
     }
 
@@ -262,8 +304,12 @@ struct PhoneConversationSheet: View {
     private var everything: some View {
         let rounds = model.filteredRounds(session.lastTurn)
         let newestMessage = rounds.first(where: \.sentAsMessage)?.id
+        let visiblePending = (outbox?.pending ?? []).filter { $0.scope.matches(filterFocus: session.conversationFocus) }
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: PhoneTheme.space4) {
+                if !visiblePending.isEmpty {
+                    pendingAsksSection(visiblePending)
+                }
                 if model.partial {
                     Text(PhoneMessages.shellConversationPartial()).font(PhoneFont.caption).foregroundStyle(PhoneTheme.muted)
                         .frame(maxWidth: .infinity).multilineTextAlignment(.center).accessibilityIdentifier("conversation-partial")
@@ -274,7 +320,7 @@ struct PhoneConversationSheet: View {
                             .frame(maxWidth: .infinity).frame(minHeight: 44)
                     } else {
                         Button {
-                            Task { await model.readEarlier(session) }
+                            Task { await model.readEarlier(session, outbox: outbox) }
                         } label: {
                             Text(String(localized: "conversationLoadEarlier", table: "Workspace"))
                                 .font(PhoneFont.callout)
@@ -291,7 +337,7 @@ struct PhoneConversationSheet: View {
                         .font(PhoneFont.callout).foregroundStyle(PhoneTheme.muted)
                         .frame(maxWidth: .infinity).multilineTextAlignment(.center).padding(.top, PhoneTheme.space5)
                         .accessibilityIdentifier("conversation-no-matches")
-                } else if rounds.isEmpty && (model.read || session.lastTurn == nil) {
+                } else if rounds.isEmpty && visiblePending.isEmpty && (model.read || session.lastTurn == nil) {
                     Text(PhoneMessages.shellConversationEmpty()).font(PhoneFont.callout).foregroundStyle(PhoneTheme.muted)
                         .frame(maxWidth: .infinity).multilineTextAlignment(.center).padding(.top, PhoneTheme.space5)
                         .accessibilityIdentifier("conversation-empty")
@@ -354,6 +400,173 @@ struct PhoneConversationSheet: View {
             }.padding(.horizontal, PhoneTheme.space5).padding(.vertical, PhoneTheme.space4)
         }
         .accessibilityIdentifier("conversation-cards")
+    }
+
+    private func pendingAsksSection(_ asks: [PhoneOutboxAsk]) -> some View {
+        VStack(alignment: .leading, spacing: PhoneTheme.space2) {
+            Text(String(localized: "outboxPendingSectionTitle", table: "Workspace").uppercased())
+                .font(PhoneFont.label).tracking(PhoneFont.labelTracking).foregroundStyle(PhoneTheme.muted)
+                .accessibilityAddTraits(.isHeader)
+            ForEach(asks) { ask in
+                pendingAskRow(ask)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("pending-asks")
+    }
+
+    private func pendingAskRow(_ ask: PhoneOutboxAsk) -> some View {
+        let isRefused: Bool = if case .refused = ask.status { true } else { false }
+        let borderColor = isRefused ? PhoneTheme.danger : PhoneTheme.warning
+        return VStack(alignment: .leading, spacing: PhoneTheme.space2) {
+            HStack(spacing: PhoneTheme.space2) {
+                Text("\(pendingStatusTitle(ask.status)) · \(pendingScopeTitle(ask.scope))")
+                    .font(PhoneFont.mono)
+                    .foregroundStyle(borderColor)
+                    .lineLimit(2)
+                Spacer(minLength: PhoneTheme.space2)
+                Text(PhoneConversationTime.when(Double(ask.createdAtMs)))
+                    .font(PhoneFont.mono)
+                    .foregroundStyle(PhoneTheme.muted)
+            }
+            Text(ask.text)
+                .font(PhoneFont.callout)
+                .foregroundStyle(PhoneTheme.text)
+                .textSelection(.enabled)
+            Text(pendingExplanation(ask))
+                .font(PhoneFont.caption)
+                .foregroundStyle(PhoneTheme.secondary)
+                .accessibilityIdentifier("pending-ask-reason")
+            HStack(spacing: PhoneTheme.space2) {
+                Spacer(minLength: 0)
+                if ask.status == .uncertain && session.contact == "in-reach" && outbox?.canQueueOffline == true {
+                    Button {
+                        retryingAskID = ask.id
+                        Task {
+                            defer { retryingAskID = nil }
+                            try? await outbox?.retryUncertain(askID: ask.id)
+                        }
+                    } label: {
+                        Text(String(localized: "outboxRetryButton", table: "Workspace"))
+                            .font(PhoneFont.callout.weight(.medium))
+                            .foregroundStyle(PhoneTheme.onAccent)
+                            .padding(.horizontal, PhoneTheme.space3)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .background(PhoneTheme.accent, in: RoundedRectangle(cornerRadius: PhoneTheme.controlRadius, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(retryingAskID == ask.id)
+                    .accessibilityLabel(String(localized: "outboxRetryButton", table: "Workspace"))
+                    .accessibilityIdentifier("retry-ask")
+                }
+                if case .refused = ask.status, onCopyToDraft != nil {
+                    Button {
+                        Task {
+                            if let outbox, !outbox.isPurged,
+                               let recovery = try? await outbox.recoverRefusedAskToDraft(askID: ask.id),
+                               !outbox.isPurged {
+                                onCopyToDraft?(recovery)
+                            }
+                        }
+                    } label: {
+                        Text(String(localized: "outboxCopyToDraftButton", table: "Workspace"))
+                            .font(PhoneFont.callout.weight(.medium))
+                            .foregroundStyle(PhoneTheme.text)
+                            .padding(.horizontal, PhoneTheme.space3)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .background(PhoneTheme.panel, in: RoundedRectangle(cornerRadius: PhoneTheme.controlRadius, style: .continuous))
+                            .overlay { RoundedRectangle(cornerRadius: PhoneTheme.controlRadius, style: .continuous).strokeBorder(PhoneTheme.line) }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(String(localized: "outboxCopyToDraftButton", table: "Workspace"))
+                    .accessibilityIdentifier("copy-ask")
+                }
+                Button {
+                    discardConfirmAsk = ask
+                } label: {
+                    Text(String(localized: "outboxDiscardButton", table: "Workspace"))
+                        .font(PhoneFont.callout.weight(.medium))
+                        .foregroundStyle(isRefused ? PhoneTheme.danger : PhoneTheme.text)
+                        .padding(.horizontal, PhoneTheme.space3)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .background(PhoneTheme.panel, in: RoundedRectangle(cornerRadius: PhoneTheme.controlRadius, style: .continuous))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: PhoneTheme.controlRadius, style: .continuous)
+                                .strokeBorder(isRefused ? PhoneTheme.danger.opacity(0.6) : PhoneTheme.line)
+                        }
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(String(localized: "outboxDiscardButton", table: "Workspace"))
+                .accessibilityIdentifier("discard-ask")
+            }
+        }
+        .padding(PhoneTheme.space3)
+        .background(PhoneTheme.surface, in: RoundedRectangle(cornerRadius: PhoneTheme.controlRadius, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: PhoneTheme.controlRadius, style: .continuous)
+                .strokeBorder(borderColor.opacity(0.75))
+        }
+    }
+
+    private func pendingScopeTitle(_ scope: PhoneOutboxScope) -> String {
+        switch scope {
+        case .allProjects, .global:
+            return String(localized: "outboxScopeGlobal", table: "Workspace")
+        case .project(let id):
+            return session.projectPills.projects.first(where: { $0.id == id })?.name ?? id
+        }
+    }
+
+    private func pendingStatusTitle(_ status: PhoneOutboxAskStatus) -> String {
+        switch status {
+        case .queued:
+            return String(localized: "outboxStatusQueued", table: "Workspace")
+        case .uncertain:
+            return String(localized: "outboxStatusUncertain", table: "Workspace")
+        case .refused(.homeChanged):
+            return String(localized: "outboxStatusNotSent", table: "Workspace")
+        case .refused:
+            return String(localized: "outboxStatusRefused", table: "Workspace")
+        }
+    }
+
+    private func pendingExplanation(_ ask: PhoneOutboxAsk) -> String {
+        let base: String = switch ask.status {
+        case .queued:
+            String(format: String(localized: "outboxQueuedHint", table: "Workspace"), session.mac.name)
+        case .uncertain:
+            String(localized: "outboxUncertainHint", table: "Workspace")
+        case .refused(.expired):
+            String(localized: "outboxRefusedExpired", table: "Workspace")
+        case .refused(.revoked):
+            String(localized: "outboxRefusedRevoked", table: "Workspace")
+        case .refused(.homeChanged):
+            String(format: String(localized: "outboxRefusedHomeChanged", table: "Workspace"), session.mac.name)
+        case .refused(.superseded):
+            String(localized: "outboxRefusedSuperseded", table: "Workspace")
+        case .refused(.invalid):
+            String(localized: "outboxRefusedInvalid", table: "Workspace")
+        case .refused(.projectVanished):
+            String(format: String(localized: "outboxRefusedProjectVanished", table: "Workspace"), session.mac.name)
+        case .refused(.safeCode(let code)):
+            String(format: String(localized: "outboxRefusedCode", table: "Workspace"), code)
+        }
+        guard case .refused = ask.status else { return base }
+        return "\(base) \(copyDestinationHint(for: ask))"
+    }
+
+    private func copyDestinationHint(for ask: PhoneOutboxAsk) -> String {
+        if outbox?.isProjectVerifiedMissing(for: ask) == true || ask.scope == .allProjects {
+            return String(localized: "outboxCopyDestinationAllProjects", table: "Workspace")
+        }
+        switch ask.scope {
+        case .allProjects:
+            return String(localized: "outboxCopyDestinationAllProjects", table: "Workspace")
+        case .global:
+            return String(localized: "outboxCopyDestinationGlobal", table: "Workspace")
+        case .project:
+            return String(format: String(localized: "outboxCopyDestinationProject", table: "Workspace"), pendingScopeTitle(ask.scope))
+        }
     }
 
     private func section<Rows: View>(_ title: String, id: String, @ViewBuilder rows: () -> Rows) -> some View {

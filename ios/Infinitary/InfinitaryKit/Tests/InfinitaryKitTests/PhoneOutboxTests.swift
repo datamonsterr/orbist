@@ -235,14 +235,20 @@ struct PhoneOutboxTests {
             _ = try await outbox.retryUncertain(askID: ask.id, verified: grant, nowMs: 4_020)
         }
 
-        // Purge/erase, then deliver a stale completion from the old dispatch: must not resurrect or mutate.
+        // Purge/erase, then deliver stale callbacks or delayed mutations: must fail closed and never resurrect.
         try await outbox.purge()
-        _ = try await outbox.recordVerifiedSession(makeGrant(pairingID: "pair-2"))
+        await #expect(throws: PhoneOutboxError.purged) {
+            _ = try await outbox.recordVerifiedSession(makeGrant(pairingID: "pair-2"))
+        }
         try await outbox.confirmSent(dispatch: dispatch)
         try await outbox.failSend(dispatch: dispatch, reason: .invalid)
-        let afterStale = try await outbox.snapshot()
-        #expect(afterStale.pairingID == "pair-2")
-        #expect(afterStale.pending.isEmpty)
+        #expect(store.storedData == nil)
+        // Fresh instance after re-pair starts clean.
+        let freshOutbox = PhoneOutbox(store: store)
+        _ = try await freshOutbox.restore()
+        let freshSnap = try await freshOutbox.recordVerifiedSession(makeGrant(pairingID: "pair-2"))
+        #expect(freshSnap.pairingID == "pair-2")
+        #expect(freshSnap.pending.isEmpty)
     }
 
     @Test func rejectsUnsupportedReadOnlyAndVanishedProjectWithoutRetargeting() async throws {
@@ -1021,4 +1027,148 @@ struct PhoneOutboxTests {
         #expect(!FileManager.default.fileExists(atPath: fileURL.path))
     }
     #endif
+
+    @Test func purgeClosesInstanceAndBlocksDelayedMutationsAndResurrection() async throws {
+        let store = MemoryOutboxStore()
+        let outbox = PhoneOutbox(store: store)
+        _ = try await outbox.restore()
+        let grant = makeGrant()
+        _ = try await outbox.recordVerifiedSession(grant)
+        _ = try await outbox.enqueue(text: "Before purge", scope: .global, nowMs: 1_000)
+
+        try await outbox.purge()
+        // Idempotent purge remains valid.
+        try await outbox.purge()
+        #expect(store.storedData == nil)
+
+        // All delayed mutations on the purged instance fail closed and never write to store.
+        await #expect(throws: PhoneOutboxError.purged) {
+            _ = try await outbox.recordVerifiedSession(makeGrant(pairingID: "pair-2"))
+        }
+        await #expect(throws: PhoneOutboxError.purged) {
+            try await outbox.cacheRounds([PhoneOutboxCachedRound(id: "r1", atMs: 10, you: "hi")!], for: .global)
+        }
+        await #expect(throws: PhoneOutboxError.purged) {
+            _ = try await outbox.enqueue(text: "After purge", scope: .global, nowMs: 2_000)
+        }
+        await #expect(throws: PhoneOutboxError.purged) {
+            _ = try await outbox.rePair(with: makeGrant(pairingID: "pair-2"))
+        }
+        await #expect(throws: PhoneOutboxError.purged) {
+            _ = try await outbox.restore()
+        }
+        #expect(store.storedData == nil)
+
+        // Even if a fresh instance pairs on the same store, the old purged instance cannot overwrite it.
+        let fresh = PhoneOutbox(store: store)
+        _ = try await fresh.restore()
+        _ = try await fresh.recordVerifiedSession(makeGrant(pairingID: "pair-2"))
+        _ = try await fresh.enqueue(text: "Fresh ask", scope: .global, nowMs: 3_000)
+        await #expect(throws: PhoneOutboxError.purged) {
+            try await outbox.cacheRounds([PhoneOutboxCachedRound(id: "r2", atMs: 20, you: "stale")!], for: .global)
+        }
+        let freshSnap = try await fresh.snapshot()
+        #expect(freshSnap.pending.map(\.text) == ["Fresh ask"])
+        #expect(try await fresh.cachedRounds(for: .global).isEmpty)
+
+        // Purge with erase failure still atomically closes the instance so no later mutation can resurrect it.
+        let store2 = MemoryOutboxStore()
+        let outbox2 = PhoneOutbox(store: store2)
+        _ = try await outbox2.restore()
+        _ = try await outbox2.recordVerifiedSession(grant)
+        store2.eraseError = SimulatedStoreError.eraseInterrupted
+        await #expect(throws: PhoneOutboxError.storageUnavailable) {
+            try await outbox2.purge()
+        }
+        store2.eraseError = nil
+        await #expect(throws: PhoneOutboxError.purged) {
+            _ = try await outbox2.recordVerifiedSession(grant)
+        }
+    }
+
+    @Test func verifiedReadOnlyDowngradeRevokesQueuedAndUncertainAcrossRestart() async throws {
+        let store = MemoryOutboxStore()
+        let outbox = PhoneOutbox(store: store)
+        _ = try await outbox.restore()
+        let fullGrant = makeGrant(pairingID: "pair-1", fullAccess: true)
+        _ = try await outbox.recordVerifiedSession(fullGrant)
+
+        let uncertainAsk = try await outbox.enqueue(text: "Uncertain ask", scope: .project(id: "project/1"), nowMs: 1_000)
+        let dispatch = try await outbox.beginNextSend(verified: fullGrant, nowMs: 1_010)!
+        try await outbox.markTransportLost(dispatch: dispatch)
+        let queuedAsk = try await outbox.enqueue(text: "Queued ask", scope: .global, nowMs: 1_020)
+
+        // Missing capability alone (with fullAccess: true) holds entries without revoking them.
+        let missingCapGrant = makeGrant(
+            pairingID: "pair-1",
+            fullAccess: true,
+            capabilities: [PhoneOutboxGrant.workspaceCapability]
+        )
+        let heldSnap = try await outbox.recordVerifiedSession(missingCapGrant)
+        #expect(!heldSnap.canQueueOffline)
+        #expect(heldSnap.pending.first(where: { $0.id == uncertainAsk.id })?.status == .uncertain)
+        #expect(heldSnap.pending.first(where: { $0.id == queuedAsk.id })?.status == .queued)
+
+        // Verified downgrade to read-only revokes both queued and uncertain entries permanently.
+        let readOnlyGrant = makeGrant(pairingID: "pair-1", fullAccess: false)
+        let downgradedSnap = try await outbox.recordVerifiedSession(readOnlyGrant)
+        #expect(!downgradedSnap.canQueueOffline)
+        #expect(downgradedSnap.pending.first(where: { $0.id == uncertainAsk.id })?.status == .refused(.revoked))
+        #expect(downgradedSnap.pending.first(where: { $0.id == queuedAsk.id })?.status == .refused(.revoked))
+
+        // Restart and restore full access: old entries remain terminal .refused(.revoked) and never drain or retry.
+        let restarted = PhoneOutbox(store: store)
+        _ = try await restarted.restore()
+        let restoredFull = try await restarted.recordVerifiedSession(fullGrant)
+        #expect(restoredFull.canQueueOffline)
+        #expect(try await restarted.beginNextSend(verified: fullGrant, nowMs: 2_000) == nil)
+        await #expect(throws: PhoneOutboxError.invalidStateTransition) {
+            _ = try await restarted.retryUncertain(askID: uncertainAsk.id, verified: fullGrant, nowMs: 2_010)
+        }
+        let recovered = try await restarted.recoverTextToDraft(askID: queuedAsk.id)
+        #expect(recovered.text == "Queued ask")
+        #expect(recovered.scope == .global)
+    }
+
+    @Test func copyToDraftRejectsQueuedAndUncertainAndSucceedsOnlyForRefused() async throws {
+        let store = MemoryOutboxStore()
+        let outbox = PhoneOutbox(store: store)
+        _ = try await outbox.restore()
+        let grant = makeGrant()
+        _ = try await outbox.recordVerifiedSession(grant)
+
+        let queued = try await outbox.enqueue(text: "Still queued", scope: .global, nowMs: 1_000)
+        let uncertain = try await outbox.enqueue(text: "In flight", scope: .project(id: "project/1"), nowMs: 1_010)
+        _ = try await outbox.beginNextSend(verified: grant, nowMs: 1_020)
+
+        await #expect(throws: PhoneOutboxError.invalidStateTransition) {
+            _ = try await outbox.recoverTextToDraft(askID: queued.id)
+        }
+        await #expect(throws: PhoneOutboxError.invalidStateTransition) {
+            _ = try await outbox.recoverTextToDraft(askID: uncertain.id)
+        }
+
+        // After markIdentityChanged, both become .refused(.homeChanged) and can be copied to draft.
+        _ = try await outbox.markIdentityChanged()
+        let recoveredQueued = try await outbox.recoverTextToDraft(askID: queued.id)
+        #expect(recoveredQueued.text == "Still queued")
+        #expect(recoveredQueued.scope == .global)
+    }
+
+    @Test func transientRestoreFailureDoesNotPermanentlyLockOutStore() async throws {
+        let store = MemoryOutboxStore()
+        let outbox = PhoneOutbox(store: store)
+        _ = try await outbox.restore()
+        _ = try await outbox.recordVerifiedSession(makeGrant())
+        let ask = try await outbox.enqueue(text: "Protected ask", scope: .global, nowMs: 1_000)
+
+        let restarted = PhoneOutbox(store: store)
+        store.loadError = PhoneOutboxError.storageUnavailable
+        await #expect(throws: PhoneOutboxError.storageUnavailable) {
+            _ = try await restarted.restore()
+        }
+        store.loadError = nil
+        let snap = try await restarted.restore()
+        #expect(snap.pending.map(\.id) == [ask.id])
+    }
 }

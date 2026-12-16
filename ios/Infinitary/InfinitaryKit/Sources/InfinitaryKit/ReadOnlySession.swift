@@ -45,11 +45,31 @@ import Observation
     /// The project the conversation's reads ask for (docs/project-focus.md): the focus that holds, once the board is
     /// read. Before then the saved focus may name a project that lost its pill, and as Home holds nothing back until
     /// the board is read, the conversation shows every project too.
-    public var conversationFocus: String? { board == nil ? nil : projectFocus }
-    /// The projects the Filter sheet offers; none before the board is read.
-    public var projectPills: PhoneProjectFocus.Pills { homeReadings.projectPills }
+    /// Offline after a restart (when cached projects are restored before the board arrives), keep the saved focus if valid.
+    public var conversationFocus: String? {
+        if board != nil { return projectFocus }
+        guard !isSample, !offlineCachedProjects.isEmpty, let focus = projectFocus else { return nil }
+        if focus == "global" || offlineCachedProjects.contains(where: { $0.id == focus }) { return focus }
+        return nil
+    }
+    /// The projects the Filter sheet offers; falls back to encrypted offline-cached projects until the board arrives.
+    public var projectPills: PhoneProjectFocus.Pills {
+        if syncedBoard != nil { return homeReadings.projectPills }
+        guard !isSample, !offlineCachedProjects.isEmpty else { return homeReadings.projectPills }
+        return PhoneProjectFocus.Pills(
+            projects: offlineCachedProjects.map {
+                PhoneProjectFocus.Pill(id: $0.id, key: $0.key, name: $0.name, waiting: 0, working: 0, idle: 0)
+            },
+            waiting: 0,
+            working: 0,
+            idle: 0
+        )
+    }
     /// Whether the bar offers Filter, apart from the pills' counts, which change far more often.
-    public var projectFilterShown: Bool { homeReadings.projectFilterShown }
+    public var projectFilterShown: Bool {
+        if syncedBoard != nil { return homeReadings.projectFilterShown }
+        return projectPills.shown
+    }
     public private(set) var lastTurn: PhoneLastTurn?
     public private(set) var firstRun: PhoneFirstRun?
     /// INF-6366: the conversation's newest rounds for the strip, nil before the first read and while the computer
@@ -276,6 +296,16 @@ import Observation
     public private(set) var homeSupportsKeyedAsks = false
     /// Opaque pairing identifier from an authenticated coordinator welcome.
     public private(set) var orbistPairingId: String?
+    /// True once the current authenticated socket has received a fresh board (or settled replay with a board).
+    public private(set) var boardFreshOnSocket = false
+    /// Projects cached by the encrypted outbox for offline scope display before a board arrives.
+    @ObservationIgnored private var offlineCachedProjects: [PhoneOutboxProject] = []
+    /// D2 outbox integration hooks.
+    @ObservationIgnored public var onOutboxGrant: (@MainActor (_ grant: PhoneOutboxGrant, _ boardFresh: Bool) -> Void)?
+    @ObservationIgnored public var onOutboxDisconnected: (@MainActor () -> Void)?
+    @ObservationIgnored public var onOutboxIdentityChanged: (@MainActor () -> Void)?
+    /// The pinned phone identity's SHA-256 SPKI pin, nil for sample.
+    public var phonePin: String? { phone.flatMap { PhoneIdentity.pin(of: $0.certificate) } }
     /// In-memory conversation history cache, isolated per scope for this session.
     public private(set) var conversationCache = PhoneConversationCache()
     /// The computer's welcome lists `phone-push-withdraw` (docs/phone-push.md, "Withdrawals").
@@ -712,6 +742,65 @@ import Observation
 
     public func clearConversationCache() {
         conversationCache.clear()
+    }
+
+    public func setOfflineCachedProjects(_ projects: [PhoneOutboxProject]) {
+        guard !isSample else { return }
+        offlineCachedProjects = projects
+    }
+
+    public func clearOfflineCachedProjects() {
+        offlineCachedProjects = []
+    }
+
+    /// Sends one keyed offline ask over `inf:converse`, omitting absent focus (`nil` or `"global"`).
+    /// Fails with `PhoneError.unconfirmed` if the socket or pairing changes mid-flight or the reply is malformed.
+    public func sendKeyedAsk(text: String, focusedProjectId: String?, key: String) async throws -> PhoneAnswer {
+        let sendSocket = socket
+        let sendGeneration = generation
+        let sendPairingId = orbistPairingId
+        var payload: [String: Any] = [
+            "text": text,
+            "key": key,
+        ]
+        if let focusedProjectId, !focusedProjectId.isEmpty, focusedProjectId != "global" {
+            payload["focusedProjectId"] = focusedProjectId
+        }
+        let answer: PhoneAnswer = try await request(.converse, args: [payload], as: PhoneAnswer.self)
+        guard socket === sendSocket, generation == sendGeneration, !removed, orbistPairingId == sendPairingId else {
+            throw PhoneError.unconfirmed
+        }
+        return answer
+    }
+
+    /// Refreshes conversation and board state after a queued ask is confirmed delivered.
+    public func refreshAfterQueuedDelivery() {
+        noteUsage(.messageSent)
+        readTurn()
+        readConversationState()
+        readStrip()
+        guard contact == "in-reach", let socket else { return }
+        Task { [weak self, weak socket] in
+            guard let self, let socket, self.socket === socket else { return }
+            try? await self.refresh(PhoneRequest.board.rawValue, on: socket)
+        }
+    }
+
+    private func buildOutboxGrant(capabilities: Set<String>) -> PhoneOutboxGrant? {
+        guard !isSample, !removed,
+              let phonePin,
+              let identity = PhoneOutboxIdentity(hostPin: mac.pin, phonePin: phonePin) else { return nil }
+        let projects: [PhoneOutboxProject] = (syncedBoard?.projects ?? [])
+            .filter { $0.archived != true }
+            .compactMap { PhoneOutboxProject(id: $0.id, key: $0.key ?? "", name: $0.name) }
+        return PhoneOutboxGrant(
+            identity: identity,
+            pairingID: orbistPairingId ?? "",
+            fullAccess: access == "full",
+            capabilities: capabilities,
+            projects: projects,
+            contactAtMs: Int64(Date().timeIntervalSince1970 * 1000)
+        )
     }
 
     public func readPast(_ id: String) async throws {
@@ -1386,6 +1475,7 @@ import Observation
             failCalls()
             pending.removeAll(); pendingScopes.removeAll(); waitingSince.removeAll(); dirty.removeAll(); ready.removeAll()
             catchingUp = nil
+            boardFreshOnSocket = false
             access = "read"; firstmateBusy = false; firstmateObserved = false; firstmateFolding = false
             // Out of reach stays while later rounds try again on their own; a reopen says it is reaching.
             if attempt == 0 || woken { contact = "reaching" }
@@ -1520,6 +1610,8 @@ import Observation
         failCalls(); firstmateBusy = false; firstmateObserved = false; firstmateFolding = false
         transport?.close()
         guard current == generation else { return reached }
+        boardFreshOnSocket = false
+        onOutboxDisconnected?()
         self.socket = nil; self.transport = nil; serving = nil; servingOverTailscale = false; checking = nil
         if doubted === socket { doubted = nil; replacing?.cancel(); replacing = nil }
         return reached
@@ -1540,9 +1632,15 @@ import Observation
             else { throw PhoneError.invalidReply }
             // A home a move left behind is never this phone's home again: it waits for the new one.
             let homeNumber = PhoneHomeMove.number(inWelcome: frame)
-            guard PhoneHomeMove.accepts(welcome: homeNumber, known: mac.homeNumber) else { throw PhoneError.wrongMac }
+            guard PhoneHomeMove.accepts(welcome: homeNumber, known: mac.homeNumber) else {
+                onOutboxIdentityChanged?()
+                throw PhoneError.wrongMac
+            }
             // INF-4207 piece 9: a second first mate that says the same number after another takeover is refused too.
-            guard !PhoneTakeOver.secondHome(frame, mac: mac) else { throw PhoneError.wrongMac }
+            guard !PhoneTakeOver.secondHome(frame, mac: mac) else {
+                onOutboxIdentityChanged?()
+                throw PhoneError.wrongMac
+            }
             hear(); framed = .now
             if let welcomed = PhoneTakeOver.welcomed(mac, frame: frame) { mac = welcomed; onMacChanged?(mac) }
             if let kept = PhoneHomeMove.kept(mac, welcome: homeNumber) { mac = kept; onMacChanged?(mac) }
@@ -1599,8 +1697,12 @@ import Observation
             homeSupportsWorkspace = workspace.hasOrbistWorkspace
             homeSupportsKeyedAsks = workspace.hasOrbistKeyedAsks
             orbistPairingId = workspace.orbistPairingId
+            boardFreshOnSocket = false
             if let previousPairingId, previousPairingId != workspace.orbistPairingId {
                 conversationCache.clear()
+            }
+            if let grant = buildOutboxGrant(capabilities: Set(homeChanges)) {
+                onOutboxGrant?(grant, false)
             }
             homeTakesWithdrawals = homeChanges.contains(PhoneContract.phonePushWithdraw)
             homeTakesPhoneTailscale = homeChanges.contains(PhoneContract.phoneTailscale)
@@ -1871,11 +1973,15 @@ import Observation
             case PhoneContract.feed: activity = try decoded.feed()
             case PhoneRequest.board.rawValue:
                 syncedBoard = try decoded.board()
+                boardFreshOnSocket = true
                 suppressFocusRead = true
                 saw(.board(syncedBoard!))
                 suppressFocusRead = false
                 workRevision += 1
                 try await reconcileProjectFocusWithBoard(syncedBoard!, on: socket)
+                if contact == "in-reach", let grant = buildOutboxGrant(capabilities: currentWelcomeChanges()) {
+                    onOutboxGrant?(grant, true)
+                }
             case PhoneRequest.conversationState.rawValue:
                 if scopeMatches { firstmateBusy = try decoded.conversation().busy; firstmateObserved = true }
             case PhoneRequest.computers.rawValue: computers = try decoded.computers()
@@ -1937,6 +2043,9 @@ import Observation
             if resyncOnReach { resyncOnReach = false; onPanelResync?(); for page in readPages.values { page.resync() } }
             conversationReadable = true; readStrip()
             if let id = openOnReach { openOnReach = nil; openCard(id) }
+            if boardFreshOnSocket, let grant = buildOutboxGrant(capabilities: currentWelcomeChanges()) {
+                onOutboxGrant?(grant, true)
+            }
         }
         settleCatchUp()
     }
@@ -1944,8 +2053,21 @@ import Observation
     /// INF-4207 piece 2: the catch-up ends once every first read has answered and the replay's last push is shown.
     private func settleCatchUp() {
         guard contact == "in-reach", caughtUp, sequence >= welcomeSeq, held == nil else { return }
+        if !boardFreshOnSocket, syncedBoard != nil, ready.contains(PhoneRequest.board.rawValue), !owed.contains(PhoneRequest.board.rawValue) {
+            boardFreshOnSocket = true
+            if let grant = buildOutboxGrant(capabilities: currentWelcomeChanges()) {
+                onOutboxGrant?(grant, true)
+            }
+        }
         tellShown()
         catchingUp = nil
+    }
+
+    private func currentWelcomeChanges() -> Set<String> {
+        var set = Set<String>()
+        if homeSupportsWorkspace { set.insert(PhoneWorkspaceContract.orbistWorkspace) }
+        if homeSupportsKeyedAsks { set.insert(PhoneWorkspaceContract.orbistKeyedAsks) }
+        return set
     }
 
     /// INF-6817 piece 2: the computer's catch-up line hears how long this connection's catch-up took to show, by this

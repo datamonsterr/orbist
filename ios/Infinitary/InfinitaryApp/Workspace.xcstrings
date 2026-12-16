@@ -100,6 +100,386 @@
           }
         }
       }
+    },
+    "outboxConversationPendingBadge": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld pending"
+          }
+        }
+      }
+    },
+    "outboxCopyDestinationAllProjects": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy restores its text locally to the All projects draft (which sends to Global only after you send)."
+          }
+        }
+      }
+    },
+    "outboxCopyDestinationGlobal": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy restores its text locally to the Global draft."
+          }
+        }
+      }
+    },
+    "outboxCopyDestinationProject": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy restores its text locally to the %@ draft."
+          }
+        }
+      }
+    },
+    "outboxCopyToDraftButton": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy to draft"
+          }
+        }
+      }
+    },
+    "outboxDiscardButton": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Discard"
+          }
+        }
+      }
+    },
+    "outboxDiscardConfirmKeep": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep"
+          }
+        }
+      }
+    },
+    "outboxDiscardConfirmRemove": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Discard"
+          }
+        }
+      }
+    },
+    "outboxDiscardConfirmTitle": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Discard this entry locally?"
+          }
+        }
+      }
+    },
+    "outboxDiscardUncertainWarning": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Work may already have started on %@. Removing this entry only clears it from this phone."
+          }
+        }
+      }
+    },
+    "outboxOfflineCanQueueHint": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Offline. You can still read cached history and queue text asks."
+          }
+        }
+      }
+    },
+    "outboxOfflineIdentityChanged": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Identity changed. Re-pair on your computer before sending."
+          }
+        }
+      }
+    },
+    "outboxOfflineNotVerified": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Offline. Connect once to verify this pairing."
+          }
+        }
+      }
+    },
+    "outboxOfflineReadOnly": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Offline. This phone has read-only access."
+          }
+        }
+      }
+    },
+    "outboxOfflineStorageUnavailable": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Offline storage is unavailable right now."
+          }
+        }
+      }
+    },
+    "outboxOfflineUnsupported": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Offline queueing isn’t supported by this computer."
+          }
+        }
+      }
+    },
+    "outboxPendingSectionTitle": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pending"
+          }
+        }
+      }
+    },
+    "outboxQueueAccessibilityLabel": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Queue ask for later"
+          }
+        }
+      }
+    },
+    "outboxQueueButton": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Queue"
+          }
+        }
+      }
+    },
+    "outboxQueueFull": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The offline queue is full."
+          }
+        }
+      }
+    },
+    "outboxQueuePhotosKeptHint": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only text can be queued. Your photos stay in the draft."
+          }
+        }
+      }
+    },
+    "outboxQueuedHint": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sent automatically when %@ reconnects."
+          }
+        }
+      }
+    },
+    "outboxRefusedCode": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Refused (%@)."
+          }
+        }
+      }
+    },
+    "outboxRefusedExpired": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This request expired before it could be received."
+          }
+        }
+      }
+    },
+    "outboxRefusedHomeChanged": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Held because %@’s identity changed. Never forwarded or retried."
+          }
+        }
+      }
+    },
+    "outboxRefusedInvalid": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This request could not be accepted."
+          }
+        }
+      }
+    },
+    "outboxRefusedProjectVanished": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This project is no longer on %@."
+          }
+        }
+      }
+    },
+    "outboxRefusedRevoked": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Write access was revoked before this request could be sent."
+          }
+        }
+      }
+    },
+    "outboxRefusedSuperseded": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This request was superseded."
+          }
+        }
+      }
+    },
+    "outboxRetryButton": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Retry"
+          }
+        }
+      }
+    },
+    "outboxSaveFailed": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t save to the offline queue. Your draft is safe."
+          }
+        }
+      }
+    },
+    "outboxScopeGlobal": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Global"
+          }
+        }
+      }
+    },
+    "outboxStatusNotSent": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not sent"
+          }
+        }
+      }
+    },
+    "outboxStatusQueued": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting to send"
+          }
+        }
+      }
+    },
+    "outboxStatusRefused": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not accepted"
+          }
+        }
+      }
+    },
+    "outboxStatusUncertain": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "May have been sent"
+          }
+        }
+      }
+    },
+    "outboxTextTooLong": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This message is too long to queue."
+          }
+        }
+      }
+    },
+    "outboxUncertainHint": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connection dropped mid-send. Retry to check without sending twice."
+          }
+        }
+      }
     }
   },
   "version": "1.0"

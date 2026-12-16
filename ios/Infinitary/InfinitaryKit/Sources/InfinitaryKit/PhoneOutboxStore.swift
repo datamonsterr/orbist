@@ -59,7 +59,7 @@ public struct PhoneOutboxStoreLayout: Equatable, Sendable {
 
             let fresh = UUID().uuidString.lowercased()
             #if os(iOS)
-            let options: Data.WritingOptions = [.withoutOverwriting, .completeFileProtection]
+            let options: Data.WritingOptions = [.withoutOverwriting, .completeFileProtectionUntilFirstUserAuthentication]
             #else
             let options: Data.WritingOptions = [.withoutOverwriting]
             #endif
@@ -189,11 +189,18 @@ public struct PhoneOutboxRawStore: PhoneOutboxBackingStore, Sendable {
         var staged = stages.appendingPathComponent("\(UUID().uuidString).sealed")
         do {
             #if os(iOS)
-            let options: Data.WritingOptions = [.withoutOverwriting, .completeFileProtection]
+            let options: Data.WritingOptions = [.withoutOverwriting, .completeFileProtectionUntilFirstUserAuthentication]
             #else
             let options: Data.WritingOptions = [.withoutOverwriting]
             #endif
             try encoded.write(to: staged, options: options)
+            do {
+                let handle = try FileHandle(forUpdating: staged)
+                defer { try? handle.close() }
+                try handle.synchronize()
+            } catch {
+                throw PhoneOutboxError.writeFailed
+            }
             try enforceBackupExclusion(on: &staged)
             guard rename(staged.path, layout.fileURL.path) == 0 else {
                 throw PhoneOutboxError.writeFailed

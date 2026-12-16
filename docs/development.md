@@ -59,6 +59,14 @@ The required `check` job verifies every result. Gates, lint, Linux tests, licens
 
 Linux attempts desktop dependency installation up to three times. After the org move, set repository variables `ORBIST_RUNNER_LINUX` for ordinary Linux jobs and `ORBIST_RUNNER_LINUX_LARGE` for lint, Linux tests, both release jobs, model sweep and Android builds to their Blacksmith runner labels. Each defaults independently to `ubuntu-24.04`. Fork PRs always use GitHub-hosted Linux and skip self-hosted iOS jobs. CI keeps GitHub-hosted `macos-15` and `windows-2025`.
 
+## Desktop and source releases
+
+[Release](../.github/workflows/release.yml) owns the `v*` tag trigger. On tags and manual dispatch it resolves version, channel and signing mode alongside a call to the full CI workflow. CI retains the caller event, so PR filters never apply and tag pushes leave `CHECK_BASE` empty. CI concurrency uses the workflow name, event and ref, separate from the release lock on the ref.
+
+After both jobs succeed, dry runs (`preview`) and signed tags (`release`) run installer tests on six native runners alongside ten clean builds. Each Linux and macOS architecture builds desktop and headless separately. Windows builds desktop only. Linux builds and checks each executable in Debian 11 for glibc 2.31 compatibility. Never reuse the cached CI boundary binary for distribution.
+
+Once all builds and installer tests pass, each platform downloads its own unsigned binaries, restores executable permissions on Unix, signs when enabled and archives them. Linux smoke tests both archives on Debian 12 and Ubuntu 22.04. Only unsigned, non-preview tags skip these matrices for a source-only release. Packaging verifies the archives, [release notes](release.md), manifests and checksums before tag publication. Dry runs stop at the release artifact.
+
 ## Desktop
 
 `cargo run -p orbist-desktop` opens the native shell over fixture data.

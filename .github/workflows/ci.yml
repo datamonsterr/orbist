@@ -5,7 +5,8 @@ on:
     branches: [main, datamonsterr/build-everything]
   push:
     branches: [main]
-    tags: ['v*']
+  # release.yml calls CI for version tags.
+  workflow_call:
   schedule:
     - cron: '17 3 * * *'
   workflow_dispatch:

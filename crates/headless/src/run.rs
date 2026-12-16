@@ -1,4 +1,5 @@
 mod keyed;
+mod token;
 
 use std::{
     env, io,
@@ -257,8 +258,14 @@ pub(crate) async fn run(
             let (home, peers) = (follower.home, follower.peers);
             (follower.node, Task::Follow { home, peers })
         }
-        Command::Worker { node, join, once } => {
-            let offer = Box::new(join.parse()?);
+        Command::Worker {
+            node,
+            join,
+            join_file,
+            once,
+        } => {
+            let token = token::resolve(join, join_file.as_deref(), node.name.as_deref())?;
+            let offer = Box::new(token.parse()?);
             (node, Task::Work { offer, once })
         }
     };
@@ -309,6 +316,12 @@ async fn start_node(
             .as_deref()
             .map(|base| Arc::new(Hosted::new(base)) as Posting),
     };
+    if let Task::Coordinate { offers, .. } = &mut task {
+        let flags = token::flags(&node);
+        for offer in offers {
+            offer.worker_flags.clone_from(&flags);
+        }
+    }
     let port = node.port.unwrap_or(default_port);
     if matches!(node.kind, NodeKind::Lan | NodeKind::Ssh) {
         if node.tailnet.is_some() {
@@ -937,7 +950,12 @@ fn issue_offers(coordinator: &mut Coordinator, offers: Vec<Offer>) -> Result<(),
         let token = coordinator
             .issue_offer_to(&offer.name, offer.role, expires_at, offer.pin)?
             .to_token()?;
+        orbist_trace::event!("pairing.offer_issued", "device": offer.name.as_str());
         println!("offer {} {token}", offer.name);
+        println!(
+            "join {0}: orbist --headless worker{1} --name {0} --join -",
+            offer.name, offer.worker_flags
+        );
     }
     Ok(())
 }

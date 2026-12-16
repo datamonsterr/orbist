@@ -131,13 +131,22 @@ def manifest(args, items):
         https(artifact["url"])
         require(re.fullmatch("[0-9a-f]{64}", string(artifact["sha256"])), "invalid SHA-256")
     ranked = sorted((i for i in items if "highlight" in i), key=lambda i: i["highlight"])
-    return json.dumps({
+    data = {
         "schemaVersion": 1, "version": args.version, "channel": args.channel,
         "publishedAt": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "minSupportedVersion": "v0.0.0",
         "releaseNotesUrl": https(args.base_url).rstrip("/") + "/docs/whats-new/",
         "highlights": [i["id"] for i in ranked], "changes": items, "artifacts": artifacts,
-    }, ensure_ascii=False, indent=2)
+    }
+    if args.sidecar_out:
+        rows = [("orbist-manifest", str(data["schemaVersion"]), data["channel"], data["version"])]
+        rows.extend((a["os"], a["arch"], a.get("kind", "desktop"), a["sha256"], a["url"])
+                    for a in artifacts)
+        require(all(re.fullmatch(r"[!-~]+", field) for row in rows for field in row),
+                "sidecar fields require printable ASCII without spaces")
+        args.sidecar_out.parent.mkdir(parents=True, exist_ok=True)
+        args.sidecar_out.write_bytes("".join(" ".join(row) + "\n" for row in rows).encode("ascii"))
+    return json.dumps(data, ensure_ascii=False, indent=2)
 
 
 def render(args):
@@ -192,6 +201,7 @@ def main():
             sub.add_argument("--channel", choices=identity["channels"], required=True)
             sub.add_argument("--base-url", default=identity["baseUrl"])
             sub.add_argument("--artifacts-json", type=Path)
+            sub.add_argument("--sidecar-out", type=Path)
     args = parser.parse_args()
     try:
         result = render(args).rstrip()

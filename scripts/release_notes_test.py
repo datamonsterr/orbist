@@ -137,7 +137,10 @@ class ReleaseNotesTest(unittest.TestCase):
 
     def test_manifest(self):
         cmd = ["manifest", "--version", "v1.0.0", "--channel", "stable"]
+        sidecar = self.root / "update-manifest.txt"
+        cmd.extend(["--sidecar-out", sidecar])
         data = json.loads(self.cli(*cmd))
+        self.assertEqual(sidecar.read_bytes(), b"orbist-manifest 1 stable v1.0.0\n")
         self.assertEqual(data["schemaVersion"], 1)
         self.assertEqual(data["version"], "v1.0.0")
         self.assertEqual(data["channel"], "stable")
@@ -149,11 +152,25 @@ class ReleaseNotesTest(unittest.TestCase):
         artifact = dict(os="linux", arch="arm64", url="https://example.org/pkg", sha256="a"*64)
         path = self.root / "assets.json"
         cmd.extend(["--artifacts-json", path, "--base-url", "https://example.org/"])
-        path.write_text(json.dumps([artifact]))
+        artifacts = [artifact, dict(artifact, kind="headless", url="https://example.org/headless"),
+                     dict(artifact, os="windows", sha256="b"*64, url="https://example.org/pkg.zip")]
+        path.write_text(json.dumps(artifacts))
         self.cli(*cmd, "--out", "manifest.json")
         data = json.loads((self.root / "manifest.json").read_text())
         self.assertEqual(data["releaseNotesUrl"], "https://example.org/docs/whats-new/")
-        self.assertEqual(data["artifacts"], [artifact])
+        self.assertEqual(data["artifacts"], artifacts)
+        header, *rows, end = sidecar.read_bytes().decode("ascii").split("\n")
+        self.assertEqual(end, "")
+        self.assertEqual(header.split(" "), ["orbist-manifest", "1", data["channel"], data["version"]])
+        self.assertEqual([row.split(" ") for row in rows], [
+            [a["os"], a["arch"], a.get("kind", "desktop"), a["sha256"], a["url"]]
+            for a in data["artifacts"]
+        ])
+        sidecar.unlink()
+        for char in (" ", "\t", "\n", "\x00", "\x7f", "é"):
+            path.write_text(json.dumps([dict(artifact, url=artifact["url"] + char + "pkg")]))
+            self.assertIn("sidecar fields", self.cli(*cmd, fails=True))
+            self.assertFalse(sidecar.exists())
         for invalid in [[artifact, artifact], [artifact, dict(artifact, kind="desktop")],
                         [dict(artifact, kind="unknown")], [dict(artifact, sha256="bad")],
                         [dict(artifact, url="file:///tmp/pkg")], {}]:

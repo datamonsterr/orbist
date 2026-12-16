@@ -382,6 +382,31 @@ mod tests {
         }
     }
 
+    fn refused_while_busy(
+        root: &Path,
+        id: &str,
+        chunk: &Transfer,
+        send: &impl Fn(&Path, &Transfer) -> io::Result<Transfer>,
+    ) -> Result<()> {
+        let held = orbist_fleet::checkpoint::checkout::Reservation::turn(
+            &root
+                .join("worktrees/handoff-imports")
+                .join(id)
+                .join("nested"),
+            "task-42",
+        )?;
+        assert_eq!(
+            send(root, chunk)?,
+            Transfer::Blocked {
+                id: id.to_owned(),
+                reason: "workspace_busy".to_owned(),
+                busy: vec!["task-42".to_owned()],
+            }
+        );
+        drop(held);
+        Ok(())
+    }
+
     #[test]
     fn verified_restore_before_successor_with_two_lost_replies() -> Result<()> {
         let temp = tempfile::tempdir()?;
@@ -453,19 +478,7 @@ mod tests {
         assert_eq!(request, send(&c, &transfer)?);
         let chunk = send(&b, &request)?;
         assert!(imported(&c, &id, &profile, &to).is_err());
-        let held = orbist_fleet::checkpoint::checkout::Reservation::turn(
-            &c.join("worktrees/handoff-imports").join(&id).join("nested"),
-            "task-42",
-        )?;
-        assert_eq!(
-            send(&c, &chunk)?,
-            Transfer::Blocked {
-                id: id.clone(),
-                reason: "workspace_busy".to_owned(),
-                busy: vec!["task-42".to_owned()],
-            }
-        );
-        drop(held);
+        refused_while_busy(&c, &id, &chunk, &send)?;
         let response = send(&c, &chunk)?;
         assert!(
             matches!(response, Transfer::Restored { .. }),

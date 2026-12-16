@@ -14,7 +14,10 @@ final class PhoneSampleHome: @unchecked Sendable {
     private var tasks: [[String: Any]]
     private var feed: [[String: Any]]
     private var rounds: [[String: Any]] = []
+    private var roundScopes: [String: String] = [:]
     private var turn: [String: Any]?
+    private var turnsByScope: [String: [String: Any]] = [:]
+    private var seenConverseKeys: Set<String> = []
     private var threads: [String: [[String: Any]]] = [:]
     private var sequence = 0
     private var boardSeq = 1
@@ -48,7 +51,9 @@ final class PhoneSampleHome: @unchecked Sendable {
             switch frame["t"] as? String {
             case "hello":
                 return [["t": "welcome", "epoch": "sample", "seq": sequence, "catchUp": "reload", "access": "full",
-                         "protocolVersion": PhoneContract.version, "name": mac.name, "changes": [String]()]]
+                         "protocolVersion": PhoneContract.version, "name": mac.name,
+                         "changes": [PhoneWorkspaceContract.orbistWorkspace, PhoneWorkspaceContract.orbistKeyedAsks],
+                         "orbistPairingId": "sample-pairing"]]
             case "invoke":
                 guard let id = frame["id"] as? Int, let channel = frame["channel"] as? String else { return [] }
                 return invoke(id: id, channel: channel, args: frame["args"] as? [Any] ?? [])
@@ -70,17 +75,23 @@ final class PhoneSampleHome: @unchecked Sendable {
         switch channel {
         case PhoneContract.cards: return [result(cards)]
         case PhoneContract.feed: return [result(feed)]
-        case PhoneRequest.lastTurn.rawValue: return [result(turn ?? NSNull())]
+        case PhoneRequest.lastTurn.rawValue:
+            if let projectId = (args.first as? [String: Any])?["projectId"] as? String {
+                return [result(turnsByScope[projectId] ?? NSNull())]
+            }
+            return [result(turn ?? NSNull())]
         case PhoneRequest.firstRun.rawValue: return [result(["gateOpen": false, "welcomedAt": NSNull(), "firstTurnAt": 1])]
         case PhoneRequest.board.rawValue: return [result(board)]
         case PhoneRequest.conversation.rawValue:
             guard let query = args.first as? [String: Any], let limit = query["limit"] as? Int, limit > 0 else { break }
-            var end = rounds.count
+            let projectId = query["projectId"] as? String
+            let scoped = projectId.map { id in rounds.filter { roundScopes[$0["id"] as? String ?? ""] == id } } ?? rounds
+            var end = scoped.count
             if let before = query["before"] as? [String: Any], let cursor = before["id"] as? String {
-                guard let index = rounds.firstIndex(where: { $0["id"] as? String == cursor }) else { break }
+                guard let index = scoped.firstIndex(where: { $0["id"] as? String == cursor }) else { break }
                 end = index
             }
-            return [result(["rounds": Array(rounds[..<end].suffix(limit).reversed()), "more": end > limit])]
+            return [result(["rounds": Array(scoped[..<end].suffix(limit).reversed()), "more": end > limit])]
         case PhoneRequest.conversationState.rawValue: return [result(["busy": false])]
         case PhoneRequest.computers.rawValue: return [result([["id": mac.deviceID, "name": mac.name, "inReach": true]])]
         case PhoneRequest.detail.rawValue:
@@ -116,19 +127,37 @@ final class PhoneSampleHome: @unchecked Sendable {
                 return comment.isEmpty ? note["excerpt"] as? String : comment
             }
             let decision = (target["actions"] as? [Any])?.isEmpty == false
-            rounds.append(["id": String(rounds.count), "kind": "reply", "at": at, "answer": answer,
+            let roundId = String(rounds.count)
+            let taskScope = (target["taskId"] as? String).flatMap { taskId in
+                tasks.first(where: { $0["id"] as? String == taskId })?["projectId"] as? String
+            } ?? PhoneWorkspaceContract.globalProjectId
+            roundScopes[roundId] = taskScope
+            rounds.append(["id": roundId, "kind": "reply", "at": at, "answer": answer,
                            "you": ([words] + comments).filter { !$0.isEmpty }.joined(separator: "\n"),
                            "card": ["id": card, "title": target["title"] ?? "", "presentation": decision ? "decision" : "note"]])
             return [result([String: Any]()), push("inf:cards:thread", ["cardId": card, "messages": threads[card] ?? []])]
         case PhoneRequest.converse.rawValue:
-            let words = (args.first as? String) ?? ((args.first as? [String: Any])?["text"] as? String) ?? ""
+            let payload = args.first as? [String: Any]
+            let words = (args.first as? String) ?? (payload?["text"] as? String) ?? ""
+            if let key = payload?["key"] as? String, !key.isEmpty {
+                if seenConverseKeys.contains(key) {
+                    return [result(["ok": true])]
+                }
+                seenConverseKeys.insert(key)
+            }
+            let scope = (payload?["focusedProjectId"] as? String) ?? PhoneWorkspaceContract.globalProjectId
             let at = Date().timeIntervalSince1970 * 1000
-            var previous: Any = NSNull()
-            if let turn { previous = ["you": turn["you"] ?? "", "reply": turn["reply"] ?? NSNull()] }
             let you = words.trimmingCharacters(in: .whitespacesAndNewlines)
             let reply = ["text": PhoneMessages.phoneSampleReply()]
+            var previous: Any = NSNull()
+            if let turn { previous = ["you": turn["you"] ?? "", "reply": turn["reply"] ?? NSNull()] }
             turn = ["you": you, "previous": previous, "sentAt": at, "reply": reply]
-            rounds.append(["id": String(rounds.count), "kind": "message", "at": at, "you": you, "reply": reply])
+            var scopedPrevious: Any = NSNull()
+            if let prior = turnsByScope[scope] { scopedPrevious = ["you": prior["you"] ?? "", "reply": prior["reply"] ?? NSNull()] }
+            turnsByScope[scope] = ["you": you, "previous": scopedPrevious, "sentAt": at, "reply": reply]
+            let roundId = String(rounds.count)
+            roundScopes[roundId] = scope
+            rounds.append(["id": roundId, "kind": "message", "at": at, "you": you, "reply": reply])
             return [result(["ok": true]), push("inf:event", ["type": "firstmate_reply"])]
         default: break
         }
@@ -151,7 +180,10 @@ final class PhoneSampleHome: @unchecked Sendable {
 
     private var board: [String: Any] {
         ["seq": boardSeq, "tasks": tasks, "links": [Any](),
-         "projects": [["id": "p-sample", "key": "GDN", "name": PhoneMessages.phoneSampleProject(), "archived": false]]]
+         "projects": [
+            ["id": "p-sample", "key": "GDN", "name": PhoneMessages.phoneSampleProject(), "archived": false],
+            ["id": "p-observatory", "key": "OBS", "name": "Observatory", "archived": false], // i18n-exempt: sample project name
+         ]]
     }
 
     // MARK: The made-up work, in the phone's language.

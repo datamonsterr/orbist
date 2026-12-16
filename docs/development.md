@@ -4,6 +4,14 @@ Use Git, Bash, Python 3 and rustup. Cargo reads [the toolchain pin](../rust-tool
 
 `scripts/check` runs `cargo --locked xtask scenarios --require-all --no-pending`. Every test referenced in `docs/edge-cases/` must exist, and no scenario may be marked pending.
 
+## Mobile CI
+
+[Android](../.github/workflows/mobile-android.yml) and [iOS](../.github/workflows/mobile-ios.yml) populate caches only on pushes to main. A first run or eviction can exceed five minutes. Compare warm job durations in Actions after a successful main run. Check cache hits, Gradle task timings and Xcode package compile steps before attributing a slowdown to tests.
+
+Android caches the three JNI libraries together. `scripts/build-android-tailscale.sh --print-cache-key` fingerprints the Go toolchain, module tree and script, including NDK and ABI settings. Gradle still checks the stamp and every library. Both test tasks rerun even with a warm Gradle build cache.
+
+iOS runs host tests and device builds concurrently on PRs and main. SwiftPM and Xcode reuse dependency builds for matching toolchains and package pins. The iOS archive key includes the builder that pins the complete upstream Git tree. Tags and manual runs wait for host tests before building the device app from scratch and packaging it. See [mobile verification](mobile.md#verification) for local commands.
+
 ## Debug trace coverage
 
 Run `CHECK_BASE=origin/main cargo --locked xtask trace-coverage` to check a branch. Both `scripts/check --quick` and CI enforce the rule. Without `CHECK_BASE`, the check uses the common ancestor of `HEAD` and `origin/main`, or `HEAD` when the remote branch is unavailable.

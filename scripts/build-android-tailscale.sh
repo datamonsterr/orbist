@@ -8,18 +8,20 @@ MIN_API=29
 ABIS=(arm64-v8a armeabi-v7a x86_64)
 LIBRARY="libinfinitary_tailscale.so"
 
+PRINT_KEY=false
 OUT_DIR=""
 SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --out) OUT_DIR="$2"; shift 2 ;;
     --sdk) SDK_DIR="$2"; shift 2 ;;
+    --print-cache-key) PRINT_KEY=true; shift ;;
     --print-ndk-version) echo "$NDK_VERSION"; exit 0 ;;
     *) echo "Unknown argument: $1" >&2; exit 2 ;;
   esac
 done
 
-if [[ -z "$OUT_DIR" ]]; then
+if [[ -z "$OUT_DIR" && "$PRINT_KEY" == false ]]; then
   echo "Usage: $0 --out <jniLibs folder> [--sdk <Android SDK>]" >&2
   exit 2
 fi
@@ -29,6 +31,7 @@ MODULE="$ROOT/android/tailscale"
 
 source_hash() {
   (
+    printf '%s\n' "$GO_VERSION" "$NDK_VERSION" "${ABIS[@]}"
     cd "$MODULE"
     find . -path ./build -prune -o -type f -print | LC_ALL=C sort | while read -r file; do
       printf '%s\n' "$file"
@@ -38,7 +41,17 @@ source_hash() {
   ) | shasum -a 256 | cut -d' ' -f1
 }
 
+if ! command -v go >/dev/null 2>&1; then
+  echo "Go is required to build the Android app's Tailscale library." >&2
+  exit 1
+fi
+# Hash the selected module toolchain too. The script pins NDK, API and ABI flags.
+GO_VERSION="$(cd "$MODULE" && go version)"
 HASH="$(source_hash)"
+if [[ "$PRINT_KEY" == true ]]; then
+  echo "$HASH"
+  exit 0
+fi
 mkdir -p "$OUT_DIR"
 OUT_ABS="$(cd "$OUT_DIR" && pwd)"
 if [[ -f "$OUT_ABS/.source-hash" && "$(cat "$OUT_ABS/.source-hash")" == "$HASH" ]]; then
@@ -50,10 +63,6 @@ if [[ -f "$OUT_ABS/.source-hash" && "$(cat "$OUT_ABS/.source-hash")" == "$HASH" 
   fi
 fi
 
-if ! command -v go >/dev/null 2>&1; then
-  echo "Go is required to build the Android app's Tailscale library." >&2
-  exit 1
-fi
 # Ignore the hosted runner default if it differs from the pinned NDK.
 ndk_revision() { sed -nE 's/^Pkg\.Revision *= *([0-9.]+).*/\1/p' "$1/source.properties" 2>/dev/null; }
 NDK="$SDK_DIR/ndk/$NDK_VERSION"

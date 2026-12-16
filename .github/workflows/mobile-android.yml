@@ -49,7 +49,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version-file: android/tailscale/go.mod
-          cache-dependency-path: android/tailscale/go.sum
+          cache: false
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c
         with:
           cache-read-only: ${{ github.event_name != 'push' || github.ref != 'refs/heads/main' }}
@@ -57,17 +57,29 @@ jobs:
         run: |
           ndk="$(scripts/build-android-tailscale.sh --print-ndk-version)"
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-37.2" "ndk;$ndk"
-      - name: Build phone host with the repository Rust toolchain
+      - id: native
         run: |
-          rustup toolchain install --no-self-update
-          cargo build --locked -p orbist-mobile --target-dir "$RUNNER_TEMP/host"
+          key="$(scripts/build-android-tailscale.sh --print-cache-key)"
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: tailscale
+        with:
+          path: android/tailscale/build/jniLibs
+          key: android-jni-${{ steps.native.outputs.key }}
+      - run: rustup toolchain install --no-self-update
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-bin: false
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+      - name: Build phone host with the repository Rust toolchain
+        run: cargo build --locked -p orbist-mobile --target-dir target
       - name: Run JVM and Robolectric tests and build debug APK
         working-directory: android
         env:
-          ORBIST_PHONE_HOST: ${{ runner.temp }}/host/debug/orbist-mobile
+          ORBIST_PHONE_HOST: ${{ github.workspace }}/target/debug/orbist-mobile
           ORBIST_ANDROID_REQUEST_MIRROR: "true"
         run: |
-          ./gradlew --stacktrace :kit:test --rerun :app:testDebugUnitTest :app:assembleDebug
+          ./gradlew --stacktrace --parallel :kit:test --rerun :app:testDebugUnitTest --rerun :app:assembleDebug
           python3 - <<'PY'
           import xml.etree.ElementTree as ET
           report = ET.parse("kit/build/test-results/test/TEST-com.orbist.kit.PhoneHostTest.xml")
@@ -75,6 +87,11 @@ jobs:
           if case is None or case.find("skipped") is not None:
               raise SystemExit("Phone host roundtrip did not run")
           PY
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.tailscale.outputs.cache-hit != 'true'
+        with:
+          path: android/tailscale/build/jniLibs
+          key: ${{ steps.tailscale.outputs.cache-primary-key }}
 
       - name: Build release APK and app bundle
         if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'

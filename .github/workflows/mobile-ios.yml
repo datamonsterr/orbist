@@ -37,32 +37,88 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Build phone host with the repository Rust toolchain
+      - &toolchain
+        id: toolchain
         run: |
-          rustup toolchain install --no-self-update
-          cargo build --locked -p orbist-mobile --target-dir "$RUNNER_TEMP/host"
+          {
+            xcodebuild -version
+            xcrun --sdk macosx --show-sdk-build-version
+            xcrun --sdk iphoneos --show-sdk-build-version
+            swift --version
+          } | tee "$RUNNER_TEMP/toolchain"
+          fingerprint="$(shasum -a 256 "$RUNNER_TEMP/toolchain")"
+          echo "id=${fingerprint%% *}" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: swiftpm
+        with:
+          path: ios/Infinitary/InfinitaryKit/.build
+          key: swiftpm-${{ runner.arch }}-${{ steps.toolchain.outputs.id }}-${{ hashFiles('ios/Infinitary/InfinitaryKit/Package.*', 'scripts/test-ios-phone', '.github/workflows/mobile-ios.yml') }}
+      - run: rustup toolchain install --no-self-update
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-bin: false
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+      - name: Build phone host with the repository Rust toolchain
+        run: cargo build --locked -p orbist-mobile --target-dir target
       - name: Test InfinitaryKit on macOS
         env:
-          ORBIST_PHONE_HOST: ${{ runner.temp }}/host/debug/orbist-mobile
-        run: |
-          xcodebuild -version
-          scripts/test-ios-phone --all
+          ORBIST_PHONE_HOST: ${{ github.workspace }}/target/debug/orbist-mobile
+        run: scripts/test-ios-phone --all
+      - name: Exclude local products from swiftpm dependency cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.swiftpm.outputs.cache-hit != 'true'
+        working-directory: ios/Infinitary/InfinitaryKit/.build/debug
+        run: rm -rf Infinitary* Phone* Modules/Infinitary* Modules/Phone* index
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.swiftpm.outputs.cache-hit != 'true'
+        with:
+          path: ios/Infinitary/InfinitaryKit/.build
+          key: ${{ steps.swiftpm.outputs.cache-primary-key }}
 
   device:
-    if: github.event_name == 'pull_request'
+    if: github.event_name != 'workflow_dispatch' && github.ref_type != 'tag'
     runs-on: xcode-27
     timeout-minutes: 60
     env: *xcode
     steps: &device
       - *checkout
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+      - *toolchain
+      - id: go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version: '1.27.4'
           cache: false
+      # The script pins the upstream tree (including go.mod, go.sum and clang wrapper) by commit.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: tailscale
+        if: github.job == 'device'
+        with:
+          path: ${{ runner.temp }}/libtailscale
+          key: ios-arm64-${{ runner.arch }}-${{ steps.toolchain.outputs.id }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('scripts/build-phone-tailscale.sh', '.github/workflows/mobile-ios.yml') }}
+      - name: Build embedded Tailscale
+        if: steps.tailscale.outputs.cache-hit != 'true'
+        run: |
+          if [[ "$GITHUB_JOB" == device ]]; then
+            export GOFLAGS=-trimpath
+          fi
+          scripts/build-phone-tailscale.sh --target ios --out "$RUNNER_TEMP/libtailscale"
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.tailscale.outputs.cache-hit != 'true'
+        with:
+          path: ${{ runner.temp }}/libtailscale
+          key: ${{ steps.tailscale.outputs.cache-primary-key }}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: derived
+        if: github.job == 'device'
+        with:
+          path: ${{ runner.temp }}/DerivedData
+          key: device-${{ runner.arch }}-${{ steps.toolchain.outputs.id }}-${{ hashFiles('ios/**/Package.resolved', 'ios/**/Package.swift', 'ios/**/*.xcodeproj/project.pbxproj', 'ios/**/*.xcscheme', '.github/workflows/mobile-ios.yml', 'scripts/build-phone-tailscale.sh') }}
       - name: Build unsigned iOS device app with embedded Tailscale
         run: |
           lib="$RUNNER_TEMP/libtailscale"
-          scripts/build-phone-tailscale.sh --target ios --out "$lib"
+          settings=()
+          if [[ "$GITHUB_JOB" == device ]]; then
+            settings+=(COMPILER_INDEX_STORE_ENABLE=NO)
+          fi
           version="0.0.$GITHUB_RUN_NUMBER"
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then
             version="${GITHUB_REF_NAME#ios-v}"
@@ -73,10 +129,21 @@ jobs:
             -configuration Release -destination 'generic/platform=iOS' \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             -onlyUsePackageVersionsFromResolvedFile \
-            CODE_SIGNING_ALLOWED=NO MARKETING_VERSION="$version" CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
+            "${settings[@]}" CODE_SIGNING_ALLOWED=NO MARKETING_VERSION="$version" CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
             SWIFT_ACTIVE_COMPILATION_CONDITIONS="\$(inherited) INFINITARY_LIBTAILSCALE" \
             LIBRARY_SEARCH_PATHS="\$(inherited) \"$lib\"" \
             OTHER_LDFLAGS="\$(inherited) -ltailscale_ios -lresolv"
+      - name: Exclude local products from derived dependency cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.derived.outputs.cache-hit != 'true'
+        working-directory: ${{ runner.temp }}/DerivedData/Build
+        run: |
+          rm -rf Intermediates.noindex/Infinitary*.build Products/Release-iphoneos/Infinitary* \
+            Products/Release-iphoneos/PackageFrameworks/Infinitary*
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.derived.outputs.cache-hit != 'true'
+        with:
+          path: ${{ runner.temp }}/DerivedData
+          key: ${{ steps.derived.outputs.cache-primary-key }}
       - name: Package unsigned IPA
         if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'
         run: |
@@ -90,9 +157,9 @@ jobs:
           if-no-files-found: error
           path: ${{ runner.temp }}/Orbist-unsigned.ipa
 
-  # Keep the app on the build runner until packaging and upload finish.
+  # Gate artifact-producing runs on host tests and build them from scratch.
   device-after-host:
-    if: github.event_name != 'pull_request'
+    if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'
     needs: host
     runs-on: xcode-27
     timeout-minutes: 60
@@ -106,4 +173,4 @@ jobs:
     steps:
       - run: |
           test "${{ needs.host.result }}" = success
-          test "${{ github.event_name == 'pull_request' && needs.device.result || needs.device-after-host.result }}" = success
+          test "${{ needs.device.result == 'skipped' && needs.device-after-host.result || needs.device.result }}" = success

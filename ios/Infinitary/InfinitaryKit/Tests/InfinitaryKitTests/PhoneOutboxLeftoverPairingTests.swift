@@ -188,7 +188,7 @@ struct PhoneOutboxCoordinatorLifecycleTests {
         #expect(coordinator.isPurged)
         #expect(coordinator.pending.isEmpty)
         #expect(coordinator.storageError == .purged)
-        await coordinator.cacheConversationRounds([PhoneConversationRound(id: "late", atMs: 3_000, you: "Late")], for: nil)
+        await coordinator.cacheConversationRounds([PhoneConversationRound(cached: PhoneOutboxCachedRound(id: "late", atMs: 3_000, you: "Late", reply: nil)!)], for: nil)
         #expect(await coordinator.loadCachedConversationRounds(for: nil).isEmpty)
     }
 

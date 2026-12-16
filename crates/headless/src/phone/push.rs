@@ -309,7 +309,10 @@ pub(crate) async fn notify(
             let recipient = pin.clone();
             let expected = registration.clone();
             let Ok(Ok(status)) = tokio::task::spawn_blocking(move || {
-                let check = listen::ask(&jobs_for_check, move |home, _| {
+                let check = listen::ask(&jobs_for_check, move |home, service| {
+                    if !service.may_publish(home) {
+                        return Err(orbist_protocol::Refusal::StaleGeneration);
+                    }
                     listen::authorized(home, &recipient, node.as_deref(), Some(&grant))
                         .filter(|phone| phone.push.as_ref() == Some(&expected))
                         .ok_or(orbist_protocol::Refusal::Revoked)

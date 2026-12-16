@@ -16,6 +16,16 @@ pub trait Durable: Send {
 
     fn record(&mut self, changes: &[Change]) -> Result<(), ReplicaError>;
 
+    fn confirms_authority(&self, term: u64) -> bool {
+        orbist_trace::skip!("Read-only publication check for non-replicated storage");
+        self.authority() == Some(term)
+    }
+
+    fn copy_status(&self) -> (Option<u64>, bool) {
+        orbist_trace::skip!("Read-only replica status for the fleet view");
+        (None, false)
+    }
+
     fn authority(&self) -> Option<u64> {
         Some(0)
     }
@@ -66,6 +76,39 @@ impl<F: Follower + Send> Durable for Replicated<F> {
 
     fn record(&mut self, changes: &[Change]) -> Result<(), ReplicaError> {
         self.home.lock().submit(changes, &mut self.peers)
+    }
+
+    fn copy_status(&self) -> (Option<u64>, bool) {
+        orbist_trace::skip!("Read-only replica status for the fleet view");
+        self.home.lock().copy_status()
+    }
+
+    fn confirms_authority(&self, term: u64) -> bool {
+        orbist_trace::skip!("Checks current voter generations without mutating the log");
+        let (topology, local) = {
+            let home = self.home.lock();
+            if home.authority() != Some(term) || home.contested() {
+                return false;
+            }
+            (home.topology().clone(), home.id().to_owned())
+        };
+        let voters = topology.witness.iter().chain(&topology.data_voters);
+        let majority = voters.clone().count() / 2 + 1;
+        let mut confirmed = 1;
+        for voter in voters.filter(|voter| *voter != &local) {
+            if confirmed >= majority {
+                break;
+            }
+            if let Some(peer) = self.peers.iter().find(|peer| peer.id() == voter)
+                && let Some(crate::Reply::Status { generation }) = peer.call(crate::Request::Status)
+            {
+                if generation > term {
+                    return false;
+                }
+                confirmed += usize::from(generation == term);
+            }
+        }
+        confirmed >= majority && self.authority() == Some(term)
     }
 
     fn authority(&self) -> Option<u64> {

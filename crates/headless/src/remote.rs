@@ -701,11 +701,16 @@ impl WatchPing {
     }
 }
 
-fn watch_view(views: &mut watch::Receiver<LocalView>) -> LocalReply {
+async fn watch_view(
+    views: &mut watch::Receiver<LocalView>,
+    calls: &mpsc::Sender<Call>,
+    caller: &Caller,
+) -> io::Result<LocalReply> {
     orbist_trace::skip!("Builds one watch view for the stream on every update");
     let mut snapshot = views.borrow_and_update().clone();
+    local::confirm_output(calls, snapshot.fleet.authority, caller.clone()).await?;
     snapshot.cloud = None;
-    LocalReply::View(Box::new(snapshot))
+    Ok(LocalReply::View(Box::new(snapshot)))
 }
 
 async fn serve_watch(
@@ -713,10 +718,12 @@ async fn serve_watch(
     roles: &Allowed,
     fingerprint: &str,
     mut views: watch::Receiver<LocalView>,
+    calls: &mpsc::Sender<Call>,
+    caller: &Caller,
 ) -> io::Result<()> {
     orbist_trace::skip!("Serves watch views per connection; each view is routine traffic");
     let (mut input, mut output) = connection.into_split();
-    send(&mut output, &watch_view(&mut views)).await?;
+    send(&mut output, &watch_view(&mut views, calls, caller).await?).await?;
     loop {
         let ping = receive::<WatchPing>(&mut input);
         tokio::pin!(ping);
@@ -728,7 +735,7 @@ async fn serve_watch(
                     if changed.is_err() {
                         return Ok(());
                     }
-                    watch_view(&mut views)
+                    watch_view(&mut views, calls, caller).await?
                 }
             };
             if role_of(roles, fingerprint).is_none() {
@@ -779,8 +786,9 @@ async fn serve(
             }
             continue;
         }
+        let caller = Caller::remote(&fingerprint, role);
         if request == LocalRequest::Watch {
-            serve_watch(connection, &roles, &fingerprint, views)
+            serve_watch(connection, &roles, &fingerprint, views, &calls, &caller)
                 .await
                 .ok();
             return;
@@ -795,6 +803,10 @@ async fn serve(
                 .unwrap_or_else(PoisonError::into_inner)
                 .get(&fingerprint, key);
             if let Some(reply) = cached {
+                let term = views.borrow().fleet.authority;
+                if local::confirm_output(&calls, term, caller).await.is_err() {
+                    return;
+                }
                 if send(&mut connection, &reply).await.is_err() {
                     return;
                 }
@@ -802,7 +814,7 @@ async fn serve(
             }
         }
         let (reply, answered) = oneshot::channel();
-        let call = (request, reply, Caller::remote(&fingerprint, role));
+        let call = (request, reply, caller);
         let Some(mut reply) = local::dispatch(&calls, call, answered).await else {
             return;
         };
@@ -1754,7 +1766,10 @@ mod tests {
 
     fn test_view(marker: &str) -> LocalView {
         LocalView {
-            fleet: FleetView::default(),
+            fleet: FleetView {
+                authority: Some(0),
+                ..FleetView::default()
+            },
             cloud: None,
             selected: NavigationTarget::Global,
             mates: Vec::new(),

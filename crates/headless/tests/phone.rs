@@ -99,3 +99,515 @@ async fn apps_join_write_once_and_lose_access_on_removal() -> Result<()> {
     .await??;
     Ok(())
 }
+
+struct Line {
+    ws: handset::Socket,
+    next: u64,
+}
+
+impl Line {
+    async fn call(&mut self, channel: &str, args: Value) -> Result<Value> {
+        self.next += 1;
+        let frame = json!({"t":"invoke","id":self.next,"channel":channel,"args":args});
+        exchange(&mut self.ws, frame).await
+    }
+
+    async fn read(&mut self, channel: &str, args: Value) -> Result<Value> {
+        let reply = self.call(channel, args).await?;
+        anyhow::ensure!(reply["ok"] == true, "{channel} was refused");
+        Ok(reply["value"].clone())
+    }
+
+    async fn ask(&mut self, text: &str, project: Option<&str>, key: &str) -> Result<Value> {
+        let mut ask = json!({"text":text,"images":[],"key":key});
+        if let Some(project) = project {
+            ask["focusedProjectId"] = json!(project);
+        }
+        self.call("inf:converse", json!([ask])).await
+    }
+
+    async fn thread(&mut self, query: Value) -> Result<Value> {
+        self.read("inf:conversation:thread", json!([query])).await
+    }
+}
+
+const HELLO: &str = r#"{"t":"hello","as":"view","system":"android","protocolVersion":"16.0.0"}"#;
+
+fn invite(local: &mut support::Client) -> Result<(std::net::SocketAddr, String, String)> {
+    let LocalReply::Output(output) = local.call(&LocalRequest::InvitePhone) else {
+        anyhow::bail!("no invitation")
+    };
+    let link = output["link"].as_str().context("no link")?;
+    let part = |prefix: &str| {
+        link.split('&')
+            .find_map(|p| p.strip_prefix(prefix))
+            .map(str::to_owned)
+            .context("missing link field")
+    };
+    Ok((part("at=")?.parse()?, part("key=")?, part("code=")?))
+}
+
+async fn join(phone: &Handset, address: std::net::SocketAddr, pin: &str) -> Result<(Line, Value)> {
+    let mut ws = phone.connect(address, pin).await?;
+    let welcome = exchange(&mut ws, serde_json::from_str(HELLO)?).await?;
+    anyhow::ensure!(welcome["t"] == "welcome", "no welcome");
+    Ok((Line { ws, next: 0 }, welcome))
+}
+
+async fn project(
+    local: &mut support::Client,
+    line: &mut Line,
+    root: &std::path::Path,
+    folder: &str,
+) -> Result<String> {
+    let ids = |board: &Value| -> Vec<String> {
+        board["projects"]
+            .as_array()
+            .map(|all| {
+                all.iter()
+                    .filter_map(|p| p["id"].as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let before = ids(&line.read("inf:tasks:board", json!([])).await?);
+    let path = root.join(folder);
+    std::fs::create_dir_all(&path)?;
+    assert_eq!(
+        local.call(&LocalRequest::AddProject {
+            folder: path.display().to_string(),
+            goal: format!("{folder} work"),
+        }),
+        LocalReply::Done
+    );
+    for _ in 0..50 {
+        let after = ids(&line.read("inf:tasks:board", json!([])).await?);
+        let added: Vec<_> = after
+            .into_iter()
+            .filter(|id| !before.contains(id))
+            .collect();
+        if let [id] = added.as_slice() {
+            return Ok(id.clone());
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    anyhow::bail!("project {folder} never reached the phone")
+}
+
+fn said(page: &Value) -> Vec<String> {
+    page["rounds"]
+        .as_array()
+        .map(|rounds| {
+            rounds
+                .iter()
+                .filter_map(|r| r["you"].as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+struct Workspace {
+    _folder: tempfile::TempDir,
+    _home: support::Running,
+    local: support::Client,
+    phone: Handset,
+    address: std::net::SocketAddr,
+    pin: String,
+    line: Line,
+    welcome: Value,
+    garden: String,
+    observatory: String,
+}
+
+const GARDEN: [&str; 3] = [
+    "water the tomatoes",
+    "label the seed trays",
+    "order more mulch",
+];
+const SKY: [&str; 2] = ["align the finder scope", "log the lunar transit"];
+const GLOBAL: &str = "summarise the week";
+
+async fn workspace() -> Result<Workspace> {
+    seeded(true).await
+}
+
+async fn seeded(asks: bool) -> Result<Workspace> {
+    let folder = tempfile::tempdir()?;
+    let state = folder.path().join("state");
+    let (home, _) = support::coordinator(&state, folder.path(), &["--phone-listen", "127.0.0.1:0"]);
+    let mut local = support::Client::connect(&state);
+    let (address, pin, code) = invite(&mut local)?;
+    let phone = Handset::new();
+    let paired = phone.pair(address, &pin, &code).await?;
+    anyhow::ensure!(paired.starts_with("HTTP/1.1 201"), "pairing failed");
+    let (mut line, welcome) = join(&phone, address, &pin).await?;
+    if !asks {
+        return Ok(Workspace {
+            _folder: folder,
+            _home: home,
+            local,
+            phone,
+            address,
+            pin,
+            line,
+            welcome,
+            garden: String::new(),
+            observatory: String::new(),
+        });
+    }
+    let garden = project(&mut local, &mut line, folder.path(), "garden").await?;
+    let observatory = project(&mut local, &mut line, folder.path(), "observatory").await?;
+    assert!(garden != observatory, "two projects share an id");
+    for (n, text) in GARDEN.iter().enumerate() {
+        let sent = line
+            .ask(text, Some(&garden), &format!("garden-{n}"))
+            .await?;
+        assert_eq!(sent["value"]["ok"], true, "garden ask {n}");
+    }
+    for (n, text) in SKY.iter().enumerate() {
+        let sent = line
+            .ask(text, Some(&observatory), &format!("sky-{n}"))
+            .await?;
+        assert_eq!(sent["value"]["ok"], true, "observatory ask {n}");
+    }
+    assert_eq!(
+        line.ask(GLOBAL, None, "global-0").await?["value"]["ok"],
+        true
+    );
+    assert_eq!(
+        line.ask(GARDEN[0], Some(&garden), "garden-0").await?["value"]["ok"],
+        true
+    );
+    Ok(Workspace {
+        _folder: folder,
+        _home: home,
+        local,
+        phone,
+        address,
+        pin,
+        line,
+        welcome,
+        garden,
+        observatory,
+    })
+}
+
+#[tokio::test]
+async fn authenticated_welcome_names_workspace_and_keyed_ask_support() -> Result<()> {
+    let w = seeded(false).await?;
+    let changes: Vec<&str> = w.welcome["changes"]
+        .as_array()
+        .context("welcome lists no changes")?
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    for wanted in ["orbist-workspace-v1", "orbist-keyed-asks-v1"] {
+        assert!(
+            changes.contains(&wanted),
+            "welcome lacks {wanted}: {changes:?}"
+        );
+    }
+    assert!(changes.contains(&"removal-notice"), "{changes:?}");
+    assert_eq!(w.welcome["protocolVersion"], "16.0.0");
+    Ok(())
+}
+
+#[tokio::test]
+async fn pairing_id_is_opaque_stable_on_reconnect_and_new_on_repair() -> Result<()> {
+    let mut w = seeded(false).await?;
+    let first = w.welcome["orbistPairingId"]
+        .as_str()
+        .context("welcome carries no orbistPairingId string")?
+        .to_owned();
+    assert!(!first.is_empty() && first.len() <= 256, "pairing id length");
+    let device = orbist_mobile::tls::pin(&w.phone.certificate)?;
+    assert!(
+        first != device && first != w.pin,
+        "pairing id repeats a TLS pin"
+    );
+    assert!(
+        !first.contains(&device) && !first.contains(&w.pin),
+        "pairing id embeds a TLS pin"
+    );
+    drop(w.line);
+    let (_line, again) = join(&w.phone, w.address, &w.pin).await?;
+    assert!(
+        again["orbistPairingId"].as_str() == Some(first.as_str()),
+        "pairing id changed on reconnect"
+    );
+    drop(_line);
+    assert_eq!(
+        w.local.call(&LocalRequest::RemovePhone {
+            device: device.clone()
+        }),
+        LocalReply::Done
+    );
+    let (address, pin, code) = invite(&mut w.local)?;
+    let paired = w.phone.pair(address, &pin, &code).await?;
+    anyhow::ensure!(paired.starts_with("HTTP/1.1 201"), "pairing again failed");
+    assert!(
+        orbist_mobile::tls::pin(&w.phone.certificate)? == device,
+        "the handset kept its TLS pin"
+    );
+    let (_line, renewed) = join(&w.phone, address, &pin).await?;
+    let second = renewed["orbistPairingId"]
+        .as_str()
+        .context("renewed welcome carries no orbistPairingId")?;
+    assert!(!second.is_empty(), "renewed pairing id is empty");
+    assert!(second != first, "pairing id survived a new grant");
+    assert!(
+        !second.contains(&code) && !first.contains(&code),
+        "pairing id embeds the invitation code"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn conversation_history_is_scoped_by_project() -> Result<()> {
+    let mut w = workspace().await?;
+    let (garden, sky) = (w.garden.clone(), w.observatory.clone());
+    let mut focused = said(
+        &w.line
+            .thread(json!({"projectId":garden,"limit":50}))
+            .await?,
+    );
+    focused.sort();
+    let mut expected: Vec<String> = GARDEN.iter().map(|s| (*s).to_owned()).collect();
+    expected.sort();
+    assert_eq!(
+        focused, expected,
+        "Garden shows only its own asks, once each"
+    );
+    let mut other = said(&w.line.thread(json!({"projectId":sky,"limit":50})).await?);
+    other.sort();
+    let mut expected: Vec<String> = SKY.iter().map(|s| (*s).to_owned()).collect();
+    expected.sort();
+    assert_eq!(other, expected, "Observatory shows only its own asks");
+    let everything = said(&w.line.thread(json!({"limit":50})).await?);
+    for text in GARDEN.iter().chain(SKY.iter()).chain([GLOBAL].iter()) {
+        assert_eq!(
+            everything.iter().filter(|t| t == text).count(),
+            1,
+            "All projects shows {text} once"
+        );
+    }
+    let mut back = said(
+        &w.line
+            .thread(json!({"projectId":garden,"limit":50}))
+            .await?,
+    );
+    back.sort();
+    assert_eq!(back, focused);
+    let page = w.line.thread(json!({"projectId":sky,"limit":50})).await?;
+    for round in page["rounds"].as_array().context("no rounds")? {
+        assert!(round["id"].is_string(), "round without an id");
+        assert!(round["at"].is_u64(), "round without a time");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn conversation_refuses_an_unknown_project_scope() -> Result<()> {
+    let mut w = workspace().await?;
+    let unknown = w
+        .line
+        .call(
+            "inf:conversation:thread",
+            json!([{"projectId":"no-such-project","limit":5}]),
+        )
+        .await?;
+    assert_eq!(
+        unknown["ok"], false,
+        "an unknown project must not fall back to all projects"
+    );
+    let wrong = w
+        .line
+        .call(
+            "inf:conversation:thread",
+            json!([{"projectId":7,"limit":5}]),
+        )
+        .await?;
+    assert_eq!(wrong["ok"], false, "a project id is a string");
+    Ok(())
+}
+
+#[tokio::test]
+async fn conversation_pages_tied_times_without_gaps_or_repeats() -> Result<()> {
+    let mut w = workspace().await?;
+    let all = said(&w.line.thread(json!({"limit":50})).await?);
+    assert_eq!(
+        all.len(),
+        GARDEN.len() + SKY.len() + 1,
+        "one round per distinct ask"
+    );
+    let mut seen: Vec<String> = Vec::new();
+    let mut ids: Vec<String> = Vec::new();
+    let mut before: Option<Value> = None;
+    let mut last_at: Option<u64> = None;
+    for _ in 0..20 {
+        let mut query = json!({"limit":2});
+        if let Some(cursor) = &before {
+            query["before"] = cursor.clone();
+        }
+        let page = w.line.thread(query).await?;
+        let rounds = page["rounds"].as_array().context("no rounds")?.clone();
+        assert!(rounds.len() <= 2, "a page holds at most its limit");
+        for round in &rounds {
+            let at = round["at"].as_u64().context("round without a time")?;
+            assert!(
+                last_at.is_none_or(|newer| at <= newer),
+                "pages run newest to oldest"
+            );
+            last_at = Some(at);
+            let id = round["id"]
+                .as_str()
+                .context("round without an id")?
+                .to_owned();
+            assert!(!ids.contains(&id), "a round came back twice");
+            ids.push(id);
+            seen.push(round["you"].as_str().unwrap_or_default().to_owned());
+        }
+        if page["more"] != true {
+            break;
+        }
+        let oldest = rounds
+            .last()
+            .context("more pages promised after an empty page")?;
+        before = Some(json!({"at":oldest["at"],"id":oldest["id"]}));
+    }
+    let (mut seen, mut all) = (seen, all);
+    seen.sort();
+    all.sort();
+    assert_eq!(seen, all, "paging by two reads every round exactly once");
+    Ok(())
+}
+
+#[tokio::test]
+async fn conversation_limit_bounds_the_first_page() -> Result<()> {
+    let mut w = workspace().await?;
+    let page = w
+        .line
+        .thread(json!({"projectId":w.garden.clone(),"limit":1}))
+        .await?;
+    assert_eq!(said(&page).len(), 1, "limit 1 returns one round");
+    assert_eq!(page["more"], true, "Garden has earlier rounds");
+    let cursor = &page["rounds"][0];
+    let rest = w
+        .line
+        .thread(json!({"projectId":w.garden.clone(),"limit":50,"before":{"at":cursor["at"],"id":cursor["id"]}}))
+        .await?;
+    assert_eq!(
+        said(&rest).len(),
+        GARDEN.len() - 1,
+        "the cursor round is not repeated"
+    );
+    assert_eq!(rest["more"], false);
+    assert!(
+        !said(&rest).iter().any(|t| SKY.contains(&t.as_str())),
+        "paging stays in scope"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn task_search_finds_titles_and_reports_no_matches() -> Result<()> {
+    let mut w = workspace().await?;
+    let found = w.line.read("inf:tasks:search", json!(["lunar"])).await?;
+    let found = found.as_array().context("search returns a list")?;
+    let titles: Vec<&str> = found.iter().filter_map(|t| t["title"].as_str()).collect();
+    assert_eq!(titles, [SKY[1]], "lunar finds its single task");
+    assert_eq!(
+        found[0]["projectId"],
+        json!(w.observatory),
+        "found in its project"
+    );
+    assert!(found[0]["id"].is_string(), "a found task has an id to open");
+    let upper = w.line.read("inf:tasks:search", json!(["LUNAR"])).await?;
+    assert_eq!(upper, Value::Array(found.clone()), "search ignores case");
+    let none = w
+        .line
+        .read("inf:tasks:search", json!(["zzqx-nothing-matches"]))
+        .await?;
+    assert_eq!(none, json!([]), "no match is an empty list, not a refusal");
+    let empty = w.line.read("inf:tasks:search", json!([""])).await?;
+    assert_eq!(empty, json!([]), "empty text finds nothing");
+    let long = w
+        .line
+        .call("inf:tasks:search", json!(["x".repeat(201)]))
+        .await?;
+    assert_eq!(long["ok"], false, "search text is at most 200 characters");
+    let most = w
+        .line
+        .call("inf:tasks:search", json!(["\u{1F52D}".repeat(100)]))
+        .await?;
+    assert_eq!(most["ok"], true, "200 UTF-16 units are allowed");
+    assert_eq!(most["value"], json!([]));
+    let accents = w
+        .line
+        .call("inf:tasks:search", json!(["\u{e9}".repeat(200)]))
+        .await?;
+    assert_eq!(accents["ok"], true, "200 two-byte characters are allowed");
+    let over = w
+        .line
+        .call("inf:tasks:search", json!(["\u{1F52D}".repeat(101)]))
+        .await?;
+    assert_eq!(over["ok"], false, "202 UTF-16 units are refused");
+    let shape = w
+        .line
+        .call("inf:tasks:search", json!([{"text":"lunar"}]))
+        .await?;
+    assert_eq!(shape["ok"], false, "search takes one string");
+    Ok(())
+}
+
+#[tokio::test]
+async fn keyed_ask_is_not_repeated_across_reconnects_or_moved_by_its_key() -> Result<()> {
+    let mut w = workspace().await?;
+    let garden = w.garden.clone();
+    let sky = w.observatory.clone();
+    for _ in 0..2 {
+        w.line.ws.close(None).await.ok();
+        w.line = join(&w.phone, w.address, &w.pin).await?.0;
+        let again = w.line.ask(SKY[1], Some(&sky), "sky-1").await?;
+        assert_eq!(
+            again["value"]["ok"], true,
+            "a repeated ask with the same key is acknowledged"
+        );
+    }
+    let rounds = said(&w.line.thread(json!({"projectId":sky,"limit":50})).await?);
+    assert_eq!(
+        rounds.iter().filter(|t| *t == SKY[1]).count(),
+        1,
+        "one task after two reconnects"
+    );
+    let moved = w.line.ask(SKY[1], Some(&garden), "sky-1").await?;
+    assert!(
+        moved["value"]["ok"] != true,
+        "a key reused for another project is refused"
+    );
+    let reworded = w.line.ask("point at the moon", Some(&sky), "sky-1").await?;
+    assert!(
+        reworded["value"]["ok"] != true,
+        "a key reused with other words is refused"
+    );
+    let garden_rounds = said(
+        &w.line
+            .thread(json!({"projectId":garden,"limit":50}))
+            .await?,
+    );
+    assert!(
+        !garden_rounds.iter().any(|t| t == SKY[1]),
+        "the ask stays in its project"
+    );
+    let board = w.line.read("inf:tasks:board", json!([])).await?;
+    let titles: Vec<&str> = board["tasks"]
+        .as_array()
+        .context("no tasks")?
+        .iter()
+        .filter_map(|t| t["title"].as_str())
+        .collect();
+    assert_eq!(titles.iter().filter(|t| **t == SKY[1]).count(), 1);
+    assert!(!titles.contains(&"point at the moon"));
+    assert_eq!(titles.len(), GARDEN.len() + SKY.len() + 1);
+    Ok(())
+}

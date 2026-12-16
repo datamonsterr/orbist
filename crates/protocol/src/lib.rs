@@ -21,7 +21,8 @@ pub use identity::{DeviceKey, IdentityProof, NodeKey, PeerIdentity, TailnetId, T
 pub use local::{
     AccountAction, ApprovalView, CardKind, CardView, CrewStatus, CrewView, DecisionView,
     DesktopRequest, LocalReply, LocalRequest, LocalView, LoginView, MachineView, MateView,
-    NoticeView, ProjectEdit, RecoveryView, RuleEdit, RunView, TurnView,
+    MemberHealth, MemberHealthView, NoticeView, ProjectEdit, RecoveryView, RuleEdit, RunView,
+    StatusView, TurnView,
 };
 pub use message::{
     AttemptReport, AttemptState, DriverReport, Envelope, Heartbeat, Message, PairingAccept,

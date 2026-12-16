@@ -31,7 +31,9 @@ pub enum Refusal {
     OutOfScope,
     #[error("device is already enrolled")]
     DuplicateEnrollment,
-    #[error("device is not enrolled")]
+    #[error(
+        "the coordinator refused this computer (not pinned or trusted); on the coordinator, allow its key with --pin NAME=FINGERPRINT, printed here by `orbist --headless remote-key --state DIR`"
+    )]
     NotEnrolled,
     #[error("device was revoked")]
     Revoked,

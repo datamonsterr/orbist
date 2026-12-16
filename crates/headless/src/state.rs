@@ -18,8 +18,9 @@ pub(crate) enum StateError {
     NoDirectory,
 }
 
-pub(crate) fn directory(chosen: Option<PathBuf>, role: &str) -> Result<PathBuf, StateError> {
-    let directory = chosen
+pub(crate) fn locate(chosen: Option<PathBuf>, role: &str) -> Result<PathBuf, StateError> {
+    orbist_trace::skip!("Pure path choice without touching the filesystem");
+    chosen
         .or_else(|| {
             env::var_os("XDG_STATE_HOME")
                 .map(PathBuf::from)
@@ -27,7 +28,12 @@ pub(crate) fn directory(chosen: Option<PathBuf>, role: &str) -> Result<PathBuf, 
                 .or_else(|| env::var_os("LOCALAPPDATA").map(PathBuf::from))
                 .map(|base| base.join("orbist").join(role))
         })
-        .ok_or(StateError::NoDirectory)?;
+        .ok_or(StateError::NoDirectory)
+}
+
+pub(crate) fn directory(chosen: Option<PathBuf>, role: &str) -> Result<PathBuf, StateError> {
+    orbist_trace::skip!("Directory preparation; callers record what they do with the directory");
+    let directory = locate(chosen, role)?;
     let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);

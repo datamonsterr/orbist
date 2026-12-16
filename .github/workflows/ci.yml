@@ -253,8 +253,6 @@ jobs:
     needs: gates
     if: needs.gates.outputs.run_heavy == 'true'
     uses: ./.github/workflows/journeys.yml
-    with:
-      set: full
 
   check:
     needs: [gates, linux, licenses, release-boundary, platform-macos, platform-windows, model-sweep, journeys]

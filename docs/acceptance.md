@@ -91,13 +91,13 @@ The [journeys workflow](../.github/workflows/journeys.yml) runs these journeys o
 | J02 enrollment and pairing | N02 | [J02](../.agents/skills/multidevice-test/journeys/J02-enrollment-pairing.json) | `journeys / containers` | — |
 | J03 relay and identity | N02 | [J03](../.agents/skills/multidevice-test/journeys/J03-network-relay-identity.json) | `journeys / containers` | — |
 | J04 configuration vault canary | N03, I06 | [J04](../.agents/skills/multidevice-test/journeys/J04-config-vault-canary.json) | `journeys / containers` | — |
-| J05 credential reference sync | N03, N10 | [J05](../.agents/skills/multidevice-test/journeys/J05-credential-ref-sync.json) mock half | `journeys / containers` | Real provider login and SSO (real tier) |
+| J05 credential reference sync | N03, N10 | [J05](../.agents/skills/multidevice-test/journeys/J05-credential-ref-sync.json) mock half, and the [in-process credential tests](../crates/headless/src/worker/tests/credentials.rs) | `journeys / containers`, `linux` | Real provider login and SSO (real tier) |
 | J06 fleet health and staleness | N12 | [J06](../.agents/skills/multidevice-test/journeys/J06-fleet-health-stale.json) | `journeys / containers` | — |
 | J07 orchestration and delegation | I01, N04 | [J07](../.agents/skills/multidevice-test/journeys/J07-orchestrate-delegate.json) | `journeys / containers` | — |
-| J08 coordinator failover | N05 | [J08](../.agents/skills/multidevice-test/journeys/J08-coordinator-failover.json) | `journeys / containers` | Physically suspend the old home |
+| J08 coordinator failover | N05 | [J08](../.agents/skills/multidevice-test/journeys/J08-coordinator-failover.json) | `journeys / containers` | A physical lid-close suspend of the old home |
 | J09 checkpoints and recovery | N06 | [J09](../.agents/skills/multidevice-test/journeys/J09-checkpoints-recovery.json) | `journeys / containers` | — |
 | J10 revoke and rejoin | I07, N10 | [J10](../.agents/skills/multidevice-test/journeys/J10-revoke-rejoin.json) | `journeys / containers` | — |
-| J11 phone pairing and revoke | I07 | Real tier only | none | Scan the pairing QR code on a phone |
+| J11 phone pairing and revoke | I07 | [Companion journey](../crates/mobile/tests/journey.rs) | `linux` | Scan the pairing QR code on a phone |
 | J12 desktop walk | I01, I02, N01 | [`desktop_walk_matches_stored_fixtures`](../crates/desktop/tests/j12_walk.rs) under xvfb with a software Vulkan driver, against [stored fixtures](../crates/desktop/tests/fixtures/j12) | `journeys / desktop-walk` | — |
 
 ### Real-device rounds

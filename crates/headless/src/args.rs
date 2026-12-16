@@ -5,6 +5,7 @@ use std::{
 };
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
+use orbist_net::RelayEndpoint;
 use orbist_protocol::{NodeKey, Role};
 
 use crate::remote::Ssh;
@@ -48,6 +49,22 @@ pub(crate) enum Command {
         #[arg(help = "Task the agent serves")]
         #[arg(long, value_name = "TASK")]
         agent: String,
+    },
+    #[command(
+        name = "system1-token",
+        about = "Store a configured provider API token from stdin or remove it"
+    )]
+    System1Token {
+        #[arg(
+            help = "State directory (default: orbist/coordinator under $XDG_STATE_HOME, ~/.local/state or %LOCALAPPDATA%)"
+        )]
+        #[arg(long)]
+        state: Option<PathBuf>,
+        #[arg(help = "Provider API key name from system1-providers.json")]
+        name: String,
+        #[arg(help = "Remove the stored token instead of reading one from stdin")]
+        #[arg(long)]
+        remove: bool,
     },
     #[command(about = "Queue a desktop key and role for approval and print a link")]
     RequestDesktop {
@@ -103,6 +120,26 @@ pub(crate) enum Command {
         link: String,
         #[command(flatten)]
         ssh: SshArgs,
+        #[arg(help = "Relay to reach the home through when no direct path works (repeatable)")]
+        #[arg(long = "relay", value_name = "ADDRESS=TOKEN")]
+        relays: Vec<RelayArg>,
+        #[arg(help = "Save the link with relays turned off")]
+        #[arg(long)]
+        no_relay: bool,
+    },
+    #[command(about = "Change the saved routes to the home computer")]
+    RemoteRoutes {
+        #[arg(help = "Directory that holds the remote key and home link")]
+        #[arg(long)]
+        state: PathBuf,
+        #[command(flatten)]
+        ssh: SshArgs,
+        #[arg(help = "Relay that replaces the saved relays (repeatable)")]
+        #[arg(long = "relay", value_name = "ADDRESS=TOKEN")]
+        relays: Vec<RelayArg>,
+        #[arg(help = "Turn the saved relays on or off")]
+        #[arg(long)]
+        relay_enabled: Option<bool>,
     },
     #[command(about = "Forget the saved home link")]
     RemoteLeave {
@@ -117,6 +154,42 @@ pub(crate) enum Command {
         state: PathBuf,
         #[arg(long, hide = true)]
         name: Option<String>,
+    },
+    #[command(about = "Set which folder, driver and account this worker uses for a project")]
+    WorkerConfigure {
+        #[arg(
+            help = "State directory (default: orbist/coordinator under $XDG_STATE_HOME, ~/.local/state or %LOCALAPPDATA%)"
+        )]
+        #[arg(long)]
+        state: Option<PathBuf>,
+        #[arg(help = "Project folder on this computer")]
+        #[arg(long)]
+        folder: PathBuf,
+        #[arg(help = "Project ID on the home computer")]
+        #[arg(long)]
+        project: u64,
+        #[arg(help = "Agent driver that runs the work, such as codex or claude")]
+        #[arg(long)]
+        driver: String,
+        #[arg(help = "Provider account the driver signs in with")]
+        #[arg(long)]
+        account: Option<String>,
+        #[arg(help = "Repository identity the folder must match")]
+        #[arg(long)]
+        repository: Option<String>,
+        #[arg(help = "Project revision this configuration applies to")]
+        #[arg(long, default_value_t = 1)]
+        revision: u64,
+        #[arg(help = "Permission granted to runs in this folder (repeatable)")]
+        #[arg(long = "grant")]
+        grants: Vec<String>,
+    },
+    #[command(about = "Request enrollment with a home computer and claim it once approved")]
+    Enroll(EnrollArgs),
+    #[command(about = "Retire a machine from the fleet, or revoke a lost one at once")]
+    Retire {
+        #[command(subcommand)]
+        action: RetireAction,
     },
     #[command(about = "Run a standby replica that follows the home coordinator")]
     Standby(FollowerArgs),
@@ -199,6 +272,36 @@ fn role(text: &str) -> Result<Role, String> {
 }
 
 #[derive(Args)]
+pub(crate) struct EnrollArgs {
+    #[arg(
+        help = "State directory (default: orbist/coordinator under $XDG_STATE_HOME, ~/.local/state or %LOCALAPPDATA%)"
+    )]
+    #[arg(long)]
+    pub state: Option<PathBuf>,
+    #[arg(help = "Address of the home computer")]
+    #[arg(long, value_name = "ADDRESS")]
+    pub home: Option<SocketAddr>,
+    #[arg(help = "Fingerprint of the home computer key")]
+    #[arg(long, value_name = "FINGERPRINT")]
+    pub pin: Option<String>,
+    #[arg(help = "Name this computer enrolls as")]
+    #[arg(long)]
+    pub name: Option<String>,
+    #[arg(help = "Role to request: standby, witness, worker or phone")]
+    #[arg(long, value_parser = role, default_value = "worker")]
+    pub role: Role,
+    #[arg(help = "Report the state of a pending enrollment and stop")]
+    #[arg(long)]
+    pub status: bool,
+    #[arg(help = "Claim an approved enrollment and save its credentials")]
+    #[arg(long)]
+    pub claim: bool,
+    #[arg(help = "Forget a pending enrollment")]
+    #[arg(long)]
+    pub clear: bool,
+}
+
+#[derive(Args)]
 pub(crate) struct FollowerArgs {
     #[command(flatten)]
     pub node: NodeArgs,
@@ -240,6 +343,12 @@ pub(crate) struct NodeArgs {
     #[arg(help = "Address that serves the local API to desktops on other computers")]
     #[arg(long, value_name = "ADDRESS")]
     pub remote_listen: Option<SocketAddr>,
+    #[arg(help = "Relay that carries remote desktop traffic (repeatable)")]
+    #[arg(long = "remote-relay", value_name = "ADDRESS=TOKEN")]
+    pub remote_relays: Vec<RelayArg>,
+    #[arg(help = "Address that accepts enrollment requests from new computers")]
+    #[arg(long, value_name = "ADDRESS")]
+    pub enroll_listen: Option<SocketAddr>,
     #[arg(help = "Address that serves paired phones")]
     #[arg(long, value_name = "ADDRESS")]
     pub phone_listen: Option<SocketAddr>,
@@ -339,4 +448,124 @@ impl FromStr for Peer {
             address,
         })
     }
+}
+
+#[derive(Clone)]
+pub(crate) struct RelayArg {
+    pub address: SocketAddr,
+    pub token: String,
+}
+
+impl RelayArg {
+    pub fn into_endpoint(self, primary: bool) -> RelayEndpoint {
+        orbist_trace::skip!(
+            "RelayArg::into_endpoint is a pure decision or conversion and the caller records the outcome"
+        );
+        RelayEndpoint {
+            address: self.address,
+            token: self.token,
+            primary,
+            enabled: true,
+        }
+    }
+}
+
+impl FromStr for RelayArg {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        orbist_trace::skip!(
+            "<RelayArg as FromStr>::from_str only builds an in-memory value and no transition happens"
+        );
+        let (address, token) = text.split_once('=').ok_or("expected ADDRESS=TOKEN")?;
+        let address = address
+            .parse()
+            .map_err(|_| format!("bad relay address {address}"))?;
+        if token.trim().is_empty() {
+            return Err("relay token is empty".to_owned());
+        }
+        Ok(Self {
+            address,
+            token: token.to_owned(),
+        })
+    }
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+pub(crate) enum RetireModeArg {
+    WaitForActiveRuns,
+    FailIfBusy,
+    InterruptAndStop,
+}
+
+#[derive(Subcommand)]
+pub(crate) enum RetireAction {
+    #[command(about = "Show what retiring a machine would block or move")]
+    Preview {
+        #[arg(
+            help = "State directory (default: orbist/coordinator under $XDG_STATE_HOME, ~/.local/state or %LOCALAPPDATA%)"
+        )]
+        #[arg(long)]
+        state: Option<PathBuf>,
+        #[arg(help = "Node key of the machine")]
+        node: String,
+    },
+    #[command(about = "Start or resume retiring a machine")]
+    Start {
+        #[arg(
+            help = "State directory (default: orbist/coordinator under $XDG_STATE_HOME, ~/.local/state or %LOCALAPPDATA%)"
+        )]
+        #[arg(long)]
+        state: Option<PathBuf>,
+        #[arg(help = "Node key of the machine")]
+        node: String,
+        #[arg(help = "How to treat active runs")]
+        #[arg(long, value_enum, default_value_t = RetireModeArg::WaitForActiveRuns)]
+        mode: RetireModeArg,
+        #[arg(help = "Longest wait for active runs, in seconds")]
+        #[arg(long, default_value_t = orbist_engine::personal_cloud::DEFAULT_RETIRE_WAIT_SECS)]
+        wait_secs: u64,
+        #[arg(help = "Report the stages without changing anything")]
+        #[arg(long)]
+        dry_run: bool,
+        #[arg(help = "Keep the machine trusted after retirement")]
+        #[arg(long)]
+        keep_trust: bool,
+        #[arg(help = "Keep the machine listed after retirement")]
+        #[arg(long)]
+        keep_machine: bool,
+    },
+    #[command(about = "Show the progress of a retirement")]
+    Status {
+        #[arg(
+            help = "State directory (default: orbist/coordinator under $XDG_STATE_HOME, ~/.local/state or %LOCALAPPDATA%)"
+        )]
+        #[arg(long)]
+        state: Option<PathBuf>,
+        #[arg(help = "Node key of the machine")]
+        node: String,
+    },
+    #[command(about = "Stop a retirement and resume new work on the machine")]
+    Abort {
+        #[arg(
+            help = "State directory (default: orbist/coordinator under $XDG_STATE_HOME, ~/.local/state or %LOCALAPPDATA%)"
+        )]
+        #[arg(long)]
+        state: Option<PathBuf>,
+        #[arg(help = "Node key of the machine")]
+        node: String,
+    },
+    #[command(about = "Revoke a lost or compromised machine immediately")]
+    EmergencyRevoke {
+        #[arg(
+            help = "State directory (default: orbist/coordinator under $XDG_STATE_HOME, ~/.local/state or %LOCALAPPDATA%)"
+        )]
+        #[arg(long)]
+        state: Option<PathBuf>,
+        #[arg(help = "Node key of the machine")]
+        node: String,
+        #[arg(help = "Why the machine is revoked")]
+        #[arg(long)]
+        reason: String,
+    },
 }

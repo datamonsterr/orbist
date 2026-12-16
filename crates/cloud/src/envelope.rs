@@ -30,6 +30,20 @@ impl Recipient {
             .seal(&mut OsRng, bytes)
             .map_err(|_| Reason::Corrupt)
     }
+    #[must_use]
+    pub(crate) fn to_bytes(self) -> [u8; 32] {
+        orbist_trace::skip!(
+            "Recipient::to_bytes is a pure decision or conversion and the caller records the outcome"
+        );
+        self.0
+    }
+    #[must_use]
+    pub(crate) fn from_bytes(bytes: [u8; 32]) -> Self {
+        orbist_trace::skip!(
+            "Recipient::from_bytes is a pure decision or conversion and the caller records the outcome"
+        );
+        Self(bytes)
+    }
 }
 
 pub struct PrivateKey(SecretKey);

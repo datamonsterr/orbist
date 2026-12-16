@@ -98,6 +98,7 @@ pub enum Intent {
     Reasoning(ModelSlot, usize),
     Summarize(usize),
     System1(System1Config),
+    Fleet(orbist_protocol::fleet::Action),
     Reporting(bool),
     Refresh,
     Account(String, AccountChange),
@@ -151,6 +152,7 @@ pub enum Intent {
 
 #[derive(Clone, Debug)]
 pub struct PageState {
+    pub settings_error: Option<String>,
     pub tab: SettingsTab,
     pub cloud: crate::cloud::State,
     pub period: u16,
@@ -181,19 +183,32 @@ pub struct UsageView {
 
 impl PageState {
     pub(crate) fn open(&mut self, tab: SettingsTab, sources: &dyn SettingsSources) {
+        orbist_trace::skip!(
+            "PageState::open is a storage helper and its caller records the resulting transition"
+        );
         self.tab = tab;
+        self.settings_error = None;
         self.rule = RuleView::default();
         self.cloud.open(tab, sources);
     }
     pub(crate) fn has_tab_stops(&self) -> bool {
-        matches!(self.tab, SettingsTab::Models | SettingsTab::Usage)
-            || self.tab.group() == SettingsTab::Devices
+        orbist_trace::skip!(
+            "PageState::has_tab_stops is a pure read over its arguments and records nothing"
+        );
+        matches!(
+            self.tab,
+            SettingsTab::Models | SettingsTab::Usage | SettingsTab::ProjectPage(_)
+        ) || self.tab.group() == SettingsTab::Devices
     }
 }
 impl Default for PageState {
     fn default() -> Self {
+        orbist_trace::skip!(
+            "<PageState as Default>::default only builds an in-memory value and no transition happens"
+        );
         Self {
             tab: SettingsTab::General,
+            settings_error: None,
             cloud: crate::cloud::State::default(),
             period: 30,
             shown_command: None,
@@ -273,12 +288,12 @@ fn watch(sources: &dyn SettingsSources, state: &mut PageState, key: &str, index:
 }
 
 fn command(intent: &Intent, sources: &dyn SettingsSources) {
+    orbist_trace::skip!("Maps a page command to a page-state change with no side effect");
     match intent {
         Intent::RoutingMode(mode) => sources.set_routing_mode(*mode),
         Intent::Model(slot, model) => sources.set_model(*slot, model),
         Intent::Reasoning(slot, reasoning) => sources.set_reasoning(*slot, *reasoning),
         Intent::Summarize(choice) => sources.set_summarize(*choice),
-        Intent::System1(config) => sources.edit_system1(config),
         Intent::Reporting(on) => sources.set_reporting(*on),
         Intent::EndAccess(name) => sources.end_access(name),
         Intent::SetAction(name, action, on) => sources.set_action(name, action, *on),
@@ -384,8 +399,11 @@ fn toggle_menu(intent: &Intent, state: &mut PageState) {
 }
 
 pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageState) -> Effect {
+    orbist_trace::skip!("Pure page-state reducer for view navigation");
     toggle_menu(intent, state);
     match intent {
+        Intent::Fleet(action) => state.settings_error = sources.fleet_action(action).err(),
+        Intent::System1(config) => state.settings_error = sources.edit_system1(config).err(),
         Intent::Cloud(action) => state.cloud.apply(action, sources),
         Intent::Open(tab) => state.open(*tab, sources),
         Intent::Theme(..)
@@ -432,7 +450,6 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         | Intent::Model(..)
         | Intent::Reasoning(..)
         | Intent::Summarize(..)
-        | Intent::System1(..)
         | Intent::Reporting(..)
         | Intent::EndAccess(..)
         | Intent::SetAction(..)

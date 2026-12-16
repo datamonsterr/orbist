@@ -35,3 +35,66 @@ origin = "https://github.com/goat-si/goat.git"
 revision = "a577131011d3105ca2d8063fe3b2497cd123938b"
 license = "MIT"
 notice = "notices/goat-MIT.txt"
+
+[[dependency]]
+name = "goat-peer-retry"
+origin = "https://github.com/goat-si/goat.git"
+revision = "a577131011d3105ca2d8063fe3b2497cd123938b"
+license = "MIT"
+notice = "notices/goat-MIT.txt"
+
+[[dependency]]
+name = "goat-restore-isolation"
+origin = "https://github.com/goat-si/goat.git"
+revision = "a577131011d3105ca2d8063fe3b2497cd123938b"
+license = "MIT"
+notice = "notices/goat-MIT.txt"
+
+[[dependency]]
+name = "goat-caller-authority"
+origin = "https://github.com/goat-si/goat.git"
+revision = "a577131011d3105ca2d8063fe3b2497cd123938b"
+license = "MIT"
+notice = "notices/goat-MIT.txt"
+
+[[dependency]]
+name = "t3code-recovery-cap"
+origin = "https://github.com/pingdotgg/t3code.git"
+revision = "20a25f27097fd328270ea3b7a845a707da7b8166"
+license = "MIT"
+notice = "notices/t3code-MIT.txt"
+
+[[dependency]]
+name = "t3code-wake-probe"
+origin = "https://github.com/pingdotgg/t3code.git"
+revision = "20a25f27097fd328270ea3b7a845a707da7b8166"
+license = "MIT"
+notice = "notices/t3code-MIT.txt"
+
+[[dependency]]
+name = "t3code-pool-recovery"
+origin = "https://github.com/pingdotgg/t3code.git"
+revision = "20a25f27097fd328270ea3b7a845a707da7b8166"
+license = "MIT"
+notice = "notices/t3code-MIT.txt"
+
+[[dependency]]
+name = "t3code-checkout-guard"
+origin = "https://github.com/pingdotgg/t3code.git"
+revision = "20a25f27097fd328270ea3b7a845a707da7b8166"
+license = "MIT"
+notice = "notices/t3code-MIT.txt"
+
+[[dependency]]
+name = "t3code-intake-replay"
+origin = "https://github.com/pingdotgg/t3code.git"
+revision = "20a25f27097fd328270ea3b7a845a707da7b8166"
+license = "MIT"
+notice = "notices/t3code-MIT.txt"
+
+[[dependency]]
+name = "t3code-context-handoff"
+origin = "https://github.com/pingdotgg/t3code.git"
+revision = "20a25f27097fd328270ea3b7a845a707da7b8166"
+license = "MIT"
+notice = "notices/t3code-MIT.txt"

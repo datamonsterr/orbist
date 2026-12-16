@@ -30,6 +30,7 @@ fn record_only_savings_the_service_recomputes() -> anyhow::Result<()> {
     let mut limits = Config::default().limits;
     limits.schema_bytes = 1;
     enable(
+        dir.path(),
         &mut worker,
         &scope,
         &Overrides {
@@ -95,6 +96,7 @@ fn compact_tool_call_text_and_requery_the_original() -> anyhow::Result<()> {
     let mut limits = Config::default().limits;
     limits.output_bytes = 128;
     enable(
+        dir.path(),
         &mut worker,
         &scope,
         &Overrides {

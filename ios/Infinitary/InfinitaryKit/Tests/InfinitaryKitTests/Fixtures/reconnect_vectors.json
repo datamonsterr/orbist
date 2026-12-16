@@ -1,0 +1,533 @@
+{
+  "schema": "orbist-reconnect-conformance/1",
+  "provenance": "self-authored MIT test vectors for Orbist #52 plus disposable unpaired test Mac P-256 fixture from home.json",
+  "pinned_identity": {
+    "certificate_der_base64": "MIIBOjCB4KADAgECAhBnAxCw/3nm2tf+qDwF1zmJMAoGCCqGSM49BAMCMB4xHDAaBgNVBAMME0luZmluaXRhcnkgdGVzdCBNYWMwIBcNMjAwMTAxMDAwMDAwWhgPMjEyMDAxMDEwMDAwMDBaMB4xHDAaBgNVBAMME0luZmluaXRhcnkgdGVzdCBNYWMwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAASNMqG/0PjtDeJ7h5WokbwEf/gBNmaKKRTOIkJxyQCmi26rJHkB+uV7fVyb8XknFq8QgKL1RFWaVRWkcknOErIEMAoGCCqGSM49BAMCA0kAMEYCIQCZl7qYLmabquv930Ag4T4BgBmUoVzxRz556XfNHOANWgIhAPMLdOTzOU6P3a5z3gpFWjQgwG+QSZlAmz/ykHoqR5Of",
+    "expected_pin": "NVs213TzQW_dKdOOVW039h9Nu4bsdjR7LHCWjwZ3HrY",
+    "wrong_pin": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "valid_join_links": [
+      {
+        "name": "direct_and_tailnet_routes",
+        "link": "orbist://join?as=mac&at=test-mac.local%3A47623&key=NVs213TzQW_dKdOOVW039h9Nu4bsdjR7LHCWjwZ3HrY&code=s_TBKlR3oVPw8KwRbm2AJVlPhSiVq1dnoY1C9hv1x7k&also=192.168.1.20%3A47623%2C%5Bfd00%3A%3A20%5D%3A47623",
+        "expected_kind": "mac",
+        "expected_pin": "NVs213TzQW_dKdOOVW039h9Nu4bsdjR7LHCWjwZ3HrY",
+        "expected_code": "s_TBKlR3oVPw8KwRbm2AJVlPhSiVq1dnoY1C9hv1x7k",
+        "expected_addresses": [
+          "test-mac.local:47623",
+          "192.168.1.20:47623",
+          "[fd00::20]:47623"
+        ],
+        "expected_routes": [
+          "test-mac.local:47623",
+          "192.168.1.20:47623",
+          "[fd00::20]:47623"
+        ],
+        "expected_pair_url": "https://test-mac.local:47623/pair",
+        "expected_ws_url": "wss://test-mac.local:47623/connection"
+      },
+      {
+        "name": "view_link_prefers_cgnat_route",
+        "link": "orbist://join?as=view&at=192.168.1.20%3A47623&key=NVs213TzQW_dKdOOVW039h9Nu4bsdjR7LHCWjwZ3HrY&code=s_TBKlR3oVPw8KwRbm2AJVlPhSiVq1dnoY1C9hv1x7k&also=100.101.7.3%3A47623%2C192.168.1.20%3A47623",
+        "expected_kind": "view",
+        "expected_pin": "NVs213TzQW_dKdOOVW039h9Nu4bsdjR7LHCWjwZ3HrY",
+        "expected_code": "s_TBKlR3oVPw8KwRbm2AJVlPhSiVq1dnoY1C9hv1x7k",
+        "expected_addresses": [
+          "192.168.1.20:47623",
+          "100.101.7.3:47623"
+        ],
+        "expected_routes": [
+          "100.101.7.3:47623",
+          "192.168.1.20:47623"
+        ],
+        "expected_pair_url": "https://192.168.1.20:47623/pair",
+        "expected_ws_url": "wss://192.168.1.20:47623/connection"
+      }
+    ],
+    "refused_join_links": [
+      {
+        "name": "duplicate_code_param",
+        "link": "orbist://join?as=mac&at=test-mac.local%3A47623&key=NVs213TzQW_dKdOOVW039h9Nu4bsdjR7LHCWjwZ3HrY&code=s_TBKlR3oVPw8KwRbm2AJVlPhSiVq1dnoY1C9hv1x7k&code=s_TBKlR3oVPw8KwRbm2AJVlPhSiVq1dnoY1C9hv1x7k",
+        "error_kind": "damaged"
+      },
+      {
+        "name": "unknown_query_param",
+        "link": "orbist://join?as=mac&at=test-mac.local%3A47623&key=NVs213TzQW_dKdOOVW039h9Nu4bsdjR7LHCWjwZ3HrY&code=s_TBKlR3oVPw8KwRbm2AJVlPhSiVq1dnoY1C9hv1x7k&extra=1",
+        "error_kind": "damaged"
+      },
+      {
+        "name": "url_fragment_disallowed",
+        "link": "orbist://join?as=mac&at=test-mac.local%3A47623&key=NVs213TzQW_dKdOOVW039h9Nu4bsdjR7LHCWjwZ3HrY&code=s_TBKlR3oVPw8KwRbm2AJVlPhSiVq1dnoY1C9hv1x7k#frag",
+        "error_kind": "damaged"
+      },
+      {
+        "name": "wrong_scheme",
+        "link": "https://join?as=mac&at=test-mac.local%3A47623&key=NVs213TzQW_dKdOOVW039h9Nu4bsdjR7LHCWjwZ3HrY&code=s_TBKlR3oVPw8KwRbm2AJVlPhSiVq1dnoY1C9hv1x7k",
+        "error_kind": "damaged"
+      },
+      {
+        "name": "short_pin_key",
+        "link": "orbist://join?as=mac&at=test-mac.local%3A47623&key=too-short&code=s_TBKlR3oVPw8KwRbm2AJVlPhSiVq1dnoY1C9hv1x7k",
+        "error_kind": "damaged"
+      },
+      {
+        "name": "unsupported_work_role",
+        "link": "orbist://join?as=work&at=test-mac.local%3A47623&key=NVs213TzQW_dKdOOVW039h9Nu4bsdjR7LHCWjwZ3HrY&code=s_TBKlR3oVPw8KwRbm2AJVlPhSiVq1dnoY1C9hv1x7k",
+        "error_kind": "unsupported"
+      },
+      {
+        "name": "unsupported_via_relay_param",
+        "link": "orbist://join?as=mac&at=test-mac.local%3A47623&key=NVs213TzQW_dKdOOVW039h9Nu4bsdjR7LHCWjwZ3HrY&code=s_TBKlR3oVPw8KwRbm2AJVlPhSiVq1dnoY1C9hv1x7k&via=ssh",
+        "error_kind": "unsupported"
+      }
+    ],
+    "refused_addresses": [
+      "test-mac.local:0",
+      "test-mac.local:65536",
+      "user@test-mac.local:47623",
+      "test-mac.local:47623/other",
+      "test-mac.local:47623?query=x",
+      "[::1]:47623#fragment",
+      "bad/address:47623"
+    ],
+    "ed25519_proof": {
+      "secret_byte": 17,
+      "nonce_byte": 34,
+      "wrong_nonce_byte": 35,
+      "node_key": "nodekey:orbist-phone-conformance-1",
+      "tailnet_id": "tailnet-orbist-test",
+      "wrong_tailnet_id": "tailnet-foreign",
+      "device_name": "Conformance Phone",
+      "role": "phone",
+      "wrong_role": "worker",
+      "home_address": "100.101.7.3:47623",
+      "offer_id_byte": 51,
+      "offer_secret_byte": 68,
+      "expires_at": 1893456000
+    }
+  },
+  "framing": {
+    "max_frame_bytes": 67108864,
+    "contract_frames": {
+      "valid": [
+        {
+          "name": "push_tasks_board",
+          "raw": "{\"t\":\"push\",\"seq\":7,\"channel\":\"inf:tasks\",\"payload\":{\"seq\":41,\"tasks\":[{\"id\":\"t-1\",\"key\":\"INF-1\",\"projectId\":\"proj-harbour\",\"parentId\":null,\"kind\":\"work\",\"title\":\"Chart the buoys\",\"status\":\"active\",\"activity\":\"running\",\"createdAt\":1793000000001,\"startPolicy\":\"when-ready\",\"blockedBy\":[],\"waitingCardId\":null}],\"projects\":[{\"id\":\"proj-harbour\",\"name\":\"Harbour\"}]}}",
+          "kind": "push",
+          "channel": "inf:tasks",
+          "seq": 7,
+          "board_seq": 41,
+          "task_ids": ["t-1"]
+        },
+        {
+          "name": "push_tasks_delta",
+          "raw": "{\"t\":\"push\",\"seq\":8,\"channel\":\"inf:tasks:delta\",\"payload\":{\"baseSeq\":41,\"seq\":42,\"upserts\":[{\"id\":\"t-2\",\"key\":\"INF-2\",\"projectId\":\"proj-harbour\",\"parentId\":null,\"kind\":\"work\",\"title\":\"Check lantern\",\"status\":\"open\",\"createdAt\":1793000000002,\"startPolicy\":\"when-ready\",\"blockedBy\":[],\"waitingCardId\":null}],\"removed\":[],\"projects\":[{\"id\":\"proj-harbour\",\"name\":\"Harbour\"}],\"links\":{\"added\":[],\"removed\":[]}}}",
+          "kind": "push",
+          "channel": "inf:tasks:delta",
+          "seq": 8,
+          "delta_base_seq": 41,
+          "delta_seq": 42
+        },
+        {
+          "name": "result_board_ok",
+          "raw": "{\"t\":\"result\",\"id\":12,\"ok\":true,\"value\":{\"seq\":41,\"tasks\":[{\"id\":\"t-1\",\"key\":\"INF-1\",\"projectId\":\"proj-harbour\",\"parentId\":null,\"kind\":\"work\",\"title\":\"Chart the buoys\",\"status\":\"active\",\"activity\":\"running\",\"createdAt\":1793000000001,\"startPolicy\":\"when-ready\",\"blockedBy\":[],\"waitingCardId\":null}],\"projects\":[{\"id\":\"proj-harbour\",\"name\":\"Harbour\"}]}}",
+          "kind": "result",
+          "id": 12,
+          "read_channel": "inf:tasks:board",
+          "ok": true,
+          "board_seq": 41,
+          "task_ids": ["t-1"]
+        },
+        {
+          "name": "result_failure",
+          "raw": "{\"t\":\"result\",\"id\":13,\"ok\":false,\"error\":\"unavailable\"}",
+          "kind": "result",
+          "id": 13,
+          "ok": false
+        },
+        {
+          "name": "invoke_cards_list",
+          "raw": "{\"t\":\"invoke\",\"id\":1,\"channel\":\"inf:cards:list\",\"args\":[]}",
+          "kind": "invoke",
+          "id": 1,
+          "channel": "inf:cards:list"
+        }
+      ],
+      "refused_wire": [
+        {
+          "name": "not_json",
+          "raw": "not json"
+        },
+        {
+          "name": "array_not_object",
+          "raw": "[1,2,3]"
+        },
+        {
+          "name": "push_missing_seq",
+          "raw": "{\"t\":\"push\",\"channel\":\"inf:tasks\",\"payload\":{}}"
+        },
+        {
+          "name": "result_missing_ok",
+          "raw": "{\"t\":\"result\",\"id\":1,\"value\":{}}"
+        },
+        {
+          "name": "result_false_missing_error",
+          "raw": "{\"t\":\"result\",\"id\":1,\"ok\":false}"
+        }
+      ],
+      "refused_payload_decode": [
+        {
+          "name": "push_tasks_malformed_payload",
+          "raw": "{\"t\":\"push\",\"seq\":9,\"channel\":\"inf:tasks\",\"payload\":{\"not\":\"a-board\"}}",
+          "channel": "inf:tasks"
+        },
+        {
+          "name": "push_delta_malformed_payload",
+          "raw": "{\"t\":\"push\",\"seq\":10,\"channel\":\"inf:tasks:delta\",\"payload\":{\"baseSeq\":\"bad\"}}",
+          "channel": "inf:tasks:delta"
+        }
+      ]
+    },
+    "frame_parts": {
+      "valid": [
+        {
+          "name": "multibyte_utf8_three_parts",
+          "header": "{\"t\":\"parts\",\"bytes\":82}",
+          "pieces": [
+            "{\"t\":\"push\",\"seq\":8,\"channel\":\"inf:event\",\"payload\":{\"text\":\"",
+            "buoys é😀",
+            " ready\"}}"
+          ],
+          "expected": "{\"t\":\"push\",\"seq\":8,\"channel\":\"inf:event\",\"payload\":{\"text\":\"buoys é😀 ready\"}}",
+          "expected_utf8_bytes": 82
+        },
+        {
+          "name": "short_passthrough_non_parts",
+          "header": null,
+          "pieces": [
+            "{\"t\":\"push\",\"seq\":9,\"channel\":\"inf:event\",\"payload\":\"é😀\"}"
+          ],
+          "expected": "{\"t\":\"push\",\"seq\":9,\"channel\":\"inf:event\",\"payload\":\"é😀\"}",
+          "expected_utf8_bytes": 61
+        }
+      ],
+      "refused": [
+        {
+          "name": "zero_bytes_header",
+          "messages": [
+            "{\"t\":\"parts\",\"bytes\":0}"
+          ]
+        },
+        {
+          "name": "negative_bytes_header",
+          "messages": [
+            "{\"t\":\"parts\",\"bytes\":-4}"
+          ]
+        },
+        {
+          "name": "missing_bytes_header",
+          "messages": [
+            "{\"t\":\"parts\"}"
+          ]
+        },
+        {
+          "name": "exceeds_max_frame_bytes",
+          "messages": [
+            "{\"t\":\"parts\",\"bytes\":67108865}"
+          ]
+        },
+        {
+          "name": "pieces_overshoot_declared_bytes",
+          "messages": [
+            "{\"t\":\"parts\",\"bytes\":4}",
+            "{} {}"
+          ]
+        }
+      ]
+    },
+    "utf8_byte_limits": [
+      { "text": "aaaaaaaaaaaa", "limit": 12, "over_limit": false },
+      { "text": "aaaaaaaaaaaaa", "limit": 12, "over_limit": true },
+      { "text": "éééééé", "limit": 12, "over_limit": false },
+      { "text": "éééééééééééé", "limit": 12, "over_limit": true },
+      { "text": "😀😀😀", "limit": 12, "over_limit": false },
+      { "text": "😀😀😀😀", "limit": 12, "over_limit": true }
+    ],
+    "protocol_window": {
+      "view_floor": 15,
+      "home_major": 16,
+      "refused_view_majors": [14, 17],
+      "accepted_view_majors": [15, 16],
+      "refused_worker_majors": [14, 15, 17],
+      "accepted_worker_majors": [16]
+    }
+  },
+  "path_precedence": {
+    "tailscale_lead_ms": 1500,
+    "private_lead_ms": 500,
+    "is_private_cases": [
+      { "address": "100.64.0.1:47623", "expected": true },
+      { "address": "100.127.255.254:47623", "expected": true },
+      { "address": "100.101.7.3:47623", "expected": true },
+      { "address": "100.63.255.254:47623", "expected": false },
+      { "address": "100.128.0.1:47623", "expected": false },
+      { "address": "100.064.0.1:47623", "expected": false },
+      { "address": "100.64.example:47623", "expected": false },
+      { "address": "192.168.1.20:47623", "expected": false },
+      { "address": "orbist-mac.tail1234.ts.net:47623", "expected": false }
+    ],
+    "is_tailscale_cases": [
+      { "address": "100.64.0.1:47623", "expected": true },
+      { "address": "100.99.161.42:8443", "expected": true },
+      { "address": "orbist-mac.tail1234.ts.net:47623", "expected": true },
+      { "address": "ORBIST-MAC.TAIL1234.TS.NET.:47623", "expected": true },
+      { "address": "192.168.1.20:47623", "expected": false },
+      { "address": "test-mac.local:47623", "expected": false },
+      { "address": "evil-ts.net:47623", "expected": false }
+    ],
+    "preferred_cases": [
+      {
+        "name": "cgnat_private_first_deduped_and_invalid_dropped",
+        "input": [
+          "bad/address",
+          "test-mac.local:47623",
+          "192.168.1.20:47623",
+          "100.101.7.3:47623",
+          "test-mac.local:47623",
+          "100.64.example:47623",
+          "100.128.1.2:47623"
+        ],
+        "expected": [
+          "100.101.7.3:47623",
+          "test-mac.local:47623",
+          "192.168.1.20:47623",
+          "100.64.example:47623",
+          "100.128.1.2:47623"
+        ],
+        "expected_tailscale": [
+          "100.101.7.3:47623"
+        ]
+      },
+      {
+        "name": "cgnat_before_magicdns_and_lan",
+        "input": [
+          "192.168.1.10:8443",
+          "orbist-mac.tail1234.ts.net:8443",
+          "100.99.161.42:8443",
+          "mac-mini.local:8443"
+        ],
+        "expected": [
+          "100.99.161.42:8443",
+          "192.168.1.10:8443",
+          "orbist-mac.tail1234.ts.net:8443",
+          "mac-mini.local:8443"
+        ],
+        "expected_tailscale": [
+          "100.99.161.42:8443",
+          "orbist-mac.tail1234.ts.net:8443"
+        ]
+      }
+    ],
+    "dial_schedules": [
+      {
+        "name": "direct_and_tailscale_enabled",
+        "addresses": [
+          "192.168.1.10:8443",
+          "orbist-mac.tail1234.ts.net:8443",
+          "100.99.161.42:8443"
+        ],
+        "tailscale_enabled": true,
+        "expected_attempts": [
+          { "address": "100.99.161.42:8443", "delay_ms": 0, "over_tailscale": false },
+          { "address": "192.168.1.10:8443", "delay_ms": 500, "over_tailscale": false },
+          { "address": "orbist-mac.tail1234.ts.net:8443", "delay_ms": 500, "over_tailscale": false },
+          { "address": "100.99.161.42:8443", "delay_ms": 1500, "over_tailscale": true },
+          { "address": "orbist-mac.tail1234.ts.net:8443", "delay_ms": 1500, "over_tailscale": true }
+        ]
+      },
+      {
+        "name": "tailscale_disabled_direct_only",
+        "addresses": [
+          "192.168.1.10:8443",
+          "orbist-mac.tail1234.ts.net:8443"
+        ],
+        "tailscale_enabled": false,
+        "expected_attempts": [
+          { "address": "192.168.1.10:8443", "delay_ms": 0, "over_tailscale": false },
+          { "address": "orbist-mac.tail1234.ts.net:8443", "delay_ms": 0, "over_tailscale": false }
+        ]
+      }
+    ],
+    "standby_list_filtering": {
+      "raw": [
+        {
+          "deviceId": "mini",
+          "name": "Mac mini",
+          "pin": "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm",
+          "listens": ["192.168.1.30:47624", "100.101.4.7:47624", "bad/addr"]
+        },
+        {
+          "deviceId": "broken",
+          "name": "Missing pin",
+          "listens": ["192.168.1.31:47624"]
+        },
+        {
+          "deviceId": "short-pin",
+          "name": "Short pin",
+          "pin": "short",
+          "listens": ["192.168.1.32:47624"]
+        }
+      ],
+      "expected_ids": ["mini"],
+      "expected_first_listens": ["100.101.4.7:47624", "192.168.1.30:47624"]
+    }
+  },
+  "cursor_and_generation": {
+    "generation_fencing": {
+      "initial_mac": {
+        "addresses": ["192.168.1.20:47213"],
+        "pin": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "deviceID": "phone-conformance",
+        "name": "MacBook Pro"
+      },
+      "takeover_id_a": "7e6d5c4b-3a2f-4e1d-9c8b-7a6f5e4d3c2b",
+      "takeover_id_b": "5c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f",
+      "cases": [
+        {
+          "name": "initial_home_accepts_generation_1",
+          "known_home_number": null,
+          "known_takeover": null,
+          "welcome_home_number": 1,
+          "welcome_takeover": null,
+          "accepted": true,
+          "second_home": false
+        },
+        {
+          "name": "takeover_advances_to_generation_2",
+          "known_home_number": null,
+          "known_takeover": null,
+          "welcome_home_number": 2,
+          "welcome_takeover": "7e6d5c4b-3a2f-4e1d-9c8b-7a6f5e4d3c2b",
+          "accepted": true,
+          "second_home": false
+        },
+        {
+          "name": "refuse_stale_generation_1_after_2",
+          "known_home_number": 2,
+          "known_takeover": "7e6d5c4b-3a2f-4e1d-9c8b-7a6f5e4d3c2b",
+          "welcome_home_number": 1,
+          "welcome_takeover": null,
+          "accepted": false,
+          "second_home": false
+        },
+        {
+          "name": "refuse_omitted_home_number_after_2",
+          "known_home_number": 2,
+          "known_takeover": "7e6d5c4b-3a2f-4e1d-9c8b-7a6f5e4d3c2b",
+          "welcome_home_number": null,
+          "welcome_takeover": null,
+          "accepted": false,
+          "second_home": false
+        },
+        {
+          "name": "refuse_competing_second_home_same_generation",
+          "known_home_number": 2,
+          "known_takeover": "7e6d5c4b-3a2f-4e1d-9c8b-7a6f5e4d3c2b",
+          "welcome_home_number": 2,
+          "welcome_takeover": "5c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f",
+          "accepted": false,
+          "second_home": true
+        },
+        {
+          "name": "accept_same_home_same_takeover",
+          "known_home_number": 2,
+          "known_takeover": "7e6d5c4b-3a2f-4e1d-9c8b-7a6f5e4d3c2b",
+          "welcome_home_number": 2,
+          "welcome_takeover": "7e6d5c4b-3a2f-4e1d-9c8b-7a6f5e4d3c2b",
+          "accepted": true,
+          "second_home": false
+        },
+        {
+          "name": "move_to_generation_3_clears_takeover",
+          "known_home_number": 2,
+          "known_takeover": "7e6d5c4b-3a2f-4e1d-9c8b-7a6f5e4d3c2b",
+          "welcome_home_number": 3,
+          "welcome_takeover": null,
+          "accepted": true,
+          "second_home": false
+        }
+      ]
+    },
+    "board_deltas": {
+      "base_board": {
+        "seq": 10,
+        "tasks": [
+          {
+            "id": "t-1",
+            "key": "INF-1",
+            "projectId": "proj-harbour",
+            "parentId": null,
+            "kind": "work",
+            "title": "Chart the buoys",
+            "status": "active",
+            "activity": "running",
+            "createdAt": 1793000000001,
+            "startPolicy": "when-ready",
+            "blockedBy": [],
+            "waitingCardId": null
+          }
+        ],
+        "projects": [
+          { "id": "proj-harbour", "name": "Harbour" }
+        ]
+      },
+      "contiguous_delta": {
+        "baseSeq": 10,
+        "seq": 11,
+        "upserts": [
+          {
+            "id": "t-2",
+            "key": "INF-2",
+            "projectId": "proj-harbour",
+            "parentId": null,
+            "kind": "work",
+            "title": "Check lantern",
+            "status": "open",
+            "createdAt": 1793000000002,
+            "startPolicy": "when-ready",
+            "blockedBy": [],
+            "waitingCardId": null
+          }
+        ],
+        "removed": [],
+        "projects": [
+          { "id": "proj-harbour", "name": "Harbour" }
+        ],
+        "links": { "added": [], "removed": [] }
+      },
+      "stale_delta": {
+        "baseSeq": 9,
+        "seq": 10,
+        "upserts": [],
+        "removed": ["t-1"],
+        "projects": [
+          { "id": "proj-harbour", "name": "Harbour" }
+        ],
+        "links": { "added": [], "removed": [] }
+      },
+      "gap_delta": {
+        "baseSeq": 12,
+        "seq": 13,
+        "upserts": [],
+        "removed": [],
+        "projects": [
+          { "id": "proj-harbour", "name": "Harbour" }
+        ],
+        "links": { "added": [], "removed": [] }
+      },
+      "expected_after_contiguous_seq": 11,
+      "expected_after_contiguous_task_ids": ["t-1", "t-2"],
+      "expected_after_stale_seq": 10,
+      "expected_after_stale_task_ids": ["t-1"]
+    }
+  }
+}

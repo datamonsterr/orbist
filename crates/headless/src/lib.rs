@@ -1,5 +1,6 @@
 pub mod access;
 mod args;
+mod enroll;
 mod local;
 mod loopback;
 mod mcp;
@@ -19,8 +20,10 @@ pub mod system1;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 mod tools;
+mod transfer;
 mod update;
 mod view;
+mod worker;
 
 use std::ffi::OsString;
 use std::io;

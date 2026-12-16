@@ -9,24 +9,36 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use orbist_engine::execution::{self, Platform, Programs, ToolServer, service_unit};
+use orbist_engine::{
+    execution::{self, Platform, Programs, ToolServer, service_unit},
+    personal_cloud::{
+        FleetProfile, RetirementMode, RetirementOptions, abort_retirement,
+        emergency_revoke_machine, preview_retirement, retire_machine, retirement_status,
+    },
+    work::repository_identity,
+};
 use orbist_fleet::{
     Coordinator, CoordinatorError, Device, Durable, Link, Relay, Remote, Replica, ReplicaError,
-    Replicated, SessionError, Tick, Topology, Watchdog, route, serve, serve_replica,
+    Replicated, SessionError, Tick, Topology, Watchdog,
+    enrollment::{EnrollmentResponse, EnrollmentRetrievalOp},
+    route, serve, serve_replica,
 };
 use orbist_net::{
-    Connection, EmbeddedConfig, EmbeddedNode, LocalApi, NetError, SystemNode, TailnetNode,
-    TailscaleTransport, Transport,
+    Connection, Direct, EmbeddedConfig, EmbeddedNode, KeyedTransport, LocalApi, NetError,
+    RelayEndpoint, Roster, SystemNode, TailnetNode, TailscaleTransport, Transport,
 };
 use orbist_protocol::{
     DeviceControl, HomePin, LocalReply, LocalRequest, NodeKey, PairingOffer, PeerIdentity,
-    ProtocolError, TailnetId, Timestamp,
+    ProtocolError, Refusal, TailnetId, Timestamp, workload,
 };
 use orbist_store::{Store, StoreError};
 
 use crate::{
-    args::{Cli, Command, NodeArgs, NodeKind, Offer, Peer, ServicePlatform},
-    local,
+    args::{
+        Cli, Command, EnrollArgs, NodeArgs, NodeKind, Offer, Peer, RelayArg, RetireAction,
+        RetireModeArg, ServicePlatform,
+    },
+    enroll, local,
     loopback::LoopbackNode,
     mcp,
     phone::{self, Gate, Hosted, Posting, Whois},
@@ -34,7 +46,9 @@ use crate::{
     service::Service,
     staged::{Batch, Staged},
     state::{self, StateError},
+    transfer,
     update::{self, Fleet, Restart, Updater, Workers},
+    worker::{self, Worker},
 };
 
 const DEFAULT_PORT: u16 = 4100;
@@ -134,14 +148,46 @@ fn print_unit(platform: ServicePlatform, arguments: &[String]) -> Result<(), Run
     Ok(())
 }
 
+fn store_system1_token(state: Option<PathBuf>, name: &str, remove: bool) -> Result<(), RunError> {
+    use std::io::{IsTerminal, Read};
+    orbist_trace::skip!("Stores a system1 credential, so nothing about it may be recorded");
+    let directory = state::directory(state, "coordinator")?;
+    let token = if remove {
+        None
+    } else {
+        let stdin = io::stdin();
+        if stdin.is_terminal() {
+            return Err(
+                io::Error::other("Pipe the token through stdin from a secret manager.").into(),
+            );
+        }
+        let mut raw = zeroize::Zeroizing::new(String::new());
+        stdin.lock().take(4099).read_to_string(&mut raw)?;
+        if raw.len() > 4098 {
+            return Err(io::Error::other("API token too long.").into());
+        }
+        let single = raw
+            .strip_suffix("\r\n")
+            .or_else(|| raw.strip_suffix('\n'))
+            .unwrap_or(&raw);
+        Some(single.to_owned())
+    };
+    Ok(execution::provider::store_token(&directory, name, token)?)
+}
+
 pub(crate) async fn run(
     cli: Cli,
     service_prefix: &[&str],
     restart: Restart,
     open_cloud: crate::OpenCloud,
 ) -> Result<(), RunError> {
-    orbist_trace::skip!("lib.rs records headless.started, finished and failed for the command");
+    orbist_trace::skip!("CLI dispatch that hands off to the traced command handlers");
     let (node, task) = match cli.command {
+        Command::System1Token {
+            state,
+            name,
+            remove,
+        } => return store_system1_token(state, &name, remove),
         Command::ServiceUnit {
             platform,
             arguments,
@@ -175,8 +221,39 @@ pub(crate) async fn run(
         | Command::ForgetDesktop { .. }
         | Command::RemoteKey { .. }
         | Command::RemoteJoin { .. }
+        | Command::RemoteRoutes { .. }
         | Command::RemoteLeave { .. }
         | Command::Remote { .. }) => return desktop(command).await,
+        Command::WorkerConfigure {
+            state,
+            folder,
+            project,
+            driver,
+            account,
+            repository,
+            revision,
+            grants,
+        } => {
+            let directory = state::directory(state, "worker")?;
+            let canonical = std::fs::canonicalize(&folder)?;
+            let repository = match repository {
+                Some(repository) => repository,
+                None => repository_identity(&canonical)?,
+            };
+            let account = account.unwrap_or_else(|| format!("system-{driver}"));
+            let profile = workload::Profile {
+                project,
+                repository,
+                revision,
+                driver,
+                account,
+                grants,
+            };
+            worker::configure(&directory.join("worker"), &canonical, &profile)?;
+            return Ok(());
+        }
+        Command::Enroll(args) => return run_enroll(args).await,
+        Command::Retire { action } => return run_retire(action),
         Command::Standby(follower) | Command::Witness(follower) => {
             let (home, peers) = (follower.home, follower.peers);
             (follower.node, Task::Follow { home, peers })
@@ -192,7 +269,7 @@ pub(crate) async fn run(
             (node, Task::Work { offer, once })
         }
     };
-    start_node(node, task, service_prefix, restart, open_cloud).await
+    Box::pin(start_node(node, task, service_prefix, restart, open_cloud)).await
 }
 
 async fn start_node(
@@ -231,6 +308,8 @@ async fn start_node(
         updater,
         phone: node.phone_listen,
         remote: node.remote_listen,
+        remote_relays: relay_endpoints(node.remote_relays.clone()),
+        enroll_listen: node.enroll_listen,
         whois: Some(Arc::new(|_| Box::pin(async { None }))),
         relay: node
             .phone_relay
@@ -760,8 +839,21 @@ struct Agents {
     updater: Option<Arc<Updater>>,
     phone: Option<SocketAddr>,
     remote: Option<SocketAddr>,
+    remote_relays: Vec<RelayEndpoint>,
+    enroll_listen: Option<SocketAddr>,
     whois: Option<Whois>,
     relay: Option<Posting>,
+}
+
+fn relay_endpoints(relays: Vec<RelayArg>) -> Vec<RelayEndpoint> {
+    orbist_trace::skip!(
+        "relay_endpoints is a pure decision or conversion and the caller records the outcome"
+    );
+    relays
+        .into_iter()
+        .enumerate()
+        .map(|(index, relay)| relay.into_endpoint(index == 0))
+        .collect()
 }
 
 struct Home<'a> {
@@ -773,6 +865,9 @@ struct Home<'a> {
 }
 
 async fn desktop(command: Command) -> Result<(), RunError> {
+    orbist_trace::skip!(
+        "Desktop entry point that wires services together; services trace their own transitions"
+    );
     match command {
         Command::RequestDesktop {
             state,
@@ -791,7 +886,47 @@ async fn desktop(command: Command) -> Result<(), RunError> {
             println!("{}", remote::fingerprint(&state)?);
             Ok(())
         }
-        Command::RemoteJoin { state, link, ssh } => Ok(remote::join(&state, &link, ssh.chosen())?),
+        Command::RemoteJoin {
+            state,
+            link,
+            ssh,
+            relays,
+            no_relay,
+        } => Ok(remote::join_with_routes(
+            &state,
+            &link,
+            ssh.chosen(),
+            relay_endpoints(relays),
+            !no_relay,
+        )?),
+        Command::RemoteRoutes {
+            state,
+            ssh,
+            relays,
+            relay_enabled,
+        } => {
+            let chosen_ssh = ssh.chosen();
+            if chosen_ssh.is_none()
+                && relays.is_empty()
+                && let Some(enabled) = relay_enabled
+            {
+                return Ok(remote::set_relay_enabled(&state, enabled)?);
+            }
+            let current = remote::saved_routes(&state)?;
+            let next_ssh = chosen_ssh.or(current.ssh);
+            let next_relays = if relays.is_empty() {
+                current.relays
+            } else {
+                relay_endpoints(relays)
+            };
+            let next_enabled = relay_enabled.unwrap_or(current.relay_enabled);
+            Ok(remote::configure_routes(
+                &state,
+                next_ssh,
+                next_relays,
+                next_enabled,
+            )?)
+        }
         Command::RemoteLeave { state } => Ok(remote::leave(&state)?),
         Command::Remote { state, .. } => Ok(remote::proxy(&state).await?),
         _ => Ok(()),
@@ -825,12 +960,68 @@ fn issue_offers(coordinator: &mut Coordinator, offers: Vec<Offer>) -> Result<(),
     Ok(())
 }
 
+async fn coordinate_heartbeat<T: Transport>(
+    transport: &T,
+    coordinator: &mut Coordinator,
+    agents: &Agents,
+    workers: &mut Workers,
+    standbys: &mut Vec<Peer>,
+    pins: &mut Vec<HomePin>,
+) {
+    orbist_trace::skip!("Frequent coordinator heartbeat tick");
+    if let Err(error) = orbist_engine::desktop::resume_pools(coordinator, now().0 / 1000) {
+        eprintln!("cannot resume held account turns: {error}");
+    }
+    if let Some(updater) = &agents.updater
+        && let Err(error) = updater.lead_workers(coordinator, workers)
+    {
+        eprintln!("cannot ask the workers to update: {error}");
+    }
+    if !standbys.is_empty() {
+        pin(transport, standbys, pins).await;
+        coordinator.set_standbys(pins.clone());
+    }
+}
+
+async fn open_phones(
+    agents: &Agents,
+    tailnet: std::net::IpAddr,
+    directory: &Path,
+    coordinator: &Coordinator,
+    service: &mut Service,
+) -> Result<
+    (
+        Option<Gate>,
+        Option<tokio::sync::mpsc::Receiver<phone::Job>>,
+    ),
+    RunError,
+> {
+    orbist_trace::skip!(
+        "open_phones is a storage helper and its caller records the resulting transition"
+    );
+    let gate = agents.whois.clone().map(|whois| Gate {
+        listen: agents.phone,
+        tailnet,
+        whois,
+        relay: agents.relay.clone(),
+        announce: true,
+    });
+    let phones = match &gate {
+        Some(gate) if agents.phone.is_some() || phone::wanted(coordinator) => {
+            Some(gate.open(directory, service).await?)
+        }
+        _ => None,
+    };
+    Ok((gate, phones))
+}
+
 async fn coordinate<T: Transport>(
     transport: &T,
     home: Home<'_>,
     offers: Vec<Offer>,
     replica: Option<Replicating<'_>>,
 ) -> Result<(), RunError> {
+    orbist_trace::skip!("Coordinator loop; the handlers it calls trace each transition");
     let (mut coordinator, mut standbys) = (home.coordinator, home.standbys);
     let (directory, agents) = (home.directory, home.agents);
     let mut pins = Vec::new();
@@ -840,8 +1031,8 @@ async fn coordinate<T: Transport>(
     let (mut service, mut reports) = Service::start(
         &mut coordinator,
         directory.to_owned(),
-        agents.programs,
-        agents.actions,
+        agents.programs.clone(),
+        agents.actions.clone(),
         home.batch,
         (agents.open_cloud)(directory)?,
     )?;
@@ -849,23 +1040,20 @@ async fn coordinate<T: Transport>(
     let desktops = remote::Gate {
         listen: agents.remote,
         tailnet: transport.local_address().ip(),
+        relays: agents.remote_relays.clone(),
     };
     desktops
         .reach(directory, &coordinator, &callers, &mut service, None)
         .await?;
-    let gate = agents.whois.map(|whois| Gate {
-        listen: agents.phone,
-        tailnet: transport.local_address().ip(),
-        whois,
-        relay: agents.relay.clone(),
-        announce: true,
-    });
-    let mut phones = match &gate {
-        Some(gate) if agents.phone.is_some() || phone::wanted(&coordinator) => {
-            Some(gate.open(directory, &mut service).await?)
-        }
-        _ => None,
-    };
+    let mut enroll_calls = open_enrollment(directory, agents.enroll_listen).await?;
+    let (gate, mut phones) = open_phones(
+        &agents,
+        transport.local_address().ip(),
+        directory,
+        &coordinator,
+        &mut service,
+    )
+    .await?;
     println!("listening {}", transport.local_address());
     let mut accepting = std::pin::pin!(transport.accept());
     let mut beat = tokio::time::interval(HEARTBEAT_INTERVAL);
@@ -889,19 +1077,21 @@ async fn coordinate<T: Transport>(
                 job(&mut coordinator, &mut service);
                 service.advance(&mut coordinator);
             }
+            Some((request, reply)) = next_enrollment(&mut enroll_calls) => {
+                reply.send(enroll::handle_wire_request(&mut coordinator, request, now())).ok();
+            }
             Some((request, reply, caller)) = calls.recv() => {
                 if request == LocalRequest::Shutdown {
                     reply.send(LocalReply::Done).ok();
                     return Ok(());
                 }
-                if let Some(gate) = &gate
-                    && phones.is_none()
-                {
+                if let Some(gate) = &gate && phones.is_none() {
                     phones = gate.open_on_request(directory, &mut service, &request).await;
                 }
-                let asked = Some(&request);
-                let reached = desktops.reach(directory, &coordinator, &callers, &mut service, asked);
-                if let Err(error) = reached.await {
+                if let Err(error) = desktops
+                    .reach(directory, &coordinator, &callers, &mut service, Some(&request))
+                    .await
+                {
                     eprintln!("remote: cannot listen: {error}");
                 }
                 service.handle_as(&mut coordinator, request, reply, &caller);
@@ -910,15 +1100,15 @@ async fn coordinate<T: Transport>(
             Some(report) = reports.recv() => service.take(&mut coordinator, report),
             _ = beat.tick() => {
                 heartbeat = true;
-                if let Some(updater) = &agents.updater
-                    && let Err(error) = updater.lead_workers(&mut coordinator, &mut workers)
-                {
-                    eprintln!("cannot ask the workers to update: {error}");
-                }
-                if !standbys.is_empty() {
-                    pin(transport, &mut standbys, &mut pins).await;
-                    coordinator.set_standbys(pins.clone());
-                }
+                coordinate_heartbeat(
+                    transport,
+                    &mut coordinator,
+                    &agents,
+                    &mut workers,
+                    &mut standbys,
+                    &mut pins,
+                )
+                .await;
             }
         }
         if replica.is_some_and(|role| role.deposed()) {
@@ -1004,9 +1194,37 @@ async fn work<T: Transport>(
     let mut device = Device::persistent(state::device_key(directory)?, offer.role, ledger)?;
     device.accept_offer(offer);
     device.set_drivers(execution::reports(&execution::discover(&agents.programs)));
+    let root = directory.join("worker");
+    let mut worker = if device.role().runs_work() {
+        let node = transport.local_identity().node_key.clone();
+        let worker = Worker::open(&root, &agents.programs, &node)?;
+        transfer::cleanup(&root)?;
+        Some(worker)
+    } else {
+        None
+    };
     let mut enrolled = false;
     loop {
-        match device.sync(transport).await {
+        let synced = match worker.as_mut() {
+            Some(worker) => {
+                let poll = worker.poll(&mut device, now().0)?;
+                match device.sync_work(transport, Some(&poll)).await {
+                    Ok(batch) => {
+                        if let Some(batch) = batch {
+                            let offered = batch.order.is_some();
+                            worker.receive(&mut device, batch)?;
+                            if offered && worker.awaiting_launch() {
+                                continue;
+                            }
+                        }
+                        Ok(())
+                    }
+                    Err(error) => Err(error),
+                }
+            }
+            None => device.sync(transport).await,
+        };
+        match synced {
             Ok(()) => {
                 connection("connected");
                 if !enrolled {
@@ -1024,7 +1242,9 @@ async fn work<T: Transport>(
                     SessionError::NotLeader { .. } => "not_leader",
                     _ => "disconnected",
                 });
-                if once || matches!(error, SessionError::Refused(_)) {
+                if once
+                    || matches!(error, SessionError::Refused(reason) if !matches!(reason, Refusal::StorageUnavailable | Refusal::StaleGeneration))
+                {
                     return Err(error.into());
                 }
                 eprintln!("{error}");
@@ -1039,4 +1259,291 @@ fn now() -> Timestamp {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default();
     Timestamp(u64::try_from(since_epoch.as_millis()).unwrap_or(u64::MAX))
+}
+
+type EnrollCall = (
+    enroll::EnrollWireRequest,
+    tokio::sync::oneshot::Sender<enroll::EnrollWireReply>,
+);
+
+async fn open_enrollment(
+    directory: &Path,
+    address: Option<SocketAddr>,
+) -> Result<Option<tokio::sync::mpsc::Receiver<EnrollCall>>, RunError> {
+    orbist_trace::skip!(
+        "open_enrollment is a storage helper and its caller records the resulting transition"
+    );
+    match address {
+        Some(address) => Ok(Some(listen_enrollment(directory, address).await?)),
+        None => Ok(None),
+    }
+}
+
+async fn listen_enrollment(
+    directory: &Path,
+    address: SocketAddr,
+) -> Result<tokio::sync::mpsc::Receiver<EnrollCall>, RunError> {
+    orbist_trace::skip!(
+        "Enrollment listener loop; accepted enrollments are traced in finish_enroll"
+    );
+    let key = remote::device_key(directory)?;
+    let pin = key.fingerprint()?;
+    let identity = remote::keyed(&pin, "home");
+    let transport =
+        Arc::new(KeyedTransport::bind(Direct, identity, key, Roster::default(), address).await?);
+    println!("enroll {}", transport.local_address());
+    let (sender, receiver) = tokio::sync::mpsc::channel::<EnrollCall>(32);
+    tokio::spawn(async move {
+        loop {
+            match transport.accept_unverified().await {
+                Ok(mut connection) => {
+                    let sender = sender.clone();
+                    tokio::spawn(async move {
+                        while let Ok(request) =
+                            enroll::recv_enroll_frame::<enroll::EnrollWireRequest>(&mut connection)
+                                .await
+                        {
+                            let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
+                            if sender.send((request, reply_tx)).await.is_err() {
+                                return;
+                            }
+                            let Ok(reply) = reply_rx.await else {
+                                return;
+                            };
+                            if enroll::send_enroll_frame(&mut connection, &reply)
+                                .await
+                                .is_err()
+                            {
+                                return;
+                            }
+                        }
+                    });
+                }
+                Err(error) => {
+                    eprintln!("enroll: {error}");
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                }
+            }
+        }
+    });
+    Ok(receiver)
+}
+
+async fn next_enrollment(
+    receiver: &mut Option<tokio::sync::mpsc::Receiver<EnrollCall>>,
+) -> Option<EnrollCall> {
+    orbist_trace::skip!("Waits for the next enrollment request in a loop");
+    match receiver {
+        Some(receiver) => receiver.recv().await,
+        None => std::future::pending().await,
+    }
+}
+
+async fn finish_enroll<C: Connection>(
+    directory: &Path,
+    connection: &mut C,
+    prepared: enroll::PreparedEnrollment,
+    claim: bool,
+    status: bool,
+) -> Result<(), RunError> {
+    orbist_trace::event!("enroll.finished");
+    match prepared {
+        enroll::PreparedEnrollment::Created { state, request } => {
+            let response = enroll::exchange_wire_request(
+                connection,
+                &enroll::EnrollWireRequest::Submit(request),
+            )
+            .await
+            .map_err(io::Error::other)?;
+            println!(
+                "{}",
+                serde_json::to_string(&serde_json::json!({
+                    "request_id": state.request_id,
+                    "compare_code": state.compare_code,
+                    "worker_fingerprint": state.worker_fingerprint,
+                    "response": response,
+                }))
+                .map_err(io::Error::other)?
+            );
+        }
+        enroll::PreparedEnrollment::Resumed(mut pending) => {
+            let op = if claim && !status {
+                EnrollmentRetrievalOp::Claim
+            } else {
+                EnrollmentRetrievalOp::Status
+            };
+            let retrieval = enroll::build_retrieval(directory, &pending, op, "keyed", now())
+                .map_err(io::Error::other)?;
+            let response = enroll::exchange_wire_request(
+                connection,
+                &enroll::EnrollWireRequest::Retrieve(Box::new(retrieval)),
+            )
+            .await
+            .map_err(io::Error::other)?;
+            let output = match response {
+                EnrollmentResponse::Status { .. } => {
+                    enroll::apply_status_update(directory, &mut pending, &response)
+                        .map_err(io::Error::other)?;
+                    serde_json::json!({
+                        "request_id": pending.request_id,
+                        "compare_code": pending.compare_code,
+                        "phase": pending.phase,
+                        "response": response,
+                    })
+                }
+                EnrollmentResponse::Handoff(handoff) => serde_json::json!({
+                    "request_id": pending.request_id,
+                    "role": handoff.role,
+                    "token": handoff.offer.to_token()?,
+                }),
+                EnrollmentResponse::Submitted { .. } => {
+                    serde_json::to_value(&response).map_err(io::Error::other)?
+                }
+            };
+            println!(
+                "{}",
+                serde_json::to_string(&output).map_err(io::Error::other)?
+            );
+        }
+    }
+    Ok(())
+}
+
+async fn run_enroll(args: EnrollArgs) -> Result<(), RunError> {
+    orbist_trace::skip!("CLI wrapper whose enrollment completion is traced in finish_enroll");
+    let EnrollArgs {
+        state,
+        home,
+        pin,
+        name,
+        role,
+        status,
+        claim,
+        clear,
+    } = args;
+    let directory = state::directory(state, "worker")?;
+    if clear {
+        enroll::clear(&directory)?;
+        return Ok(());
+    }
+    let existing = enroll::load(&directory)?;
+    let (home_addr, home_pin, device_name) = match existing.as_ref() {
+        Some(pending) => (
+            home.or_else(|| pending.home_addresses.first().copied())
+                .ok_or_else(|| io::Error::other("missing --home address"))?,
+            pin.unwrap_or_else(|| pending.home_fingerprint.clone()),
+            name.unwrap_or_else(|| pending.device_name.clone()),
+        ),
+        None => (
+            home.ok_or_else(|| io::Error::other("missing --home address"))?,
+            pin.ok_or_else(|| io::Error::other("missing --pin home fingerprint"))?,
+            name.unwrap_or_else(|| "worker".to_owned()),
+        ),
+    };
+    enroll::plan_enrollment_routes(
+        &home_pin,
+        &[enroll::RouteCandidate::Direct { address: home_addr }],
+    )
+    .map_err(io::Error::other)?;
+    let mut config =
+        enroll::PrepareConfig::worker_default(device_name, home_pin.clone(), vec![home_addr]);
+    config.requested_role = role;
+    let prepared =
+        enroll::prepare_or_resume(&directory, &config, now()).map_err(io::Error::other)?;
+    let key = remote::device_key(&directory)?;
+    let own_pin = key.fingerprint()?;
+    let home_identity = remote::keyed(&home_pin, "home");
+    let roster = Roster::default();
+    roster.trust(home_pin, home_identity.clone());
+    let transport = KeyedTransport::bind(
+        Direct,
+        remote::keyed(&own_pin, &config.device_name),
+        key,
+        roster,
+        SocketAddr::from(([127, 0, 0, 1], 0)),
+    )
+    .await?;
+    let mut connection = transport.connect(home_addr, &home_identity).await?;
+    finish_enroll(&directory, &mut connection, prepared, claim, status).await
+}
+
+fn open_coordinator_store(state: Option<PathBuf>) -> Result<Coordinator, RunError> {
+    orbist_trace::skip!(
+        "open_coordinator_store is a storage helper and its caller records the resulting transition"
+    );
+    let directory = state::directory(state, "coordinator")?;
+    let pin = remote::fingerprint(&directory)?;
+    let store = Store::open(&directory.join("orbist.redb"))?;
+    let coordinator = Coordinator::restore(
+        remote::keyed(&pin, "coordinator"),
+        SocketAddr::from(([127, 0, 0, 1], 0)),
+        store,
+    )?;
+    Ok(coordinator)
+}
+
+fn run_retire(action: RetireAction) -> Result<(), RunError> {
+    orbist_trace::event!("retire.command");
+    let output = match action {
+        RetireAction::Preview { state, node } => {
+            let home = open_coordinator_store(state)?;
+            let preview = preview_retirement(&home, &NodeKey(node), &FleetProfile::default())
+                .map_err(io::Error::other)?;
+            serde_json::to_string(&preview).map_err(io::Error::other)?
+        }
+        RetireAction::Start {
+            state,
+            node,
+            mode,
+            wait_secs,
+            dry_run,
+            keep_trust,
+            keep_machine,
+        } => {
+            let mut home = open_coordinator_store(state)?;
+            let options = RetirementOptions {
+                mode: match mode {
+                    RetireModeArg::WaitForActiveRuns => RetirementMode::WaitForActiveRuns,
+                    RetireModeArg::FailIfBusy => RetirementMode::FailIfBusy,
+                    RetireModeArg::InterruptAndStop => RetirementMode::InterruptAndStop,
+                },
+                wait_timeout_secs: wait_secs,
+                revoke_trust: !keep_trust,
+                forget_machine: !keep_machine,
+            };
+            let record = retire_machine(
+                &mut home,
+                &NodeKey(node),
+                options,
+                &FleetProfile::default(),
+                dry_run,
+                now().0,
+            )
+            .map_err(io::Error::other)?;
+            serde_json::to_string(&record).map_err(io::Error::other)?
+        }
+        RetireAction::Status { state, node } => {
+            let home = open_coordinator_store(state)?;
+            let status = retirement_status(&home, &NodeKey(node)).map_err(io::Error::other)?;
+            serde_json::to_string(&status).map_err(io::Error::other)?
+        }
+        RetireAction::Abort { state, node } => {
+            let mut home = open_coordinator_store(state)?;
+            let record =
+                abort_retirement(&mut home, &NodeKey(node), now().0).map_err(io::Error::other)?;
+            serde_json::to_string(&record).map_err(io::Error::other)?
+        }
+        RetireAction::EmergencyRevoke {
+            state,
+            node,
+            reason,
+        } => {
+            let mut home = open_coordinator_store(state)?;
+            let receipt = emergency_revoke_machine(&mut home, &NodeKey(node), reason, now().0)
+                .map_err(io::Error::other)?;
+            serde_json::to_string(&receipt).map_err(io::Error::other)?
+        }
+    };
+    println!("{output}");
+    Ok(())
 }

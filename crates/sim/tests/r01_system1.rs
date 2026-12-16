@@ -31,6 +31,7 @@ fn run_native_without_helpers() -> anyhow::Result<()> {
     limits.schema_bytes = 1;
     limits.output_bytes = 128;
     enable(
+        dir.path(),
         &mut worker,
         &scope,
         &Overrides {
@@ -63,7 +64,7 @@ fn run_native_without_helpers() -> anyhow::Result<()> {
         assert!(args.join(" ").contains(&prompt));
         assert!(args.join(" ").contains("mcp-proxy"));
     }
-    assert_eq!(proxy(&mut worker, &cwd)?, ["system1_requery"]);
+    assert_eq!(proxy(&mut worker, dir.path(), &cwd)?, ["system1_requery"]);
     let output = Output {
         stdout: "work\n".repeat(500).into_bytes(),
         stderr: b"warning: dirty".to_vec(),
@@ -94,6 +95,7 @@ fn resolve_only_native_drivers() -> anyhow::Result<()> {
     let cwd = std::env::current_dir()?;
     let scope = project(&mut worker, &cwd)?;
     enable(
+        dir.path(),
         &mut worker,
         &scope,
         &Overrides {

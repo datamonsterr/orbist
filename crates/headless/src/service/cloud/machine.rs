@@ -92,15 +92,38 @@ pub(super) fn refresh(home: &mut Coordinator, view: &mut CloudView) -> Result<()
     Ok(())
 }
 
-const WAKE_LEAD_SECS: u64 = 60;
-
 fn boot() -> u64 {
     static BOOT: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
     *BOOT.get_or_init(now)
 }
 
-pub(super) fn ingest(home: &mut Coordinator, source: &dyn HostSource) -> Result<()> {
-    static SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct Live {
+    pub(super) agents: u32,
+    pub(super) builds: u32,
+}
+
+pub(super) fn live(home: &mut Coordinator, running_agents: usize) -> Result<Live> {
+    orbist_trace::skip!("Reads live machine state");
+    let machine = home.identity().device_name.clone();
+    let builds = orbist_engine::execution::reservations(&Journal(home))
+        .map_err(|_| UNKNOWN)?
+        .iter()
+        .filter(|held| {
+            held.machine == machine && held.kind == orbist_engine::execution::WorkKind::Build
+        })
+        .count();
+    Ok(Live {
+        agents: u32::try_from(running_agents).unwrap_or(u32::MAX),
+        builds: u32::try_from(builds).unwrap_or(u32::MAX),
+    })
+}
+
+pub(super) fn ingest(
+    home: &mut Coordinator,
+    source: &dyn HostSource,
+    running_agents: usize,
+) -> Result<()> {
     orbist_trace::skip!("trace_health deduplicates repeated machine readings");
     let local = home.identity().node_key.clone();
     let device = health::Device::authorized(&local, std::slice::from_ref(&local)).ok_or(UNKNOWN)?;
@@ -108,18 +131,27 @@ pub(super) fn ingest(home: &mut Coordinator, source: &dyn HostSource) -> Result<
     let Ok(reading) = health::host::read_pressure(host_os(), source) else {
         return Ok(());
     };
+    let live = live(home, running_agents)?;
     let cores =
         std::thread::available_parallelism().map_or(1, |n| u32::try_from(n.get()).unwrap_or(1));
+    let boot = boot();
+    let sequence = device
+        .history(&Journal(home), at)
+        .map_err(|_| UNKNOWN)?
+        .samples
+        .last()
+        .filter(|last| last.sample.boot == boot)
+        .map_or(1, |last| last.sample.sequence.saturating_add(1));
     if orbist_trace::enabled() {
         trace_health(source, reading, cores);
     }
     let sample = health::Sample {
-        boot: boot(),
-        sequence: SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+        boot,
+        sequence,
         observed: at,
         revision: 0,
         session: None,
-        pressure: health::host::pressure(reading, cores, 0, 0),
+        pressure: health::host::pressure(reading, cores, live.agents, live.builds),
     };
     device
         .receive(&mut Journal(home), sample, at)
@@ -297,69 +329,19 @@ fn session(
     Ok(Reply::Setup(summary))
 }
 
-fn power(
-    host: &health::Device<'_>,
-    home: &mut Coordinator,
-    (attempt, history, activity, queued): (
-        health::Attempt,
-        &health::History,
-        health::Activity,
-        bool,
-    ),
-    source: &dyn HostSource,
-    data: &Path,
-    at: u64,
-) -> std::result::Result<health::Outcome, orbist_fleet::ReplicaError> {
-    let effects = std::cell::RefCell::new(health::host::OsPower::new(
-        source,
-        host_os(),
-        health::host::Consent::granted(history.power),
-        data.to_path_buf(),
-    ));
-    host.power_action(
-        &mut Journal(home),
-        health::PowerCommand {
-            attempt,
-            revision: history.power_revision,
-            now: at,
-        },
-        || health::PowerCheck {
-            hour: health::host::local_hour(host_os(), source).unwrap_or(24),
-            supported: health::host::PowerEffects::supported(&*effects.borrow()),
-            queued,
-            activity,
-            safe_disconnect: true,
-        },
-        || health::host::PowerEffects::checkpoint(&mut *effects.borrow_mut()),
-        || {
-            let mut effects = effects.borrow_mut();
-            let done = if attempt.action == health::Action::Sleep {
-                health::host::PowerEffects::suspend(&mut *effects)
-            } else {
-                health::host::PowerEffects::wake_at(&mut *effects, at + WAKE_LEAD_SECS)
-            };
-            done.map_or(
-                health::Outcome::Deferred(health::Reason::Unsupported),
-                |()| health::Outcome::Applied,
-            )
-        },
-    )
-}
-
 fn maintain(
     home: &mut Coordinator,
     view: &mut CloudView,
     change: &orbist_protocol::cloud::Change<orbist_protocol::cloud::MaintenanceRequest>,
-    source: &dyn HostSource,
     data: &Path,
 ) -> Result<Reply> {
+    orbist_trace::skip!("Periodic machine maintenance poll");
     let request = checked(view, change)?;
     device(view, request.device)?;
     let target = node(view, request.device)?;
     let host = authorized(view, &target)?;
     let action = match request.action {
-        Action::Wake => health::Action::Wake,
-        Action::Sleep => health::Action::Sleep,
+        Action::Wake | Action::Sleep => return Err("Power controls are unavailable"),
         Action::LimitConcurrency(n) => health::Action::LimitConcurrency(n),
         Action::Reclaim(_) => health::Action::Reclaim,
     };
@@ -379,17 +361,6 @@ fn maintain(
         Some(_) => health::Activity::Idle,
     };
     let outcome = match action {
-        health::Action::Wake | health::Action::Sleep if local => {
-            let queued = view.sessions.iter().any(|s| !s.ready);
-            power(
-                &host,
-                home,
-                (attempt, &history, activity, queued),
-                source,
-                data,
-                at,
-            )
-        }
         health::Action::Reclaim if local => {
             let target = match request.action {
                 Action::Reclaim(id) => id.get(),
@@ -444,36 +415,9 @@ pub(super) fn change(
     request: &Request,
     data: &Path,
 ) -> Result<Reply> {
+    orbist_trace::skip!("Applies a machine change; the provider layer traces the resulting state");
     match request {
-        Request::SetPower(change) => {
-            let power = checked(view, change)?;
-            device(view, power.device)?;
-            let hours = (power.wake || power.sleep || power.start_hour != power.end_hour)
-                .then_some((power.start_hour, power.end_hour));
-            let target = node(view, power.device)?;
-            let host = authorized(view, &target)?;
-            let expected = host
-                .history(&Journal(home), now())
-                .map_err(|_| UNKNOWN)?
-                .power_revision;
-            if !host
-                .set_power(
-                    &mut Journal(home),
-                    expected,
-                    health::Power {
-                        wake: power.wake,
-                        sleep: power.sleep,
-                        hours,
-                    },
-                )
-                .map_err(|_| UNKNOWN)?
-            {
-                return Err("Check the device and local time window");
-            }
-            refresh(home, view)?;
-            Ok(Reply::Health(device(view, power.device)?.clone()))
-        }
-        Request::Maintain(change) => maintain(home, view, change, runtime.host().as_ref(), data),
+        Request::Maintain(change) => maintain(home, view, change, data),
         _ => session(runtime, home, view, request, data),
     }
 }

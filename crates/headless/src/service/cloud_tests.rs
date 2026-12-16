@@ -320,23 +320,17 @@ async fn health_is_scoped_to_live_membership() {
         .find(|(_, name)| **name == worker.0)
         .unwrap()
         .0;
-    let power = PowerChange {
-        device: id,
-        wake: true,
-        sleep: false,
-        start_hour: 9,
-        end_hour: 18,
-    };
-    let request = LocalRequest::SetPower(Change::new(&view, power.clone())).keyed("power".into());
-    let LocalReply::Health(target) = call(&mut home, &mut service, request.clone()) else {
-        panic!()
-    };
-    assert_eq!(target.policy, power);
-    assert!(
-        !service.views().borrow().cloud.as_ref().unwrap().health[0]
-            .policy
-            .wake
-    );
+    let request = LocalRequest::Maintain(Change::new(
+        &view,
+        MaintenanceRequest {
+            device: id,
+            action: Action::LimitConcurrency(1),
+        },
+    ))
+    .keyed("limit".into());
+    let reply = call(&mut home, &mut service, request.clone());
+    assert!(matches!(reply, LocalReply::Maintenance(_)));
+    assert_eq!(call(&mut home, &mut service, request.clone()), reply);
     home.revoke(&worker).unwrap();
     denied(&call(
         &mut home,
@@ -606,26 +600,263 @@ fn health_is_sampled_from_the_host_and_reclaim_removes_only_owned_caches() {
 }
 
 #[test]
-fn power_actions_stay_disabled_until_the_user_consents() {
+fn retired_power_controls_are_rejected_across_restart() {
     let folder = tempfile::tempdir().unwrap();
     let (mut home, mut service) = sensed(folder.path());
-    call(
+    let view = service.views().borrow().cloud.clone().unwrap();
+    let device = Id::default();
+    let policy = PowerChange {
+        device,
+        wake: true,
+        sleep: true,
+        start_hour: 9,
+        end_hour: 18,
+    };
+    let enable = LocalRequest::SetPower(Change::new(&view, policy.clone()));
+    denied(&call(
+        &mut home,
+        &mut service,
+        enable.clone().keyed("new".into()),
+    ));
+    let mut controls = vec![(
+        enable,
+        LocalReply::Health(HealthView {
+            policy,
+            ..HealthView::default()
+        }),
+    )];
+    for action in [Action::Sleep, Action::Wake] {
+        controls.push((
+            LocalRequest::Maintain(Change::new(&view, MaintenanceRequest { device, action })),
+            LocalReply::Maintenance(Decision {
+                applied: true,
+                reason: "Applied".into(),
+                reclaimed: 0,
+            }),
+        ));
+    }
+    for (id, (request, reply)) in controls.iter().enumerate() {
+        use sha2::{Digest, Sha256};
+        let digest: [u8; 32] = Sha256::digest(serde_json::to_vec(request).unwrap()).into();
+        home.commit_with(
+            None,
+            &[orbist_store::Change::Put(orbist_store::Record {
+                scope: orbist_store::Scope::Engine,
+                key: format!("personal-cloud/owner/{id}"),
+                updated_at: view.revision,
+                value: serde_json::json!([digest, reply]),
+            })],
+        )
+        .unwrap();
+    }
+    drop((home, service));
+    let (mut home, mut service) = sensed(folder.path());
+    for (id, (request, _)) in controls.into_iter().enumerate() {
+        denied(&call(
+            &mut home,
+            &mut service,
+            request.keyed(id.to_string()),
+        ));
+    }
+    let LocalReply::Health(health) =
+        call(&mut home, &mut service, LocalRequest::DeviceHealth(device))
+    else {
+        panic!()
+    };
+    assert_eq!(health.policy, PowerChange::default());
+    assert_eq!(
+        service.views().borrow().cloud.as_ref().unwrap().revision,
+        view.revision
+    );
+}
+
+fn latest(home: &mut orbist_fleet::Coordinator) -> orbist_engine::health::History {
+    use orbist_engine::{desktop::Journal, health::Device};
+    let node = home.identity().node_key.clone();
+    Device::authorized(&node, std::slice::from_ref(&node))
+        .unwrap()
+        .history(&Journal(home), crate::view::millis() / 1000)
+        .unwrap()
+}
+
+fn pressure_of(home: &mut orbist_fleet::Coordinator) -> (u32, u32) {
+    let history = latest(home);
+    let p = history.samples.last().unwrap().sample.pressure;
+    (p.agents, p.builds)
+}
+
+fn reserve(
+    home: &mut orbist_fleet::Coordinator,
+    task: &str,
+    machine: &str,
+    kind: orbist_engine::execution::WorkKind,
+) {
+    use orbist_engine::{
+        desktop::Journal,
+        execution::{self, Resources, Routed, Urgency},
+    };
+    use orbist_fleet::Durable;
+    let held = Routed {
+        machine: machine.to_owned(),
+        borrowed: Vec::new(),
+        account: None,
+        model: None,
+        reuse_session: false,
+        kind,
+        resources: Resources::default(),
+        urgency: Urgency::Normal,
+        background: false,
+        released: false,
+    };
+    Journal(home)
+        .record(&execution::claim(task, &held).unwrap())
+        .unwrap();
+}
+
+#[test]
+fn a_running_agent_turns_the_local_recommendation_busy() {
+    use orbist_engine::health::Reason;
+    let folder = tempfile::tempdir().unwrap();
+    let (mut home, mut service) = sensed(folder.path());
+    assert_eq!(pressure_of(&mut home), (0, 0));
+    assert_eq!(latest(&mut home).recommendation(), None);
+    service.cloud.sample_health(&mut home, 1);
+    assert_eq!(pressure_of(&mut home), (1, 0));
+    assert_eq!(latest(&mut home).recommendation(), Some(Reason::Busy));
+    let LocalReply::Health(health) = call(
         &mut home,
         &mut service,
         LocalRequest::DeviceHealth(Id::default()),
-    );
-    let view = service.views().borrow().cloud.clone().unwrap();
-    let request = MaintenanceRequest {
-        device: Id::default(),
-        action: Action::Sleep,
-    };
-    let LocalReply::Maintenance(decision) = call(
-        &mut home,
-        &mut service,
-        LocalRequest::Maintain(Change::new(&view, request)).keyed("sleep".into()),
     ) else {
         panic!()
     };
-    assert!(!decision.applied);
-    assert_eq!(decision.reason, "Deferred(Unsupported)");
+    assert_ne!(health.recommendation, "No adjustment recommended");
+    service.cloud.sample_health(&mut home, 0);
+    assert_eq!(latest(&mut home).recommendation(), None);
+}
+
+#[test]
+fn builds_are_counted_apart_from_agents() {
+    use orbist_engine::execution::WorkKind;
+    let folder = tempfile::tempdir().unwrap();
+    let (mut home, service) = sensed(folder.path());
+    reserve(&mut home, "build-1", "desk", WorkKind::Build);
+    reserve(&mut home, "build-2", "desk", WorkKind::Build);
+    reserve(&mut home, "elsewhere", "other", WorkKind::Build);
+    service.cloud.sample_health(&mut home, 0);
+    assert_eq!(pressure_of(&mut home), (0, 2));
+    service.cloud.sample_health(&mut home, 3);
+    assert_eq!(pressure_of(&mut home), (3, 2));
+}
+
+#[test]
+fn a_run_that_is_both_reserved_and_live_is_counted_once() {
+    use orbist_engine::execution::{self, WorkKind};
+    let folder = tempfile::tempdir().unwrap();
+    let (mut home, service) = sensed(folder.path());
+    reserve(&mut home, "turn", "desk", WorkKind::Agent);
+    service.cloud.sample_health(&mut home, 1);
+    assert_eq!(pressure_of(&mut home), (1, 0));
+    service.cloud.sample_health(&mut home, 0);
+    assert_eq!(pressure_of(&mut home), (0, 0));
+    execution::release(&mut orbist_engine::desktop::Journal(&mut home), "turn").unwrap();
+    service.cloud.sample_health(&mut home, 1);
+    assert_eq!(pressure_of(&mut home), (1, 0));
+}
+
+#[test]
+fn short_turns_and_a_build_on_the_same_task_release_independently() {
+    use super::{Report, SAMPLE_EVERY};
+    use orbist_engine::{
+        desktop::Journal,
+        execution::{self, WorkKind},
+    };
+    use std::sync::Arc;
+
+    let folder = tempfile::tempdir().unwrap();
+    let (mut home, mut service) = sensed(folder.path());
+    reserve(&mut home, "shared", "desk", WorkKind::Build);
+    for task in ["shared", "two", "three"] {
+        service.stops.insert(task.into(), Arc::default());
+    }
+    let stops = service.stops.clone();
+    service.sampled -= SAMPLE_EVERY;
+    service.advance(&mut home);
+    assert_eq!(pressure_of(&mut home), (3, 1));
+
+    for (task, left) in [("two", 2), ("two", 2), ("three", 1), ("shared", 0)] {
+        service.take(
+            &mut home,
+            Report::Done(
+                task.into(),
+                Arc::clone(&stops[task]),
+                Err("stopped".into()),
+                None,
+            ),
+        );
+        service.sampled -= SAMPLE_EVERY;
+        service.advance(&mut home);
+        assert_eq!(pressure_of(&mut home), (left, 1));
+    }
+    for _ in 0..2 {
+        execution::release(&mut Journal(&mut home), "shared").unwrap();
+    }
+    service.sampled -= SAMPLE_EVERY;
+    service.advance(&mut home);
+    assert_eq!(pressure_of(&mut home), (0, 0));
+}
+
+#[test]
+fn rapid_restart_replaces_pre_crash_pressure_even_in_the_same_boot_second() {
+    use orbist_engine::{desktop::Journal, health::Device};
+
+    let folder = tempfile::tempdir().unwrap();
+    let (mut home, service) = sensed(folder.path());
+    let node = home.identity().node_key.clone();
+    let device = Device::authorized(&node, std::slice::from_ref(&node)).unwrap();
+    let reading = *latest(&mut home).samples.last().unwrap();
+    let mut sample = reading.sample;
+    sample.sequence += 10_000;
+    sample.pressure.agents = 9;
+    sample.pressure.builds = 3;
+    assert!(
+        device
+            .receive(&mut Journal(&mut home), sample, reading.received)
+            .unwrap()
+    );
+    assert_eq!(pressure_of(&mut home), (9, 3));
+    drop((home, service));
+
+    let (mut home, _service) = sensed(folder.path());
+    assert_eq!(pressure_of(&mut home), (0, 0));
+}
+
+#[test]
+fn late_cutoff_does_not_remove_a_newer_turn_from_live_pressure() {
+    use super::{Report, SAMPLE_EVERY};
+    use orbist_engine::execution::{Cause, CutOff, DriveError};
+    use std::sync::Arc;
+
+    let folder = tempfile::tempdir().unwrap();
+    let (mut home, mut service) = sensed(folder.path());
+    service.stops.insert("same".into(), Arc::default());
+    let late = Report::Done(
+        "same".into(),
+        Arc::clone(&service.stops["same"]),
+        Err(DriveError::CutOff(CutOff {
+            cause: Cause::RateLimit,
+            pool: "claude".into(),
+            resets_at: None,
+        })),
+        None,
+    );
+    let replacement = Arc::default();
+    service
+        .stops
+        .insert("same".into(), Arc::clone(&replacement));
+    service.take(&mut home, late);
+    service.sampled -= SAMPLE_EVERY;
+    service.advance(&mut home);
+    assert_eq!(pressure_of(&mut home), (1, 0));
+    assert!(Arc::ptr_eq(&service.stops["same"], &replacement));
 }

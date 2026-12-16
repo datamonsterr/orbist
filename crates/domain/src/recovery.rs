@@ -1,3 +1,23 @@
+pub const MAX_AUTO_RECOVERIES: u8 = 3;
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum RecoveryState {
+    #[default]
+    Interrupted,
+    Stopped,
+    WaitingOnUser,
+    #[serde(other)]
+    Settled,
+}
+
+#[must_use]
+pub const fn may_auto_recover(state: RecoveryState, consecutive: u8) -> bool {
+    orbist_trace::skip!(
+        "may_auto_recover is a pure decision or conversion and the caller records the outcome"
+    );
+    matches!(state, RecoveryState::Interrupted) && consecutive < MAX_AUTO_RECOVERIES
+}
+
 pub struct CommittedTopology<'a> {
     pub data_voters: &'a [&'a str],
     pub witness: Option<&'a str>,
@@ -123,6 +143,22 @@ pub fn recover_effect(outcome: EffectOutcome) -> EffectDecision {
 #[cfg(test)]
 mod tests {
     use super::{PromotionAuthorization::*, PromotionBlock::*, admit_promotion as admit, *};
+
+    #[test]
+    fn only_interrupted_runs_below_the_limit_can_auto_recover() {
+        use RecoveryState::*;
+        for state in [Stopped, Settled, WaitingOnUser] {
+            assert!(!may_auto_recover(state, 0));
+            for count in 1..=u8::MAX {
+                assert!(!may_auto_recover(state, count), "{state:?} at {count}");
+            }
+        }
+        assert!(may_auto_recover(Interrupted, 0));
+        assert!(may_auto_recover(Interrupted, 1));
+        assert!(may_auto_recover(Interrupted, 2));
+        assert!(!may_auto_recover(Interrupted, 3));
+        assert!(!may_auto_recover(Interrupted, u8::MAX));
+    }
 
     const TWO: CommittedTopology<'_> = CommittedTopology {
         data_voters: &["a", "b"],

@@ -449,17 +449,25 @@ fn search(cluster: fn() -> Cluster, successor: bool, bounds: Bounds) {
     println!("exhaustive states {}", exhaustive.unique_state_count());
     let mut found = vec![("exhaustive", exhaustive.discoveries())];
     drop(exhaustive);
-    for seed in 0..bounds.seeds {
-        let random = cluster()
-            .checker()
-            .threads(1)
-            .target_max_depth(RANDOM_DEPTH)
-            .target_state_count(bounds.random_states)
-            .finish_when(HasDiscoveries::AnyFailures)
-            .spawn_simulation(7 + seed, UniformChooser)
-            .join();
-        found.push(("random", random.discoveries()));
-    }
+    std::thread::scope(|scope| {
+        let mut simulations = Vec::new();
+        for seed in 0..bounds.seeds {
+            simulations.push(scope.spawn(move || {
+                let random = cluster()
+                    .checker()
+                    .threads(1)
+                    .target_max_depth(RANDOM_DEPTH)
+                    .target_state_count(bounds.random_states)
+                    .finish_when(HasDiscoveries::AnyFailures)
+                    .spawn_simulation(7 + seed, UniformChooser)
+                    .join();
+                random.discoveries()
+            }));
+        }
+        for simulation in simulations {
+            found.push(("random", simulation.join().unwrap()));
+        }
+    });
     let mut reached = false;
     for (kind, discoveries) in found {
         for (name, path) in discoveries {

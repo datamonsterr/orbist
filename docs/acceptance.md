@@ -32,6 +32,8 @@ The [product spec](product.md) defines what must pass. Each row points to the cu
 
 The [mobile work plan](mobile-plan.md) links the [I07](product.md#i07) canvas and [N10](product.md#n10) dependencies. [I07-E38 through E46](edge-cases/i07.md#native-phone-workspace) check grant rotation, scoped reads, paging, task search, replay after restart and reconnect after project removal. The [Android](../android/app/src/androidTest/kotlin/com/orbist/app/journeys/ConversationSampleJourney.kt) and [iOS](../ios/Infinitary/InfinitaryUITests/ConversationSampleTests.swift) samples exercise search, returning to a pending card and project drafts. Android also checks the visible search field, Clear button and result above the landscape keyboard. The [installed Android journey](../scripts/test-android-workspace) covers first send, offline queueing, restart, repeated reconnect, task control, revocation and pairing again with a private coordinator. See [commands and evidence](mobile.md#verification).
 
+On macOS the [Swift coordinator test](../ios/Infinitary/InfinitaryKit/Tests/InfinitaryKitTests/OrbistWorkspaceHostTests.swift) checks the authenticated welcome, isolated projects, repeated keys, earlier rounds, task search and the crewmate brief. Run it with [its private coordinator](../scripts/test-ios-coordinator).
+
 Offline decision replies and schedule changes remain open on both native clients. They require versioned operations, current grants, expiry and supersession checks, and receipts that survive a change of authority. Test these separately from a text ask replayed on the same coordinator. Verify removal of local content after revocation.
 
 ### Release and platform evidence

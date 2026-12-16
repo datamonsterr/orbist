@@ -61,6 +61,8 @@ The [Android](../android/app/src/androidTest/kotlin/com/orbist/app/journeys/Conv
 
 On macOS, run [`scripts/test-ios-workspace`](../scripts/test-ios-workspace) with Xcode 27.1 and a fresh iPhone simulator. Set `SIMULATOR_UDID` to pick one explicitly. The runner checks for all three passing tests. The iOS pull request workflow runs the same command after its host tests.
 
+To check the Swift client against the coordinator on macOS, build `cargo build --locked -p orbist-headless` and run [`scripts/test-ios-coordinator`](../scripts/test-ios-coordinator). Set `ORBIST_HEADLESS` if the binary is outside the debug target directory. The runner pairs a temporary phone on loopback and requires [the workspace test](../ios/Infinitary/InfinitaryKit/Tests/InfinitaryKitTests/OrbistWorkspaceHostTests.swift) to pass. A plain `swift test` skips this case without the runner’s private invitation.
+
 For Android, use a fresh disposable emulator in English. Set `ANDROID_SERIAL` to its explicit `emulator-<number>` serial. The final command **clears Orbist's app data on that emulator**. Run these commands from the repository root, using the [local build limiter](development.md#development-setup) where installed.
 
 ```bash

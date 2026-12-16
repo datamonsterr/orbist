@@ -491,6 +491,8 @@ fn verify_delivered_once(
     child: &TaskId,
 ) -> TestResult {
     let programs = Programs::none();
+    let prefix = format!("desktop/wake/{}/{}/", parent.0.len(), parent.0);
+    let mut wakes = 0;
     for _ in 0..2 {
         let mut restarted = Coordinator::restore(
             home_net.local_identity().clone(),
@@ -499,6 +501,26 @@ fn verify_delivered_once(
         )?;
         let _ = desktop::prepare_runs(&mut restarted, setup_empty(data, &programs))?;
         assert_eq!(count_inbox(&restarted, parent)?, 1);
+        for record in restarted.records(Scope::Engine)? {
+            if record.key.starts_with(&prefix) {
+                assert_eq!(record.key, format!("{prefix}{}/1", child.0));
+                assert!(
+                    record
+                        .value
+                        .as_str()
+                        .is_some_and(|data| data.contains("subtask done"))
+                );
+                wakes += 1;
+                restarted.commit_with(
+                    None,
+                    &[orbist_store::Change::Delete {
+                        scope: Scope::Engine,
+                        key: record.key,
+                    }],
+                )?;
+            }
+        }
+        assert_eq!(wakes, 1);
         assert!(
             restarted
                 .assignment(&AttemptRef {
@@ -578,7 +600,14 @@ async fn result_delivered_to_parent_once_after_coordinator_restart() -> TestResu
         6_500,
     )
     .await?;
+    assert_eq!(count_inbox(&coord, &parent)?, 0);
+    drop(coord);
     let done_event = make_event(&order, 2, Status::Completed, "subtask done", None, 150);
+    let mut coord = Coordinator::restore(
+        home_net.local_identity().clone(),
+        home_net.local_address(),
+        Store::open(&db)?,
+    )?;
     let _ = poll_worker(
         &mut coord,
         &home_net,
@@ -773,7 +802,10 @@ async fn child_order_inherits_narrowed_grants_and_requires_the_live_account_leas
     let order = batch.order.ok_or("expected grandchild order")?;
     assert_eq!(order.attempt.task_id, grandchild);
     assert_eq!(order.origin, child.0);
-    assert_eq!(order.profile.grants, vec!["read".to_owned(), "write".to_owned()]);
+    assert_eq!(
+        order.profile.grants,
+        vec!["read".to_owned(), "write".to_owned()]
+    );
     assert_eq!(order.profile.account, "acct-1");
     Ok(())
 }

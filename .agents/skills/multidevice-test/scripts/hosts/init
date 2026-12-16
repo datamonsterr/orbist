@@ -196,7 +196,7 @@ chmod 755 "$CTX/entrypoint.sh"
 echo "[tophost] Building image {lib.DOCKER_IMAGE}..." >&2
 docker build -q --label "{lib.DOCKER_LABEL}" -t "{lib.DOCKER_IMAGE}" "$CTX" >&2
 
-# 2b. Build pristine stock install images (s1=debian:12-slim, s2=ubuntu:22.04)
+# 2b. Build stock images with documented prerequisites (s1=debian:12-slim, s2=ubuntu:22.04)
 {stock_build_block}
 
 # 3. Ensure network {lib.DOCKER_NETWORK} exists with label

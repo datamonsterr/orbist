@@ -96,7 +96,26 @@ if ! "$yes"; then
     case $answer in y|Y|yes|YES) ;; *) fail "Cancelled" ;; esac
 fi
 
-command -v python3 >/dev/null || fail "Install Python 3 to read the manifest and archive."
+if ! command -v python3 >/dev/null; then
+    hint="Use your package manager."
+    if [ "$os" = macos ]; then
+        hint="On macOS, run: brew install python"
+    else
+        release_file=${ORBIST_OS_RELEASE:-/etc/os-release}
+        [ -r "$release_file" ] || release_file=/usr/lib/os-release
+        if [ -r "$release_file" ]; then
+            ids=$(sed -n 's/^ID=//p; s/^ID_LIKE=//p' < "$release_file" | tr "\"'\n\t" ' ')
+            case " $ids " in
+                *" debian "*|*" ubuntu "*) hint="On Debian or Ubuntu, run: sudo apt-get install -y python3" ;;
+                *" fedora "*|*" rhel "*|*" centos "*) hint="On Fedora or RHEL, run: sudo dnf install -y python3" ;;
+                *" alpine "*) hint="On Alpine, run: sudo apk add python3" ;;
+                *" arch "*) hint="On Arch, run: sudo pacman -S --needed python" ;;
+            esac
+        fi
+    fi
+    fail "Install Python 3 to read the manifest and archive. $hint
+Then rerun the installer."
+fi
 command -v curl >/dev/null || fail "Install curl to download Orbist."
 work=$(mktemp -d)
 stage=

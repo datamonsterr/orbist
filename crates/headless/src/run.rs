@@ -183,6 +183,7 @@ pub(crate) async fn run(
 ) -> Result<(), RunError> {
     orbist_trace::skip!("CLI dispatch that hands off to the traced command handlers");
     let (node, task) = match cli.command {
+        Command::Config(options) => return crate::config::run(*options).await.map_err(Into::into),
         Command::System1Token {
             state,
             name,
@@ -654,6 +655,7 @@ async fn confirm_authority<T: Transport + 'static>(
     replica: &Link,
     mut peers: Vec<Remote<T>>,
 ) -> Result<(), RunError> {
+    orbist_trace::skip!("Startup replication; Link::confirm traces an unconfirmed authority");
     let link = replica.clone();
     tokio::task::spawn_blocking(move || {
         let mut replica = link.lock();
@@ -662,6 +664,8 @@ async fn confirm_authority<T: Transport + 'static>(
         {
             eprintln!("{error}");
         }
+        drop(replica);
+        link.confirm(&peers);
     })
     .await
     .map_err(io::Error::other)?;

@@ -319,6 +319,9 @@ async fn send<T: Serialize + Sync>(
 ) -> io::Result<()> {
     orbist_trace::skip!("Raw frame write whose payload must stay out of the trace");
     let bytes = serde_json::to_vec(message)?;
+    if bytes.len() > LIMIT {
+        return Err(io::Error::other("the message is too large"));
+    }
     let mut parts = bytes.chunks(MAX_FRAME_BYTES - 1).peekable();
     while let Some(part) = parts.next() {
         let mut frame = vec![u8::from(parts.peek().is_some())];
@@ -334,6 +337,13 @@ async fn send<T: Serialize + Sync>(
 async fn receive<T: DeserializeOwned>(
     connection: &mut FramedConnection<impl AsyncRead + Unpin>,
 ) -> io::Result<T> {
+    orbist_trace::skip!("Deserialize only inside the authenticated desktop connection");
+    Ok(serde_json::from_slice(&receive_bytes(connection).await?)?)
+}
+
+async fn receive_bytes(
+    connection: &mut FramedConnection<impl AsyncRead + Unpin>,
+) -> io::Result<Vec<u8>> {
     orbist_trace::skip!("Raw frame read whose payload must stay out of the trace");
     let mut bytes = Vec::new();
     loop {
@@ -346,7 +356,7 @@ async fn receive<T: DeserializeOwned>(
             return Err(io::Error::other("the message is too large"));
         }
         if *more == 0 {
-            return Ok(serde_json::from_slice(&bytes)?);
+            return Ok(bytes);
         }
     }
 }
@@ -371,6 +381,7 @@ fn allowed(role: Role, request: &LocalRequest) -> bool {
 
 #[derive(Clone)]
 pub(crate) struct Desktops {
+    directory: Arc<Path>,
     roster: Roster,
     roles: Allowed,
     pin: String,
@@ -424,6 +435,7 @@ impl Desktops {
 
     pub(crate) fn attach_relay(&self, endpoint: RelayEndpoint) -> JoinHandle<()> {
         orbist_trace::event!("remote.relay_attached");
+        let directory = Arc::clone(&self.directory);
         let transport = Arc::clone(&self.transport);
         let roles = Arc::clone(&self.roles);
         let calls = self.calls.clone();
@@ -434,6 +446,7 @@ impl Desktops {
             loop {
                 match listener.accept_stream().await {
                     Ok((stream, address)) => {
+                        let directory = Arc::clone(&directory);
                         let transport = Arc::clone(&transport);
                         let roles = Arc::clone(&roles);
                         let calls = calls.clone();
@@ -442,7 +455,10 @@ impl Desktops {
                         tokio::spawn(async move {
                             match transport.accept_stream(stream, address).await {
                                 Ok(connection) => {
-                                    desktop_session(connection, roles, calls, views, dedup).await;
+                                    desktop_session(
+                                        connection, roles, calls, views, dedup, directory,
+                                    )
+                                    .await;
                                 }
                                 Err(error) => eprintln!("remote relay: {error}"),
                             }
@@ -643,6 +659,7 @@ impl Gate {
         );
         let dedup = DedupCache::default();
         let desktops = Desktops {
+            directory: Arc::from(directory),
             roster,
             roles: Allowed::default(),
             pin,
@@ -664,6 +681,7 @@ impl Gate {
         }
         orbist_trace::event!("desktop.listening", "loopback": self.tailnet.is_loopback());
         println!("desktops {}", desktops.local_address());
+        let directory = Arc::clone(&desktops.directory);
         let roles = Arc::clone(&desktops.roles);
         tokio::spawn(async move {
             loop {
@@ -675,6 +693,7 @@ impl Gate {
                             calls.clone(),
                             views.clone(),
                             Arc::clone(&dedup),
+                            Arc::clone(&directory),
                         ));
                     }
                     Err(NetError::Io(error)) => {
@@ -701,11 +720,16 @@ impl WatchPing {
     }
 }
 
-fn watch_view(views: &mut watch::Receiver<LocalView>) -> LocalReply {
+async fn watch_view(
+    views: &mut watch::Receiver<LocalView>,
+    calls: &mpsc::Sender<Call>,
+    caller: &Caller,
+) -> io::Result<LocalReply> {
     orbist_trace::skip!("Builds one watch view for the stream on every update");
     let mut snapshot = views.borrow_and_update().clone();
+    local::confirm_output(calls, snapshot.fleet.authority, caller.clone()).await?;
     snapshot.cloud = None;
-    LocalReply::View(Box::new(snapshot))
+    Ok(LocalReply::View(Box::new(snapshot)))
 }
 
 async fn serve_watch(
@@ -713,10 +737,12 @@ async fn serve_watch(
     roles: &Allowed,
     fingerprint: &str,
     mut views: watch::Receiver<LocalView>,
+    calls: &mpsc::Sender<Call>,
+    caller: &Caller,
 ) -> io::Result<()> {
     orbist_trace::skip!("Serves watch views per connection; each view is routine traffic");
     let (mut input, mut output) = connection.into_split();
-    send(&mut output, &watch_view(&mut views)).await?;
+    send(&mut output, &watch_view(&mut views, calls, caller).await?).await?;
     loop {
         let ping = receive::<WatchPing>(&mut input);
         tokio::pin!(ping);
@@ -728,7 +754,7 @@ async fn serve_watch(
                     if changed.is_err() {
                         return Ok(());
                     }
-                    watch_view(&mut views)
+                    watch_view(&mut views, calls, caller).await?
                 }
             };
             if role_of(roles, fingerprint).is_none() {
@@ -748,10 +774,55 @@ async fn desktop_session(
     calls: mpsc::Sender<Call>,
     views: watch::Receiver<LocalView>,
     dedup: DedupCache,
+    directory: Arc<Path>,
 ) {
     orbist_trace::event!("desktop.connected");
-    serve(connection, roles, calls, views, dedup).await;
+    serve(connection, roles, calls, views, dedup, directory).await;
     orbist_trace::event!("desktop.disconnected");
+}
+
+const SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(30);
+
+#[derive(Serialize, Deserialize)]
+enum SnapshotRequest {
+    #[serde(rename = "orbist.home.v1")]
+    Pull,
+}
+
+async fn share_snapshot(
+    connection: &mut FramedConnection<Stream>,
+    roles: &Allowed,
+    directory: Arc<Path>,
+    fingerprint: &str,
+) -> io::Result<()> {
+    orbist_trace::skip!("Sharing grants and configuration contents must remain private");
+    let permitted =
+        || role_of(roles, fingerprint).is_some_and(|role| role.access() == Access::Work);
+    let mut snapshot = None;
+    if permitted() {
+        let peer = fingerprint.to_owned();
+        snapshot = tokio::task::spawn_blocking(move || {
+            orbist_engine::setup::inherited::shared(&directory, &peer).ok()
+        })
+        .await
+        .map_err(io::Error::other)?;
+        if !permitted() {
+            snapshot = None;
+        }
+    }
+    send(connection, &snapshot).await
+}
+
+pub(crate) async fn pull_home(directory: &Path) -> io::Result<BTreeMap<String, String>> {
+    orbist_trace::event!("home.sync_requested");
+    tokio::time::timeout(SNAPSHOT_TIMEOUT, async {
+        RemoteClient::open(directory, RaceConfig::default())
+            .await?
+            .pull_snapshot()
+            .await
+    })
+    .await
+    .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "home sync timed out"))?
 }
 
 async fn serve(
@@ -760,12 +831,27 @@ async fn serve(
     calls: mpsc::Sender<Call>,
     views: watch::Receiver<LocalView>,
     dedup: DedupCache,
+    directory: Arc<Path>,
 ) {
     let fingerprint = connection.peer().node_key.0.clone();
     loop {
-        let Ok(request) = receive::<LocalRequest>(&mut connection).await else {
+        let Ok(payload) = receive_bytes(&mut connection).await else {
             return;
         };
+        let request = match serde_json::from_slice::<LocalRequest>(&payload) {
+            Ok(request) => request,
+            Err(_) if serde_json::from_slice::<SnapshotRequest>(&payload).is_ok() => {
+                let sent = tokio::time::timeout(
+                    SNAPSHOT_TIMEOUT,
+                    share_snapshot(&mut connection, &roles, directory, &fingerprint),
+                )
+                .await;
+                orbist_trace::event!("home.sync_replied", "ok": matches!(sent, Ok(Ok(()))));
+                return;
+            }
+            Err(_) => return,
+        };
+        drop(payload);
         let Some(role) = role_of(&roles, &fingerprint) else {
             return;
         };
@@ -779,8 +865,9 @@ async fn serve(
             }
             continue;
         }
+        let caller = Caller::remote(&fingerprint, role);
         if request == LocalRequest::Watch {
-            serve_watch(connection, &roles, &fingerprint, views)
+            serve_watch(connection, &roles, &fingerprint, views, &calls, &caller)
                 .await
                 .ok();
             return;
@@ -795,6 +882,10 @@ async fn serve(
                 .unwrap_or_else(PoisonError::into_inner)
                 .get(&fingerprint, key);
             if let Some(reply) = cached {
+                let term = views.borrow().fleet.authority;
+                if local::confirm_output(&calls, term, caller).await.is_err() {
+                    return;
+                }
                 if send(&mut connection, &reply).await.is_err() {
                     return;
                 }
@@ -802,7 +893,7 @@ async fn serve(
             }
         }
         let (reply, answered) = oneshot::channel();
-        let call = (request, reply, Caller::remote(&fingerprint, role));
+        let call = (request, reply, caller);
         let Some(mut reply) = local::dispatch(&calls, call, answered).await else {
             return;
         };
@@ -889,6 +980,20 @@ pub(crate) struct RemoteClient {
 }
 
 impl RemoteClient {
+    async fn pull_snapshot(&self) -> io::Result<BTreeMap<String, String>> {
+        orbist_trace::skip!("Snapshots bypass the offline mutation queue and reply cache");
+        let mut live = self.dial().await.map_err(io::Error::other)?;
+        send(&mut live.connection, &SnapshotRequest::Pull).await?;
+        receive::<Option<BTreeMap<String, String>>>(&mut live.connection)
+            .await?
+            .ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "no snapshot shared with this device",
+                )
+            })
+    }
+
     pub(crate) async fn open(directory: &Path, config: RaceConfig) -> io::Result<Self> {
         orbist_trace::skip!(
             "RemoteClient::open is a storage helper and its caller records the resulting transition"
@@ -1754,7 +1859,10 @@ mod tests {
 
     fn test_view(marker: &str) -> LocalView {
         LocalView {
-            fleet: FleetView::default(),
+            fleet: FleetView {
+                authority: Some(0),
+                ..FleetView::default()
+            },
             cloud: None,
             selected: NavigationTarget::Global,
             mates: Vec::new(),
@@ -1813,6 +1921,7 @@ mod tests {
     }
 
     struct RelayTestHarness {
+        directory: tempfile::TempDir,
         direct_addr: SocketAddr,
         _relay_server: RelayServer,
         relay_endpoint: RelayEndpoint,
@@ -1895,6 +2004,25 @@ mod tests {
         Ok(ping)
     }
 
+    async fn test_relay(home_pin: &str) -> TestResult<(RelayServer, RelayEndpoint, RelayTap)> {
+        let relay_tap = RelayTap::default();
+        let relay_token = "valid-relay-token".to_owned();
+        let relay_server = RelayServer::bind_observed(
+            SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+            [(home_pin.to_owned(), relay_token.clone())],
+            relay_tap.clone(),
+        )
+        .await?;
+        let relay_endpoint = RelayEndpoint {
+            address: relay_server.local_address(),
+            token: relay_token,
+            primary: true,
+            enabled: true,
+        };
+
+        Ok((relay_server, relay_endpoint, relay_tap))
+    }
+
     async fn setup_harness(
         scripted: Option<mpsc::UnboundedSender<HomeLine>>,
     ) -> TestResult<RelayTestHarness> {
@@ -1921,21 +2049,8 @@ mod tests {
         );
         let direct_addr = home_transport.local_address();
 
-        let relay_tap = RelayTap::default();
-        let relay_token = "valid-relay-token".to_owned();
-        let relay_server = RelayServer::bind_observed(
-            SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
-            [(home_pin.clone(), relay_token.clone())],
-            relay_tap.clone(),
-        )
-        .await?;
-        let relay_endpoint = RelayEndpoint {
-            address: relay_server.local_address(),
-            token: relay_token.clone(),
-            primary: true,
-            enabled: true,
-        };
-
+        let (relay_server, relay_endpoint, relay_tap) = test_relay(&home_pin).await?;
+        let relay_token = relay_endpoint.token.clone();
         let roles: Allowed = Arc::new(RwLock::new(BTreeMap::from([(client_pin, Role::Worker)])));
         let (calls_tx, calls_rx) = mpsc::channel::<Call>(32);
         let (views_tx, views_rx) = watch::channel(test_view("v1"));
@@ -1943,7 +2058,9 @@ mod tests {
         let executed = Arc::new(AtomicU64::new(0));
         let service_task = spawn_test_service(calls_rx, views_tx.clone(), Arc::clone(&executed));
 
+        let directory = tempfile::tempdir()?;
         let desktops = Desktops {
+            directory: Arc::from(directory.path()),
             roster: home_roster,
             roles: Arc::clone(&roles),
             pin: home_pin,
@@ -1955,6 +2072,7 @@ mod tests {
         };
         let connections = Arc::new(AtomicUsize::new(0));
         let accepted = Arc::clone(&connections);
+        let served_directory = Arc::clone(&desktops.directory);
         let served_roles = Arc::clone(&roles);
         let direct_accept = tokio::spawn(async move {
             while let Ok(conn) = home_transport.accept().await {
@@ -1969,6 +2087,7 @@ mod tests {
                     calls_tx.clone(),
                     views_rx.clone(),
                     Arc::clone(&dedup),
+                    Arc::clone(&served_directory),
                 ));
             }
         });
@@ -1985,6 +2104,7 @@ mod tests {
             .await?,
         );
         Ok(RelayTestHarness {
+            directory,
             direct_addr,
             _relay_server: relay_server,
             relay_endpoint,
@@ -2187,6 +2307,52 @@ mod tests {
                 .await,
             ProbeOutcome::Dead
         );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn approved_snapshot_uses_private_transport_and_checks_live_roles() -> TestResult {
+        let home = setup_relay_harness().await?;
+        let direct = direct_client(&home);
+        let relay = RemoteClient::connect_with(
+            Arc::clone(&home.client_transport),
+            home.home_identity.clone(),
+            RouteTarget::new(vec![]).with_relays(vec![home.relay_endpoint.clone()], true),
+            fast_race(),
+        );
+        let pin = home.roles.read().unwrap().keys().next().unwrap().clone();
+        let data = home.directory.path();
+        let marker = "version=1\n# private configuration marker";
+        let files = BTreeMap::from([(".orbist/config.toml".into(), marker.as_bytes().to_vec())]);
+        orbist_engine::setup::inherited::approve(data, "one", &files, &[])?;
+        assert_eq!(
+            direct.pull_snapshot().await.unwrap_err().kind(),
+            io::ErrorKind::PermissionDenied
+        );
+        orbist_engine::setup::inherited::approve(data, "two", &files, std::slice::from_ref(&pin))?;
+        for client in [direct.as_ref(), &relay] {
+            assert_eq!(client.pull_snapshot().await?[".orbist/config.toml"], marker);
+        }
+        assert!(!home.relay_tap.is_empty());
+        assert!(
+            !home
+                .relay_tap
+                .contains_slice(b"private configuration marker")
+        );
+        home.roles.write().unwrap().insert(pin, Role::Phone);
+        assert_eq!(
+            direct.pull_snapshot().await.unwrap_err().kind(),
+            io::ErrorKind::PermissionDenied
+        );
+        assert_eq!(
+            relay.pull_snapshot().await.unwrap_err().kind(),
+            io::ErrorKind::PermissionDenied
+        );
+        assert_eq!(home.executed.load(Ordering::SeqCst), 0);
+        assert!(matches!(
+            direct.ask(LocalRequest::View).await?,
+            LocalReply::View(_)
+        ));
         Ok(())
     }
 
@@ -2863,6 +3029,96 @@ mod tests {
 
         drop(RouteRacer::default());
         drop(harness);
+        Ok(())
+    }
+
+    fn observed_run_view() -> LocalView {
+        let mut view = test_view("worker-b");
+        view.runs.push(orbist_protocol::RunView {
+            task: "ORB-52".to_owned(),
+            status: orbist_protocol::CrewStatus::Working,
+            detail: "Provider started · worker-b  running tests".to_owned(),
+            account: "acct-***1".to_owned(),
+            provider: "claude".to_owned(),
+            started: 6,
+            ended: 0,
+            tools: 0,
+            tool_limit: 0,
+            tools_held: false,
+            recovery: None,
+        });
+        view
+    }
+
+    #[tokio::test]
+    async fn view_only_peer_observes_remote_run_but_every_control_is_refused() -> TestResult {
+        let harness = setup_relay_harness().await?;
+        let pins: Vec<String> = harness
+            .roles
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .keys()
+            .cloned()
+            .collect();
+        for pin in pins {
+            harness
+                .roles
+                .write()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(pin, Role::Phone);
+        }
+        harness.views_tx.send_replace(observed_run_view());
+        let client = direct_client(&harness);
+
+        let LocalReply::View(view) = client.ask(LocalRequest::View).await? else {
+            return Err("view-only peer could not read the task view".into());
+        };
+        let run = view.runs.first().ok_or("missing observed run")?;
+        assert_eq!(run.status, orbist_protocol::CrewStatus::Working);
+        assert_eq!(run.provider, "claude");
+        assert_eq!(run.account, "acct-***1");
+        assert!(run.detail.contains("worker-b"));
+        assert!(view.cloud.is_none());
+
+        let mut watching = client.subscribe().await?;
+        let watched = tokio::time::timeout(Duration::from_secs(3), watching.next_view()).await??;
+        assert_eq!(watched.runs, view.runs);
+
+        let controls = [
+            LocalRequest::Stop {
+                task: "ORB-52".to_owned(),
+            },
+            LocalRequest::Steer {
+                task: "ORB-52".to_owned(),
+                message: "keep going".to_owned(),
+            },
+            LocalRequest::Retry {
+                task: "ORB-52".to_owned(),
+            },
+            LocalRequest::Approve {
+                approval: "approval-1".to_owned(),
+                allow: true,
+            },
+            LocalRequest::Fleet(orbist_protocol::fleet::Action::StopTree {
+                attempt: orbist_domain::tasks::AttemptRef {
+                    task_id: orbist_domain::tasks::TaskId("ORB-52".to_owned()),
+                    attempt_id: orbist_domain::tasks::AttemptId("1".to_owned()),
+                },
+            }),
+            LocalRequest::AddProject {
+                folder: "/tmp/observer".to_owned(),
+                goal: "take over".to_owned(),
+            }
+            .keyed("observer-1".to_owned()),
+        ];
+        for request in controls {
+            let reply = client.ask(request.clone()).await?;
+            assert!(
+                matches!(reply, LocalReply::Refused { .. }),
+                "{request:?} was not refused: {reply:?}"
+            );
+        }
+        assert_eq!(harness.executed.load(Ordering::SeqCst), 0);
         Ok(())
     }
 }

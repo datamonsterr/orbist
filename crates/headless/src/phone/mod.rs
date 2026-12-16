@@ -502,12 +502,16 @@ pub(crate) fn serve(
     pin: &str,
     request: PhoneRequest,
 ) -> PhoneReply {
+    if !service.may_publish(home) {
+        orbist_trace::event!("phone.reply_fenced");
+        return request_refused(&orbist_protocol::Refusal::StaleGeneration);
+    }
     let mut known = match phone(home, pin) {
         Ok(Some(known)) => known,
         Ok(None) => return refusal(PhoneRefusal::Unpaired, "this phone was removed"),
         Err(error) => return request_refused(&error),
     };
-    match request {
+    let answer = match request {
         PhoneRequest::View { project } => {
             orbist_trace::skip!("Phone view polls are read-only");
             view_of(home, project.as_deref()).map_or_else(
@@ -566,6 +570,11 @@ pub(crate) fn serve(
                 _ => request_refused("the service did not answer"),
             }
         }
+    };
+    if service.may_publish(home) {
+        answer
+    } else {
+        request_refused(&orbist_protocol::Refusal::StaleGeneration)
     }
 }
 

@@ -126,6 +126,8 @@ pub struct View {
     pub proposals: Vec<Proposal>,
     pub authority: Option<u64>,
     pub last_confirmed_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub waiting_for_copy: bool,
 }
 
 impl View {

@@ -1,4 +1,9 @@
+pub mod coding_tools;
+pub mod deployment;
 mod drift;
+pub mod home;
+pub mod import;
+pub mod inherited;
 mod provision;
 mod session;
 mod system;

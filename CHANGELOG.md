@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Configuration
+
+#### Features
+
+- **Inherit a reviewed Orbist home** — Preview settings, import an agent-home checkout or local setup, provision coding tools and recover managed account files. See the [configuration guide](docs/orbist-home.md).
+
 ### Installation
 
 #### Improvements

@@ -40,7 +40,13 @@ pub(crate) async fn start(
     relay: Option<Posting>,
 ) -> io::Result<Started> {
     let (acceptor, pin) = tls::load(directory)?;
-    let listener = TcpListener::bind(address).await?;
+    let listener = TcpListener::bind(address).await.map_err(|source| {
+        io::Error::other(crate::run::RunError::Listen {
+            address,
+            option: "--phone-listen",
+            source,
+        })
+    })?;
     let address = listener.local_addr()?;
     let (jobs, received) = mpsc::channel(QUEUE);
     let shared = Shared { jobs, views, whois };

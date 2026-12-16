@@ -280,7 +280,9 @@ impl<R: Route> KeyedTransport<R> {
             .with_client_cert_verifier(verifier)
             .with_single_cert(chain, secret)
             .map_err(unusable)?;
-        let listener = TcpListener::bind(address).await?;
+        let listener = TcpListener::bind(address)
+            .await
+            .map_err(|source| NetError::Bind { address, source })?;
         Ok(Self {
             route,
             identity,

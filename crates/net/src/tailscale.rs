@@ -38,7 +38,10 @@ pub struct SystemNode {
 impl SystemNode {
     pub async fn bind(api: LocalApi, port: u16) -> Result<Self, NetError> {
         let status = api.status().await?;
-        let listener = TcpListener::bind((status.address, port)).await?;
+        let address = SocketAddr::new(status.address, port);
+        let listener = TcpListener::bind(address)
+            .await
+            .map_err(|source| NetError::Bind { address, source })?;
         let address = listener.local_addr()?;
         Ok(Self {
             api,

@@ -96,7 +96,8 @@ pub(super) async fn bind(
         roster,
         SocketAddr::new(ip, port),
     )
-    .await?)
+    .await
+    .map_err(|error| super::listening(error, "--port"))?)
 }
 
 fn required<'a>(pins: &BTreeMap<&str, &'a str>, name: &str) -> io::Result<&'a str> {

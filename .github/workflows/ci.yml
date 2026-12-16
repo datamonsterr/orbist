@@ -254,7 +254,7 @@ jobs:
     if: needs.gates.outputs.run_heavy == 'true'
     uses: ./.github/workflows/journeys.yml
     with:
-      set: ${{ github.event_name == 'pull_request' && 'fast' || 'full' }}
+      set: full
 
   check:
     needs: [gates, linux, licenses, release-boundary, platform-macos, platform-windows, model-sweep, journeys]

@@ -773,7 +773,10 @@ async fn child_order_inherits_narrowed_grants_and_requires_the_live_account_leas
     let order = batch.order.ok_or("expected grandchild order")?;
     assert_eq!(order.attempt.task_id, grandchild);
     assert_eq!(order.origin, child.0);
-    assert_eq!(order.profile.grants, vec!["read".to_owned(), "write".to_owned()]);
+    assert_eq!(
+        order.profile.grants,
+        vec!["read".to_owned(), "write".to_owned()]
+    );
     assert_eq!(order.profile.account, "acct-1");
     Ok(())
 }

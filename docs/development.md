@@ -41,9 +41,13 @@ Target half the elapsed time from instruction to merge. Run `scripts/pr-cycle PR
 
 ## CI workflow
 
-[CI](../.github/workflows/ci.yml) checks scripts, formatting, Rust comments, scenario references, spec references and visual verdicts first. Missing test references fail `scenarios --require-all` before platform jobs start. Pending rows allow platform tests to run but fail `--no-pending` in the full Linux `scripts/check`. The `check` aggregate blocks merging if Linux fails.
+[CI](../.github/workflows/ci.yml) starts with script tests, spec references, formatting, Rust comments, trace coverage, scenarios (including `--no-pending`) and visual verdicts. Linux runs `scripts/check --skip-gates` after these pass. The flag requires GitHub Actions. Local checks are unchanged. Linux, licenses and selected platform jobs run in parallel. The required `check` job verifies each result, including both Windows shards, and accepts only planned skips.
 
-For PRs and main pushes limited to `docs/`, `site/` or root Markdown files, the required `check` job accepts skips for macOS, Windows, release-boundary and model-sweep. Tags, manual runs and unknown bases require all four. Linux and license checks always remain required.
+On PRs, changes limited to `docs/`, `site/`, `design/`, `release-notes/` and root Markdown files skip macOS and Windows. Release boundary runs for changes under `crates/` or `packaging/`, either root Cargo manifest or lockfile, `rust-toolchain`, `rust-toolchain.toml` or the CI workflow itself. Unknown diffs keep platform and release checks enabled. Add the `model-sweep` label to require the extended search. Label changes trigger CI. Main pushes, version tags, manual runs and the nightly run at 03:17 UTC include all these checks.
+
+Windows splits the nextest suite across two 25-minute jobs. macOS retries failed nextest tests once and reports flaky passes. Both run doctests separately. Linux retries desktop dependency installation up to three attempts. Rust caches are shared per OS and job profile. Only main saves them.
+
+After the org move, set repository variables `ORBIST_RUNNER_LINUX` for ordinary Linux jobs and `ORBIST_RUNNER_LINUX_LARGE` for workspace, release boundary, model sweep and Android builds to their Blacksmith runner labels. Each defaults independently to `ubuntu-24.04`. Fork PRs always use GitHub-hosted Linux and skip self-hosted iOS jobs. CI keeps GitHub-hosted `macos-15` and `windows-2025`.
 
 ## Desktop
 

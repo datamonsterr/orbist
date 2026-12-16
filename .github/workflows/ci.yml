@@ -2,10 +2,13 @@ name: CI and source distribution
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
     branches: [main, datamonsterr/build-everything]
   push:
     branches: [main]
     tags: ['v*']
+  schedule:
+    - cron: '17 3 * * *'
   workflow_dispatch:
 
 permissions:
@@ -23,10 +26,12 @@ concurrency:
 
 jobs:
   gates:
-    runs-on: ubuntu-24.04
+    runs-on: &linux ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.ORBIST_RUNNER_LINUX || 'ubuntu-24.04' }}
     timeout-minutes: 15
     outputs:
       run_heavy: ${{ steps.scope.outputs.run_heavy }}
+      run_release: ${{ steps.scope.outputs.run_release }}
+      run_model: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'model-sweep') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -38,11 +43,19 @@ jobs:
         id: scope
         run: |
           run_heavy=true
-          if [[ -n $CHECK_BASE && ! $CHECK_BASE =~ ^0+$ ]] &&
-              git diff --quiet --no-renames "$CHECK_BASE" HEAD -- . ':(exclude)docs/' ':(exclude)site/' ':(glob,exclude)*.md'; then
-            run_heavy=false
+          run_release=true
+          if [[ $GITHUB_EVENT_NAME == pull_request && -n $CHECK_BASE && ! $CHECK_BASE =~ ^0+$ ]]; then
+            if git diff --quiet --no-renames "$CHECK_BASE" HEAD -- . \
+                ':(exclude)docs/' ':(exclude)site/' ':(exclude)design/' ':(exclude)release-notes/' ':(glob,exclude)*.md'; then
+              run_heavy=false
+            fi
+            if git diff --quiet --no-renames "$CHECK_BASE" HEAD -- crates/ packaging/ Cargo.toml Cargo.lock \
+                rust-toolchain rust-toolchain.toml .github/workflows/ci.yml; then
+              run_release=false
+            fi
           fi
           echo "run_heavy=$run_heavy" >> "$GITHUB_OUTPUT"
+          echo "run_release=$run_release" >> "$GITHUB_OUTPUT"
 
       - name: Test CI scripts and spec references
         run: |
@@ -54,17 +67,20 @@ jobs:
         run: cargo fmt --all --check
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: ${{ runner.os }}-gates
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Run cheap xtask gates
         run: |
           cargo --locked xtask no-comments
           cargo --locked xtask trace-coverage
-          cargo --locked xtask scenarios --require-all
+          cargo --locked xtask scenarios --require-all --no-pending
           cargo --locked xtask verdicts
 
   linux:
     needs: gates
-    runs-on: ubuntu-24.04
+    runs-on: &linux-large ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.ORBIST_RUNNER_LINUX_LARGE || 'ubuntu-24.04' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -74,11 +90,21 @@ jobs:
           persist-credentials: false
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: ${{ runner.os }}-linux
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install desktop build libraries
         run: |
-          sudo apt-get update
-          sudo apt-get install --yes libfontconfig-dev libfreetype-dev libwayland-dev libx11-xcb-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
+          for attempt in 1 2 3; do
+            if sudo apt-get update -o APT::Update::Error-Mode=any &&
+                sudo apt-get install --yes libfontconfig-dev libfreetype-dev libwayland-dev \
+                  libx11-xcb-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev; then
+              break
+            fi
+            if (( attempt == 3 )); then exit 1; fi
+            sleep "$((attempt * 10))"
+          done
 
       - name: Account, enrollment and update platform journeys
         env:
@@ -94,11 +120,11 @@ jobs:
         run: cargo test --locked -p orbist-sim --test n02_enrollment -- --test-threads=1
 
       - name: Check workspace
-        run: scripts/check
+        run: scripts/check --skip-gates
 
   licenses:
     needs: gates
-    runs-on: ubuntu-24.04
+    runs-on: *linux
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -115,7 +141,7 @@ jobs:
   package:
     needs: [linux, licenses]
     if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-24.04
+    runs-on: *linux
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -144,8 +170,8 @@ jobs:
 
   release-boundary:
     needs: gates
-    if: needs.gates.outputs.run_heavy == 'true'
-    runs-on: ubuntu-24.04
+    if: needs.gates.outputs.run_release == 'true'
+    runs-on: *linux-large
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -153,12 +179,21 @@ jobs:
           persist-credentials: false
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: ${{ runner.os }}-release-boundary
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install desktop build libraries
         run: |
-          sudo apt-get update
-          sudo apt-get install --yes libfontconfig-dev libfreetype-dev libwayland-dev libx11-xcb-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
-          sudo apt-get install --yes weston xvfb xauth mesa-vulkan-drivers libvulkan1
+          for attempt in 1 2 3; do
+            if sudo apt-get update -o APT::Update::Error-Mode=any &&
+                sudo apt-get install --yes libfontconfig-dev libfreetype-dev libwayland-dev \
+                  libx11-xcb-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev weston xvfb xauth mesa-vulkan-drivers libvulkan1; then
+              break
+            fi
+            if (( attempt == 3 )); then exit 1; fi
+            sleep "$((attempt * 10))"
+          done
 
       - name: Check the release binary has no developer tools
         run: cargo --locked xtask release-boundary
@@ -180,6 +215,9 @@ jobs:
           persist-credentials: false
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: ${{ runner.os }}-platform-macos
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Account, enrollment and update platform journeys
         env:
@@ -191,14 +229,29 @@ jobs:
       - name: Exercise native installers
         run: cargo test --locked -p xtask --test n08_installers
 
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: cargo-nextest@0.9.152
+
+      # Account journeys run serially above. Nextest does not run doctests.
       - name: Test
-        run: cargo test --locked --no-fail-fast -p orbist-net -p orbist-engine -p orbist-headless -p orbist-fleet -p orbist-protocol -p orbist-store
+        run: >-
+          cargo nextest run --locked --no-fail-fast --retries 1
+          -E 'not binary(=n03_accounts)'
+          -p orbist-net -p orbist-engine -p orbist-headless -p orbist-fleet -p orbist-protocol -p orbist-store
+
+      - name: Doctests
+        run: cargo test --locked --doc --no-fail-fast -p orbist-net -p orbist-engine -p orbist-headless -p orbist-fleet -p orbist-protocol -p orbist-store
 
   platform-windows:
     needs: gates
     if: needs.gates.outputs.run_heavy == 'true'
     runs-on: windows-2025
-    timeout-minutes: 60
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     env:
       AWS_LC_SYS_PREBUILT_NASM: '1'
     steps:
@@ -210,8 +263,12 @@ jobs:
           persist-credentials: false
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: ${{ runner.os }}-platform-windows
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Account, enrollment and update platform journeys
+        if: matrix.shard == 1
         env:
           ORBIST_ACCOUNT_FIXTURE: ${{ github.event_name == 'workflow_dispatch' && vars.ORBIST_ACCOUNT_FIXTURE || '' }}
           ORBIST_UI_SESSION: ${{ github.event_name == 'workflow_dispatch' && vars.ORBIST_UI_SESSION || '' }}
@@ -219,25 +276,40 @@ jobs:
         run: cargo test --locked -p orbist-engine --test n03_accounts -- --test-threads=1
 
       - name: Exercise native installers
+        if: matrix.shard == 1
         run: cargo test --locked -p xtask --test n08_installers
 
       - name: Exercise the shell installer in WSL
-        if: github.event_name == 'workflow_dispatch' && vars.ORBIST_WSL == '1'
+        if: matrix.shard == 1 && github.event_name == 'workflow_dispatch' && vars.ORBIST_WSL == '1'
         run: wsl.exe --exec python3 -B scripts/install_test.py
 
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: cargo-nextest@0.9.152
+
+      # Account journeys run serially above. Nextest does not run doctests.
       - name: Test
-        run: cargo test --locked --no-fail-fast -p orbist-net -p orbist-engine -p orbist-headless -p orbist-fleet -p orbist-protocol -p orbist-store
+        run: >-
+          cargo nextest run --locked --no-fail-fast --partition count:${{ matrix.shard }}/2
+          -E 'not binary(=n03_accounts)'
+          -p orbist-net -p orbist-engine -p orbist-headless -p orbist-fleet -p orbist-protocol -p orbist-store
+
+      - name: Doctests
+        if: matrix.shard == 1
+        run: cargo test --locked --doc --no-fail-fast -p orbist-net -p orbist-engine -p orbist-headless -p orbist-fleet -p orbist-protocol -p orbist-store
 
       - name: Check desktop
+        if: matrix.shard == 2
         run: cargo check --locked -p orbist-desktop --all-targets
 
       - name: Desktop pipe timeouts
+        if: matrix.shard == 2
         run: cargo test --locked -p orbist-desktop --lib live::link
 
   model-sweep:
     needs: gates
-    if: needs.gates.outputs.run_heavy == 'true'
-    runs-on: ubuntu-24.04
+    if: needs.gates.outputs.run_model == 'true'
+    runs-on: *linux-large
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -245,6 +317,9 @@ jobs:
           persist-credentials: false
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: ${{ runner.os }}-model-sweep
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Search the fleet model to its extended bounds
         run: cargo test --locked --release -p orbist-fleet --test model -- --ignored --nocapture
@@ -252,7 +327,7 @@ jobs:
   check:
     needs: [gates, linux, licenses, release-boundary, platform-macos, platform-windows, model-sweep]
     if: always()
-    runs-on: ubuntu-24.04
+    runs-on: *linux
     timeout-minutes: 5
     steps:
       - name: Verify required job results
@@ -260,12 +335,14 @@ jobs:
           test "${{ needs.gates.result }}" = success
           test "${{ needs.linux.result }}" = success
           test "${{ needs.licenses.result }}" = success
-          case "${{ needs.gates.outputs.run_heavy }}" in
-            true) expected=success ;;
-            false) expected=skipped ;;
-            *) exit 1 ;;
-          esac
-          test "${{ needs.release-boundary.result }}" = "$expected"
-          test "${{ needs.platform-macos.result }}" = "$expected"
-          test "${{ needs.platform-windows.result }}" = "$expected"
-          test "${{ needs.model-sweep.result }}" = "$expected"
+          verify_result() {
+            case "$1" in
+              true) test "$2" = success ;;
+              false) test "$2" = skipped ;;
+              *) exit 1 ;;
+            esac
+          }
+          verify_result "${{ needs.gates.outputs.run_heavy }}" "${{ needs.platform-macos.result }}"
+          verify_result "${{ needs.gates.outputs.run_heavy }}" "${{ needs.platform-windows.result }}"
+          verify_result "${{ needs.gates.outputs.run_release }}" "${{ needs.release-boundary.result }}"
+          verify_result "${{ needs.gates.outputs.run_model }}" "${{ needs.model-sweep.result }}"

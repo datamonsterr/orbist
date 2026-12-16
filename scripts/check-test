@@ -64,6 +64,10 @@ mkdir unlocked
 ln -s "$(type -P false)" unlocked/flock
 PATH="$PWD/unlocked:$PATH" CI=true "$check" > ci
 diff -u expected <(grep '^called ' ci)
+GITHUB_ACTIONS=true "$check" --skip-gates > workspace
+grep -qx '0 of 15 checks failed.' workspace
+diff -u <(sed -e '/scripts\/check-spec/d' -e '/^called cargo fmt/,/^called cargo --locked xtask scenarios/d' \
+    -e '/^called cargo --locked xtask verdicts/d' expected) <(grep '^called ' workspace)
 PATH="$PWD/unlocked:$PATH" "$check" --quick > quick
 grep -q 'Quick checks only' quick
 grep -qx '0 of 19 checks failed.' quick
@@ -76,6 +80,7 @@ reject() {
 }
 CI=true reject --quick
 GITHUB_ACTIONS=true reject --quick
+reject --skip-gates
 reject --unknown
 reject --quick extra
 reject --local --quick

@@ -168,7 +168,7 @@ fn save_held(path: &Path, queued: &VecDeque<LocalRequest>) -> io::Result<()> {
     fs::rename(&tmp, path)
 }
 
-fn joined_path(directory: &Path) -> PathBuf {
+pub(crate) fn joined_path(directory: &Path) -> PathBuf {
     directory.join("remote.json")
 }
 

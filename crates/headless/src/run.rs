@@ -1,3 +1,4 @@
+mod home_link;
 mod keyed;
 mod token;
 
@@ -929,7 +930,10 @@ async fn desktop(command: Command) -> Result<(), RunError> {
             )?)
         }
         Command::RemoteLeave { state } => Ok(remote::leave(&state)?),
-        Command::Remote { state, .. } => Ok(remote::proxy(&state).await?),
+        Command::Remote { state, .. } => {
+            home_link::require(&state)?;
+            Ok(remote::proxy(&state).await?)
+        }
         _ => Ok(()),
     }
 }

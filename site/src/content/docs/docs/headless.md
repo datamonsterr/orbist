@@ -78,6 +78,11 @@ Both sides pin each other's key fingerprint. The offer carries the coordinator's
 
 Adding an offer currently requires restarting the coordinator with the new `--offer`.
 
+### Troubleshooting remote and pinning
+
+- A worker that reports `refused: the coordinator refused this computer (not pinned or trusted)` has a key the coordinator does not know. On the worker, run `orbist --headless remote-key --state DIR`, then restart the coordinator with `--pin NAME=FINGERPRINT`. The coordinator log shows the worker address and the first characters of the key, so you can match the fingerprint. A worker that reports only `connection closed` is talking to a coordinator that predates this reason; check its pins the same way.
+- `orbist --headless remote --state DIR` reports `no saved home link at DIR/remote.json` when that directory has not joined a home. Run `orbist --headless remote-join <link> --state DIR` first, or pass the `--state` you joined with.
+
 ## Close the laptop
 
 Confirm the remote coordinator is active and work runs away from the laptop. Reopen the project later to recover progress by task identity. If a worker disappears during an external action, check its outcome before retrying. See [failover](../principles/#keep-one-active-coordinator).

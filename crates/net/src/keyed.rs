@@ -7,7 +7,7 @@ use std::{
 };
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use orbist_protocol::{NodeKey, PeerIdentity, TailnetId};
+use orbist_protocol::{Envelope, Message, NodeKey, PeerIdentity, Refusal, TailnetId};
 use rustls::{
     ClientConfig, DigitallySignedStruct, DistinguishedName, ServerConfig, SignatureScheme,
     client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
@@ -21,7 +21,7 @@ use rustls::{
 };
 use sha2::{Digest, Sha256};
 use tokio::{
-    io::{AsyncRead, AsyncWrite},
+    io::{AsyncRead, AsyncWrite, AsyncWriteExt},
     net::{TcpListener, TcpStream},
     time::timeout,
 };
@@ -361,12 +361,35 @@ impl<R: Route> KeyedTransport<R> {
         orbist_trace::skip!(
             "KeyedTransport < R >::accept_stream is a deterministic or low-level step of the keyed transport wrapper and its owning caller records the resulting state change"
         );
+        self.admit(stream, address, false).await
+    }
+
+    async fn admit(
+        &self,
+        stream: Stream,
+        address: SocketAddr,
+        explain: bool,
+    ) -> Result<FramedConnection<Stream>, NetError> {
+        orbist_trace::skip!(
+            "KeyedTransport < R >::admit is a deterministic or low-level step of the keyed transport wrapper and its owning caller records the resulting state change"
+        );
         let handshake = async {
-            let stream = self.acceptor.accept(stream).await?;
-            let peer = self
-                .roster
-                .known(stream.get_ref().1.peer_certificates(), address)?;
-            Ok(FramedConnection::new(peer, Box::new(stream) as Stream))
+            let mut stream = self.acceptor.accept(stream).await?;
+            let certificates = stream.get_ref().1.peer_certificates();
+            match self.roster.known(certificates, address) {
+                Ok(peer) => Ok(FramedConnection::new(peer, Box::new(stream) as Stream)),
+                Err(NetError::UnknownPeer(_)) => {
+                    let key = certificates
+                        .and_then(<[CertificateDer<'_>]>::first)
+                        .and_then(|certificate| fingerprint_of(certificate).ok())
+                        .map(|fingerprint| fingerprint.chars().take(8).collect());
+                    if explain {
+                        explain_refusal(&mut stream).await;
+                    }
+                    Err(NetError::Unpinned { address, key })
+                }
+                Err(error) => Err(error),
+            }
         };
         timeout(self.patience, handshake)
             .await
@@ -429,6 +452,26 @@ impl<R: Route> Transport for KeyedTransport<R> {
             "<KeyedTransport < R > as Transport>::accept is a deterministic or low-level step of the keyed transport wrapper and its owning caller records the resulting state change"
         );
         let (stream, address) = self.listener.accept().await?;
-        self.accept_stream(Box::new(stream), address).await
+        self.admit(Box::new(stream), address, true).await
     }
+}
+
+async fn explain_refusal<S: AsyncWrite + Unpin>(stream: &mut S) {
+    orbist_trace::event!("keyed.refusal_sent");
+    let Ok(frame) = Envelope::new(Message::Refused {
+        reason: Refusal::NotEnrolled,
+    })
+    .encode() else {
+        return;
+    };
+    let Ok(length) = u32::try_from(frame.len()) else {
+        return;
+    };
+    let sent = async {
+        stream.write_u32(length).await?;
+        stream.write_all(&frame).await?;
+        stream.flush().await?;
+        stream.shutdown().await
+    };
+    let _ignored = timeout(Duration::from_secs(1), sent).await;
 }

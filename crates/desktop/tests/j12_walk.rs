@@ -52,14 +52,15 @@ fn desktop_walk_matches_stored_fixtures() {
             std::fs::copy(&captured_path, &stored_path).expect("store fixture");
             continue;
         }
-        let stored = image::open(&stored_path)
-            .unwrap_or_else(|error| {
-                panic!(
-                    "{}: {error}; set ORBIST_UPDATE_J12=1 to record it",
-                    stored_path.display()
-                )
-            })
-            .to_rgba8();
+        let stored = match image::open(&stored_path) {
+            Ok(stored) => stored.to_rgba8(),
+            Err(error) => {
+                drifted.push(format!(
+                    "{name}: {error}; set ORBIST_UPDATE_J12=1 to record it"
+                ));
+                continue;
+            }
+        };
         if stored.dimensions() != captured.dimensions() {
             drifted.push(format!(
                 "{name}: {:?} != {:?}",

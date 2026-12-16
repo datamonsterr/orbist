@@ -42,6 +42,7 @@ class PhoneOutboxTest {
         private val data = LinkedHashMap<Pair<String, String>, OutboxSnapshot>()
         var lockedReason: String? = null
         var failWriteMessage: String? = null
+        var failDeleteMessage: String? = null
         var writeCount = 0
 
         override suspend fun read(hostPin: String, phonePin: String): OutboxReadResult {
@@ -57,6 +58,7 @@ class PhoneOutboxTest {
         }
 
         override suspend fun delete(hostPin: String, phonePin: String) {
+            failDeleteMessage?.let { error(it) }
             data.remove(hostPin to phonePin)
             lockedReason = null
         }
@@ -382,5 +384,161 @@ class PhoneOutboxTest {
         assertTrue(a2.pending().isEmpty())
         assertTrue(b1.pending().isEmpty())
         assertNotEquals(a1.state().pairingId, a2.state().pairingId)
+    }
+
+    @Test fun changedPairingIdFencesQueuedAndUncertainWithoutMergingProjectsAndSurvivesAToBToARestart() = runTest {
+        val storage = FakeOutboxStorage()
+        val outbox1 = PhoneOutbox(hostPin, phonePin, storage, ioDispatcher = StandardTestDispatcher(testScheduler))
+        val authA = authority(pairing = pairingId, projects = listOf(projA))
+        val authB = authority(pairing = newPairingId, projects = listOf(projB))
+        outbox1.recordVerifiedSession(authA)
+
+        val e1 = (outbox1.enqueue("first in flight", OutboxScope.Project(projA.id)) as EnqueueResult.Queued).entry
+        val e2 = (outbox1.enqueue("second queued", OutboxScope.Global) as EnqueueResult.Queued).entry
+        val d1 = (outbox1.beginNextSend(authA) as BeginSendResult.Ready).dispatch
+        assertEquals(e1.id, d1.entry.id)
+
+        // Same pins, changed pairing ID B: must fence queued & uncertain as HomeChanged,
+        // stop active dispatch, and NOT merge B's projects.
+        val afterB = outbox1.recordVerifiedSession(authB)
+        assertTrue(afterB.identityBlocked)
+        assertFalse(afterB.offlineQueueAllowed)
+        assertNull(afterB.activeDispatchId)
+        assertEquals(pairingId, afterB.pairingId)
+        assertEquals(listOf(projA), afterB.projects)
+        assertEquals(2, afterB.pending.size)
+        assertTrue(afterB.pending.all { it.status == OutboxEntryStatus.Refused(OutboxRefusalReason.HomeChanged) })
+
+        // Stale completion from before B's arrival must be ignored.
+        assertEquals(FinishResult.StaleIgnored, outbox1.finishDispatch(d1.token, DispatchOutcome.Confirmed))
+
+        // Restart: B remains blocked, text stays recoverable, and A verifying again cannot revive old entries.
+        val outbox2 = PhoneOutbox(hostPin, phonePin, storage, ioDispatcher = StandardTestDispatcher(testScheduler))
+        val stillB = outbox2.recordVerifiedSession(authB)
+        assertTrue(stillB.identityBlocked)
+        assertFalse(stillB.offlineQueueAllowed)
+        assertEquals(listOf(projA), stillB.projects)
+        assertEquals(RecoveredDraft("first in flight", OutboxScope.Project(projA.id)), outbox2.copyToDraft(e1.id))
+        assertEquals(RecoveredDraft("second queued", OutboxScope.Global), outbox2.copyToDraft(e2.id))
+        assertEquals(EnqueueResult.Rejected(EnqueueRejectReason.IdentityBlocked), outbox2.enqueue("blocked under B", OutboxScope.Global))
+        assertTrue(outbox2.beginNextSend(authB) is BeginSendResult.NotAllowed)
+
+        // Original A verifies again: old entries stay HomeChanged, never sent, only new asks work.
+        val backToA = outbox2.recordVerifiedSession(authA)
+        assertFalse(backToA.identityBlocked)
+        assertTrue(backToA.offlineQueueAllowed)
+        assertEquals(2, backToA.pending.size)
+        assertTrue(backToA.pending.all { it.status == OutboxEntryStatus.Refused(OutboxRefusalReason.HomeChanged) })
+        assertEquals(BeginSendResult.None, outbox2.beginNextSend(authA))
+        assertTrue(outbox2.enqueue("fresh under A", OutboxScope.Global) is EnqueueResult.Queued)
+
+        // Only deliberate rePair purges old state and permits B.
+        val repairedB = outbox2.rePair(authB)
+        assertFalse(repairedB.identityBlocked)
+        assertTrue(repairedB.offlineQueueAllowed)
+        assertEquals(newPairingId, repairedB.pairingId)
+        assertEquals(listOf(projB), repairedB.projects)
+        assertTrue(repairedB.pending.isEmpty())
+    }
+
+    @Test fun identityChangeFenceWriteFailureFailsClosedAndIgnoresStaleCompletion() = runTest {
+        val storage = FakeOutboxStorage()
+        val outbox = PhoneOutbox(hostPin, phonePin, storage, ioDispatcher = StandardTestDispatcher(testScheduler))
+        val authA = authority(pairing = pairingId, projects = listOf(projA))
+        val authB = authority(pairing = newPairingId, projects = listOf(projB))
+        outbox.recordVerifiedSession(authA)
+        outbox.enqueue("in flight", OutboxScope.Global)
+        val d1 = (outbox.beginNextSend(authA) as BeginSendResult.Ready).dispatch
+
+        storage.failWriteMessage = "disk full /data/user/0/com.orbist.app/files/outbox"
+        val failedFence = outbox.recordVerifiedSession(authB)
+        assertTrue(failedFence.lockedOrCorrupt)
+        assertFalse(failedFence.offlineQueueAllowed)
+        assertNull(failedFence.activeDispatchId)
+        assertEquals(listOf(projA), failedFence.projects)
+        assertEquals(FinishResult.StaleIgnored, outbox.finishDispatch(d1.token, DispatchOutcome.Confirmed))
+        assertEquals(EnqueueResult.Rejected(EnqueueRejectReason.LockedOrCorrupt), outbox.enqueue("blocked", OutboxScope.Global))
+        assertTrue(outbox.beginNextSend(authA) is BeginSendResult.NotAllowed)
+        assertTrue(outbox.recordVerifiedSession(authA).lockedOrCorrupt)
+    }
+
+    @Test fun rePairAndPurgeFailuresFailClosedWithoutExposingOldOrNewPairing() = runTest {
+        val storage = FakeOutboxStorage()
+        val outbox = PhoneOutbox(hostPin, phonePin, storage, ioDispatcher = StandardTestDispatcher(testScheduler))
+        val authA = authority(pairing = pairingId, projects = listOf(projA))
+        val authB = authority(pairing = newPairingId, projects = listOf(projB))
+        outbox.recordVerifiedSession(authA)
+        outbox.enqueue("old ask", OutboxScope.Global)
+        val d1 = (outbox.beginNextSend(authA) as BeginSendResult.Ready).dispatch
+
+        // Delete failure on purge must fail closed, clear old pairing/pending, and ignore stale completion.
+        storage.failDeleteMessage = "unlink failed /data/user/0/secret"
+        val failedPurge = outbox.purge()
+        assertTrue(failedPurge.lockedOrCorrupt)
+        assertNull(failedPurge.pairingId)
+        assertTrue(failedPurge.pending.isEmpty())
+        assertFalse(failedPurge.offlineQueueAllowed)
+        assertEquals(FinishResult.StaleIgnored, outbox.finishDispatch(d1.token, DispatchOutcome.Confirmed))
+
+        // Delete failure on rePair must not expose old or new pairing.
+        val failedRePairDelete = outbox.rePair(authB)
+        assertTrue(failedRePairDelete.lockedOrCorrupt)
+        assertNull(failedRePairDelete.pairingId)
+        assertFalse(failedRePairDelete.offlineQueueAllowed)
+        assertTrue(failedRePairDelete.projects.isEmpty())
+
+        // Write failure on rePair after delete succeeds must also fail closed without exposing unpersisted B.
+        storage.failDeleteMessage = null
+        storage.failWriteMessage = "disk full /data/user/0/secret"
+        val failedRePairWrite = outbox.rePair(authB)
+        assertTrue(failedRePairWrite.lockedOrCorrupt)
+        assertNull(failedRePairWrite.pairingId)
+        assertFalse(failedRePairWrite.offlineQueueAllowed)
+        assertTrue(outbox.beginNextSend(authB) is BeginSendResult.NotAllowed)
+    }
+
+    @Test fun batchOfTwoHandlesMidFlightDisconnectAndRelaunchInFifoOrderWithUncertainRetry() = runTest {
+        val storage = FakeOutboxStorage()
+        val outbox1 = PhoneOutbox(hostPin, phonePin, storage, ioDispatcher = StandardTestDispatcher(testScheduler))
+        val auth = authority()
+        outbox1.recordVerifiedSession(auth)
+        val e1 = (outbox1.enqueue("first", OutboxScope.Project(projA.id)) as EnqueueResult.Queued).entry
+        val e2 = (outbox1.enqueue("second", OutboxScope.Global) as EnqueueResult.Queued).entry
+
+        // Begin first item and simulate process kill / disconnect before finishDispatch.
+        val d1 = (outbox1.beginNextSend(auth) as BeginSendResult.Ready).dispatch
+        assertEquals(e1.id, d1.entry.id)
+
+        // Relaunch over same storage: e1 is Uncertain, e2 is Queued.
+        val outbox2 = PhoneOutbox(hostPin, phonePin, storage, ioDispatcher = StandardTestDispatcher(testScheduler))
+        val restored = outbox2.pending()
+        assertEquals(listOf(e1.id, e2.id), restored.map { it.id })
+        assertEquals(OutboxEntryStatus.Uncertain, restored[0].status)
+        assertEquals(OutboxEntryStatus.Queued, restored[1].status)
+        assertNull(outbox2.state().activeDispatchId)
+
+        // Next send picks e2 in FIFO order.
+        val d2 = (outbox2.beginNextSend(auth) as BeginSendResult.Ready).dispatch
+        assertEquals(e2.id, d2.entry.id)
+        assertEquals(FinishResult.Applied, outbox2.finishDispatch(d2.token, DispatchOutcome.Confirmed))
+
+        // Explicit retry of e1 reuses exact UUID, scope, text and confirms cleanly.
+        val retry = outbox2.beginRetry(e1.id, auth) as BeginSendResult.Ready
+        assertEquals(e1.id, retry.dispatch.entry.id)
+        assertEquals(OutboxScope.Project(projA.id), retry.dispatch.entry.scope)
+        assertEquals("first", retry.dispatch.entry.text)
+        assertEquals(FinishResult.Applied, outbox2.finishDispatch(retry.dispatch.token, DispatchOutcome.Confirmed))
+        assertTrue(outbox2.pending().isEmpty())
+    }
+
+    @Test fun storageErrorsNeverLeakRawExceptionMessages() = runTest {
+        val storage = FakeOutboxStorage()
+        val outbox = PhoneOutbox(hostPin, phonePin, storage, ioDispatcher = StandardTestDispatcher(testScheduler))
+        outbox.recordVerifiedSession(authority())
+        storage.failWriteMessage = "ENOSPC /data/user/0/com.orbist.app/no_backup/outbox-secret.sealed"
+
+        val err = outbox.enqueue("hello", OutboxScope.Global) as EnqueueResult.StorageError
+        assertFalse(err.message.contains("/data/user/0"))
+        assertFalse(err.message.contains("ENOSPC"))
     }
 }

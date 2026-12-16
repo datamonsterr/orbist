@@ -255,21 +255,17 @@ class PhoneOutbox(
         if (lockedOrCorrupt) return@withLock snapshot.toState()
 
         val pairingMatches = snapshot.pairingId == null || snapshot.pairingId == authority.pairingId
-        val next = if (!pairingMatches) {
-            snapshot.copy(
-                offlineQueueAllowed = false,
-                lastContactAtMs = authority.contactAtMs,
-                projects = sanitizeProjects(authority.projects),
-            )
-        } else {
-            snapshot.copy(
-                pairingId = authority.pairingId.takeIf { it.isNotBlank() },
-                offlineQueueAllowed = authority.supportsKeyedAsks,
-                lastContactAtMs = authority.contactAtMs,
-                projects = sanitizeProjects(authority.projects),
-                identityBlocked = false,
-            )
+        if (!pairingMatches) {
+            return@withLock applyIdentityChangeFence()
         }
+
+        val next = snapshot.copy(
+            pairingId = authority.pairingId.takeIf { it.isNotBlank() },
+            offlineQueueAllowed = authority.supportsKeyedAsks,
+            lastContactAtMs = authority.contactAtMs,
+            projects = sanitizeProjects(authority.projects),
+            identityBlocked = false,
+        )
         commit(next)
         snapshot.toState()
     }
@@ -425,10 +421,17 @@ class PhoneOutbox(
 
     suspend fun onIdentityChanged(): OutboxState = mutex.withLock {
         ensureLoaded()
+        if (lockedOrCorrupt) {
+            generation += 1
+            activeDispatch = null
+            return@withLock snapshot.toState()
+        }
+        applyIdentityChangeFence()
+    }
+
+    private suspend fun applyIdentityChangeFence(): OutboxState {
         generation += 1
         activeDispatch = null
-        if (lockedOrCorrupt) return@withLock snapshot.toState()
-
         val updated = snapshot.pending.map { entry ->
             when (entry.status) {
                 OutboxEntryStatus.Queued, OutboxEntryStatus.Uncertain ->
@@ -441,17 +444,20 @@ class PhoneOutbox(
             identityBlocked = true,
             pending = updated,
         )
-        commit(next)
-        snapshot.toState()
+        if (commit(next) != null) {
+            // Fail closed in memory if the fence cannot be persisted.
+            lockedOrCorrupt = true
+            snapshot = next
+        }
+        return snapshot.toState()
     }
 
     suspend fun purge(): OutboxState = mutex.withLock {
         generation += 1
         activeDispatch = null
-        withContext(ioDispatcher) { storage.delete(hostPin, phonePin) }
         snapshot = OutboxSnapshot(hostPin = hostPin, phonePin = phonePin)
-        lockedOrCorrupt = false
         loaded = true
+        lockedOrCorrupt = !deletePersistedRecord()
         snapshot.toState()
     }
 
@@ -459,9 +465,12 @@ class PhoneOutbox(
         require(authority.hostPin == hostPin && authority.phonePin == phonePin) { "Authority pin mismatch" }
         generation += 1
         activeDispatch = null
-        withContext(ioDispatcher) { storage.delete(hostPin, phonePin) }
-        lockedOrCorrupt = false
+        snapshot = OutboxSnapshot(hostPin = hostPin, phonePin = phonePin)
         loaded = true
+        if (!deletePersistedRecord()) {
+            lockedOrCorrupt = true
+            return@withLock snapshot.toState()
+        }
         val fresh = OutboxSnapshot(
             hostPin = hostPin,
             phonePin = phonePin,
@@ -470,8 +479,17 @@ class PhoneOutbox(
             lastContactAtMs = authority.contactAtMs,
             projects = sanitizeProjects(authority.projects),
         )
-        commit(fresh)
+        lockedOrCorrupt = commit(fresh) != null
         snapshot.toState()
+    }
+
+    private suspend fun deletePersistedRecord(): Boolean = try {
+        withContext(ioDispatcher) { storage.delete(hostPin, phonePin) }
+        true
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        false
     }
 
     suspend fun cacheRounds(
@@ -543,8 +561,8 @@ class PhoneOutbox(
         null
     } catch (e: CancellationException) {
         throw e
-    } catch (e: Exception) {
-        e.message ?: "Outbox write failed"
+    } catch (_: Exception) {
+        STORAGE_ERROR_MESSAGE
     }
 
     private fun validateAuthorityForSend(authority: VerifiedAuthority): BeginSendResult? {
@@ -616,5 +634,6 @@ class PhoneOutbox(
         const val MAX_PROJECT_NAME_LENGTH = 256
         const val MAX_ROUND_ID_LENGTH = 256
         const val MAX_ROUND_TEXT_LENGTH = 32_768
+        private const val STORAGE_ERROR_MESSAGE = "Outbox storage failed"
     }
 }

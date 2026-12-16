@@ -7,6 +7,9 @@ import com.orbist.kit.OutboxProject
 import com.orbist.kit.OutboxReadResult
 import com.orbist.kit.OutboxScope
 import com.orbist.kit.OutboxSnapshot
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -16,6 +19,10 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.security.UnrecoverableKeyException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 
@@ -128,5 +135,153 @@ class PhoneOutboxStoreTest {
         assertEquals(OutboxReadResult.Missing, read)
         assertFalse(File(dir, "$base.sealed").exists())
         assertFalse(File(dir, "$base.purging").exists())
+    }
+
+    @Test fun deleteKeepsPurgeMarkerAndFailsWhenDataOrStagedCannotBeDeleted() = runTest {
+        val dir = folder.newFolder()
+        val store = PhoneOutboxStore(dir, MemoryKeyProvider())
+        val base = PhoneOutboxStore.baseNameFor(hostPin, phonePin)
+        val sealedDir = File(dir, "$base.sealed").apply { mkdirs() }
+        File(sealedDir, "unremovable").writeText("locked")
+
+        var deleteFailed = false
+        try {
+            store.delete(hostPin, phonePin)
+        } catch (_: Exception) {
+            deleteFailed = true
+        }
+        assertTrue(deleteFailed)
+        assertTrue(File(dir, "$base.purging").exists())
+
+        // Read must also fail closed and keep the purge marker until deletion succeeds.
+        val blockedRead = store.read(hostPin, phonePin)
+        assertTrue(blockedRead is OutboxReadResult.LockedOrCorrupt)
+        assertTrue(File(dir, "$base.purging").exists())
+
+        // Once the obstacle is cleared, next read completes the purge cleanly.
+        File(sealedDir, "unremovable").delete()
+        assertEquals(OutboxReadResult.Missing, store.read(hostPin, phonePin))
+        assertFalse(sealedDir.exists())
+        assertFalse(File(dir, "$base.purging").exists())
+    }
+
+    @Test fun interruptedPurgeAlsoCleansStagedBytesAndNeverRevives() = runTest {
+        val dir = folder.newFolder()
+        val store = PhoneOutboxStore(dir, MemoryKeyProvider())
+        store.write(hostPin, phonePin, sampleSnapshot())
+        val base = PhoneOutboxStore.baseNameFor(hostPin, phonePin)
+        File(dir, "$base.sealed.new").writeBytes(byteArrayOf(1, 2, 3))
+        File(dir, "$base.purging").writeText("1")
+
+        assertEquals(OutboxReadResult.Missing, store.read(hostPin, phonePin))
+        assertFalse(File(dir, "$base.sealed").exists())
+        assertFalse(File(dir, "$base.sealed.new").exists())
+        assertFalse(File(dir, "$base.purging").exists())
+    }
+
+    @Test fun lockedKeyStoreReadAndWriteFailClosedWithoutLeakingRawExceptions() = runTest {
+        val dir = folder.newFolder()
+        val lockedKeys = object : PhoneOutboxStore.KeyProvider {
+            override fun existingKey(): SecretKey? {
+                throw UnrecoverableKeyException("Keymaster blob /data/misc/keystore/user_0/secret_alias")
+            }
+
+            override fun getOrCreateKey(): SecretKey {
+                throw UnrecoverableKeyException("Keymaster blob /data/misc/keystore/user_0/secret_alias")
+            }
+        }
+        val store = PhoneOutboxStore(dir, lockedKeys)
+        var thrownMessage: String? = null
+        try {
+            store.write(hostPin, phonePin, sampleSnapshot())
+        } catch (e: Exception) {
+            thrownMessage = e.message
+        }
+        val message = thrownMessage
+        assertTrue(message != null)
+        assertFalse(message!!.contains("Keymaster"))
+        assertFalse(message.contains("/data/misc/keystore"))
+    }
+
+    @Test fun lockedKeyStoreIsNotTreatedAsMissingAndNeverRotatesKey() = runTest {
+        val dir = folder.newFolder()
+        val originalKey = MemoryKeyProvider.generateAes256()
+        var locked = false
+        val generateCalls = AtomicInteger(0)
+
+        val backend = object : PhoneOutboxStore.KeyStoreBackend {
+            var present = true
+            override fun containsAlias(alias: String): Boolean = present
+            override fun getSecretKey(alias: String): SecretKey? {
+                if (locked) throw UnrecoverableKeyException("Keystore locked /dev/keymaster")
+                return if (present) originalKey else null
+            }
+            override fun generateSecretKey(alias: String): SecretKey {
+                generateCalls.incrementAndGet()
+                present = true
+                return MemoryKeyProvider.generateAes256()
+            }
+        }
+        val provider = PhoneOutboxStore.KeyStoreKeyProvider(backend)
+        val store = PhoneOutboxStore(dir, provider)
+        val snap = sampleSnapshot()
+        store.write(hostPin, phonePin, snap)
+
+        // KeyStore locks: both read and write must fail closed without rotating the existing key.
+        locked = true
+        assertTrue(store.read(hostPin, phonePin) is OutboxReadResult.LockedOrCorrupt)
+        var writeFailed = false
+        try {
+            store.write("other-host", "other-phone", sampleSnapshot("other-host", "other-phone"))
+        } catch (e: Exception) {
+            writeFailed = true
+            assertFalse((e.message ?: "").contains("keymaster"))
+        }
+        assertTrue(writeFailed)
+        assertEquals(0, generateCalls.get())
+
+        // Once unlocked, original key still decrypts the original snapshot.
+        locked = false
+        assertEquals(OutboxReadResult.Loaded(snap), store.read(hostPin, phonePin))
+    }
+
+    @Test fun concurrentHomesCreateSharedKeyOnceWithoutRace() = runTest {
+        val dir = folder.newFolder()
+        val generateCalls = AtomicInteger(0)
+        val startGate = CountDownLatch(1)
+        val enteredCount = AtomicInteger(0)
+
+        val backend = object : PhoneOutboxStore.KeyStoreBackend {
+            @Volatile var stored: SecretKey? = null
+            override fun containsAlias(alias: String): Boolean = stored != null
+            override fun getSecretKey(alias: String): SecretKey? = stored
+            override fun generateSecretKey(alias: String): SecretKey {
+                generateCalls.incrementAndGet()
+                return MemoryKeyProvider.generateAes256().also { stored = it }
+            }
+        }
+        val provider = PhoneOutboxStore.KeyStoreKeyProvider(backend)
+        val storeA = PhoneOutboxStore(dir, provider)
+        val storeB = PhoneOutboxStore(dir, provider)
+        val snapA = sampleSnapshot("host-a", "phone-a")
+        val snapB = sampleSnapshot("host-b", "phone-b")
+
+        val jobs = listOf(
+            async(Dispatchers.IO) {
+                if (enteredCount.incrementAndGet() == 2) startGate.countDown()
+                startGate.await(5, TimeUnit.SECONDS)
+                storeA.write("host-a", "phone-a", snapA)
+            },
+            async(Dispatchers.IO) {
+                if (enteredCount.incrementAndGet() == 2) startGate.countDown()
+                startGate.await(5, TimeUnit.SECONDS)
+                storeB.write("host-b", "phone-b", snapB)
+            },
+        )
+        jobs.awaitAll()
+
+        assertEquals(1, generateCalls.get())
+        assertEquals(OutboxReadResult.Loaded(snapA), storeA.read("host-a", "phone-a"))
+        assertEquals(OutboxReadResult.Loaded(snapB), storeB.read("host-b", "phone-b"))
     }
 }

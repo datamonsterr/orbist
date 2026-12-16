@@ -7,6 +7,7 @@ import com.orbist.kit.OutboxSnapshot
 import com.orbist.kit.OutboxStorage
 import com.orbist.kit.PhoneJson
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.GeneralSecurityException
@@ -34,20 +35,50 @@ class PhoneOutboxStore(
         fun getOrCreateKey(): SecretKey
     }
 
-    object AndroidKeyStoreKeyProvider : KeyProvider {
-        private fun store(): KeyStore = KeyStore.getInstance(KeystoreKey.STORE).apply { load(null) }
+    internal interface KeyStoreBackend {
+        fun containsAlias(alias: String): Boolean
+        fun getSecretKey(alias: String): SecretKey?
+        fun generateSecretKey(alias: String): SecretKey
+    }
 
+    internal class KeyStoreKeyProvider(
+        private val backend: KeyStoreBackend,
+    ) : KeyProvider {
+        @Synchronized
         override fun existingKey(): SecretKey? = try {
-            (store().getEntry(KEY_ALIAS, null) as? KeyStore.SecretKeyEntry)?.secretKey
+            if (!backend.containsAlias(KEY_ALIAS)) {
+                null
+            } else {
+                backend.getSecretKey(KEY_ALIAS) ?: throw IllegalStateException("Outbox key unavailable")
+            }
         } catch (_: UnrecoverableKeyException) {
-            null
+            throw IllegalStateException("Outbox key unavailable")
+        } catch (_: GeneralSecurityException) {
+            throw IllegalStateException("Outbox key unavailable")
         }
 
-        override fun getOrCreateKey(): SecretKey = existingKey()
-            ?: KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KeystoreKey.STORE).run {
+        @Synchronized
+        override fun getOrCreateKey(): SecretKey =
+            existingKey() ?: try {
+                backend.generateSecretKey(KEY_ALIAS)
+            } catch (_: GeneralSecurityException) {
+                throw IllegalStateException("Outbox key unavailable")
+            }
+    }
+
+    private object AndroidKeyStoreBackend : KeyStoreBackend {
+        private fun store(): KeyStore = KeyStore.getInstance(KeystoreKey.STORE).apply { load(null) }
+
+        override fun containsAlias(alias: String): Boolean = store().containsAlias(alias)
+
+        override fun getSecretKey(alias: String): SecretKey? =
+            (store().getEntry(alias, null) as? KeyStore.SecretKeyEntry)?.secretKey
+
+        override fun generateSecretKey(alias: String): SecretKey =
+            KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KeystoreKey.STORE).run {
                 init(
                     KeyGenParameterSpec.Builder(
-                        KEY_ALIAS,
+                        alias,
                         KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
                     )
                         .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
@@ -59,6 +90,8 @@ class PhoneOutboxStore(
             }
     }
 
+    object AndroidKeyStoreKeyProvider : KeyProvider by KeyStoreKeyProvider(AndroidKeyStoreBackend)
+
     override suspend fun read(hostPin: String, phonePin: String): OutboxReadResult {
         val base = baseNameFor(hostPin, phonePin)
         val file = File(folder, "$base.sealed")
@@ -67,10 +100,11 @@ class PhoneOutboxStore(
 
         // Complete an interrupted purge before reading any stale data.
         if (purging.exists()) {
-            file.delete()
-            staged.delete()
-            purging.delete()
-            return OutboxReadResult.Missing
+            return if (completePurge(file, staged, purging)) {
+                OutboxReadResult.Missing
+            } else {
+                OutboxReadResult.LockedOrCorrupt("Outbox purge incomplete")
+            }
         }
         if (!file.exists()) return OutboxReadResult.Missing
 
@@ -109,41 +143,73 @@ class PhoneOutboxStore(
     }
 
     override suspend fun write(hostPin: String, phonePin: String, snapshot: OutboxSnapshot) {
-        if (!folder.exists()) folder.mkdirs()
+        if (!folder.exists() && !folder.mkdirs() && !folder.exists()) {
+            throw IOException("Outbox folder unavailable")
+        }
         val base = baseNameFor(hostPin, phonePin)
         val file = File(folder, "$base.sealed")
         val staged = File(folder, "$base.sealed.new")
-
-        val key = keys.getOrCreateKey()
-        val payload = PhoneJson.format.encodeToString(OutboxSnapshot.serializer(), snapshot).encodeToByteArray()
-        val cipher = Cipher.getInstance(CIPHER).apply {
-            init(Cipher.ENCRYPT_MODE, key)
-            updateAAD(aadFor(hostPin, phonePin))
+        val purging = File(folder, "$base.purging")
+        if (purging.exists() && !completePurge(file, staged, purging)) {
+            throw IOException("Outbox purge failed")
         }
-        val sealed = cipher.iv + cipher.doFinal(payload)
-        staged.writeBytes(sealed)
+
+        val key = try {
+            keys.getOrCreateKey()
+        } catch (_: Exception) {
+            throw IOException("Outbox key unavailable")
+        }
+        val sealed = try {
+            val payload = PhoneJson.format.encodeToString(OutboxSnapshot.serializer(), snapshot).encodeToByteArray()
+            val cipher = Cipher.getInstance(CIPHER).apply {
+                init(Cipher.ENCRYPT_MODE, key)
+                updateAAD(aadFor(hostPin, phonePin))
+            }
+            cipher.iv + cipher.doFinal(payload)
+        } catch (_: Exception) {
+            throw IOException("The outbox record could not be saved")
+        }
+        try {
+            staged.writeBytes(sealed)
+        } catch (_: Exception) {
+            staged.delete()
+            throw IOException("The outbox record could not be saved")
+        }
         try {
             Files.move(staged.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
         } catch (_: Exception) {
             if (!staged.renameTo(file)) {
                 staged.delete()
-                error("The outbox record could not be saved")
+                throw IOException("The outbox record could not be saved")
             }
         }
     }
 
     override suspend fun delete(hostPin: String, phonePin: String) {
-        if (!folder.exists()) folder.mkdirs()
+        if (!folder.exists() && !folder.mkdirs() && !folder.exists()) {
+            throw IOException("Outbox folder unavailable")
+        }
         val base = baseNameFor(hostPin, phonePin)
         val file = File(folder, "$base.sealed")
         val staged = File(folder, "$base.sealed.new")
         val purging = File(folder, "$base.purging")
 
         // Record revocation/purge before deleting data so an interrupted wipe completes on next read.
-        purging.writeText("1")
-        file.delete()
-        staged.delete()
-        purging.delete()
+        try {
+            purging.writeText("1")
+        } catch (_: Exception) {
+            throw IOException("Outbox purge failed")
+        }
+        if (!completePurge(file, staged, purging)) {
+            throw IOException("Outbox purge failed")
+        }
+    }
+
+    private fun completePurge(file: File, staged: File, purging: File): Boolean {
+        val fileCleared = !file.exists() || file.delete()
+        val stagedCleared = !staged.exists() || staged.delete()
+        if (!fileCleared || !stagedCleared) return false
+        return !purging.exists() || purging.delete()
     }
 
     companion object {

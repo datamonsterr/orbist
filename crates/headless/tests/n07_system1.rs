@@ -17,6 +17,7 @@ fn relay_fixture() {
         .and_then(|v| v.parse().ok())
         .unwrap_or(1);
     let mut pages = 0;
+    let mut saved = Vec::new();
     let result = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -37,9 +38,13 @@ fn relay_fixture() {
             },
             |delivery| {
                 assert!(delivery.original.len() > delivery.id.len());
-                eprintln!("saved {}", delivery.id);
+                saved.push(delivery.id.to_owned());
             },
         ));
+    // The server inherits stderr. Wait for it to exit so writes cannot interleave.
+    for id in saved {
+        eprintln!("saved {id}");
+    }
     std::process::exit(result.unwrap_or(90))
 }
 
@@ -128,18 +133,8 @@ cat >&2
     assert!(result.status.success());
     let stderr = String::from_utf8(result.stderr).unwrap();
     assert_eq!(
-        stderr
-            .lines()
-            .filter(|l| l.starts_with('{'))
-            .collect::<Vec<_>>(),
-        requests
-    );
-    assert_eq!(
-        stderr
-            .lines()
-            .filter(|l| l.starts_with("saved"))
-            .collect::<Vec<_>>(),
-        ["saved 1", "saved \"1\""]
+        stderr.lines().collect::<Vec<_>>(),
+        [requests.as_slice(), &["saved 1", "saved \"1\""]].concat()
     );
 }
 

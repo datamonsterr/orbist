@@ -3,11 +3,13 @@
 
 The journey pairs by a one-use link, focuses the empty Moonrise project, sends and finds a message in
 Conversation, stops only its own coordinator, explicitly queues a second message in Moonrise while
-disconnected, keeps an ordinary unsent draft in Harbor, restarts the phone process and the coordinator
-with the same state, checks both asks reach Moonrise exactly once and the draft never leaves the phone,
-reconnects twice without repeats, checks the pending list clears, finds a working task by search and
-steers, stops, continues and stops its crewmate, then revokes the phone through the local API, takes
-Join again and checks a reopened phone stays on Join.
+disconnected, keeps an ordinary unsent draft in Harbor, restarts the phone process with the computer
+still offline (Moonrise keeps the sent text and the pending entry, Harbor shows neither), restarts the
+coordinator with the same state, checks both asks reach Moonrise exactly once and the draft never leaves
+the phone, reconnects twice without repeats, checks the pending list clears, finds a working task by
+search and steers, stops, continues and stops its crewmate. It then queues one more ask offline, stops
+the app, revokes the phone while it is closed, checks the reopened phone stays removed or on Join and
+forwards nothing, pairs again with a fresh invitation that holds nothing pending, and revokes online.
 
 It never builds or installs anything. Install the APK first, then run:
 
@@ -43,6 +45,7 @@ from lib.driver import Snapshot, SnapshotNode, escape_adb_text, parse_uiautomato
 SERIAL = re.compile(r"emulator-\d+")
 JOIN_TAGS = ("open-sample", "join-paste-field", "join-nearby", "get-orbist", "join-by-address")
 SECRETS: list[str] = []
+NEVER_SENT = ("draft", "revoked")  # names in a journey's texts that must never reach the coordinator
 
 
 class Refusal(Exception):
@@ -323,16 +326,19 @@ class Journey:
 
         self.device.tap(self.see(f"tab {tag}", reachable))
 
-    def shown_once(self, project: str, present: list[str], absent: list[str]) -> None:
+    def shown_once(self, project: str, present: list[str], absent: list[str], pending: str | None = None) -> None:
+        # Each present ask once, no absent one, and, when given, the pending entry under pending asks.
         self.focus(project)
         self.open_conversation()
 
         def counted(snap: Snapshot):
             sheet = snap.by_id("conversation-sheet")
             return sheet and all(self.within(snap, sheet, t) == 1 for t in present) and not any(
-                self.within(snap, sheet, t) for t in absent)
+                self.within(snap, sheet, t) for t in absent) and (
+                pending is None or (snap.by_id("pending-asks") and self.within(snap, sheet, pending)))
 
-        self.see(f"{project} Conversation to show {len(present)} ask(s) once each and none of {len(absent)} others", counted)
+        self.see(f"{project} Conversation to show {len(present)} ask(s) once each, none of {len(absent)} others"
+                 f"{' and the pending entry' if pending else ''}", counted)
         self.close_conversation()
 
     def in_reach(self) -> None:
@@ -344,7 +350,7 @@ class Journey:
 
     def counts(self, texts: dict[str, str], why: str) -> None:
         seen = self.host.tally(texts)
-        wanted = {name: (0, 0) if name == "draft" else (1, 1) for name in texts}
+        wanted = {name: (0, 0) if name in NEVER_SENT else (1, 1) for name in texts}
         if seen != wanted:
             raise Failure(f"{why}: (anywhere, in Moonrise) counts are {seen}, expected {wanted}")
 
@@ -369,6 +375,48 @@ class Journey:
             raise Failure("a revoked phone shows a workspace message box")
         return next((snap.by_id(t) for t in ("join-again", *JOIN_TAGS) if snap.by_id(t)), None)
 
+    def pair(self) -> None:
+        # A fresh one-use invitation; the link holds the key and code, so it is redacted everywhere.
+        host, device = self.host, self.device
+        link = host.done("invite_phone")["body"]["link"]
+        SECRETS.extend([link, *re.findall(r"(?:key|code)=([^&]+)", link)])
+        at = re.search(r"[?&]at=([^&]+)", link)
+        if not at or at.group(1) != f"127.0.0.1:{host.port}":
+            raise Failure("the invitation does not point at the private loopback phone port")
+        device.open_link(link)
+        first = self.see("the workspace or Join confirmation",
+                         lambda s: s.by_id("message-input") or s.by_id("join-confirm"))
+        if first.short_id == "join-confirm":
+            device.tap(first)
+        self.tag("message-input")
+        until("the coordinator to record one phone", lambda: len(host.phones()) == 1, self.timeout)
+
+    def revoke(self) -> None:
+        pins = self.host.phones()
+        SECRETS.extend(pins)
+        if len(pins) != 1:
+            raise Failure(f"expected one paired phone, found {len(pins)}")
+        self.host.done("remove_phone", device=pins[0])
+        if self.host.phones():
+            raise Failure("the coordinator still lists the revoked phone")
+
+    def signed_out(self, texts: dict[str, str], why: str) -> None:
+        # Removed or Join, never a workspace: take Join again, then reopen and stay on Join while nothing leaks.
+        shown = self.see("the removed or Join screen", self.joined_out, self.timeout * 2)
+        if shown.short_id == "join-again":
+            self.device.tap(shown)
+        self.see("the Join screen", lambda s: self.joined_out(s) and any(s.by_id(t) for t in JOIN_TAGS))
+        self.device.restart_app()
+        self.see("Join after reopening", self.joined_out)
+
+        def still_join() -> None:
+            snap = self.look()
+            if snap.nodes and not self.joined_out(snap):
+                raise Failure("the reopened phone left the Join screen")
+            self.counts(texts, why)
+
+        self.steady(still_join)
+
     # The journey ----------------------------------------------------------------------------------------
 
     def run(self, crew: bool) -> None:
@@ -387,18 +435,7 @@ class Journey:
             host.done("add_project", folder=str(host.root / "work" / name), goal=goal)
 
         step("pair by a one-use link")
-        link = host.done("invite_phone")["body"]["link"]
-        SECRETS.extend([link, *re.findall(r"(?:key|code)=([^&]+)", link)])
-        at = re.search(r"[?&]at=([^&]+)", link)
-        if not at or at.group(1) != f"127.0.0.1:{host.port}":
-            raise Failure("the invitation does not point at the private loopback phone port")
-        device.open_link(link)
-        first = self.see("the workspace or Join confirmation",
-                         lambda s: s.by_id("message-input") or s.by_id("join-confirm"))
-        if first.short_id == "join-confirm":
-            device.tap(first)
-        self.tag("message-input")
-        until("the coordinator to record one phone", lambda: len(host.phones()) == 1, self.timeout)
+        self.pair()
 
         step("focus Moonrise and send a fresh message")
         self.focus("Moonrise")
@@ -428,8 +465,8 @@ class Journey:
         step("restart the phone process while the computer is offline")
         device.restart_app()
         self.tag("message-input")
-        self.focus("Moonrise")
-        self.check_pending(queued, pending=True)
+        self.shown_once("Moonrise", [fresh], [draft], pending=queued)
+        self.shown_once("Harbor", [], [fresh, queued])
 
         step("restart the computer with the same state")
         self.reconnect("after the first reconnect", texts)
@@ -450,28 +487,37 @@ class Journey:
         else:
             step("crewmate steer, Stop and Continue: excluded by --no-crew")
 
-        step("revoke the phone through the local API and return to Join")
-        pins = host.phones()
-        SECRETS.extend(pins)
-        if len(pins) != 1:
-            raise Failure(f"expected one paired phone, found {len(pins)}")
-        host.done("remove_phone", device=pins[0])
-        if host.phones():
-            raise Failure("the coordinator still lists the revoked phone")
-        shown = self.see("the removed or Join screen", self.joined_out, self.timeout * 2)
-        if shown.short_id == "join-again":
-            device.tap(shown)
-        self.see("the Join screen", lambda s: self.joined_out(s) and any(s.by_id(t) for t in JOIN_TAGS))
+        step("queue one more ask offline, then revoke before the phone reopens")
+        revoked = f"moonrise revoked {nonce}"
+        texts["revoked"] = revoked
+        host.stop()
+        self.out_of_reach()
+        self.focus("Moonrise")
+        self.write("message-input", revoked)
+        self.tap("queue-ask")
+        self.check_pending(revoked, pending=True)
+        device.shell("am", "force-stop", ANDROID_PACKAGE)
+        host.start(self.timeout)
+        self.revoke()
 
-        step("reopen the phone process: still Join, no workspace")
+        step("reopen the revoked phone: removed or Join, persistent, nothing forwarded")
         device.restart_app()
-        self.see("Join after reopening", self.joined_out)
-        def still_join() -> None:
-            snap = self.look()
-            if snap.nodes and not self.joined_out(snap):
-                raise Failure("the reopened phone left the Join screen")
+        self.signed_out(texts, "after the offline revocation")
 
-        self.steady(still_join)
+        step("pair again with a fresh one-use invitation: nothing pending, nothing forwarded")
+        self.pair()
+        self.steady(lambda: self.counts(texts, "after pairing again"))
+        self.focus("Moonrise")
+        self.open_conversation()
+        self.see("no pending asks and no revoked ask",
+                 lambda s: (sheet := s.by_id("conversation-sheet")) and s.by_id("pending-asks") is None
+                 and not self.within(s, sheet, revoked))
+        self.close_conversation()
+        self.counts(texts, "after the new pairing settled")
+
+        step("revoke online and finish signed out")
+        self.revoke()
+        self.signed_out(texts, "after the online revocation")
 
     def check_pending(self, text: str, pending: bool) -> None:
         self.open_conversation()

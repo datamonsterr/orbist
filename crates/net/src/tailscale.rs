@@ -124,7 +124,6 @@ impl<S> FramedConnection<S> {
         Self { peer, stream }
     }
 
-    /// Write control frames without cancelling an in-flight frame read.
     pub fn into_split(
         self,
     ) -> (

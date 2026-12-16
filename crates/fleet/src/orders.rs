@@ -67,8 +67,6 @@ pub fn approve(log: &mut impl Durable, approval: &str, scope: &str) -> Result<()
     save(log, approval, &record)
 }
 
-/// Reserve a single launch for the admitted digest. A duplicate must never
-/// renew a spent, expired or revoked grant.
 pub fn reserve_launch(
     log: &mut impl Durable,
     approval: &str,

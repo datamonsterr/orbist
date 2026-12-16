@@ -52,7 +52,6 @@ pub fn reconstruct(
     })
 }
 
-// Portable handoffs use one token per UTF-8 byte and leave room for tools and work.
 const HISTORY_CAP: usize = 64_000;
 
 #[derive(Debug)]
@@ -88,7 +87,6 @@ pub(crate) fn handoff(evidence: &TurnEvidence, new_prompt: &str, window: Option<
         .iter()
         .map(|(label, body, _)| cost(label, body))
         .sum::<usize>();
-    // Upper bound for three numbered references plus a count, including separators.
     let mut left = if total > budget {
         let digits = items.len().to_string().len();
         budget

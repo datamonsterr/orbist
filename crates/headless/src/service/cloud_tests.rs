@@ -754,11 +754,9 @@ fn a_run_that_is_both_reserved_and_live_is_counted_once() {
     use orbist_engine::execution::{self, WorkKind};
     let folder = tempfile::tempdir().unwrap();
     let (mut home, service) = sensed(folder.path());
-    // Routing holds the turn the service is also running; routing takes the `max`.
     reserve(&mut home, "turn", "desk", WorkKind::Agent);
     service.cloud.sample_health(&mut home, 1);
     assert_eq!(pressure_of(&mut home), (1, 0));
-    // A held agent that is no longer running is routing's load, not a live one.
     service.cloud.sample_health(&mut home, 0);
     assert_eq!(pressure_of(&mut home), (0, 0));
     execution::release(&mut orbist_engine::desktop::Journal(&mut home), "turn").unwrap();

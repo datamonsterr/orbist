@@ -27,10 +27,8 @@ use super::outbox::Outbox;
 pub(super) const SOCKET: &str = "local.sock";
 const PATIENCE: Duration = Duration::from_secs(35);
 const TICK: Duration = Duration::from_secs(2);
-/// The local service is not a far peer, so its retry owner never waits longer than this.
 const LONGEST_WAIT: Duration = Duration::from_secs(30);
-/// The longest the worker sleeps between wake checks, so a wake ends a backoff within a second.
-const WAKE_SLICE: Duration = Duration::from_secs(1);
+const WAKE_POLL_INTERVAL: Duration = Duration::from_secs(1);
 const DRAIN: Duration = Duration::from_millis(500);
 const TRIES: u32 = 5;
 const LINGER: Duration = Duration::from_secs(5);
@@ -156,7 +154,6 @@ fn queue(outbox: &Mutex<Outbox>) -> MutexGuard<'_, Outbox> {
     outbox.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Probes the service socket for proof of life within `timeout`.
 fn probe(socket: &Path, timeout: Duration) -> ProbeOutcome {
     let Ok(mut stream) = UnixStream::connect(socket) else {
         return ProbeOutcome::Dead;
@@ -189,7 +186,6 @@ fn system_ms() -> u64 {
         .unwrap_or_default()
 }
 
-/// Monotonic time for the retry owner, and the wall clock only to spot sleep or a clock jump.
 struct Clock {
     origin: Instant,
     wall_ms: Box<dyn Fn() -> u64 + Send>,
@@ -244,11 +240,9 @@ struct Worker {
     outbox: Arc<Mutex<Outbox>>,
     tries: u32,
     socket: Option<PathBuf>,
-    /// The one retry owner of this peer: backoff, burst cap and wake handling.
     retry: PeerRetryOwner,
     clock: Clock,
     jitter: fn() -> f64,
-    /// Backoff owed after a request lost the service, applied by the run loop.
     owed: Option<Duration>,
 }
 
@@ -280,7 +274,7 @@ impl Worker {
         loop {
             let slice = due
                 .saturating_duration_since(Instant::now())
-                .min(WAKE_SLICE);
+                .min(WAKE_POLL_INTERVAL);
             match self.jobs.recv_timeout(slice) {
                 Ok(Job::Retry) => self.restart(),
                 Ok(Job::Rejoin(own)) => {
@@ -291,7 +285,6 @@ impl Worker {
                     {
                         self.socket = None;
                     }
-                    // The service may now be a different peer, so it gets a new owner.
                     self.retry = PeerRetryOwner::new();
                     self.restart();
                 }
@@ -330,7 +323,6 @@ impl Worker {
         }
     }
 
-    /// The wait the retry owner prescribes after the service was lost or could not be started.
     fn lost(&mut self) -> Duration {
         let now = self.clock.mono_ms();
         let decision = if self.retry.is_connected() {
@@ -351,9 +343,6 @@ impl Worker {
         }
     }
 
-    /// Checks for sleep or a clock jump. While connected the service socket is probed first
-    /// and kept if it answers; while waiting out a backoff the wake ends the wait unless the
-    /// sliding reopen window is capped.
     fn on_tick(&mut self) -> Option<Duration> {
         let reason = self.clock.wake()?;
         let now = self.clock.mono_ms();
@@ -459,7 +448,6 @@ impl Worker {
         if let Some(socket) = self.socket.take() {
             stop(&socket);
         }
-        // A deliberate restart starts the peer's ladder over.
         self.retry = PeerRetryOwner::new();
         let mut mirror = held(&self.mirror);
         mirror.cards.disconnected();
@@ -840,8 +828,6 @@ mod tests {
         let directory = tempfile::tempdir()?;
         let mut worker = worker(missing(directory.path()), directory.path())?;
         worker.jitter = || 1.0;
-        // Each start succeeds and the connection is gone at once: a flapping service. One
-        // success is not "stays up", so the wait keeps climbing like repeated failures.
         for step in 0..10 {
             assert_eq!(worker.step(), capped(step, 1.0), "flap {step}");
             assert!(worker.socket.is_none());
@@ -924,14 +910,11 @@ mod tests {
             assert_eq!(held(&worker.mirror).state, State::Lost);
         }
 
-        // Next flap hits the burst cap; desktop still caps the wait at 30 s.
         let capped_wait = worker.step();
         assert_eq!(capped_wait, LONGEST_WAIT);
         let failures = worker.retry.failures();
         assert_eq!(failures, u32::try_from(REOPEN_BURST)? + 1);
 
-        // A sleep-resume or backward clock-jump wake during the capped burst is ignored
-        // and does not reset the failure count.
         skew.store(120_000, Ordering::SeqCst);
         assert_eq!(
             worker.on_tick(),
@@ -948,7 +931,6 @@ mod tests {
         );
         assert_eq!(worker.retry.failures(), failures);
 
-        // Even with zero jitter and high failure count, the wait never exceeds 30 s.
         worker.jitter = || 0.0;
         let next_wait = worker.step();
         assert!(next_wait <= LONGEST_WAIT);

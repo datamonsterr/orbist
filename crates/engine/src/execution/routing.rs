@@ -879,10 +879,6 @@ fn eligible<'a>(
                     hour,
                     snapshot.as_ref(),
                 )?;
-                // Routing owns held, queued and setup load (and remote observations); the
-                // device's live sample only floors it. `Pressure::constrain` takes the max,
-                // so a counted run is never added twice. See `Live` in the headless cloud
-                // machine module.
                 crate::health::placement(journal, &station.peer.node_key, launch.now, &mut worker)?;
                 let explicit = stored::<bool>(journal, &format!("explicit-only/{id}"))?;
                 let observed = ObservedWorker {

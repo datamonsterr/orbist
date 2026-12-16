@@ -233,8 +233,6 @@ impl Device {
         transport: &T,
         poll: Option<&Poll>,
     ) -> Result<Option<Batch>, SessionError> {
-        // A dial can cross a leadership change. Never relabel a prepared report
-        // with the successor's generation. The durable outbox retries next poll.
         let sent = Instant::now();
         let wall = wall_ms()?;
         let permit = permit_of(

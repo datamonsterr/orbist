@@ -379,12 +379,10 @@ fn flapping_route_hits_reopen_burst_cap() {
     assert_eq!(reopens.next(t0 + 16_400), Some(MS(4_000)));
     assert_eq!(reopens.next(t0 + 20_500), None, "9th reopen in 60s window");
 
-    // Quiet gap resets wait back to REOPEN_FIRST.
     let mut quiet = Reopens::default();
     assert_eq!(quiet.next(t0), Some(MS(250)));
     assert_eq!(quiet.next(t0 + 31_000), Some(MS(250)));
 
-    // Through PeerRetryOwner: rapid connect/disconnect flaps hit burst_capped=true.
     let mut owner = PeerRetryOwner::new();
     let mut now = 100_000_u64;
     for i in 0..REOPEN_BURST {
@@ -414,7 +412,6 @@ fn backoff_resets_only_after_stable_period() {
     assert_eq!(d1.delay, MS(4_000));
     assert_eq!(owner.failures(), 2);
 
-    // Connect and drop before STABLE_RUN (59s): backoff must NOT reset.
     owner.on_connected(10_000);
     assert_eq!(owner.failures(), 2);
     let short_drop = owner.on_disconnected(10_000 + 59_000, 1.0);
@@ -422,7 +419,6 @@ fn backoff_resets_only_after_stable_period() {
     assert_eq!(owner.failures(), 3);
     assert_eq!(short_drop.delay, MS(8_000));
 
-    // Connect and stay up for STABLE_RUN (60s): backoff resets to established jitter.
     owner.on_connected(100_000);
     let stable_drop = owner.on_disconnected(100_000 + 60_000, 0.5);
     assert!(stable_drop.was_stable);
@@ -449,7 +445,6 @@ fn wake_with_healthy_probe_keeps_path_and_dead_probe_replaces_it() {
         WakeAction::Ignore
     );
 
-    // Sleep/resume wake on active fast route probes first.
     assert_eq!(
         owner.on_wake(WakeReason::SleepResume, true, 65_000),
         WakeAction::ProbePath {
@@ -464,7 +459,6 @@ fn wake_with_healthy_probe_keeps_path_and_dead_probe_replaces_it() {
     assert!(owner.is_connected());
     assert!(!owner.is_probing());
 
-    // An inconclusive probe keeps the path as well.
     assert!(matches!(
         owner.on_wake(WakeReason::NetworkChanged, true, 70_500),
         WakeAction::ProbePath { .. }
@@ -475,7 +469,6 @@ fn wake_with_healthy_probe_keeps_path_and_dead_probe_replaces_it() {
     );
     assert!(owner.is_connected());
 
-    // Clock jump wake on remote route probes with remote timeout; a dead probe replaces the path.
     assert_eq!(
         owner.on_wake(WakeReason::ClockJump, false, 74_000),
         WakeAction::ProbePath {
@@ -492,7 +485,6 @@ fn wake_with_healthy_probe_keeps_path_and_dead_probe_replaces_it() {
     assert!(!owner.is_connected());
     assert_eq!(owner.failures(), 1);
 
-    // While disconnected in backoff with reopen budget, a network change resets backoff immediately.
     let _ = owner.on_dial_failure(0.5);
     let _ = owner.on_dial_failure(0.5);
     assert_eq!(owner.failures(), 3);
@@ -509,7 +501,6 @@ fn wake_with_healthy_probe_keeps_path_and_dead_probe_replaces_it() {
 
 #[test]
 fn burst_cap_holds_through_both_disconnect_and_probe_paths() {
-    // Probe path alone: the ninth probe-driven replacement inside the window is capped.
     let mut owner = PeerRetryOwner::new();
     let mut now = 200_000_u64;
     for i in 0..REOPEN_BURST {
@@ -538,7 +529,6 @@ fn burst_cap_holds_through_both_disconnect_and_probe_paths() {
     assert!(capped.delay >= BURST_PAUSE_MAX / 2);
     assert!(capped.delay <= RETRY_MAX);
 
-    // Mixed: disconnects and probes share one budget.
     let mut owner = PeerRetryOwner::new();
     let mut now = 500_000_u64;
     for i in 0..REOPEN_BURST {
@@ -559,7 +549,6 @@ fn burst_cap_holds_through_both_disconnect_and_probe_paths() {
     owner.on_connected(now);
     assert!(owner.on_disconnected(now + 500, 0.0).burst_capped);
 
-    // After the window slides past, the budget refills.
     owner.on_connected(now + 100_000);
     assert!(!owner.on_disconnected(now + 101_000, 0.0).burst_capped);
 }
@@ -568,7 +557,6 @@ fn burst_cap_holds_through_both_disconnect_and_probe_paths() {
 fn dead_probe_climbs_backoff_ladder_and_resets_only_after_stable_run() {
     let mut owner = PeerRetryOwner::new();
 
-    // Short-lived connections that fail wake probes climb the shared failure ladder.
     owner.on_connected(10_000);
     assert!(matches!(
         owner.on_wake(WakeReason::SleepResume, false, 15_000),
@@ -609,7 +597,6 @@ fn dead_probe_climbs_backoff_ladder_and_resets_only_after_stable_run() {
     assert_eq!(owner.failures(), 3);
     assert_eq!(third.delay, retry_delay(2.0, 1.0, false));
 
-    // A connection that stayed up for STABLE_RUN resets backoff on a dead probe.
     owner.on_connected(200_000);
     assert!(matches!(
         owner.on_wake(WakeReason::SleepResume, true, 260_000),
@@ -624,7 +611,6 @@ fn dead_probe_climbs_backoff_ladder_and_resets_only_after_stable_run() {
     assert_eq!(owner.failures(), 0);
     assert_eq!(stable.delay, established_reconnect_delay(0.5));
 
-    // A subsequent short-lived dead probe starts climbing again from step 0.
     owner.on_connected(270_000);
     assert!(matches!(
         owner.on_wake(WakeReason::ClockJump, false, 271_000),
@@ -656,7 +642,6 @@ fn wake_during_capped_burst_is_ignored_and_recovers_after_window_without_spendin
     let expected_failures = u32::try_from(REOPEN_BURST).expect("burst fits in u32");
     assert_eq!(owner.failures(), expected_failures);
 
-    // While the sliding window is full, backoff-resetting wakes are ignored and preserve failures.
     for reason in [
         WakeReason::ApplicationActive,
         WakeReason::SleepResume,
@@ -672,7 +657,6 @@ fn wake_during_capped_burst_is_ignored_and_recovers_after_window_without_spendin
         assert_eq!(owner.failures(), expected_failures);
     }
 
-    // At the exact window edge (not strictly past), the oldest reopen is still in the window.
     let boundary = first_disconnect_ms + window_ms;
     assert_eq!(
         owner.on_wake(WakeReason::NetworkChanged, false, boundary),
@@ -680,32 +664,25 @@ fn wake_during_capped_burst_is_ignored_and_recovers_after_window_without_spendin
     );
     assert_eq!(owner.failures(), expected_failures);
 
-    // Once the oldest reopen expires, wake prunes it, resets failures, and retries immediately
-    // without spending a reopen slot.
     let after_window = boundary + 1;
     assert_eq!(
         owner.on_wake(WakeReason::NetworkChanged, false, after_window),
         WakeAction::RetryNow
     );
     assert_eq!(owner.failures(), 0);
-    // Repeated wakes while disconnected still do not consume the freed reopen slot.
     assert_eq!(
         owner.on_wake(WakeReason::SleepResume, false, after_window),
         WakeAction::RetryNow
     );
 
-    // The single freed slot is still available for the next disconnect before the 2nd entry expires.
     owner.on_connected(after_window);
     assert!(!owner.on_disconnected(after_window + 100, 0.0).burst_capped);
-    // Spending that slot fills the window again until the 2nd entry expires.
     owner.on_connected(after_window + 100);
     assert!(owner.on_disconnected(after_window + 200, 0.0).burst_capped);
 }
 
 #[test]
 fn stays_up_is_measured_on_the_injected_monotonic_clock() {
-    // A wall-clock step cannot reach the owner: only monotonic timestamps are accepted, so a
-    // connection that is up 59 s on the monotonic clock is never stable, however the wall moved.
     let mut owner = PeerRetryOwner::new();
     owner.on_connected(1_000);
     assert!(!owner.on_disconnected(1_000 + 59_999, 0.5).was_stable);
@@ -742,7 +719,6 @@ fn retry_owner_jitter_stays_within_bounds() {
 fn clock_jumps_forward_and_backward_use_the_same_threshold() {
     let mono = Duration::from_secs(5);
     let threshold = CLOCK_JUMP_THRESHOLD;
-    // Normal tick and small slews in either direction are ignored.
     assert_eq!(detect_clock_jump(50_000, 55_000, mono, threshold), None);
     assert_eq!(detect_clock_jump(50_000, 55_800, mono, threshold), None);
     assert_eq!(detect_clock_jump(50_000, 54_999, mono, threshold), None);
@@ -751,7 +727,6 @@ fn clock_jumps_forward_and_backward_use_the_same_threshold() {
         detect_clock_jump(50_000, 50_001, mono, Duration::from_secs(10)),
         None
     );
-    // Backwards: a tiny step is ignored, only one of at least the threshold counts.
     assert_eq!(
         detect_clock_jump(50_000, 49_999, Duration::from_millis(1), threshold),
         None
@@ -777,7 +752,6 @@ fn clock_jumps_forward_and_backward_use_the_same_threshold() {
         detect_clock_jump(50_000, 40_000, Duration::from_secs(1), threshold),
         Some(WakeReason::ClockJump)
     );
-    // Forwards: the same threshold, then sleep versus long resume.
     assert_eq!(detect_clock_jump(50_000, 59_999, mono, threshold), None);
     assert_eq!(
         detect_clock_jump(50_000, 60_000, mono, threshold),
@@ -819,7 +793,6 @@ fn backwards_timestamps_never_panic_or_produce_zero_delay() {
 
     let mut owner = PeerRetryOwner::new();
     owner.on_connected(100_000);
-    // A timestamp earlier than the connect must not panic, count as stable, or be zero.
     let decision = owner.on_disconnected(40_000, 0.0);
     assert!(!decision.was_stable);
     assert!(!decision.delay.is_zero());

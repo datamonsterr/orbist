@@ -43,9 +43,6 @@ pub fn set_intake_rule(
     commit(home, &[change])
 }
 
-/// The exclusive coordinator borrow serializes intake through commit. The task and
-/// its replay outcome share one journal batch, so failure or restart before commit
-/// leaves no claim to release. A retry returns the original acceptance decision.
 pub fn receive_event(
     home: &mut Coordinator,
     source: &PeerIdentity,
@@ -53,8 +50,6 @@ pub fn receive_event(
 ) -> Result<bool, OutsideError> {
     home.confirms(source)
         .map_err(|_| OutsideError::Unverified)?;
-    // Keep the persisted tuple flat. Tailnet and node key identify the source,
-    // and NavigationTarget carries the project ID (or the global scope).
     let origin = (&source.tailnet_id, &source.node_key, event.target, event.id);
     let key = serde_json::to_string(&origin).map_err(ReplicaError::from)?;
     let seen = format!("intake-origin/{key}");

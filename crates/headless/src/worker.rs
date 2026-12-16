@@ -711,8 +711,6 @@ impl Worker {
                 .get(attempt)
                 .and_then(|entry| entry.started.as_ref())
         {
-            // Workers accept only a locally authorized system-<driver> profile.
-            // Scope the hold to the exact attempt, never a replacement order.
             let account = config::expected_account(&started.driver);
             let task = serde_json::to_string(attempt)?;
             let now = self.current_ms() / 1000;

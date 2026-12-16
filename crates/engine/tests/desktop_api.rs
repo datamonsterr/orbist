@@ -660,7 +660,6 @@ async fn outside_intake_processes_the_durable_inbox_once() {
     assert!(!ledger.receive(&notice, &[4; 32], month).unwrap());
     drop(ledger);
 
-    // Lose the first acknowledgement after the coordinator commits.
     for acknowledge in [false, true] {
         let ledger = Ledger::open(&inbox).unwrap();
         let mut engine = home(&path);

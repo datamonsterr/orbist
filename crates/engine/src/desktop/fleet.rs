@@ -838,7 +838,6 @@ pub(super) fn begin(
     messages: Vec<(String, String)>,
 ) -> Result<(), ReplicaError> {
     let mut changes = vec![journal::put(format!("{}{}", host::RUNS, run.task), run)?];
-    // Wake messages are consumed at launch but still belong to an interrupted turn.
     let key = pending_prompt(&run.task);
     let mut pending: Vec<String> = journal::get(home, &key)?.unwrap_or_default();
     for (message, body) in messages {

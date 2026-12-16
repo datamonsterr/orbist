@@ -131,7 +131,6 @@ impl Service {
         if let Err(error) = desktop::recover_runs(home, setup) {
             eprintln!("cannot recover the runs: {error}");
         } else {
-            // No turn can be running before the service starts.
             cloud.sample_health(home, 0);
         }
         if let Err(error) = adopt_selection(home) {

@@ -252,7 +252,6 @@ fn states<'a>(weighed: &'a [Weighed], pool: &str, reset: Option<u64>) -> Vec<Acc
                         windows
                             .iter()
                             .map(|window| {
-                                // Spent windows no longer constrain this retry. Keep newer limits.
                                 if reset.is_some_and(|at| window.resets_at <= at) {
                                     UNCAPPED
                                 } else {
@@ -406,7 +405,6 @@ pub fn release_pool(task: &str) -> Change {
     journal::delete(format!("pool-running/{task}"))
 }
 
-/// Record a cut-off using the same epoch seconds as the pool windows.
 pub fn cut_off(journal: &mut impl Durable, task: &str, now: u64) -> Result<(), ReplicaError> {
     record_cut_off(journal, task, now, None, |_| Ok(None))
 }
@@ -430,7 +428,6 @@ pub fn record_cut_off(
     }
     let mut account = pool_account(journal, &exhausted)?;
     let windows = account.pools.entry(held.pool.clone()).or_default();
-    // Selection requires headroom in every window exhausted by this cut-off.
     let reported = failure.and_then(|signal| signal.resets_at);
     let reset = reported.or_else(|| {
         windows
@@ -554,7 +551,6 @@ fn dispatch_turn(
     run(journal, task, &mut held, recovery)
 }
 
-/// Poll held turns at heartbeat time (epoch seconds). Dispatch and disarm atomically.
 pub fn resume_pools(journal: &mut impl Durable, now: u64) -> Result<(), ReplicaError> {
     for task in held_assignments(journal)? {
         resume_pool(journal, &task, now, None, vec![])?;
@@ -562,7 +558,6 @@ pub fn resume_pools(journal: &mut impl Durable, now: u64) -> Result<(), ReplicaE
     Ok(())
 }
 
-/// Commit the desktop queue entry, checkpoint and recovery budget with disarm.
 pub(crate) fn resume_pool(
     journal: &mut impl Durable,
     task: &str,

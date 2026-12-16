@@ -674,10 +674,7 @@ async fn serve_watch(
 ) -> io::Result<()> {
     let (mut input, mut output) = connection.into_split();
     send(&mut output, &watch_view(&mut views)).await?;
-    // Stay silent on idle watches, including relays. Wake probes provide liveness
-    // on demand without periodic relay traffic or waking a mobile radio.
     loop {
-        // A view update must not cancel a partial ping read.
         let ping = receive::<WatchPing>(&mut input);
         tokio::pin!(ping);
         loop {
@@ -994,7 +991,6 @@ impl RemoteClient {
     }
 
     async fn reset_line(&self) {
-        // Interrupt an in-flight exchange before taking its lock.
         self.line_reset.send_replace(());
         *self.line.lock().await = None;
     }
@@ -1004,8 +1000,6 @@ impl RemoteClient {
         let mut reset = self.line_reset.subscribe();
         for attempt in 0..2 {
             let mut guard = self.line.lock().await;
-            // A cancelled or timed-out exchange may have consumed only part of a frame.
-            // Return the connection to the cache only on a complete reply.
             let mut live = if let Some(live) = guard.take() {
                 live
             } else {
@@ -1134,7 +1128,7 @@ impl RemoteClient {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone();
-        let (route, frames, reader) = Reading::start(live);
+        let (route, frames, reader) = WholeReplyReader::start(live);
         Ok(RemoteSubscription {
             client: Arc::clone(self),
             route,
@@ -1159,17 +1153,12 @@ impl RemoteClient {
 
 type Frames = mpsc::Receiver<io::Result<LocalReply>>;
 
-/// Read whole replies in a task while allowing probes to write on the same stream.
-///
-/// `receive` is not cancellation safe: it accumulates multi-frame messages in a local buffer
-/// and the framed transport reads a length and then the body. Reading in a task of its own
-/// means no `select!` arm can ever drop it half way, and consumers wait on a channel instead.
-struct Reading {
+struct WholeReplyReader {
     task: JoinHandle<()>,
     writer: FramedConnection<WriteHalf<Stream>>,
 }
 
-impl Reading {
+impl WholeReplyReader {
     fn start(live: LiveConnection) -> (ActiveRoute, Frames, Self) {
         let (mut connection, writer) = live.connection.into_split();
         let (sender, frames) = mpsc::channel(FRAMES_IN_FLIGHT);
@@ -1186,7 +1175,7 @@ impl Reading {
     }
 }
 
-impl Drop for Reading {
+impl Drop for WholeReplyReader {
     fn drop(&mut self) {
         self.task.abort();
     }
@@ -1196,7 +1185,7 @@ pub(crate) struct RemoteSubscription {
     client: Arc<RemoteClient>,
     route: ActiveRoute,
     frames: Frames,
-    reader: Reading,
+    reader: WholeReplyReader,
     heartbeat_seen: bool,
     next_ping: u64,
     last_view: Option<LocalView>,
@@ -1227,7 +1216,6 @@ impl RemoteSubscription {
         Some(view)
     }
 
-    /// Records one message from the home. Returns the view when it changed what was shown.
     fn absorb(&mut self, reply: LocalReply) -> Result<Option<LocalView>, NetError> {
         match reply {
             LocalReply::View(view) => Ok(self.record_view(*view)),
@@ -1236,7 +1224,6 @@ impl RemoteSubscription {
         }
     }
 
-    /// Cancel safe: dropping this future between polls loses nothing.
     pub(crate) async fn next_view(&mut self) -> Result<LocalView, NetError> {
         loop {
             let reply = self
@@ -1251,17 +1238,13 @@ impl RemoteSubscription {
         }
     }
 
-    /// Switch only after the candidate has replied on its authenticated watch.
     fn adopt(&mut self, candidate: LiveConnection, view: LocalView) -> Option<LocalView> {
-        (self.route, self.frames, self.reader) = Reading::start(candidate);
+        (self.route, self.frames, self.reader) = WholeReplyReader::start(candidate);
         self.heartbeat_seen = false;
         self.client.mark_connected(&self.route);
         self.record_view(view)
     }
 
-    /// An older home sends views only on change. If it stays quiet, start a watch on
-    /// the same pinned route. Keep that stream on success so a half-open old socket
-    /// cannot strand the subscription even when a new connection works.
     async fn probe(
         &mut self,
         timeout: Duration,
@@ -1286,7 +1269,6 @@ impl RemoteSubscription {
                 .connect(&client.transport, &client.home, &target)
                 .await
                 .ok()?;
-            // A secondary relay is the only candidate in this restricted race.
             live.route = route;
             initial_view(live).await
         };
@@ -1342,8 +1324,6 @@ async fn initial_view(mut candidate: LiveConnection) -> Option<(LiveConnection, 
     }
 }
 
-/// Clocks and cadence of the watch loop. Injected so tests can fire wake checks quickly and
-/// step the wall clock without sleeping.
 #[derive(Clone)]
 struct WatchTiming {
     wake_check: Duration,
@@ -1366,7 +1346,6 @@ impl Default for WatchTiming {
     }
 }
 
-/// Spots sleep and wall-clock jumps by comparing wall time against monotonic time.
 struct WakeClock {
     wall_ms: Arc<dyn Fn() -> u64 + Send + Sync>,
     last_wall_ms: u64,
@@ -1398,8 +1377,6 @@ impl WakeClock {
     }
 }
 
-/// The single retry owner of the home peer: it dials, holds the subscription, backs off,
-/// and reacts to wakes and route changes in every state.
 struct WatchLoop {
     watching: Arc<RemoteClient>,
     routes_dir: PathBuf,
@@ -1430,12 +1407,10 @@ impl WatchLoop {
         }
     }
 
-    /// Monotonic milliseconds for the retry owner. Never the wall clock.
     fn mono_ms(&self) -> u64 {
         u64::try_from(self.origin.elapsed().as_millis()).unwrap_or(u64::MAX)
     }
 
-    /// Applies the saved routes when the file changed since the last look.
     fn reload_routes(&mut self) -> bool {
         let Ok(bytes) = fs::read(joined_path(&self.routes_dir)) else {
             return false;
@@ -1470,7 +1445,6 @@ impl WatchLoop {
         }
     }
 
-    /// Keep reading the current watch while a command flush or upgrade is in flight.
     async fn hold(&mut self, mut subscription: RemoteSubscription) -> RetryDecision {
         let mut commands = JoinSet::new();
         if self.watching.held_count() > 0 {
@@ -1533,7 +1507,6 @@ impl WatchLoop {
                             self.watching.mark_failed(&NetError::Closed, false);
                             return replace;
                         }
-                        // A candidate started before sleep is no longer evidence of a live upgrade.
                         break;
                     }
                 }
@@ -1546,7 +1519,6 @@ impl WatchLoop {
         self.owner.on_wake(reason, false, self.mono_ms()) == WakeAction::RetryNow
     }
 
-    /// A wake or route change can end the backoff only within the reopen budget.
     async fn wait_to_retry(&mut self, wait: Duration) {
         let start = tokio::time::Instant::now();
         let deadline = start + wait;
@@ -1761,8 +1733,6 @@ mod tests {
         setup_harness(None).await
     }
 
-    /// Take over the home end after authentication to simulate a peer that goes
-    /// silent without closing TCP, or an old peer that sends no heartbeats.
     async fn scripted_home() -> TestResult<(RelayTestHarness, mpsc::UnboundedReceiver<HomeLine>)> {
         let (tx, rx) = mpsc::unbounded_channel();
         Ok((setup_harness(Some(tx)).await?, rx))
@@ -1894,7 +1864,6 @@ mod tests {
     fn big_view(marker: &str) -> LocalView {
         let mut view = test_view(marker);
         if let Some(machine) = view.machines.first_mut() {
-            // Larger than MAX_FRAME_BYTES so one message spans several frames.
             machine.name = format!("{marker}:{}", "x".repeat(MAX_FRAME_BYTES * 5 / 2));
         }
         view
@@ -1934,8 +1903,6 @@ mod tests {
         std::net::TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))?.local_addr()
     }
 
-    /// A wall clock that reads real time plus a settable skew, so tests can fake sleep or a
-    /// clock jump without sleeping.
     fn skewed_clock(skew_ms: &Arc<AtomicU64>) -> Arc<dyn Fn() -> u64 + Send + Sync> {
         let skew = Arc::clone(skew_ms);
         Arc::new(move || now_ms() + skew.load(Ordering::SeqCst))
@@ -1974,8 +1941,6 @@ mod tests {
         write_routes(routes.path(), vec![harness.direct_addr])?;
         let client = direct_client(&harness);
         let (views, mut seen) = watch::channel(test_view("start"));
-        // Every 2 ms check sees the wall clock 7 s ahead of monotonic time: a wake, so a
-        // probe of the live subscription, concurrently with multi-frame messages.
         let skew = Arc::new(AtomicU64::new(0));
         let ahead = Arc::clone(&skew);
         let ticking = tokio::spawn(async move {
@@ -2023,7 +1988,6 @@ mod tests {
         let harness = setup_relay_harness().await?;
         let client = direct_client(&harness);
         let mut sub = client.subscribe().await?;
-        // Nothing has ever used the command connection.
         assert!(client.active_route().await.is_none());
 
         let mut delivered = Vec::new();
@@ -2124,8 +2088,6 @@ mod tests {
         let mut sub = client.subscribe().await?;
         let (mut line, request) = next_request(&mut incoming).await?;
         assert_eq!(request, LocalRequest::Watch);
-        // The home waits until the update is visible before answering. A probe
-        // must keep publishing views while it waits for a matching heartbeat.
         let (updates, mut seen) = watch::channel(test_view("start"));
         let (outcome, first) = tokio::join!(
             sub.probe(Duration::from_secs(2), |view| {
@@ -2193,7 +2155,6 @@ mod tests {
         assert_eq!(outcome, ProbeOutcome::Alive);
         assert!(sub.heartbeat_seen);
 
-        // Keep the authenticated socket open but deliver no more traffic, even a FIN.
         let skew = Arc::new(AtomicU64::new(0));
         let (views, _) = watch::channel(test_view("live"));
         let mut watching = WatchLoop::new(
@@ -2232,7 +2193,6 @@ mod tests {
         let (outcome, fresh) = tokio::join!(
             sub.probe(Duration::from_secs(3), |view| delivered.push(view)),
             async {
-                // An older home ignores control frames on a watch.
                 let _: WatchPing =
                     tokio::time::timeout(Duration::from_secs(2), receive(&mut quiet)).await??;
                 let (mut fresh, request) = next_request(&mut incoming).await?;
@@ -2270,7 +2230,6 @@ mod tests {
             let (mut second, retry) = next_request(&mut incoming).await?;
             assert!(matches!(original, LocalRequest::Keyed { .. }));
             assert_eq!(original, retry);
-            // The client must close the second socket on timeout.
             assert!(
                 tokio::time::timeout(Duration::from_secs(2), second.receive())
                     .await?
@@ -2584,7 +2543,6 @@ mod tests {
         }
         assert_eq!(watching.owner.failures(), 4);
 
-        // Without a wake the long backoff keeps waiting.
         let waited = tokio::time::timeout(
             Duration::from_millis(300),
             watching.wait_to_retry(Duration::from_secs(300)),
@@ -2593,7 +2551,6 @@ mod tests {
         assert!(waited.is_err(), "no wake, so the backoff holds");
         assert_eq!(watching.owner.failures(), 4);
 
-        // The machine resumes from sleep: the wait ends and the ladder starts over.
         let sleeping = Arc::clone(&skew);
         tokio::spawn(async move {
             tokio::time::sleep(Duration::from_millis(50)).await;
@@ -2641,7 +2598,6 @@ mod tests {
         assert_eq!(client.current_target().direct_addresses, vec![direct]);
         assert_eq!(watching.owner.failures(), 0);
 
-        // The whole loop recovers from the same edit without waiting out its backoff.
         write_routes(routes.path(), vec![unreachable_address()?])?;
         let (views, mut recovered) = watch::channel(test_view("start"));
         let running = tokio::spawn(

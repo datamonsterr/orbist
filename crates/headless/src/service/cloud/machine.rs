@@ -97,17 +97,6 @@ fn boot() -> u64 {
     *BOOT.get_or_init(now)
 }
 
-/// Live work on this machine, as reported in the local health sample.
-///
-/// Owner of live counts: this sample owns the processes actually running here.
-/// Agents come from the service's own registry of native turns (`Service::stops`),
-/// which is inserted when a turn starts and removed when it reports done. Builds
-/// come from the unreleased `WorkKind::Build` reservations held for this machine,
-/// the only place builds are registered. The routing merge in
-/// `execution/routing.rs::worker` owns reservations, queued and setup work and
-/// remote observations. The two meet in `Pressure::constrain`, which takes the
-/// `max` of each count and never their sum, so a turn that is both running and
-/// reserved is one agent. Agents and builds are never mixed into one count.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct Live {
     pub(super) agents: u32,

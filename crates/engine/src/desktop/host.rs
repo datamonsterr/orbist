@@ -825,7 +825,6 @@ fn switched_prompt(
     } else {
         pending.join("\n\n")
     };
-    // Native launches currently expose no target model window.
     Ok(crate::context::handoff(&history, &new_prompt, None).prompt)
 }
 

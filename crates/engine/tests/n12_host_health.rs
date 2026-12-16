@@ -104,7 +104,6 @@ fn history(agents: u32, builds: u32) -> health::History {
     }
 }
 
-/// `agents` and `builds` are what routing already holds for the machine.
 fn constrained(history: &health::History, agents: u32, builds: u32) -> (u32, u32) {
     let slots = |active| Slots {
         active,
@@ -145,11 +144,8 @@ fn builds_are_counted_apart_from_agents() {
 
 #[test]
 fn live_counts_floor_the_routing_load_and_never_add_to_it() {
-    // The same turn is both held by routing and running here: one agent, not two.
     assert_eq!(constrained(&history(1, 1), 1, 1), (1, 1));
-    // Routing also knows queued and setup work the live sample cannot see.
     assert_eq!(constrained(&history(1, 0), 3, 2), (3, 2));
-    // A live process routing has not yet booked still counts.
     assert_eq!(constrained(&history(2, 0), 1, 0), (2, 0));
 }
 

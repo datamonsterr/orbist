@@ -140,6 +140,7 @@ pub(crate) async fn run(
     restart: Restart,
     open_cloud: crate::OpenCloud,
 ) -> Result<(), RunError> {
+    orbist_trace::skip!("lib.rs records headless.started, finished and failed for the command");
     let (node, task) = match cli.command {
         Command::ServiceUnit {
             platform,
@@ -814,6 +815,7 @@ fn issue_offers(
         let token = coordinator
             .issue_offer_to(&offer.name, offer.role, expires_at, offer.pin)?
             .to_token()?;
+        orbist_trace::event!("pairing.offer_issued", "device": offer.name.as_str());
         println!("offer {} {token}", offer.name);
         println!(
             "join {0}: orbist --headless worker{worker_flags} --name {0} --join -",
@@ -829,6 +831,7 @@ async fn coordinate<T: Transport>(
     offers: Vec<Offer>,
     replica: Option<Replicating<'_>>,
 ) -> Result<(), RunError> {
+    orbist_trace::skip!("node.start records the coordinator start and issue_offers each offer");
     let (mut coordinator, mut standbys) = (home.coordinator, home.standbys);
     let (directory, agents) = (home.directory, home.agents);
     let mut pins = Vec::new();

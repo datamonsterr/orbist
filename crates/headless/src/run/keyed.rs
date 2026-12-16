@@ -102,6 +102,7 @@ pub(super) async fn bind(
 }
 
 fn required<'a>(pins: &BTreeMap<&str, &'a str>, name: &str) -> io::Result<&'a str> {
+    orbist_trace::skip!("The caller returns this error and headless.failed records it");
     pins.get(name)
         .copied()
         .ok_or_else(|| io::Error::other(format!(

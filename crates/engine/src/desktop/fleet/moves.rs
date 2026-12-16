@@ -1,7 +1,7 @@
 use super::{
     AttemptRef, Coordinator, NavigationTarget, NodeKey, ProjectId, ReplicaError, RunState, TaskId,
-    attempts, candidate, children, fleet, follow_ups, next_attempt, project_folder, task_order,
-    text, work, workers,
+    attempts, candidate, children, fleet, follow_ups, lease_holders, next_attempt, project_folder,
+    task_order, text, work, workers,
 };
 use crate::desktop::{login_mode, runs, task_of};
 use orbist_fleet::transfer::{Move, Stage};
@@ -70,8 +70,15 @@ fn plan(
         return Err("The source repository changed.".into());
     }
     let mode = login_mode(home, &task.target.conversation().0).map_err(text)?;
+    let holders = lease_holders(home).map_err(text)?;
     let profile = candidate(home, &worker, project, &repo, &mode)
         .ok_or("Approve this Git project and provider on the destination first.")?;
+    if holders
+        .get(&profile.account)
+        .is_some_and(|holder| *holder != worker.id.0 && *holder != worker.name)
+    {
+        return Err("The account lease is held by another computer. Move the account to the destination in Devices first.".into());
+    }
     let next = next_attempt(home, &task.id).ok_or("No successor available.")?;
     let mut successor = task_order(home, &task, target, profile, next).map_err(text)?;
     successor.handoff = Some(id.into());
@@ -159,8 +166,9 @@ pub(super) fn activate(home: &mut Coordinator, now: u64) -> Result<(), ReplicaEr
         if moving.stage == Stage::Restored && recheck(home, &moving, now).is_ok() {
             moving.stage = Stage::Finished;
             let change = moving.change()?;
-            home.dispatch_order(moving.successor, &[change])
-                .map_err(|_| ReplicaError::Unreplicated)?;
+            if let Err(reason) = home.dispatch_order(moving.successor, &[change]) {
+                orbist_trace::event!("move.activation_held", "reason": reason.to_string());
+            }
         }
     }
     Ok(())

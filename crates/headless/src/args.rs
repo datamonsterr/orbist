@@ -23,7 +23,7 @@ pub(crate) struct Cli {
 #[derive(Subcommand, strum_macros::IntoStaticStr)]
 #[strum(serialize_all = "kebab-case")]
 pub(crate) enum Command {
-    #[command(about = "Run the coordinator that issues pairing offers and assigns work")]
+    #[command(about = "Run the coordinator that issues pairing offers and assigns work; submit tasks from the desktop app or MCP")]
     Coordinator {
         #[command(flatten)]
         node: NodeArgs,
@@ -39,7 +39,7 @@ pub(crate) enum Command {
         #[arg(long, value_name = "NAME=ADDRESS")]
         witness: Option<Peer>,
     },
-    #[command(about = "Serve Orbist actions to a coding agent over MCP on stdio")]
+    #[command(about = "Serve Orbist actions to a coding agent over MCP on stdio; this and the desktop app are how tasks are submitted")]
     Mcp {
         #[arg(
             help = "State directory (default: orbist/coordinator under $XDG_STATE_HOME, ~/.local/state or %LOCALAPPDATA%)"
@@ -186,7 +186,7 @@ pub(crate) enum Command {
     },
     #[command(about = "Request enrollment with a home computer and claim it once approved")]
     Enroll(EnrollArgs),
-    #[command(about = "Retire a machine from the fleet, or revoke a lost one at once")]
+    #[command(about = "Retire a worker or other machine from the fleet, removing its access, or revoke a lost one at once")]
     Retire {
         #[command(subcommand)]
         action: RetireAction,
@@ -510,7 +510,7 @@ pub(crate) enum RetireAction {
         #[arg(help = "Node key of the machine")]
         node: String,
     },
-    #[command(about = "Start or resume retiring a machine")]
+    #[command(about = "Start or resume retiring a worker or other machine, removing it from the fleet")]
     Start {
         #[arg(
             help = "State directory (default: orbist/coordinator under $XDG_STATE_HOME, ~/.local/state or %LOCALAPPDATA%)"
@@ -555,7 +555,7 @@ pub(crate) enum RetireAction {
         #[arg(help = "Node key of the machine")]
         node: String,
     },
-    #[command(about = "Revoke a lost or compromised machine immediately")]
+    #[command(about = "Remove a lost or compromised worker or machine and revoke its access immediately")]
     EmergencyRevoke {
         #[arg(
             help = "State directory (default: orbist/coordinator under $XDG_STATE_HOME, ~/.local/state or %LOCALAPPDATA%)"

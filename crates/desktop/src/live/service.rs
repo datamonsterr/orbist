@@ -18,7 +18,6 @@ pub use super::link::Found;
 
 const PATIENCE: Duration = Duration::from_secs(60);
 const POLL: Duration = Duration::from_millis(50);
-const TAILSCALE: &str = "/var/run/tailscale/tailscaled.sock";
 const LOOPBACK: &[&str] = &["--node", "loopback", "--tailnet", "local", "--port", "0"];
 const FALLBACK: &str = "fallback";
 #[cfg(windows)]
@@ -217,7 +216,7 @@ pub fn find_or_start_with(program: &Path, folder: &Path) -> anyhow::Result<Found
         program,
         &["--headless", "coordinator"],
         folder,
-        &nodes(embedded, Path::new(TAILSCALE).exists()),
+        &nodes(embedded, orbist_net::system_socket().is_some()),
         &[],
     )?;
     Ok(Found {

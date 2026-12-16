@@ -67,6 +67,102 @@ const LONGEST_WAIT: Duration = Duration::from_secs(30);
 const DRAIN: Duration = Duration::from_millis(500);
 const TRIES: u32 = 5;
 const LINGER: Duration = Duration::from_secs(5);
+const TAILSCALE_POLL: Duration = Duration::from_secs(5);
+const TAILSCALE_TIMEOUT: Duration = Duration::from_secs(2);
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) enum TailscaleProbe {
+    Up(String),
+    SignedOut,
+    Missing,
+    Unreadable,
+    #[default]
+    Pending,
+}
+
+pub(crate) fn probe_from_status(
+    result: Result<orbist_net::LocalStatus, orbist_net::LocalApiError>,
+) -> TailscaleProbe {
+    orbist_trace::skip!("Pure mapping; the probe thread records state changes");
+    match result {
+        Ok(status) => TailscaleProbe::Up(status.address.to_string()),
+        Err(orbist_net::LocalApiError::NoAddress | orbist_net::LocalApiError::NoTailnet) => {
+            TailscaleProbe::SignedOut
+        }
+        Err(orbist_net::LocalApiError::Io(error))
+            if matches!(
+                error.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
+            ) =>
+        {
+            TailscaleProbe::Missing
+        }
+        Err(_) => TailscaleProbe::Unreadable,
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn gui_state_present() -> bool {
+    orbist_trace::skip!("Filesystem check inside the polled probe");
+    std::path::Path::new("/Library/Tailscale").is_dir()
+}
+
+#[cfg(not(target_os = "macos"))]
+fn gui_state_present() -> bool {
+    orbist_trace::skip!("Only macOS GUI builds keep LocalAPI credentials outside a socket");
+    false
+}
+
+fn probe_system_tailscale(runtime: &tokio::runtime::Runtime) -> TailscaleProbe {
+    orbist_trace::skip!("Polled every 5s; spawn_tailscale_probe records state changes");
+    let Some(socket) = orbist_net::system_socket() else {
+        return if gui_state_present() {
+            TailscaleProbe::Unreadable
+        } else {
+            TailscaleProbe::Missing
+        };
+    };
+    let api = orbist_net::LocalApi::new(socket);
+    runtime.block_on(async {
+        match tokio::time::timeout(TAILSCALE_TIMEOUT, api.status()).await {
+            Ok(result) => probe_from_status(result),
+            Err(_) => TailscaleProbe::Missing,
+        }
+    })
+}
+
+fn spawn_tailscale_probe(mirror: Arc<Mutex<Mirror>>, stop: Receiver<()>) {
+    thread::spawn(move || {
+        let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+        else {
+            return;
+        };
+        loop {
+            let probe = probe_system_tailscale(&runtime);
+            {
+                let mut guard = held(&mirror);
+                if guard.tailscale != probe {
+                    let state = match &probe {
+                        TailscaleProbe::Up(_) => "up",
+                        TailscaleProbe::SignedOut => "signed_out",
+                        TailscaleProbe::Missing => "missing",
+                        TailscaleProbe::Unreadable => "unreadable",
+                        TailscaleProbe::Pending => "pending",
+                    };
+                    orbist_trace::event!("desktop.tailscale_probe", "state": state);
+                    guard.tailscale = probe;
+                    guard.version += 1;
+                }
+            }
+            match stop.recv_timeout(TAILSCALE_POLL) {
+                Ok(()) | Err(RecvTimeoutError::Disconnected) => return,
+                Err(RecvTimeoutError::Timeout) => {}
+            }
+        }
+    });
+}
 
 pub struct Found {
     pub directory: PathBuf,
@@ -108,6 +204,7 @@ pub(super) struct Mirror {
     pub version: u64,
     pub invite: Option<(String, u64)>,
     minutes: Option<u64>,
+    pub tailscale: TailscaleProbe,
 }
 
 impl Mirror {
@@ -549,6 +646,7 @@ pub(super) struct Link {
     mirror: Arc<Mutex<Mirror>>,
     outbox: Arc<Mutex<Outbox>>,
     jobs: Sender<Job>,
+    stop_tailscale: Sender<()>,
 }
 
 impl Link {
@@ -560,6 +658,7 @@ impl Link {
             ..Mirror::default()
         }));
         let (jobs, received) = channel();
+        let (stop_tailscale, tailscale_stop) = channel();
         let worker = Worker {
             mirror: Arc::clone(&mirror),
             jobs: received,
@@ -572,10 +671,12 @@ impl Link {
             wait: FIRST_WAIT,
         };
         thread::spawn(move || worker.run());
+        spawn_tailscale_probe(Arc::clone(&mirror), tailscale_stop);
         Self {
             mirror,
             outbox,
             jobs,
+            stop_tailscale,
         }
     }
 
@@ -662,6 +763,8 @@ impl Link {
 
 impl Drop for Link {
     fn drop(&mut self) {
+        orbist_trace::skip!("Stopping the worker detaches the trace subscription");
+        self.stop_tailscale.send(()).ok();
         let (done, stopped) = channel();
         if self.jobs.send(Job::Stop(done)).is_ok() {
             stopped.recv_timeout(DRAIN).ok();

@@ -1,6 +1,7 @@
 use super::{Applied, Durable, ReplicaError, Setting, save, setting};
 use orbist_system1::{Config, Overrides, Scope, Snapshot, resolve};
 use serde::{Deserialize, Serialize};
+use std::path::Path;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -13,6 +14,8 @@ struct Document {
 pub enum Error {
     #[error("invalid or unsupported System 1 settings")]
     Invalid,
+    #[error("System 1 requires an available API token for a configured provider")]
+    MissingToken,
     #[error(transparent)]
     Journal(#[from] ReplicaError),
 }
@@ -77,14 +80,42 @@ pub fn read(journal: &impl Durable, scope: &Scope) -> Result<Snapshot, Error> {
     })
 }
 
+pub fn active(journal: &impl Durable, scope: &Scope, data: &Path) -> Option<Snapshot> {
+    orbist_trace::skip!("Read-only check whether the system1 snapshot is active");
+    let snapshot = read(journal, scope).ok()?;
+    crate::execution::provider::available(data, &snapshot.effective).then_some(snapshot)
+}
+
+fn validate(
+    scope: &Scope,
+    base: &Setting,
+    overrides: &Overrides,
+    data: Option<&Path>,
+) -> Result<(), Error> {
+    orbist_trace::skip!("Pure validation of a requested settings edit");
+    let mut config = Config::default();
+    if matches!(scope, Scope::Project { .. }) {
+        config = resolve(&config, &applied(base)).map_err(|_| Error::Invalid)?;
+    }
+    let next = resolve(&config, overrides).map_err(|_| Error::Invalid)?;
+    if let Some(data) = data
+        && next.enabled
+        && !crate::execution::provider::available(data, &next)
+    {
+        return Err(Error::MissingToken);
+    }
+    Ok(())
+}
+
 pub fn edit(
     journal: &mut impl Durable,
     scope: &Scope,
     revision: u64,
     computer_revision: u64,
     overrides: &Overrides,
-    local: bool,
+    local: Option<&Path>,
 ) -> Result<Result<Snapshot, Snapshot>, Error> {
+    orbist_trace::event!("system1.edit_attempted", "revision": revision, "computer_revision": computer_revision);
     let key = name(scope);
     let mut current = setting(journal, &key)?;
     let base = setting(journal, &name(&computer(scope)))?;
@@ -99,7 +130,7 @@ pub fn edit(
         decode(s.value.as_deref())?;
         decode(s.applied.as_ref().map(|a| a.value.as_str()))?;
     }
-    resolve(&Config::default(), overrides).map_err(|_| Error::Invalid)?;
+    validate(scope, &base, overrides, local)?;
     let value = serde_json::to_string(&Document {
         version: 1,
         overrides: overrides.clone(),
@@ -107,7 +138,7 @@ pub fn edit(
     .map_err(|_| Error::Invalid)?;
     current.revision = revision.checked_add(1).ok_or(Error::Invalid)?;
     current.value = Some(value.clone());
-    if local {
+    if local.is_some() {
         current.applied = Some(Applied {
             name: key.clone(),
             revision: current.revision,
@@ -192,14 +223,16 @@ pub fn install(
     peer: &orbist_protocol::PeerIdentity,
     scope: &Scope,
     wanted: &Applied,
+    data: &Path,
 ) -> Result<bool, Error> {
+    orbist_trace::event!("system1.settings_installed", "node": peer.node_key.0.clone());
     if wanted.name != name(scope)
         || !belongs_to(&wanted.name, &peer.node_key.0)
         || wanted.revision == 0
     {
         return Err(Error::Invalid);
     }
-    decode(Some(&wanted.value))?;
+    let overrides = decode(Some(&wanted.value))?;
     let mut local = scope.clone();
     let (Scope::Computer { machine } | Scope::Project { machine, .. }) = &mut local;
     machine.clone_from(&peer.device_name);
@@ -219,6 +252,12 @@ pub fn install(
             Err(Error::Invalid)
         };
     }
+    validate(
+        &local,
+        &setting(journal, &name(&computer(&local)))?,
+        &overrides,
+        Some(data),
+    )?;
     current.revision = wanted.revision;
     current.value = Some(wanted.value.clone());
     current.applied = Some(Applied {

@@ -255,6 +255,10 @@ impl Sim {
                 let _unreachable = self.sync(name).await;
             }
             self.world.tick(HEARTBEAT_INTERVAL);
+            if let Ok(mut journal) = self.world.journal(&self.world.home) {
+                let _unavailable =
+                    orbist_engine::execution::resume_pools(&mut journal, self.now / 1000);
+            }
         }
     }
 

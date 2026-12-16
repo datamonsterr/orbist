@@ -149,7 +149,7 @@ fn oldest_age(changes: &[Unsent], now: u64) -> u64 {
         .unwrap_or_default()
 }
 
-fn evidence(home: &mut Coordinator, run: &Run) -> Result<TurnEvidence, ReplicaError> {
+pub(super) fn evidence(home: &mut Coordinator, run: &Run) -> Result<TurnEvidence, ReplicaError> {
     let turns = turns(home, &run.task)?;
     let objective = task_of(home, &run.task)?.map_or_else(String::new, |task| task.input);
     let provider_session =

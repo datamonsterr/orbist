@@ -111,6 +111,7 @@ pub fn rig(permission: Permission) -> Rig {
         project_revision: 1,
     };
     let config = Config {
+        enabled: true,
         chain: vec![
             Target::OpenRouterJev,
             Target::CloudflareClef,

@@ -1,0 +1,211 @@
+{
+  "schema": "pen-conformance/1",
+  "directHeadStartMs": 100,
+  "primaryHeadStartMs": 150,
+  "fallbackHeadStartMs": 250,
+  "maxRelayWinners": 1024,
+  "dedupCases": [
+    {
+      "name": "dedup_direct_relay_origin_and_fallback",
+      "directIn": [
+        "ws://10.0.0.5:47021",
+        "ws://10.0.0.5:47021"
+      ],
+      "relaysIn": [
+        "https://158-180-76-7.sslip.io",
+        "wss://158-180-76-7.sslip.io:443",
+        "https://goat2-pen-relay.pos090001.workers.dev"
+      ],
+      "fallbackIn": [
+        "https://goat2-pen-relay.pos090001.workers.dev",
+        "https://pen-relay.pos090001.workers.dev"
+      ],
+      "expectedOut": [
+        {
+          "url": "ws://10.0.0.5:47021",
+          "kind": "direct"
+        },
+        {
+          "url": "https://158-180-76-7.sslip.io",
+          "kind": "primary_relay"
+        },
+        {
+          "url": "https://goat2-pen-relay.pos090001.workers.dev",
+          "kind": "secondary_relay"
+        },
+        {
+          "url": "https://pen-relay.pos090001.workers.dev",
+          "kind": "fallback"
+        }
+      ]
+    },
+    {
+      "name": "relay_free_stays_relay_free",
+      "directIn": [
+        "ws://10.0.0.5:47021"
+      ],
+      "relaysIn": [],
+      "fallbackIn": [],
+      "expectedOut": [
+        {
+          "url": "ws://10.0.0.5:47021",
+          "kind": "direct"
+        }
+      ]
+    }
+  ],
+  "scheduleCases": [
+    {
+      "name": "fresh_node_direct_headstart",
+      "relayWonLast": false,
+      "hasDirect": true,
+      "relayCount": 2,
+      "hasFallback": true,
+      "directStartMs": 0,
+      "primaryRelayStartMs": 100,
+      "secondaryRelayStartMs": 250,
+      "fallbackStartMs": 350
+    },
+    {
+      "name": "relay_won_last_zero_direct_headstart",
+      "relayWonLast": true,
+      "hasDirect": true,
+      "relayCount": 2,
+      "hasFallback": true,
+      "directStartMs": 0,
+      "primaryRelayStartMs": 0,
+      "secondaryRelayStartMs": 150,
+      "fallbackStartMs": 250
+    },
+    {
+      "name": "relay_only_no_direct",
+      "relayWonLast": false,
+      "hasDirect": false,
+      "relayCount": 2,
+      "hasFallback": true,
+      "directStartMs": 0,
+      "primaryRelayStartMs": 0,
+      "secondaryRelayStartMs": 150,
+      "fallbackStartMs": 250
+    }
+  ],
+  "transitionCases": [
+    {
+      "name": "relay_to_direct_upgrade_clears_relay_winner",
+      "initialRelayWonLast": true,
+      "events": [
+        {
+          "kind": "forget_node"
+        },
+        {
+          "kind": "direct_win",
+          "pathKind": "direct"
+        }
+      ],
+      "expectedOutcome": "direct",
+      "expectedRelayWonLast": false,
+      "abortsRaceImmediately": false
+    },
+    {
+      "name": "direct_fails_relay_wins_sets_relay_winner",
+      "initialRelayWonLast": false,
+      "events": [
+        {
+          "kind": "direct_close",
+          "pathKind": "direct",
+          "code": 4401
+        },
+        {
+          "kind": "relay_win",
+          "pathKind": "primary_relay"
+        }
+      ],
+      "expectedOutcome": "relay",
+      "expectedRelayWonLast": true,
+      "abortsRaceImmediately": false
+    },
+    {
+      "name": "direct_unauthenticated_4401_does_not_abort_race",
+      "initialRelayWonLast": false,
+      "events": [
+        {
+          "kind": "direct_close",
+          "pathKind": "direct",
+          "code": 4401
+        }
+      ],
+      "expectedOutcome": "continue",
+      "expectedRelayWonLast": false,
+      "abortsRaceImmediately": false
+    },
+    {
+      "name": "relay_4401_aborts_race_immediately",
+      "initialRelayWonLast": false,
+      "events": [
+        {
+          "kind": "relay_close",
+          "pathKind": "primary_relay",
+          "code": 4401
+        }
+      ],
+      "expectedOutcome": "refused",
+      "expectedRelayWonLast": false,
+      "abortsRaceImmediately": true
+    },
+    {
+      "name": "explained_refusal_on_direct_aborts_race",
+      "initialRelayWonLast": false,
+      "events": [
+        {
+          "kind": "explained_refusal",
+          "pathKind": "direct",
+          "code": 4401,
+          "reason": "unlisted"
+        }
+      ],
+      "expectedOutcome": "refused",
+      "expectedRelayWonLast": false,
+      "abortsRaceImmediately": true
+    },
+    {
+      "name": "bad_message2_on_relay_continues_race",
+      "initialRelayWonLast": false,
+      "events": [
+        {
+          "kind": "bad_msg2",
+          "pathKind": "primary_relay",
+          "code": 4400
+        }
+      ],
+      "expectedOutcome": "continue",
+      "expectedRelayWonLast": false,
+      "abortsRaceImmediately": false
+    },
+    {
+      "name": "direct_confirm_failure_retries_relay_only",
+      "initialRelayWonLast": false,
+      "events": [
+        {
+          "kind": "direct_confirm_fail",
+          "pathKind": "direct"
+        }
+      ],
+      "expectedOutcome": "retry_relay_only",
+      "expectedRelayWonLast": false,
+      "abortsRaceImmediately": false
+    },
+    {
+      "name": "cancel_after_confirm_does_not_record_relay_winner",
+      "initialRelayWonLast": false,
+      "events": [
+        {
+          "kind": "cancel_after_confirm",
+          "pathKind": "primary_relay"
+        }
+      ],
+      "expectedOutcome": "canceled",
+      "expectedRelayWonLast": false,
+      "abortsRaceImmediately": true
+    }
+  ]
+}

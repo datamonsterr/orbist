@@ -92,6 +92,7 @@ impl Runtime {
         view: &CloudView,
         request: &Request,
     ) -> Result<Reply> {
+        orbist_trace::skip!("Applies a mobile change whose payload can hold device secrets");
         let (current, epoch) = self.mobile.as_ref().ok_or(UNAUTHORIZED)?;
         let (mut next, epoch) = (current.clone(), *epoch);
         let now = crate::view::millis() / 1000;
@@ -131,6 +132,7 @@ impl Runtime {
                     vault.save_custody(keys).map_err(|_| UNAUTHORIZED)?;
                 }
                 next.revoke(&device);
+                self.revoke_relay_device(view.workspace, id, epoch.max(1));
                 self.challenges.retain(|_, (peer, _)| *peer != id);
                 if let Some(vault) = &self.vault {
                     vault

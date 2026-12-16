@@ -152,7 +152,10 @@ async fn enroll(engine: &mut orbist_fleet::Coordinator, name: &str) -> NodeKey {
 async fn tasks_are_assigned_only_through_the_dispatch_gate() {
     let path = scratch("desktop-assign");
     let mut engine = home(&path);
-    let id = project(&mut engine, &path, "Ship");
+    let rail = folder(&path, "rail");
+    let id = work::register(&mut engine, &rail, std::slice::from_ref(&rail)).unwrap();
+    work::finish_setup(&mut engine, id).unwrap();
+    work::create_project(&mut engine, id, "Ship").unwrap();
     let task = ask(&mut engine, id, "Fix login");
     let target = orbist_domain::projects::NavigationTarget::Project(id);
 
@@ -536,4 +539,188 @@ fn identity_proposals_and_turns_are_recorded_for_the_views() {
     dismiss_proposal(&mut engine, "cleanup").unwrap();
     assert_eq!(pending_proposals(&engine).unwrap(), []);
     assert_eq!(runbooks(&engine).unwrap().len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn outside_intake_replays_refusal_after_rule_enabled() {
+    use orbist_domain::projects::NavigationTarget;
+
+    let path = scratch("intake-refusal");
+    let mut engine = home(&path);
+    enroll(&mut engine, "forge").await;
+    let source = identity("forge");
+    let target = NavigationTarget::Project(ProjectId(1));
+    let event = work::OutsideEvent {
+        id: "42",
+        kind: "issue",
+        target,
+        text: "original",
+    };
+    assert!(!work::receive_event(&mut engine, &source, &event).unwrap());
+    drop(engine);
+
+    let mut engine = home(&path);
+    work::set_intake_rule(&mut engine, target, event.kind).unwrap();
+    let replay = work::OutsideEvent {
+        text: "changed",
+        ..event
+    };
+    assert!(!work::receive_event(&mut engine, &source, &replay).unwrap());
+    assert_eq!(work::tasks(&engine, target).unwrap(), []);
+    let fresh = work::OutsideEvent { id: "43", ..event };
+    assert!(work::receive_event(&mut engine, &source, &fresh).unwrap());
+}
+
+#[tokio::test(start_paused = true)]
+async fn outside_intake_retries_an_interrupted_commit() {
+    use orbist_domain::projects::NavigationTarget;
+    use orbist_fleet::{Coordinator, Durable, ReplicaError};
+    use orbist_store::{Change, Record, Scope, Store};
+
+    struct Interrupt(Store, bool);
+    impl Durable for Interrupt {
+        fn records(&self, scope: Scope) -> Result<Vec<Record>, ReplicaError> {
+            Ok(self.0.records(scope)?)
+        }
+
+        fn record(&mut self, changes: &[Change]) -> Result<(), ReplicaError> {
+            let contains = |prefix: &str| {
+                changes
+                    .iter()
+                    .any(|change| matches!(change, Change::Put(row) if row.key.starts_with(prefix)))
+            };
+            if !self.1 && contains("task/") {
+                assert!(contains("intake-origin/"));
+                self.1 = true;
+                return Err(ReplicaError::Unreplicated);
+            }
+            self.0.record(changes)
+        }
+    }
+
+    let source = identity("forge");
+    let target = NavigationTarget::Project(ProjectId(1));
+    let event = work::OutsideEvent {
+        id: "42",
+        kind: "issue",
+        target,
+        text: "original",
+    };
+    for restart in [false, true] {
+        let path = scratch(&format!("intake-{restart}"));
+        let store = Store::open(&path.join("orbist.redb")).unwrap();
+        let mut engine = Coordinator::restore(
+            identity("home"),
+            ([100, 64, 0, 1], 4100).into(),
+            Interrupt(store, false),
+        )
+        .unwrap();
+        enroll(&mut engine, "forge").await;
+        let other = NavigationTarget::Project(ProjectId(2));
+        work::set_intake_rule(&mut engine, target, event.kind).unwrap();
+        work::set_intake_rule(&mut engine, other, event.kind).unwrap();
+        assert!(matches!(
+            work::receive_event(&mut engine, &source, &event),
+            Err(work::OutsideError::Journal(_))
+        ));
+        if restart {
+            drop(engine);
+            engine = home(&path);
+        }
+        assert_eq!(work::tasks(&engine, target).unwrap(), []);
+        for target in [target, other] {
+            let delivery = work::OutsideEvent { target, ..event };
+            assert!(work::receive_event(&mut engine, &source, &delivery).unwrap());
+            assert!(work::receive_event(&mut engine, &source, &delivery).unwrap());
+            assert_eq!(work::tasks(&engine, target).unwrap().len(), 1);
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn outside_intake_processes_the_durable_inbox_once() {
+    use orbist_cloud::{Delivery, Id, Ledger, Month};
+    use orbist_domain::projects::NavigationTarget;
+
+    let path = scratch("intake-inbox");
+    let mut engine = home(&path);
+    enroll(&mut engine, "forge").await;
+    let target = NavigationTarget::Project(ProjectId(1));
+    work::set_intake_rule(&mut engine, target, "issue").unwrap();
+    drop(engine);
+
+    let inbox = path.join("inbox");
+    let ledger = Ledger::open(&inbox).unwrap();
+    let month = Month::new(2026, 12).unwrap();
+    let notice = Delivery::sign(
+        Id::new(1).unwrap(),
+        Id::new(42).unwrap(),
+        b"repair",
+        [4; 32],
+    )
+    .unwrap();
+    assert!(ledger.receive(&notice, &[4; 32], month).unwrap());
+    assert!(!ledger.receive(&notice, &[4; 32], month).unwrap());
+    drop(ledger);
+
+    for acknowledge in [false, true] {
+        let ledger = Ledger::open(&inbox).unwrap();
+        let mut engine = home(&path);
+        let pending = ledger.pending().unwrap();
+        assert_eq!(pending.len(), 1);
+        for (origin, id, payload) in pending {
+            let event = work::OutsideEvent {
+                id: &id.get().to_string(),
+                kind: "issue",
+                target,
+                text: std::str::from_utf8(&payload).unwrap(),
+            };
+            assert!(work::receive_event(&mut engine, &identity("forge"), &event).unwrap());
+            if acknowledge {
+                ledger.finish(origin, id, b"accepted").unwrap();
+            }
+        }
+        assert_eq!(work::tasks(&engine, target).unwrap().len(), 1);
+    }
+    assert_eq!(Ledger::open(&inbox).unwrap().pending().unwrap(), []);
+}
+
+#[tokio::test(start_paused = true)]
+async fn outside_intake_replays_legacy_tasks_only_in_their_project() {
+    use orbist_domain::projects::NavigationTarget;
+    use orbist_store::{Change, Record, Scope};
+
+    let path = scratch("intake-legacy");
+    let mut engine = home(&path);
+    enroll(&mut engine, "forge").await;
+    let task = ask(&mut engine, ProjectId(1), "legacy");
+    engine
+        .commit_with(
+            None,
+            &[Change::Put(Record {
+                scope: Scope::Engine,
+                key: format!("intake-event/{}", task.0),
+                updated_at: 0,
+                value: true.into(),
+            })],
+        )
+        .unwrap();
+    for project in [1, 2] {
+        let target = NavigationTarget::Project(ProjectId(project));
+        if project == 2 {
+            work::set_intake_rule(&mut engine, target, "issue").unwrap();
+        }
+        let event = work::OutsideEvent {
+            id: &task.0,
+            kind: "issue",
+            target,
+            text: "new",
+        };
+        for _ in 0..2 {
+            assert!(work::receive_event(&mut engine, &identity("forge"), &event).unwrap());
+        }
+        let tasks = work::tasks(&engine, target).unwrap();
+        assert_eq!(tasks.len(), 1);
+        assert_eq!(tasks[0].input, if project == 1 { "legacy" } else { "new" });
+    }
 }

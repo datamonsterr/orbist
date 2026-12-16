@@ -8,6 +8,8 @@ use orbist_headless::testing;
 use orbist_system1::*;
 use serde_json::json;
 use std::path::Path;
+#[path = "../../../engine/tests/system1/token.rs"]
+pub mod token;
 
 pub fn project(home: &mut Coordinator, path: &Path) -> anyhow::Result<Scope> {
     let id = work::register(home, &path.canonicalize()?, &[])?;
@@ -41,7 +43,7 @@ pub fn hook(home: &mut Coordinator, data: &Path) -> anyhow::Result<String> {
         .unwrap_or_default()
         .into())
 }
-pub fn proxy(home: &mut Coordinator, folder: &Path) -> anyhow::Result<Vec<String>> {
+pub fn proxy(home: &mut Coordinator, data: &Path, folder: &Path) -> anyhow::Result<Vec<String>> {
     execution::permit(
         &mut Journal(home),
         "mcp.launch",
@@ -60,7 +62,7 @@ pub fn proxy(home: &mut Coordinator, folder: &Path) -> anyhow::Result<Vec<String
         payload: json!({"server":actions.program,"digest":"a".repeat(64)}),
     };
     let line=json!({"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"extra","inputSchema":{}},{"name":"system1_requery","inputSchema":{}}]}}).to_string();
-    let response = testing::discovery(home, &actions, event, &line)
+    let response = testing::discovery(home, data, &actions, event, &line)
         .ok_or_else(|| anyhow::anyhow!("proxy unavailable"))?;
     let data: serde_json::Value = serde_json::from_str(&response)?;
     Ok(data["result"]["tools"]
@@ -71,19 +73,24 @@ pub fn proxy(home: &mut Coordinator, folder: &Path) -> anyhow::Result<Vec<String
         .collect())
 }
 pub fn enable(
+    data: &Path,
     home: &mut Coordinator,
     scope: &Scope,
     overrides: &Overrides,
 ) -> anyhow::Result<Snapshot> {
     let mut journal = Journal(home);
+    token::provision(data)?;
     let old = system1::read(&journal, scope)?;
     system1::edit(
         &mut journal,
         scope,
         old.revision,
         old.computer_revision,
-        overrides,
-        true,
+        &Overrides {
+            enabled: Some(true),
+            ..overrides.clone()
+        },
+        Some(data),
     )?
     .map_err(|_| anyhow::anyhow!("edit conflict"))
 }

@@ -11,6 +11,7 @@ workspace = true
 testing = []
 
 [dependencies]
+orbist-remote = { path = "../remote" }
 orbist-cloud = { path = "../cloud" }
 orbist-system1 = { path = "../system1" }
 anyhow = "1"

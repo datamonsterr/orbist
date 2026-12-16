@@ -159,74 +159,66 @@ fn maintenance_history() {
 }
 
 #[test]
-fn guarded_power() {
+fn legacy_power_policy_and_pending_commands_are_retired() {
+    use orbist_store::{Change, Scope};
     let tmp = tempfile::tempdir().unwrap();
-    let mut db = Store::open(&tmp.path().join("db")).unwrap();
+    let path = tmp.path().join("db");
     let node = NodeKey("worker".into());
     let host = Device::authorized(&node, std::slice::from_ref(&node)).unwrap();
-    host.receive(&mut db, sample(1, 1), 2).unwrap();
-    let options = Power {
-        wake: true,
-        sleep: true,
-        hours: Some((8, 18)),
-    };
-    let wake = |id| Attempt {
-        id,
-        action: Action::Wake,
-        session: None,
-    };
-    let sleep = |id| Attempt {
-        action: Action::Sleep,
-        ..wake(id)
-    };
-    let calls = std::cell::Cell::new(0);
-    let execute = |db: &mut Store, attempt, revision, hour, after| {
-        host.power_action(
-            db,
-            PowerCommand {
-                attempt,
-                now: 3,
-                revision,
-            },
-            || PowerCheck {
-                hour,
-                supported: true,
-                queued: attempt.action == Action::Wake,
-                activity: Activity::Idle,
-                safe_disconnect: true,
-            },
-            || after,
-            || {
-                calls.set(calls.get() + 1);
-                Outcome::Applied
-            },
-        )
-        .unwrap()
-    };
+    let db = Store::open(&path).unwrap();
+    db.apply(&[Change::Put(orbist_store::Record {
+        scope: Scope::Engine,
+        key: "health/worker".into(),
+        updated_at: 0,
+        value: serde_json::json!({
+            "samples": [],
+            "outcomes": [
+                {"attempt":{"id":1,"action":"Sleep","session":null},"at":1,"outcome":"Applied"},
+                {"attempt":{"id":2,"action":"Wake","session":null},"at":2,"outcome":"Pending"},
+                {"attempt":{"id":3,"action":"Sleep","session":null},"at":3,"outcome":"Pending"},
+                {"attempt":{"id":4,"action":"Update","session":null},"at":4,"outcome":"Pending"}
+            ],
+            "drained": true, "disconnected": false, "ceiling": 2,
+            "power":{"wake":true,"sleep":true,"hours":[9,18]}, "power_revision": 5
+        }),
+    })])
+    .unwrap();
+    drop(db);
+    let mut db = Store::open(&path).unwrap();
+    let history = host.history(&db, 5).unwrap();
     assert_eq!(
-        execute(&mut db, wake(1), 0, 8, true),
-        Outcome::Deferred(Reason::Disabled)
+        project(orbist_protocol::cloud::Id::default(), &history).policy,
+        orbist_protocol::cloud::PowerChange::default()
     );
-    host.set_power(&mut db, 0, options).unwrap();
-    assert_eq!(
-        execute(&mut db, wake(2), 1, 18, true),
-        Outcome::Deferred(Reason::OutsideHours)
-    );
-    for _ in 0..2 {
-        assert_eq!(execute(&mut db, wake(3), 1, 8, true), Outcome::Applied);
+    assert_eq!(history.outcomes[0].outcome, Outcome::Applied);
+    for record in &history.outcomes[1..3] {
+        assert_eq!(record.outcome, Outcome::Deferred(Reason::Unsupported));
+        assert_eq!(
+            host.maintain(
+                &mut db,
+                record.attempt,
+                5,
+                || Activity::Idle,
+                || Outcome::Applied
+            )
+            .unwrap(),
+            record.outcome
+        );
     }
+    host.receive(&mut db, sample(1, 1), 6).unwrap();
+    drop(db);
+    let db = Store::open(&path).unwrap();
+    let raw = &db.records(Scope::Engine).unwrap()[0].value;
     assert_eq!(
-        execute(&mut db, sleep(4), 1, 8, false),
-        Outcome::Deferred(Reason::Checkpoint)
+        raw["power"],
+        serde_json::json!({"wake":false,"sleep":false,"hours":null})
     );
-    assert_eq!(execute(&mut db, sleep(5), 1, 8, true), Outcome::Applied);
-    host.set_power(&mut db, 1, Power::default()).unwrap();
-    host.set_power(&mut db, 2, options).unwrap();
-    assert_eq!(
-        execute(&mut db, wake(6), 1, 8, true),
-        Outcome::Deferred(Reason::Conflict)
-    );
-    assert_eq!(calls.get(), 2);
+    assert_eq!(raw["outcomes"][2]["outcome"]["Deferred"], "Unsupported");
+    let history = host.history(&db, 6).unwrap();
+    assert_eq!(history.outcomes[3].outcome, Outcome::Pending);
+    assert!(history.drained);
+    assert_eq!(history.ceiling, Some(2));
+    assert_eq!(history.power_revision, 5);
 }
 
 #[test]

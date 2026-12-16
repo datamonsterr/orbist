@@ -13,6 +13,7 @@ mod service;
 mod settings;
 mod staged;
 mod standalone;
+mod status;
 pub use service::cloud::{Runtime as CloudRuntime, recovery::Unlocked as UnlockedRecovery};
 pub use standalone::dispatch;
 mod state;

@@ -249,20 +249,29 @@ pub fn turns_for_targets(
     targets: &[NavigationTarget],
 ) -> Result<Vec<Turn>, ReplicaError> {
     orbist_trace::skip!("Read-only single-pass lookup of conversation turns for selected targets");
-    if targets.is_empty() {
-        return Ok(Vec::new());
-    }
-    let prefixes: Vec<String> = targets
-        .iter()
-        .map(|target| format!("turn/{}/", target.conversation().0))
-        .collect();
-    let mut turns = Vec::new();
-    for record in home.records(orbist_store::Scope::Engine)? {
-        if prefixes.iter().any(|prefix| record.key.starts_with(prefix)) {
-            turns.push(serde_json::from_value(record.value)?);
+    match targets {
+        [] => Ok(Vec::new()),
+        [target] => {
+            let prefix = format!("turn/{}/", target.conversation().0);
+            home.records_with_prefix(orbist_store::Scope::Engine, &prefix)?
+                .into_iter()
+                .map(|record| serde_json::from_value(record.value).map_err(Into::into))
+                .collect()
+        }
+        _ => {
+            let prefixes: Vec<String> = targets
+                .iter()
+                .map(|target| format!("turn/{}/", target.conversation().0))
+                .collect();
+            let mut turns = Vec::new();
+            for record in home.records_with_prefix(orbist_store::Scope::Engine, "turn/")? {
+                if prefixes.iter().any(|prefix| record.key.starts_with(prefix)) {
+                    turns.push(serde_json::from_value(record.value)?);
+                }
+            }
+            Ok(turns)
         }
     }
-    Ok(turns)
 }
 
 fn save_draft(
@@ -276,4 +285,63 @@ fn save_draft(
 
 fn draft_key(target: NavigationTarget) -> String {
     format!("draft/{}", target.conversation().0)
+}
+
+#[cfg(test)]
+mod tests {
+    use orbist_domain::{projects::ProjectId, tasks::TaskId};
+    use orbist_fleet::Coordinator;
+    use orbist_protocol::{NodeKey, PeerIdentity, TailnetId};
+    use orbist_store::Store;
+
+    use super::*;
+
+    fn test_home() -> (tempfile::TempDir, Coordinator) {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::open(&folder.path().join("orbist.redb")).unwrap();
+        let identity = PeerIdentity {
+            node_key: NodeKey("node-1".to_owned()),
+            tailnet_id: TailnetId("tailnet-1".to_owned()),
+            device_name: "host".to_owned(),
+        };
+        (
+            folder,
+            Coordinator::restore(identity, ([100, 64, 0, 1], 4100).into(), store).unwrap(),
+        )
+    }
+
+    #[test]
+    fn turns_for_targets_reads_scoped_turns_and_fails_on_corrupt_matching_turn() {
+        let (_folder, mut home) = test_home();
+        let p1 = NavigationTarget::Project(ProjectId(1));
+        let p2 = NavigationTarget::Project(ProjectId(2));
+        let turn_1 = Turn {
+            kind: TurnKind::Typed,
+            task: TaskId("t1".to_owned()),
+            text: "one".to_owned(),
+            received_at_ms: Some(10),
+        };
+        let turn_2 = Turn {
+            kind: TurnKind::Typed,
+            task: TaskId("t2".to_owned()),
+            text: "two".to_owned(),
+            received_at_ms: Some(20),
+        };
+        let prefix_1 = format!("turn/{}/", p1.conversation().0);
+        let prefix_2 = format!("turn/{}/", p2.conversation().0);
+        home.commit_with(
+            None,
+            &[
+                journal::put(format!("{prefix_1}0001"), &turn_1).unwrap(),
+                journal::put(format!("{prefix_2}0001"), &turn_2).unwrap(),
+                journal::put(format!("{prefix_2}0002"), &"corrupt").unwrap(),
+            ],
+        )
+        .unwrap();
+
+        assert!(turns_for_targets(&home, &[]).unwrap().is_empty());
+        assert_eq!(turns_for_targets(&home, &[p1]).unwrap(), vec![turn_1]);
+        assert!(turns_for_targets(&home, &[p2]).is_err());
+        assert!(turns_for_targets(&home, &[p1, p2]).is_err());
+    }
 }

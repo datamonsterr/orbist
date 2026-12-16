@@ -6,6 +6,15 @@ use crate::{Follower, Link, ReplicaError};
 pub trait Durable: Send {
     fn records(&self, scope: Scope) -> Result<Vec<Record>, ReplicaError>;
 
+    fn records_with_prefix(&self, scope: Scope, prefix: &str) -> Result<Vec<Record>, ReplicaError> {
+        orbist_trace::skip!("Read-only default prefix scan");
+        Ok(self
+            .records(scope)?
+            .into_iter()
+            .filter(|record| record.key.starts_with(prefix))
+            .collect())
+    }
+
     fn lookup(&self, scope: Scope, key: &str) -> Result<Option<Record>, ReplicaError> {
         orbist_trace::skip!("Read-only default store lookup");
         Ok(self
@@ -41,6 +50,11 @@ impl Durable for Store {
         Ok(Store::records(self, scope)?)
     }
 
+    fn records_with_prefix(&self, scope: Scope, prefix: &str) -> Result<Vec<Record>, ReplicaError> {
+        orbist_trace::skip!("Read-only store prefix scan");
+        Ok(Store::records_with_prefix(self, scope, prefix)?)
+    }
+
     fn record(&mut self, changes: &[Change]) -> Result<(), ReplicaError> {
         Ok(self.apply(changes)?)
     }
@@ -72,6 +86,11 @@ impl<F: Follower + Send> Durable for Replicated<F> {
 
     fn records(&self, scope: Scope) -> Result<Vec<Record>, ReplicaError> {
         self.home.lock().records(scope)
+    }
+
+    fn records_with_prefix(&self, scope: Scope, prefix: &str) -> Result<Vec<Record>, ReplicaError> {
+        orbist_trace::skip!("Read-only replicated store prefix scan");
+        self.home.lock().records_with_prefix(scope, prefix)
     }
 
     fn record(&mut self, changes: &[Change]) -> Result<(), ReplicaError> {

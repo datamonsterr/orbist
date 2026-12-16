@@ -1079,7 +1079,6 @@ async fn coordinate<T: Transport>(
             }
             Some(job) = phone::next(&mut phones) => {
                 job(&mut coordinator, &mut service);
-                service.advance(&mut coordinator);
             }
             Some((request, reply)) = next_enrollment(&mut enroll_calls) => {
                 reply.send(enroll::handle_wire_request(&mut coordinator, request, now())).ok();

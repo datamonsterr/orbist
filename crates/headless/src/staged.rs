@@ -79,6 +79,24 @@ impl<S: Durable> Durable for Staged<S> {
         Ok(records)
     }
 
+    fn records_with_prefix(&self, scope: Scope, prefix: &str) -> Result<Vec<Record>, ReplicaError> {
+        orbist_trace::skip!(
+            "<Staged < S > as Durable>::records_with_prefix is a storage helper and its caller records the resulting transition"
+        );
+        let mut records = self.inner.records_with_prefix(scope, prefix)?;
+        for change in self.batch.held().iter().flatten() {
+            let key = match change {
+                Change::Put(record) => &record.key,
+                Change::Delete { key, .. } => key,
+            };
+            if key.starts_with(prefix) {
+                overlay(&mut records, scope, change);
+            }
+        }
+        records.sort_by(|left, right| left.key.cmp(&right.key));
+        Ok(records)
+    }
+
     fn record(&mut self, changes: &[Change]) -> Result<(), ReplicaError> {
         if let Some(held) = self.batch.held().as_mut() {
             held.extend_from_slice(changes);
@@ -99,5 +117,136 @@ impl<S: Durable> Durable for Staged<S> {
 
     fn authority(&self) -> Option<u64> {
         self.inner.authority()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::*;
+
+    struct CountingStore {
+        records_calls: AtomicUsize,
+        prefix_calls: AtomicUsize,
+        items: Vec<Record>,
+    }
+
+    impl CountingStore {
+        fn new(items: Vec<Record>) -> Self {
+            Self {
+                records_calls: AtomicUsize::new(0),
+                prefix_calls: AtomicUsize::new(0),
+                items,
+            }
+        }
+    }
+
+    impl Durable for CountingStore {
+        fn records(&self, scope: Scope) -> Result<Vec<Record>, ReplicaError> {
+            self.records_calls.fetch_add(1, Ordering::SeqCst);
+            Ok(self
+                .items
+                .iter()
+                .filter(|record| record.scope == scope)
+                .cloned()
+                .collect())
+        }
+
+        fn records_with_prefix(
+            &self,
+            scope: Scope,
+            prefix: &str,
+        ) -> Result<Vec<Record>, ReplicaError> {
+            self.prefix_calls.fetch_add(1, Ordering::SeqCst);
+            let mut matched: Vec<Record> = self
+                .items
+                .iter()
+                .filter(|record| record.scope == scope && record.key.starts_with(prefix))
+                .cloned()
+                .collect();
+            matched.sort_by(|left, right| left.key.cmp(&right.key));
+            Ok(matched)
+        }
+
+        fn record(&mut self, _changes: &[Change]) -> Result<(), ReplicaError> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn staged_prefix_scan_overlays_puts_deletes_and_preserves_order_without_full_records() {
+        let base = CountingStore::new(vec![
+            Record {
+                scope: Scope::Engine,
+                key: "turn/a/02".to_owned(),
+                updated_at: 0,
+                value: serde_json::json!("old-2"),
+            },
+            Record {
+                scope: Scope::Engine,
+                key: "turn/a/03".to_owned(),
+                updated_at: 0,
+                value: serde_json::json!("delete-me"),
+            },
+            Record {
+                scope: Scope::Engine,
+                key: "turn/b/01".to_owned(),
+                updated_at: 0,
+                value: serde_json::json!("other-prefix"),
+            },
+            Record {
+                scope: Scope::Devices,
+                key: "turn/a/01".to_owned(),
+                updated_at: 0,
+                value: serde_json::json!("other-scope"),
+            },
+        ]);
+        let mut staged = Staged::new(base);
+        let batch = staged.batch();
+        batch.begin();
+        staged
+            .record(&[
+                Change::Put(Record {
+                    scope: Scope::Engine,
+                    key: "turn/a/02".to_owned(),
+                    updated_at: 1,
+                    value: serde_json::json!("new-2"),
+                }),
+                Change::Put(Record {
+                    scope: Scope::Engine,
+                    key: "turn/a/01".to_owned(),
+                    updated_at: 1,
+                    value: serde_json::json!("new-1"),
+                }),
+                Change::Delete {
+                    scope: Scope::Engine,
+                    key: "turn/a/03".to_owned(),
+                },
+                Change::Put(Record {
+                    scope: Scope::Devices,
+                    key: "turn/a/99".to_owned(),
+                    updated_at: 1,
+                    value: serde_json::json!("wrong-scope"),
+                }),
+                Change::Put(Record {
+                    scope: Scope::Engine,
+                    key: "turn/c/01".to_owned(),
+                    updated_at: 1,
+                    value: serde_json::json!("wrong-prefix"),
+                }),
+            ])
+            .unwrap();
+
+        let got = staged
+            .records_with_prefix(Scope::Engine, "turn/a/")
+            .unwrap();
+        let pairs: Vec<(&str, &str)> = got
+            .iter()
+            .map(|record| (record.key.as_str(), record.value.as_str().unwrap()))
+            .collect();
+        assert_eq!(pairs, vec![("turn/a/01", "new-1"), ("turn/a/02", "new-2")]);
+        assert_eq!(staged.inner.records_calls.load(Ordering::SeqCst), 0);
+        assert_eq!(staged.inner.prefix_calls.load(Ordering::SeqCst), 1);
     }
 }

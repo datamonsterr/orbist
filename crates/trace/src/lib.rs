@@ -146,11 +146,6 @@ pub fn start(mode: &'static str) -> io::Result<Guard> {
     open(mode, &dir)
 }
 
-#[doc(hidden)]
-pub fn start_in(mode: &'static str, dir: &Path) -> io::Result<Guard> {
-    open(mode, dir)
-}
-
 fn trace_panics() {
     static HOOK: std::sync::Once = std::sync::Once::new();
     HOOK.call_once(|| {

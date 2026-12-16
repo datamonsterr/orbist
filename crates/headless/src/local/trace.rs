@@ -168,12 +168,14 @@ mod tests {
     -> Result<(), Box<dyn std::error::Error>> {
         const CHILD: &str = "ORBIST_TEST_LOCAL_TRACE_RECORDING";
         if std::env::var_os(CHILD).is_none() {
+            let trace_dir = tempfile::tempdir()?;
             let output = std::process::Command::new(std::env::current_exe()?)
                 .args([
                     "--exact",
                     "local::trace::tests::handshake_rejects_bad_magic_and_streams_events",
                 ])
                 .env(CHILD, "1")
+                .env("ORBIST_TRACE_DIR", trace_dir.path())
                 .output()?;
             assert!(
                 output.status.success(),
@@ -184,8 +186,7 @@ mod tests {
         }
 
         let dir = tempfile::tempdir()?;
-        let trace_dir = tempfile::tempdir()?;
-        let _guard = orbist_trace::start_in("test", trace_dir.path())?;
+        let _guard = orbist_trace::start("test")?;
         assert!(orbist_trace::recording());
         let (_sender, _calls) = local::listen(dir.path(), None)?;
 

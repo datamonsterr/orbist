@@ -493,11 +493,15 @@ fn keyed_home(dir: &Path) -> anyhow::Result<(Running, String)> {
 }
 
 fn keyed_worker(dir: &Path, node: &str, token: &str) -> Command {
+    let mut command = tokenless_worker(dir, node);
+    command.args(["--join", token]);
+    command
+}
+
+fn tokenless_worker(dir: &Path, node: &str) -> Command {
     let mut command = headless();
     command
-        .args([
-            "worker", "--node", node, "--name", "box", "--once", "--join", token,
-        ])
+        .args(["worker", "--node", node, "--name", "box", "--once"])
         .arg("--state")
         .arg(dir)
         .arg("--confine-programs")
@@ -595,7 +599,10 @@ fn keyed_offers_require_a_unique_member_fingerprint() -> anyhow::Result<()> {
     let worker = format!("box={pin}");
     let alias = format!("other={pin}");
     for (args, reason) in [
-        (vec![], "missing --pin for box"),
+        (
+            vec![],
+            "missing --pin for box: on box run `orbist --headless remote-key --state DIR`",
+        ),
         (vec!["--pin", "box=bad"], "invalid or repeated fingerprint"),
         (
             vec!["--pin", &worker, "--pin", &alias],
@@ -611,5 +618,291 @@ fn keyed_offers_require_a_unique_member_fingerprint() -> anyhow::Result<()> {
         assert!(!output.status.success());
         assert!(String::from_utf8(output.stderr)?.contains(reason));
     }
+    Ok(())
+}
+
+fn piped(mut command: Command, input: &str) -> anyhow::Result<Output> {
+    use std::io::Write;
+    use std::process::Stdio;
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    child.stdin.take().unwrap().write_all(input.as_bytes())?;
+    Ok(child.wait_with_output()?)
+}
+
+fn warnings(output: &Output) -> usize {
+    String::from_utf8_lossy(&output.stderr)
+        .matches("--join TOKEN is visible")
+        .count()
+}
+
+#[test]
+fn a_lan_coordinator_prints_a_tokenless_join_command_for_a_private_token_file() -> anyhow::Result<()>
+{
+    let dir = tempfile::tempdir()?;
+    let (home, token) = keyed_home(dir.path())?;
+    let line = home.line_starting("join box: ");
+    for needle in ["worker", "--node lan", "--name box", "--join -"] {
+        assert!(line.contains(needle), "{line}");
+    }
+    assert!(!line.contains(&token), "{line}");
+    assert!(!line.contains("--bind"), "{line}");
+    let worker = dir.path().join("box");
+
+    let file = dir.path().join("token");
+    std::fs::write(&file, format!("{token}\n"))?;
+    #[cfg(unix)]
+    std::fs::set_permissions(&file, std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
+    let joined = tokenless_worker(&worker, "lan")
+        .arg("--join-file")
+        .arg(&file)
+        .output()?;
+    assert!(joined.status.success(), "{joined:?}");
+    assert_eq!(warnings(&joined), 0, "{joined:?}");
+    Ok(())
+}
+
+#[test]
+fn a_lan_worker_reads_a_piped_token_from_stdin() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let (_home, token) = keyed_home(dir.path())?;
+    let mut command = tokenless_worker(&dir.path().join("box"), "lan");
+    command.args(["--join", "-"]);
+    let joined = piped(command, &format!("{token}\n"))?;
+    assert!(joined.status.success(), "{joined:?}");
+    assert_eq!(warnings(&joined), 0, "{joined:?}");
+    Ok(())
+}
+
+#[test]
+fn a_token_on_the_command_line_still_joins_with_one_warning() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let (_home, token) = keyed_home(dir.path())?;
+    let joined = keyed_worker(&dir.path().join("box"), "lan", &token).output()?;
+    assert!(joined.status.success(), "{joined:?}");
+    assert_eq!(warnings(&joined), 1, "{joined:?}");
+    Ok(())
+}
+
+#[test]
+fn a_worker_without_a_token_source_or_with_two_is_refused() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let none = tokenless_worker(dir.path(), "lan").output()?;
+    assert!(!none.status.success());
+    let stderr = String::from_utf8(none.stderr)?;
+    assert!(
+        stderr.contains("no pairing token: pass --join-file PATH or --join - (read from stdin)"),
+        "{stderr}"
+    );
+    let both = tokenless_worker(dir.path(), "lan")
+        .args(["--join", "x", "--join-file", "y"])
+        .output()?;
+    assert!(!both.status.success());
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn a_token_file_readable_by_others_is_refused() -> anyhow::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir()?;
+    let (_home, token) = keyed_home(dir.path())?;
+    let file = dir.path().join("token");
+    std::fs::write(&file, &token)?;
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644))?;
+    let refused = tokenless_worker(&dir.path().join("box"), "lan")
+        .arg("--join-file")
+        .arg(&file)
+        .output()?;
+    assert!(!refused.status.success());
+    let stderr = String::from_utf8(refused.stderr)?;
+    assert!(
+        stderr.contains(&format!(
+            "refusing --join-file {0}: it is accessible by group or others; run chmod 600 {0}",
+            file.display()
+        )),
+        "{stderr}"
+    );
+    assert!(!stderr.contains(&token));
+    Ok(())
+}
+
+#[test]
+fn a_missing_token_file_is_named_in_the_error() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("absent");
+    let output = tokenless_worker(dir.path(), "lan")
+        .arg("--join-file")
+        .arg(&file)
+        .output()?;
+    assert!(!output.status.success());
+    let stderr = String::from_utf8(output.stderr)?;
+    assert!(
+        stderr.contains(&format!("cannot read --join-file {}", file.display())),
+        "{stderr}"
+    );
+    Ok(())
+}
+
+#[cfg(unix)]
+fn refused_file(
+    setup: impl FnOnce(&Path) -> anyhow::Result<std::path::PathBuf>,
+) -> anyhow::Result<(String, String)> {
+    let dir = tempfile::tempdir()?;
+    let (_home, token) = keyed_home(dir.path())?;
+    let file = setup(dir.path())?;
+    let output = tokenless_worker(&dir.path().join("box"), "lan")
+        .arg("--join-file")
+        .arg(&file)
+        .stdin(std::process::Stdio::null())
+        .output()?;
+    assert!(!output.status.success());
+    let stderr = String::from_utf8(output.stderr)?;
+    assert!(!stderr.contains(&token));
+    Ok((stderr, file.display().to_string()))
+}
+
+#[cfg(unix)]
+fn private_file(path: &Path, contents: &[u8], mode: u32) -> anyhow::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::write(path, contents)?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))?;
+    Ok(())
+}
+
+#[test]
+fn a_worker_with_no_or_empty_stdin_is_refused() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    for input in ["", "\n"] {
+        let mut command = tokenless_worker(dir.path(), "lan");
+        command.args(["--join", "-"]);
+        let output = piped(command, input)?;
+        assert!(!output.status.success());
+        let stderr = String::from_utf8(output.stderr)?;
+        assert!(stderr.contains("no pairing token on stdin"), "{stderr}");
+    }
+    Ok(())
+}
+
+#[test]
+fn an_oversized_stdin_token_is_refused() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut command = tokenless_worker(dir.path(), "lan");
+    command.args(["--join", "-"]);
+    let output = piped(command, &"a".repeat(5000))?;
+    assert!(!output.status.success());
+    let stderr = String::from_utf8(output.stderr)?;
+    assert!(
+        stderr.contains("refusing the stdin token: longer than 4096 bytes"),
+        "{stderr}"
+    );
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn an_empty_token_file_is_refused() -> anyhow::Result<()> {
+    let (stderr, file) = refused_file(|dir| {
+        let file = dir.join("token");
+        private_file(&file, b" \n", 0o600)?;
+        Ok(file)
+    })?;
+    assert!(
+        stderr.contains(&format!("--join-file {file} contains no pairing token")),
+        "{stderr}"
+    );
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn a_symlink_to_a_private_token_file_joins_and_to_a_shared_one_is_refused() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let (_home, token) = keyed_home(dir.path())?;
+    let real = dir.path().join("real");
+    private_file(&real, token.as_bytes(), 0o600)?;
+    let link = dir.path().join("link");
+    std::os::unix::fs::symlink(&real, &link)?;
+    let joined = tokenless_worker(&dir.path().join("box"), "lan")
+        .arg("--join-file")
+        .arg(&link)
+        .output()?;
+    assert!(joined.status.success(), "{joined:?}");
+    let (stderr, _) = refused_file(|dir| {
+        let real = dir.join("shared");
+        private_file(&real, b"x", 0o644)?;
+        let link = dir.join("shared-link");
+        std::os::unix::fs::symlink(&real, &link)?;
+        Ok(link)
+    })?;
+    assert!(stderr.contains("accessible by group or others"), "{stderr}");
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn a_group_writable_token_file_is_refused() -> anyhow::Result<()> {
+    let (stderr, file) = refused_file(|dir| {
+        let file = dir.join("token");
+        private_file(&file, b"x", 0o620)?;
+        Ok(file)
+    })?;
+    assert!(
+        stderr.contains(&format!(
+            "refusing --join-file {file}: it is accessible by group or others; run chmod 600 {file}"
+        )),
+        "{stderr}"
+    );
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn a_fifo_token_file_is_refused_without_blocking() -> anyhow::Result<()> {
+    let (stderr, file) = refused_file(|dir| {
+        let fifo = dir.join("fifo");
+        let status = Command::new("mkfifo")
+            .arg("-m")
+            .arg("600")
+            .arg(&fifo)
+            .status()?;
+        assert!(status.success());
+        Ok(fifo)
+    })?;
+    assert!(
+        stderr.contains(&format!("refusing --join-file {file}: not a regular file")),
+        "{stderr}"
+    );
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn a_device_token_file_is_refused() -> anyhow::Result<()> {
+    let (stderr, _) = refused_file(|_| Ok("/dev/zero".into()))?;
+    assert!(
+        stderr.contains("refusing --join-file /dev/zero: not a regular file"),
+        "{stderr}"
+    );
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn an_oversized_token_file_is_refused() -> anyhow::Result<()> {
+    let (stderr, file) = refused_file(|dir| {
+        let file = dir.join("token");
+        private_file(&file, &[b'a'; 5000], 0o600)?;
+        Ok(file)
+    })?;
+    assert!(
+        stderr.contains(&format!(
+            "refusing --join-file {file}: larger than 4096 bytes"
+        )),
+        "{stderr}"
+    );
     Ok(())
 }

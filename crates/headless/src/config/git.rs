@@ -58,10 +58,7 @@ pub(super) fn follow(
     {
         command(repo, "git", &["remote", "get-url", "origin"])?
     } else {
-        repo.canonicalize()
-            .map_err(|e| e.to_string())?
-            .display()
-            .to_string()
+        ".".to_owned()
     };
     let mut current: Option<tempfile::TempDir> = None;
     loop {

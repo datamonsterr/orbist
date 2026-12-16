@@ -44,6 +44,8 @@ Open **Conversation → Everything** to check pending requests. The phone sends 
 
 For a refused request, check the reason and use **Copy to draft** to recover the text. Check the destination before sending a new request. **Discard** removes a local entry and cannot cancel work already running. If the computer changes your access to read-only, the phone stops trying to send the old requests, even if you regain write access later.
 
+If the computer removed your project, find the refused request under **All projects**. Copying appends the words to that draft and keeps its photos. Nothing is sent until you choose Send. A message sent from All projects goes to Global.
+
 If the computer’s identity changes, the phone stops sending those requests, even after the original computer reconnects. Check the computer and recover any text you need before pairing again. Use **Add a phone** for a new invitation. Removing the phone or pairing again clears the old connection’s local history and pending requests. A computer that lacks queue support, including the standalone companion, still accepts ordinary online messages.
 
 ## Privacy

@@ -105,7 +105,7 @@
   <header class="board-head">
     <div>
       <h1>Mobile — Offline Queue, Refusals &amp; Revoked</h1>
-      <p>Queue text only while keeping photos in the draft, untrusted/changed-identity state with Queue absent, explicit non-advertising host state, auto-drain on reconnect, terminal refusal reasons without Retry, and purge to Join on revoke.</p>
+      <p>Queue sends text after a verified reconnect. Photos stay in the draft. A change of identity or access stops delivery.</p>
     </div>
     <code>Text-only Queue · Untrusted State · Safe Refusal · Purge to Join</code>
   </header>
@@ -113,7 +113,7 @@
   <div class="grid">
     <!-- Frame 1: Offline explicit Queue (previously trusted) -->
     <div class="frame-col">
-      <span class="frame-label">1 · 360dp Dark · Offline Queue (Trusted, Photos Kept)</span>
+      <span class="frame-label">1 · 360dp Dark · Queue text, keep photos</span>
       <section class="phone" aria-label="Offline previously trusted coordinator">
         <div class="statusbar"><span>14:35</span><span>Offline</span></div>
         <div class="topbar">
@@ -313,27 +313,59 @@
       </section>
     </div>
 
-    <!-- Frame 6: Protocol & Recovery Rules Reference Card -->
     <div class="frame-col">
-      <span class="frame-label">6 · Queue, Drain &amp; Refusal Rules</span>
+      <span class="frame-label">6 · 360dp Light · Read-only access and recovery</span>
+      <section class="phone light" role="dialog" aria-modal="true" aria-label="Recover refused asks in All projects">
+        <div class="grab"></div>
+        <div class="sheet-head"><h2>Conversation · Pending</h2><span class="done-btn">Done</span></div>
+        <div class="scroll">
+          <div class="sec-lbl">All projects · Northstar</div>
+          <div class="banner" style="margin:0">
+            <strong>You have read-only access</strong>
+            <span style="color:var(--sec)">You can still read conversations and copy text. These asks won’t be sent again, even if you get write access back.</span>
+          </div>
+          <div class="q-item danger">
+            <div class="q-status"><span>Won’t resend · Moonrise</span><span>14:21</span></div>
+            <div class="q-text">Summarize today’s workspace status</div>
+            <div style="font-size:12px;color:var(--sec)">Access changed before delivery was confirmed. Check whether work started before sending another request.</div>
+            <div class="q-actions">
+              <span class="btn">Copy to draft</span>
+              <span class="btn danger">Discard</span>
+            </div>
+          </div>
+          <div class="q-item danger">
+            <div class="q-status"><span>Not accepted · Harbor</span><span>14:10</span></div>
+            <div class="q-text">Check the welcome screen on a small phone</div>
+            <div style="font-size:12px;color:var(--sec)">Harbor was removed. Copy to draft adds these words to All projects. Sending from there goes to Global.</div>
+            <div class="q-actions">
+              <span class="btn">Copy to draft</span>
+              <span class="btn danger">Discard</span>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <div class="frame-col">
+      <span class="frame-label">7 · Queue and recovery rules</span>
       <section class="spec-card" aria-label="Offline queue and refusal rules">
-        <h2>Reconnect drain, refusal reasons &amp; planned step B capabilities</h2>
+        <h2>What happens to pending asks when the phone reconnects</h2>
         <div class="spec-grid">
           <div class="spec-box">
-            <strong>1 · Reconnect drain (trusted only)</strong>
-            With the original pin and pairing, send queued asks in order using the original project and key. Never forward or retry <code>home_changed</code> entries.
+            <strong>1 · Check the connection</strong>
+            Require full access, <code>orbist-workspace-v1</code>, <code>orbist-keyed-asks-v1</code> and the original <code>orbistPairingId</code>. Keep the original phone, computer and project.
           </div>
           <div class="spec-box">
-            <strong>2 · Online Retry (ADR 0006)</strong>
-            Retry online with the original key only when the connection dropped before confirmation. Never retry a terminal refusal.
+            <strong>2 · Try each queued ask once</strong>
+            Send in queue order. If the connection dropped before confirmation, offer Retry online with the same key. Later asks can still go through. Confirm before discarding an uncertain ask.
           </div>
           <div class="spec-box">
-            <strong>3 · Terminal refusal kinds (no Retry)</strong>
-            <code>expired</code> (Copy to draft / Discard) · <code>revoked</code> (Purge to Join) · <code>home_changed</code> (Copy to draft / Discard, never forward or retry) · <code>superseded</code> (Discard) · <code>invalid</code> (Copy to draft / Discard).
+            <strong>3 · Read-only access</strong>
+            Stop queued and uncertain asks. Explain why and offer Copy to draft or Discard. Restoring write access never sends those asks. Removing the phone clears local data and returns to Join.
           </div>
           <div class="spec-box">
-            <strong>4 · Planned capabilities (step B) &amp; N10</strong>
-            Step B needs <code>orbist-workspace-v1</code>, <code>orbist-keyed-asks-v1</code> and <code>orbistPairingId</code>. Hide Queue without them. See <code>acceptance.md</code> for the N10 decision and schedule gaps.
+            <strong>4 · Identity or project changed</strong>
+            Never forward an ask to another computer or project. If the project is gone, explain that Copy to draft adds the words to All projects. Preserve existing text and photos. Send nothing.
           </div>
         </div>
       </section>

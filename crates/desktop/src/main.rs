@@ -114,7 +114,7 @@ fn target_running_window(rest: &mut Vec<OsString>) {
     );
     if !rest.iter().any(|argument| argument == "--state")
         && let Ok(folder) = live::data_dir()
-        && std::os::unix::net::UnixStream::connect(folder.join("local.sock")).is_ok()
+        && live::answers(&folder)
     {
         rest.extend(["--state".into(), folder.into()]);
     }

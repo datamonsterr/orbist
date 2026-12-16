@@ -1,4 +1,5 @@
 mod keyed;
+mod token;
 
 use std::{
     env, io,
@@ -179,8 +180,14 @@ pub(crate) async fn run(
             let (home, peers) = (follower.home, follower.peers);
             (follower.node, Task::Follow { home, peers })
         }
-        Command::Worker { node, join, once } => {
-            let offer = Box::new(join.parse()?);
+        Command::Worker {
+            node,
+            join,
+            join_file,
+            once,
+        } => {
+            let token = token::resolve(join, join_file.as_deref(), node.name.as_deref())?;
+            let offer = Box::new(token.parse()?);
             (node, Task::Work { offer, once })
         }
     };
@@ -228,6 +235,7 @@ async fn start_node(
             .phone_relay
             .as_deref()
             .map(|base| Arc::new(Hosted::new(base)) as Posting),
+        worker_flags: token::flags(&node),
     };
     let port = node.port.unwrap_or(default_port);
     if matches!(node.kind, NodeKind::Lan | NodeKind::Ssh) {
@@ -748,6 +756,7 @@ struct Agents {
     remote: Option<SocketAddr>,
     whois: Option<Whois>,
     relay: Option<Posting>,
+    worker_flags: String,
 }
 
 struct Home<'a> {
@@ -794,7 +803,11 @@ async fn ask_local(state: Option<PathBuf>, request: LocalRequest) -> Result<(), 
     Ok(())
 }
 
-fn issue_offers(coordinator: &mut Coordinator, offers: Vec<Offer>) -> Result<(), RunError> {
+fn issue_offers(
+    coordinator: &mut Coordinator,
+    offers: Vec<Offer>,
+    worker_flags: &str,
+) -> Result<(), RunError> {
     for offer in offers {
         let lifetime = u64::try_from(OFFER_LIFETIME.as_millis()).unwrap_or(u64::MAX);
         let expires_at = Timestamp(now().0.saturating_add(lifetime));
@@ -802,6 +815,10 @@ fn issue_offers(coordinator: &mut Coordinator, offers: Vec<Offer>) -> Result<(),
             .issue_offer_to(&offer.name, offer.role, expires_at, offer.pin)?
             .to_token()?;
         println!("offer {} {token}", offer.name);
+        println!(
+            "join {0}: orbist --headless worker{worker_flags} --name {0} --join -",
+            offer.name
+        );
     }
     Ok(())
 }
@@ -817,7 +834,7 @@ async fn coordinate<T: Transport>(
     let mut pins = Vec::new();
     pin(transport, &mut standbys, &mut pins).await;
     coordinator.set_standbys(pins.clone());
-    issue_offers(&mut coordinator, offers)?;
+    issue_offers(&mut coordinator, offers, &agents.worker_flags)?;
     let (mut service, mut reports) = Service::start(
         &mut coordinator,
         directory.to_owned(),

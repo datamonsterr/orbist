@@ -135,9 +135,14 @@ pub(crate) enum Command {
     Worker {
         #[command(flatten)]
         node: NodeArgs,
-        #[arg(help = "Pairing token from a coordinator offer")]
+        #[arg(
+            help = "Pairing token from a coordinator offer, or - to read it from stdin; prefer --join-file or ORBIST_JOIN"
+        )]
         #[arg(long, value_name = "PAIRING_TOKEN")]
-        join: String,
+        join: Option<String>,
+        #[arg(help = "Read the pairing token from a file that only its owner can read")]
+        #[arg(long, value_name = "PATH", conflicts_with = "join")]
+        join_file: Option<PathBuf>,
         #[arg(help = "Enroll and sync once, then exit")]
         #[arg(long)]
         once: bool,

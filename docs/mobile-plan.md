@@ -59,6 +59,8 @@ Keep the following behavior when replacing the coordinator's local projections. 
 
 The pairing ID, local request key, task ID and delivery ID have different lifetimes. On a verified reconnect read current permissions and project membership before draining. Never manufacture a new key for an uncertain retry, and never infer permission to drain from a board restored from disk.
 
+Two GOAT 2 cases matter during a restart. Its [thread outbox](https://github.com/goat-si/goat/blob/a577131011d3105ca2d8063fe3b2497cd123938b/apps/mobile/src/state/thread-outbox-model.ts) treats interruption after dispatch as uncertain, even when the socket has yet to report a lost receipt. Its [sealed store](https://github.com/goat-si/goat/blob/a577131011d3105ca2d8063fe3b2497cd123938b/apps/mobile/src/persistence/encrypted-offline-store.ts) records revocation before deleting data so a late write cannot undo a wipe. Test a crash immediately before dispatch, immediately after acceptance and during revocation. Only the first two cases permit local recovery of the text.
+
 | Phone boundary | Engine data to supply | Test at cutover |
 | --- | --- | --- |
 | Conversation and task updates | [Reply deliveries](https://github.com/goat-si/goat/blob/a577131011d3105ca2d8063fe3b2497cd123938b/crates/goat2-contracts/src/thread_reply.rs) carry a delivery ID, the original input ID, thread and optional run and reply sequence. Keep the last delivery cursor per pairing. A missed delivery triggers a fresh read. | Lose a push, reload the thread, then redeliver the push. The reply appears once against the correct ask. |

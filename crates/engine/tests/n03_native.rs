@@ -605,6 +605,6 @@ fn native_stop_cancels_blocked_checkout_admission_before_launch()
     });
     let error = Process::spawn(&launch, &programs, work, "", Arc::default()).err();
     assert_eq!(error.map(|e| e.kind()), Some(io::ErrorKind::InvalidInput));
-    assert!(programs.recorded().is_empty());
+    assert_eq!(programs.recorded(), Vec::<String>::new());
     Ok(())
 }

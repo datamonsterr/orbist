@@ -1006,12 +1006,13 @@ impl RemoteClient {
             let mut guard = self.line.lock().await;
             // A cancelled or timed-out exchange may have consumed only part of a frame.
             // Return the connection to the cache only on a complete reply.
-            let mut live = match guard.take() {
-                Some(live) => live,
-                None => tokio::select! {
+            let mut live = if let Some(live) = guard.take() {
+                live
+            } else {
+                tokio::select! {
                     _ = reset.changed() => continue,
                     result = self.dial() => result?,
-                },
+                }
             };
             let exchange = async {
                 send(&mut live.connection, &prepared).await?;
@@ -2111,7 +2112,7 @@ mod tests {
             ProbeOutcome::Alive
         );
         assert!(sub.heartbeat_seen);
-        assert!(delivered.is_empty());
+        assert_eq!(delivered, []);
         assert_eq!(sub.confirmed_cursor(), cursor);
         Ok(())
     }
@@ -2244,7 +2245,7 @@ mod tests {
         assert_eq!(outcome, ProbeOutcome::Alive);
         assert_eq!(sub.active_route(), &route);
         assert_eq!(sub.confirmed_cursor(), before);
-        assert!(delivered.is_empty());
+        assert_eq!(delivered, []);
         send(&mut fresh, &LocalReply::View(Box::new(test_view("after")))).await?;
         let next = tokio::time::timeout(Duration::from_secs(2), sub.next_view()).await??;
         assert_eq!(view_marker(&next), Some("after"));
@@ -2664,13 +2665,7 @@ mod tests {
     async fn live_commands_fallback_upgrade_and_dedup_over_real_relay_and_direct()
     -> Result<(), Box<dyn std::error::Error>> {
         let harness = setup_relay_harness().await?;
-        let fast_config = RaceConfig {
-            direct_head_start: Duration::from_millis(20),
-            primary_head_start: Duration::from_millis(20),
-            fallback_head_start: Duration::from_millis(40),
-            open_timeout: Duration::from_secs(3),
-            upgrade_timeout: Duration::from_secs(2),
-        };
+        let fast_config = fast_race();
         let unreachable_port =
             std::net::TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))?
                 .local_addr()?;

@@ -642,7 +642,10 @@ fn export_survives_restart_and_rejects_stale_or_modified_chunks() -> TestResult 
 
 #[test]
 fn checkpoint_switch_checks_canonical_checkout_and_allows_linked_worktree() -> TestResult {
-    use orbist_fleet::checkpoint::checkout::Reservation;
+    use orbist_fleet::checkpoint::{
+        checkout::{Alternative, Reservation},
+        handoff::{RestoreError, restore_pack_except},
+    };
     let fx = RepoFixture::new("busy-switch")?;
     let policy = SensitivePathPolicy::default();
     let offer = capture_pack(&CaptureRequest {
@@ -686,10 +689,6 @@ fn checkpoint_switch_checks_canonical_checkout_and_allows_linked_worktree() -> T
             .contains("rewind the conversation without restoring files")
     );
     assert_eq!(run_git(&fx.dst, &["branch", "--show-current"])?, "main");
-    use orbist_fleet::checkpoint::{
-        checkout::Alternative,
-        handoff::{RestoreError, restore_pack_except},
-    };
     let Err(RestoreError::Busy(busy)) = restore_pack_except(&pack, &target, &policy, Some("other"))
     else {
         return Err("missing structured refusal".into());

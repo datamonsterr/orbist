@@ -517,7 +517,6 @@ fn failure(harness: Harness, error: &Value, message: &str) -> DriveError {
         Harness::Antigravity if error["code"] == -32000 && message == "Authentication required" => {
             "antigravity"
         }
-        Harness::Codex | Harness::Pi => return DriveError::Refused(message.to_owned()),
         _ => return DriveError::Refused(message.to_owned()),
     };
     DriveError::CutOff(CutOff {

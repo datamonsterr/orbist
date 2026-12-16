@@ -697,6 +697,19 @@ async fn sync_dual_homes(
     Ok(reply)
 }
 
+fn verify_fenced_primary(coord: &mut Coordinator, worker: &NodeKey, id: &AttemptRef) {
+    assert_eq!(coord.authority_generation(), None);
+    assert_eq!(
+        coord.dispatch_order(
+            order(worker, attempt("ORB-STALE", "1"), profile(&["read"])),
+            &[]
+        ),
+        Err(Refusal::StaleGeneration)
+    );
+    assert_eq!(coord.stop_order(id), Err(Refusal::StaleGeneration));
+    assert_eq!(coord.notify_parent(id, &[]), Err(Refusal::StaleGeneration));
+}
+
 #[tokio::test]
 async fn failover_generation_fencing_and_worker_reconnect() -> TestResult {
     let topology = Topology {
@@ -750,19 +763,7 @@ async fn failover_generation_fencing_and_worker_reconnect() -> TestResult {
 
     let mut peers_for_b = vec![a_link.clone(), c_link.clone()];
     b_link.lock().campaign(&mut peers_for_b)?;
-    assert_eq!(coord_a.authority_generation(), None);
-    assert_eq!(
-        coord_a.dispatch_order(
-            order(&worker_key, attempt("ORB-STALE", "1"), profile(&["read"])),
-            &[]
-        ),
-        Err(Refusal::StaleGeneration)
-    );
-    assert_eq!(coord_a.stop_order(&id), Err(Refusal::StaleGeneration));
-    assert_eq!(
-        coord_a.notify_parent(&id, &[]),
-        Err(Refusal::StaleGeneration)
-    );
+    verify_fenced_primary(&mut coord_a, &worker_key, &id);
 
     let mut coord_b = Coordinator::restore(
         standby_net.local_identity().clone(),

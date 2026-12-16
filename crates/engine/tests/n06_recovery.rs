@@ -310,7 +310,7 @@ fn legacy_recoveries_persist_across_store_reloads() {
         let attempt = execution::attempts(&journal).unwrap().remove(0);
         assert_eq!(attempt.consecutive_recoveries, expected);
         assert_eq!(attempt.resumed_from(), "legacy:saved");
-        assert!(execution::interrupted(&journal).unwrap().is_empty());
+        assert_eq!(execution::interrupted(&journal).unwrap(), []);
     }
 }
 
@@ -334,10 +334,10 @@ fn stale_dispatch_cannot_recover_a_newer_attempt() {
     let stale = execution::interrupted(&journal).unwrap().remove(0);
     execution::finish_attempt(&mut journal, &stale.task).unwrap();
     execution::save_point(&mut journal, &stale.task, "new").unwrap();
-    assert!(execution::interrupted(&journal).unwrap().is_empty());
+    assert_eq!(execution::interrupted(&journal).unwrap(), []);
     execution::dispatch_recovery(&mut journal, &stale.task).unwrap();
-    assert!(execution::resumed(&journal).unwrap().is_empty());
-    assert!(execution::interrupted(&journal).unwrap().is_empty());
+    assert_eq!(execution::resumed(&journal).unwrap(), Vec::<String>::new());
+    assert_eq!(execution::interrupted(&journal).unwrap(), []);
     let known = execution::attempts(&journal).unwrap();
     assert_eq!(known[0].consecutive_recoveries, 0);
     execution::record_start(&mut journal, "reboot").unwrap();
@@ -355,8 +355,8 @@ fn stop_between_scan_and_dispatch_does_not_spend_a_recovery() {
     execution::request_stop(&mut journal, &interrupted.task).unwrap();
     execution::dispatch_recovery(&mut journal, &interrupted.task).unwrap();
     execution::record_start(&mut journal, "reboot").unwrap();
-    assert!(execution::interrupted(&journal).unwrap().is_empty());
-    assert!(execution::resumed(&journal).unwrap().is_empty());
+    assert_eq!(execution::interrupted(&journal).unwrap(), []);
+    assert_eq!(execution::resumed(&journal).unwrap(), Vec::<String>::new());
     let known = execution::attempts(&journal).unwrap();
     assert_eq!(known[0].consecutive_recoveries, 0);
     assert_eq!(
@@ -403,7 +403,7 @@ fn explicit_start_resets_a_stale_stopped_or_capped_attempt() {
         let known = execution::attempts(&journal).unwrap().remove(0);
         assert_eq!(known.consecutive_recoveries, 0);
         assert_eq!(known.recovery_state, RecoveryState::Interrupted);
-        assert!(execution::interrupted(&journal).unwrap().is_empty());
+        assert_eq!(execution::interrupted(&journal).unwrap(), []);
     }
 }
 

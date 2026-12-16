@@ -334,15 +334,18 @@ async fn resume_pinned_once_at_reset() -> Result {
     sim.kill("home");
     sim.restart("home");
     sim.advance(Duration::from_millis(500)).await;
-    assert!(sim.history("home", Record::ResumedFrom)?.is_empty());
+    assert_eq!(
+        sim.history("home", Record::ResumedFrom)?,
+        Vec::<String>::new()
+    );
     sim.advance(Duration::from_millis(500)).await;
     assert_eq!(
         sim.history("home", Record::TurnBindings("crew"))?,
         ["a:confirmed", "a:confirmed"]
     );
-    assert!(
-        sim.history("home", Record::SwitchOffers("crew"))?
-            .is_empty()
+    assert_eq!(
+        sim.history("home", Record::SwitchOffers("crew"))?,
+        Vec::<String>::new()
     );
     sim.kill("home");
     sim.restart("home");

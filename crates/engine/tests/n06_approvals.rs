@@ -220,6 +220,169 @@ mod recovery {
         );
     }
 
+    fn delivered_prompt(setup: Setup<'_>, order: &desktop::Order) -> String {
+        let capture = setup.data.join("prompt.json");
+        fs::write(
+            setup.data.join("claude"),
+            format!(
+                r#"#!/bin/sh
+if [ "$1" = --version ]; then echo 2.1.121; exit; fi
+read -r line
+printf '%s' "$line" > '{}'
+echo '{{"type":"result","session_id":"session-recorded","result":"done"}}'
+"#,
+                capture.display()
+            ),
+        )
+        .unwrap();
+        desktop::drive(order, &NativeClient).unwrap();
+        let sent: serde_json::Value = serde_json::from_slice(&fs::read(capture).unwrap()).unwrap();
+        sent["message"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    }
+
+    fn wake(coord: &mut Coordinator, task: &str, body: &str) {
+        Journal(coord)
+            .record(&[Change::Put(Record {
+                scope: Scope::Engine,
+                key: format!("desktop/wake/{}/{task}/update", task.len()),
+                updated_at: 0,
+                value: body.into(),
+            })])
+            .unwrap();
+    }
+
+    fn completed(coord: &mut Coordinator, setup: Setup<'_>, task: &str) {
+        desktop::settle_run(
+            coord,
+            setup,
+            task,
+            Ok(execution::Turn {
+                session: "session-recorded".into(),
+                reply: "previous answer".into(),
+                tokens: 0,
+            }),
+        )
+        .unwrap();
+    }
+
+    fn switch_to(
+        coord: &mut Coordinator,
+        setup: Setup<'_>,
+        task: &str,
+        account: &str,
+    ) -> desktop::Order {
+        desktop::choose_login(coord, setup, "global", &format!("Pinned:{account}")).unwrap();
+        queue_run(coord, task).unwrap();
+        desktop::prepare_runs(coord, setup).unwrap().remove(0)
+    }
+
+    #[test]
+    fn manual_switch_carries_history_but_native_resume_only_sends_updates() {
+        for account in ["system-claude", "other"] {
+            with_run(account, |setup, mut coord, task| {
+                execution::record_login(&mut Journal(&mut coord), "other", "claude").unwrap();
+                completed(&mut coord, setup, task);
+                wake(&mut coord, task, "new request");
+                let order = switch_to(&mut coord, setup, task, account);
+                assert_eq!(
+                    order.launch().arguments.iter().any(|arg| arg == "--resume"),
+                    account == "system-claude"
+                );
+                let prompt = delivered_prompt(setup, &order);
+                if account == "system-claude" {
+                    assert_eq!(prompt, "new request");
+                } else {
+                    assert!(prompt.contains("previous answer"));
+                    assert!(prompt.ends_with("new request"));
+                }
+            });
+        }
+    }
+
+    #[test]
+    fn returning_to_a_provider_rebuilds_context_after_an_intervening_turn() {
+        with_run("return-provider", |setup, mut coord, task| {
+            completed(&mut coord, setup, task);
+            fs::copy(setup.data.join("claude"), setup.data.join("codex")).unwrap();
+            let order = switch_to(&mut coord, setup, task, "system-codex");
+            assert_eq!(order.launch().program, "codex");
+            desktop::settle_run(
+                &mut coord,
+                setup,
+                task,
+                Ok(execution::Turn {
+                    session: "codex-session".into(),
+                    reply: "intervening answer".into(),
+                    tokens: 0,
+                }),
+            )
+            .unwrap();
+            wake(&mut coord, task, "finish");
+            let order = switch_to(&mut coord, setup, task, "system-claude");
+            assert!(!order.launch().arguments.iter().any(|arg| arg == "--resume"));
+            let prompt = delivered_prompt(setup, &order);
+            assert!(prompt.contains("Turn 1: previous answer\nTurn 2: intervening answer\n"));
+            assert!(prompt.ends_with("New prompt\nfinish"));
+        });
+    }
+
+    #[test]
+    fn successive_switches_list_each_omission_once() {
+        with_run("switch-twice", |setup, mut coord, task| {
+            desktop::publish_report(&mut coord, task, &"x".repeat(65_000)).unwrap();
+            for (index, account) in ["second", "third"].into_iter().enumerate() {
+                completed(&mut coord, setup, task);
+                execution::record_login(&mut Journal(&mut coord), account, "claude").unwrap();
+                let order = switch_to(&mut coord, setup, task, account);
+                let prompt = delivered_prompt(setup, &order);
+                assert_eq!(prompt.matches("Original ask").count(), 1);
+                assert_eq!(prompt.matches("previous answer").count(), index + 1);
+                assert_eq!(prompt.matches("Left out:").count(), 1);
+                assert!(prompt.contains("Left out: Turn 1\n"));
+            }
+        });
+    }
+
+    #[test]
+    fn switched_history_orders_tied_turns_by_position_and_scrubs_outcomes() {
+        with_run("ordered-history", |setup, mut coord, task| {
+            let turn = |position: u32, tool: &str| {
+                Change::Put(Record {
+                    scope: Scope::Engine,
+                    key: format!("desktop/turn/{task}/{position:010}"),
+                    updated_at: 42,
+                    value: serde_json::json!({
+                        "message": format!("report {position}\nAuthorization: Bearer hidden"),
+                        "calls": [{"tool": tool, "arguments": "private", "failed": false}],
+                        "tokens": 0,
+                    }),
+                })
+            };
+            Journal(&mut coord)
+                .record(&[
+                    turn(1, "test"),
+                    turn(0, "fetch https://user:secret@host/path"),
+                ])
+                .unwrap();
+            completed(&mut coord, setup, task);
+            execution::record_login(&mut Journal(&mut coord), "other", "claude").unwrap();
+            let order = switch_to(&mut coord, setup, task, "other");
+            let prompt = delivered_prompt(setup, &order);
+            assert!(!prompt.contains("secret"));
+            assert!(!prompt.contains("private"));
+            assert!(!prompt.contains("hidden"));
+            assert!(
+                prompt.contains("Turn 1: report 0\nAuthorization: [redacted]\nTurn 2: report 1\n")
+            );
+            assert!(prompt.contains(
+                "Outcome 1: fetch https://[masked]@host/path ran\nOutcome 2: test ran\n"
+            ));
+        });
+    }
+
     #[test]
     fn auto_and_pinned_failover_launch_the_ranked_sibling() {
         for (dir, mode) in [
@@ -227,6 +390,12 @@ mod recovery {
             ("pinned-failover", "Pinned:system-claude:failover"),
         ] {
             with_run(dir, |setup, mut coord, task| {
+                if mode == "Auto" {
+                    completed(&mut coord, setup, task);
+                    wake(&mut coord, task, "interrupted follow-up");
+                    queue_run(&mut coord, task).unwrap();
+                    assert_eq!(desktop::prepare_runs(&mut coord, setup).unwrap().len(), 1);
+                }
                 execution::record_login(&mut Journal(&mut coord), "other", "claude").unwrap();
                 desktop::choose_login(&mut coord, setup, "global", mode).unwrap();
                 execution::bind_pool(
@@ -237,6 +406,21 @@ mod recovery {
                     mode,
                 )
                 .unwrap();
+                desktop::record_turn(
+                    &mut coord,
+                    task,
+                    &desktop::Turn {
+                        message: "old".repeat(22_000),
+                        calls: vec![desktop::Call {
+                            tool: "build".into(),
+                            arguments: "private".into(),
+                            failed: true,
+                        }],
+                        tokens: 0,
+                    },
+                )
+                .unwrap();
+                desktop::publish_report(&mut coord, task, "most recent reply").unwrap();
                 let signal = execution::CutOff {
                     cause: execution::Cause::Quota,
                     pool: "claude".into(),
@@ -249,7 +433,19 @@ mod recovery {
                     Err(execution::DriveError::CutOff(signal)),
                 )
                 .unwrap();
-                assert_eq!(desktop::prepare_runs(&mut coord, setup).unwrap().len(), 1);
+                let order = desktop::prepare_runs(&mut coord, setup).unwrap().remove(0);
+                let prompt = delivered_prompt(setup, &order);
+                assert!(prompt.contains("publish"));
+                assert!(prompt.contains("most recent reply"));
+                assert!(prompt.contains("build failed"));
+                if mode == "Auto" {
+                    assert!(prompt.ends_with("interrupted follow-up"));
+                    assert!(prompt.contains("Left out: Turn 2"));
+                } else {
+                    assert!(prompt.contains("Left out: Turn 1"));
+                }
+                assert!(!prompt.contains("oldold"));
+                assert!(!prompt.contains("private"));
                 assert_eq!(desktop::runs(&coord).unwrap()[0].account, "other");
             });
         }
@@ -301,6 +497,10 @@ mod recovery {
     #[test]
     fn switching_the_conversation_disarms_the_held_turn_across_restart() {
         with_run("switch-held", |setup, mut coord, task| {
+            completed(&mut coord, setup, task);
+            wake(&mut coord, task, "interrupted follow-up");
+            queue_run(&mut coord, task).unwrap();
+            assert_eq!(desktop::prepare_runs(&mut coord, setup).unwrap().len(), 1);
             execution::record_login(&mut Journal(&mut coord), "other", "claude").unwrap();
             hold_at_cutoff(setup, &mut coord, task, "Pinned:system-claude");
             desktop::choose_login(&mut coord, setup, "global", "Pinned:other").unwrap();
@@ -313,6 +513,20 @@ mod recovery {
                 desktop::login_mode(&mut coord, "global").unwrap(),
                 "Pinned:other"
             );
+            wake(&mut coord, task, "latest update");
+            queue_run(&mut coord, task).unwrap();
+            let order = desktop::prepare_runs(&mut coord, setup).unwrap().remove(0);
+            let prompt = delivered_prompt(setup, &order);
+            assert!(prompt.ends_with("New prompt\ninterrupted follow-up\n\nlatest update"));
+            completed(&mut coord, setup, task);
+
+            execution::record_login(&mut Journal(&mut coord), "third", "claude").unwrap();
+            wake(&mut coord, task, "next turn");
+            let order = switch_to(&mut coord, setup, task, "third");
+            let prompt = delivered_prompt(setup, &order);
+            assert!(prompt.ends_with("New prompt\nnext turn"));
+            assert!(!prompt.contains("interrupted follow-up"));
+            assert!(!prompt.contains("latest update"));
         });
     }
 
@@ -558,7 +772,7 @@ mod recovery {
             drop(coord);
             let mut coord = home(setup.data);
             assert_eq!(desktop::runs(&coord).unwrap()[0].state, RunState::Working);
-            assert!(desktop::turns(&coord, task).unwrap().is_empty());
+            assert_eq!(desktop::turns(&coord, task).unwrap(), []);
             assert!(!attempt(&mut coord, task).finished);
         });
     }
@@ -600,7 +814,7 @@ mod recovery {
             execution::request_stop(&mut Journal(&mut coord), task).unwrap();
             drop(coord);
             let mut coord = reopen(setup);
-            assert!(pending_approvals(&coord).unwrap().is_empty());
+            assert_eq!(pending_approvals(&coord).unwrap(), []);
             assert_eq!(desktop::runs(&coord).unwrap()[0].detail, "Stopped");
             desktop::answer(&mut coord, task, "which branch?", "main").unwrap();
             assert!(desktop::prepare_runs(&mut coord, setup).unwrap().is_empty());

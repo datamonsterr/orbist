@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="task_control_drop_unsupported">Cet ordinateur ne prend pas en charge l’abandon des tâches.</string>
+    <string name="task_control_action_unsupported">Cet ordinateur ne prend pas en charge cette action.</string>
+    <string name="task_control_steer_inactive">Continuez la tâche pour orienter l’équipier.</string>
+    <string name="task_control_steer_waiting">L’orientation n’est disponible que pendant que l’équipier travaille.</string>
+    <string name="task_control_steer_starting">Attendez que l’équipier soit en cours d’exécution pour l’orienter.</string>
+    <string name="task_control_steer_unavailable">L’orientation n’est disponible que pendant que l’équipier travaille.</string>
+    <string name="task_control_read_only">Ce téléphone est en lecture seule et ne peut pas envoyer de modifications.</string>
+    <string name="task_control_steer_too_long">L’orientation doit faire 16 384 octets ou moins.</string>
+    <string name="task_control_card_unavailable">Cette carte n’est plus disponible.</string>
+    <string name="task_control_task_removed">Cette tâche a été supprimée sur l’ordinateur.</string>
+    <string name="task_control_continue_unavailable">Cette tâche ne peut pas être poursuivie pour le moment.</string>
+</resources>

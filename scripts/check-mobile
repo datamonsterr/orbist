@@ -135,6 +135,88 @@ class Mobile(unittest.TestCase):
                         data = path.read_bytes().lower()
                         self.assertFalse(any(token in data for token in upstream), f"Upstream service in {path}")
 
+    def test_locale_parity(self):
+        android_locales = ["ar", "b+pt+BR", "b+zh+Hans", "b+zh+Hant", "de", "es", "fr", "ja", "ko", "ru", "vi"]
+        ios_locales = ["ar", "de", "es", "fr", "ja", "ko", "pt-BR", "ru", "vi", "zh-Hans", "zh-Hant"]
+        fmt_re = re.compile(r"%(?:\d+\$)?(?:ll)?[sd@]")
+
+        def formats(text):
+            return sorted(fmt_re.findall(text))
+
+        res_root = MAIN / "res"
+        for filename in ("pairing.xml", "strings_task_controls.xml"):
+            base_root = ET.parse(res_root / "values" / filename).getroot()
+            base_strings = {el.attrib["name"]: (el.text or "") for el in base_root.findall("string")}
+            base_plurals = {
+                el.attrib["name"]: {item.attrib["quantity"]: (item.text or "") for item in el.findall("item")}
+                for el in base_root.findall("plurals")
+            }
+            for loc in android_locales:
+                loc_path = res_root / f"values-{loc}" / filename
+                self.assertTrue(loc_path.exists(), f"Missing Android catalog {loc_path}")
+                loc_root = ET.parse(loc_path).getroot()
+                loc_strings = {el.attrib["name"]: (el.text or "") for el in loc_root.findall("string")}
+                loc_plurals = {
+                    el.attrib["name"]: {item.attrib["quantity"]: (item.text or "") for item in el.findall("item")}
+                    for el in loc_root.findall("plurals")
+                }
+                missing = sorted(set(base_strings) - set(loc_strings))
+                self.assertEqual(missing, [], f"{loc_path} missing strings: {missing}")
+                for key, base_val in base_strings.items():
+                    val = loc_strings[key]
+                    self.assertTrue(val.strip(), f"{loc_path} empty string {key}")
+                    self.assertEqual(formats(val), formats(base_val), f"{loc_path} format mismatch for {key}")
+                missing_plurals = sorted(set(base_plurals) - set(loc_plurals))
+                self.assertEqual(missing_plurals, [], f"{loc_path} missing plurals: {missing_plurals}")
+                for key, base_items in base_plurals.items():
+                    items = loc_plurals[key]
+                    self.assertIn("other", items, f"{loc_path} plural {key} missing 'other'")
+                    base_fmt = formats(base_items["other"])
+                    for qty, val in items.items():
+                        self.assertTrue(val.strip(), f"{loc_path} empty plural {key}[{qty}]")
+                        self.assertEqual(formats(val), base_fmt, f"{loc_path} format mismatch for {key}[{qty}]")
+
+        for xc_name in ("Pairing.xcstrings", "Workspace.xcstrings"):
+            xc_path = APP / xc_name
+            data = json.loads(xc_path.read_text())
+            for key, entry in data["strings"].items():
+                locs = entry.get("localizations", {})
+                self.assertIn("en", locs, f"{xc_path} missing en for {key}")
+                en_val = locs["en"]["stringUnit"]["value"]
+                self.assertTrue(en_val.strip(), f"{xc_path} empty en for {key}")
+                for loc in ios_locales:
+                    self.assertIn(loc, locs, f"{xc_path} missing {loc} for {key}")
+                    val = locs[loc]["stringUnit"]["value"]
+                    self.assertTrue(val.strip(), f"{xc_path} empty {loc} for {key}")
+                    self.assertEqual(formats(val), formats(en_val), f"{xc_path} format mismatch {loc} {key}")
+
+        kit_res = SWIFT / "Resources"
+        strings_line_re = re.compile(r'^\s*"((?:\\.|[^"])*)"\s*=\s*"((?:\\.|[^"])*)"\s*;\s*$')
+
+        def parse_strings(path):
+            parsed = {}
+            for line in path.read_text().splitlines():
+                stripped = line.strip()
+                if not stripped or stripped.startswith("//") or stripped.startswith("/*"):
+                    continue
+                m = strings_line_re.match(line)
+                self.assertIsNotNone(m, f"Invalid .strings line in {path}: {line}")
+                parsed[m.group(1)] = m.group(2)
+            return parsed
+
+        for filename in ("TaskControls.strings", "HomeFilter.strings"):
+            base = parse_strings(kit_res / "en.lproj" / filename)
+            for loc in ios_locales:
+                loc_path = kit_res / f"{loc}.lproj" / filename
+                self.assertTrue(loc_path.exists(), f"Missing iOS kit catalog {loc_path}")
+                loc_entries = parse_strings(loc_path)
+                missing = sorted(set(base) - set(loc_entries))
+                self.assertEqual(missing, [], f"{loc_path} missing keys: {missing}")
+                for key, base_val in base.items():
+                    val = loc_entries[key]
+                    self.assertTrue(val.strip(), f"{loc_path} empty key {key}")
+                    self.assertEqual(formats(val), formats(base_val), f"{loc_path} format mismatch for {key}")
+
 
 if __name__ == "__main__":
     unittest.main()

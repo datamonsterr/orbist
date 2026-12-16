@@ -1,0 +1,9 @@
+"taskControlDropUnsupported" = "Máy tính này không hỗ trợ hủy bỏ tác vụ.";
+"taskControlSteerRequiresWorking" = "Điều hướng chỉ khả dụng khi thủy thủ đang làm việc.";
+"taskControlStopRequiresWorking" = "Dừng chỉ khả dụng khi thủy thủ đang làm việc.";
+"taskControlContinueUnavailable" = "Hiện không thể tiếp tục tác vụ này.";
+"taskControlMoveUnsupported" = "Máy chủ này không hỗ trợ di chuyển tác vụ.";
+"taskControlPinUnsupported" = "Máy chủ này không hỗ trợ ghim tác vụ.";
+"taskControlShowCardUnavailable" = "Hãy mở thẻ này từ Trang chủ.";
+"taskControlReadOnly" = "Thay đổi đã tắt trên kết nối này.";
+"taskControlTaskRemoved" = "Tác vụ này không còn trên bảng nữa.";

@@ -43,11 +43,11 @@
     <string name="pending_status_uncertain">May have been sent</string>
     <string name="pending_status_refused">Not accepted</string>
     <string name="pending_status_home_changed">Not sent</string>
-    <string name="pending_reason_queued">Sent when %1$s reconnects.</string>
+    <string name="pending_reason_queued">Sends after %1$s reconnects with write access.</string>
     <string name="pending_reason_uncertain">Connection dropped mid-send. Retry to check without sending twice.</string>
     <string name="pending_reason_expired">This request expired before %1$s could receive it.</string>
-    <string name="pending_reason_revoked">Access was removed before this ask was sent.</string>
-    <string name="pending_reason_home_changed">Held because %1$s’s identity changed. Never forwarded or retried, even on reconnect.</string>
+    <string name="pending_reason_revoked">This computer can now only be read. This held ask won’t auto-send if write access returns.</string>
+    <string name="pending_reason_home_changed">Held because %1$s’s identity changed. This ask stays unsent and won’t retry automatically.</string>
     <string name="pending_reason_superseded">This request was superseded.</string>
     <string name="pending_reason_invalid">This request could not be accepted.</string>
     <string name="pending_reason_project_missing">That project is no longer on %1$s.</string>
@@ -55,7 +55,7 @@
     <string name="pending_retry">Retry</string>
     <string name="pending_copy_to_draft">Copy to draft</string>
     <string name="pending_copy_destination_normal">Copy to draft adds these words to your %1$s draft.</string>
-    <string name="pending_copy_destination_removed">%1$s was removed. Copy to draft adds these words to your All projects draft. Nothing is sent. Once you can send again, messages from there go to Global.</string>
+    <string name="pending_copy_destination_removed">%1$s was removed. Copy to draft adds these words to your All projects draft. Nothing is sent until you tap Send after write access returns, and messages from there go to Global.</string>
     <string name="pending_discard">Discard</string>
     <string name="pending_discard_confirm">Discard this entry locally? Work may already have started on %1$s.</string>
     <string name="pending_discard_keep">Keep</string>

@@ -1,0 +1,9 @@
+"taskControlDropUnsupported" = "このパソコンはタスクの破棄に対応していません。";
+"taskControlSteerRequiresWorking" = "伝える操作は乗組員が作業中のときのみ利用できます。";
+"taskControlStopRequiresWorking" = "停止は乗組員が作業中のときのみ利用できます。";
+"taskControlContinueUnavailable" = "このタスクは現在続行できません。";
+"taskControlMoveUnsupported" = "このホストはタスクの移動に対応していません。";
+"taskControlPinUnsupported" = "このホストはタスクの固定に対応していません。";
+"taskControlShowCardUnavailable" = "このカードはホームから表示してください。";
+"taskControlReadOnly" = "この接続では変更が無効になっています。";
+"taskControlTaskRemoved" = "このタスクはボード上にありません。";

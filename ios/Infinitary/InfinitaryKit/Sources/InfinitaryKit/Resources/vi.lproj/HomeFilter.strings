@@ -1,0 +1,6 @@
+"phoneFilterPairedHome" = "Máy đã ghép nối";
+"phoneFilterAsksGoToGlobal" = "Yêu cầu đi tới Chung";
+"phoneFilterCapTasksAndQueue" = "Thao tác tác vụ và văn bản xếp hàng";
+"phoneFilterCapTasksOnly" = "Thao tác tác vụ · không hỗ trợ văn bản xếp hàng";
+"phoneFilterCapReadOnly" = "Chỉ đọc · thao tác tác vụ và văn bản xếp hàng đã tắt";
+"phoneFilterCapLegacy" = "Máy chủ cũ · không hỗ trợ thao tác tác vụ và văn bản xếp hàng";

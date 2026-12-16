@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="task_control_drop_unsupported">このパソコンはタスクの破棄に対応していません。</string>
+    <string name="task_control_action_unsupported">このパソコンはこの操作に対応していません。</string>
+    <string name="task_control_steer_inactive">乗組員に伝えるにはタスクを続行してください。</string>
+    <string name="task_control_steer_waiting">伝える操作は乗組員が作業中のときのみ利用できます。</string>
+    <string name="task_control_steer_starting">伝えるには乗組員が実行中になるまでお待ちください。</string>
+    <string name="task_control_steer_unavailable">伝える操作は乗組員が作業中のときのみ利用できます。</string>
+    <string name="task_control_read_only">この電話は読み取り専用のため変更を送信できません。</string>
+    <string name="task_control_steer_too_long">伝える内容は 16,384 バイト以下にしてください。</string>
+    <string name="task_control_card_unavailable">このカードはもう利用できません。</string>
+    <string name="task_control_task_removed">このタスクはパソコン側で削除されました。</string>
+    <string name="task_control_continue_unavailable">このタスクは現在続行できません。</string>
+</resources>

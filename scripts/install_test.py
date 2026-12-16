@@ -49,6 +49,7 @@ class Installer(unittest.TestCase):
         self.target = self.prefix / "bin" / NAME
         self.env = dict(os.environ, HOME=str(self.root), LOCALAPPDATA=str(self.root))
         self.env.pop("ORBIST_MANIFEST_URL", None)
+        self.env.pop("ORBIST_INSTALL_ARCH", None)
         if WINDOWS:
             # Let powershell.exe build its default module path even when launched from pwsh.
             self.env.pop("PSMODULEPATH", None)
@@ -163,8 +164,7 @@ class CleanHost(Installer):
 
     def test_missing_prerequisite(self):
         if WINDOWS:
-            self.env["PROCESSOR_ARCHITECTURE"] = "x86"
-            self.env.pop("PROCESSOR_ARCHITEW6432", None)
+            self.env["ORBIST_INSTALL_ARCH"] = "x86"
             expected = "Requires Windows"
         else:
             (self.root / "uname").symlink_to(shutil.which("uname"))
@@ -181,6 +181,53 @@ class CleanHost(Installer):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("matching artifact for headless", result.stderr)
         self.assertFalse(self.target.exists())
+
+    @unittest.skipIf(WINDOWS, "shell installer")
+    def test_progress_bar_on_tty(self):
+        import pty
+        import select
+
+        manifest = self.manifest(self.release(b"x" * 1024 * 1024))
+        master, slave = pty.openpty()
+        self.addCleanup(os.close, master)
+        proc = subprocess.Popen(
+            **self.command("--yes", manifest=manifest),
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=slave,
+        )
+        os.close(slave)
+        chunks = []
+        while True:
+            ready, _, _ = select.select([master], [], [], 5.0)
+            if not ready:
+                break
+            try:
+                data = os.read(master, 4096)
+            except OSError:
+                break
+            if not data:
+                break
+            chunks.append(data)
+        stdout = proc.communicate(timeout=60)[0].decode()
+        stderr = b"".join(chunks).decode(errors="replace")
+        self.assertEqual(proc.returncode, 0, stderr)
+        self.assertEqual(self.target.read_bytes(), b"x" * 1024 * 1024)
+        self.assertIn("#", stderr)
+        self.assertIn("%", stderr)
+        self.assertIn(f"Downloading {self.artifact.as_uri()}\n", stdout)
+        self.assertIn("Verifying SHA256\n", stdout)
+        self.assertIn(f"Installed {self.target} (1.0 MB)\n", stdout)
+
+    @unittest.skipIf(WINDOWS, "shell installer")
+    def test_non_tty_phase_lines_without_progress_bar(self):
+        manifest = self.manifest(self.release())
+        result = self.install("--yes", manifest=manifest)
+        self.installed(result)
+        self.assertIn(f"Downloading {self.artifact.as_uri()}\n", result.stdout)
+        self.assertIn("Verifying SHA256\n", result.stdout)
+        self.assertIn(f"Installed {self.target} (0.0 MB)\n", result.stdout)
+        self.assertEqual(result.stderr, "")
+        self.assertNotIn("\r", result.stdout)
+        self.assertNotIn("\r", result.stderr)
 
     def test_default_and_selected_prefix(self):
         if WINDOWS:

@@ -6103,6 +6103,7 @@ dependencies = [
  "gpui-pre",
  "gpui-pre-platform",
  "image",
+ "interprocess",
  "jiff 0.2.46",
  "notify-rust",
  "orbist-cloud",
@@ -6115,12 +6116,14 @@ dependencies = [
  "orbist-routing",
  "orbist-store",
  "orbist-system1",
+ "orbist-trace",
  "qrcodegen",
  "resvg",
  "rust-i18n",
  "secrecy",
  "serde",
  "serde_json",
+ "strum_macros",
  "tempfile",
  "tray-icon",
 ]
@@ -6145,6 +6148,7 @@ dependencies = [
  "fs4",
  "jiff 0.2.46",
  "keyring",
+ "keyring-core",
  "minisign",
  "minisign-verify",
  "orbist-cloud",
@@ -6157,11 +6161,13 @@ dependencies = [
  "orbist-routing",
  "orbist-store",
  "orbist-system1",
+ "orbist-trace",
  "process-wrap",
  "rcgen",
  "rustix",
  "rustls",
  "secrecy",
+ "secret-service",
  "semver",
  "serde",
  "serde_json",
@@ -6172,6 +6178,8 @@ dependencies = [
  "tokio",
  "trybuild",
  "ureq",
+ "zbus 5.19.0",
+ "zbus-secret-service-keyring-store",
  "zip",
 ]
 
@@ -6185,6 +6193,7 @@ dependencies = [
  "orbist-protocol",
  "orbist-remote",
  "orbist-store",
+ "orbist-trace",
  "serde",
  "serde_json",
  "sha2 0.11.3",
@@ -6220,13 +6229,16 @@ dependencies = [
  "orbist-remote",
  "orbist-store",
  "orbist-system1",
+ "orbist-trace",
  "rcgen",
  "rmcp",
  "russh",
+ "rustix",
  "rustls",
  "serde",
  "serde_json",
  "sha2 0.11.3",
+ "strum_macros",
  "tar",
  "tempfile",
  "thiserror 2.0.21",
@@ -6307,6 +6319,7 @@ dependencies = [
  "orbist-system1",
  "serde",
  "serde_json",
+ "strum_macros",
  "thiserror 2.0.21",
 ]
 
@@ -6378,8 +6391,22 @@ dependencies = [
 name = "orbist-system1"
 version = "0.1.0"
 dependencies = [
+ "orbist-trace",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "orbist-trace"
+version = "0.1.0"
+dependencies = [
+ "base16ct",
+ "getrandom 0.4.4",
+ "regex",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]
@@ -11797,6 +11824,7 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 name = "xtask"
 version = "0.1.0"
 dependencies = [
+ "quote",
  "ra-ap-rustc_lexer",
  "serde",
  "sha2 0.11.3",

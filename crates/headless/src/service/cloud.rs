@@ -111,6 +111,15 @@ impl Caller {
         }
     }
 
+    pub(super) const fn origin(&self) -> &'static str {
+        orbist_trace::skip!("This maps the caller to a safe label for service.request");
+        match self.role {
+            None => "local",
+            Some(Role::Phone) => "phone",
+            Some(_) => "desktop",
+        }
+    }
+
     fn permits(&self, request: &Request) -> bool {
         self.role.is_none_or(|role| permits(role, request))
     }
@@ -322,6 +331,7 @@ impl Runtime {
 
     pub(super) fn sample_health(&self, home: &mut Coordinator, running_agents: usize) {
         if let Err(reason) = machine::ingest(home, self.host().as_ref(), running_agents) {
+            orbist_trace::event!("machine.health_error");
             eprintln!("Cannot record device health. {reason}");
         }
     }

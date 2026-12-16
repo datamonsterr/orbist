@@ -2,7 +2,6 @@ use std::{
     fs,
     io::{self, Write},
     path::{Path, PathBuf},
-    process::Command,
 };
 
 use orbist_engine::{
@@ -199,20 +198,6 @@ pub(super) fn active_profiles(directory: &Path, programs: &Programs) -> io::Resu
         }
     }
     Ok(ready)
-}
-
-pub(super) fn probe_version(programs: &Programs, harness: Harness) -> Option<String> {
-    let (program, _) = driver_command(harness)?;
-    let path = programs.resolve(program)?;
-    let output = Command::new(path).arg("--version").output().ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .map(str::trim)
-        .find(|line| !line.is_empty())
-        .map(str::to_owned)
 }
 
 pub(super) fn mask_account(account: &str) -> String {

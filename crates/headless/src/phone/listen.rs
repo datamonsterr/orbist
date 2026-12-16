@@ -98,7 +98,9 @@ async fn accept(listener: TcpListener, acceptor: TlsAcceptor, shared: Shared, pi
                 seq: 0,
                 pending: false,
             };
+            orbist_trace::event!("phone.connected");
             orbist_mobile::serve_connection(stream, acceptor, backend).await;
+            orbist_trace::event!("phone.disconnected");
         });
     }
 }
@@ -182,6 +184,7 @@ impl Backend for Session {
         })
         .await
         .unwrap_or(Err("unavailable"));
+        orbist_trace::event!("phone.pair", "success": result.is_ok());
         match result {
             Ok(()) => (201, json!({"kind":"view","deviceId":self.pin})),
             Err(reason) => {

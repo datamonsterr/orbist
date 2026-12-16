@@ -11,8 +11,8 @@ use std::{
 
 use orbist_domain::tasks::AttemptRef;
 use orbist_engine::execution::{
-    Ask, Client, DriveError, Harness, Opening, Process, Programs, Scrubber, Turn, converse,
-    native_launch,
+    Ask, Client, DriveError, Harness, NativeLaunch, Opening, Process, Programs, Scrubber, Turn,
+    converse, native_launch,
 };
 use orbist_protocol::workload::Order;
 
@@ -82,20 +82,21 @@ pub(super) fn spawn_native(
     updates: Sender<RunUpdate>,
     check: impl FnOnce() -> io::Result<()>,
 ) -> io::Result<(u32, ActiveRun)> {
-    let driver_root = directory.join("drivers").join(&order.profile.account);
-    ensure_private_dir(&driver_root)?;
-    let mut launch = native_launch(harness, &driver_root).ok_or_else(|| {
+    let mut launch = if matches!(harness, Harness::Codex | Harness::Claude)
+        && order.profile.account == super::config::expected_account(&order.profile.driver)
+    {
+        NativeLaunch::system(harness)
+    } else {
+        let driver_root = directory.join("drivers").join(&order.profile.account);
+        ensure_private_dir(&driver_root)?;
+        native_launch(harness, &driver_root)
+    }
+    .ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::Unsupported,
             "driver has no native launch configuration",
         )
     })?;
-    if order.profile.account.starts_with("system-") {
-        launch.environment.clear();
-    }
-    if let Some(path) = programs.search_path().to_str() {
-        launch.environment.push(("PATH", path.to_owned()));
-    }
     let instructions = (!order.instructions.is_empty()).then(|| order.instructions.join("\n"));
     if let Some(text) = &instructions {
         launch = launch.instructed(harness, text);

@@ -563,7 +563,7 @@ async fn outside_intake_replays_refusal_after_rule_enabled() {
         ..event
     };
     assert!(!work::receive_event(&mut engine, &source, &replay).unwrap());
-    assert!(work::tasks(&engine, target).unwrap().is_empty());
+    assert_eq!(work::tasks(&engine, target).unwrap(), []);
     let fresh = work::OutsideEvent { id: "43", ..event };
     assert!(work::receive_event(&mut engine, &source, &fresh).unwrap());
 }

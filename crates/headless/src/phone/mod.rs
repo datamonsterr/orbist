@@ -26,7 +26,7 @@ use orbist_fleet::{Coordinator, HomeMove, ReplicaError};
 use orbist_protocol::{
     Capture, Command, LocalReply, LocalRequest, LocalView, PhoneMove, PhoneProject, PhoneRefusal,
     PhoneReply, PhoneRequest, PhoneSystem, PhoneTask, PhoneView, Photo, PushRegistration,
-    RequestId,
+    RequestId, Role,
 };
 use orbist_store::{Change, Record, Scope};
 use serde::{Deserialize, Serialize};
@@ -36,7 +36,10 @@ use tokio::sync::mpsc;
 pub(crate) use listen::Whois;
 pub(crate) use relay::{Hosted, relay_url};
 
-use crate::{service::Service, view};
+use crate::{
+    service::{Service, cloud::Caller},
+    view,
+};
 
 pub(crate) type Job = Box<dyn FnOnce(&mut Coordinator, &mut Service) + Send>;
 
@@ -415,11 +418,16 @@ fn write_photo(path: &Path, bytes: &[u8]) -> io::Result<()> {
     fs::rename(next, path)
 }
 
+#[deny(
+    clippy::wildcard_enum_match_arm,
+    clippy::match_wildcard_for_single_variants
+)]
 fn write_of(
     directory: &Path,
     pin: &str,
     request: PhoneRequest,
 ) -> Result<(String, LocalRequest), PhoneReply> {
+    orbist_trace::skip!("serve traces validated writes through service.request");
     Ok(match request {
         PhoneRequest::Answer {
             key,
@@ -467,7 +475,9 @@ fn write_of(
         PhoneRequest::Steer { key, task, message } => (key, LocalRequest::Steer { task, message }),
         PhoneRequest::Stop { key, task } => (key, LocalRequest::Stop { task }),
         PhoneRequest::Continue { key, task } => (key, LocalRequest::Retry { task }),
-        _ => return Err(request_refused("not a change a phone makes")),
+        PhoneRequest::View { .. } | PhoneRequest::Push { .. } | PhoneRequest::Leave => {
+            return Err(request_refused("not a change a phone makes"));
+        }
     })
 }
 
@@ -483,36 +493,56 @@ pub(crate) fn serve(
         Err(error) => return request_refused(&error),
     };
     match request {
-        PhoneRequest::View { project } => view_of(home, project.as_deref()).map_or_else(
-            |error| request_refused(&error),
-            |view| PhoneReply::View(Box::new(view)),
-        ),
+        PhoneRequest::View { project } => {
+            orbist_trace::skip!("Phone view polls are read-only");
+            view_of(home, project.as_deref()).map_or_else(
+                |error| request_refused(&error),
+                |view| PhoneReply::View(Box::new(view)),
+            )
+        }
         PhoneRequest::Push { registration } => {
+            let kept = registration.is_some();
             if let Some(registration) = &registration
                 && let Err(reason) = push::check(registration)
             {
+                orbist_trace::event!("phone.push", "kept": false, "success": false);
                 return request_refused(reason);
             }
-            let kept = registration.is_some();
             known.push = registration;
-            save(home, &known).map_or_else(
+            let saved = save(home, &known);
+            orbist_trace::event!("phone.push", "kept": kept && saved.is_ok(), "success": saved.is_ok());
+            saved.map_or_else(
                 |error| request_refused(&error),
                 |()| PhoneReply::PushKept { kept },
             )
         }
         PhoneRequest::Leave => {
-            remove(home, pin).map_or_else(|error| request_refused(&error), |()| PhoneReply::Done)
+            let removed = remove(home, pin);
+            orbist_trace::event!("phone.leave", "success": removed.is_ok());
+            removed.map_or_else(|error| request_refused(&error), |()| PhoneReply::Done)
         }
-        request => {
+        request @ (PhoneRequest::Answer { .. }
+        | PhoneRequest::Decide { .. }
+        | PhoneRequest::Message { .. }
+        | PhoneRequest::Steer { .. }
+        | PhoneRequest::Stop { .. }
+        | PhoneRequest::Continue { .. }) => {
             let (key, request) = match write_of(service.directory(), pin, request) {
                 Ok(write) => write,
-                Err(refused) => return refused,
+                Err(refused) => {
+                    orbist_trace::event!("phone.write_refused", "stage": "prepare");
+                    return refused;
+                }
             };
             if key.is_empty() || key.len() > 128 {
+                orbist_trace::event!("phone.write_refused", "stage": "key");
                 return request_refused("a change needs a key of 1 to 128 characters");
             }
+            let caller = Caller::remote(pin, Role::Phone);
+            let op = crate::service::trace::begin(&caller, &request);
             let reply = service.once(home, &format!("phone-{pin}-{key}"), request, Some(&known));
             service.advance(home);
+            crate::service::trace::finish(op, Some(&reply));
             match reply {
                 LocalReply::Done => PhoneReply::Done,
                 LocalReply::Accepted { task } => PhoneReply::Accepted { task },

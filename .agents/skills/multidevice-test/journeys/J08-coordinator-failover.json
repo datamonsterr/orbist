@@ -181,6 +181,7 @@
       "id": "partition-coordinator",
       "action": "netfault",
       "host": "coordinator",
+      "peer": "standby",
       "description": "Isolate active coordinator to trigger majority election with standby + witness.",
       "args": ["drop-peer", "{standby_ip}"],
       "ttl": 600
@@ -189,6 +190,7 @@
       "id": "heal-partition",
       "action": "netfault",
       "host": "coordinator",
+      "peer": "standby",
       "description": "Heal network partition after failover test.",
       "args": ["clear"]
     },

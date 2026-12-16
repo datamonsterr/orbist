@@ -1,3 +1,4 @@
+mod trace;
 #[cfg(unix)]
 mod unix;
 #[cfg(unix)]
@@ -41,7 +42,18 @@ pub(crate) async fn read_within<T: serde::de::DeserializeOwned>(
     stream: &mut (impl AsyncRead + Unpin),
     limit: usize,
 ) -> io::Result<T> {
-    let length = usize::try_from(stream.read_u32().await?).map_err(io::Error::other)?;
+    orbist_trace::skip!("Frame lengths include polling traffic and trace frames");
+    let length = stream.read_u32().await?;
+    read_body(stream, length, limit).await
+}
+
+async fn read_body<T: serde::de::DeserializeOwned>(
+    stream: &mut (impl AsyncRead + Unpin),
+    length: u32,
+    limit: usize,
+) -> io::Result<T> {
+    orbist_trace::skip!("Only decoded requests may reach the trace policy");
+    let length = usize::try_from(length).map_err(io::Error::other)?;
     if length > limit {
         return Err(io::Error::from(io::ErrorKind::InvalidData));
     }
@@ -84,15 +96,40 @@ pub(crate) fn listen(
     Ok((sender, received))
 }
 
+pub(crate) async fn dispatch(
+    calls: &mpsc::Sender<Call>,
+    call: Call,
+    replied: oneshot::Receiver<LocalReply>,
+) -> Option<LocalReply> {
+    orbist_trace::skip!("service::trace::begin and finish correlate the request and reply");
+    let (request, _, caller) = &call;
+    let op = crate::service::trace::begin(caller, request);
+    let result = if calls.send(call).await.is_ok() {
+        replied.await.ok()
+    } else {
+        None
+    };
+    crate::service::trace::finish(op, result.as_ref());
+    result
+}
+
 async fn serve(
     mut stream: impl AsyncRead + AsyncWrite + Unpin,
     calls: mpsc::Sender<Call>,
     mut views: Option<watch::Receiver<LocalView>>,
 ) {
+    orbist_trace::skip!("dispatch owns request tracing and watch traffic is read-only");
+    let Ok(first_length) = stream.read_u32().await else {
+        return;
+    };
+    if first_length == trace::HANDSHAKE_SENTINEL {
+        trace::serve(stream, calls).await;
+        return;
+    }
+    let Ok(mut request) = read_body::<LocalRequest>(&mut stream, first_length, LIMIT).await else {
+        return;
+    };
     loop {
-        let Ok(request) = read::<LocalRequest>(&mut stream).await else {
-            return;
-        };
         if request == LocalRequest::Watch
             && let Some(views) = &mut views
         {
@@ -105,14 +142,16 @@ async fn serve(
             }
         }
         let (reply, replied) = oneshot::channel();
-        if calls.send((request, reply, Caller::owner())).await.is_err() {
-            return;
-        }
-        let Ok(reply) = replied.await else {
+        let call = (request, reply, Caller::owner());
+        let Some(reply) = dispatch(&calls, call, replied).await else {
             return;
         };
         if write(&mut stream, &reply).await.is_err() {
             return;
         }
+        let Ok(next) = read::<LocalRequest>(&mut stream).await else {
+            return;
+        };
+        request = next;
     }
 }

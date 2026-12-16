@@ -39,7 +39,7 @@ fn idle_lease() -> anyhow::Result<()> {
     let mut db = Store::open(&path)?;
     let held = import_login(&mut db, "alice", "provider", "home", "rotating OAuth")?;
     let mut effects = Vec::new();
-    begin_refresh(&mut db, "alice", "home", held.epoch)?;
+    let original = begin_refresh(&mut db, "alice", "home", held.epoch)?;
     for worker in ["a", "b"] {
         assert!(
             transfer(&mut db, &held, worker, || {
@@ -49,7 +49,7 @@ fn idle_lease() -> anyhow::Result<()> {
             .is_err()
         );
     }
-    finish_refresh(&mut db, "alice")?;
+    finish_refresh(&mut db, &original)?;
     let winner = transfer(&mut db, &held, "b", || {
         effects.push("b");
         Outcome::Exclusive
@@ -67,9 +67,50 @@ fn idle_lease() -> anyhow::Result<()> {
     assert_eq!(winner.epoch, held.epoch + 1);
     assert!(begin_refresh(&mut db, "alice", "home", held.epoch).is_err());
     assert!(current(&db, &held).is_err());
-    begin_refresh(&mut db, "alice", "b", winner.epoch)?;
-    finish_refresh(&mut db, "alice")?;
+    let attempt = begin_refresh(&mut db, "alice", "b", winner.epoch)?;
+    assert!(finish_refresh(&mut db, &original).is_err());
+    finish_refresh(&mut db, &attempt)?;
     current(&db, &winner)?;
+    Ok(())
+}
+
+#[test]
+fn refresh_replay_after_restart() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("authority");
+    let mut db = Store::open(&path)?;
+    let held = import_login(&mut db, "alice", "provider", "home", "rotating OAuth")?;
+    let first = begin_refresh(&mut db, "alice", "home", held.epoch)?;
+    finish_refresh(&mut db, &first)?;
+    assert!(finish_refresh(&mut db, &first).is_err());
+    drop(db);
+    let mut db = Store::open(&path)?;
+    let next = begin_refresh(&mut db, "alice", "home", held.epoch)?;
+    assert!(finish_refresh(&mut db, &first).is_err());
+    assert!(begin_refresh(&mut db, "alice", "home", held.epoch).is_err());
+    finish_refresh(&mut db, &next)?;
+    current(&db, &held)?;
+    Ok(())
+}
+
+#[test]
+fn late_refresh_preserves_pending_custody() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("authority");
+    let mut db = Store::open(&path)?;
+    let held = import_login(&mut db, "alice", "provider", "home", "rotating OAuth")?;
+    let attempt = begin_refresh(&mut db, "alice", "home", held.epoch)?;
+    finish_refresh(&mut db, &attempt)?;
+    assert!(transfer(&mut db, &held, "worker", || Outcome::Unknown).is_err());
+    drop(db);
+    let mut db = Store::open(&path)?;
+    let pending = lease(&db, "alice")?.ok_or(LeaseError::Unknown)?;
+    assert!(finish_refresh(&mut db, &attempt).is_err());
+    assert!(begin_refresh(&mut db, "alice", "", pending.epoch).is_err());
+    assert!(transfer_lease(&mut db, "alice", "other", pending.epoch).is_err());
+    assert_eq!(lease(&db, "alice")?, Some(pending.clone()));
+    let resolved = reconcile(&mut db, "alice", pending.epoch, "worker")?;
+    current(&db, &resolved)?;
     Ok(())
 }
 

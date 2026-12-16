@@ -89,6 +89,7 @@ fn write_executable(directory: &Path, name: &str, body: &str) -> Result<PathBuf,
 fn fake_codex_script() -> &'static str {
     "#!/bin/sh\n\
 if [ \"$1\" = \"--version\" ]; then\n\
+  [ -z \"$HOME\" ] || exit 1\n\
   echo \"codex 0.142.0\"\n\
   exit 0\n\
 fi\n\
@@ -1145,7 +1146,12 @@ async fn revoking_a_running_worker_stops_it_once_despite_repeated_polls() -> Tes
     write_executable(
         &temp.path().join("bin"),
         "codex",
-        fake_blocking_claude_script(),
+        r#"#!/bin/sh
+if [ "$1" = --version ]; then echo codex; exit 0; fi
+read -r init
+echo '{"id":1,"result":{}}'
+while read -r request; do :; done
+"#,
     )?;
     fleet.coordinator.dispatch_order(order.clone(), &[])?;
     for time in [1010, 1020, 1030] {

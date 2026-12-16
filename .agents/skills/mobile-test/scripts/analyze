@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+"""Inspect, compare, and generate vision-review prompts for saved mobile test runs."""
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+import sys
+
+_SCRIPTS_DIR = Path(__file__).resolve().parent
+sys.path.insert(0, str(_SCRIPTS_DIR))
+
+from lib import analyzer, config, github_report  # noqa: E402
+
+
+def _latest_run() -> Path:
+    root = config.runs_dir()
+    if not root.is_dir():
+        raise SystemExit(f"No runs directory found at {root}")
+    runs = sorted((p for p in root.iterdir() if (p / "manifest.json").is_file()), reverse=True)
+    if not runs:
+        raise SystemExit(f"No completed runs found under {root}")
+    return runs[0]
+
+
+def render_vision_prompt(run_dir: Path) -> str:
+    manifest = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))
+    dev = manifest.get("device", {})
+    shots: list[str] = []
+    for j in manifest.get("journeys", []):
+        for s in j.get("steps", []):
+            if s.get("screenshot"):
+                shots.append(
+                    f"- [{j['id']}] {s['name']} ({s.get('orientation', '?')}): {(run_dir / s['screenshot']).resolve()}"
+                )
+    return "\n".join(
+        [
+            "Review these real-device screenshots of the Orbist mobile app for visual & UX defects.",
+            f"Device: {dev.get('manufacturer', '')} {dev.get('model', dev.get('serial', 'unknown'))} ({dev.get('platform', '?')}).",
+            "Read each PNG image and report only real user-visible defects: clipped or overlapping text, "
+            "controls under status bar / notch / home indicator / keyboard, unreadable contrast in light or dark mode, "
+            "broken card rendering, or unexpected error banners.",
+            "Return JSON: {\"findings\": [{\"step\": \"...\", \"severity\": \"high|medium|low\", \"issue\": \"...\"}]}.",
+            "",
+            *shots,
+        ]
+    )
+
+
+def main(argv: list[str] | None = None) -> None:
+    p = argparse.ArgumentParser(prog="mobile-test/analyze")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    p_rep = sub.add_parser("report", help="Regenerate report.md and index.html for a run (default: latest)")
+    p_rep.add_argument("run_dir", nargs="?", type=Path)
+
+    p_cmp = sub.add_parser("compare", help="Compare before and after run directories")
+    p_cmp.add_argument("before", type=Path)
+    p_cmp.add_argument("after", type=Path)
+    p_cmp.add_argument("--fail-on-regression", action="store_true")
+
+    p_vp = sub.add_parser("review-prompt", help="Print a vision-model screenshot review prompt for a run")
+    p_vp.add_argument("run_dir", nargs="?", type=Path)
+
+    p_pub = sub.add_parser(
+        "publish",
+        help="Publish sanitized PNGs/logs to GitHub mdt-evidence and file GitHub sub-issues",
+    )
+    p_pub.add_argument("run_dir", nargs="?", type=Path)
+    p_pub.add_argument("--repo", help="Target GitHub repo owner/name (default: git origin)")
+    p_pub.add_argument("--pr", type=int, help="Optional PR number for PR summary comment")
+    p_pub.add_argument("--no-issues", action="store_true", help="Upload artifacts to mdt-evidence without filing issues")
+    p_pub.add_argument("--remove-local", action="store_true", help="Delete local run directory after publishing")
+    p_pub.add_argument("--dry-run", action="store_true", help="Print planned artifact links & GitHub payloads without pushing")
+
+    p_clean = sub.add_parser("cleanup", help="Remove local saved run directories under state/runs/")
+    p_clean.add_argument("--keep-latest", action="store_true", help="Keep only the newest local run")
+
+    args = p.parse_args(argv)
+    if args.cmd == "report":
+        rd = (args.run_dir or _latest_run()).resolve()
+        manifest = json.loads((rd / "manifest.json").read_text(encoding="utf-8"))
+        out = analyzer.write_run_reports(rd, manifest)
+        config.emit_json({k: str(v) for k, v in out.items()})
+    elif args.cmd == "compare":
+        diff = analyzer.compare_runs(args.before.resolve(), args.after.resolve())
+        config.emit_json(diff)
+        if args.fail_on_regression and diff["has_regressions"]:
+            sys.exit(1)
+    elif args.cmd == "review-prompt":
+        rd = (args.run_dir or _latest_run()).resolve()
+        print(render_vision_prompt(rd))
+    elif args.cmd == "publish":
+        rd = (args.run_dir or _latest_run()).resolve()
+        res = github_report.publish_and_report(
+            rd,
+            repo=args.repo,
+            file_issues=not args.no_issues,
+            dry_run=args.dry_run,
+            remove_local=args.remove_local,
+            pr_number=args.pr,
+        )
+        config.emit_json(res)
+    elif args.cmd == "cleanup":
+        removed = github_report.remove_local_runs(keep_latest=args.keep_latest)
+        config.emit_json({"removed": removed, "count": len(removed)})
+
+
+if __name__ == "__main__":
+    main()

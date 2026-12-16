@@ -10,6 +10,7 @@ workspace = true
 [dependencies]
 orbist-remote = { path = "../remote" }
 orbist-domain = { path = "../domain" }
+orbist-trace = { path = "../trace" }
 orbist-net = { path = "../net" }
 orbist-protocol = { path = "../protocol" }
 base64 = "0.22"

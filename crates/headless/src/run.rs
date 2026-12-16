@@ -59,7 +59,8 @@ const REPLICATION_DEADLINE: Duration = Duration::from_secs(5);
 const ELECTION_POLL: Duration = Duration::from_millis(200);
 const PIN_TIMEOUT: Duration = Duration::from_secs(2);
 
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, thiserror::Error, strum_macros::IntoStaticStr)]
+#[strum(serialize_all = "snake_case")]
 pub(crate) enum RunError {
     #[error(transparent)]
     State(#[from] StateError),
@@ -223,7 +224,7 @@ pub(crate) async fn run(
             (node, Task::Work { offer, once })
         }
     };
-    start_node(node, task, service_prefix, restart, open_cloud).await
+    Box::pin(start_node(node, task, service_prefix, restart, open_cloud)).await
 }
 
 async fn start_node(
@@ -238,6 +239,9 @@ async fn start_node(
         Task::Follow { .. } => ("replica", DEFAULT_PORT),
         Task::Work { .. } => ("worker", 0),
     };
+    orbist_trace::event!("node.start", "role": role, "transport": node.kind.as_ref(),
+        "updates": node.update.manifest.is_some(), "phone": node.phone_listen.is_some(),
+        "remote": node.remote_listen.is_some());
     let directory = state::directory(node.state.clone(), role)?;
     let updater = update::configure(node.update.clone(), &directory, restart)?;
     let programs = node
@@ -671,6 +675,7 @@ where
             let generation = replica.lock().generation();
             let (_, mut calls) = local::listen(directory, None)?;
             println!("listening {}", transport.local_address());
+            orbist_trace::event!("fleet.following", "generation": generation);
             println!("following generation {generation}");
             let replication =
                 serve_replica(Arc::clone(&transport), replica.clone(), admitted(&others));
@@ -679,6 +684,7 @@ where
                 term = elected(&replica, &mut calls) => term,
             }
         };
+        orbist_trace::event!("fleet.leading", "generation": term);
         let voters = replica.lock().topology().data_voters.clone();
         let standbys = others
             .iter()
@@ -1058,8 +1064,14 @@ async fn session<C: Connection>(
         Ok(Ok(()) | Err(SessionError::Net(NetError::Closed))) => {
             println!("session {name}: ok");
         }
-        Ok(Err(error)) => println!("session {name}: {error}"),
-        Err(_) => println!("session {name}: {}", NetError::TimedOut),
+        Ok(Err(error)) => {
+            orbist_trace::event!("fleet.session_error", "refused": matches!(error, SessionError::Refused(_)));
+            println!("session {name}: {error}");
+        }
+        Err(_) => {
+            orbist_trace::event!("fleet.session_timeout");
+            println!("session {name}: {}", NetError::TimedOut);
+        }
     }
     Ok(())
 }
@@ -1095,6 +1107,13 @@ async fn work<T: Transport>(
     offer: PairingOffer,
     once: bool,
 ) -> Result<(), RunError> {
+    let mut previous = None;
+    let mut connection = |state: &'static str| {
+        if previous != Some(state) {
+            orbist_trace::event!("worker.connection", "state": state);
+            previous = Some(state);
+        }
+    };
     let ledger = Store::open(&directory.join("ledger.redb"))?;
     let mut device = Device::persistent(state::device_key(directory)?, offer.role, ledger)?;
     device.accept_offer(offer);
@@ -1131,6 +1150,7 @@ async fn work<T: Transport>(
         };
         match synced {
             Ok(()) => {
+                connection("connected");
                 if !enrolled {
                     println!("enrolled");
                     enrolled = true;
@@ -1140,16 +1160,19 @@ async fn work<T: Transport>(
                 }
                 follow_orders(transport, &mut device, agents.updater.as_deref()).await;
             }
-            Err(error) if once => return Err(error.into()),
-            Err(SessionError::Refused(reason))
-                if !matches!(
-                    reason,
-                    Refusal::StorageUnavailable | Refusal::StaleGeneration
-                ) =>
-            {
-                return Err(SessionError::Refused(reason).into());
+            Err(error) => {
+                connection(match error {
+                    SessionError::Refused(_) => "refused",
+                    SessionError::NotLeader { .. } => "not_leader",
+                    _ => "disconnected",
+                });
+                if once
+                    || matches!(error, SessionError::Refused(reason) if !matches!(reason, Refusal::StorageUnavailable | Refusal::StaleGeneration))
+                {
+                    return Err(error.into());
+                }
+                eprintln!("{error}");
             }
-            Err(error) => eprintln!("{error}"),
         }
         tokio::time::sleep(HEARTBEAT_INTERVAL).await;
     }

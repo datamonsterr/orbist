@@ -160,6 +160,12 @@ pub fn assign_placed(
     changes.extend(claimed);
     home.commit_with(Some((worker, attempt)), &changes)
         .map_err(|_| ReplicaError::Unreplicated)?;
+    orbist_trace::event!(
+        "task.assigned",
+        "task": task.0,
+        "worker": worker.0,
+        "grants_count": order.grants.len(),
+    );
     Ok(order)
 }
 
@@ -236,6 +242,13 @@ pub fn dispatch_task(
         changes.push(journal::put(format!("order/{}", dispatch.task.0), &order)?);
         home.commit_with(Some((dispatch.worker, attempt)), &changes)
             .map_err(|_| ReplicaError::Unreplicated)?;
+        orbist_trace::event!(
+            "task.dispatched",
+            "task": dispatch.task.0,
+            "project": dispatch.project.0,
+            "worker": dispatch.worker.0,
+            "outcome": "launched",
+        );
         return Ok(Dispatched::Launched(order));
     };
     changes.push(journal::put(
@@ -244,6 +257,14 @@ pub fn dispatch_task(
     )?);
     home.commit_with(None, &changes)
         .map_err(|_| ReplicaError::Unreplicated)?;
+    orbist_trace::event!(
+        "task.dispatched",
+        "task": dispatch.task.0,
+        "project": dispatch.project.0,
+        "worker": dispatch.worker.0,
+        "outcome": "held",
+        "reason": reason.to_string(),
+    );
     Ok(Dispatched::Held(reason))
 }
 
@@ -261,7 +282,14 @@ pub fn start_task(
         .map_err(|error| match error {
             Refusal::StaleGeneration => ReplicaError::NotLeader,
             _ => ReplicaError::Unreplicated,
-        })
+        })?;
+    orbist_trace::event!(
+        "task.delegated",
+        "task": task.0,
+        "worker": worker.0,
+        "kind": "start",
+    );
+    Ok(())
 }
 
 pub fn move_task(home: &mut Coordinator, task: &TaskId, worker: &NodeKey) -> Result<(), Blocked> {
@@ -289,6 +317,13 @@ pub fn move_task(home: &mut Coordinator, task: &TaskId, worker: &NodeKey) -> Res
     let prior = prior.ok_or(Refusal::OutOfScope)?;
     check_destination(home, worker)?;
     home.supersede(&prior, worker, next, &[])?;
+    orbist_trace::event!(
+        "task.delegated",
+        "task": task.0,
+        "worker": worker.0,
+        "kind": "move",
+        "attempt": latest + 1,
+    );
     Ok(())
 }
 

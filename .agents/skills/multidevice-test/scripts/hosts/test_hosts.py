@@ -84,10 +84,57 @@ class TestArgParsing(unittest.TestCase):
         ns = mod.parse_args(["tophost", "https://example.ts.net/update-manifest.json", "--headless"])
         self.assertEqual(ns.host, "tophost")
         self.assertTrue(ns.headless)
+        ns_default = mod.parse_args(["tophost", "https://example.ts.net/update-manifest.json"])
+        self.assertIsNone(ns_default.headless)
+        ns_desktop = mod.parse_args(["tophost", "https://example.ts.net/update-manifest.json", "--desktop"])
+        self.assertFalse(ns_desktop.headless)
         ns_scp = mod.parse_args(["c1", "--scp", "/tmp/bins"])
         self.assertEqual(ns_scp.scp, Path("/tmp/bins"))
         with self.assertRaises(SystemExit):
             mod.parse_args(["c1"])
+
+    def test_host_install_kind_mapping(self) -> None:
+        self.assertEqual(set(lib.HOST_INSTALL_KIND.keys()), set(lib.ALL_HOSTS))
+        self.assertEqual(lib.host_install_kind("thinkbook"), "desktop")
+        self.assertFalse(lib.is_headless_host("thinkbook"))
+        for host in ("dat-home", "tophost", "c1", "c2", "c3", "s1", "s2"):
+            self.assertEqual(lib.host_install_kind(host), "headless", msg=host)
+            self.assertTrue(lib.is_headless_host(host), msg=host)
+
+    def test_install_defaults_to_host_role_from_lib(self) -> None:
+        mod = load_script_module("install")
+        recorded: list[tuple[str, bool]] = []
+
+        def fake_manifest(host, manifest_url, *, install_script, headless):
+            recorded.append((host, headless))
+            return {"ok": True, "host": host, "mode": "manifest", "install_kind": "headless" if headless else "desktop"}
+
+        with (
+            mock.patch.object(mod, "_manifest_install", side_effect=fake_manifest),
+            mock.patch.object(lib, "emit_json"),
+        ):
+            mod.main(["thinkbook", "https://example.ts.net/update-manifest.json"])
+            mod.main(["dat-home", "https://example.ts.net/update-manifest.json"])
+            mod.main(["tophost", "https://example.ts.net/update-manifest.json"])
+            mod.main(["c1", "https://example.ts.net/update-manifest.json"])
+            mod.main(["s1", "https://example.ts.net/update-manifest.json"])
+            mod.main(["s2", "https://example.ts.net/update-manifest.json"])
+            mod.main(["tophost", "https://example.ts.net/update-manifest.json", "--desktop"])
+            mod.main(["thinkbook", "https://example.ts.net/update-manifest.json", "--headless"])
+
+        self.assertEqual(
+            recorded,
+            [
+                ("thinkbook", False),
+                ("dat-home", True),
+                ("tophost", True),
+                ("c1", True),
+                ("s1", True),
+                ("s2", True),
+                ("tophost", False),
+                ("thinkbook", True),
+            ],
+        )
 
     def test_serve_release_args(self) -> None:
         mod = load_script_module("serve-release")
@@ -456,9 +503,61 @@ class TestEndToEndLocalJsonShapes(unittest.TestCase):
             self.assertEqual(rc_i, 0, msg=f"install failed: {inst_data}")
             self.assertTrue(inst_data["ok"])
             self.assertEqual(inst_data["mode"], "manifest")
+            self.assertEqual(inst_data["install_kind"], "desktop")
             rc_e, exec_data = self._run("exec", "thinkbook", "--", "orbist")
             self.assertEqual(rc_e, 0)
             self.assertEqual(exec_data["stdout"].strip(), "orbist-stub-ok")
+
+    def test_serve_release_packages_both_desktop_and_headless_with_package_py(self) -> None:
+        fake_repo = Path(self._tmp.name) / "fake-dual"
+        rel_dir = fake_repo / "target" / "release"
+        rel_dir.mkdir(parents=True)
+        (rel_dir / "orbist").write_text("#!/bin/sh\necho desktop-bin\n", encoding="utf-8")
+        (rel_dir / "orbist").chmod(0o755)
+        (rel_dir / "orbist-headless").write_text("#!/bin/sh\necho headless-bin\n", encoding="utf-8")
+        (rel_dir / "orbist-headless").chmod(0o755)
+
+        pkg_src = lib.repo_root() / "scripts" / "package.py"
+        if pkg_src.is_file():
+            dst_pkg = fake_repo / "scripts" / "package.py"
+            dst_pkg.parent.mkdir(parents=True, exist_ok=True)
+            dst_pkg.write_text(pkg_src.read_text(encoding="utf-8"), encoding="utf-8")
+
+        install_src = lib.repo_root() / "packaging" / "install" / "install.sh"
+        if install_src.is_file():
+            dst_inst = fake_repo / "packaging" / "install" / "install.sh"
+            dst_inst.parent.mkdir(parents=True, exist_ok=True)
+            dst_inst.write_text(install_src.read_text(encoding="utf-8"), encoding="utf-8")
+
+        rc, serve_data = self._run("serve-release", str(fake_repo), "--no-serve")
+        self.assertEqual(rc, 0, msg=serve_data)
+        self.assertTrue(serve_data["ok"])
+        by_kind = {a["kind"]: a for a in serve_data["artifacts"]}
+        self.assertEqual(set(by_kind.keys()), {"desktop", "headless"})
+        self.assertTrue(by_kind["desktop"]["url"].endswith(".tar.gz"))
+        self.assertFalse(by_kind["desktop"]["url"].endswith("-headless.tar.gz"))
+        self.assertTrue(by_kind["headless"]["url"].endswith("-headless.tar.gz"))
+        self.assertNotEqual(by_kind["desktop"]["sha256"], by_kind["headless"]["sha256"])
+
+        manifest_path = Path(serve_data["serve_dir"]) / "update-manifest.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        self.assertEqual({a["kind"] for a in manifest["artifacts"]}, {"desktop", "headless"})
+
+        # Verify install.sh selects desktop without --headless and headless with --headless
+        if install_src.is_file() and "--headless" in install_src.read_text(encoding="utf-8"):
+            rc_d, inst_d = self._run("install", "thinkbook", serve_data["manifest_url"])
+            self.assertEqual(rc_d, 0, msg=inst_d)
+            self.assertEqual(inst_d["install_kind"], "desktop")
+            rc_ed, exec_d = self._run("exec", "thinkbook", "--", "orbist")
+            self.assertEqual(rc_ed, 0)
+            self.assertEqual(exec_d["stdout"].strip(), "desktop-bin")
+
+            rc_h, inst_h = self._run("install", "thinkbook", serve_data["manifest_url"], "--headless")
+            self.assertEqual(rc_h, 0, msg=inst_h)
+            self.assertEqual(inst_h["install_kind"], "headless")
+            rc_eh, exec_h = self._run("exec", "thinkbook", "--", "orbist")
+            self.assertEqual(rc_eh, 0)
+            self.assertEqual(exec_h["stdout"].strip(), "headless-bin")
 
     def test_collect_logs_thinkbook_redacts(self) -> None:
         log_dir = self.state / "thinkbook-home" / ".local" / "state" / "orbist"

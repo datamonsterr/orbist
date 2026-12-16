@@ -123,6 +123,7 @@ pub(super) fn ingest(
     source: &dyn HostSource,
     running_agents: usize,
 ) -> Result<()> {
+    orbist_trace::skip!("trace_health deduplicates repeated machine readings");
     let local = home.identity().node_key.clone();
     let device = health::Device::authorized(&local, std::slice::from_ref(&local)).ok_or(UNKNOWN)?;
     let at = now();
@@ -140,6 +141,9 @@ pub(super) fn ingest(
         .last()
         .filter(|last| last.sample.boot == boot)
         .map_or(1, |last| last.sample.sequence.saturating_add(1));
+    if orbist_trace::enabled() {
+        trace_health(source, reading, cores);
+    }
     let sample = health::Sample {
         boot,
         sequence,
@@ -152,6 +156,21 @@ pub(super) fn ingest(
         .receive(&mut Journal(home), sample, at)
         .map(|_| ())
         .map_err(|_| UNKNOWN)
+}
+
+fn trace_health(source: &dyn HostSource, reading: health::host::Reading, cores: u32) {
+    type Snapshot = (health::host::Reading, u32, Option<f64>);
+    thread_local! {
+        static LAST: std::cell::Cell<Option<Snapshot>> = const { std::cell::Cell::new(None) };
+    }
+    let load = source
+        .file("/proc/loadavg")
+        .and_then(|value| value.split_whitespace().next()?.parse::<f64>().ok());
+    let snapshot = Some((reading, cores, load));
+    if LAST.replace(snapshot) != snapshot {
+        orbist_trace::event!("machine.health", "free_mib": reading.free_mib, "battery_percent": reading.battery_percent,
+            "celsius": (reading.celsius != 0).then_some(reading.celsius), "cores": cores, "load_1m": load);
+    }
 }
 
 fn host_os() -> TargetOs {

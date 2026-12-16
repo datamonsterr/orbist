@@ -102,7 +102,9 @@ pub fn start_attempt(journal: &mut impl Durable, task: &str) -> Result<(), Repli
     {
         return Ok(());
     }
-    journal.record(&[reset_attempt(journal, task, known.and_then(|a| a.point))?])
+    journal.record(&[reset_attempt(journal, task, known.and_then(|a| a.point))?])?;
+    orbist_trace::event!("recovery.attempt_started", "task": task);
+    Ok(())
 }
 
 pub fn request_stop(journal: &mut impl Durable, task: &str) -> Result<(), ReplicaError> {
@@ -121,7 +123,9 @@ pub fn save_point(journal: &mut impl Durable, task: &str, point: &str) -> Result
         }
     };
     known.point = Some(point.to_owned());
-    keep(journal, &known)
+    keep(journal, &known)?;
+    orbist_trace::event!("recovery.point_saved", "task": task);
+    Ok(())
 }
 
 pub(crate) fn finish_change(
@@ -139,6 +143,7 @@ pub(crate) fn finish_change(
 pub fn finish_attempt(journal: &mut impl Durable, task: &str) -> Result<(), ReplicaError> {
     if let Some(change) = finish_change(journal, task)? {
         journal.record(&[change])?;
+        orbist_trace::event!("recovery.attempt_finished", "task": task);
     }
     Ok(())
 }

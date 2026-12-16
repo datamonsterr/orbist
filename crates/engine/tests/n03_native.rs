@@ -573,6 +573,41 @@ wait
     Ok(())
 }
 
+fn steer_once(wire: &mut Recorded) -> Result<Turn, DriveError> {
+    let pending = std::cell::Cell::new(Some("adjust".to_owned()));
+    let opening = Opening {
+        steering: Some(&|| pending.take()),
+        ..Opening::in_directory(Path::new("/fixture/work"))
+    };
+    converse(Harness::Antigravity, wire, &opening, "build")
+}
+
+#[test]
+fn unsupported_steer_cancels_once_and_ignores_late_replies() -> Result<(), DriveError> {
+    let mut wire = Recorded::new(AGY);
+    wire.replies.truncate(3);
+    let done = |id| json!({"id":id,"result":{"stopReason":"end_turn","usage":{"totalTokens":7}}});
+    let chunk = |session, text| json!({"method":"session/update","params":{"sessionId":session,"update":{"sessionUpdate":"agent_message_chunk","content":{"text":text}}}});
+    wire.replies.extend([
+        json!({"id":4,"error":{"code":-32600,"message":"Concurrent prompts are not supported"}}),
+        chunk("session-recorded", "discard"),
+        json!({"id":3,"error":{"code":-32800,"message":"Request cancelled"}}),
+        done(3),
+        done(4),
+        done(99),
+        chunk("other", "ignore"),
+        chunk("session-recorded", "new"),
+        done(5),
+    ]);
+    let turn = steer_once(&mut wire)?;
+    assert_eq!(turn.reply, "new");
+    assert_eq!(turn.tokens, 7);
+    assert_eq!(wire.sent.len(), 6);
+    assert_eq!(wire.sent[4]["method"], "session/cancel");
+    assert_eq!(wire.sent[5]["params"]["prompt"][0]["text"], "adjust");
+    Ok(())
+}
+
 #[test]
 fn native_stop_cancels_blocked_checkout_admission_before_launch()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -607,4 +642,143 @@ fn native_stop_cancels_blocked_checkout_admission_before_launch()
     assert_eq!(error.map(|e| e.kind()), Some(io::ErrorKind::InvalidInput));
     assert_eq!(programs.recorded(), Vec::<String>::new());
     Ok(())
+}
+
+#[test]
+fn steer_failures_are_private_and_never_retried() {
+    for (code, reason) in [
+        (429, "authentication required"),
+        (401, "expired"),
+        (-32603, "author unavailable"),
+        (-32601, "method not found"),
+    ] {
+        let mut wire = Recorded::new(AGY);
+        wire.replies.truncate(3);
+        wire.replies
+            .push_back(json!({"id":4,"error":{"code":code,"message":format!("{reason} SECRET")}}));
+        let Err(error) = steer_once(&mut wire) else {
+            unreachable!()
+        };
+        assert!(!format!("{error:?} {error}").contains("SECRET"));
+        assert!(match code {
+            429 => matches!(error, DriveError::RateLimited),
+            401 => matches!(error, DriveError::SignedOut),
+            _ => matches!(error, DriveError::Refused(_)),
+        });
+        assert_eq!(wire.sent.len(), 4);
+    }
+}
+
+#[test]
+fn malformed_rpc_never_acknowledges_a_request() {
+    for bad in [
+        json!({"id":1}),
+        json!({"jsonrpc":"1.0","id":1,"result":{}}),
+        json!({"id":1,"result":{},"error":{"message":"SECRET"}}),
+        json!({"id":1,"method":"request","result":{}}),
+    ] {
+        let mut wire = Recorded::new(CODEX);
+        wire.replies.push_front(bad);
+        assert!(matches!(
+            watched(Harness::Codex, &mut wire, &Watched::default()),
+            Err(DriveError::Protocol)
+        ));
+        assert_eq!(wire.sent.len(), 1);
+    }
+}
+
+#[test]
+fn codex_filters_foreign_turns_and_handles_overlapping_request_ids() -> Result<(), DriveError> {
+    let mut wire = Recorded::new(CODEX);
+    wire.replies.push_front(json!({"id":1,"method":"unknown"}));
+    wire.replies.insert(
+        6,
+        json!({"method":"turn/completed","params":{"turn":{"id":"old","status":"completed"}}}),
+    );
+    wire.replies.insert(
+        6,
+        json!({"method":"item/agentMessage/delta","params":{"threadId":"other","delta":"SECRET"}}),
+    );
+    let turn = watched(Harness::Codex, &mut wire, &Watched::default())?;
+    assert_eq!(turn.reply, "Hello there");
+    assert_eq!(wire.sent[1]["error"]["code"], -32601);
+    Ok(())
+}
+
+#[test]
+fn native_errors_are_classified_without_provider_details() {
+    for (harness, frame, rate) in [
+        (
+            Harness::Claude,
+            json!({"type":"result","is_error":true,"result":"rate_limit_error SECRET"}),
+            true,
+        ),
+        (
+            Harness::Pi,
+            json!({"id":"state","type":"response","success":false,"error":"Invalid API key SECRET"}),
+            false,
+        ),
+        (
+            Harness::Codex,
+            json!({"id":1,"error":{"message":"SECRET","codexErrorInfo":"usageLimitExceeded"}}),
+            true,
+        ),
+    ] {
+        let mut wire = Recorded::new(&frame.to_string());
+        let Err(error) = watched(harness, &mut wire, &Watched::default()) else {
+            unreachable!()
+        };
+        assert!(!format!("{error:?} {error}").contains("SECRET"));
+        assert!(if rate {
+            matches!(error, DriveError::RateLimited)
+        } else {
+            matches!(error, DriveError::SignedOut)
+        });
+    }
+}
+
+#[test]
+fn cancelled_acp_turn_never_finishes_as_success_or_starts_a_late_steer() {
+    let mut wire = Recorded::new(AGY);
+    wire.replies.truncate(2);
+    wire.replies
+        .push_back(json!({"id":3,"result":{"stopReason":"cancelled"}}));
+    assert!(matches!(steer_once(&mut wire), Err(DriveError::Refused(_))));
+    assert_eq!(wire.sent.len(), 3);
+}
+
+#[test]
+fn concurrent_rejection_after_original_completion_skips_cancel() -> Result<(), DriveError> {
+    let mut wire = Recorded::new(AGY);
+    wire.replies.truncate(3);
+    wire.replies.extend([
+        json!({"id":3,"result":{"stopReason":"end_turn"}}),
+        json!({"id":4,"error":{"code":-32600,"message":"Concurrent prompts are unsupported"}}),
+        json!({"id":5,"result":{"stopReason":"end_turn"}}),
+    ]);
+    steer_once(&mut wire)?;
+    assert_eq!(wire.sent.len(), 5);
+    assert_eq!(wire.sent[4]["method"], "session/prompt");
+    Ok(())
+}
+
+#[test]
+fn pi_stops_on_automatic_retry_or_mismatched_command() {
+    let mut wire = Recorded::new(PI);
+    wire.replies.insert(
+        2,
+        json!({"type":"auto_retry_start","errorMessage":"429 Too Many Requests SECRET"}),
+    );
+    assert!(matches!(
+        watched(Harness::Pi, &mut wire, &Watched::default()),
+        Err(DriveError::RateLimited)
+    ));
+    assert_eq!(wire.sent.len(), 2);
+    let mut wire = Recorded::new(PI);
+    wire.replies[0]["command"] = json!("prompt");
+    assert!(matches!(
+        watched(Harness::Pi, &mut wire, &Watched::default()),
+        Err(DriveError::Protocol)
+    ));
+    assert_eq!(wire.sent.len(), 1);
 }

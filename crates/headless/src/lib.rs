@@ -55,6 +55,21 @@ pub fn start(service_prefix: &[&str], arguments: impl IntoIterator<Item = OsStri
 
 pub type OpenCloud = fn(&Path) -> io::Result<CloudRuntime>;
 
+pub fn headless_command(arguments: &mut Vec<OsString>) -> Option<usize> {
+    orbist_trace::skip!("Argument parsing precedes trace startup and may include credentials");
+    let flag = 1 + usize::from(arguments.get(1).is_some_and(|arg| arg == "--debug"));
+    if arguments.get(flag)? != "--headless" {
+        return None;
+    }
+    arguments.remove(flag);
+    arguments[0] = "orbist --headless".into();
+    let command = 1 + usize::from(arguments.get(1).is_some_and(|arg| arg == "--debug"));
+    if arguments.len() == command {
+        arguments.push("coordinator".into());
+    }
+    Some(command)
+}
+
 pub fn start_with_cloud(
     service_prefix: &[&str],
     arguments: impl IntoIterator<Item = OsString>,
@@ -62,12 +77,7 @@ pub fn start_with_cloud(
 ) -> ExitCode {
     let mut arguments: Vec<OsString> = arguments.into_iter().collect();
     let standalone = service_prefix.is_empty();
-    let service_prefix = if standalone && arguments.get(1).is_some_and(|arg| arg == "--headless") {
-        arguments.remove(0);
-        arguments[0] = "orbist --headless".into();
-        if arguments.len() == 1 {
-            arguments.push("coordinator".into());
-        }
+    let service_prefix = if standalone && headless_command(&mut arguments).is_some() {
         &["--headless"][..]
     } else {
         service_prefix
@@ -77,20 +87,48 @@ pub fn start_with_cloud(
     }
     let restart = update::Restart::new(service_prefix, &arguments, standalone);
     let cli = args::Cli::parse_from(arguments);
+    let mode: &'static str = (&cli.command).into();
+    let _trace = if cli.debug {
+        match orbist_trace::start(mode) {
+            Ok(guard) => Some(guard),
+            Err(error) => {
+                eprintln!("Cannot start debug trace: {error}");
+                return ExitCode::FAILURE;
+            }
+        }
+    } else {
+        None
+    };
+    orbist_trace::event!("headless.started", "command": mode, "standalone": standalone);
     let ran = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
-        .map_err(|error| error.to_string())
+        .map_err(|error| ("runtime", error.to_string()))
         .and_then(|runtime| {
             runtime
                 .block_on(run::run(cli, service_prefix, restart, open_cloud))
-                .map_err(|error| error.to_string())
+                .map_err(|error| ((&error).into(), error.to_string()))
         });
     match ran {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
+        Ok(()) => {
+            orbist_trace::event!("headless.finished", "command": mode);
+            ExitCode::SUCCESS
+        }
+        Err((category, error)) => {
+            orbist_trace::event!("headless.failed", "command": mode, "error": category);
             eprintln!("{error}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[test]
+fn recognizes_only_leading_headless_and_debug_flags() {
+    let mut plain = vec!["orbist".into(), "--debug".into()];
+    assert_eq!(headless_command(&mut plain), None);
+    for flags in [["--debug", "--headless"], ["--headless", "--debug"]] {
+        let mut args = vec!["orbist".into(), flags[0].into(), flags[1].into()];
+        assert_eq!(headless_command(&mut args), Some(2));
+        assert_eq!(args, ["orbist --headless", "--debug", "coordinator"]);
     }
 }

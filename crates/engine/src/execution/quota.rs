@@ -356,6 +356,13 @@ pub fn spend_at(
     let mut ledger = ledger(journal, account)?;
     if charge_once(&mut ledger, charge, amount, at) {
         store(journal, account, &ledger)?;
+        orbist_trace::event!(
+            "quota.spend",
+            "account": account,
+            "charge": charge,
+            "tokens": amount,
+            "remaining": ledger.sample.as_ref().map(|sample| sample.remaining),
+        );
     }
     Ok(())
 }

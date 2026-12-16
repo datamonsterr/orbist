@@ -4,6 +4,7 @@ import io
 import json
 from pathlib import Path
 import runpy
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -11,6 +12,31 @@ from unittest import mock
 
 
 class RoundTests(unittest.TestCase):
+    def test_worktree_pins_fetched_commit_and_rejects_failed_fetch(self):
+        script = Path(__file__).resolve().parents[1] / "scripts" / "run-round"
+        runner = runpy.run_path(str(script))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            origin, local = root / "origin", root / "local"
+
+            def git(*args):
+                subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.com",
+                                *args], cwd=root, check=True, capture_output=True)
+
+            git("init", "-b", "main", origin)
+            git("-C", origin, "commit", "--allow-empty", "-m", "old")
+            git("clone", origin, local)
+            git("-C", origin, "commit", "--allow-empty", "-m", "merged")
+            prepare = runner["_prepare_worktree"]
+            args = dict(repo_root=local, state_dir=root, pr_number=None)
+            checkout = prepare(**args, branch="main", timestamp="first")
+            sha = runner["_git_sha"]
+            self.assertNotEqual(sha(local), sha(origin))
+            self.assertEqual(sha(checkout), sha(origin))
+            git("-C", local, "branch", "local-only")
+            with self.assertRaises(subprocess.CalledProcessError):
+                prepare(**args, branch="local-only", timestamp="second")
+
     def test_shared_first_failure(self):
         script = Path(__file__).resolve().parents[1] / "scripts" / "run-round"
         common = runpy.run_path(str(script))["_common_first_failure"]
@@ -108,6 +134,7 @@ class RoundTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         run_step = runpy.run_path(str(root / "scripts/run-round"))["_run_step"]
         journey = json.loads((root / "journeys/J01-install-onboarding.json").read_text())
+        self.assertNotIn("--snapshot", json.dumps(journey))
         step = next(s for s in journey["steps"] if s["id"] == "N08-headless-linkage")
         client = mock.Mock()
         for lib in ("libX11", "libxcb-xkb", "libwayland-client", "libxkbcommon", "libc"):
@@ -225,6 +252,32 @@ class RoundTests(unittest.TestCase):
         kill_call = client.exec.call_args.args
         self.assertEqual(kill_call[0], "c1")
         self.assertIn("4242", kill_call[1][2])
+
+    def test_real_faults_use_supported_endpoint_for_apply_clear_and_teardown(self):
+        root = Path(__file__).resolve().parents[1]
+        runner = runpy.run_path(str(root / "scripts/run-round"))
+        client = mock.Mock()
+        client.netfault.return_value = {"ok": True}
+        self.assertEqual(runner["_teardown_netfaults"](client, ["thinkbook"]), [])
+        client.netfault.assert_not_called()
+        for jid in ("J03", "J06", "J08"):
+            journey = json.loads(next((root / "journeys").glob(jid + "-*")).read_text())
+            for rotation in runner["REAL_ROTATIONS"]:
+                client.reset_mock()
+                tracked = []
+                context = {"coordinator_ip": "10.0.0.1", "worker_ip": "10.0.0.2", "standby_ip": "10.0.0.3"}
+                for step in journey["steps"]:
+                    if step["action"] == "netfault":
+                        runner["_run_step"](client, step, rotation, context, {}, faulted_hosts=tracked)
+                self.assertEqual(runner["_teardown_netfaults"](client, tracked), [])
+                apply, clear, teardown = client.netfault.call_args_list
+                self.assertIn(apply.args[0], ("dat-home", "tophost"))
+                self.assertEqual(clear.args, (apply.args[0], ["clear"]))
+                self.assertEqual(teardown.args, clear.args)
+                if rotation["worker"] == "thinkbook" and jid in ("J03", "J06"):
+                    self.assertEqual(apply.args[0], "dat-home")
+                    if jid == "J06":
+                        self.assertEqual(apply.args[1], ["drop-peer", context["worker_ip"]])
 
     def test_netfault_drop_peer_journeys_parse_with_ip(self):
         root = Path(__file__).resolve().parents[1]
@@ -419,3 +472,114 @@ class RoundTests(unittest.TestCase):
             "install.sh requires Python 3 to parse the manifest; minimal servers lack it",
         )
         self.assertEqual(cand["journey_id"], "J01b")
+
+    def test_build_release_discovers_and_builds_headless_or_skips_with_note(self):
+        script = Path(__file__).resolve().parents[1] / "scripts" / "run-round"
+        runner = runpy.run_path(str(script))
+        build_release = runner["_build_release"]
+        headless_package = runner["headless_package"]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "Cargo.toml").write_text('[workspace]\nmembers=["crates/*"]\n')
+            (root / "crates/headless/src").mkdir(parents=True)
+            (root / "crates/headless/Cargo.toml").write_text('[package]\nname="orbist-headless"\n')
+
+            # Library-only (no src/main.rs) -> predates standalone headless binary
+            self.assertIsNone(headless_package(root))
+            with (
+                mock.patch("shutil.which", return_value="heavy"),
+                mock.patch("subprocess.run") as run_mock,
+                mock.patch("sys.stderr", new_callable=io.StringIO) as err,
+            ):
+                build_release(root, snapshot=False)
+            self.assertEqual(run_mock.call_count, 1)
+            self.assertIn("Skipping headless build", err.getvalue())
+
+            # With src/main.rs -> discovered and built via -p orbist-headless
+            (root / "crates/headless/src/main.rs").write_text("fn main() {}\n")
+            self.assertEqual(headless_package(root), "orbist-headless")
+            with (
+                mock.patch("shutil.which", return_value="heavy"),
+                mock.patch("subprocess.run") as run_mock,
+                mock.patch("sys.stderr", new_callable=io.StringIO) as err,
+            ):
+                build_release(root, snapshot=False)
+            self.assertEqual(run_mock.call_count, 2)
+            self.assertEqual(
+                run_mock.call_args_list[1].args[0],
+                ["heavy", "cargo", "build", "--release", "-p", "orbist-headless"],
+            )
+
+    def test_j12_records_actual_thinkbook_host_even_when_real_rotation_coordinator_is_tophost(self):
+        script = Path(__file__).resolve().parents[1] / "scripts" / "run-round"
+        runner = runpy.run_path(str(script))
+        main = runner["main"]
+        from lib.reporting import build_round_body
+
+        client = mock.Mock()
+        client.init.return_value = {
+            "hosts": [
+                {"name": "thinkbook", "lan_ip": "100.64.0.1"},
+                {"name": "tophost", "lan_ip": "100.64.0.2"},
+                {"name": "dat-home", "lan_ip": "100.64.0.3"},
+            ]
+        }
+        client.serve_release.return_value = {"manifest_url": "https://example/update-manifest.json"}
+        client.install.return_value = {"installed": ["orbist"]}
+        client.collect_logs.return_value = {"exit_code": 0, "ok": True}
+
+        def fake_exec(host, argv, timeout=None):
+            for arg in argv:
+                if str(arg).endswith(".png"):
+                    Path(arg).write_bytes(b"\x89PNG\r\n\x1a\n" + bytes(4) + b"IEND" + bytes(4))
+            return {"exit_code": 0, "stdout": "orbist 0.1.0\n\tlibc.so.6 => /lib/libc.so.6\n", "stderr": ""}
+
+        client.exec.side_effect = fake_exec
+        commands = {
+            "orbist": {"options": ["--snapshot", "--version"]},
+            "{headless}": {"options": ["--version"]},
+            "{headless} service-unit": {"options": ["--help"]},
+        }
+        readiness = {
+            "commands": commands, "can_proceed": True, "status": "ready",
+            "missing_cases": [], "missing_binaries": [],
+        }
+        tophost_rot = {
+            "topology": "b",
+            "coordinator": "tophost",
+            "standby": "thinkbook",
+            "worker": "dat-home",
+            "witness": "dat-home",
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            snap_bin = root / "target/snapshot/release/orbist"
+            snap_bin.parent.mkdir(parents=True)
+            snap_bin.write_text("#!/bin/sh\n")
+            with (
+                mock.patch.dict(
+                    main.__globals__,
+                    STATE_DIR=root,
+                    _open_pr=mock.Mock(return_value=None),
+                    _next_real_rotation=mock.Mock(return_value=tophost_rot),
+                    HostsClient=mock.Mock(return_value=client),
+                    evaluate_readiness=mock.Mock(return_value=readiness),
+                    _git_sha=mock.Mock(return_value="abc1234"),
+                ),
+                mock.patch("sys.stderr", new_callable=io.StringIO),
+                mock.patch("sys.stdout", new_callable=io.StringIO) as output,
+            ):
+                rc = main(["--branch", "main", "--source", str(root), "--tier", "real", "--only", "J01,J12"])
+            self.assertEqual(rc, 0)
+            round_data = json.loads(Path(json.loads(output.getvalue())["round_json"]).read_text())
+
+        by_id = {j["id"]: j for j in round_data["journeys"]}
+        self.assertEqual(by_id["J01"]["coordinator"], "tophost")
+        self.assertEqual(by_id["J12"]["coordinator"], "thinkbook")
+        self.assertTrue(all(s["input"]["coordinator"] == "thinkbook" for s in by_id["J12"]["steps"]))
+
+        body = build_round_body(round_data, canaries=[])
+        self.assertIn("J12 Desktop UI/UX walk", body)
+        self.assertIn("thinkbook: pass", body)
+        self.assertNotIn("J12 Desktop UI/UX walk (GPUI stage, keyboard, cards, rails, Devices) · I02, N01 · real (tophost)", body)

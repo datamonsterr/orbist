@@ -48,6 +48,7 @@ fn observe_is_absent_from_release_builds(cx: &mut TestAppContext) {
 fn observe_page_switches_and_pauses(cx: &mut TestAppContext) {
     let mut workspace = FixtureWorkspace::sample();
     workspace.settings_data.build = Build::Alpha;
+    let mut trace = orbist_trace::subscribe();
     let (_, cx) = open_settings(cx, workspace, SettingsTab::Observe);
     assert_seen(cx, &["Observe", "Session FM3K-112", "Session FM3K-108"]);
     click(cx, "Session FM3K-108");
@@ -60,4 +61,11 @@ fn observe_page_switches_and_pauses(cx: &mut TestAppContext) {
     );
     click(cx, "Status: Pause");
     assert_seen(cx, &["Status: Watching FM3K-108, paused"]);
+    let actions = std::iter::from_fn(|| trace.try_recv().ok())
+        .filter(|row| row["event"] == "desktop.setting_action")
+        .collect::<Vec<_>>();
+    for name in ["watch", "pause_watching"] {
+        assert!(actions.iter().any(|row| row["fields"]["action"] == name));
+    }
+    assert!(!serde_json::json!(actions).to_string().contains("FM3K-108"));
 }

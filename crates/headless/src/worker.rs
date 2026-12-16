@@ -522,7 +522,7 @@ impl Worker {
         let started = Started {
             machine: self.node.0.clone(),
             driver: order.profile.driver.clone(),
-            version: config::probe_version(&self.programs, harness),
+            version: execution::probe_harness_version(&self.programs, harness),
             model: None,
             options: Vec::new(),
             masked_account: config::mask_account(&order.profile.account),

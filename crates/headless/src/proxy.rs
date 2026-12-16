@@ -307,7 +307,26 @@ pub async fn relay(
     delivered: impl FnMut(&Delivery<'_>) + Send,
 ) -> Result<i32> {
     let (program, arguments) = argv.split_first().context("missing MCP command")?;
-    let mut child = Command::new(program)
+    let mut command = Command::new(program);
+    command.env_clear();
+    for name in orbist_engine::execution::NativeLaunch::operational_env()
+        .iter()
+        .chain(orbist_engine::execution::NativeLaunch::system_home_env())
+    {
+        if let Some(value) = std::env::var_os(name) {
+            command.env(name, value);
+        }
+    }
+    if let Some(path) = std::env::var_os("PATH") {
+        let dirs = std::env::split_paths(&path).filter(|dir| dir.is_absolute());
+        let path = std::env::join_paths(dirs)?;
+        if !path.is_empty() {
+            command.env("PATH", path);
+        }
+    }
+    #[cfg(unix)]
+    command.process_group(0);
+    let mut child = command
         .args(arguments)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -331,7 +350,15 @@ pub async fn relay(
     }
     .await;
     if result.is_err() {
-        child.kill().await?;
+        #[cfg(unix)]
+        if let Some(pid) = child
+            .id()
+            .and_then(|id| i32::try_from(id).ok())
+            .and_then(rustix::process::Pid::from_raw)
+        {
+            let _group = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
+        }
+        let _reaped = child.kill().await;
     }
     Ok(result?.code().unwrap_or(1))
 }

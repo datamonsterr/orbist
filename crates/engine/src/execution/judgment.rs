@@ -6,6 +6,11 @@ use crate::{journal, work::spec_digest};
 pub mod provider;
 
 pub trait Judge {
+    fn session(&self) -> Option<&str> {
+        orbist_trace::skip!("The default judge has no session to report");
+        None
+    }
+
     fn legacy_worker_judgment(&self) -> bool {
         true
     }
@@ -50,6 +55,10 @@ pub fn judge<'a>(
     };
     if judged.fresh {
         journal.record(&[journal::put(key, &judged.id)?])?;
+    }
+    if tied.len() > 1 {
+        orbist_trace::event!("judgment.resolved", "session": judge.session(), "candidates": tied.len(),
+            "source": if judged.fresh { "provider" } else if remembered.as_deref() == Some(judged.id) { "cache" } else { "fallback" });
     }
     Ok(Some(judged.id))
 }

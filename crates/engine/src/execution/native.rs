@@ -1,12 +1,13 @@
 use std::{
     collections::HashMap,
-    io::{self, BufRead, BufReader, Write},
+    env,
+    io::{self, BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
-    process::{ChildStdin, Command, Stdio},
+    process::{Command, Stdio},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
-        mpsc::{Receiver, RecvTimeoutError, channel},
+        mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel},
     },
     thread,
     time::{Duration, Instant},
@@ -19,19 +20,67 @@ use serde_json::{Value, json};
 
 use super::{Harness, Programs, driver_command};
 
-const INHERITED_CREDENTIALS: [&str; 12] = [
-    "ANTHROPIC_API_KEY",
-    "ANTHROPIC_AUTH_TOKEN",
-    "OPENAI_API_KEY",
-    "CODEX_API_KEY",
-    "GEMINI_API_KEY",
-    "GOOGLE_API_KEY",
-    "XAI_API_KEY",
-    "KIMI_API_KEY",
-    "COPILOT_GITHUB_TOKEN",
-    "OPENCODE_API_KEY",
-    "OPENROUTER_API_KEY",
-    "AWS_BEARER_TOKEN_BEDROCK",
+const OPERATIONAL_ENV: &[&str] = &[
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+    "TZ",
+    "TERM",
+    "COLORTERM",
+    "NO_COLOR",
+    "TMPDIR",
+    "TMP",
+    "TEMP",
+    "USER",
+    "LOGNAME",
+    "SHELL",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    "REQUESTS_CA_BUNDLE",
+    "NODE_EXTRA_CA_CERTS",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "NO_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "no_proxy",
+    "ORBIST_DATA_DIR",
+    "ORBIST_SYSTEM1_SESSION",
+    "ORBIST_SYSTEM1_TASK",
+    "CLAUDE_CODE_VERSION",
+    #[cfg(windows)]
+    "SYSTEMROOT",
+    #[cfg(windows)]
+    "COMSPEC",
+    #[cfg(windows)]
+    "WINDIR",
+    #[cfg(windows)]
+    "PATHEXT",
+    #[cfg(windows)]
+    "NUMBER_OF_PROCESSORS",
+    #[cfg(windows)]
+    "PROCESSOR_ARCHITECTURE",
+    #[cfg(windows)]
+    "OS",
+];
+
+const SYSTEM_HOME_ENV: &[&str] = &[
+    "HOME",
+    "XDG_CONFIG_HOME",
+    "XDG_DATA_HOME",
+    "XDG_STATE_HOME",
+    "XDG_CACHE_HOME",
+    "XDG_RUNTIME_DIR",
+    #[cfg(windows)]
+    "USERPROFILE",
+    #[cfg(windows)]
+    "APPDATA",
+    #[cfg(windows)]
+    "LOCALAPPDATA",
+    #[cfg(windows)]
+    "HOMEDRIVE",
+    #[cfg(windows)]
+    "HOMEPATH",
 ];
 
 #[derive(Debug, Clone)]
@@ -40,6 +89,7 @@ pub struct NativeLaunch {
     pub arguments: Vec<String>,
     pub environment: Vec<(&'static str, String)>,
     pub secret: Option<(&'static str, SecretString)>,
+    managed_root: Option<PathBuf>,
 }
 
 const ACTIONS: &str = "orbist";
@@ -106,6 +156,92 @@ impl ToolServer {
 }
 
 impl NativeLaunch {
+    #[must_use]
+    pub const fn operational_env() -> &'static [&'static str] {
+        OPERATIONAL_ENV
+    }
+
+    #[must_use]
+    pub const fn system_home_env() -> &'static [&'static str] {
+        SYSTEM_HOME_ENV
+    }
+
+    pub fn apply_base_env(command: &mut Command, include_system_home: bool) {
+        command.env_clear();
+        for name in OPERATIONAL_ENV {
+            if let Some(value) = env::var_os(name) {
+                command.env(name, value);
+            }
+        }
+        if include_system_home {
+            for name in SYSTEM_HOME_ENV
+                .iter()
+                .copied()
+                .chain(["DBUS_SESSION_BUS_ADDRESS"])
+            {
+                if let Some(value) = env::var_os(name) {
+                    command.env(name, value);
+                }
+            }
+        }
+    }
+
+    #[must_use]
+    pub fn system(harness: Harness) -> Option<Self> {
+        let (program, arguments) = driver_command(harness)?;
+        let protocol: Vec<String> = match harness {
+            Harness::Claude => CLAUDE_STREAM.map(str::to_owned).to_vec(),
+            Harness::Codex => Vec::new(),
+            _ => return None,
+        };
+        Some(Self {
+            program,
+            arguments: arguments
+                .iter()
+                .map(|&argument| argument.to_owned())
+                .chain(protocol)
+                .collect(),
+            environment: Vec::new(),
+            secret: None,
+            managed_root: None,
+        })
+    }
+
+    pub(super) fn managed(
+        program: &'static str,
+        arguments: Vec<String>,
+        environment: Vec<(&'static str, String)>,
+        secret: Option<(&'static str, SecretString)>,
+        root: &Path,
+    ) -> Self {
+        Self {
+            program,
+            arguments,
+            environment,
+            secret,
+            managed_root: Some(root.to_path_buf()),
+        }
+    }
+
+    #[must_use]
+    pub fn is_managed(&self) -> bool {
+        self.managed_root.is_some()
+    }
+
+    fn isolate_home(command: &mut Command, root: &Path) {
+        command
+            .env("HOME", root)
+            .env("XDG_CONFIG_HOME", root.join(".config"))
+            .env("XDG_DATA_HOME", root.join(".local").join("share"))
+            .env("XDG_STATE_HOME", root.join(".local").join("state"))
+            .env("XDG_CACHE_HOME", root.join(".cache"));
+        #[cfg(windows)]
+        command
+            .env("USERPROFILE", root)
+            .env("APPDATA", root.join("AppData").join("Roaming"))
+            .env("LOCALAPPDATA", root.join("AppData").join("Local"));
+    }
+
     pub fn serve(&mut self, harness: Harness, server: &ToolServer) {
         match harness {
             Harness::Claude => {
@@ -136,12 +272,37 @@ impl NativeLaunch {
     }
 
     pub fn command(&self, programs: &Programs) -> io::Result<Command> {
+        let managed_root = self.managed_root.as_deref();
+        if self.program == "agy"
+            && !managed_root.is_some_and(|root| {
+                self.environment
+                    .iter()
+                    .rev()
+                    .find(|(name, _)| *name == "AGY_CLI_FORCE_FILE_TOKEN_STORAGE")
+                    .is_some_and(|(_, value)| value == "1")
+                    && self
+                        .arguments
+                        .windows(2)
+                        .find(|pair| pair[0] == "--gemini_dir")
+                        .is_some_and(|pair| Path::new(&pair[1]) == root.join(".gemini"))
+            })
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "antigravity requires a managed account",
+            ));
+        }
         let program = programs
             .resolve(self.program)
             .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
         let mut command = Command::new(program);
-        for name in INHERITED_CREDENTIALS {
-            command.env_remove(name);
+        Self::apply_base_env(&mut command, managed_root.is_none());
+        if let Some(root) = managed_root {
+            Self::isolate_home(&mut command, root);
+        }
+        let has_path = self.environment.iter().any(|(name, _)| *name == "PATH");
+        if !has_path && let Some(path) = programs.launch_path() {
+            command.env("PATH", path);
         }
         command.args(&self.arguments).envs(
             self.environment
@@ -234,10 +395,10 @@ const CLAUDE_STREAM: [&str; 8] = [
 pub fn native_launch(harness: Harness, root: &Path) -> Option<NativeLaunch> {
     let (program, arguments) = driver_command(harness)?;
     let gemini_directory = root.join(".gemini").display().to_string();
-    let root = root.display().to_string();
+    let root_text = root.display().to_string();
     let environment = match harness {
-        Harness::Codex => vec![("CODEX_HOME", root)],
-        Harness::Claude => vec![("CLAUDE_CONFIG_DIR", root)],
+        Harness::Codex => vec![("CODEX_HOME", root_text)],
+        Harness::Claude => vec![("CLAUDE_CONFIG_DIR", root_text)],
         Harness::Antigravity => vec![("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "1".to_owned())],
         _ => return None,
     };
@@ -246,16 +407,17 @@ pub fn native_launch(harness: Harness, root: &Path) -> Option<NativeLaunch> {
         Harness::Antigravity => vec!["--gemini_dir".to_owned(), gemini_directory],
         _ => Vec::new(),
     };
-    Some(NativeLaunch {
+    Some(NativeLaunch::managed(
         program,
-        arguments: arguments
+        arguments
             .iter()
             .map(|&argument| argument.to_owned())
             .chain(protocol)
             .collect(),
         environment,
-        secret: None,
-    })
+        None,
+        root,
+    ))
 }
 
 pub trait Wire {
@@ -291,6 +453,12 @@ pub enum DriveError {
     CutOff(CutOff),
     #[error("{0}")]
     Other(String),
+    #[error("the account is signed out")]
+    SignedOut,
+    #[error("provider rate limit reached")]
+    RateLimited,
+    #[error("invalid driver response")]
+    Protocol,
     #[error("the driver refused: {0}")]
     Refused(String),
     #[error("the driver ended before the turn finished")]
@@ -419,6 +587,12 @@ fn codex_approval(
         tool: tool.to_owned(),
         detail,
     });
+    orbist_trace::event!(
+        "driver.approval",
+        "harness": "codex",
+        "tool": tool,
+        "allowed": allowed,
+    );
     let decision = if allowed { "accept" } else { "decline" };
     wire.send(&json!({ "id": message["id"], "result": { "decision": decision } }))?;
     Ok(true)
@@ -438,7 +612,14 @@ fn claude_control(
                 .or_else(|| words(&input["file_path"]))
                 .unwrap_or_else(|| input.to_string()),
         };
-        let behavior = if client.is_some_and(|client| client.allow(&ask)) {
+        let allowed = client.is_some_and(|client| client.allow(&ask));
+        orbist_trace::event!(
+            "driver.approval",
+            "harness": "claude",
+            "tool": ask.tool,
+            "allowed": allowed,
+        );
+        let behavior = if allowed {
             json!({ "behavior": "allow", "updatedInput": input })
         } else {
             json!({ "behavior": "deny", "message": "Denied in Orbist" })
@@ -456,17 +637,24 @@ fn acp_permission(
     client: Option<&dyn Client>,
     message: &Value,
 ) -> Result<bool, DriveError> {
-    if message["method"] != "session/request_permission" {
+    if message.get("id").is_none() || message["method"] != "session/request_permission" {
         return Ok(false);
     }
     let Some(client) = client else {
         return Ok(false);
     };
     let call = &message["params"]["toolCall"];
+    let tool = call["kind"].as_str().unwrap_or("tool");
     let allowed = client.allow(&Ask {
-        tool: call["kind"].as_str().unwrap_or("tool").to_owned(),
+        tool: tool.to_owned(),
         detail: words(&call["title"]).unwrap_or_else(|| call["rawInput"].to_string()),
     });
+    orbist_trace::event!(
+        "driver.approval",
+        "harness": "antigravity",
+        "tool": tool,
+        "allowed": allowed,
+    );
     let wanted = if allowed { "allow_once" } else { "reject_once" };
     let option = message["params"]["options"]
         .as_array()
@@ -511,13 +699,96 @@ pub struct CutOff {
     pub resets_at: Option<u64>,
 }
 
-fn failure(harness: Harness, error: &Value, message: &str) -> DriveError {
+fn failure(harness: Harness, error: &Value) -> DriveError {
+    let mut signed_out = false;
+    for value in [
+        error,
+        &error["code"],
+        &error["status"],
+        &error["statusCode"],
+        &error["data"]["code"],
+        &error["data"]["status"],
+        &error["message"],
+        &error["errorMessage"],
+        &error["codexErrorInfo"],
+        &error["error"],
+        &error["result"],
+        &error["errors"][0],
+    ] {
+        let message = value
+            .as_str()
+            .unwrap_or_default()
+            .to_ascii_lowercase()
+            .replace(['_', '-'], " ");
+        if value == 429
+            || message == "429"
+            || [
+                "rate limit",
+                "ratelimit",
+                "too many requests",
+                "usage limit",
+                "usagelimit",
+                "quota exceeded",
+                "http 429",
+                "429 too many",
+            ]
+            .iter()
+            .any(|s| message.contains(s))
+        {
+            return DriveError::RateLimited;
+        }
+        signed_out |= value == 401
+            || message == "401"
+            || [
+                "authentication required",
+                "auth required",
+                "expired credentials",
+                "session expired",
+                "session has expired",
+                "login required",
+                "authentication failed",
+                "authentication error",
+                "authentication expired",
+                "auth expired",
+                "not logged in",
+                "please run /login",
+                "token expired",
+                "expired token",
+                "token has expired",
+                "login expired",
+                "invalid api key",
+                "incorrect api key",
+                "invalid token",
+                "unauthenticated",
+                "http 401",
+                "401 unauthorized",
+            ]
+            .iter()
+            .any(|s| message.contains(s))
+            || message == "unauthorized";
+    }
     let pool = match harness {
-        Harness::Claude if message == "Not logged in · Please run /login" => "claude",
-        Harness::Antigravity if error["code"] == -32000 && message == "Authentication required" => {
+        Harness::Claude
+            if error["is_error"] == true
+                && error["result"] == "Not logged in · Please run /login" =>
+        {
+            "claude"
+        }
+        Harness::Antigravity
+            if error["code"] == -32000 && error["message"] == "Authentication required" =>
+        {
             "antigravity"
         }
-        _ => return DriveError::Refused(message.to_owned()),
+        _ if error["message"] == "Authentication required"
+            && error["code"].as_i64().is_some_and(|code| code < 0) =>
+        {
+            return DriveError::Refused("Authentication required".to_owned());
+        }
+        _ if error == "Not logged in · Please run /login" => {
+            return DriveError::Refused("provider error".to_owned());
+        }
+        _ if signed_out => return DriveError::SignedOut,
+        _ => return DriveError::Refused("provider error".to_owned()),
     };
     DriveError::CutOff(CutOff {
         cause: Cause::Auth,
@@ -526,29 +797,50 @@ fn failure(harness: Harness, error: &Value, message: &str) -> DriveError {
     })
 }
 
-fn rpc_failure(harness: Harness, error: &Value) -> DriveError {
-    failure(
-        harness,
-        error,
-        error["message"].as_str().unwrap_or("unknown error"),
-    )
+fn rpc(wire: &mut impl Wire) -> Result<Value, DriveError> {
+    let message = next(wire)?;
+    let id = message.get("id");
+    let result = message.get("result");
+    let error = message.get("error");
+    if message
+        .get("jsonrpc")
+        .is_some_and(|version| version != "2.0")
+        || id.is_some_and(|id| !id.is_string() && !id.is_i64() && !id.is_u64())
+        || if let Some(method) = message.get("method") {
+            !method.is_string() || result.is_some() || error.is_some()
+        } else {
+            id.is_none()
+                || result.is_some() == error.is_some()
+                || result.is_some_and(|r| !r.is_object() && !r.is_null())
+                || error.is_some_and(|e| !e["message"].is_string())
+        }
+    {
+        return Err(DriveError::Protocol);
+    }
+    Ok(message)
 }
 
 fn answer(wire: &mut impl Wire, id: u64, harness: Harness) -> Result<Value, DriveError> {
     loop {
-        let message = next(wire)?;
+        let message = rpc(wire)?;
         if refuse_request(wire, &message)? || message["id"] != id {
             continue;
         }
         return match message.get("error") {
-            Some(error) => Err(rpc_failure(harness, error)),
-            None => Ok(message["result"].clone()),
+            Some(error) => Err(failure(harness, error)),
+            None if message["result"].is_object() || (id == 2 && message["result"].is_null()) => {
+                Ok(message["result"].clone())
+            }
+            None => Err(DriveError::Protocol),
         };
     }
 }
 
 fn text_of(value: &Value) -> Result<String, DriveError> {
-    value.as_str().map(str::to_owned).ok_or(DriveError::Ended)
+    value
+        .as_str()
+        .map(str::to_owned)
+        .ok_or(DriveError::Protocol)
 }
 
 fn codex(wire: &mut impl Wire, opening: &Opening<'_>, text: &str) -> Result<Turn, DriveError> {
@@ -571,20 +863,35 @@ fn codex(wire: &mut impl Wire, opening: &Opening<'_>, text: &str) -> Result<Turn
         params["developerInstructions"] = json!(instructions);
     }
     wire.send(&json!({ "id": 2, "method": method, "params": params }))?;
-    let session = text_of(&answer(wire, 2, Harness::Codex)?["thread"]["id"])?;
+    let started = answer(wire, 2, Harness::Codex)?;
+    let session = text_of(&started["thread"]["id"])?;
+    orbist_trace::event!("driver.model", "harness": "codex", "session": session,
+        "model": started["model"].as_str(), "effort": started["reasoningEffort"].as_str());
     wire.send(&json!({
         "id": 3,
         "method": "turn/start",
         "params": { "threadId": session, "input": [{ "type": "text", "text": text }] },
     }))?;
-    answer(wire, 3, Harness::Codex)?;
+    let started = answer(wire, 3, Harness::Codex)?;
+    let turn_id = started["turn"].get("id");
     opening.started(&session);
     let mut reply = String::new();
-    let mut tokens = 0;
+    let mut tokens = 0_u64;
     let mut items = HashMap::new();
     loop {
-        let message = next(wire)?;
-        if codex_approval(wire, opening.client, &items, &message)?
+        let message = rpc(wire)?;
+        let params = &message["params"];
+        if params
+            .get("threadId")
+            .is_some_and(|id| id != session.as_str())
+            || turn_id
+                .zip(params.get("turnId").or_else(|| params["turn"].get("id")))
+                .is_some_and(|(expected, actual)| expected != actual)
+        {
+            refuse_request(wire, &message)?;
+            continue;
+        }
+        if message.get("id").is_some() && codex_approval(wire, opening.client, &items, &message)?
             || refuse_request(wire, &message)?
         {
             continue;
@@ -597,9 +904,11 @@ fn codex(wire: &mut impl Wire, opening: &Opening<'_>, text: &str) -> Result<Turn
                 }
             }
             Some("thread/tokenUsage/updated") => {
-                tokens += message["params"]["tokenUsage"]["last"]["totalTokens"]
-                    .as_u64()
-                    .unwrap_or_default();
+                tokens = tokens.saturating_add(
+                    message["params"]["tokenUsage"]["last"]["totalTokens"]
+                        .as_u64()
+                        .unwrap_or_default(),
+                );
             }
             Some("item/agentMessage/delta") => {
                 reply.push_str(message["params"]["delta"].as_str().unwrap_or_default());
@@ -613,7 +922,7 @@ fn codex(wire: &mut impl Wire, opening: &Opening<'_>, text: &str) -> Result<Turn
                         tokens,
                     })
                 } else {
-                    Err(rpc_failure(Harness::Codex, &turn["error"]))
+                    Err(failure(Harness::Codex, &turn["error"]))
                 };
             }
             _ => {}
@@ -628,33 +937,64 @@ fn claude(wire: &mut impl Wire, opening: &Opening<'_>, text: &str) -> Result<Tur
     }))?;
     loop {
         let message = next(wire)?;
+        if !message["type"].is_string()
+            || message
+                .get("is_error")
+                .is_some_and(|flag| !flag.is_boolean())
+        {
+            return Err(DriveError::Protocol);
+        }
         if message["type"] == "control_request" {
+            if !message["request_id"].is_string() || !message["request"].is_object() {
+                return Err(DriveError::Protocol);
+            }
             claude_control(wire, opening.client, &message)?;
             continue;
         }
         if message["type"] == "system" && message["subtype"] == "init" {
-            opening.started(&text_of(&message["session_id"])?);
+            let session = text_of(&message["session_id"])?;
+            orbist_trace::event!("driver.model", "harness": "claude", "session": session,
+                "model": message["model"].as_str());
+            opening.started(&session);
         }
         if message["type"] != "result" {
             continue;
         }
-        let reply = text_of(&message["result"])?;
-        if message["is_error"] == true {
-            return Err(failure(Harness::Claude, &message, &reply));
+        if message["is_error"] == true
+            || message["subtype"]
+                .as_str()
+                .is_some_and(|s| s.starts_with("error"))
+        {
+            return Err(failure(Harness::Claude, &message));
         }
+        let reply = text_of(&message["result"])?;
         let usage = &message["usage"];
+        let session = text_of(&message["session_id"])?;
+        let input_tokens = usage["input_tokens"].as_u64().unwrap_or_default();
+        let output_tokens = usage["output_tokens"].as_u64().unwrap_or_default();
+        let cache_creation = usage["cache_creation_input_tokens"]
+            .as_u64()
+            .unwrap_or_default();
+        let cache_read = usage["cache_read_input_tokens"]
+            .as_u64()
+            .unwrap_or_default();
+        let tokens = [input_tokens, output_tokens, cache_creation, cache_read]
+            .into_iter()
+            .fold(0, u64::saturating_add);
+        orbist_trace::event!(
+            "driver.usage",
+            "harness": "claude",
+            "session": session,
+            "input_tokens": input_tokens,
+            "output_tokens": output_tokens,
+            "cache_creation_tokens": cache_creation,
+            "cache_read_tokens": cache_read,
+            "total_tokens": tokens,
+        );
         return Ok(Turn {
-            session: text_of(&message["session_id"])?,
+            session,
             reply,
-            tokens: [
-                "input_tokens",
-                "output_tokens",
-                "cache_creation_input_tokens",
-                "cache_read_input_tokens",
-            ]
-            .iter()
-            .filter_map(|field| usage[*field].as_u64())
-            .sum(),
+            tokens,
         });
     }
 }
@@ -672,15 +1012,20 @@ fn acp(wire: &mut impl Wire, opening: &Opening<'_>, text: &str) -> Result<Turn, 
     )?;
     answer(wire, 1, Harness::Antigravity)?;
     let mut params = opening.acp_params();
-    let session = if let Some(session) = opening.resume {
+    let method = if let Some(session) = opening.resume {
         params["sessionId"] = json!(session);
-        call(wire, 2, "session/load", &params)?;
-        answer(wire, 2, Harness::Antigravity)?;
-        session.to_owned()
+        "session/load"
     } else {
-        call(wire, 2, "session/new", &params)?;
-        text_of(&answer(wire, 2, Harness::Antigravity)?["sessionId"])?
+        "session/new"
     };
+    call(wire, 2, method, &params)?;
+    let started = answer(wire, 2, Harness::Antigravity)?;
+    let session = match opening.resume {
+        Some(session) => session.to_owned(),
+        None => text_of(&started["sessionId"])?,
+    };
+    orbist_trace::event!("driver.model", "harness": "antigravity", "session": session,
+        "model": started["models"]["currentModelId"].as_str());
     drive_prompts(wire, opening, session, text)
 }
 
@@ -694,6 +1039,31 @@ fn cancel(wire: &mut impl Wire, session: &str) -> Result<(), DriveError> {
     Ok(wire.send(&json!({ "jsonrpc": "2.0", "method": "session/cancel", "params": params }))?)
 }
 
+fn concurrent_unsupported(error: &Value) -> bool {
+    let message = error["message"]
+        .as_str()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    (message.contains("concurrent")
+        && message.contains("prompt")
+        && [
+            "unsupported",
+            "not supported",
+            "does not support",
+            "not allowed",
+        ]
+        .iter()
+        .any(|s| message.contains(s)))
+        || [
+            "prompt already in progress",
+            "prompt is already in progress",
+            "prompt already active",
+            "prompt is already running",
+        ]
+        .iter()
+        .any(|s| message.contains(s))
+}
+
 fn drive_prompts(
     wire: &mut impl Wire,
     opening: &Opening<'_>,
@@ -702,43 +1072,88 @@ fn drive_prompts(
 ) -> Result<Turn, DriveError> {
     prompt(wire, 3, &session, text)?;
     opening.started(&session);
-    let mut tokens = 0;
+    let mut tokens = 0_u64;
     let mut open = vec![3_u64];
     let mut next_id = 4;
     let mut replacement: Option<String> = None;
-    let mut steered: Vec<(u64, String)> = Vec::new();
+    let mut steer: Option<(u64, String)> = None;
+    let mut concurrent = opening.concurrent;
     let mut reply = String::new();
     while !open.is_empty() {
-        let message = next(wire)?;
-        if acp_permission(wire, opening.client, &message)? || refuse_request(wire, &message)? {
-            continue;
-        }
-        tokens += message["result"]["usage"]["totalTokens"]
-            .as_u64()
-            .unwrap_or_default();
-        let update = &message["params"]["update"];
-        if update["sessionUpdate"] == "agent_message_chunk" {
-            reply.push_str(update["content"]["text"].as_str().unwrap_or_default());
-        }
-        if let Some(id) = message["id"].as_u64().filter(|id| open.contains(id)) {
+        let message = rpc(wire)?;
+        let params = &message["params"];
+        let current = params
+            .get("sessionId")
+            .is_none_or(|id| id == session.as_str());
+        if message.get("method").is_some() {
+            if current && replacement.is_none() && acp_permission(wire, opening.client, &message)? {
+                continue;
+            }
+            if refuse_request(wire, &message)? || !current {
+                continue;
+            }
+            let update = &params["update"];
+            if replacement.is_none()
+                && message["method"] == "session/update"
+                && update["sessionUpdate"] == "agent_message_chunk"
+            {
+                reply.push_str(update["content"]["text"].as_str().unwrap_or_default());
+            }
+        } else {
+            let Some(id) = message["id"].as_u64().filter(|id| open.contains(id)) else {
+                continue;
+            };
             open.retain(|known| *known != id);
+            let steering = steer.take_if(|(known, _)| *known == id);
             if let Some(error) = message.get("error") {
-                let Some((_, rejected)) = steered.iter().find(|(known, _)| *known == id) else {
-                    return Err(rpc_failure(Harness::Antigravity, error));
-                };
-                replacement = Some(rejected.clone());
-                cancel(wire, &session)?;
-            }
-            if let Some(text) = replacement.take_if(|_| open.is_empty()) {
-                prompt(wire, next_id, &session, &text)?;
-                open.push(next_id);
-                next_id += 1;
+                let reason = failure(Harness::Antigravity, error);
+                let cancelled = replacement.is_some()
+                    && (error["code"] == -32800
+                        || matches!(
+                            error["message"].as_str(),
+                            Some("Cancelled" | "Canceled" | "Request cancelled")
+                        ));
+                if let Some((_, rejected)) = steering
+                    && matches!(reason, DriveError::Refused(_))
+                    && concurrent_unsupported(error)
+                {
+                    orbist_trace::event!("driver.steer_fallback", "harness": "antigravity", "session": session);
+                    concurrent = false;
+                    replacement = Some(rejected);
+                    if !open.is_empty() {
+                        cancel(wire, &session)?;
+                    }
+                } else if !cancelled {
+                    return Err(reason);
+                }
+            } else {
+                let result = &message["result"];
+                let reason = result["stopReason"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .ok_or(DriveError::Protocol)?;
+                if reason == "cancelled" && replacement.is_none() {
+                    return Err(DriveError::Refused("cancelled".to_owned()));
+                }
+                tokens = tokens
+                    .saturating_add(result["usage"]["totalTokens"].as_u64().unwrap_or_default());
             }
         }
-        if let Some(text) = opening.steering.and_then(|steering| steering()) {
-            if opening.concurrent {
+        if let Some(text) = replacement.take_if(|_| open.is_empty()) {
+            reply.clear();
+            prompt(wire, next_id, &session, &text)?;
+            open.push(next_id);
+            next_id += 1;
+        } else if !open.is_empty()
+            && replacement.is_none()
+            && steer.is_none()
+            && let Some(text) = opening.steering.and_then(|steering| steering())
+        {
+            orbist_trace::event!("driver.steer", "harness": "antigravity",
+                "session": session, "concurrent": concurrent);
+            if concurrent {
                 prompt(wire, next_id, &session, &text)?;
-                steered.push((next_id, text));
+                steer = Some((next_id, text));
                 open.push(next_id);
                 next_id += 1;
             } else {
@@ -756,18 +1171,32 @@ fn drive_prompts(
 
 fn pi(wire: &mut impl Wire, opening: &Opening<'_>, text: &str) -> Result<Turn, DriveError> {
     wire.send(&json!({ "id": "state", "type": "get_state" }))?;
-    let session = text_of(&response(wire, "state")?["sessionId"])?;
+    let state = response(wire, "state")?;
+    let session = text_of(&state["sessionId"])?;
+    orbist_trace::event!("driver.model", "harness": "pi", "session": session,
+        "model": state["model"]["id"].as_str(), "provider": state["model"]["provider"].as_str());
     wire.send(&json!({ "id": "prompt", "type": "prompt", "message": text }))?;
     response(wire, "prompt")?;
     opening.started(&session);
     let mut reply = String::new();
     loop {
         let message = next(wire)?;
+        if !message["type"].is_string()
+            || message
+                .get("aborted")
+                .is_some_and(|flag| !flag.is_boolean())
+        {
+            return Err(DriveError::Protocol);
+        }
         let update = &message["assistantMessageEvent"];
-        if update["type"] == "text_delta" {
+        if message["type"] == "message_update" && update["type"] == "text_delta" {
             reply.push_str(update["delta"].as_str().unwrap_or_default());
-        } else if update["type"] == "error" {
-            return Err(failure(Harness::Pi, update, "the provider failed"));
+        } else if message["type"] == "message_update" && update["type"] == "error" {
+            return Err(failure(Harness::Pi, &update["error"]));
+        } else if message["type"] == "auto_retry_start"
+            || (message["type"] == "agent_end" && message["willRetry"] == true)
+        {
+            return Err(failure(Harness::Pi, &message));
         } else if message["type"] == "agent_settled" {
             return if message["aborted"] == true {
                 Err(DriveError::Refused("aborted".to_owned()))
@@ -785,14 +1214,20 @@ fn pi(wire: &mut impl Wire, opening: &Opening<'_>, text: &str) -> Result<Turn, D
 fn response(wire: &mut impl Wire, id: &str) -> Result<Value, DriveError> {
     loop {
         let message = next(wire)?;
+        if !message["type"].is_string() {
+            return Err(DriveError::Protocol);
+        }
         if message["type"] != "response" || message["id"] != id {
             continue;
         }
-        return if message["success"] == true {
-            Ok(message["data"].clone())
-        } else {
-            let reason = message["error"].as_str().unwrap_or("unknown error");
-            Err(failure(Harness::Pi, &message, reason))
+        let command = if id == "state" { "get_state" } else { "prompt" };
+        if message.get("command").is_some_and(|name| name != command) {
+            return Err(DriveError::Protocol);
+        }
+        return match message["success"].as_bool() {
+            Some(true) => Ok(message["data"].clone()),
+            Some(false) => Err(failure(Harness::Pi, &message["error"])),
+            None => Err(DriveError::Protocol),
         };
     }
 }
@@ -800,12 +1235,68 @@ fn response(wire: &mut impl Wire, id: &str) -> Result<Value, DriveError> {
 const SILENCE: Duration = Duration::from_secs(600);
 const GLANCE: Duration = Duration::from_millis(200);
 
+const FRAME_LIMIT: u64 = 4 * 1024 * 1024;
+
+pub(super) struct Driver(pub(super) Box<dyn ChildWrapper>);
+
+impl Driver {
+    pub(super) fn spawn(command: Command) -> io::Result<Self> {
+        let mut command = CommandWrap::from(command);
+        #[cfg(unix)]
+        command.wrap(process_wrap::std::ProcessGroup::leader());
+        #[cfg(windows)]
+        command.wrap(process_wrap::std::JobObject);
+        command.spawn().map(Self)
+    }
+
+    pub(super) fn success(&mut self) -> io::Result<Option<bool>> {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        {
+            use rustix::process::{Pid, WaitId, WaitIdOptions as Options, waitid};
+            let flags = Options::NOHANG | Options::EXITED | Options::NOWAIT;
+            let pid = i32::try_from(self.0.id())
+                .ok()
+                .and_then(Pid::from_raw)
+                .ok_or(io::ErrorKind::InvalidInput)?;
+            Ok(waitid(WaitId::Pid(pid), flags)?.map(|status| status.exit_status() == Some(0)))
+        }
+        #[cfg(windows)]
+        {
+            Ok(self.0.try_wait()?.map(|status| status.success()))
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+        Ok(None)
+    }
+}
+
+impl Drop for Driver {
+    fn drop(&mut self) {
+        if self.0.kill().is_err() {
+            drop(self.0.inner_mut().kill());
+            drop(self.0.wait());
+        }
+    }
+}
+
 pub struct Process {
-    child: Box<dyn ChildWrapper>,
-    input: ChildStdin,
-    output: Receiver<Value>,
+    driver: Driver,
+    input: SyncSender<Vec<u8>>,
+    written: Receiver<io::Result<()>>,
+    output: Receiver<io::Result<Vec<u8>>>,
     stop: Arc<AtomicBool>,
     checkout: Reservation,
+}
+
+fn read_frame(reader: &mut impl BufRead) -> io::Result<Vec<u8>> {
+    let mut frame = Vec::new();
+    reader.take(FRAME_LIMIT + 1).read_until(b'\n', &mut frame)?;
+    if frame.is_empty() {
+        return Err(io::ErrorKind::UnexpectedEof.into());
+    }
+    if frame.pop() != Some(b'\n') || frame.is_empty() {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    Ok(frame)
 }
 
 impl Process {
@@ -841,28 +1332,36 @@ impl Process {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
-        let mut command = CommandWrap::from(command);
-        #[cfg(unix)]
-        command.wrap(process_wrap::std::ProcessGroup::leader());
-        #[cfg(windows)]
-        command.wrap(process_wrap::std::JobObject);
         check()?;
-        let mut child = command.spawn()?;
-        let (Some(input), Some(output)) = (child.stdin().take(), child.stdout().take()) else {
-            drop(child.kill());
-            return Err(io::Error::from(io::ErrorKind::BrokenPipe));
+        let mut driver = Driver::spawn(command)?;
+        let (Some(mut input), Some(output)) = (driver.0.stdin().take(), driver.0.stdout().take())
+        else {
+            return Err(io::ErrorKind::BrokenPipe.into());
         };
-        let (messages, received) = channel();
-        thread::spawn(move || {
-            BufReader::new(output)
-                .lines()
-                .map_while(Result::ok)
-                .filter_map(|line| serde_json::from_str(&line).ok())
-                .try_for_each(|message| messages.send(message))
-        });
+        let (messages, received) = sync_channel(8);
+        thread::Builder::new().spawn(move || {
+            let mut reader = BufReader::new(output);
+            loop {
+                let frame = read_frame(&mut reader);
+                let failed = frame.is_err();
+                if messages.send(frame).is_err() || failed {
+                    break;
+                }
+            }
+        })?;
+        let (send, frames) = sync_channel::<Vec<u8>>(1);
+        let (ack, written) = sync_channel(1);
+        thread::Builder::new().spawn(move || {
+            for frame in frames {
+                if ack.send(input.write_all(&frame)).is_err() {
+                    break;
+                }
+            }
+        })?;
         Ok(Self {
-            child,
-            input,
+            driver,
+            input: send,
+            written,
             output: received,
             stop,
             checkout,
@@ -876,37 +1375,58 @@ impl Process {
 
     #[must_use]
     pub fn id(&self) -> u32 {
-        self.child.id()
+        self.driver.0.id()
+    }
+
+    fn wait<T>(&mut self, channel: impl Fn(&Self) -> &Receiver<io::Result<T>>) -> io::Result<T> {
+        let deadline = Instant::now() + SILENCE;
+        while Instant::now() < deadline {
+            if self.stop.load(Ordering::SeqCst) {
+                orbist_trace::event!("driver.interrupted", "reason": "stopped");
+                return Err(io::Error::other("stopped"));
+            }
+            match channel(self).recv_timeout(GLANCE) {
+                Ok(result) => return result,
+                Err(RecvTimeoutError::Timeout) if self.driver.success()?.is_none() => {}
+                _ => {
+                    return channel(self)
+                        .try_recv()
+                        .unwrap_or_else(|_| Err(io::ErrorKind::UnexpectedEof.into()));
+                }
+            }
+        }
+        orbist_trace::event!("driver.interrupted", "reason": "timeout");
+        Err(io::ErrorKind::TimedOut.into())
     }
 }
 
 impl Wire for Process {
     fn send(&mut self, message: &Value) -> io::Result<()> {
-        writeln!(self.input, "{message}")?;
-        self.input.flush()
+        if self.stop.load(Ordering::SeqCst) {
+            return Err(io::Error::other("stopped"));
+        }
+        let mut frame = serde_json::to_vec(message)?;
+        if frame.len() as u64 > FRAME_LIMIT {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        frame.push(b'\n');
+        self.input
+            .try_send(frame)
+            .map_err(|_| io::ErrorKind::BrokenPipe)?;
+        self.wait(|process| &process.written)
     }
 
     fn receive(&mut self) -> io::Result<Option<Value>> {
-        let deadline = Instant::now() + SILENCE;
-        while Instant::now() < deadline {
-            if self.stop.load(Ordering::SeqCst) {
-                return Err(io::Error::other("stopped"));
-            }
-            match self.output.recv_timeout(GLANCE) {
-                Ok(message) => return Ok(Some(message)),
-                Err(RecvTimeoutError::Disconnected) => return Ok(None),
-                Err(RecvTimeoutError::Timeout) => {}
-            }
+        let frame = match self.wait(|process| &process.output) {
+            Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => return Ok(None),
+            result => result?,
+        };
+        let message: Value =
+            serde_json::from_slice(&frame).map_err(|_| io::ErrorKind::InvalidData)?;
+        if !message.is_object() {
+            return Err(io::ErrorKind::InvalidData.into());
         }
-        Err(io::Error::from(io::ErrorKind::TimedOut))
-    }
-}
-
-impl Drop for Process {
-    fn drop(&mut self) {
-        if self.child.kill().is_err() {
-            drop(self.child.wait());
-        }
+        Ok(Some(message))
     }
 }
 
@@ -1082,7 +1602,7 @@ mod cutoff_tests {
         )?;
         for harness in [Harness::Codex, Harness::Pi] {
             assert!(matches!(
-                rpc_failure(harness, &reply["error"]),
+                failure(harness, &reply["error"]),
                 DriveError::Refused(_)
             ));
         }

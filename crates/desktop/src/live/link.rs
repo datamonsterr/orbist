@@ -1,14 +1,14 @@
+mod trace;
+
 use std::{
     io::{self, Read, Write},
-    os::unix::net::UnixStream,
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
         mpsc::{Receiver, RecvTimeoutError, Sender, channel},
     },
     thread,
-    time::{Duration, Instant},
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use orbist_domain::projects::NavigationTarget;
@@ -24,7 +24,47 @@ use orbist_system1::{Scope as System1Scope, Snapshot as System1Snapshot};
 use super::cards::CardProjection;
 use super::outbox::Outbox;
 
+#[cfg(unix)]
 pub(super) const SOCKET: &str = "local.sock";
+#[cfg(windows)]
+pub(super) const SOCKET: &str = "local.pipe";
+
+#[cfg(unix)]
+type Stream = std::os::unix::net::UnixStream;
+#[cfg(windows)]
+type Stream = interprocess::os::windows::named_pipe::DuplexPipeStream<
+    interprocess::os::windows::named_pipe::pipe_mode::Bytes,
+>;
+
+#[cfg(unix)]
+fn connect(socket: &Path) -> io::Result<Stream> {
+    orbist_trace::skip!(
+        "callers record desktop.request_failed, desktop.sync_failed, or desktop.service_restarting without exposing the local socket path"
+    );
+    Stream::connect(socket)
+}
+
+#[cfg(windows)]
+fn connect(socket: &Path) -> io::Result<Stream> {
+    orbist_trace::skip!(
+        "callers record desktop.request_failed, desktop.sync_failed, or desktop.service_restarting without exposing the local pipe path"
+    );
+    let name = std::fs::read_to_string(socket)?;
+    Stream::connect_by_path(name.trim())
+}
+
+#[cfg(unix)]
+fn set_timeouts(stream: &Stream, timeout: Duration) -> io::Result<()> {
+    orbist_trace::skip!("call propagates timeout errors to Worker::request and Worker::step");
+    stream.set_read_timeout(Some(timeout))?;
+    stream.set_write_timeout(Some(timeout))
+}
+
+#[cfg(windows)]
+fn set_timeouts(_stream: &Stream, _timeout: Duration) -> io::Result<()> {
+    orbist_trace::skip!("Windows named pipes do not configure per-stream timeouts here");
+    Ok(())
+}
 const PATIENCE: Duration = Duration::from_secs(35);
 const TICK: Duration = Duration::from_secs(2);
 const LONGEST_WAIT: Duration = Duration::from_secs(30);
@@ -41,7 +81,8 @@ pub struct Found {
 
 pub type Start = Box<dyn FnMut() -> anyhow::Result<Found> + Send>;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, strum_macros::AsRefStr)]
+#[strum(serialize_all = "snake_case")]
 pub(super) enum State {
     #[default]
     Connecting,
@@ -74,18 +115,28 @@ pub(super) struct Mirror {
     minutes: Option<u64>,
 }
 
+impl Mirror {
+    fn transition(&mut self, state: State) {
+        if self.state != state {
+            orbist_trace::event!("desktop.connection_changed", "from": self.state.as_ref(),
+                "state": state.as_ref(), "remote": self.remote, "fallback": self.fallback.is_some());
+            self.state = state;
+        }
+    }
+}
+
 fn held(mirror: &Mutex<Mirror>) -> MutexGuard<'_, Mirror> {
     mirror.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn send(stream: &mut UnixStream, request: &LocalRequest) -> io::Result<()> {
+fn send(stream: &mut Stream, request: &LocalRequest) -> io::Result<()> {
     let frame = serde_json::to_vec(request)?;
     let length = u32::try_from(frame.len()).map_err(io::Error::other)?;
     stream.write_all(&length.to_be_bytes())?;
     stream.write_all(&frame)
 }
 
-fn receive(stream: &mut UnixStream) -> io::Result<LocalReply> {
+fn receive(stream: &mut Stream) -> io::Result<LocalReply> {
     let mut length = [0; 4];
     stream.read_exact(&mut length)?;
     let length = u64::from(u32::from_be_bytes(length));
@@ -95,29 +146,38 @@ fn receive(stream: &mut UnixStream) -> io::Result<LocalReply> {
 }
 
 fn call(socket: &Path, request: &LocalRequest) -> io::Result<LocalReply> {
-    let mut stream = UnixStream::connect(socket)?;
-    stream.set_read_timeout(Some(PATIENCE))?;
-    stream.set_write_timeout(Some(PATIENCE))?;
+    orbist_trace::skip!(
+        "Worker::request records desktop.request_failed and Worker::step records desktop.sync_failed"
+    );
+    let mut stream = connect(socket)?;
+    set_timeouts(&stream, PATIENCE)?;
     send(&mut stream, request)?;
     receive(&mut stream)
 }
 
 pub(super) fn stop(socket: &Path) {
-    let Ok(mut stream) = UnixStream::connect(socket) else {
+    orbist_trace::skip!(
+        "Worker::restart and service shutdown callers record the restart lifecycle event"
+    );
+    let Ok(mut stream) = connect(socket) else {
         return;
     };
+    #[cfg(unix)]
     stream.set_read_timeout(Some(PATIENCE)).ok();
     if send(&mut stream, &LocalRequest::Shutdown).is_ok() {
         stream.read_to_end(&mut Vec::new()).ok();
     }
     let deadline = Instant::now() + LINGER;
-    while UnixStream::connect(socket).is_ok() && Instant::now() < deadline {
+    while connect(socket).is_ok() && Instant::now() < deadline {
         thread::sleep(Duration::from_millis(20));
     }
 }
 
 pub(super) fn answers(directory: &Path) -> bool {
-    UnixStream::connect(directory.join(SOCKET)).is_ok()
+    orbist_trace::skip!(
+        "liveness probe whose failure is recorded by Worker::step as desktop.connect_failed"
+    );
+    connect(&directory.join(SOCKET)).is_ok()
 }
 
 fn drawn(view: Option<&LocalView>) -> Option<LocalView> {
@@ -154,14 +214,23 @@ fn queue(outbox: &Mutex<Outbox>) -> MutexGuard<'_, Outbox> {
     outbox.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+#[cfg(windows)]
+fn probe(socket: &Path, _timeout: Duration) -> ProbeOutcome {
+    orbist_trace::skip!(
+        "A named pipe cannot bound a read on wake, so only test connection failure"
+    );
+    match connect(socket) {
+        Ok(_) => ProbeOutcome::Inconclusive,
+        Err(_) => ProbeOutcome::Dead,
+    }
+}
+
+#[cfg(unix)]
 fn probe(socket: &Path, timeout: Duration) -> ProbeOutcome {
-    let Ok(mut stream) = UnixStream::connect(socket) else {
+    let Ok(mut stream) = connect(socket) else {
         return ProbeOutcome::Dead;
     };
-    if stream.set_read_timeout(Some(timeout)).is_err()
-        || stream.set_write_timeout(Some(timeout)).is_err()
-        || send(&mut stream, &LocalRequest::View).is_err()
-    {
+    if set_timeouts(&stream, timeout).is_err() || send(&mut stream, &LocalRequest::View).is_err() {
         return ProbeOutcome::Dead;
     }
     match receive(&mut stream) {
@@ -244,6 +313,7 @@ struct Worker {
     clock: Clock,
     jitter: fn() -> f64,
     owed: Option<Duration>,
+    trace: Option<trace::Subscription>,
 }
 
 impl Worker {
@@ -266,10 +336,12 @@ impl Worker {
             clock: Clock::new(Box::new(system_ms)),
             jitter: jitter_sample,
             owed: None,
+            trace: None,
         }
     }
 
     fn run(mut self) {
+        orbist_trace::event!("desktop.link_started");
         let mut due = Instant::now();
         loop {
             let slice = due
@@ -283,7 +355,7 @@ impl Worker {
                         .as_ref()
                         .is_some_and(|socket| socket.parent() != Some(&own))
                     {
-                        self.socket = None;
+                        self.disconnect();
                     }
                     self.retry = PeerRetryOwner::new();
                     self.restart();
@@ -302,6 +374,7 @@ impl Worker {
                     continue;
                 }
                 Ok(Job::Stop(done)) => {
+                    self.trace = None;
                     done.send(()).ok();
                     return;
                 }
@@ -317,7 +390,10 @@ impl Worker {
                         continue;
                     }
                 }
-                Err(RecvTimeoutError::Disconnected) => return,
+                Err(RecvTimeoutError::Disconnected) => {
+                    self.trace = None;
+                    return;
+                }
             }
             due = Instant::now() + self.step();
         }
@@ -334,11 +410,11 @@ impl Worker {
     }
 
     fn mark_lost(&mut self) {
-        self.socket = None;
+        self.disconnect();
         let mut mirror = held(&self.mirror);
         mirror.cards.disconnected();
         if mirror.state != State::Lost {
-            mirror.state = State::Lost;
+            mirror.transition(State::Lost);
             mirror.version += 1;
         }
     }
@@ -390,6 +466,7 @@ impl Worker {
                 Ok(reply)
             }
             Err(error) => {
+                orbist_trace::event!("desktop.request_failed", "error": error.kind().to_string());
                 self.mark_lost();
                 self.owed = Some(self.lost());
                 Err(error.to_string())
@@ -444,14 +521,22 @@ impl Worker {
         }
     }
 
+    fn disconnect(&mut self) {
+        orbist_trace::skip!("Dropping the subscription records trace.link.detached");
+        self.trace = None;
+        self.socket = None;
+    }
+
     fn restart(&mut self) {
+        orbist_trace::event!("desktop.service_restarting");
+        self.trace = None;
         if let Some(socket) = self.socket.take() {
             stop(&socket);
         }
         self.retry = PeerRetryOwner::new();
         let mut mirror = held(&self.mirror);
         mirror.cards.disconnected();
-        mirror.state = State::Restarting;
+        mirror.transition(State::Restarting);
         mirror.fallback = None;
         mirror.remote = false;
         mirror.version += 1;
@@ -463,6 +548,7 @@ impl Worker {
                 Ok(found) => {
                     let socket = found.directory.join(SOCKET);
                     self.watch(socket.clone());
+                    self.trace = trace::attach(&socket);
                     self.socket = Some(socket);
                     self.retry.on_connected(self.clock.mono_ms());
                     let mut mirror = held(&self.mirror);
@@ -473,26 +559,34 @@ impl Worker {
                     mirror.version += 1;
                 }
                 Err(error) => {
+                    let wait = self.lost();
+                    orbist_trace::event!("desktop.connect_failed", "retry_ms": wait.as_millis());
                     eprintln!("Cannot reach the Orbist service: {error:#}");
                     let mut mirror = held(&self.mirror);
                     mirror.refused = Some(format!("{error:#}"));
                     mirror.version += 1;
                     drop(mirror);
-                    return self.lost();
+                    return wait;
                 }
             }
         }
         match self.flush().and_then(|()| self.sync()) {
             Ok(()) => TICK,
             Err(error) => {
+                let wait = self.lost();
+                orbist_trace::event!("desktop.sync_failed", "error": error.kind().to_string(),
+                    "retry_ms": wait.as_millis());
                 eprintln!("Lost the Orbist service: {error}");
                 self.mark_lost();
-                self.lost()
+                wait
             }
         }
     }
 
     fn sync(&self) -> io::Result<()> {
+        orbist_trace::skip!(
+            "Initial snapshot and subsequent transitions already cover view changes"
+        );
         let Some(socket) = &self.socket else {
             return Err(io::ErrorKind::NotConnected.into());
         };
@@ -553,7 +647,10 @@ impl Worker {
             mirror.minutes = minutes;
             mirror.version += 1;
         }
-        mirror.state = State::Connected;
+        if mirror.state != State::Connected && orbist_trace::enabled() {
+            trace::snapshot(&view);
+        }
+        mirror.transition(State::Connected);
         mirror.view = Some(*view);
         mirror.records = records;
         mirror.system1 = system1;
@@ -564,9 +661,12 @@ impl Worker {
     }
 
     fn watch(&self, socket: PathBuf) {
+        orbist_trace::skip!(
+            "watch notifications wake Worker::step, which records desktop.connection_changed and desktop.sync_failed"
+        );
         let sender = self.sender.clone();
         thread::spawn(move || {
-            let watched = UnixStream::connect(socket).and_then(|mut stream| {
+            let watched = connect(&socket).and_then(|mut stream| {
                 send(&mut stream, &LocalRequest::Watch)?;
                 loop {
                     receive(&mut stream)?;
@@ -611,6 +711,7 @@ pub(super) struct Link {
 
 impl Link {
     pub(super) fn new(start: Start, unsent: PathBuf) -> anyhow::Result<Self> {
+        orbist_trace::skip!("Worker::run records startup after the thread starts");
         let outbox = Arc::new(Mutex::new(Outbox::load(unsent)));
         let cards = CardProjection::new()?;
         let mirror = Arc::new(Mutex::new(Mirror {
@@ -706,7 +807,7 @@ impl Link {
         {
             let mut mirror = held(&self.mirror);
             mirror.cards.disconnected();
-            mirror.state = State::Restarting;
+            mirror.transition(State::Restarting);
             mirror.remote = false;
             mirror.version += 1;
         }
@@ -739,10 +840,7 @@ impl Drop for Link {
 
 #[cfg(test)]
 mod tests {
-    use std::{
-        os::unix::net::UnixListener,
-        sync::atomic::{AtomicU64, Ordering},
-    };
+    use std::sync::atomic::{AtomicU64, Ordering};
 
     use orbist_remote::paths::{REOPEN_BURST, retry_delay};
 
@@ -862,11 +960,12 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_wake_keeps_a_service_that_has_not_answered_yet() -> anyhow::Result<()> {
         let directory = tempfile::tempdir()?;
         let socket = directory.path().join(SOCKET);
-        let _listener = UnixListener::bind(&socket)?;
+        let _listener = std::os::unix::net::UnixListener::bind(&socket)?;
         let mut worker = worker(missing(directory.path()), directory.path())?;
         let skew = skewed(&mut worker);
         worker.socket = Some(socket);

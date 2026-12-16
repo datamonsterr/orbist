@@ -89,15 +89,32 @@ pub fn submit(
             let (kind, text, problem) = match capture {
                 Capture::Typed(text) => (TurnKind::Typed, text, Unusable::Empty),
                 Capture::Spoken(text) => (TurnKind::Recorded, text, Unusable::Empty),
-                Capture::Silence => return Err(SubmitError::Unusable(Unusable::Silence)),
+                Capture::Silence => {
+                    orbist_trace::event!(
+                        "task.rejected",
+                        "conversation": ask.target.conversation().0,
+                        "reason": "silence",
+                    );
+                    return Err(SubmitError::Unusable(Unusable::Silence));
+                }
                 Capture::FailedTranscription { partial } => {
                     if !partial.trim().is_empty() {
                         save_draft(home, ask.target, partial)?;
                     }
+                    orbist_trace::event!(
+                        "task.rejected",
+                        "conversation": ask.target.conversation().0,
+                        "reason": "transcription",
+                    );
                     return Err(SubmitError::Unusable(Unusable::Transcription));
                 }
             };
             if text.trim().is_empty() {
+                orbist_trace::event!(
+                    "task.rejected",
+                    "conversation": ask.target.conversation().0,
+                    "reason": "empty",
+                );
                 return Err(SubmitError::Unusable(problem));
             }
             accept(home, &ask, kind, text, command).map(Some)
@@ -117,6 +134,11 @@ fn accept(
         return if accepted.command == *command {
             Ok(accepted.receipt)
         } else {
+            orbist_trace::event!(
+                "task.rejected",
+                "conversation": ask.target.conversation().0,
+                "reason": "reused",
+            );
             Err(SubmitError::Reused)
         };
     }
@@ -150,6 +172,18 @@ fn accept(
             journal::delete(draft_key(ask.target)),
         ],
     )?;
+    orbist_trace::event!(
+        "chat.user",
+        "task": task.id.0,
+        "conversation": conversation,
+        "kind": match kind {
+            TurnKind::Typed => "typed",
+            TurnKind::Recorded => "spoken",
+        },
+        "principal": ask.principal,
+        "revision": number,
+        "text": text,
+    );
     Ok(receipt)
 }
 

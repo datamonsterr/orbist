@@ -123,6 +123,8 @@ Retain documented diagnostics, opt-in sharing, developer/alpha Observe, freeze r
 Compare representative output from scrubbed fixtures and verify normal runs keep development-only controls hidden.
 Use developer tooling to verify behavior with reproducible inputs.
 
+Start the desktop or a headless node with `--debug` to record a private local timeline. Each launch prints a random trace ID. Correlate desktop interactions and local service events with accepted chats, tasks, agent sessions, model choices, approvals, interruptions, recovery and machine health. Use [debug-trace](../scripts/debug-trace) to inspect events and gaps by ID, including after an abrupt stop. Keep tracing off by default. Exclude credentials, unsent drafts, raw tool payloads and environment dumps. Traces stay outside saved application state and diagnostic uploads. Require a trace event or an explicit reason for skipping each new or changed runtime Rust function.
+
 ## New Orbist behavior
 
 <a id="n01"></a>
@@ -169,6 +171,8 @@ Apply task/project/device preferences only within those limits.
 Change a tool version, MCP server, skill and environment setting while a worker is offline and submit a competing edit. Verify the last applied revision stays visible, conflicts have a clear outcome, authorized settings converge on reconnect and dependent work waits for the required revision.
 
 Orbist owns the orchestrator and native CLI drivers. Isolate credentials per account on macOS, Linux and Windows.
+Give managed processes private home and configuration paths. Keep unrelated credentials, provider selectors and wrapper session tokens out of probes and MCP children. Preserve only explicitly selected host logins. Never infer the active account from a stale fallback marker.
+Resolve drivers from absolute search directories. After a driver change refresh discovery and hold vanished model choices for explicit reselection. Bound stdio frames, reject malformed replies, correlate requests and stop owned children on exit. Distinguish authentication expiry, rate limits and protocol failures before retrying or steering. See [provider recovery](external-providers.md).
 
 - Run Codex through `codex app-server` with a separate `CODEX_HOME` per account. Use Codex sign-in instead of Pi OAuth.
 - Run Claude Code with a separate `CLAUDE_CONFIG_DIR` per account.
@@ -190,10 +194,12 @@ Keep the conversation and draft open. Share only non-secret session state where 
 Default each multi-account provider, including Antigravity, to `spread` across the user's own accounts. Offer `one_active` per provider to limit execution to one active account at a time.
 
 Authenticate once. Delegate only the required scope and lifetime when supported, or execute remotely at the signed-in host. For a fresh headless login, complete the provider’s browser or device flow on a trusted screen. Verify the intended account and target before binding. Expiry or cancellation leaves no grant.
-Prefer the OS keyring with sealed local files as fallback. A locked keyring must never expose an older copy. Resolve references only for the authorized subprocess. Keep raw values out of model context, tool output, inherited environments of unrelated processes and synced configuration. Lock the vault and verify dependent work waits.
+Use the native vault or a selected external secret manager. Prefer the OS keyring with sealed local files as fallback. A locked keyring must never expose an older copy. Resolve references only for the authorized subprocess. Keep raw values out of model context, tool output, inherited environments of unrelated processes and synced configuration. Lock the vault and verify dependent work waits.
+Retry native access after recovery. A locked store, timeout, unreadable record or failed authentication must never authorize key generation. Seal local fallback values per device and name, preserve the authoritative copy through migration and prevent stale credentials from reappearing after removal. Verify that concurrent first use converges on one System 1 spill key.
 
 Import existing local CLI sign-ins without copying live tokens between computers. Credentials remain with the authorized device or secret custodian.
 Keep rotating OAuth credentials on one holder. Run work where the credential lives or authenticate afresh. Never transfer OAuth credentials with a lease, task or checkpoint.
+For portable OAuth accounts with rotating refresh tokens, allow at most one holder machine. Accept refresh completion only for the current holder, epoch and attempt, including after restart. Transfer the lease atomically only when idle, fence the old epoch and never clone tokens. If the provider cannot safely transfer custody, keep execution at the holder or require fresh authentication.
 Keep device-bound accounts (`system`, OS-keychain-only and enterprise-bound sign-ins) on their origin machine. Pull eligible work there.
 Prefer running near an existing sign-in. Show accounts once with their eligible machines. Test a separately authenticated account on a second authorized worker and a device-bound account that must stay on its original machine. Withhold a required grant and verify the task routes to an eligible machine or waits. Revoke a device and reject subsequent access, including after reconnect. Ignore delayed installation receipts from a removed worker and keep the pending revision visible.
 Revoke a grant, rotate affected credentials and reject stale leases and offline writes on reconnect under [N10](#n10). A remote peer receives account references, environment settings and authority scoped to the approved work. Run the same operation under Personal, Worker and Restricted profiles. Verify Personal can use authorized personal settings, Worker gets settings scoped to its assignment, and Restricted honors the narrower explicit grants.

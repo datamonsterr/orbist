@@ -32,10 +32,11 @@ impl Store {
                 return Err(unavailable(()));
             }
         }
-        let mut builder = fs::DirBuilder::new();
         #[cfg(unix)]
-        builder.mode(0o700);
-        match builder.create(dir) {
+        let created = fs::DirBuilder::new().mode(0o700).create(dir);
+        #[cfg(not(unix))]
+        let created = fs::create_dir(dir);
+        match created {
             Ok(()) => {}
             Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
             Err(err) => return Err(unavailable(err)),
@@ -181,10 +182,11 @@ impl Store {
 impl Store {
     pub(super) fn master(&self, create: bool) -> Result<Zeroizing<Vec<u8>>, VaultError> {
         use sha2::{Digest, Sha256};
-        let id = format!(
-            "{:x}",
-            Sha256::digest(self.dir.as_os_str().as_encoded_bytes())
-        );
+        use std::fmt::Write as _;
+        let mut id = String::with_capacity(64);
+        for byte in Sha256::digest(self.dir.as_os_str().as_encoded_bytes()) {
+            write!(id, "{byte:02x}").map_err(unavailable)?;
+        }
         let entry = keyring::Entry::new("orbist-vault-key", &id).map_err(unavailable)?;
         match entry.get_secret() {
             Ok(key) => Ok(Zeroizing::new(key)),

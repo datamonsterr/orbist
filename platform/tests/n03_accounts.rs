@@ -73,6 +73,7 @@ fn concurrent(
                     let mut launch =
                         native_launch(harness, &home).ok_or("native driver missing")?;
                     assert!(launch.secret.is_none());
+                    assert!(launch.is_managed());
                     if harness == Harness::Antigravity {
                         assert_eq!(
                             launch.arguments,
@@ -297,7 +298,7 @@ fn interrupt_token_move() -> Result {
         for (device, epoch, valid) in [("left", 1, !committed), ("right", 2, committed)] {
             let refresh = begin_refresh(&mut recovered, "user", device, epoch);
             if valid {
-                refresh?;
+                let attempt = refresh?;
                 if env::var("ORBIST_KEYRING").as_deref() == Ok("1") {
                     let key = format!("orbist-test-{}-{device}", std::process::id());
                     Keyring.store(&key, &SecretString::from("rotated"))?;
@@ -305,7 +306,7 @@ fn interrupt_token_move() -> Result {
                     Keyring.remove(&key)?;
                     assert!(found.is_some());
                 }
-                finish_refresh(&mut recovered, "user")?;
+                finish_refresh(&mut recovered, &attempt)?;
             } else {
                 assert!(matches!(refresh, Err(LeaseError::Stale)));
             }

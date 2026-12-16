@@ -2,6 +2,7 @@
   "id": "J12",
   "title": "Desktop UI/UX walk (GPUI stage, keyboard, cards, rails, Devices)",
   "spec_cases": [
+    "I01",
     "I02",
     "N01"
   ],
@@ -72,7 +73,7 @@
       "id": "live-desktop",
       "action": "exec",
       "host": "thinkbook",
-      "description": "Capture the installed desktop on Wayland.",
+      "description": "Verify fresh onboarding in the installed Orbist window on isolated thinkbook without Git or legacy data.",
       "command": [
         "{hosts_dir}/screenshot",
         "thinkbook",

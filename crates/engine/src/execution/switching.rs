@@ -116,5 +116,16 @@ pub fn switch_login(
         next.session = format!("session-{agent}-{}", target.account);
     }
     keep_session(journal, agent, &next)?;
+    orbist_trace::event!(
+        "session.switched",
+        "agent": agent,
+        "mode": mode,
+        "from_account": held.account,
+        "to_account": target.account,
+        "from_provider": current.provider,
+        "to_provider": target.provider,
+        "moved": moves,
+        "session": next.session,
+    );
     Ok(next)
 }

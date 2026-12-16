@@ -597,7 +597,7 @@ def render_brief_markdown(
             "3. Do NOT inspect any repository source code, internal design notes, or test harness scripts.",
             "4. Run EVERY host command through the command shim so the transcript records exact inputs and outputs.",
             (
-                "5. Capture a screenshot with the screenshot helper on every visible desktop or phone state change."
+                "5. Prefer CLI. Never send keyboard or mouse input to the shared desktop unless doctor explicitly reports a dedicated session. Use only the screenshot helper. Skip refused captures. Capture a screenshot with the screenshot helper on every visible desktop or phone state change."
                 if has_gui_host
                 else "5. Target hosts are headless containers; screenshots are not required unless a desktop/phone host is targeted."
             ),

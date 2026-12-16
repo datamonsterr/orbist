@@ -1,7 +1,10 @@
 use std::{
     path::{Path, PathBuf},
-    sync::{Arc, atomic::AtomicBool},
-    time::{SystemTime, UNIX_EPOCH},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Instant, SystemTime, UNIX_EPOCH},
 };
 
 use orbist_domain::{projects::NavigationTarget, recovery::RecoveryState, tasks::TaskId};
@@ -76,6 +79,15 @@ pub struct Setup<'a> {
 impl Setup<'_> {
     fn logins(&self) -> PathBuf {
         self.data.join("logins")
+    }
+
+    fn native(&self, run: &Run, harness: Harness) -> Option<NativeLaunch> {
+        orbist_trace::skip!("run.started records the harness without exposing login paths");
+        if run.account == format!("system-{}", run.provider) {
+            NativeLaunch::system(harness)
+        } else {
+            native_launch(harness, &self.logins().join(&run.account))
+        }
     }
 
     fn installed(&self) -> Vec<Harness> {
@@ -186,18 +198,23 @@ fn requeue(
     source: Option<checkpoints::Restart>,
     attempt: Option<orbist_store::Change>,
 ) -> Result<(), ReplicaError> {
+    let restart_pending = source.is_some();
     let mut changes = queue_changes(task, source)?;
     changes.extend(attempt);
-    journal.record(&changes)
+    journal.record(&changes)?;
+    orbist_trace::event!("run.queued", "task": task, "restart": restart_pending);
+    Ok(())
 }
 
 pub fn dispatch_recovery(journal: &mut impl Durable, task: &str) -> Result<(), ReplicaError> {
     let start = execution::service_starts(journal)?.len() - 1;
-    if execution::tracked_attempt(journal, task)?.is_some_and(|known| known.interrupted_in(start))
+    if let Some(known) =
+        execution::tracked_attempt(journal, task)?.filter(|known| known.interrupted_in(start))
         && !execution::assignment(journal, task)?.is_some_and(|held| held.held)
         && let Ok(attempt) = execution::recovery_change(journal, task, RecoveryState::Interrupted)?
     {
         requeue(journal, task, None, Some(attempt))?;
+        orbist_trace::event!("recovery.dispatched", "task": task, "start": start, "has_point": known.point.is_some());
     }
     Ok(())
 }
@@ -321,7 +338,19 @@ fn recover_run(home: &mut Coordinator, mut run: Run, answered: bool) -> Result<(
         }
     };
     let source = checkpoints::restart_source(home, &run)?;
-    requeue(&mut Journal(home), &run.task, source, attempt)
+    let has_checkpoint = source.is_some();
+    requeue(&mut Journal(home), &run.task, source, attempt)?;
+    if !answered {
+        orbist_trace::event!("recovery.dispatched", "task": run.task, "has_point": known.is_some_and(|a| a.point.is_some()));
+    }
+    orbist_trace::event!(
+        "run.recovered",
+        "task": run.task,
+        "account": run.account,
+        "provider": run.provider,
+        "has_checkpoint": has_checkpoint,
+    );
+    Ok(())
 }
 
 fn hold_recovery(
@@ -422,6 +451,7 @@ pub fn choose_login(
     let held = execution::agent_session(&Journal(home), agent)?;
     if held.is_some_and(|session| session.confirmed.is_some()) {
         execution::switch_login(&mut Journal(home), agent, mode)?;
+        orbist_trace::event!("login.selected", "agent": agent, "mode": mode, "switched": true);
     } else {
         let login = execution::resolve_mode(&Journal(home), mode)?;
         let session = execution::AgentSession {
@@ -430,6 +460,7 @@ pub fn choose_login(
             ..execution::AgentSession::default()
         };
         execution::keep_session(&mut Journal(home), agent, &session)?;
+        orbist_trace::event!("login.selected", "agent": agent, "mode": mode, "switched": false);
     }
     for task in execution::held_assignments(&Journal(home))? {
         if task_of(home, &task)?.is_some_and(|held| held.target.conversation().0 == agent) {
@@ -491,15 +522,25 @@ pub fn task_of(home: &Coordinator, id: &str) -> Result<Option<work::Task>, Repli
 
 fn refuse(home: &mut Coordinator, run: Run, reason: &str) -> Result<(), ReplicaError> {
     let detail = scrubbed(reason);
-    save(
-        home,
-        &Run {
-            state: RunState::Failed,
-            detail,
-            ended: now(),
-            ..run
-        },
-    )
+    let ended = now();
+    let failed = Run {
+        state: RunState::Failed,
+        detail,
+        ended,
+        ..run
+    };
+    save(home, &failed)?;
+    orbist_trace::event!(
+        "run.failed",
+        "task": failed.task,
+        "account": failed.account,
+        "provider": failed.provider,
+        "stage": if failed.started == 0 { "prepare" } else { "drive" },
+        "stopped": reason == "stopped",
+        "reason": (failed.started == 0).then_some(&failed.detail),
+        "duration_s": (failed.started > 0).then(|| ended.saturating_sub(failed.started)),
+    );
+    Ok(())
 }
 
 pub(super) fn scrubbed(text: &str) -> String {
@@ -556,6 +597,8 @@ pub fn prepare_runs(home: &mut Coordinator, setup: Setup<'_>) -> Result<Vec<Orde
             continue;
         }
         if let Some(order) = prepare(home, setup, &installed, run)? {
+            orbist_trace::event!("run.started", "task": order.task, "harness": order.harness,
+                "resumed": order.resume.is_some(), "has_instructions": order.instructions.is_some());
             orders.push(order);
         }
     }
@@ -748,19 +791,11 @@ fn save_started(
 
 fn apply_native_env(
     native: &mut NativeLaunch,
-    setup: Setup<'_>,
     harness: Harness,
-    account: &str,
     instructions: Option<&str>,
     resume: Option<&str>,
     compress: bool,
 ) {
-    if account.starts_with("system-") {
-        native.environment.clear();
-    }
-    if let Some(path) = setup.programs.search_path().to_str() {
-        native.environment.push(("PATH", path.to_owned()));
-    }
     if let Some(instructions) = instructions {
         *native = native.clone().instructed(harness, instructions);
     }
@@ -906,8 +941,7 @@ fn prepare(
         ..run
     };
     let driver = installed.iter().find(|driver| driver.harness == harness);
-    let native = driver.and_then(|_| native_launch(harness, &setup.logins().join(&launch.account)));
-    let Some(mut native) = native else {
+    let Some(mut native) = driver.and_then(|_| setup.native(&run, harness)) else {
         release(home, setup, &run.task)?;
         let reason = format!("{} is not installed on this computer", run.provider);
         return refuse(home, run, &reason).map(|()| None);
@@ -922,9 +956,7 @@ fn prepare(
     let (switched, resume) = session_target(home, &run)?;
     apply_native_env(
         &mut native,
-        setup,
         harness,
-        &launch.account,
         instructions.as_deref(),
         resume.as_deref(),
         system1.compress,
@@ -980,22 +1012,56 @@ pub fn drive_checked(
     client: &dyn Client,
     check: impl FnOnce() -> std::io::Result<()>,
 ) -> Result<Turn, DriveError> {
-    let mut process = Process::spawn_checked(
-        &order.launch,
-        &order.programs,
-        &order.directory,
-        &order.task,
-        order.stop_switch(),
-        check,
-    )?;
-    let opening = Opening {
-        resume: order.resume.as_deref(),
-        instructions: order.instructions.as_deref(),
-        client: Some(client),
-        servers: &order.servers,
-        ..Opening::in_directory(&order.directory)
-    };
-    converse(order.harness, &mut process, &opening, &order.prompt)
+    let started = Instant::now();
+    orbist_trace::event!(
+        "driver.start",
+        "task": order.task,
+        "harness": order.harness,
+        "resumed": order.resume.is_some(),
+    );
+    let outcome = (|| {
+        let mut process = Process::spawn_checked(
+            &order.launch,
+            &order.programs,
+            &order.directory,
+            &order.task,
+            order.stop_switch(),
+            check,
+        )?;
+        let opening = Opening {
+            resume: order.resume.as_deref(),
+            instructions: order.instructions.as_deref(),
+            client: Some(client),
+            servers: &order.servers,
+            ..Opening::in_directory(&order.directory)
+        };
+        converse(order.harness, &mut process, &opening, &order.prompt)
+    })();
+    let elapsed_ms = started.elapsed().as_millis();
+    match &outcome {
+        Ok(turn) => orbist_trace::event!(
+            "driver.done",
+            "task": order.task,
+            "harness": order.harness,
+            "session": turn.session,
+            "tokens": turn.tokens,
+            "elapsed_ms": elapsed_ms,
+        ),
+        Err(error) => orbist_trace::event!(
+            "driver.error",
+            "task": order.task,
+            "harness": order.harness,
+            "error": match error {
+                DriveError::Refused(_) | DriveError::Other(_) => "provider refused".to_owned(),
+                DriveError::Io(error) => error.kind().to_string(),
+                other => other.to_string(),
+            },
+            "stop_requested": order.stop.load(Ordering::SeqCst),
+            "stopped": matches!(error, DriveError::Io(error) if error.to_string() == "stopped"),
+            "elapsed_ms": elapsed_ms,
+        ),
+    }
+    outcome
 }
 
 pub fn note_session(home: &mut Coordinator, task: &str, session: &str) -> Result<(), ReplicaError> {
@@ -1012,7 +1078,15 @@ pub fn note_session(home: &mut Coordinator, task: &str, session: &str) -> Result
     held.account = run.account;
     session.clone_into(&mut held.session);
     held.confirmed = Some(session.to_owned());
-    execution::keep_session(&mut Journal(home), task, &held)
+    execution::keep_session(&mut Journal(home), task, &held)?;
+    orbist_trace::event!(
+        "run.session",
+        "task": task,
+        "session": session,
+        "account": held.account,
+        "resumed": resumed,
+    );
+    Ok(())
 }
 
 fn forget_session(home: &mut Coordinator, task: &str) -> Result<(), ReplicaError> {
@@ -1020,7 +1094,9 @@ fn forget_session(home: &mut Coordinator, task: &str) -> Result<(), ReplicaError
         return Ok(());
     };
     held.confirmed = None;
-    execution::keep_session(&mut Journal(home), task, &held)
+    execution::keep_session(&mut Journal(home), task, &held)?;
+    orbist_trace::event!("run.session_cleared", "task": task);
+    Ok(())
 }
 
 pub fn publish_report(home: &mut Coordinator, task: &str, body: &str) -> Result<(), ReplicaError> {
@@ -1029,7 +1105,14 @@ pub fn publish_report(home: &mut Coordinator, task: &str, body: &str) -> Result<
         tokens: 0,
         calls: Vec::new(),
     };
-    record_turn(home, task, &observed)
+    record_turn(home, task, &observed)?;
+    orbist_trace::event!(
+        "chat.assistant",
+        "task": task,
+        "kind": "report",
+        "text": observed.message,
+    );
+    Ok(())
 }
 
 pub fn settle_run(
@@ -1102,5 +1185,23 @@ pub fn settle_run(
         journal::put(format!("{RUNS}{task}"), &done)?,
     ];
     changes.extend(execution::finish_change(&Journal(home), task)?);
-    commit(home, &changes)
+    commit(home, &changes)?;
+    orbist_trace::event!("recovery.attempt_finished", "task": task);
+    orbist_trace::event!(
+        "chat.assistant",
+        "task": task,
+        "session": turn.session,
+        "text": done.detail,
+        "tokens": turn.tokens,
+    );
+    orbist_trace::event!(
+        "run.done",
+        "task": task,
+        "account": done.account,
+        "provider": done.provider,
+        "session": turn.session,
+        "tokens": turn.tokens,
+        "duration_s": done.ended.saturating_sub(done.started),
+    );
+    Ok(())
 }

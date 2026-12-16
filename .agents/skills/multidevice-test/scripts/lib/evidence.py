@@ -10,6 +10,7 @@ import tempfile
 from pathlib import Path
 from urllib.parse import quote
 
+from .capture_metadata import window_verified
 from .redaction import REDACTED, redact_structure, redact_text
 
 BRANCH = "mdt-evidence"
@@ -118,7 +119,9 @@ def _sanitize(path, canaries):
         return None
     raw = path.read_bytes()
     if path.suffix.lower() == ".png":
-        return _png(raw)
+        return _png(raw) if window_verified(path, raw) else None
+    if path.name.endswith(".capture.json"):
+        return None
     if path.suffix.lower() not in (".txt", ".log", ".json", ".jsonl", ".toml") or b"\0" in raw:
         return None
     try:
@@ -288,6 +291,15 @@ def _enrich_explorer_goal(goal_id, goal, root, canaries):
             goal["transcript_steps"] = _load_transcript_steps(t_path, canaries)
 
 
+def discard_image_links(data):
+    """A previous report may have persisted unverified screenshot links."""
+    steps = (s for j in data.get("journeys", []) for s in j.get("steps", []))
+    for item in [*steps, *(goal for _, goal in _iter_explorer_goals(data)), *data.get("findings", [])]:
+        if "links" in item:
+            item["links"] = [link for link in item["links"] if ".png" not in link.lower()
+                             and not link.startswith("![")]
+
+
 def prepare_artifacts(data, directory, repo, staging=None):
     """Attach Markdown links only for publishable files inside the supplied round."""
     root = directory.resolve()
@@ -328,11 +340,11 @@ def prepare_artifacts(data, directory, repo, staging=None):
             )
     for idx, finding in enumerate(data.get("findings", [])):
         refs = list(finding.get("evidence_refs", [])) + list(finding.get("artifacts", []))
+        finding["links"] = []
         if not refs:
             continue
         scope_id = finding.get("journey_id") or "explore"
         step_id = finding.get("step_id") or finding.get("goal") or f"finding-{idx + 1}"
-        finding["links"] = []
         for ref in dict.fromkeys(refs):
             finding["links"].extend(
                 _stage_ref(ref, root, canaries, round_id, scope_id, step_id, None, repo, staging)

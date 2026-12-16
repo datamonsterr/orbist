@@ -14,6 +14,7 @@ from unittest import mock
 SKILL_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(SKILL_DIR / "scripts"))
 
+from lib.capture_metadata import mark_window
 from lib import evidence  # noqa: E402
 from lib.redaction import REDACTED, redact_text  # noqa: E402
 from lib.reporting import (  # noqa: E402
@@ -394,12 +395,12 @@ class ReportTests(unittest.TestCase):
             failed_sec, rest = body.split("### Blocked / infra (harness)")
             passed_sec = rest.split("### Passed")[1]
 
-            # Blocked explorer goal renders in Failed with embedded screenshot + transcript link.
+            # Blocked explorer goal renders in Failed without an unverified screenshot.
             self.assertIn("#### Explorer: broken-flow · blocked · 2 steps · 19s", failed_sec)
             self.assertIn("persona=First-Time User Persona · hosts=c1, c2, c3", failed_sec)
             self.assertIn("> Do broken-flow cleanly.", failed_sec)
             self.assertIn("orbist --help", failed_sec)
-            self.assertEqual(failed_sec.count("err.png?raw=true"), 1)
+            self.assertEqual(failed_sec.count("err.png?raw=true"), 0)
             self.assertIn("transcript.jsonl)", failed_sec)
 
             # Passed explorer goal renders in Passed with linked sub-issue in friction list.
@@ -536,6 +537,7 @@ class ReportTests(unittest.TestCase):
             new_dir = root / "verify-round"
             (new_dir / "evidence" / "J03" / "relay-fallback").mkdir(parents=True)
             (new_dir / "evidence" / "J03" / "relay-fallback" / "check.png").write_bytes(png_bytes)
+            mark_window(new_dir / "evidence/J03/relay-fallback/check.png")
             new_round = {
                 "round_id": "20261215T140000Z",
                 "date": "2026-12-15",

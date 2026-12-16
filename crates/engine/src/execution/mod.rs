@@ -67,7 +67,8 @@ pub use disclosure::{
 pub use drivers::{
     AttemptStampRequest, DiscoveryError, ExecutionLocation, Installed, RuntimeStamp, Workspace,
     attempt_stamp, capture_attempt_stamp, discover, discovered, discoveries, driver_command,
-    driver_name, native_offer, record_attempt_stamp, record_discovery, record_reported, reports,
+    driver_name, native_offer, probe_harness_version, record_attempt_stamp, record_discovery,
+    record_reported, reports,
 };
 pub use effects::{
     Admission, Committed, EffectError, EffectPhase, EffectRecord, ExternalService, awaits_outcome,
@@ -90,8 +91,8 @@ pub use holds::{GrantError, grant_holds, record_done, require_grant, task_trail}
 pub use hooks::{Hook, HookError, bracket, post_failures};
 pub use judgment::{Judge, judge, provider};
 pub use lease::{
-    Lease, LeaseError, authorize_epoch, bar_device, begin_refresh, finish_refresh, import_login,
-    lease, store_lease, transfer_lease,
+    Lease, LeaseError, RefreshAttempt, authorize_epoch, bar_device, begin_refresh, finish_refresh,
+    import_login, lease, store_lease, transfer_lease,
 };
 pub use models::{Model, SlotError, launch_model, refresh_models, select_model};
 pub use native::{

@@ -14,7 +14,6 @@ import shutil
 import subprocess
 import sys
 import time
-import tomllib
 from pathlib import Path
 from typing import Any
 
@@ -26,6 +25,7 @@ STATE_DIR = Path(os.environ.get("ORBIST_MDT_STATE_DIR") or SKILL_DIR / "state").
 
 sys.path.insert(0, str(SCRIPT_DIR))
 
+from lib.autopilot import detect_repo  # noqa: E402
 from lib.budgets import (  # noqa: E402
     FAILURE_BLOCKED_HUMAN,
     FAILURE_ENVIRONMENT,
@@ -38,6 +38,11 @@ from lib.budgets import (  # noqa: E402
     INSTALL_PYTHON3_ERROR,
     classify_error,
     TierBudget,
+)
+from lib.ci_artifacts import (  # noqa: E402
+    CIArtifactsError,
+    DispatchNotPermittedError,
+    fetch_ci_artifacts,
 )
 from lib.evidence import assertions, component, record_step
 from lib.hosts_client import (  # noqa: E402
@@ -53,6 +58,7 @@ from lib.journeys import (  # noqa: E402
     load_journeys,
     resolve_journey,
 )
+from lib.workspace import headless_package, snapshot_package  # noqa: E402
 from lib.preflight_core import evaluate_readiness, headless_command  # noqa: E402
 from lib.redaction import redact_structure, redact_text  # noqa: E402
 from lib.reporting import format_coordinator  # noqa: E402
@@ -160,44 +166,65 @@ def _prepare_worktree(
     slug = f"pr-{pr_number}" if pr_number else re.sub(r"[^a-zA-Z0-9._-]+", "-", branch or "target")
     wt_path = worktrees_dir / f"{timestamp}-{slug}"
 
-    if pr_number is not None:
-        ref = f"refs/pull/{pr_number}/head"
-        _log(f"Fetching PR #{pr_number} from origin...")
-        subprocess.run(
-            ["git", "-C", str(repo_root), "fetch", "origin", ref],
-            check=True,
-        )
-        target_rev = "FETCH_HEAD"
-    else:
-        assert branch is not None
-        _log(f"Fetching branch {branch} from origin...")
-        subprocess.run(
-            ["git", "-C", str(repo_root), "fetch", "origin", branch],
-            check=False,
-        )
-        target_rev = branch
+    ref = f"refs/pull/{pr_number}/head" if pr_number is not None else branch
+    assert ref is not None
+    git = ["git", "-C", str(repo_root)]
+    _log(f"Fetching {ref} from origin...")
+    subprocess.run([*git, "fetch", "origin", ref], check=True)
+    target_rev = subprocess.check_output(
+        [*git, "rev-parse", "--verify", "FETCH_HEAD^{commit}"], text=True
+    ).strip()
 
     _log(f"Creating worktree at {wt_path} for {target_rev}...")
     subprocess.run(
-        ["git", "-C", str(repo_root), "worktree", "add", "--detach", str(wt_path), target_rev],
+        [*git, "worktree", "add", "--detach", str(wt_path), target_rev],
         check=True,
     )
     return wt_path
 
 
-def _build_release(checkout_dir: Path, *, snapshot: bool = False) -> None:
+def _build_snapshot(checkout_dir: Path) -> bool:
+    package = snapshot_package(checkout_dir)
+    if not package:
+        _log("No desktop snapshot feature. Skipping J12 fixtures.")
+        return False
+    cmd = ["heavy", "cargo", "build", "--release"]
+    if shutil.which("heavy") is None:
+        cmd = ["cargo", "build", "--release"]
+    subprocess.run(
+        [*cmd, "-p", package, "--features", "snapshot",
+         "--target-dir", "target/snapshot"],
+        cwd=str(checkout_dir), check=True,
+    )
+    return True
+
+
+def _build_release(checkout_dir: Path, *, snapshot: bool = False) -> bool:
     cmd = ["heavy", "cargo", "build", "--release"]
     if shutil.which("heavy") is None:
         cmd = ["cargo", "build", "--release"]
     _log(f"Building target release in {checkout_dir}: {' '.join(cmd)}")
     subprocess.run(cmd, cwd=str(checkout_dir), check=True)
+    if sys.platform != "win32":
+        headless_pkg = headless_package(checkout_dir)
+        if headless_pkg:
+            _log(f"Building headless binary (-p {headless_pkg}) in {checkout_dir}")
+            subprocess.run([*cmd, "-p", headless_pkg], cwd=str(checkout_dir), check=True)
+        else:
+            _log("No orbist-headless binary package found in target checkout. Skipping headless build.")
     if snapshot:
-        manifest = tomllib.loads((checkout_dir / "crates/desktop/Cargo.toml").read_text())
-        subprocess.run(
-            [*cmd, "-p", manifest["package"]["name"], "--features", "snapshot",
-             "--target-dir", "target/snapshot"],
-            cwd=str(checkout_dir), check=True,
-        )
+        return _build_snapshot(checkout_dir)
+    return False
+
+
+def _resolve_artifacts_mode(args: argparse.Namespace, *, desktop_only: bool) -> str:
+    if args.artifacts is not None:
+        return str(args.artifacts)
+    if args.source is not None or args.scp is not None or desktop_only:
+        return "local"
+    if args.tier == "real":
+        return "ci"
+    return "local"
 
 
 _BG_PID_PREFIX = "__MDT_BG_PID__="
@@ -329,6 +356,8 @@ def _teardown_netfaults(client: Any, faulted_hosts: list[str]) -> list[str]:
     """Clear and verify no orbist_test nft table / tc qdisc remains on faulted hosts."""
     errors: list[str] = []
     for host in faulted_hosts:
+        if host == "thinkbook":  # hosts/netfault rejects it before applying any rules.
+            continue
         try:
             res = client.netfault(host, ["clear"])
         except Exception as exc:  # noqa: BLE001
@@ -412,6 +441,20 @@ def _maybe_record_finding_candidate(
     return False
 
 
+def _journey_coordinator(steps: list[dict[str, Any]], rot: dict[str, str]) -> str:
+    """Return the actual host for single-host pinned journeys (e.g. J12 on thinkbook)."""
+    roles = {step.get("host", "coordinator") for step in steps}
+    if not roles or roles & {"coordinator", "standby", "worker", "witness"}:
+        return rot["coordinator"]
+    hosts = {
+        "phone" if step.get("action") == "phone" else rot.get(step.get("host", "coordinator"), step.get("host", "coordinator"))
+        for step in steps
+    }
+    if len(hosts) == 1:
+        return next(iter(hosts))
+    return rot["coordinator"]
+
+
 def _run_step(client, step, host_map, context, headless_commands, *, bg_procs=None, faulted_hosts=None):
     action = step["action"]
     role = step.get("host", "coordinator")
@@ -426,6 +469,10 @@ def _run_step(client, step, host_map, context, headless_commands, *, bg_procs=No
         directory.mkdir(parents=True, exist_ok=True)
         tokens["evidence_dir"] = str(directory)
     raw_argv = list(step.get("command", step.get("args", [])))
+    if action == "netfault" and host == "thinkbook":
+        host = host_map.get(step.get("peer"), host)
+        if raw_argv[:1] == ["drop-peer"]:
+            raw_argv[1] = "{" + role + "_ip}"
     if raw_argv[:1] == ["{headless}"]:
         raw_argv[:1] = headless_commands.get(host, ["orbist", "--headless"])
     argv = _substitute_tokens(raw_argv, tokens)
@@ -447,7 +494,10 @@ def _run_step(client, step, host_map, context, headless_commands, *, bg_procs=No
     timestamp = dt.datetime.now(dt.timezone.utc).isoformat()
     started = time.monotonic()
     failure, reason = None, "ok"
-    if unresolved:
+    if action == "netfault" and host not in ("dat-home", "tophost", *CONTAINER_ROTATIONS):
+        failure, reason = FAILURE_INFRA, f"No supported netfault endpoint for {host}"
+        result = {"exit_code": None, "stdout": "", "stderr": reason}
+    elif unresolved:
         failure = FAILURE_INFRA
         reason = f"unresolved placeholder(s): {', '.join(unresolved)}"
         result: dict[str, Any] = {"exit_code": None, "stdout": "", "stderr": reason}
@@ -698,12 +748,27 @@ def _render_report_md(round_data: dict[str, Any]) -> str:
         f"- **Seed**: `{round_data['seed']}`",
         f"- **Partial**: `{round_data['partial']}`",
         f"- **Overall result**: `{round_data['overall_result']}`",
+    ]
+    artifacts = round_data.get("artifacts")
+    if isinstance(artifacts, dict) and artifacts:
+        art_parts = [f"source=`{artifacts.get('source', 'local')}`"]
+        if artifacts.get("run_url"):
+            art_parts.append(f"ci_run={artifacts['run_url']}")
+        if artifacts.get("fallback_reason"):
+            art_parts.append(f"fallback=`{artifacts['fallback_reason']}`")
+        lines.append(f"- **Artifacts**: {' · '.join(art_parts)}")
+        digests = artifacts.get("digests")
+        if isinstance(digests, dict) and digests:
+            lines.append("- **Artifact digests (sha256)**:")
+            for name, digest in sorted(digests.items()):
+                lines.append(f"  - `{name}`: `{digest}`")
+    lines.extend([
         "",
         "## Journeys",
         "",
         "| ID | Title | Tier | Cases | Status | Summary |",
         "| --- | --- | --- | --- | --- | --- |",
-    ]
+    ])
     for jr in round_data.get("journeys", []):
         lines.append(
             f"| {jr['id']} | {jr['title']} | {jr.get('tier', '-')} | "
@@ -734,6 +799,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Execution tier (default: both; real runs only after containers pass).",
     )
     parser.add_argument(
+        "--artifacts",
+        choices=("ci", "local"),
+        default=None,
+        help="Release artifact source: 'ci' (release.yml dry run; default for --tier real) or 'local' (default for containers).",
+    )
+    parser.add_argument(
         "--partial",
         action="store_true",
         help="Allow running even if readiness gate reports unimplemented cases.",
@@ -762,6 +833,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--round-id", help="Unique output directory name for linked verification actions.")
     args = parser.parse_args(argv)
+    if args.artifacts == "ci" and args.scp is not None:
+        parser.error("--scp bypasses CI archives and requires local artifacts")
     if args.round_id is not None and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,180}", args.round_id):
         parser.error("invalid --round-id")
     return args
@@ -797,6 +870,7 @@ def main(argv: list[str] | None = None) -> int:
     if not selected and not args.dry_run:
         raise SystemExit("No matching journeys to run")
 
+    artifacts_mode = _resolve_artifacts_mode(args, desktop_only=desktop_only)
     repo_root = SKILL_DIR.parents[2]
     worktree_created = False
 
@@ -813,12 +887,76 @@ def main(argv: list[str] | None = None) -> int:
             timestamp=timestamp,
         )
         worktree_created = True
-        _build_release(checkout_dir, snapshot=has_desktop)
+
+    sha = _git_sha(checkout_dir)
+    round_dir = STATE_DIR / "rounds" / ts
+    evidence_dir = round_dir / "evidence"
+    ci_artifacts_dir: Path | None = None
+    preflight_bin_dir: Path | None = args.scp
+    artifacts_meta: dict[str, Any] = {"source": artifacts_mode}
+    snapshots = False
+    client = HostsClient(HOSTS_DIR)
+
+    if not args.dry_run:
+        if artifacts_mode == "ci":
+            repo = detect_repo(repo_root)
+            ci_dest = round_dir / "ci-artifacts"
+            try:
+                arches = client.release_arches(args.tier, desktop_only=desktop_only)
+                _log(f"Dispatching release.yml dry run for {repo} (sha={sha[:12]})...")
+                ci_meta = fetch_ci_artifacts(
+                    repo=repo,
+                    ref=args.branch,
+                    pr_number=args.pr,
+                    head_sha=sha,
+                    dest_dir=ci_dest,
+                    arches=arches,
+                )
+                ci_artifacts_dir = Path(ci_meta["artifacts_dir"])
+                if preflight_bin_dir is None:
+                    preflight_bin_dir = Path(ci_meta["preflight_bin_dir"])
+                artifacts_meta = {
+                    "source": "ci",
+                    "workflow": ci_meta["workflow"],
+                    "ref": ci_meta["ref"],
+                    "head_sha": ci_meta["head_sha"],
+                    "run_id": ci_meta["run_id"],
+                    "run_url": ci_meta["run_url"],
+                    "digests": ci_meta["digests"],
+                    "waited_jobs": ci_meta["waited_jobs"],
+                    "ignored_jobs": ci_meta["ignored_jobs"],
+                }
+                _log(f"Downloaded CI release artifacts from {ci_meta['run_url']}")
+                if has_desktop:
+                    snapshots = _build_snapshot(checkout_dir)
+            except (HostCommandError, ToolingMissingError) as exc:
+                raise CIArtifactsError(f"Cannot select CI targets: {exc}") from exc
+            except DispatchNotPermittedError as exc:
+                _log(
+                    f"WARNING: CI workflow_dispatch not permitted ({exc}); "
+                    "falling back to --artifacts local."
+                )
+                artifacts_mode = "local"
+                artifacts_meta = {
+                    "source": "local",
+                    "requested": "ci",
+                    "fallback_reason": str(exc),
+                }
+                if worktree_created:
+                    snapshots = _build_release(checkout_dir, snapshot=has_desktop)
+        elif worktree_created:
+            snapshots = _build_release(checkout_dir, snapshot=has_desktop)
+
+    snapshot_bin = checkout_dir / "target/snapshot/release/orbist"
+    if not worktree_created and not snapshots:
+        snapshots = snapshot_bin.is_file()
 
     readiness = evaluate_readiness(
-        checkout_dir, partial=args.partial or desktop_only, bin_dir=args.scp, manifest_install=args.scp is None
+        checkout_dir,
+        partial=args.partial or desktop_only,
+        bin_dir=preflight_bin_dir,
+        manifest_install=args.scp is None,
     )
-    sha = _git_sha(checkout_dir)
 
     planned: list[dict[str, Any]] = []
     for journey in selected:
@@ -852,6 +990,7 @@ def main(argv: list[str] | None = None) -> int:
             "date": date_str,
             "target": {"pr": args.pr, "branch": args.branch, "sha": sha, "source": str(checkout_dir)},
             "tier": args.tier,
+            "artifacts": artifacts_mode,
             "seed": seed,
             "container_rotations": list(CONTAINER_ROTATIONS),
             "real_rotation": real_rotation,
@@ -879,11 +1018,8 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(readiness, indent=2))
         return 2
 
-    round_dir = STATE_DIR / "rounds" / ts
-    evidence_dir = round_dir / "evidence"
     evidence_dir.mkdir(parents=True, exist_ok=True)
 
-    client = HostsClient(HOSTS_DIR)
     tiers_to_run = ["containers", "real"] if args.tier == "both" else [args.tier]
     journey_results: list[dict[str, Any]] = []
     budget_stop_reason: str | None = None
@@ -911,11 +1047,23 @@ def main(argv: list[str] | None = None) -> int:
                 init_res = client.init(tier_name)
             hosts_info = init_res.get("hosts", [])
             install_dir = args.scp
-            if desktop_only:
+            if desktop_only and ci_artifacts_dir is None:
                 install_dir = args.scp or checkout_dir / "target/release"
             else:
-                serve_res = client.serve_release(checkout_dir)
+                serve_res = (
+                    client.serve_release(checkout_dir, from_dir=ci_artifacts_dir)
+                    if ci_artifacts_dir is not None
+                    else client.serve_release(checkout_dir)
+                )
                 manifest_url = str(serve_res.get("manifest_url", ""))
+                if isinstance(serve_res, dict) and isinstance(serve_res.get("artifacts"), list):
+                    served_digests = {
+                        str(a["url"]).rsplit("/", 1)[-1]: str(a["sha256"])
+                        for a in serve_res["artifacts"]
+                        if isinstance(a, dict) and a.get("url") and a.get("sha256")
+                    }
+                    if served_digests and not artifacts_meta.get("digests"):
+                        artifacts_meta["digests"] = served_digests
             headless_commands = {}
             for h in hosts_info:
                 installed = client.install(h["name"], manifest_url, scp_dir=install_dir)
@@ -964,6 +1112,9 @@ def main(argv: list[str] | None = None) -> int:
                     _log(f"Budget stop: {reason}")
                     break
 
+                journey_coord = _journey_coordinator(p["_resolved_steps"], rot)
+                journey_rot = dict(rot, coordinator=journey_coord)
+
                 if p["resolution"] != "ready":
                     journey_results.append(
                         {
@@ -971,7 +1122,7 @@ def main(argv: list[str] | None = None) -> int:
                             "title": p["title"],
                             "spec_cases": p["spec_cases"],
                             "tier": tier_name,
-                            "coordinator": rot["coordinator"],
+                            "coordinator": journey_coord,
                             "status": p["resolution"],
                             "summary": (
                                 f"missing commands: {', '.join(p['missing_commands'])}"
@@ -989,7 +1140,7 @@ def main(argv: list[str] | None = None) -> int:
                     journey_index_by_id.get(p["id"], 0), rot_idx
                 )
                 role_ips = {
-                    role_name: _host_ip(rot[role_name], hosts_info)
+                    role_name: _host_ip(journey_rot[role_name], hosts_info)
                     for role_name in ("coordinator", "standby", "worker", "witness")
                 }
                 context = {
@@ -999,12 +1150,12 @@ def main(argv: list[str] | None = None) -> int:
                     "manifest_url": manifest_url,
                     "scp_dir": str(args.scp) if args.scp else "",
                     "evidence_dir": str(evidence_dir),
-                    "snapshot_bin": str(checkout_dir / "target/snapshot/release/orbist"),
+                    "snapshot_bin": str(snapshot_bin),
                     "hosts_dir": str(HOSTS_DIR),
-                    "coordinator": rot["coordinator"],
-                    "standby": rot["standby"],
-                    "worker": rot["worker"],
-                    "witness": rot["witness"],
+                    "coordinator": journey_rot["coordinator"],
+                    "standby": journey_rot["standby"],
+                    "worker": journey_rot["worker"],
+                    "witness": journey_rot["witness"],
                     "coordinator_ip": role_ips["coordinator"],
                     "standby_ip": role_ips["standby"],
                     "worker_ip": role_ips["worker"],
@@ -1023,7 +1174,14 @@ def main(argv: list[str] | None = None) -> int:
                 try:
                     for step in p["_resolved_steps"]:
                         role = step.get("host", "coordinator")
-                        host = rot.get(role, role)
+                        host = journey_rot.get(role, role)
+                        if not snapshots and "{snapshot_bin}" in step.get("command", []):
+                            journey_status = "not-implemented"
+                            step_results.append({
+                                "step_id": step["id"], "action": step["action"], "host": host,
+                                "status": journey_status, "reason": "Desktop snapshots unavailable",
+                            })
+                            continue
                         context["host_os"] = next(
                             (h["os"] for h in hosts_info if h["name"] == host and h.get("os")),
                             "android" if host == "phone" else "unknown",
@@ -1031,7 +1189,7 @@ def main(argv: list[str] | None = None) -> int:
                         sres = _run_step(
                             client,
                             step,
-                            rot,
+                            journey_rot,
                             context,
                             headless_commands,
                             bg_procs=bg_procs,
@@ -1067,7 +1225,7 @@ def main(argv: list[str] | None = None) -> int:
                         }
                     )
                     _log(
-                        f"Leftover netfault after {p['id']} ({rot['coordinator']}): "
+                        f"Leftover netfault after {p['id']} ({journey_coord}): "
                         f"{leftover_fault_error}; aborting remaining journeys."
                     )
 
@@ -1083,9 +1241,10 @@ def main(argv: list[str] | None = None) -> int:
                     "title": p["title"],
                     "spec_cases": p["spec_cases"],
                     "tier": tier_name,
-                    "coordinator": rot["coordinator"],
+                    "coordinator": journey_coord,
                     "status": journey_status,
-                    "summary": step_results[-1].get("reason", "ok") if step_results else "ok",
+                    "summary": ("Desktop snapshots unavailable" if journey_status == "not-implemented"
+                                else step_results[-1].get("reason", "ok") if step_results else "ok"),
                     "steps": step_results,
                 }
                 if step_results and step_results[-1].get("failure_class") == FAILURE_ENVIRONMENT:
@@ -1161,6 +1320,7 @@ def main(argv: list[str] | None = None) -> int:
             "source_dir": str(checkout_dir),
             "worktree_created": worktree_created,
             "tier": args.tier,
+            "artifacts": artifacts_meta,
             "partial": args.partial,
             "seed": seed,
             "canaries": [canary],
@@ -1204,4 +1364,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except (CIArtifactsError, subprocess.TimeoutExpired) as exc:
+        raise SystemExit(str(exc)) from exc

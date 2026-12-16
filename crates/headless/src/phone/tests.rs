@@ -16,7 +16,8 @@ use std::{
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use mdns_sd::{IfKind, ServiceDaemon, ServiceEvent};
 use orbist_domain::projects::NavigationTarget;
-use orbist_engine::execution::Programs;
+use orbist_engine::{execution::Programs, work};
+use orbist_fleet::Coordinator;
 use orbist_protocol::{
     CrewStatus, LocalReply, LocalRequest, PhoneRefusal, PhoneReply, PhoneRequest, PhoneView, Photo,
     PushEnvironment, PushPayload, PushRegistration, PushService, RelayPost,
@@ -642,6 +643,154 @@ async fn offline_phone_cannot_replay_after_revocation() -> Result<(), Box<dyn st
     assert_eq!(other.ask(queued).await, PhoneReply::Done);
     assert_eq!(other.view().await.tasks.len(), 1);
     Ok(())
+}
+
+#[tokio::test]
+async fn re_pairing_the_same_phone_stops_the_running_turn_once() -> anyhow::Result<()> {
+    let home = Home::start(Some("read line\necho $$ >> launches\nexec /bin/sleep 120"));
+    let handset = Handset::new();
+    let mut line = handset.joined(&home).await;
+    let PhoneReply::Accepted { task } = line.ask(message("run", "run once", vec![])).await else {
+        anyhow::bail!("not accepted")
+    };
+    line.until(|view| status(view, &task) == Some(CrewStatus::Working))
+        .await;
+    let directory = home
+        .service
+        .run(|home| {
+            orbist_engine::desktop::runs(home).unwrap()[0]
+                .directory
+                .clone()
+        })
+        .unwrap();
+    let launches = directory.join("launches");
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !launches.exists() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await?;
+    let (_, code) = home.link().await;
+    let pin = line.pin.clone();
+    home.service
+        .run(move |home| {
+            let mut phone = super::phone(home, &pin).unwrap().unwrap();
+            phone.grant = super::hashed(&code);
+            super::join(home, &code, &phone, true).unwrap();
+        })
+        .unwrap();
+    line.until(|view| status(view, &task) == Some(CrewStatus::Failed))
+        .await;
+    let device = line.pin.clone();
+    assert_eq!(
+        home.local(LocalRequest::RemovePhone { device }).await,
+        LocalReply::Done
+    );
+    let mut paired = handset.joined(&home).await;
+    assert_eq!(
+        paired.ask(message("run", "run once", vec![])).await,
+        PhoneReply::Done
+    );
+    assert_eq!(
+        status(&paired.view().await, &task),
+        Some(CrewStatus::Failed)
+    );
+    assert_eq!(fs::read_to_string(launches)?.lines().count(), 1);
+    assert_eq!(
+        home.service
+            .run(move |home| home.check_caller(&task))
+            .unwrap(),
+        Err(orbist_protocol::Refusal::Revoked)
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn phone_answers_preserve_ownership_and_desktop_resumes_clear_it() {
+    let home = Home::start(None);
+    let mut first = Handset::new().joined(&home).await;
+    let mut other = Handset::new().joined(&home).await;
+    let task = failed_task(&mut first, "first").await;
+    let key = Coordinator::caller_key(&task);
+    let binding = || {
+        let key = key.clone();
+        home.service
+            .run(move |home| home.lookup(orbist_store::Scope::Engine, &key).unwrap())
+            .unwrap()
+    };
+    let block = |question: &'static str| {
+        let task = task.clone();
+        home.service
+            .run(move |home| work::block(home, &task, question).unwrap())
+            .unwrap();
+    };
+    let answer = |question: &str| PhoneRequest::Answer {
+        task: task.clone(),
+        key: question.into(),
+        question: question.into(),
+        answer: "yes".into(),
+    };
+    block("another-phone");
+    assert_eq!(other.ask(answer("another-phone")).await, PhoneReply::Done);
+    assert_eq!(binding().unwrap().value["pin"], first.pin);
+    block("desktop");
+    assert_eq!(
+        home.local(LocalRequest::Answer {
+            task: task.clone(),
+            question: "desktop".into(),
+            answer: "yes".into()
+        })
+        .await,
+        LocalReply::Done
+    );
+    assert!(binding().is_none());
+    block("desktop-task");
+    assert_eq!(other.ask(answer("desktop-task")).await, PhoneReply::Done);
+    assert!(binding().is_none());
+    assert_eq!(
+        other
+            .ask(PhoneRequest::Continue {
+                key: "retry-from-phone".into(),
+                task: task.clone(),
+            })
+            .await,
+        PhoneReply::Done
+    );
+    assert_eq!(binding().unwrap().value["pin"], other.pin);
+    other
+        .until(|view| status(view, &task) == Some(CrewStatus::Failed))
+        .await;
+    assert_eq!(
+        home.local(LocalRequest::Retry { task }.keyed("desktop-retry".into()))
+            .await,
+        LocalReply::Done
+    );
+    assert!(binding().is_none());
+}
+
+#[tokio::test]
+async fn retaining_history_removes_the_caller_of_a_deleted_task() {
+    let home = Home::start(None);
+    let mut phone = Handset::new().joined(&home).await;
+    let task = failed_task(&mut phone, "delete").await;
+    home.service
+        .run(move |home| {
+            let key = Coordinator::caller_key(&task);
+            let id = orbist_domain::tasks::TaskId(task);
+            assert!(
+                home.lookup(orbist_store::Scope::Engine, &key)
+                    .unwrap()
+                    .is_some()
+            );
+            work::close_task(home, &id, 1).unwrap();
+            assert_eq!(work::retain_tasks(home, 2).unwrap(), [id]);
+            assert!(
+                home.lookup(orbist_store::Scope::Engine, &key)
+                    .unwrap()
+                    .is_none()
+            );
+        })
+        .unwrap();
 }
 
 #[tokio::test]

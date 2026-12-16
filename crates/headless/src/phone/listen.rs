@@ -183,7 +183,7 @@ fn changed_replies(view: &LocalView, previous: &HashMap<String, String>) -> Vec<
     replies
 }
 
-fn authorized(
+pub(super) fn authorized(
     home: &orbist_fleet::Coordinator,
     pin: &str,
     node: Option<&str>,

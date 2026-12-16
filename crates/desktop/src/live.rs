@@ -6,6 +6,7 @@ use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 
 use anyhow::Context as _;
+use orbist_domain::decisions::{DecisionCard, decision_order};
 use orbist_domain::projects::{NavigationTarget, ProjectId};
 use orbist_engine::desktop;
 use orbist_engine::execution::{Custodian, Harness};
@@ -14,6 +15,7 @@ use orbist_protocol::{
     Capture, CardKind, CardView, Command, CrewStatus, DecisionView, LocalRequest, LocalView,
     MateView, NodeKey, PeerIdentity, RequestId, TailnetId,
 };
+use orbist_remote::cards::{CardChange, Unservable};
 use orbist_store::{Change, Record, Scope, Store};
 
 use crate::card::{Card, Chip, Hotkey, primary, secondary};
@@ -25,6 +27,7 @@ use crate::model::{
 use crate::settings::SettingsSection;
 use crate::sources::SettingsSources;
 
+mod cards;
 mod link;
 mod outbox;
 mod prefs;
@@ -32,6 +35,7 @@ mod runs;
 pub mod service;
 mod settings;
 
+pub use cards::{CardCursor, CardProjection, SourceCursor};
 use link::{Link, Records, State};
 use prefs::Prefs;
 
@@ -156,6 +160,7 @@ impl Home {
     }
 
     pub fn supervised(folder: &Path, start: link::Start) -> anyhow::Result<Rc<Self>> {
+        orbist_trace::skip!("Reads the supervision flag and records nothing");
         fs::create_dir_all(folder)
             .with_context(|| format!("cannot create {}", folder.display()))?;
         let desktop = Store::open(&folder.join("desktop.redb"))?;
@@ -167,7 +172,7 @@ impl Home {
             .transpose()
             .context("the saved desktop settings are unreadable")?
             .unwrap_or_default();
-        let link = Link::new(start, folder.join("outbox.json"));
+        let link = Link::new(start, folder.join("outbox.json"))?;
         let coordinator = restore(link.records())?;
         Ok(Rc::new(Self {
             link,
@@ -203,6 +208,46 @@ impl Home {
             .view
             .as_ref()
             .map_or_else(Vec::new, |view| view.decisions.clone())
+    }
+
+    #[must_use]
+    pub fn card_cursor(&self) -> CardCursor {
+        orbist_trace::skip!(
+            "Home::card_cursor is a pure read over its arguments and records nothing"
+        );
+        self.link.mirror().cards.cursor()
+    }
+
+    #[must_use]
+    pub fn card_resume_from(&self) -> Option<SourceCursor> {
+        orbist_trace::skip!(
+            "Home::card_resume_from is a pure read over its arguments and records nothing"
+        );
+        self.link.mirror().cards.resume_from()
+    }
+
+    pub fn card_changes_since(
+        &self,
+        cursor: &CardCursor,
+    ) -> Result<Vec<CardChange<CardView>>, Unservable> {
+        orbist_trace::skip!("Read-only slice of the card change log");
+        self.link.mirror().cards.catch_up(cursor)
+    }
+
+    pub fn reconcile_card_snapshot(
+        &self,
+        cursor: SourceCursor,
+        cards: Vec<CardView>,
+    ) -> Result<Vec<CardChange<CardView>>, Unservable> {
+        orbist_trace::skip!(
+            "Per-snapshot projection merge that runs on every sync and would flood the recording"
+        );
+        let mut mirror = self.link.mirror();
+        let changes = mirror.cards.apply_snapshot(cursor, cards)?;
+        if !changes.is_empty() {
+            mirror.version += 1;
+        }
+        Ok(changes)
     }
 
     fn reload(&self) {
@@ -256,10 +301,37 @@ fn target(mate: &str) -> Option<NavigationTarget> {
     Some(NavigationTarget::Project(ProjectId(number)))
 }
 
+fn order_cards(cards: &mut [Card], source: &[(u64, CardView)], mate: &MateView) {
+    orbist_trace::skip!(
+        "order_cards is a pure decision or conversion and the caller records the outcome"
+    );
+    let decisions: Vec<_> = source
+        .iter()
+        .map(|(seq, card)| DecisionCard {
+            id: &card.id,
+            task_id: &card.task,
+            created_at: *seq,
+            urgent: card.kind == CardKind::Approval,
+            pending: card.kind != CardKind::Outcome,
+            actionable: card.kind != CardKind::Outcome,
+        })
+        .collect();
+    let order = decision_order(&decisions, |task| {
+        mate.crew.iter().any(|item| item.task == task)
+    });
+    let ranks: HashMap<_, _> = order
+        .into_iter()
+        .enumerate()
+        .map(|(i, id)| (id, i))
+        .collect();
+    cards.sort_by_key(|card| ranks.get(card.id.as_str()).copied().unwrap_or(usize::MAX));
+}
+
 pub struct LiveWorkspace {
     home: Rc<Home>,
     first_mates: Vec<FirstMate>,
     cards: HashMap<String, Vec<Card>>,
+    projected_cards: Vec<(u64, CardView)>,
     updates: HashMap<String, String>,
     notices: Vec<(Notice, String, String)>,
     quotas: Vec<Quota>,
@@ -271,8 +343,11 @@ pub struct LiveWorkspace {
 impl LiveWorkspace {
     #[must_use]
     pub fn new(home: Rc<Home>) -> Self {
+        orbist_trace::skip!(
+            "LiveWorkspace::new only builds an in-memory value and no transition happens"
+        );
         home.reload();
-        let (shown, version, service) = {
+        let (shown, projected_cards, version, service) = {
             let mirror = home.link.mirror();
             let service = match (mirror.state, &mirror.fallback) {
                 (State::Connecting, _) => Some((tr!("Connecting to the Orbist service…"), None)),
@@ -308,12 +383,18 @@ impl LiveWorkspace {
                     },
                 ),
             });
-            (mirror.view.clone(), mirror.version, service)
+            (
+                mirror.view.clone(),
+                mirror.cards.cards(),
+                mirror.version,
+                service,
+            )
         };
         let mut workspace = Self {
             home,
             first_mates: Vec::new(),
             cards: HashMap::new(),
+            projected_cards,
             updates: HashMap::new(),
             notices: Vec::new(),
             quotas: Vec::new(),
@@ -358,7 +439,26 @@ impl LiveWorkspace {
         }
     }
 
+    fn add_notices(&mut self, id: &str) {
+        orbist_trace::skip!("Copies the shown notices of one mate for display only");
+        let notices = self.shown.as_ref().map_or(&[][..], |view| &view.notices);
+        for notice in notices.iter().filter(|notice| notice.mate == id) {
+            let text = tr!(
+                "{key}: {question}",
+                key = &notice.task,
+                question = &notice.id
+            );
+            let shown = Notice {
+                id: notice.id.clone(),
+                text,
+            };
+            self.notices
+                .push((shown, id.to_owned(), notice.task.clone()));
+        }
+    }
+
     fn add_mate(&mut self, target: NavigationTarget, project: Option<&desktop::Project>) {
+        orbist_trace::skip!("Assembles a mate view from the already shown state for display only");
         let id = target.conversation().0;
         let view = self.shown.as_ref();
         let seen: Option<&MateView> =
@@ -368,8 +468,11 @@ impl LiveWorkspace {
         for task in seen.map_or(&[][..], |mate| &mate.crew) {
             let key = task.task.clone();
             let run = view.and_then(|view| view.runs.iter().find(|run| run.task == key));
-            let asked: Option<&CardView> =
-                view.and_then(|view| view.cards.iter().find(|card| card.task == key));
+            let asked: Option<&CardView> = self
+                .projected_cards
+                .iter()
+                .map(|(_, card)| card)
+                .find(|card| card.task == key);
             let state = runs::state_of(task.status);
             let mate = Crewmate {
                 key: key.clone(),
@@ -404,6 +507,7 @@ impl LiveWorkspace {
                         .action(primary("Allow once"))
                         .action(secondary("Deny", Hotkey::Primary("shift-m")));
                     cards.push(card);
+                    self.updates.insert(asked.id.clone(), asked.update.clone());
                 }
                 _ => {
                     if matches!(state, CrewState::Landed | CrewState::Failed) {
@@ -414,20 +518,6 @@ impl LiveWorkspace {
             }
             crew.push(mate);
         }
-        for notice in view.map_or(&[][..], |view| &view.notices) {
-            if notice.mate == id {
-                let text = tr!(
-                    "{key}: {question}",
-                    key = &notice.task,
-                    question = &notice.id
-                );
-                let shown = Notice {
-                    id: notice.id.clone(),
-                    text,
-                };
-                self.notices.push((shown, id.clone(), notice.task.clone()));
-            }
-        }
         let history = seen
             .map_or(&[][..], |mate| &mate.history)
             .iter()
@@ -436,6 +526,10 @@ impl LiveWorkspace {
                 text: text.clone(),
             })
             .collect();
+        if let Some(mate) = seen {
+            order_cards(&mut cards, &self.projected_cards, mate);
+        }
+        self.add_notices(&id);
         self.cards.insert(id.clone(), cards);
         self.first_mates.push(FirstMate {
             id,
@@ -782,5 +876,97 @@ impl Workspace for LiveWorkspace {
 
     fn refreshed(&self) -> Option<Rc<dyn Workspace>> {
         Some(Rc::new(Self::new(Rc::clone(&self.home))))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use orbist_domain::projects::NavigationTarget;
+    use orbist_protocol::{CardKind, CardView, CrewStatus, CrewView, MateView};
+
+    use super::order_cards;
+    use crate::card::{Card, Chip};
+
+    #[test]
+    fn order_cards_prioritizes_urgent_approvals_and_excludes_unauthorized_tasks() {
+        let mate = MateView {
+            id: "global".to_owned(),
+            target: NavigationTarget::Global,
+            name: "Global".to_owned(),
+            login_mode: "Auto".to_owned(),
+            draft: None,
+            history: Vec::new(),
+            crew: vec![
+                CrewView {
+                    task: "t1".to_owned(),
+                    title: "Question one".to_owned(),
+                    status: CrewStatus::Asking,
+                    note: String::new(),
+                },
+                CrewView {
+                    task: "t2".to_owned(),
+                    title: "Outcome two".to_owned(),
+                    status: CrewStatus::Landed,
+                    note: String::new(),
+                },
+                CrewView {
+                    task: "t3".to_owned(),
+                    title: "Approval three".to_owned(),
+                    status: CrewStatus::Working,
+                    note: String::new(),
+                },
+            ],
+        };
+        let projected = vec![
+            (
+                1,
+                CardView {
+                    id: "t1".to_owned(),
+                    task: "t1".to_owned(),
+                    kind: CardKind::Question,
+                    lead: "Need answer".to_owned(),
+                    update: "u1".to_owned(),
+                },
+            ),
+            (
+                2,
+                CardView {
+                    id: "t2".to_owned(),
+                    task: "t2".to_owned(),
+                    kind: CardKind::Outcome,
+                    lead: "Finished".to_owned(),
+                    update: "u2".to_owned(),
+                },
+            ),
+            (
+                3,
+                CardView {
+                    id: "a3".to_owned(),
+                    task: "t3".to_owned(),
+                    kind: CardKind::Approval,
+                    lead: "Approve".to_owned(),
+                    update: "a3".to_owned(),
+                },
+            ),
+            (
+                0,
+                CardView {
+                    id: "hidden".to_owned(),
+                    task: "other-project-task".to_owned(),
+                    kind: CardKind::Approval,
+                    lead: "Hidden".to_owned(),
+                    update: "hidden".to_owned(),
+                },
+            ),
+        ];
+        let mut cards = vec![
+            Card::new("t1", Chip::Decision, "Question one", "t1 · local"),
+            Card::new("t2", Chip::Ended, "Outcome two", "t2 · local"),
+            Card::new("a3", Chip::RequiredAction, "Approval three", "t3 · local"),
+            Card::new("hidden", Chip::RequiredAction, "Hidden", "other · local"),
+        ];
+        order_cards(&mut cards, &projected, &mate);
+        let ids: Vec<&str> = cards.iter().map(|card| card.id.as_str()).collect();
+        assert_eq!(ids, ["a3", "t1", "t2", "hidden"]);
     }
 }

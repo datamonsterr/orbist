@@ -8,8 +8,8 @@ use orbist_domain::recovery::EffectOutcome;
 use orbist_engine::{
     Provider,
     execution::{
-        Admission, EffectError, EffectPhase, ExternalService, Refused, Request, commit, effect,
-        invoke, permit, policy_revision, reconcile,
+        self, Admission, EffectError, EffectPhase, ExternalService, Refused, Request, commit,
+        effect, invoke, permit, policy_revision, reconcile,
     },
     reconstruct,
 };
@@ -271,4 +271,167 @@ fn a_retry_that_loses_its_reply_is_held_again() {
         "done"
     );
     assert_eq!(service.calls, 2);
+}
+
+#[test]
+fn legacy_interrupted_attempt_starts_with_a_full_recovery_budget() {
+    let known: orbist_engine::execution::Interrupted = serde_json::from_str(
+        r#"{"task":"legacy","point":"saved","finished":false,"resumed_in":1}"#,
+    )
+    .unwrap();
+    assert_eq!(known.consecutive_recoveries, 0);
+    assert_eq!(
+        known.recovery_state,
+        orbist_domain::recovery::RecoveryState::Interrupted
+    );
+}
+
+#[test]
+fn legacy_recoveries_persist_across_store_reloads() {
+    let path = scratch("legacy-reload").join("orbist.redb");
+    let journal = Store::open(&path).unwrap();
+    journal
+        .apply(&[Change::Put(Record {
+            scope: Scope::Engine,
+            key: "recovery/task/legacy".into(),
+            updated_at: 0,
+            value: serde_json::json!({
+                "task": "legacy", "point": "saved", "finished": false, "resumed_in": 0
+            }),
+        })])
+        .unwrap();
+    drop(journal);
+    for expected in [1, 2, 3, 3] {
+        let mut journal = Store::open(&path).unwrap();
+        execution::record_start(&mut journal, "crash").unwrap();
+        execution::dispatch_recovery(&mut journal, "legacy").unwrap();
+        drop(journal);
+        let journal = Store::open(&path).unwrap();
+        let attempt = execution::attempts(&journal).unwrap().remove(0);
+        assert_eq!(attempt.consecutive_recoveries, expected);
+        assert_eq!(attempt.resumed_from(), "legacy:saved");
+        assert_eq!(execution::interrupted(&journal).unwrap(), []);
+    }
+}
+
+#[test]
+fn duplicate_dispatch_charges_only_once_per_restart() {
+    let mut journal = store("duplicate-dispatch");
+    execution::start_attempt(&mut journal, "task").unwrap();
+    execution::record_start(&mut journal, "crash").unwrap();
+    for _ in 0..2 {
+        execution::dispatch_recovery(&mut journal, "task").unwrap();
+    }
+    let known = execution::attempts(&journal).unwrap();
+    assert_eq!(known[0].consecutive_recoveries, 1);
+}
+
+#[test]
+fn stale_dispatch_cannot_recover_a_newer_attempt() {
+    let mut journal = store("newer-attempt");
+    execution::save_point(&mut journal, "task", "old").unwrap();
+    execution::record_start(&mut journal, "crash").unwrap();
+    let stale = execution::interrupted(&journal).unwrap().remove(0);
+    execution::finish_attempt(&mut journal, &stale.task).unwrap();
+    execution::save_point(&mut journal, &stale.task, "new").unwrap();
+    assert_eq!(execution::interrupted(&journal).unwrap(), []);
+    execution::dispatch_recovery(&mut journal, &stale.task).unwrap();
+    assert_eq!(execution::resumed(&journal).unwrap(), Vec::<String>::new());
+    assert_eq!(execution::interrupted(&journal).unwrap(), []);
+    let known = execution::attempts(&journal).unwrap();
+    assert_eq!(known[0].consecutive_recoveries, 0);
+    execution::record_start(&mut journal, "reboot").unwrap();
+    assert_eq!(execution::interrupted(&journal).unwrap(), known);
+    execution::dispatch_recovery(&mut journal, &stale.task).unwrap();
+    assert_eq!(execution::resumed(&journal).unwrap(), ["task:new"]);
+}
+
+#[test]
+fn stop_between_scan_and_dispatch_does_not_spend_a_recovery() {
+    let mut journal = store("interrupted-stop");
+    execution::start_attempt(&mut journal, "task").unwrap();
+    execution::record_start(&mut journal, "crash").unwrap();
+    let interrupted = execution::interrupted(&journal).unwrap().remove(0);
+    execution::request_stop(&mut journal, &interrupted.task).unwrap();
+    execution::dispatch_recovery(&mut journal, &interrupted.task).unwrap();
+    execution::record_start(&mut journal, "reboot").unwrap();
+    assert_eq!(execution::interrupted(&journal).unwrap(), []);
+    assert_eq!(execution::resumed(&journal).unwrap(), Vec::<String>::new());
+    let known = execution::attempts(&journal).unwrap();
+    assert_eq!(known[0].consecutive_recoveries, 0);
+    assert_eq!(
+        known[0].recovery_state,
+        orbist_domain::recovery::RecoveryState::Stopped
+    );
+}
+
+#[test]
+fn unknown_saved_run_states_fail_closed_without_losing_the_list() {
+    use orbist_engine::desktop::RunState;
+    for legacy in [r#""Archived""#, r#""Snoozed""#] {
+        assert_eq!(
+            serde_json::from_str::<orbist_domain::recovery::RecoveryState>(legacy).unwrap(),
+            orbist_domain::recovery::RecoveryState::Settled
+        );
+    }
+    let states: Vec<RunState> =
+        serde_json::from_str(r#"["WaitingOnUser","FutureHold","Done"]"#).unwrap();
+    assert_eq!(
+        states,
+        [RunState::WaitingOnUser, RunState::Failed, RunState::Done]
+    );
+}
+
+#[test]
+fn explicit_start_resets_a_stale_stopped_or_capped_attempt() {
+    use orbist_domain::recovery::RecoveryState;
+    for stop in [true, false] {
+        let mut journal = store("explicit-start");
+        execution::start_attempt(&mut journal, "task").unwrap();
+        for _ in 0..3 {
+            execution::record_start(&mut journal, "crash").unwrap();
+            execution::dispatch_recovery(&mut journal, "task").unwrap();
+        }
+        if stop {
+            execution::request_stop(&mut journal, "task").unwrap();
+        }
+        assert_eq!(
+            execution::attempts(&journal).unwrap()[0].consecutive_recoveries,
+            3
+        );
+        execution::start_attempt(&mut journal, "task").unwrap();
+        let known = execution::attempts(&journal).unwrap().remove(0);
+        assert_eq!(known.consecutive_recoveries, 0);
+        assert_eq!(known.recovery_state, RecoveryState::Interrupted);
+        assert_eq!(execution::interrupted(&journal).unwrap(), []);
+    }
+}
+
+#[test]
+fn simulator_dispatch_writes_the_queue_and_count_in_one_batch() {
+    struct Inspect(Store);
+    impl Durable for Inspect {
+        fn records(&self, scope: Scope) -> Result<Vec<Record>, ReplicaError> {
+            Durable::records(&self.0, scope)
+        }
+        fn record(&mut self, changes: &[Change]) -> Result<(), ReplicaError> {
+            assert!(changes.iter().any(|c| matches!(c, Change::Put(r)
+                if r.key == "desktop/run/task" && r.value["state"] == "Waiting")));
+            assert!(changes.iter().any(|c| matches!(c, Change::Put(r)
+                if r.key == "recovery/task/task" && r.value["consecutive_recoveries"] == 1)));
+            Err(ReplicaError::Unreplicated)
+        }
+    }
+    let mut journal = store("sim-dispatch");
+    execution::start_attempt(&mut journal, "task").unwrap();
+    execution::record_start(&mut journal, "crash").unwrap();
+    let mut journal = Inspect(journal);
+    assert!(matches!(
+        execution::dispatch_recovery(&mut journal, "task"),
+        Err(ReplicaError::Unreplicated)
+    ));
+    assert_eq!(
+        execution::attempts(&journal).unwrap()[0].consecutive_recoveries,
+        0
+    );
 }

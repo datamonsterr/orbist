@@ -31,7 +31,7 @@ use orbist_protocol::{
 use orbist_store::{Change, Record, Scope};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::mpsc;
 
 pub(crate) use listen::Whois;
 pub(crate) use relay::{Hosted, relay_url};
@@ -220,10 +220,8 @@ fn held<T: serde::de::DeserializeOwned>(
     home: &Coordinator,
     key: &str,
 ) -> Result<Option<T>, ReplicaError> {
-    let found = home
-        .records(Scope::Engine)?
-        .into_iter()
-        .find(|record| record.key == key);
+    orbist_trace::skip!("held is a storage helper and its caller records the resulting transition");
+    let found = home.lookup(Scope::Engine, key)?;
     Ok(found
         .map(|record| serde_json::from_value(record.value))
         .transpose()?)
@@ -275,7 +273,11 @@ pub(crate) fn revoke_invites(home: &mut Coordinator) -> Result<(), String> {
 }
 
 pub(crate) fn remove(home: &mut Coordinator, pin: &str) -> Result<(), String> {
-    commit(home, &[drop_key(format!("{DEVICES}{pin}"))])
+    orbist_trace::skip!(
+        "remove is a storage helper and its caller records the resulting transition"
+    );
+    home.replace_phone(pin, &[drop_key(format!("{DEVICES}{pin}"))])
+        .map_err(|error| error.to_string())
 }
 
 fn refusal(code: PhoneRefusal, reason: &(impl ToString + ?Sized)) -> PhoneReply {
@@ -295,6 +297,7 @@ fn join(
     joined: &Phone,
     again: bool,
 ) -> Result<(), &'static str> {
+    orbist_trace::skip!("Phone join exchange carrying pairing secrets, so it is not recorded");
     let key = format!("{INVITES}{}", hashed(code));
     let invite = held::<Invite>(home, &key)
         .map_err(|_| "unavailable")?
@@ -310,7 +313,8 @@ fn join(
         return Err("paired");
     }
     let device = put(format!("{DEVICES}{}", joined.pin), joined).map_err(|_| "unavailable")?;
-    commit(home, &[drop_key(key), device]).map_err(|_| "unavailable")
+    home.replace_phone(&joined.pin, &[drop_key(key), device])
+        .map_err(|_| "unavailable")
 }
 
 pub(crate) fn view_of(
@@ -550,20 +554,15 @@ pub(crate) fn serve(
                 orbist_trace::event!("phone.write_refused", "stage": "key");
                 return request_refused("a change needs a key of 1 to 128 characters");
             }
-            let (reply, mut answered) = oneshot::channel();
-            let request = LocalRequest::Keyed {
-                key: format!("phone-{scope}-{key}"),
-                request: Box::new(request),
-            };
             let caller = Caller::remote(pin, Role::Phone);
             let op = crate::service::trace::begin(&caller, &request);
-            service.handle_as(home, request, reply, &caller);
-            let result = answered.try_recv();
-            crate::service::trace::finish(op, result.as_ref().ok());
-            match result {
-                Ok(LocalReply::Done) => PhoneReply::Done,
-                Ok(LocalReply::Accepted { task }) => PhoneReply::Accepted { task },
-                Ok(LocalReply::Refused { reason }) => request_refused(&reason),
+            let reply = service.once(home, &format!("phone-{scope}-{key}"), request, Some(&known));
+            service.advance(home);
+            crate::service::trace::finish(op, Some(&reply));
+            match reply {
+                LocalReply::Done => PhoneReply::Done,
+                LocalReply::Accepted { task } => PhoneReply::Accepted { task },
+                LocalReply::Refused { reason } => request_refused(&reason),
                 _ => request_refused("the service did not answer"),
             }
         }

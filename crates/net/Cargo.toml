@@ -8,8 +8,11 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+orbist-remote = { path = "../remote" }
 base64 = "0.22"
 bytes = "1"
+getrandom = "0.4"
+hmac = "0.13"
 http-body-util = "0.1"
 hyper = { version = "1", features = ["client", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio"] }

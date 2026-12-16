@@ -14,7 +14,13 @@ fn spawn(root: &tempfile::TempDir, script: &str) -> io::Result<Process> {
     fs::write(&path, format!("#!/bin/sh\n{script}\n"))?;
     fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
     let launch = native_launch(Harness::Claude, dir).ok_or(io::ErrorKind::NotFound)?;
-    Process::spawn(&launch, &Programs::confined(dir, dir), dir)
+    Process::spawn(
+        &launch,
+        &Programs::confined(dir, dir),
+        dir,
+        "native-runtime",
+        std::sync::Arc::default(),
+    )
 }
 
 #[test]

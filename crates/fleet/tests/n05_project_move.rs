@@ -134,6 +134,26 @@ fn a_computer_that_does_not_accept_moves_leaves_the_home_in_place() {
 }
 
 #[test]
+fn a_move_cannot_replace_a_staged_checkout_in_use() {
+    let fleet = Fleet::new("busy");
+    fleet.accept();
+    let mut moving = HomeMove::start(&mut fleet.home(), "m1", "desk", "server").unwrap();
+    while moving.step < MoveStep::LiveCopy {
+        fleet.drive(&mut moving).unwrap();
+    }
+    let app = fleet.staging.join("m1/app");
+    fs::create_dir_all(&app).unwrap();
+    fs::write(app.join("local"), "unsaved").unwrap();
+    let _turn = orbist_fleet::checkpoint::checkout::Reservation::turn(&app, "task-1").unwrap();
+    assert!(matches!(
+        fleet.drive(&mut moving),
+        Err(MoveError::Refused(reason)) if reason.contains("task-1")
+    ));
+    assert_eq!(fs::read_to_string(app.join("local")).unwrap(), "unsaved");
+    assert_eq!(moving.writer(), Some("desk"));
+}
+
+#[test]
 fn a_copy_that_cannot_be_written_cancels_the_move() {
     let fleet = Fleet::new("full");
     fleet.accept();

@@ -70,6 +70,8 @@ pub struct DriverReport {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "body", rename_all = "snake_case")]
 pub enum Message {
+    WorkPoll(Box<crate::workload::Poll>),
+    WorkBatch(Box<crate::workload::Batch>),
     Challenge {
         nonce: [u8; 32],
     },

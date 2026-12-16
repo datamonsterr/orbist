@@ -19,6 +19,7 @@ fn run(
     let mut calls = vec![];
     let answer = decide(
         &Config {
+            enabled: true,
             chain,
             ..Config::default()
         },
@@ -260,8 +261,21 @@ fn walk(
     });
     (answer, provider.asked, recorded)
 }
+#[test]
+fn legacy_config_skips_all_provider_calls() -> serde_json::Result<()> {
+    let mut raw = serde_json::to_value(full_chain())?;
+    if let Some(obj) = raw.as_object_mut() {
+        obj.remove("enabled");
+    }
+    let legacy: Config = serde_json::from_value(raw)?;
+    assert!(!legacy.enabled);
+    assert_eq!(walk(&legacy, &choice(), vec![]), (None, vec![], vec![]));
+    Ok(())
+}
+
 fn full_chain() -> Config {
     Config {
+        enabled: true,
         chain: vec![OpenRouterJev, CloudflareClef, CheapestSlotted],
         ..Config::default()
     }

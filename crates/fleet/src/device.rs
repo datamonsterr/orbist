@@ -1,22 +1,28 @@
-use std::{collections::BTreeMap, time::Duration};
+use orbist_protocol::workload::{Batch, EXECUTION, Poll};
+use std::{
+    collections::BTreeMap,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
 
 use orbist_domain::tasks::AttemptRef;
 use orbist_net::{Connection, NetError, Transport};
 use orbist_protocol::{
     Advertisement, AttemptReport, AttemptState, ControlOrder, DeviceKey, DriverReport, Envelope,
-    Heartbeat, HomePin, Message, PairingAccept, PairingOffer, Progress, ProtocolVersion, Refusal,
-    Role, Transcript,
+    Heartbeat, HomePin, Message, NodeKey, PairingAccept, PairingOffer, Progress, ProtocolVersion,
+    Refusal, Role, Transcript,
 };
 
+use orbist_remote::control::{BrainPermit, permit_of};
+use orbist_remote::launch::{Decision, Worker};
 use orbist_store::{Scope, Store};
 use serde::{Deserialize, Serialize};
 
 use crate::{
     CAPABILITIES, DRIVER_DISCOVERY, PROGRESS_STEPS, ReplicaError, SessionError,
-    consensus::admits_generation,
-    delivery::{on_offer, on_withdrawal},
-    durable::put,
+    consensus::admits_generation, durable::put,
 };
+
+mod admission;
 
 const REPLY_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -25,14 +31,29 @@ enum LedgerEntry {
     Attempt {
         attempt: AttemptRef,
         state: AttemptState,
+        #[serde(default)]
+        launch: Option<Launch>,
     },
+    Drain(bool),
     Homes {
         generation: u64,
         standbys: Vec<HomePin>,
+        #[serde(default)]
+        worker: Option<Worker>,
     },
 }
 
+#[derive(Clone, Serialize, Deserialize)]
+struct Launch {
+    decision: Decision,
+    withdrawn: bool,
+}
+
 pub struct Device {
+    worker: Option<Worker>,
+    session: Option<NodeKey>,
+    launches: BTreeMap<AttemptRef, Launch>,
+    draining: bool,
     key: DeviceKey,
     role: Role,
     version: ProtocolVersion,
@@ -43,7 +64,7 @@ pub struct Device {
     credential: Option<([u8; 32], [u8; 32])>,
     attempts: BTreeMap<AttemptRef, AttemptState>,
     executions: u32,
-    free_slots: u32,
+    capacity: Option<u32>,
     sequence: u64,
     watched: Option<AttemptRef>,
     control: Option<ControlOrder>,
@@ -53,9 +74,19 @@ pub struct Device {
     drivers_known_by: Option<HomePin>,
 }
 
+fn wall_ms() -> Result<u64, SessionError> {
+    orbist_trace::skip!("Pure wall clock reading");
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|elapsed| u64::try_from(elapsed.as_millis()).ok())
+        .ok_or(SessionError::Refused(Refusal::Revoked))
+}
+
 impl Device {
     #[must_use]
     pub fn new(key: DeviceKey, role: Role) -> Self {
+        orbist_trace::skip!("Pure device constructor");
         Self {
             key,
             role,
@@ -69,7 +100,11 @@ impl Device {
             drivers_known_by: None,
             attempts: BTreeMap::new(),
             executions: 0,
-            free_slots: 1,
+            capacity: None,
+            worker: None,
+            session: None,
+            launches: BTreeMap::new(),
+            draining: false,
             sequence: 0,
             watched: None,
             control: None,
@@ -79,21 +114,33 @@ impl Device {
     }
 
     pub fn persistent(key: DeviceKey, role: Role, ledger: Store) -> Result<Self, ReplicaError> {
+        orbist_trace::event!("device.ledger_loaded");
         let mut device = Self::new(key, role);
         for record in ledger.records(Scope::Ledger)? {
             match serde_json::from_value(record.value)? {
-                LedgerEntry::Attempt { attempt, state } => {
+                LedgerEntry::Drain(draining) => device.draining = draining,
+                LedgerEntry::Attempt {
+                    attempt,
+                    state,
+                    launch,
+                } => {
+                    if let Some(launch) = launch {
+                        device.launches.insert(attempt.clone(), launch);
+                    }
                     device.attempts.insert(attempt, state);
                 }
                 LedgerEntry::Homes {
                     generation,
                     standbys,
+                    worker,
                 } => {
+                    device.worker = worker;
                     device.generation = generation;
                     device.standbys = standbys;
                 }
             }
         }
+        device.capacity = Some(1);
         device.ledger = Some(ledger);
         Ok(device)
     }
@@ -104,6 +151,8 @@ impl Device {
     }
 
     pub fn accept_offer(&mut self, offer: PairingOffer) {
+        orbist_trace::event!("device.offer_accepted");
+        self.session = None;
         self.credential = Some((offer.offer_id, offer.secret));
         self.home = Some(offer.home);
     }
@@ -117,7 +166,8 @@ impl Device {
     }
 
     pub fn set_free_slots(&mut self, free_slots: u32) {
-        self.free_slots = free_slots;
+        orbist_trace::event!("device.slots_set", "free_slots": free_slots);
+        self.capacity = Some(free_slots);
     }
 
     pub fn watch(&mut self, attempt: AttemptRef) {
@@ -141,25 +191,35 @@ impl Device {
 
     #[must_use]
     pub fn complete(&mut self, attempt: &AttemptRef, output: &str) -> Option<()> {
+        orbist_trace::event!("device.attempt_completed", "task": attempt.task_id.0, "attempt": attempt.attempt_id.0);
+        if self.launches.contains_key(attempt) {
+            return None;
+        }
         if self.attempts.get(attempt)?.is_final() {
             return Some(());
         }
         let state = AttemptState::Completed {
             output: output.to_owned(),
         };
-        self.note_attempt(attempt, state).ok()
+        self.note_attempt(attempt, state, None).ok()
     }
 
     fn note_attempt(
         &mut self,
         attempt: &AttemptRef,
         state: AttemptState,
+        launch: Option<Launch>,
     ) -> Result<(), ReplicaError> {
+        orbist_trace::event!("device.attempt_noted", "task": attempt.task_id.0, "attempt": attempt.attempt_id.0);
         let entry = LedgerEntry::Attempt {
             attempt: attempt.clone(),
             state: state.clone(),
+            launch: launch.clone(),
         };
         self.note(&serde_json::to_string(attempt)?, &entry)?;
+        if let Some(launch) = launch {
+            self.launches.insert(attempt.clone(), launch);
+        }
         self.attempts.insert(attempt.clone(), state);
         Ok(())
     }
@@ -181,33 +241,65 @@ impl Device {
     }
 
     pub async fn sync<T: Transport>(&mut self, transport: &T) -> Result<(), SessionError> {
+        orbist_trace::skip!("Delegates to sync_work, which exchanges the poll");
+        self.sync_work(transport, None).await.map(drop)
+    }
+
+    pub async fn sync_work<T: Transport>(
+        &mut self,
+        transport: &T,
+        poll: Option<&Poll>,
+    ) -> Result<Option<Batch>, SessionError> {
+        let sent = Instant::now();
+        let wall = wall_ms()?;
+        let permit = permit_of(
+            poll.map(|p| p.generation)
+                .filter(|generation| *generation == self.generation),
+            crate::coordinator::HEARTBEAT_TIMEOUT.as_secs() * 1000,
+            0,
+            sent,
+            wall,
+        );
+        self.session = None;
         let home = self.home.clone().ok_or(SessionError::NotPaired)?;
-        let mut failure = match self.sync_with(transport, &home).await {
-            Ok(()) => return Ok(()),
+        let mut failure = match self
+            .sync_with(transport, &home, poll, permit.as_ref())
+            .await
+        {
+            Ok(reply) => return Ok(reply),
             Err(error) => error,
         };
         for standby in self.standbys.clone() {
             if standby == home || !failure.allows_another_home() {
                 continue;
             }
-            match self.sync_with(transport, &standby).await {
-                Ok(()) => {
+            match self
+                .sync_with(transport, &standby, poll, permit.as_ref())
+                .await
+            {
+                Ok(reply) => {
                     self.standbys.retain(|pin| *pin != standby);
                     orbist_trace::event!("worker.failover", "generation": self.generation);
                     self.standbys.push(home);
                     self.home = Some(standby);
-                    return Ok(self.remember_homes()?);
+                    self.remember_homes()?;
+                    return Ok(reply);
                 }
                 Err(error) => failure = error,
             }
         }
+        self.session = None;
         Err(failure)
     }
 
     fn remember_homes(&self) -> Result<(), ReplicaError> {
+        orbist_trace::skip!(
+            "Persistence helper for the stored home list; set callers record the change"
+        );
         let entry = LedgerEntry::Homes {
             generation: self.generation,
             standbys: self.standbys.clone(),
+            worker: self.worker.clone(),
         };
         self.note("homes", &entry)
     }
@@ -216,34 +308,20 @@ impl Device {
         &mut self,
         transport: &T,
         home: &HomePin,
-    ) -> Result<(), SessionError> {
+        poll: Option<&Poll>,
+        permit: Option<&BrainPermit>,
+    ) -> Result<Option<Batch>, SessionError> {
+        orbist_trace::skip!(
+            "Frequent home poll exchange; message payloads and proofs are not traced"
+        );
         let mut connection = transport.connect(home.address, &home.identity).await?;
         let nonce = match self.receive(&mut connection).await? {
             Message::Challenge { nonce } => nonce,
             other => return Err(SessionError::from_reply(other)),
         };
-        let proof = self.key.prove(&Transcript {
-            nonce: &nonce,
-            identity: transport.local_identity(),
-            role: self.role,
-        })?;
-        let advertisement = self.advertisement();
-        let greeting = match &self.credential {
-            Some((offer_id, secret)) => Message::PairingAccept(PairingAccept {
-                offer_id: *offer_id,
-                secret: *secret,
-                role: self.role,
-                advertisement,
-                proof,
-            }),
-            None => Message::Hello {
-                role: self.role,
-                advertisement,
-                proof,
-            },
-        };
+        let greeting = self.greeting(transport.local_identity(), &nonce, poll)?;
         self.send(&mut connection, greeting).await?;
-        let (steps, discovery) = match self.receive(&mut connection).await? {
+        let (steps, discovery, execution) = match self.receive(&mut connection).await? {
             Message::Welcome {
                 advertisement,
                 role,
@@ -253,6 +331,11 @@ impl Device {
                 if !admits_generation(self.generation, generation) {
                     return Err(SessionError::Refused(Refusal::StaleGeneration));
                 }
+                self.authenticate(
+                    &home.identity.node_key,
+                    &transport.local_identity().node_key,
+                    generation,
+                )?;
                 self.generation = generation;
                 if !standbys.is_empty() {
                     self.standbys = standbys;
@@ -263,21 +346,12 @@ impl Device {
                 (
                     advertisement.capabilities.contains(PROGRESS_STEPS),
                     advertisement.capabilities.contains(DRIVER_DISCOVERY),
+                    advertisement.capabilities.contains(EXECUTION),
                 )
             }
             other => return Err(SessionError::from_reply(other)),
         };
-        self.sequence += 1;
-        let heartbeat = Message::Heartbeat(Heartbeat {
-            sequence: self.sequence,
-            free_slots: self.free_slots,
-            running: self
-                .attempts
-                .iter()
-                .filter(|(_, state)| **state == AttemptState::Running)
-                .map(|(attempt, _)| attempt.clone())
-                .collect(),
-        });
+        let heartbeat = self.heartbeat();
         self.send(&mut connection, heartbeat).await?;
         let mut reported = self.control_report.take();
         let mut found = (discovery && self.drivers_known_by.as_ref() != Some(home))
@@ -295,7 +369,11 @@ impl Device {
                         None => break,
                     },
                 },
-                Message::AssignmentOffer { attempt } => self.start(attempt)?,
+                Message::AssignmentOffer { attempt } => self.start(
+                    attempt,
+                    &home.identity.node_key,
+                    &transport.local_identity().node_key,
+                )?,
                 Message::AssignmentWithdrawn { attempt } => self.withdraw(attempt)?,
                 Message::ReconcileRequest { attempts } => self.report(attempts),
                 Message::Control(order) => {
@@ -314,7 +392,97 @@ impl Device {
                 other => return Err(SessionError::from_reply(other)),
             }
         }
-        Ok(())
+        self.session = Some(home.identity.node_key.clone());
+        if let Some(poll) =
+            poll.filter(|_| execution && self.role.runs_work() && self.control.is_none())
+        {
+            return self
+                .exchange_work_poll(&mut connection, transport.local_identity(), poll, permit)
+                .await;
+        }
+        Ok(None)
+    }
+
+    fn greeting(
+        &self,
+        local: &orbist_protocol::PeerIdentity,
+        nonce: &[u8; 32],
+        poll: Option<&Poll>,
+    ) -> Result<Message, SessionError> {
+        orbist_trace::skip!("Builds the signed greeting; proofs and nonces are not traced");
+        let proof = self.key.prove(&Transcript {
+            nonce,
+            identity: local,
+            role: self.role,
+        })?;
+        let mut advertisement = self.advertisement();
+        if poll.is_none() || !self.role.runs_work() {
+            advertisement.capabilities.remove(EXECUTION);
+        }
+        Ok(match &self.credential {
+            Some((offer_id, secret)) => Message::PairingAccept(PairingAccept {
+                offer_id: *offer_id,
+                secret: *secret,
+                role: self.role,
+                advertisement,
+                proof,
+            }),
+            None => Message::Hello {
+                role: self.role,
+                advertisement,
+                proof,
+            },
+        })
+    }
+
+    async fn exchange_work_poll<C: Connection>(
+        &mut self,
+        connection: &mut C,
+        local: &orbist_protocol::PeerIdentity,
+        poll: &Poll,
+        permit: Option<&BrainPermit>,
+    ) -> Result<Option<Batch>, SessionError> {
+        orbist_trace::skip!("Frequent work poll exchange; message payloads are not traced");
+        let mut authenticated = poll.clone();
+        let now = wall_ms()?;
+        if !permit.is_some_and(|p| p.valid_at(self.authenticated_generation(), Instant::now(), now))
+        {
+            authenticated.event = None;
+            authenticated.transfer = None;
+        }
+        authenticated.generation = self.generation;
+        self.send(connection, Message::WorkPoll(Box::new(authenticated)))
+            .await?;
+        match self.receive(connection).await? {
+            Message::WorkBatch(batch) if batch.generation != self.generation => {
+                Err(SessionError::Refused(Refusal::StaleGeneration))
+            }
+            Message::WorkBatch(batch)
+                if batch
+                    .order
+                    .as_ref()
+                    .is_some_and(|order| order.worker != local.node_key) =>
+            {
+                Err(SessionError::Refused(Refusal::OutOfScope))
+            }
+            Message::WorkBatch(batch) => Ok(Some(*batch)),
+            other => Err(SessionError::from_reply(other)),
+        }
+    }
+
+    fn heartbeat(&mut self) -> Message {
+        orbist_trace::skip!("Frequent heartbeat construction");
+        self.sequence += 1;
+        Message::Heartbeat(Heartbeat {
+            sequence: self.sequence,
+            free_slots: self.available_slots(),
+            running: self
+                .attempts
+                .iter()
+                .filter(|(_, state)| **state == AttemptState::Running)
+                .map(|(attempt, _)| attempt.clone())
+                .collect(),
+        })
     }
 
     pub fn set_drivers(&mut self, drivers: Vec<DriverReport>) {
@@ -336,27 +504,6 @@ impl Device {
             advertisement.capabilities.remove(PROGRESS_STEPS);
         }
         advertisement
-    }
-
-    fn start(&mut self, attempt: AttemptRef) -> Result<Message, ReplicaError> {
-        if let Some(state) = on_offer(self.attempts.get(&attempt)) {
-            self.note_attempt(&attempt, state)?;
-            self.executions += 1;
-        }
-        Ok(Message::AssignmentAck {
-            attempt,
-            accepted: true,
-        })
-    }
-
-    fn withdraw(&mut self, attempt: AttemptRef) -> Result<Message, ReplicaError> {
-        if let Some(state) = on_withdrawal(self.attempts.get(&attempt)) {
-            self.note_attempt(&attempt, state)?;
-        }
-        Ok(Message::AssignmentAck {
-            attempt,
-            accepted: false,
-        })
     }
 
     fn report(&self, attempts: Vec<AttemptRef>) -> Message {

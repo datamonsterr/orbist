@@ -9,13 +9,13 @@ use orbist_store::{Change, Record, Scope, Store, StoreError};
 
 use crate::{
     Checkpoint,
+    checkpoint::{checkout::Reservation, restore_reserved},
     consensus::{
         APPEND_BATCH, Ballot, Entry, Fence, FenceReceipt, Node, Payload, Rejection, State,
         Takeover, Topology,
     },
     durable::put,
     movement::shipment,
-    restore,
     wire::{Caller, Follower, Reply, Request},
 };
 
@@ -138,6 +138,11 @@ impl Replica {
     #[must_use]
     pub fn topology(&self) -> &Topology {
         self.node.topology()
+    }
+
+    pub(crate) fn lookup(&self, scope: Scope, key: &str) -> Result<Option<Record>, ReplicaError> {
+        orbist_trace::skip!("Read-only store lookup");
+        Ok(self.store.lookup(scope, key)?)
     }
 
     pub fn records(&self, scope: Scope) -> Result<Vec<Record>, ReplicaError> {
@@ -307,11 +312,13 @@ impl Replica {
     }
 
     fn stage(&self, moving: &str, projects: &[String]) -> Result<(), String> {
+        orbist_trace::event!("replica.stage", "projects": projects.len());
         let staging = self
             .staging
             .as_ref()
             .ok_or("this computer does not accept home moves")?;
         let staged = staging.join(moving);
+        let _reservation = Reservation::tree(&staged, None).map_err(|error| error.to_string())?;
         if staged.exists() {
             fs::remove_dir_all(&staged).map_err(|error| error.to_string())?;
         }
@@ -321,7 +328,7 @@ impl Replica {
             let checkpoint = Checkpoint::latest(&self.store, &attempt)
                 .map_err(|error| error.to_string())?
                 .ok_or_else(|| format!("project {project} has not arrived"))?;
-            restore(&self.store, &checkpoint, &staged.join(project))
+            restore_reserved(&self.store, &checkpoint, &staged.join(project))
                 .map_err(|error| error.to_string())?;
         }
         Ok(())

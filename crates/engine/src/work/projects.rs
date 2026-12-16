@@ -31,6 +31,8 @@ pub struct Brief {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum Hold {
+    #[error("a folder without Git runs only on its original computer")]
+    LocalFolder,
     #[error("revoked")]
     Revoked,
     #[error("destination changed")]
@@ -101,6 +103,11 @@ pub fn restrict_project(
     change_project(home, project, |record| {
         record.blocked = Some(reason.to_owned());
     })
+}
+
+pub fn project_enabled(home: &Coordinator, project: ProjectId) -> Result<bool, ReplicaError> {
+    orbist_trace::skip!("Read-only project enablement check");
+    Ok(load(home, project)?.blocked.is_none())
 }
 
 pub fn retarget_project(home: &mut Coordinator, project: ProjectId) -> Result<(), Refusal> {
@@ -191,6 +198,7 @@ fn hold_reason(
     dispatch: &Dispatch<'_>,
     capabilities: &BTreeSet<String>,
 ) -> Result<Option<Hold>, ReplicaError> {
+    orbist_trace::skip!("Read-only hold reason computation for dispatch");
     let project = load(home, dispatch.project)?;
     let briefed = last_brief(home, dispatch.principal)?.map(|brief| {
         brief
@@ -199,15 +207,19 @@ fn hold_reason(
             .copied()
             .unwrap_or_default()
     });
-    Ok(if project.blocked.is_some() {
-        Some(Hold::Revoked)
-    } else if briefed.is_some_and(|revision| revision != project.revision) {
-        Some(Hold::Retargeted)
-    } else if capabilities.contains(PROJECT_GRANTS) {
-        None
-    } else {
-        Some(Hold::Unsupported)
-    })
+    Ok(
+        if super::registry::folder_elsewhere(home, dispatch.project, dispatch.worker)? {
+            Some(Hold::LocalFolder)
+        } else if project.blocked.is_some() {
+            Some(Hold::Revoked)
+        } else if briefed.is_some_and(|revision| revision != project.revision) {
+            Some(Hold::Retargeted)
+        } else if capabilities.contains(PROJECT_GRANTS) {
+            None
+        } else {
+            Some(Hold::Unsupported)
+        },
+    )
 }
 
 pub fn dispatch_task(
@@ -283,6 +295,11 @@ pub fn start_task(
 }
 
 pub fn move_task(home: &mut Coordinator, task: &TaskId, worker: &NodeKey) -> Result<(), Blocked> {
+    if let Some(project) = task_project(home, task)?
+        && super::local_folder(home, project)?
+    {
+        return Err(Refusal::OutOfScope.into());
+    }
     let (prior, latest) = home
         .assignments()
         .filter(|(attempt, _)| attempt.task_id == *task)

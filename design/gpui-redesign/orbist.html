@@ -519,8 +519,12 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       </header>
       <div id="settings-page">
         <section class="settings-section" id="system1" aria-labelledby="system1-title">
-          <header class="section-head row spread wrap"><h2 id="system1-title">System 1 &amp; token savings</h2><span class="badge ok">One config · Orbist + CLI hooks</span></header>
+          <header class="section-head row spread wrap"><h2 id="system1-title">System 1 &amp; token savings</h2><span class="badge" id="s1-status"></span></header>
           <div class="panel pad stack">
+            <label class="option"><input type="checkbox" id="learning" role="switch">Learn preferences from repeated feedback</label>
+            <label class="option"><input type="checkbox" id="s1-enabled" role="switch">Enable System 1</label>
+            <label class="option"><input type="checkbox" id="s1-token">Simulate a provider token in Secrets</label>
+            <p class="small muted" id="s1-summary" aria-live="polite"></p>
             <div class="stat-grid">
               <div class="stat"><span class="quiet small">Subscription saved (30d)</span><strong class="cyan" id="s1-saved"></strong></div>
               <div class="stat"><span class="quiet small">System 1 spend</span><strong id="s1-spend"></strong></div>
@@ -536,7 +540,6 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
               </select>
             </div>
             <div class="stack" id="s1-toggles"></div>
-            <p class="small muted" id="s1-summary" aria-live="polite"></p>
           </div>
         </section>
       </div>
@@ -693,7 +696,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     "ORB-26": { name: "Verify checkpoint replay", agent: "Codex", mark: "codex", state: "working", size: "XL", note: "Replaying acknowledged requests and approvals through a coordinator restart. Four of six checks have passed.", machine: "Build host", time: "8 min", files: "7 files" },
     "ORB-27": { name: "Audit device grants", agent: "Claude", mark: "claude", state: "queued", size: "M", note: "Ready to start after the checkpoint replay frees a build slot.", machine: "Awaiting placement", time: "—", files: "—" },
     "ORB-22": { name: "Restore tab history", agent: "Pi", mark: "pi", state: "landed", size: "S", note: "Saved conversations reopen in the same project after a restart. Three targeted checks passed.", machine: "Studio", time: "4 min", files: "2 files" },
-    "FLD-12": { name: "Index field notes", agent: "Claude", mark: "claude", state: "working", size: "L", note: "Building a local search index from 48 Markdown notes in the project folder.", machine: "Build host", time: "6 min", files: "48 files" },
+    "FLD-12": { name: "Index field notes", agent: "Claude", mark: "claude", state: "working", size: "L", note: "Building a local search index from 48 Markdown notes in the project folder.", machine: "Studio", time: "6 min", files: "48 files" },
     "FLD-13": { name: "Read trail glossary", agent: "Codex", mark: "codex", state: "failed", size: "M", note: "The reference folder is unavailable. The draft stays in the workspace while the folder is restored.", machine: "Studio", time: "2 min", files: "1 file" },
     "FLD-10": { name: "Sketch note template", agent: "Pi", mark: "pi", state: "landed", size: "S", note: "The template is ready for review in templates/site-visit.md.", machine: "Studio", time: "3 min", files: "1 file" }
   };
@@ -710,7 +713,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         history: [["You", "Make the field notes searchable. Keep everything in the folder."], ["First mate", "Claude is indexing 48 local notes. Pi landed a site-visit template. This folder has no Git repository."]] }
     ],
     preferences: {}, revisionApplied: false,
-    system1: { chain: "cf-jev", skills: true, compress: true, mcp: true, terse: false, cli: true }
+    learning: false, system1: { enabled: false, chain: "cf-jev", skills: true, compress: true, mcp: true, terse: false, cli: true }
   };
   const storageKey = "orbist-design-reference-v1";
   let state = structuredClone(initial);
@@ -733,15 +736,22 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   }
 
   const project = (id = state.active, board = state) => board.projects.find(item => item.id === id);
+  state.runs ||= {
+    "ORB-26": { worker: "build", sequence: 4, attempts: ["Auto · Build host · Codex 0.91 · GPT-5.5 high · ••42 · workspace write · r17 · ~/work/orbist · 14:23"] },
+    "FLD-12": { worker: "studio", sequence: 1, attempts: ["Here · Studio · Claude · version and model unknown · ••18 · workspace write · r18 · ~/work/fieldnotes · 14:25"] }
+  };
   const task = key => {
     const item = team[key] || state.projects.flatMap(item => item.requests || []).find(item => item.key === key);
+    const run = state.runs[key];
+    if (run) return { ...item, machine: devices[run.worker].name, state: run.done ? run.stop ? "stopped" : "landed" : "working",
+      note: run.done || run.stop || run.last || item.note };
     if (key === "ORB-24" && state.decision) {
       return { ...item, state: "landed", note: `Decision recorded. Ship ${state.decision.toLowerCase()}.` };
     }
     return item;
   };
-  const states = { waiting: "Waiting on you", working: "Working", queued: "Queued", landed: "Landed", failed: "Blocked" };
-  const stateOrder = ["waiting", "working", "queued", "failed", "landed"];
+  const states = { waiting: "Waiting on you", working: "Working", queued: "Queued", landed: "Landed", failed: "Blocked", stopped: "Stopped" };
+  const stateOrder = ["waiting", "working", "queued", "failed", "stopped", "landed"];
   const crew = () => {
     const mate = project();
     if (mate.id !== "global") return [...mate.crew, ...(mate.requests || []).map(item => item.key)];
@@ -752,6 +762,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   };
   const orderedCrew = () => crew().sort((a, b) => stateOrder.indexOf(task(a).state) - stateOrder.indexOf(task(b).state));
   const positions = {
+    stopped: [[158, 195, "right"]],
     working: [[158, 195, "right"], [740, 107, "left"]],
     queued: [[609, 43, "right"]],
     waiting: [[610, 295, "right"]],
@@ -799,7 +810,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     }).join("");
     $("rail-crew").innerHTML = lineup.slice(0, 6).map(key => {
       const item = task(key);
-      const color = { working: "ember", waiting: "cyan", failed: "lava", landed: "cyan", queued: "quiet" }[item.state];
+      const color = { working: "ember", waiting: "cyan", failed: "lava", stopped: "quiet", landed: "cyan", queued: "quiet" }[item.state];
       const label = escape(`${item.name} · ${states[item.state]}`);
       return `<button class="icon-button ${color}" type="button" data-task="${key}" aria-label="${label}" title="${label}">${icon("agent-" + item.mark)}</button>`;
     }).join("");
@@ -927,7 +938,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   function queueAsk(mate, text) {
     mate.requests ||= [];
     const key = (mate.id === "global" ? "GLB" : mate.id.toUpperCase().slice(0, 3)) + "-P" + Date.now().toString(36).toUpperCase();
-    mate.requests.push({ key, name: text, agent: "First mate", mark: "pi", state: "queued", size: "S", machine: "Awaiting placement", time: "—", files: "—", note: "The request is recorded in this local simulation. It appears in this conversation and the crew board." });
+    const placement = mate.id === "global" ? "Awaiting placement" : placementNote(mate);
+    mate.requests.push({ key, name: text, agent: "First mate", mark: "pi", state: "queued", size: "S", machine: placement, time: "—", files: "—", note: "The request is recorded in this local simulation. It appears in this conversation and the crew board." });
     mate.history.push(["You", text], ["First mate", `Queued ${key} in this prototype.`]);
     save();
   }
@@ -967,17 +979,91 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     if (key === "ORB-24" && !state.decision) return openDecision();
     const item = task(key);
     if (!item) return;
-    const complete = item.state === "landed";
+    const stopped = state.runs[key]?.done && state.runs[key].stop;
+    const complete = item.state === "landed" && !stopped;
     const working = item.state === "working";
     modal(item.name, `<div class="stack">
       <div class="row wrap">${icon("agent-" + item.mark)}<strong>${escape(item.agent)}</strong><span class="badge">${states[item.state]}</span></div>
       <p class="muted">${escape(item.note)}</p>
-      <ol class="step-track small" aria-label="Task progress"><li class="${working || complete ? "complete" : "current"}">1 · Prepare</li><li class="${complete ? "complete" : working ? "current" : ""}">2 · Work</li><li class="${complete ? "complete" : ""}">3 · Verify</li></ol>
+      <ol class="step-track small" aria-label="Task progress"><li class="${stopped || working || complete ? "complete" : "current"}">1 · Prepare</li><li class="${complete ? "complete" : working ? "current" : ""}">2 · ${stopped ? "Stopped" : "Work"}</li><li class="${complete ? "complete" : ""}">3 · Verify</li></ol>
       <div class="row wrap mono quiet"><span>${escape(item.machine)}</span><span>·</span><span>${item.time}</span><span>·</span><span>${item.files}</span><span>· Size ${item.size}</span></div>
       ${key === "ORB-26" ? '<div class="row wrap mono small"><span>Last checkpoint · 2030-03-17 17:46:40Z</span><span>Capture lag · 12 s</span><span>Missed targets · 1</span><span>Restored from · 2030-03-17 17:45:40Z</span></div>' : ""}
+      ${state.runs[key] ? '<div id="run" class="stack"></div>' : ""}
       <details><summary>Placement and activity</summary><p class="muted small">${escape(item.machine)} · ${states[item.state]}. ${escape(item.note)}</p></details>
       <div class="row"><button class="button primary" type="button" data-action="board">Open crew board ${icon("arrow")}</button></div>
     </div>`, { label: key });
+    if (state.runs[key]) renderRun(key);
+  }
+  function renderRun(key) {
+    const run = state.runs[key];
+    const mate = state.projects.find(item => item.crew.includes(key));
+    const target = deviceInfo(run.worker);
+    const held = target.offline || !fleet().coordinator;
+    const children = key === "ORB-26" && run.sequence < 5;
+    const moveHold = run.destination && (held ? "Reconnect the source and coordinator" : exclusion(run.destination));
+    const refresh = () => {
+      save();
+      renderStage();
+      if (inSettings) renderDevices();
+      openTask(key);
+    };
+    $("run").innerHTML = `
+      <p class="mono small">${key} · First mate · Attempt ${run.attempts.length} · Event ${run.sequence}${run.worker === "build" ? " · " + escape(state.route || "Direct LAN") : ""}</p>
+      <p role="status">${run.done || (run.destination ? "Awaiting checkpoint verification on " + devices[run.destination].name + (moveHold ? " · " + moveHold + " · Source unchanged" : "") : held ? "Cached output · Reconnect in Devices to resume" : run.stop ? "Waiting for termination" : "Assignment accepted · Provider started")}${children && !run.done ? " · 1 pending subtask" : ""}</p>
+      <details><summary>Attempt history</summary>${historyEntries(run.attempts.map((stamp, i) => ["Attempt " + (i + 1), stamp]))}</details>
+      ${run.done ? "" : `<div class="row wrap">
+        <button class="button" id="next-event"${held || moveHold ? " disabled" : ""}>Simulate ${run.destination ? "verified restore" : run.stop ? "stop confirmation" : "next report"}</button>
+        ${run.stop ? "" : `<button class="button" id="stop-task">Stop this task</button>
+          ${children ? '<button class="button" id="stop-tree">Stop with subtasks</button>' : ""}`}
+      </div>
+      ${run.stop || run.destination ? "" : !mate.repos.length ? '<p class="small muted">No Git · This folder stays on Studio.</p>' :
+        `<div class="field"><label for="move-worker">Move task to</label><select id="move-worker">${workerOptions(mate, run.worker)}</select></div>
+        <div><button class="button" id="preview-move">Preview move</button></div><div id="move-review" class="stack" aria-live="polite"></div>`}`}`;
+    if (run.done) return;
+    $("next-event").onclick = () => {
+      if (run.destination) {
+        const id = run.destination;
+        if (exclusion(id)) return refresh();
+        const worker = deviceInfo(id);
+        delete run.destination;
+        run.worker = id;
+        run.last = "Checkpoint verified · Previous attempt fenced · Resumed on " + worker.name;
+        run.attempts.push(`Approved move · ${worker.name} · Codex 0.91 · GPT-5.5 high · ${worker.trust === "Personal" ? "••18" : "••42"} · workspace write · r${worker.revision} · ~/work/orbist · ${eventTime()}`);
+        return refresh();
+      }
+      run.sequence++;
+      if (run.stop) {
+        run.pendingChild = children && !run.tree;
+        run.done = "Stopped · Termination confirmed" + (children ? run.tree ? " · Subtask stopped" : " · Subtask still active" : "");
+      } else if (run.sequence >= (mate.repos.length ? 6 : 3)) run.done = "Result confirmed · First mate received the final report";
+      else run.last = mate.repos.length ? "Five of six checks passed. Subtask complete." : "Indexed 36 of 48 notes.";
+      refresh();
+    };
+    if (run.stop) return;
+    const stop = tree => {
+      delete run.destination;
+      run.tree = tree;
+      run.stop = "Stop requested · Attempt " + run.attempts.length + (tree ? " and subtasks" : "");
+      refresh();
+    };
+    $("stop-task").onclick = () => stop(false);
+    if (children) $("stop-tree").onclick = () => stop(true);
+    if (!mate.repos.length || run.destination) return;
+    $("move-worker").onchange = () => $("move-review").replaceChildren();
+    $("preview-move").onclick = () => {
+      const id = $("move-worker").value;
+      const worker = deviceInfo(id);
+      const reason = held ? "Reconnect the source and coordinator" : exclusion(id) || (children ? "Wait for the subtask to finish" : "");
+      $("move-review").innerHTML = `<p>${target.name} → ${worker.name} · 7 files · 1.2 MB</p>
+        <p class="small muted">Git checkpoint includes staged, unstaged, untracked and unpushed work. Secrets and caches stay behind. Codex starts a new session after verification.</p>
+        ${reason ? `<p class="ember">${reason}. Source unchanged.</p>` : '<button class="button primary" id="confirm-move">Confirm move</button>'}`;
+      if (reason) return;
+      $("confirm-move").onclick = () => {
+        run.destination = id;
+        run.last = "At a turn boundary · Import " + key + "-" + run.attempts.length + " · Waiting for receipt";
+        refresh();
+      };
+    };
   }
   function openBoard() {
     const items = orderedCrew();
@@ -1018,7 +1104,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   }
   function openAdd() {
     modal("Add a project", `<form id="project-form" class="stack">
-      <p class="muted">A project first mate works in one folder. Add zero, one or several repositories.</p>
+      <p class="muted">A project first mate works in one folder. Add zero, one or several repositories. Folders without Git stay on this computer.</p>
       <div class="field"><label for="project-name">Project name</label><input id="project-name" name="name" maxlength="36" required placeholder="Trail atlas"></div>
       <div class="field"><label for="project-folder">Local folder</label><input id="project-folder" name="folder" maxlength="240" required placeholder="~/work/trail-atlas"></div>
       <div class="field"><label for="project-purpose">What are you working on?</label><input id="project-purpose" name="purpose" maxlength="120" placeholder="Map seasonal trail conditions"></div>
@@ -1034,10 +1120,25 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       <dl class="config-list">
         <div><dt class="quiet">Folder</dt><dd class="mono">${escape(mate.folder)}</dd></div>
         <div><dt class="quiet">Living spec</dt><dd class="mono">${escape(mate.spec)}</dd></div>
-        <div><dt class="quiet">Version control</dt><dd>${mate.repos.length ? `${mate.repos.length} Git ${mate.repos.length === 1 ? "repository" : "repositories"}` : "Git disabled · folder snapshots"}</dd></div>
+        <div><dt class="quiet">Version control</dt><dd>${mate.repos.length ? `${mate.repos.length} Git ${mate.repos.length === 1 ? "repository" : "repositories"}` : "No Git · Studio only. Keep this folder on one computer."}</dd></div>
       </dl>
+      <label class="option"><input type="checkbox" role="switch" id="living-spec"${mate.livingSpec === false ? "" : " checked"}>Maintain living spec</label>
+      <div class="field"><label for="placement">Run new work on</label>
+        <select id="placement">${workerOptions(mate)}</select>
+        <p class="small muted" id="placement-note" role="status"></p>
+      </div>
       ${mate.repos.length > 1 ? `<div class="field"><label for="active-repo">Repository for Git actions</label><select id="active-repo">${mate.repos.map(repo => `<option${repo === mate.repo ? " selected" : ""}>${escape(repo)}</option>`).join("")}</select></div>` : ""}
     </div>`, { label: mate.name });
+    $("living-spec").onchange = event => {
+      mate.livingSpec = event.target.checked;
+      save();
+    };
+    $("placement").onchange = event => {
+      mate.placement = event.target.value;
+      save();
+      $("placement-note").textContent = placementNote(mate);
+    };
+    $("placement-note").textContent = placementNote(mate);
   }
   function openBrief() {
     modal("Cross-project brief", `<div class="stack">
@@ -1131,6 +1232,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     Dedicated: [4, 2, "Reserve this computer for Orbist work."],
     Balanced: [2, 1, "Keep capacity available for foreground apps."],
     Background: [1, 0, "Run light work when the computer is idle and plugged in."],
+    "Explicit only": [1, 0, "Accept pinned requests only. Auto skips this computer."],
     Paused: [0, 0, "Finish assigned work and accept no new work."]
   };
   const profiles = {
@@ -1141,19 +1243,57 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   let deviceId = "build";
   let scenario = "healthy";
   let laptopAwake = false;
-  const fleet = () => cases[scenario];
+  const fleet = () => {
+    const current = cases[scenario];
+    if (state.route !== "Disconnected") return current;
+    if (scenario === "healthy") return { ...current, votes: "2 of 3 available", note: "Build host disconnected. Last confirmed copy at checkpoint #1842." };
+    return { ...current, coordinator: "", votes: "Build host offline", title: "Waiting for a coordinator", note: "Reconnect Build host to verify authority and resume writes." };
+  };
   const deviceInfo = id => {
     const item = devices[id];
     const preference = state.preferences[id] || {};
     const [role, status] = fleet()[id] || (item.voteOnly ? ["Witness", scenario === "minority" ? "Unreachable" : "Voting"] : ["Worker", id !== "laptop" || laptopAwake ? "Online" : "Asleep"]);
     const offline = /Asleep|Offline|Isolated|Unreachable|fenced/i.test(status);
     const revision = id === "build" && state.revisionApplied ? 18 : item.revision;
-    return { ...item, ...(preference.pending ? {} : preference), role, status, offline, revision };
+    const disconnected = id === "build" && state.route === "Disconnected";
+    return { ...item, ...(preference.pending ? preference.applied : preference), role, status: disconnected ? "Offline" : status,
+      offline: disconnected || offline, revision, draining: !!state.retirement?.[id] };
   };
+  function exclusion(id, auto = false) {
+    if (!fleet().coordinator) return "Waiting for coordinator";
+    const worker = deviceInfo(id);
+    if (state.retirement?.[id] === "retired") return "Retired · Choose another computer";
+    if (worker.draining) return "Retirement in progress";
+    if (worker.offline) return "Reconnect to refresh stale readings";
+    if (worker.mode === "Paused") return "Resume worker in Devices";
+    if (auto && worker.mode === "Explicit only") return "Explicit only";
+    if (worker.revision < 18) return "Sync r18 in Devices";
+    const load = Object.values(state.runs).filter(run => run.worker === id && (!run.done || run.pendingChild)).length;
+    if (load >= modes[worker.mode][0]) return "Wait for a free worker slot";
+    return "";
+  }
+  function workerOptions(mate, source) {
+    const ids = mate.repos.length ? Object.keys(devices).filter(id => !devices[id].voteOnly && id !== source && (state.retirement?.[id] !== "retired" || (!source && mate.placement === id))) : ["studio"];
+    return (source ? "" : '<option value="auto">Auto</option>') + ids.map(id => {
+      const reason = exclusion(id);
+      const name = id === "studio" ? "Here · Studio" : devices[id].name;
+      return `<option value="${id}"${!source && mate.placement === id ? " selected" : ""}>${name} · ${reason || (deviceInfo(id).mode === "Explicit only" ? "Explicit only" : "Ready")}</option>`;
+    }).join("");
+  }
+  function placementNote(mate) {
+    const auto = !mate.placement || mate.placement === "auto";
+    const id = !mate.repos.length ? "studio" : auto ? Object.keys(devices).find(id => !devices[id].voteOnly && !exclusion(id, true)) : mate.placement;
+    if (!devices[id]) return "Held · No eligible computer. Review placement in Devices.";
+    const reason = exclusion(id, auto);
+    return (auto ? "Auto · " : "Pinned · ") + devices[id].name + (reason ? " · Held · " + reason : " · Current configuration and available capacity");
+  }
   const options = (list, selected) => list.map(text => `<option${text === selected ? " selected" : ""}>${text}</option>`).join("");
   function reconcilePreferences() {
     Object.entries(state.preferences).forEach(([id, preference]) => {
-      if (preference.pending && fleet().coordinator && !deviceInfo(id).offline) delete preference.pending;
+      if (preference.pending && fleet().coordinator && !deviceInfo(id).offline) {
+        delete preference.pending;
+        delete preference.applied;
+      }
     });
     save();
   }
@@ -1271,11 +1411,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   function openHealth() {
     const id = deviceId;
     const item = deviceInfo(id);
-    const power = (state.power ??= {})[id] ??= { events: [] };
     const [agents, builds] = modes[item.mode] || [];
-    const control = (key, hint) => setting(key === "wake" ? "pulse" : "orbit", "Smart " + key, hint,
-      `<input type="checkbox" role="switch" aria-label="Smart ${key}" id="smart-${key}"${power[key] ? " checked" : ""}>`);
-    const work = { studio: "ORB-22", build: "ORB-26" }[id];
+    const work = Object.keys(state.runs).find(key => state.runs[key].worker === id) || (id === "studio" && "ORB-22");
     modal(item.name, `<div class="stack" id="device-health">
       <p class="muted">${item.role} · ${item.status}${item.offline ? " · Last contact 14:31 · Readings stale" : ""}</p>
       <div class="panel">
@@ -1286,14 +1423,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
           setting("check", "Configuration applied", item.revision < 18 ? "Revision 18 pending" : "Matches workspace template",
             `<span class="mono">rev ${item.revision}</span>`)}
       </div>
-      ${item.voteOnly ? "" : `<h3>Power · off by default</h3>
-        <div class="panel">
-          ${control("wake", "Wake " + item.name + " for eligible work within power limits and working hours.")}
-          ${control("sleep", "Checkpoint first. Sleep only when idle and safe to disconnect.")}
-        </div>`}
       <h3>History</h3>
       <div class="panel">
-        <div id="power-history" aria-live="polite"></div>
         ${id !== "cedar" ? setting("history", item.offline ? "Last contact" : "Connected", item.name, '<time class="mono">14:31</time>') : ""}
         ${work ? setting("task", escape(task(work).name), "14:29 · " + work, `<button class="button" data-task="${work}">Open task</button>`) : ""}
         ${id === "cedar" ? setting("check", "Machine setup complete", escape(state.setup.completed || "14:25") + " · Environment agent",
@@ -1303,20 +1434,6 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         ${historyEntries(cloud.history.map(entry => Array.isArray(entry) ? entry : ["Earlier", entry]).concat([["14:00", "Studio opened locally"]]))}
       </details>
     </div>`, { label: "Devices / Health and history", wide: true });
-    const renderHistory = () => {
-      $("power-history").innerHTML = power.events.map(([time, event]) =>
-        setting("history", escape(event), "Changed in Devices", `<time class="mono">${escape(time)}</time>`)).join("");
-    };
-    renderHistory();
-    if (item.voteOnly) return;
-    for (const key of ["wake", "sleep"]) {
-      $("smart-" + key).onchange = event => {
-        power[key] = event.target.checked;
-        power.events.unshift([eventTime(), "Smart " + key + (power[key] ? " enabled" : " disabled")]);
-        save();
-        renderHistory();
-      };
-    }
   }
   function renderCloud() {
     const local = cloud.primary === "Local";
@@ -1432,21 +1549,38 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   }
   $("add-computer").onclick = () => {
     if (!fleet().coordinator) return announce("Restore a coordinator before pairing.", true);
+    state.hostExpires ||= Date.now() + 300000;
+    save();
+    const minutes = Math.ceil((state.hostExpires - Date.now()) / 60000);
     modal("Add computer", `<div class="stack">
-      <p>Open Orbist on Cedar. Confirm the same one-use phrase on both computers.</p>
-      <div class="panel">${setting("laptop", "Cedar · Linux", "Nearby · Expires in 5 minutes", '<span class="mono">mist · dune</span>')}</div>
+      <p>Compare the code and fingerprint with Cedar’s headless request. It stays pending after the terminal closes.</p>
+      <p class="mono">Fingerprint · 7C8A 18AD 28C3 531C</p>
+      <div class="panel">${setting("laptop", "Cedar · Linux", minutes > 0 ? "Pending approval · Expires in " + minutes + " min" : "Request expired", '<span class="mono">mist · dune</span>')}</div>
       <div class="control-grid">
         <div class="field"><label for="template">Setup template</label><select id="template"><option>Rust workspace</option><option>System build tools</option></select></div>
         <div class="field"><label for="role">Access role</label><select id="role">${options(Object.keys(profiles), "Worker")}</select></div>
       </div>
       <p class="muted small" id="grant" aria-live="polite"></p>
-      <div class="row spread wrap">${closeButton}<button class="button primary" id="pair">Pair Cedar <kbd>Enter</kbd></button></div>
+      <div class="row spread wrap"><button class="button" id="deny-host">Deny request</button><button class="button primary" id="pair">Approve and pair Cedar <kbd>Enter</kbd></button></div>
     </div>`, { label: "Simulated pairing · Studio workspace", focus: "pair" });
     $("role").onchange = () => $("grant").textContent = profiles[$("role").value];
     $("role").onchange();
-    const expires = Date.now() + 300000;
+    const clearRequest = () => {
+      delete state.hostExpires;
+      save();
+    };
+    $("deny-host").onclick = () => {
+      clearRequest();
+      overlay.close();
+      announce("Cedar request denied.", true);
+    };
     $("pair").onclick = () => {
-      if (Date.now() >= expires) return $("grant").textContent = "Phrase expired. Cancel and reopen Add computer.";
+      if (Date.now() >= state.hostExpires) {
+        clearRequest();
+        $("pair").disabled = true;
+        return $("grant").textContent = "Request expired. Close and reopen Add computer for a new request.";
+      }
+      clearRequest();
       state.setup = { template: $("template").value, role: $("role").value, step: 0 };
       save();
       renderSession();
@@ -1515,7 +1649,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     renderSession();
     renderPhone();
     const current = fleet();
-    const deviceCards = Object.keys(devices);
+    const deviceCards = Object.keys(devices).filter(id => state.retirement?.[id] !== "retired");
     const point = deviceCards.map((_, i) => (i + .5) * 660 / deviceCards.length);
     const active = deviceCards.indexOf(current.coordinator);
     const cx = point[Math.max(0, active)];
@@ -1546,13 +1680,53 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     renderForecast();
     updateFooter();
   }
+  function previewRetirement(id) {
+    const item = deviceInfo(id);
+    const active = Object.entries(state.runs).filter(([, run]) => run.destination === id || (run.worker === id && (!run.done || run.pendingChild)));
+    const blocker = !fleet().coordinator || item.offline ? "Reconnect the computer and coordinator." :
+      active.length ? "Finish or move active work first." : item.role !== "Worker" ? "Transfer voting and coordinator duties first." : "";
+    modal("Retire " + item.name, `<div class="stack">
+      <p>${item.draining ? "Draining · New work paused" : "Drain new work before removal. Files and power stay unchanged."}</p>
+      <p class="small">Active work · ${active.map(([key]) => key).join(", ") || "None"} · ${active.length} account leases · ${item.role}</p>
+      <p class="small muted">No pending reports, unique edits or schedules in the last confirmed copy.</p>
+      ${blocker ? `<p class="ember">${blocker}</p>` : ""}
+      <div class="row wrap">${closeButton}${item.draining ? '<button id="abort-retire" class="button">Abort retirement</button>' : ""}<button id="emergency-revoke" class="button">Emergency revoke</button><button id="retire" class="button primary"${item.draining && blocker ? " disabled" : ""}>${item.draining ? "Remove computer" : "Drain new work"}</button></div>
+    </div>`, { label: "Retirement preview" });
+    if ($("abort-retire")) $("abort-retire").onclick = () => {
+      state.retirement ||= {};
+      delete state.retirement[id];
+      save();
+      renderDevices();
+      focusAfterClose($("device-list").querySelector("[aria-pressed=true]"));
+    };
+    $("emergency-revoke").onclick = () => {
+      state.retirement ||= {};
+      state.retirement[id] = "retired";
+      deviceId = "build";
+      save();
+      renderDevices();
+      focusAfterClose($("device-list").querySelector("[aria-pressed=true]"));
+    };
+    $("retire").onclick = () => {
+      state.retirement ||= {};
+      state.retirement[id] = item.draining ? "retired" : "draining";
+      if (item.draining) deviceId = "build";
+      save();
+      renderDevices();
+      if (item.draining) focusAfterClose($("device-list").querySelector("[aria-pressed=true]"));
+      else previewRetirement(id);
+    };
+  }
   function renderDeviceDetail() {
     const item = deviceInfo(deviceId);
     const pending = item.revision < 18;
     const preference = state.preferences[deviceId];
     $("device-detail").innerHTML = `
       <header class="row spread wrap"><div><h3>${item.name}</h3><p class="mono quiet">${item.address} · Identity pinned</p></div><span class="badge ${item.offline ? "" : "ok"}">${item.status}</span></header>
-      <div><button class="button" data-action="health" type="button">Health and history</button></div>
+      <div class="row wrap"><button class="button" data-action="health" type="button">Health and history</button>
+        ${item.voteOnly ? "" : `<button class="button" id="retirement">${item.draining ? "Resume retirement" : "Preview retirement"}</button>`}</div>
+      ${deviceId === "build" ? `<div class="field"><label for="route">Simulate connection</label><select id="route">${options(["Direct LAN", "Encrypted relay", "Disconnected"], state.route)}</select>
+        <p class="small muted" role="status">${item.offline ? "Last contact 14:31 · Readings stale. Reconnect to resume from confirmed progress." : "Identity verified · Last contact now · Reports current · Same session"}</p></div>` : ""}
       ${deviceId === "laptop" && !laptopAwake ? '<div><button class="button" id="wake-laptop" type="button">Simulate reconnect</button></div>' : ""}
       ${item.voteOnly ? '<p class="muted">Relay casts the independent quorum vote. It stores no task data and runs no worker jobs.</p>' : `
       <form class="stack" id="worker-form">
@@ -1574,7 +1748,18 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       ${pending ? `<div class="row spread wrap"><p class="small ember">Work requiring Rust 1.100.0 is waiting for r18.</p><button class="button" id="apply-revision" type="button"${item.offline || !fleet().coordinator ? " disabled" : ""}>Simulate sync</button></div>` : ""}
       `}
     `;
-    if (!item.voteOnly) workerHint();
+    if (!item.voteOnly) {
+      workerHint();
+      $("retirement").onclick = () => previewRetirement(deviceId);
+    }
+    if ($("route")) $("route").onchange = event => {
+      state.route = event.target.value;
+      reconcilePreferences();
+      if (state.setup && state.setup.step < 3) resumeSetup();
+      renderDevices();
+      renderRecovery();
+      $("route").focus();
+    };
   }
   function workerHint() {
     const item = deviceInfo(deviceId);
@@ -1585,7 +1770,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     $("review-worker").disabled = mode === wanted.mode && trust === wanted.trust;
   }
   function renderForecast() {
-    const eligible = Object.keys(devices).map(deviceInfo).filter(item => fleet().coordinator && !item.voteOnly && !item.offline);
+    const eligible = Object.keys(devices).filter(id => !devices[id].voteOnly && !exclusion(id, true)).map(deviceInfo);
     const workers = eligible.reduce((sum, item) => sum + modes[item.mode][0], 0);
     const builds = eligible.reduce((sum, item) => sum + modes[item.mode][1], 0);
     $("worker-slots").textContent = workers ? workers + " total" : "0 available";
@@ -1602,18 +1787,35 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       ["terse", "Terse instruction preset", "Apply concise prose and YAGNI-first coding rules via prompt append", 0.9, 0],
       ["cli", "Standalone coding tools", "Share config and savings ledger via Orbist CLI hooks (Claude, Codex, OpenCode)", 0, 0]
     ];
-    const savedM = features.reduce((sum, [k, , , m]) => sum + (s1[k] ? m : 0), 0);
-    const spend = s1.chain === "slotted" ? 0 : features.reduce((sum, [k, , , , c]) => sum + (s1[k] ? c : 0), 0);
+    const active = s1.enabled && $("s1-token").checked;
+    $("learning").checked = state.learning === true;
+    $("s1-enabled").checked = s1.enabled;
+    $("s1-status").textContent = active ? "Active" : s1.enabled ? "Held · token required" : "Off";
+    $("s1-chain").disabled = !active;
+    const savedM = !active ? 0 : features.reduce((sum, [k, , , m]) => sum + (s1[k] ? m : 0), 0);
+    const spend = !active || s1.chain === "slotted" ? 0 : features.reduce((sum, [k, , , , c]) => sum + (s1[k] ? c : 0), 0);
     $("s1-saved").textContent = savedM ? `${savedM.toFixed(1)}M tokens` : "0 tokens";
-    $("s1-spend").textContent = s1.chain === "slotted" ? "Slotted fallback" : `$${spend.toFixed(2)} / 30d`;
+    $("s1-spend").textContent = active && s1.chain === "slotted" ? "Slotted fallback" : `$${spend.toFixed(2)} / 30d`;
     $("s1-chain").value = s1.chain;
     $("s1-toggles").innerHTML = features.map(([key, label, hint]) =>
-      `<label class="option"><input type="checkbox" data-s1="${key}"${s1[key] ? " checked" : ""}><span>${label}<br><span class="small muted">${hint}</span></span></label>`
+      `<label class="option"><input type="checkbox" data-s1="${key}"${active ? "" : " disabled"}${active && s1[key] ? " checked" : ""}><span>${label}<br><span class="small muted">${hint}</span></span></label>`
     ).join("");
-    $("s1-summary").textContent = s1.cli
+    $("s1-summary").textContent = !s1.enabled ? "Off by default. Enable System 1 with a provider token to use these features."
+      : !active ? "On hold. Add a token in Secrets for the selected provider. Routing stays deterministic. This preview only simulates a token until reload."
+      : s1.cli
       ? "Applied to Orbist-launched harnesses and shared with standalone CLI hooks. Account selection stays deterministic with zero model tokens."
       : "Applied to Orbist-launched harnesses only. Account selection stays deterministic with zero model tokens.";
   }
+  $("learning").onchange = event => {
+    state.learning = event.target.checked;
+    save();
+  };
+  $("s1-enabled").onchange = event => {
+    state.system1.enabled = event.target.checked;
+    save();
+    renderSystem1();
+  };
+  $("s1-token").onchange = renderSystem1;
   $("s1-chain").addEventListener("change", event => {
     state.system1.chain = event.target.value;
     save();
@@ -1625,6 +1827,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     state.system1[key] = event.target.checked;
     save();
     renderSystem1();
+    document.querySelector(`[data-s1="${key}"]`).focus();
   });
 
   function renderRecovery() {
@@ -1825,7 +2028,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       <div class="row wrap">${closeButton}<button class="button primary" id="confirm-worker" type="button">${queued ? "Queue changes" : "Apply changes"}</button></div>
     </div>`, { label: "Device configuration" });
     $("confirm-worker").addEventListener("click", () => {
-      state.preferences[id] = { mode, trust, pending: queued };
+      state.preferences[id] = { mode, trust, pending: queued, applied: queued ? { mode: item.mode, trust: item.trust } : undefined };
       save();
       renderDevices();
       focusAfterClose($("worker-mode"));
@@ -1941,9 +2144,9 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   });
   window.addEventListener("blur", () => { matchCycle = null; });
   applyMotion();
+  if (state.setup) resumeSetup();
   renderStage();
   if (!state.welcomed) openWelcome();
-  if (state.setup) resumeSetup();
 })();
 </script>
 </body>

@@ -87,5 +87,7 @@ fn check(bytes: &[u8]) -> Result<(), Reason> {
 
 mod envelope;
 mod identity;
+mod relay;
 pub use envelope::*;
 pub use identity::*;
+pub use relay::*;

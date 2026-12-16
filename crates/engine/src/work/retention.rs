@@ -47,6 +47,7 @@ fn expired(home: &Coordinator, task: &TaskId, cutoff: u64) -> Result<bool, Repli
 }
 
 fn removals(home: &Coordinator, task: &TaskId) -> Result<Vec<Change>, ReplicaError> {
+    orbist_trace::skip!("Pure removal list builder; the retention caller records the removal");
     let owned = [
         format!("inbox/{}/", task.0),
         format!("mail/{}/", task.0),
@@ -54,6 +55,7 @@ fn removals(home: &Coordinator, task: &TaskId) -> Result<Vec<Change>, ReplicaErr
     ];
     let mut keys = vec![
         closed_key(task),
+        Coordinator::caller_key(&task.0),
         format!("order/{}", task.0),
         journal::held_key(&task.0),
     ];

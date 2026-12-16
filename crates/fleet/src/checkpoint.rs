@@ -1,3 +1,6 @@
+pub mod checkout;
+pub mod handoff;
+
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs, io,
@@ -30,6 +33,8 @@ const CACHES: &[&str] = &[
 
 #[derive(Debug, thiserror::Error)]
 pub enum CheckpointError {
+    #[error(transparent)]
+    Busy(#[from] checkout::CheckoutBusy),
     #[error(transparent)]
     Io(#[from] io::Error),
     #[error(transparent)]
@@ -352,6 +357,27 @@ pub fn restore(
     checkpoint: &Checkpoint,
     destination: &Path,
 ) -> Result<(), CheckpointError> {
+    orbist_trace::skip!("Delegates to restore_except, which records the restore");
+    restore_except(source, checkpoint, destination, None)
+}
+
+pub fn restore_except(
+    source: &impl Durable,
+    checkpoint: &Checkpoint,
+    destination: &Path,
+    except_run: Option<&str>,
+) -> Result<(), CheckpointError> {
+    orbist_trace::event!("checkpoint.restore_started", "except_run": except_run);
+    let _reservation = checkout::Reservation::restore(destination, except_run)?;
+    restore_reserved(source, checkpoint, destination)
+}
+
+pub(crate) fn restore_reserved(
+    source: &impl Durable,
+    checkpoint: &Checkpoint,
+    destination: &Path,
+) -> Result<(), CheckpointError> {
+    orbist_trace::event!("checkpoint.restore_applied");
     let blobs: BTreeMap<String, serde_json::Value> = source
         .records(Scope::Blobs)?
         .into_iter()

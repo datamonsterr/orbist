@@ -255,6 +255,9 @@ fn members(vault: &Vault) -> io::Result<Vec<Member>> {
 
 impl Runtime {
     pub fn open(directory: &Path) -> io::Result<Self> {
+        orbist_trace::skip!(
+            "Runtime::open is a storage helper and its caller records the resulting transition"
+        );
         let base = directory.join(DIR);
         private_directory(&base)?;
         let device = device_key(&base)?;
@@ -282,6 +285,10 @@ impl Runtime {
             challenges,
             providers: vec![(Service::default(), source)],
             ledger: Some(Ledger::open(&vault.path("managed.ledger")).map_err(custody_error)?),
+            relay_registry: Some(
+                orbist_cloud::RelayRegistry::open(&vault.path("relay.sqlite"))
+                    .map_err(custody_error)?,
+            ),
             mobile: Some((authority, epoch)),
             sync: Some((sync, keys, state)),
             ..Self::default()

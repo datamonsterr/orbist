@@ -118,10 +118,15 @@ fn follow(home: &mut Coordinator, target: NavigationTarget, task: &str, notice: 
     work::follow(home, PRINCIPAL, &link).map_err(|refusal| format!("{refusal:?}"))
 }
 
-pub(crate) fn answer(home: &mut Coordinator, request: LocalRequest) -> LocalReply {
+pub(crate) fn answer(
+    home: &mut Coordinator,
+    data: &std::path::Path,
+    request: LocalRequest,
+) -> LocalReply {
+    orbist_trace::skip!("Carries the user's settings answer, which must stay out of the trace");
     let done = match request {
         LocalRequest::ReadSystem1 { .. } | LocalRequest::EditSystem1 { .. } => {
-            return crate::system1::settings(home, &request);
+            return crate::system1::settings(home, data, &request);
         }
         LocalRequest::Records { scope } => {
             return records(home, scope).unwrap_or_else(|reason| LocalReply::Refused { reason });
@@ -200,6 +205,7 @@ pub(crate) fn answer(home: &mut Coordinator, request: LocalRequest) -> LocalRepl
         LocalRequest::RemoveIntegration { name } => {
             desktop::remove_integration(home, &name).map_err(text)
         }
+        LocalRequest::Fleet(action) => desktop::fleet::apply(home, &action, crate::view::millis()),
         other => Err(format!("{other:?} is not a settings request")),
     };
     done.map_or_else(

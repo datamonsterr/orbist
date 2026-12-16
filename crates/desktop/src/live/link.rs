@@ -16,9 +16,14 @@ use interprocess::ConnectWaitMode;
 use orbist_domain::projects::NavigationTarget;
 use orbist_fleet::{Durable, ReplicaError};
 use orbist_protocol::{LocalReply, LocalRequest, LocalView};
+use orbist_remote::paths::{
+    CLOCK_JUMP_THRESHOLD, PeerRetryOwner, ProbeAction, ProbeOutcome, WakeAction, WakeReason,
+    detect_clock_jump, jitter_sample,
+};
 use orbist_store::{Change, Record, Scope};
 use orbist_system1::{Scope as System1Scope, Snapshot as System1Snapshot};
 
+use super::cards::CardProjection;
 #[cfg(windows)]
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
@@ -66,8 +71,8 @@ fn set_timeouts(stream: &Stream, timeout: Duration) -> io::Result<()> {
 
 const PATIENCE: Duration = Duration::from_secs(35);
 const TICK: Duration = Duration::from_secs(2);
-const FIRST_WAIT: Duration = Duration::from_millis(500);
 const LONGEST_WAIT: Duration = Duration::from_secs(30);
+const WAKE_POLL_INTERVAL: Duration = Duration::from_secs(1);
 const DRAIN: Duration = Duration::from_millis(500);
 const TRIES: u32 = 5;
 const LINGER: Duration = Duration::from_secs(5);
@@ -177,7 +182,7 @@ pub struct Found {
 
 pub type Start = Box<dyn FnMut() -> anyhow::Result<Found> + Send>;
 
-#[derive(Clone, Copy, Default, PartialEq, Eq, strum_macros::AsRefStr)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, strum_macros::AsRefStr)]
 #[strum(serialize_all = "snake_case")]
 pub(super) enum State {
     #[default]
@@ -194,9 +199,9 @@ pub(super) struct Failure {
     pub kept: Option<String>,
 }
 
-#[derive(Default)]
 pub(super) struct Mirror {
     pub view: Option<LocalView>,
+    pub cards: CardProjection,
     records: Vec<(Scope, Vec<Record>)>,
     wanted: Vec<Scope>,
     pub system1_scope: Option<System1Scope>,
@@ -452,6 +457,91 @@ fn queue(outbox: &Mutex<Outbox>) -> MutexGuard<'_, Outbox> {
     outbox.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+#[cfg(windows)]
+fn probe(socket: &Path, _timeout: Duration) -> ProbeOutcome {
+    orbist_trace::skip!(
+        "A named pipe cannot bound a read on wake, so only test connection failure"
+    );
+    match connect(socket) {
+        Ok(_) => ProbeOutcome::Inconclusive,
+        Err(_) => ProbeOutcome::Dead,
+    }
+}
+
+#[cfg(unix)]
+fn probe(socket: &Path, timeout: Duration) -> ProbeOutcome {
+    orbist_trace::skip!(
+        "Short socket liveness probe whose Dead or Inconclusive result is acted on and traced by the caller"
+    );
+    let Ok(mut stream) = connect(socket) else {
+        return ProbeOutcome::Dead;
+    };
+    if set_timeouts(&stream, timeout).is_err() || send(&mut stream, &LocalRequest::View).is_err() {
+        return ProbeOutcome::Dead;
+    }
+    match receive(&mut stream) {
+        Ok(_) => ProbeOutcome::Alive,
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+            ) =>
+        {
+            ProbeOutcome::Inconclusive
+        }
+        Err(_) => ProbeOutcome::Dead,
+    }
+}
+
+fn system_ms() -> u64 {
+    orbist_trace::skip!("system_ms is a pure read over its arguments and records nothing");
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|since| u64::try_from(since.as_millis()).ok())
+        .unwrap_or_default()
+}
+
+struct Clock {
+    origin: Instant,
+    wall_ms: Box<dyn Fn() -> u64 + Send>,
+    last_wall_ms: u64,
+    last_mono: Instant,
+}
+
+impl Clock {
+    fn new(wall_ms: Box<dyn Fn() -> u64 + Send>) -> Self {
+        orbist_trace::skip!("Clock::new only builds an in-memory value and no transition happens");
+        let now = Instant::now();
+        Self {
+            origin: now,
+            last_wall_ms: wall_ms(),
+            wall_ms,
+            last_mono: now,
+        }
+    }
+
+    fn mono_ms(&self) -> u64 {
+        orbist_trace::skip!("Clock::mono_ms is a pure read over its arguments and records nothing");
+        u64::try_from(self.origin.elapsed().as_millis()).unwrap_or(u64::MAX)
+    }
+
+    fn wake(&mut self) -> Option<WakeReason> {
+        orbist_trace::skip!("Clock::wake is a pure read over its arguments and records nothing");
+        let wall = (self.wall_ms)();
+        let now = Instant::now();
+        let reason = detect_clock_jump(
+            self.last_wall_ms,
+            wall,
+            now.saturating_duration_since(self.last_mono),
+            CLOCK_JUMP_THRESHOLD,
+        );
+        self.last_wall_ms = wall;
+        self.last_mono = now;
+        reason
+    }
+}
+
 enum Job {
     Changed,
     Retry,
@@ -469,16 +559,46 @@ struct Worker {
     outbox: Arc<Mutex<Outbox>>,
     tries: u32,
     socket: Option<PathBuf>,
+    retry: PeerRetryOwner,
+    clock: Clock,
+    jitter: fn() -> f64,
+    owed: Option<Duration>,
     trace: Option<trace::Subscription>,
-    wait: Duration,
 }
 
 impl Worker {
+    fn new(
+        mirror: Arc<Mutex<Mirror>>,
+        jobs: Receiver<Job>,
+        sender: Sender<Job>,
+        start: Start,
+        outbox: Arc<Mutex<Outbox>>,
+    ) -> Self {
+        orbist_trace::skip!("Worker::new only builds an in-memory value and no transition happens");
+        Self {
+            mirror,
+            jobs,
+            sender,
+            start,
+            outbox,
+            tries: 0,
+            socket: None,
+            retry: PeerRetryOwner::new(),
+            clock: Clock::new(Box::new(system_ms)),
+            jitter: jitter_sample,
+            owed: None,
+            trace: None,
+        }
+    }
+
     fn run(mut self) {
         orbist_trace::event!("desktop.link_started");
-        let mut pause = Duration::ZERO;
+        let mut due = Instant::now();
         loop {
-            match self.jobs.recv_timeout(pause) {
+            let slice = due
+                .saturating_duration_since(Instant::now())
+                .min(WAKE_POLL_INTERVAL);
+            match self.jobs.recv_timeout(slice) {
                 Ok(Job::Retry) => self.restart(),
                 Ok(Job::Rejoin(own)) => {
                     if self
@@ -488,15 +608,19 @@ impl Worker {
                     {
                         self.disconnect();
                     }
+                    self.retry = PeerRetryOwner::new();
                     self.restart();
                 }
                 Ok(Job::Request(request, done)) => {
                     let result = self.request(&request);
                     done.send(result).ok();
+                    if let Some(wait) = self.owed.take() {
+                        due = Instant::now() + wait;
+                    }
                     continue;
                 }
                 Ok(Job::Settle(done)) => {
-                    pause = self.step();
+                    due = Instant::now() + self.step();
                     done.send(()).ok();
                     continue;
                 }
@@ -506,16 +630,71 @@ impl Worker {
                     return;
                 }
                 Ok(Job::Changed) => {
-                    pause = Duration::ZERO;
+                    due = Instant::now();
                     continue;
                 }
-                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Timeout) => {
+                    if let Some(wait) = self.on_tick() {
+                        due = Instant::now() + wait;
+                    }
+                    if Instant::now() < due {
+                        continue;
+                    }
+                }
                 Err(RecvTimeoutError::Disconnected) => {
                     self.trace = None;
                     return;
                 }
             }
-            pause = self.step();
+            due = Instant::now() + self.step();
+        }
+    }
+
+    fn lost(&mut self) -> Duration {
+        orbist_trace::skip!("Worker::lost is a pure read over its arguments and records nothing");
+        let now = self.clock.mono_ms();
+        let decision = if self.retry.is_connected() {
+            self.retry.on_disconnected(now, (self.jitter)())
+        } else {
+            self.retry.on_dial_failure((self.jitter)())
+        };
+        decision.delay.min(LONGEST_WAIT)
+    }
+
+    fn mark_lost(&mut self) {
+        orbist_trace::event!("desktop.link_lost");
+        self.disconnect();
+        let mut mirror = held(&self.mirror);
+        mirror.cards.disconnected();
+        if mirror.state != State::Lost {
+            mirror.transition(State::Lost);
+            mirror.version += 1;
+        }
+    }
+
+    fn on_tick(&mut self) -> Option<Duration> {
+        orbist_trace::skip!(
+            "Frequent link tick that only schedules probes; probe results drive the traced transitions"
+        );
+        let reason = self.clock.wake()?;
+        let now = self.clock.mono_ms();
+        match self.retry.on_wake(reason, true, now) {
+            WakeAction::Ignore => None,
+            WakeAction::RetryNow => Some(Duration::ZERO),
+            WakeAction::ProbePath { timeout } => {
+                let outcome = match &self.socket {
+                    Some(socket) => probe(socket, timeout),
+                    None => ProbeOutcome::Dead,
+                };
+                let now = self.clock.mono_ms();
+                match self.retry.on_probe_result(now, outcome, (self.jitter)()) {
+                    ProbeAction::KeepPath => None,
+                    ProbeAction::ReplacePath(decision) => {
+                        self.mark_lost();
+                        Some(decision.delay.min(LONGEST_WAIT))
+                    }
+                }
+            }
         }
     }
 
@@ -544,12 +723,8 @@ impl Worker {
             }
             Err(error) => {
                 orbist_trace::event!("desktop.request_failed", "error": error.kind().to_string());
-                self.disconnect();
-                let mut mirror = held(&self.mirror);
-                if mirror.state != State::Lost {
-                    mirror.transition(State::Lost);
-                    mirror.version += 1;
-                }
+                self.mark_lost();
+                self.owed = Some(self.lost());
                 Err(error.to_string())
             }
         }
@@ -614,8 +789,10 @@ impl Worker {
         if let Some(socket) = self.socket.take() {
             stop(&socket);
         }
+        self.retry = PeerRetryOwner::new();
         let mut mirror = held(&self.mirror);
-        mirror.state = State::Restarting;
+        mirror.cards.disconnected();
+        mirror.transition(State::Restarting);
         mirror.fallback = None;
         mirror.remote = false;
         mirror.version += 1;
@@ -629,48 +806,37 @@ impl Worker {
                     self.watch(socket.clone());
                     self.trace = trace::attach(&socket);
                     self.socket = Some(socket);
+                    self.retry.on_connected(self.clock.mono_ms());
                     let mut mirror = held(&self.mirror);
+                    mirror.cards.reconnect();
                     mirror.fallback = found.fallback;
                     mirror.remote = found.remote;
                     mirror.refused = None;
                     mirror.version += 1;
                 }
                 Err(error) => {
-                    orbist_trace::event!("desktop.connect_failed", "retry_ms": self.wait.as_millis());
+                    let wait = self.lost();
+                    orbist_trace::event!("desktop.connect_failed", "retry_ms": wait.as_millis());
                     eprintln!("Cannot reach the Orbist service: {error:#}");
                     let mut mirror = held(&self.mirror);
                     mirror.refused = Some(format!("{error:#}"));
                     mirror.version += 1;
                     drop(mirror);
-                    return self.back_off();
+                    return wait;
                 }
             }
         }
         match self.flush().and_then(|()| self.sync()) {
-            Ok(()) => {
-                self.wait = FIRST_WAIT;
-                TICK
-            }
+            Ok(()) => TICK,
             Err(error) => {
+                let wait = self.lost();
                 orbist_trace::event!("desktop.sync_failed", "error": error.kind().to_string(),
-                    "retry_ms": self.wait.as_millis());
+                    "retry_ms": wait.as_millis());
                 eprintln!("Lost the Orbist service: {error}");
-                self.disconnect();
-                let mut mirror = held(&self.mirror);
-                if mirror.state != State::Lost {
-                    mirror.transition(State::Lost);
-                    mirror.version += 1;
-                }
-                drop(mirror);
-                self.back_off()
+                self.mark_lost();
+                wait
             }
         }
-    }
-
-    fn back_off(&mut self) -> Duration {
-        let wait = self.wait;
-        self.wait = (wait * 2).min(LONGEST_WAIT);
-        wait
     }
 
     fn sync(&self) -> io::Result<()> {
@@ -720,7 +886,12 @@ impl Worker {
             _ => None,
         };
         let mut mirror = held(&self.mirror);
+        let cards_changed = mirror
+            .cards
+            .sync_view(&view.cards)
+            .is_ok_and(|changes| !changes.is_empty());
         let changed = mirror.state != State::Connected
+            || cards_changed
             || drawn(mirror.view.as_ref()) != drawn(Some(&view))
             || kept(&mirror.records) != kept(&records)
             || mirror.system1 != system1;
@@ -796,34 +967,44 @@ pub(super) struct Link {
 }
 
 impl Link {
-    pub(super) fn new(start: Start, unsent: PathBuf) -> Self {
+    pub(super) fn new(start: Start, unsent: PathBuf) -> anyhow::Result<Self> {
         orbist_trace::skip!("Worker::run records startup after the thread starts");
         let outbox = Arc::new(Mutex::new(Outbox::load(unsent)));
+        let cards = CardProjection::new()?;
         let mirror = Arc::new(Mutex::new(Mirror {
+            view: None,
+            cards,
+            records: Vec::new(),
             wanted: vec![Scope::Engine],
-            ..Mirror::default()
+            system1_scope: None,
+            system1: None,
+            state: State::default(),
+            fallback: None,
+            remote: false,
+            refused: None,
+            failures: Vec::new(),
+            version: 0,
+            invite: None,
+            minutes: None,
+            tailscale: TailscaleProbe::default(),
         }));
         let (jobs, received) = channel();
         let (stop_tailscale, tailscale_stop) = channel();
-        let worker = Worker {
-            mirror: Arc::clone(&mirror),
-            jobs: received,
-            sender: jobs.clone(),
+        let worker = Worker::new(
+            Arc::clone(&mirror),
+            received,
+            jobs.clone(),
             start,
-            outbox: Arc::clone(&outbox),
-            tries: 0,
-            socket: None,
-            trace: None,
-            wait: FIRST_WAIT,
-        };
+            Arc::clone(&outbox),
+        );
         thread::spawn(move || worker.run());
         spawn_tailscale_probe(Arc::clone(&mirror), tailscale_stop);
-        Self {
+        Ok(Self {
             mirror,
             outbox,
             jobs,
             stop_tailscale,
-        }
+        })
     }
 
     pub(super) fn mirror(&self) -> MutexGuard<'_, Mirror> {
@@ -884,9 +1065,11 @@ impl Link {
     }
 
     pub(super) fn rejoin(&self, own: PathBuf) {
+        orbist_trace::event!("desktop.link_rejoin");
         {
             let mut mirror = held(&self.mirror);
-            mirror.state = State::Restarting;
+            mirror.cards.disconnected();
+            mirror.transition(State::Restarting);
             mirror.remote = false;
             mirror.version += 1;
         }
@@ -919,5 +1102,207 @@ impl Drop for Link {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    use orbist_remote::paths::{REOPEN_BURST, retry_delay};
+
+    use super::*;
+
+    fn worker(start: Start, directory: &Path) -> anyhow::Result<Worker> {
+        let mirror = Arc::new(Mutex::new(Mirror {
+            view: None,
+            cards: CardProjection::new()?,
+            records: Vec::new(),
+            wanted: vec![Scope::Engine],
+            system1_scope: None,
+            system1: None,
+            state: State::default(),
+            fallback: None,
+            remote: false,
+            refused: None,
+            failures: Vec::new(),
+            version: 0,
+            invite: None,
+            minutes: None,
+            tailscale: TailscaleProbe::default(),
+        }));
+        let (sender, jobs) = channel();
+        let outbox = Arc::new(Mutex::new(Outbox::load(directory.join("unsent.json"))));
+        Ok(Worker::new(mirror, jobs, sender, start, outbox))
+    }
+
+    fn missing(directory: &Path) -> Start {
+        let directory = directory.to_path_buf();
+        Box::new(move || {
+            Ok(Found {
+                directory: directory.clone(),
+                fallback: None,
+                remote: false,
+            })
+        })
+    }
+
+    fn skewed(worker: &mut Worker) -> Arc<AtomicU64> {
+        let skew = Arc::new(AtomicU64::new(0));
+        let ahead = Arc::clone(&skew);
+        worker.clock = Clock::new(Box::new(move || system_ms() + ahead.load(Ordering::SeqCst)));
+        skew
+    }
+
+    fn capped(step: u32, random: f64) -> Duration {
+        retry_delay(f64::from(step), random, false).min(LONGEST_WAIT)
+    }
+
+    #[test]
+    fn a_service_that_cannot_start_backs_off_on_the_shared_ladder() -> anyhow::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let start: Start = Box::new(|| anyhow::bail!("no service"));
+        let mut worker = worker(start, directory.path())?;
+        worker.jitter = || 1.0;
+        for step in 0..12 {
+            assert_eq!(worker.step(), capped(step, 1.0), "failure {step}");
+        }
+        assert_eq!(worker.retry.failures(), 12);
+        worker.jitter = || 0.0;
+        assert_eq!(worker.step(), capped(12, 0.0));
+        Ok(())
+    }
+
+    #[test]
+    fn backoff_has_jitter_within_the_shared_bounds() -> anyhow::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let start: Start = Box::new(|| anyhow::bail!("no service"));
+        let mut worker = worker(start, directory.path())?;
+        for step in 0..8 {
+            let wait = worker.step();
+            assert!(
+                (capped(step, 0.0)..=capped(step, 1.0)).contains(&wait),
+                "failure {step}: {wait:?}"
+            );
+            assert!(wait >= Duration::from_secs(1), "never the old 500 ms retry");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_service_that_starts_and_drops_does_not_reset_the_ladder() -> anyhow::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let mut worker = worker(missing(directory.path()), directory.path())?;
+        worker.jitter = || 1.0;
+        for step in 0..10 {
+            assert_eq!(worker.step(), capped(step, 1.0), "flap {step}");
+            assert!(worker.socket.is_none());
+            assert_eq!(held(&worker.mirror).state, State::Lost);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_wake_while_backing_off_skips_the_wait() -> anyhow::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let start: Start = Box::new(|| anyhow::bail!("no service"));
+        let mut worker = worker(start, directory.path())?;
+        let skew = skewed(&mut worker);
+        for _ in 0..5 {
+            worker.step();
+        }
+        assert_eq!(worker.retry.failures(), 5);
+        assert_eq!(worker.on_tick(), None, "no wake, no change");
+        assert_eq!(worker.retry.failures(), 5);
+
+        skew.store(120_000, Ordering::SeqCst);
+        assert_eq!(worker.on_tick(), Some(Duration::ZERO));
+        assert_eq!(worker.retry.failures(), 0, "the ladder starts over");
+
+        skew.store(120_000 - 30_000, Ordering::SeqCst);
+        assert_eq!(
+            worker.on_tick(),
+            Some(Duration::ZERO),
+            "a clock stepped back is a wake too"
+        );
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_wake_keeps_a_service_that_has_not_answered_yet() -> anyhow::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let socket = directory.path().join(SOCKET);
+        let _listener = std::os::unix::net::UnixListener::bind(&socket)?;
+        let mut worker = worker(missing(directory.path()), directory.path())?;
+        let skew = skewed(&mut worker);
+        worker.socket = Some(socket);
+        worker.retry.on_connected(worker.clock.mono_ms());
+        skew.store(120_000, Ordering::SeqCst);
+        assert_eq!(worker.on_tick(), None, "silence is inconclusive: keep it");
+        assert!(worker.socket.is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn a_wake_replaces_a_service_that_is_gone_after_the_reopen_wait() -> anyhow::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let mut worker = worker(missing(directory.path()), directory.path())?;
+        let skew = skewed(&mut worker);
+        worker.socket = Some(directory.path().join(SOCKET));
+        worker.retry.on_connected(worker.clock.mono_ms());
+        skew.store(120_000, Ordering::SeqCst);
+        let wait = worker.on_tick().expect("a dead service is replaced");
+        assert!(!wait.is_zero(), "the reopen budget still applies");
+        assert!(worker.socket.is_none());
+        assert_eq!(held(&worker.mirror).state, State::Lost);
+        Ok(())
+    }
+
+    #[test]
+    fn a_flapping_service_stays_capped_on_wake_and_never_exceeds_thirty_seconds()
+    -> anyhow::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let mut worker = worker(missing(directory.path()), directory.path())?;
+        let skew = skewed(&mut worker);
+        worker.jitter = || 1.0;
+
+        for step in 0..REOPEN_BURST {
+            let wait = worker.step();
+            assert!(
+                wait <= LONGEST_WAIT,
+                "flap {step} wait {wait:?} exceeded {LONGEST_WAIT:?}"
+            );
+            assert!(worker.socket.is_none());
+            assert_eq!(held(&worker.mirror).state, State::Lost);
+        }
+
+        let capped_wait = worker.step();
+        assert_eq!(capped_wait, LONGEST_WAIT);
+        let failures = worker.retry.failures();
+        assert_eq!(failures, u32::try_from(REOPEN_BURST)? + 1);
+
+        skew.store(120_000, Ordering::SeqCst);
+        assert_eq!(
+            worker.on_tick(),
+            None,
+            "wake during capped burst must not skip the wait"
+        );
+        assert_eq!(worker.retry.failures(), failures);
+
+        skew.store(120_000 - 30_000, Ordering::SeqCst);
+        assert_eq!(
+            worker.on_tick(),
+            None,
+            "clock jump during capped burst must not skip the wait"
+        );
+        assert_eq!(worker.retry.failures(), failures);
+
+        worker.jitter = || 0.0;
+        let next_wait = worker.step();
+        assert!(next_wait <= LONGEST_WAIT);
+        assert_eq!(next_wait, LONGEST_WAIT);
+        Ok(())
+    }
+}
+
 #[cfg(all(test, windows))]
-mod tests;
+#[path = "link/tests.rs"]
+mod windows_tests;

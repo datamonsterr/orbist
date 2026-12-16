@@ -925,10 +925,9 @@ fn leading(dir: &std::path::Path, node: &Link, peers: [&Link; 2]) -> (Coordinato
         tailnet_id: TailnetId("local".into()),
         device_name: id.clone(),
     };
-    let store = Staged::new(Replicated::new(
-        node.clone(),
-        peers.into_iter().cloned().collect(),
-    ));
+    let peers: Vec<Link> = peers.into_iter().cloned().collect();
+    node.confirm(&peers);
+    let store = Staged::new(Replicated::new(node.clone(), peers));
     let batch = store.batch();
     let mut home =
         Coordinator::restore(identity, SocketAddr::from(([127, 0, 0, 1], 0)), store).unwrap();
@@ -1077,8 +1076,9 @@ async fn suspended_home_fences_replies_streams_push_approvals_and_actions() {
     let (effect, result) = channel();
     let action = Report::Authorize(task, effect);
     a.sever();
-    assert_eq!(b.lock().campaign(&mut [w]).unwrap(), 2);
+    assert_eq!(b.lock().campaign(&mut [w.clone()]).unwrap(), 2);
     assert_eq!(home.authority_generation(), Some(1));
+    assert!(!a.confirm(&[b, w]));
     let (calls, mut queue) = tokio::sync::mpsc::channel(1);
     let queued = crate::local::confirm_output(&calls, term, crate::service::cloud::Caller::owner());
     let (confirmation, ()) = tokio::join!(queued, async {
@@ -1102,4 +1102,39 @@ async fn suspended_home_fences_replies_streams_push_approvals_and_actions() {
     ));
     service.advance(&mut home);
     assert!(!views.has_changed().unwrap());
+}
+
+#[test]
+fn re_elected_home_publishes_only_through_a_service_started_for_its_new_term() {
+    let dir = tempfile::tempdir().unwrap();
+    let [a, b, w] = voters(dir.path());
+    let (mut first, mut stale) = leading(dir.path(), &a, [&b, &w]);
+    let view = |home: &mut Coordinator, service: &mut Service| {
+        let (reply, mut received) = tokio::sync::oneshot::channel();
+        service.handle(home, LocalRequest::View, reply);
+        received.try_recv().unwrap()
+    };
+    assert!(!matches!(
+        view(&mut first, &mut stale),
+        LocalReply::Refused { .. }
+    ));
+    a.sever();
+    assert_eq!(b.lock().campaign(&mut [w.clone()]).unwrap(), 2);
+    a.restore();
+    b.lock().replicate(&mut [a.clone(), w.clone()]).unwrap();
+    assert_eq!(a.lock().authority(), None);
+    b.sever();
+    assert_eq!(a.lock().campaign(&mut [w.clone()]).unwrap(), 3);
+    assert_eq!(first.authority_generation(), Some(3));
+    assert!(matches!(
+        view(&mut first, &mut stale),
+        LocalReply::Refused { .. }
+    ));
+    drop((first, stale));
+    let (mut next, mut rebuilt) = leading(dir.path(), &a, [&b, &w]);
+    assert_eq!(next.authority_generation(), Some(3));
+    assert!(!matches!(
+        view(&mut next, &mut rebuilt),
+        LocalReply::Refused { .. }
+    ));
 }

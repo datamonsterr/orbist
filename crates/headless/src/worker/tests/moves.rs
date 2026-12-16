@@ -397,3 +397,29 @@ async fn transfer_rechecks_readiness_after_confirmation_restart() -> TestResult 
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn transfer_preview_without_manifest_shows_a_blocked_card() -> TestResult {
+    let temp = tempfile::tempdir()?;
+    let mut j = Journey::new(temp.path()).await?;
+    j.preview()?;
+    let card = j.export().await?;
+    assert!(!card.blocked, "{card:?}");
+    let mut moving = Move::list(&j.fleet.coordinator)?
+        .into_iter()
+        .find(|m| m.stage == Stage::Preview)
+        .ok_or("missing preview")?;
+    moving.manifest = None;
+    moving
+        .save(&mut j.fleet.coordinator)
+        .map_err(|e| format!("{e:?}"))?;
+    let view = fleet::view(&j.fleet.coordinator, j.now)?;
+    let card = view.proposals.first().ok_or("missing proposal")?;
+    assert!(
+        card.blocked && card.detail.contains("preview again"),
+        "{card:?}"
+    );
+    assert!(!view.workers.is_empty());
+    assert!(fleet::apply(&mut j.fleet.coordinator, &card.action, j.now).is_err());
+    j.unchanged()
+}

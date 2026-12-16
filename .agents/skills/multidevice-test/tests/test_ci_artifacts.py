@@ -29,6 +29,7 @@ from lib.ci_artifacts import (  # noqa: E402
     DispatchNotPermittedError,
     collect_archive_digests,
     fetch_ci_artifacts,
+    reusable_run_for_sha,
     watch_run,
 )
 from lib.hosts_client import HostsClient
@@ -265,36 +266,82 @@ class CIArtifactsTests(unittest.TestCase):
                 "orbist-v0.0.0-linux-x86_64-headless.tar.gz", "orbist-v0.0.0-linux-arm64-headless.tar.gz",
             })
 
-    def test_fetch_ci_artifacts_reuses_running_dry_run_for_same_sha(self) -> None:
-        runs = [
-            {"databaseId": 1, "url": "https://example.invalid/runs/1", "headSha": "feedface",
-             "status": "completed", "conclusion": "failure", "createdAt": "2099-01-02T00:00:00Z"},
-            {"databaseId": 2, "url": "https://example.invalid/runs/2", "headSha": "feedface",
-             "status": "in_progress", "conclusion": "", "createdAt": "2099-01-01T00:00:00Z"},
-        ]
-
+    def _reuse_runner(self, runs, calls, *, reused_download_fails=False, list_error=None):
         def fake_runner(cmd: list[str], *, timeout: int = 120) -> subprocess.CompletedProcess[str]:
+            calls.append(cmd)
             if cmd[:3] == ["gh", "run", "list"]:
+                if list_error is not None:
+                    raise list_error
                 return subprocess.CompletedProcess(cmd, 0, json.dumps(runs), "")
+            if cmd[:3] == ["gh", "workflow", "run"]:
+                return subprocess.CompletedProcess(
+                    cmd, 0, "https://github.com/datamonsterr/orbist/actions/runs/77\n", ""
+                )
             if cmd[:3] == ["gh", "run", "view"]:
-                self.assertIn("2", cmd)
                 return _view("feedface", {X86: "success"})
             if cmd[:3] == ["gh", "run", "download"]:
+                if reused_download_fails and "77" not in cmd:
+                    return subprocess.CompletedProcess(cmd, 1, "", "no valid artifacts found to download")
                 dest = Path(cmd[cmd.index("-D") + 1])
                 _make_tar_gz(dest / "orbist-v0.0.0-linux-x86_64-headless.tar.gz", b"hl")
                 return subprocess.CompletedProcess(cmd, 0, "", "")
             raise AssertionError(f"Unexpected command: {cmd}")
 
+        return fake_runner
+
+    def _fetch(self, runner):
         with tempfile.TemporaryDirectory() as tmp:
-            meta = fetch_ci_artifacts(
+            return fetch_ci_artifacts(
                 repo="datamonsterr/orbist",
                 ref="main",
                 head_sha="feedface",
                 dest_dir=Path(tmp) / "ci",
-                runner=fake_runner,
+                runner=runner,
                 sleep_fn=lambda _: None,
             )
-            self.assertEqual(meta["run_id"], "2")
+
+    def test_fetch_ci_artifacts_reuses_running_dry_run_for_same_sha(self) -> None:
+        runs = [
+            {"databaseId": 1, "url": "https://example.invalid/runs/1", "headSha": "feedface",
+             "status": "completed", "conclusion": "failure", "createdAt": "2099-01-02T00:00:00Z",
+             "displayTitle": "Desktop and source release (dry run)"},
+            {"databaseId": 2, "url": "https://example.invalid/runs/2", "headSha": "feedface",
+             "status": "in_progress", "conclusion": "", "createdAt": "2099-01-01T00:00:00Z",
+             "displayTitle": "Desktop and source release (dry run)"},
+        ]
+        calls: list[list[str]] = []
+        meta = self._fetch(self._reuse_runner(runs, calls))
+        self.assertEqual(meta["run_id"], "2")
+        self.assertFalse([cmd for cmd in calls if cmd[:3] == ["gh", "workflow", "run"]])
+
+    def test_fetch_ci_artifacts_never_reuses_a_real_release_run(self) -> None:
+        runs = [
+            {"databaseId": 3, "url": "https://example.invalid/runs/3", "headSha": "feedface",
+             "status": "completed", "conclusion": "success", "createdAt": "2099-01-03T00:00:00Z",
+             "displayTitle": "Desktop and source release"},
+        ]
+        calls: list[list[str]] = []
+        meta = self._fetch(self._reuse_runner(runs, calls))
+        self.assertEqual(meta["run_id"], "77")
+        self.assertTrue([cmd for cmd in calls if cmd[:3] == ["gh", "workflow", "run"]])
+
+    def test_fetch_ci_artifacts_dispatches_again_when_reused_artifacts_expired(self) -> None:
+        runs = [
+            {"databaseId": 4, "url": "https://example.invalid/runs/4", "headSha": "feedface",
+             "status": "completed", "conclusion": "success", "createdAt": "2099-01-04T00:00:00Z",
+             "displayTitle": "Desktop and source release (dry run)"},
+        ]
+        calls: list[list[str]] = []
+        meta = self._fetch(self._reuse_runner(runs, calls, reused_download_fails=True))
+        self.assertEqual(meta["run_id"], "77")
+        downloads = [cmd for cmd in calls if cmd[:3] == ["gh", "run", "download"]]
+        self.assertIn("4", downloads[0])
+        self.assertIn("77", downloads[-1])
+
+    def test_reuse_lookup_treats_oserror_as_no_run(self) -> None:
+        calls: list[list[str]] = []
+        runner = self._reuse_runner([], calls, list_error=FileNotFoundError("gh"))
+        self.assertIsNone(reusable_run_for_sha("datamonsterr/orbist", "feedface", runner=runner))
 
     def test_dispatch_not_permitted_raises_specific_error(self) -> None:
         def denied_runner(cmd: list[str], *, timeout: int = 120) -> subprocess.CompletedProcess[str]:

@@ -2,7 +2,11 @@ use std::sync::{
     Arc, Mutex, MutexGuard, OnceLock, PoisonError, TryLockError,
     atomic::{AtomicBool, Ordering},
 };
-use std::{fs, path::PathBuf};
+use std::{
+    fs,
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 
 use orbist_domain::recovery::PromotionBlock;
 use orbist_store::{Change, Record, Scope, Store, StoreError};
@@ -21,6 +25,7 @@ use crate::{
 
 const STATE_KEY: &str = "state";
 const APPEND_ATTEMPTS: usize = 3;
+const CONFIRMATION_LEASE: Duration = Duration::from_secs(10);
 
 #[derive(Debug, thiserror::Error)]
 pub enum ReplicaError {
@@ -63,6 +68,7 @@ pub struct Replica {
     persisted: Vec<u64>,
     confirmed_ms: u64,
     heard: u64,
+    confirmed: Option<(u64, Instant)>,
     staging: Option<PathBuf>,
     election: Option<Election>,
 }
@@ -98,6 +104,7 @@ impl Replica {
             persisted,
             confirmed_ms,
             heard: 0,
+            confirmed: None,
             staging: None,
             election: None,
         };
@@ -143,6 +150,16 @@ impl Replica {
     #[must_use]
     pub fn topology(&self) -> &Topology {
         self.node.topology()
+    }
+
+    #[must_use]
+    pub fn confirms(&self, term: u64) -> bool {
+        orbist_trace::skip!("Reads the authority confirmation kept by the replication heartbeat");
+        self.authority() == Some(term)
+            && !self.contested()
+            && self.confirmed.is_some_and(|(confirmed, at)| {
+                confirmed == term && at.elapsed() < CONFIRMATION_LEASE
+            })
     }
 
     pub(crate) fn lookup(&self, scope: Scope, key: &str) -> Result<Option<Record>, ReplicaError> {
@@ -387,6 +404,9 @@ impl Replica {
             self.node = before;
             return Err(error);
         }
+        if before.authority() != self.node.authority() {
+            self.confirmed = self.node.authority().map(|term| (term, Instant::now()));
+        }
         if before.authority() != self.node.authority() || before.leader() != self.node.leader() {
             orbist_trace::event!("fleet.authority", "generation": self.node.generation(), "leading": self.node.authority().is_some());
         }
@@ -497,6 +517,44 @@ impl Link {
 
     pub fn lock(&self) -> MutexGuard<'_, Replica> {
         self.replica.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn confirm(&self, peers: &[impl Follower]) -> bool {
+        let started = Instant::now();
+        let (term, topology, local) = {
+            let home = self.lock();
+            let Some(term) = home.authority() else {
+                return false;
+            };
+            (term, home.topology().clone(), home.id().to_owned())
+        };
+        let voters = topology.witness.iter().chain(&topology.data_voters);
+        let majority = voters.clone().count() / 2 + 1;
+        let mut confirmed = 1;
+        let mut superseded = false;
+        for voter in voters.filter(|voter| *voter != &local) {
+            if confirmed >= majority {
+                break;
+            }
+            if let Some(peer) = peers.iter().find(|peer| peer.id() == voter)
+                && let Some(Reply::Status { generation }) = peer.call(Request::Status)
+            {
+                if generation > term {
+                    superseded = true;
+                    break;
+                }
+                confirmed += usize::from(generation == term);
+            }
+        }
+        let held = !superseded && confirmed >= majority;
+        let mut home = self.lock();
+        if home.authority() == Some(term) {
+            home.confirmed = held.then_some((term, started));
+        }
+        if !held {
+            orbist_trace::event!("fleet.authority_unconfirmed", "generation": term, "confirmed": confirmed, "superseded": superseded);
+        }
+        held
     }
 
     pub fn sever(&self) {

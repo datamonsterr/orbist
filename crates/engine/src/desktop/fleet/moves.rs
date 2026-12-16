@@ -147,6 +147,9 @@ pub(super) fn confirm(home: &mut Coordinator, id: &str, now: u64) -> Result<(), 
         .ok_or("Unknown move.")?;
     match moving.stage {
         Stage::Preview => {
+            if moving.manifest.is_none() {
+                return Err(MISSING_MANIFEST.into());
+            }
             recheck(home, &moving, now)?;
             moving.stage = Stage::Import;
             moving.save(home).map_err(text)
@@ -174,6 +177,8 @@ pub(super) fn activate(home: &mut Coordinator, now: u64) -> Result<(), ReplicaEr
     Ok(())
 }
 
+const MISSING_MANIFEST: &str = "The transfer preview is incomplete. Cancel and preview again.";
+
 pub(super) fn proposals(
     home: &Coordinator,
     now: u64,
@@ -186,15 +191,15 @@ pub(super) fn proposals(
             Stage::Blocked(reason) => reason.clone(),
             Stage::Probe => "Checking destination setup.".into(),
             Stage::Export(_) => "Capturing Git changes.".into(),
-            Stage::Preview => {
-                let manifest = moving.manifest.as_ref().ok_or(ReplicaError::Contested)?;
-                format!(
+            Stage::Preview => match moving.manifest.as_ref() {
+                Some(manifest) => format!(
                     "{} bytes on a fresh branch. Changed paths: {}. Ignored files excluded. Sensitive files block transfer. {} starts a new session without the provider transcript.",
                     manifest.pack_bytes,
                     moving.changes.join(", "),
                     moving.successor.profile.driver
-                )
-            }
+                ),
+                None => MISSING_MANIFEST.into(),
+            },
             Stage::Import => "Preparing a separate checkout.".into(),
             Stage::Fetch(index) | Stage::Deliver { index, .. } => {
                 format!("Transferring chunk {}.", index.saturating_add(1))
@@ -202,7 +207,9 @@ pub(super) fn proposals(
             Stage::Restored => "Checkout verified. Waiting for activation.".into(),
             Stage::Cancelled | Stage::Finished => continue,
         };
-        let reason = if matches!(moving.stage, Stage::Preview | Stage::Restored) {
+        let reason = if moving.stage == Stage::Preview && moving.manifest.is_none() {
+            Some(MISSING_MANIFEST.into())
+        } else if matches!(moving.stage, Stage::Preview | Stage::Restored) {
             if revision(
                 home,
                 &moving.source.task_id,

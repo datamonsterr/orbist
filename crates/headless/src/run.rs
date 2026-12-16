@@ -641,6 +641,7 @@ async fn confirm_authority<T: Transport + 'static>(
     replica: &Link,
     mut peers: Vec<Remote<T>>,
 ) -> Result<(), RunError> {
+    orbist_trace::skip!("Startup replication; Link::confirm traces an unconfirmed authority");
     let link = replica.clone();
     tokio::task::spawn_blocking(move || {
         let mut replica = link.lock();
@@ -649,6 +650,8 @@ async fn confirm_authority<T: Transport + 'static>(
         {
             eprintln!("{error}");
         }
+        drop(replica);
+        link.confirm(&peers);
     })
     .await
     .map_err(io::Error::other)?;

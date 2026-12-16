@@ -55,12 +55,10 @@ if id -u "$USER_NAME" >/dev/null 2>&1; then
         pkill -9 -u "$USER_NAME" 2>/dev/null || true
         sleep 0.3
     done
+    find /tmp -maxdepth 1 -type d -name 'orbist-j[0-9]*' -user "$USER_NAME" -exec rm -rf {} + 2>/dev/null || true
     userdel -r -f "$USER_NAME" 2>/dev/null || true
     rm -rf "/home/$USER_NAME" "/run/user/$OLD_UID" "/var/lib/systemd/linger/$USER_NAME" 2>/dev/null || true
 fi
-
-# 3b. Remove journey state directories left by earlier rounds
-rm -rf /tmp/orbist-j[0-9]* 2>/dev/null || true
 
 # 4. Recreate clean orbist-test user
 useradd -m -s /bin/bash "$USER_NAME"

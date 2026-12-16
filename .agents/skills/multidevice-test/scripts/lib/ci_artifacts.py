@@ -251,14 +251,17 @@ def reusable_run_for_sha(
     """Return the newest dry run for `head_sha` that is still running or succeeded."""
     if not head_sha:
         return None
-    proc = runner(
-        [
-            "gh", "run", "list", "--repo", repo, "--workflow", workflow,
-            "--event", "workflow_dispatch", "--commit", head_sha, "--limit", "10",
-            "--json", "databaseId,url,headSha,status,conclusion,createdAt",
-        ],
-        timeout=30,
-    )
+    try:
+        proc = runner(
+            [
+                "gh", "run", "list", "--repo", repo, "--workflow", workflow,
+                "--event", "workflow_dispatch", "--commit", head_sha, "--limit", "10",
+                "--json", "databaseId,url,headSha,status,conclusion,createdAt,displayTitle",
+            ],
+            timeout=30,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
     if proc.returncode != 0:
         return None
     try:
@@ -270,6 +273,8 @@ def reusable_run_for_sha(
         if not isinstance(item, dict) or str(item.get("headSha") or "").strip() != head_sha:
             continue
         if str(item.get("conclusion") or "") not in ("", "success"):
+            continue
+        if "(dry run)" not in str(item.get("displayTitle") or ""):
             continue
         if item.get("databaseId") and item.get("url"):
             created = _parse_iso_utc(item.get("createdAt"))
@@ -488,19 +493,43 @@ def fetch_ci_artifacts(
             raise CIArtifactsError("Either ref or pr_number is required to dispatch CI artifacts")
         effective_ref = resolve_pr_ref(repo, pr_number, runner=runner)
 
-    dispatched_at = dt.datetime.now(dt.timezone.utc)
     reused = None if channel else reusable_run_for_sha(repo, head_sha, workflow=workflow, runner=runner)
     if reused:
         run_id, run_url = reused
         print(f"Reusing {workflow} dry run {run_url} for {head_sha[:12]}", file=sys.stderr, flush=True)
-    else:
-        run_id, run_url = dispatch_release_dry_run(
-            repo,
-            effective_ref,
-            workflow=workflow,
-            channel=channel,
-            runner=runner,
-        )
+        try:
+            jobs = watch_run(
+                repo,
+                run_id,
+                run_url=run_url,
+                arches=arches,
+                head_sha=head_sha,
+                sleep_fn=sleep_fn,
+                timeout_seconds=timeout_seconds,
+                runner=runner,
+            )
+            download_run_artifacts(repo, run_id, dest_dir, arches=arches, runner=runner)
+        except (CIArtifactsError, OSError, subprocess.SubprocessError) as exc:
+            print(f"Reused dry run unusable ({exc}); dispatching a new one", file=sys.stderr, flush=True)
+            shutil.rmtree(dest_dir, ignore_errors=True)
+        else:
+            return _artifact_result(
+                dest_dir,
+                run_id=run_id,
+                run_url=run_url,
+                ref=effective_ref,
+                head_sha=head_sha,
+                jobs=jobs,
+                workflow=workflow,
+            )
+    dispatched_at = dt.datetime.now(dt.timezone.utc)
+    run_id, run_url = dispatch_release_dry_run(
+        repo,
+        effective_ref,
+        workflow=workflow,
+        channel=channel,
+        runner=runner,
+    )
     if not run_id or not run_url:
         run_id, run_url = find_run_for_sha(
             repo,
@@ -522,7 +551,27 @@ def fetch_ci_artifacts(
         runner=runner,
     )
     download_run_artifacts(repo, run_id, dest_dir, arches=arches, runner=runner)
+    return _artifact_result(
+        dest_dir,
+        run_id=run_id,
+        run_url=run_url,
+        ref=effective_ref,
+        head_sha=head_sha,
+        jobs=jobs,
+        workflow=workflow,
+    )
 
+
+def _artifact_result(
+    dest_dir: Path,
+    *,
+    run_id: str,
+    run_url: str,
+    ref: str,
+    head_sha: str,
+    jobs: dict[str, Any],
+    workflow: str,
+) -> dict[str, Any]:
     digests = collect_archive_digests(dest_dir)
     if not digests:
         raise CIArtifactsError(
@@ -535,7 +584,7 @@ def fetch_ci_artifacts(
         **jobs,
         "source": "ci",
         "workflow": workflow,
-        "ref": effective_ref,
+        "ref": ref,
         "head_sha": head_sha,
         "run_id": run_id,
         "run_url": run_url,

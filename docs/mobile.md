@@ -100,6 +100,16 @@ The [live Android journey](../scripts/test-android-workspace) starts a private c
 
 The journey steers, stops and continues a confined test program. It then queues another ask, closes the app and revokes the phone. The phone must return to Join. Even after a fresh pairing to the same computer, the revoked ask must never arrive. A final online revocation checks that an open session also loses access. The journey opens invitation links directly, so camera scanning needs a separate check.
 
+For the two project edge cases, keep the same disposable emulator and installed APK. **Each command clears Orbist’s app data** and starts its own coordinator.
+
+```bash
+scripts/test-android-workspace --serial "${ANDROID_SERIAL:?}" --disposable-phone --scenario paging
+scripts/test-android-workspace --serial "${ANDROID_SERIAL:?}" --disposable-phone --scenario removed-project
+```
+
+- **Paging** starts with 32 asks in one project and a similar search result in a second. The first page should show the most recent asks. A search for the oldest ask must keep its query through **Load earlier**, find just that ask and return to the newest messages on Clear. Sending from **All projects** must reach only Global.
+- **Removed project** deletes a queued ask’s project while the app is closed. Reopening must connect, show the refusal under **All projects** and offer no Retry. **Copy to draft** must append the words to the existing draft without sending. Confirming **Discard** must leave that draft intact. A fresh ask to the remaining project must still arrive exactly once.
+
 ## Open journeys
 
 On both platforms, verify sample isolation. Scan once, confirm the computer and reject a reused code or mismatched identity. Exchange messages, answer a question and review an annotated reply after reconnecting. Rotate a narrow phone with the keyboard open and check that the composer and card actions stay reachable. Check alert opt-in, denial and opt-out with a new card. Revoke the phone and try to reconnect.

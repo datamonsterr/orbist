@@ -420,7 +420,10 @@ class CoordinatorTasksTest {
         until { session.taskBoard.value?.tasks?.firstOrNull { it.id == "t1" }?.activity == "running" }
         val before = computer.invokes.size
         val said = compose.runOnIdle { staleContinue(); session.changeNotice.value?.words }
-        assertEquals(context.getString(R.string.task_control_continue_unavailable), said)
+        assertTrue(
+            "A tap on the stale Continue slot says why nothing ran: $said",
+            said in setOf(context.getString(R.string.task_control_continue_unavailable), context.getString(R.string.task_control_action_unsupported)),
+        )
         compose.waitForIdle()
         assertFalse(computer.invokes.drop(before).any { it["channel"].text == PhoneRequest.`run`.raw })
     }

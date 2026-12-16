@@ -86,6 +86,7 @@ pub fn server(key: &KeyPair) -> Result<(TlsAcceptor, String)> {
     deprecated,
     reason = "ring provider does not support post-quantum key exchange"
 )]
-pub(super) fn provider() -> rustls::crypto::CryptoProvider {
+#[must_use]
+pub fn provider() -> rustls::crypto::CryptoProvider {
     rustls::crypto::ring::default_provider()
 }

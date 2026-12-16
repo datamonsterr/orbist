@@ -27,7 +27,7 @@ Put the active coordinator on an always-on Linux server or spare Mac. Keep files
 
 ## Install on Unix
 
-The Unix installer requires `curl`, Python 3 and either `sha256sum` or `shasum`. If Python 3 is missing, run the command for your system.
+The Unix installer requires `curl`, `tar`, `awk` and either `sha256sum` or `shasum`. Older releases without `update-manifest.txt` also require `python3`. To install it, run the command for your system.
 
 - Debian/Ubuntu — `sudo apt-get install -y python3`
 - Fedora/RHEL — `sudo dnf install -y python3`

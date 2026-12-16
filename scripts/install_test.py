@@ -83,7 +83,25 @@ class Installer(unittest.TestCase):
         file = self.root / path
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_text(json.dumps(data))
+        if not WINDOWS:
+            lines = [f"orbist-manifest {data['schemaVersion']} {data['channel']} {data['version']}"]
+            lines.extend(
+                f"{a['os']} {a['arch']} {a.get('kind', 'desktop')} {a.get('sha256', '')} {a.get('url', '')}"
+                for a in data["artifacts"]
+            )
+            self.sidecar = file.with_suffix(".txt")
+            self.sidecar.write_bytes(("\n".join(lines) + "\n").encode("ascii"))
         return file.as_uri()
+
+    def without_python(self):
+        tools = self.root / "tools"
+        tools.mkdir()
+        for name in "uname sed tr sh curl awk tar gzip mktemp mkdir cat chmod mv rm wc grep".split():
+            (tools / name).symlink_to(shutil.which(name))
+        digest = "sha256sum" if shutil.which("sha256sum") else "shasum"
+        (tools / digest).symlink_to(shutil.which(digest))
+        self.env["PATH"] = str(tools)
+        return tools
 
     def command(self, *args, manifest=None, default=False):
         if not default:
@@ -167,9 +185,7 @@ class CleanHost(Installer):
             self.env["ORBIST_INSTALL_ARCH"] = "x86"
             cases = [("", "Requires Windows")]
         else:
-            for tool in ("uname", "sed", "tr"):
-                (self.root / tool).symlink_to(shutil.which(tool))
-            self.env["PATH"] = str(self.root)
+            self.without_python()
             release = self.root / "os-release"
             self.env["ORBIST_OS_RELEASE"] = str(release)
             cases = [
@@ -182,6 +198,10 @@ class CleanHost(Installer):
             if platform.system() == "Darwin":
                 cases = [("ID=debian", "brew install python")]
         manifest = self.manifest(self.release())
+        if not WINDOWS:
+            self.sidecar.unlink()
+            self.target.parent.mkdir(parents=True)
+            self.target.write_bytes(b"old build")
         for content, expected in cases:
             with self.subTest(content=content):
                 if not WINDOWS:
@@ -196,7 +216,28 @@ class CleanHost(Installer):
                         self.assertIn("Debian", result.stderr)
                     if content == "ID=unknown":
                         self.assertNotRegex(result.stderr, "sudo|brew")
-                self.assertFalse(self.prefix.exists())
+                    self.assertEqual(self.target.read_bytes(), b"old build")
+                    self.assertEqual(list(self.target.parent.iterdir()), [self.target])
+                else:
+                    self.assertFalse(self.prefix.exists())
+
+    @unittest.skipIf(WINDOWS, "shell installer")
+    def test_python_free_install(self):
+        manifest = self.both_builds()
+        self.sidecar.unlink()
+        self.installed(self.install("--yes", manifest=manifest))
+        self.without_python()
+        manifest = self.both_builds()
+        (self.root / "trusted.json").unlink()
+        self.installed(self.install("--yes", "--headless", manifest=manifest), b"new build# headless")
+        self.installed(self.install("--yes", manifest=manifest))
+        data = self.release(version="v1.2.3-alpha.1", channel="alpha")
+        item = data["artifacts"][0]
+        item["sha256"] = item["sha256"].upper()
+        data["artifacts"].append(dict(item, os="windows", url="https://example.org/windows.zip"))
+        self.manifest(data, "download/v1.2.3-alpha.1/update-manifest.json")
+        self.installed(self.install("--yes", "--base-url", self.root.as_uri(),
+                                    "--version", data["version"], "--channel", "alpha"))
 
     @unittest.skipIf(WINDOWS, "shell installer")
     def test_headless_never_falls_back_to_desktop(self):
@@ -332,6 +373,77 @@ class Replacement(Installer):
         self.assertNotEqual(result.returncode, 0, result)
         self.assertEqual(self.target.read_bytes(), b"old build")
         self.assertEqual(list(self.target.parent.iterdir()), [self.target])
+
+    @unittest.skipIf(WINDOWS, "shell installer")
+    def test_sidecar_refusals(self):
+        tools = self.without_python()
+        manifest = self.manifest(self.release())
+        header, entry = self.sidecar.read_text().splitlines()
+        for line in ["", entry, entry + " extra", entry + "\r", entry + "\x00", entry + "\t",
+                     entry.replace(" ", "  ", 1), entry.replace(" ", "\t", 1)]:
+            with self.subTest(line=line):
+                self.sidecar.write_text(f"{header}\n{entry}\n{line}\n")
+                self.assert_kept(self.install("--yes", manifest=manifest))
+        for index, value in [(0, "other"), (1, "x86"), (2, "cli"), (3, "aaa"),
+                             (3, "g" * 64), (4, "http://example.org")]:
+            with self.subTest(index=index, value=value):
+                fields = entry.split()
+                fields[2] = "headless"
+                fields[index] = value
+                self.sidecar.write_text(f"{header}\n{entry}\n{' '.join(fields)}\n")
+                self.assert_kept(self.install("--yes", manifest=manifest))
+        for bad in ["other 1 stable v1.2.3", header.replace(" 1 ", " 01 "), header + " extra",
+                    header.replace("stable", "alpha"), header + "-alpha.1", header + "x"]:
+            self.sidecar.write_text(f"{bad}\n{entry}\n")
+            self.assert_kept(self.install("--yes", manifest=manifest))
+        self.sidecar.write_text(f"{header}\n{entry}\n")
+        for flags in [("--version", "v1.2.4"), ("--headless",)]:
+            self.assert_kept(self.install("--yes", *flags, manifest=manifest))
+        result = self.install("--yes", manifest=manifest.removesuffix(".json"))
+        self.assert_kept(result)
+        self.assertIn("Install Python 3", result.stderr)
+        curl = tools / "curl"
+        curl.unlink()
+        curl.write_text('#!/bin/sh\nwhile [ "$1" != -o ]; do shift; done\ncat trusted.txt > "$2"\n')
+        curl.chmod(0o755)
+        result = self.install("--yes", manifest="https://example.org/trusted.json")
+        self.assert_kept(result)
+        self.assertIn("Invalid SHA256 or URL", result.stderr)
+        for tool in ("awk", "tar", "sha256sum" if shutil.which("sha256sum") else "shasum"):
+            path = tools / tool
+            path.unlink()
+            result = self.install("--yes", manifest=manifest)
+            self.assert_kept(result)
+            self.assertIn("Install ", result.stderr)
+            self.assertIn(tool, result.stderr)
+            path.symlink_to(shutil.which(tool))
+
+    @unittest.skipIf(WINDOWS, "shell installer")
+    def test_python_free_archive_refusals(self):
+        tools = self.without_python()
+        for name, extra in [("../orbist", []), ("/orbist", []), (NAME, [("extra", b"x")])]:
+            manifest = self.manifest(self.release(name=name, extra=extra))
+            self.assert_kept(self.install("--yes", manifest=manifest))
+        for kind in [tarfile.SYMTYPE, tarfile.LNKTYPE, tarfile.DIRTYPE, tarfile.REGTYPE]:
+            data = self.release()
+            with tarfile.open(self.artifact, "w:gz") as made:
+                info = tarfile.TarInfo(NAME)
+                info.type = kind
+                if kind in (tarfile.SYMTYPE, tarfile.LNKTYPE):
+                    info.linkname = str(self.target)
+                made.addfile(info)
+            data["artifacts"][0]["sha256"] = hashlib.sha256(self.artifact.read_bytes()).hexdigest()
+            self.assert_kept(self.install("--yes", manifest=self.manifest(data)))
+        tar = tools / "tar"
+        tar.unlink()
+        tar.write_text("#!/bin/sh\n: > tar-called\nexit 1\n")
+        tar.chmod(0o755)
+        data = self.release()
+        data["artifacts"][0]["sha256"] = "0" * 64
+        result = self.install("--yes", manifest=self.manifest(data))
+        self.assert_kept(result)
+        self.assertIn("SHA256 mismatch", result.stderr)
+        self.assertFalse((self.root / "tar-called").exists())
 
     def test_checksum_precedes_extraction(self):
         for size in [None, 20]:

@@ -13,7 +13,9 @@ pub fn block(home: &mut Coordinator, task: &str, question: &str) -> Result<(), P
     let change = journal::put(key, &question).map_err(|_| Refusal::StorageUnavailable)?;
     home.commit_with(None, &[change])?;
     let origin = home.identity().clone();
-    publish(home, &origin, question)
+    publish(home, &origin, question)?;
+    orbist_trace::event!("task.blocked", "task": task);
+    Ok(())
 }
 
 pub fn blocked(home: &Coordinator, task: &str) -> Result<Vec<String>, ReplicaError> {
@@ -58,5 +60,7 @@ pub fn reply(home: &mut Coordinator, task: &str, question: &str) -> Result<(), R
         journal::put(format!("{}{question}", resumed_prefix(task)), &asked).map_err(unavailable)?;
     let unblock = journal::delete(format!("{}{question}", blocked_prefix(task)));
     let settle = journal::put(notice_key(question), &NoticeState::Answered).map_err(unavailable)?;
-    Ok(home.commit_with(None, &[unblock, resume, settle])?)
+    home.commit_with(None, &[unblock, resume, settle])?;
+    orbist_trace::event!("task.unblocked", "task": task);
+    Ok(())
 }

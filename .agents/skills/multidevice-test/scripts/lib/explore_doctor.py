@@ -200,7 +200,7 @@ def check_screenshot_tool(
     *,
     which: Callable[[str], str | None] = shutil.which,
 ) -> dict[str, Any]:
-    tools = ("grim", "gnome-screenshot", "import", "scrot", "maim")
+    tools = ("grim",)
     found = next((t for t in tools if which(t)), None)
     return {
         "id": "screenshot_tool",
@@ -208,7 +208,7 @@ def check_screenshot_tool(
         "ok": found is not None,
         "required": False,
         "detail": f"found {found}" if found else f"none of {', '.join(tools)} found",
-        "fix": "" if found else "Install grim (Wayland) or gnome-screenshot / imagemagick (X11).",
+        "fix": "" if found else "Install grim on Hyprland.",
     }
 
 

@@ -345,6 +345,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         description="Initialize real hosts or containers for multidevice testing.",
     )
     parser.add_argument("tier", choices=("containers", "real"))
+    parser.add_argument("--architectures", action="store_true", help="Only probe host CPU architectures")
     parser.add_argument("--host", help="Optional single real host to initialize")
     return parser.parse_args(argv)
 
@@ -360,6 +361,27 @@ def main(argv: list[str] | None = None) -> None:
         else:
             targets = list(lib.REAL_HOSTS)
 
+    else:
+        # The container tier runs native images on tophost.
+        targets = ["tophost"]
+
+    if args.architectures:
+        arches = {}
+        for host in targets:
+            if host == "thinkbook":
+                arch = platform.machine()
+            else:
+                result = lib.ssh_run(host, "uname -m", timeout=15)
+                if result["exit_code"] != 0:
+                    lib.fail_json(f"Cannot determine architecture of {host}: {result['stderr']}")
+                arch = result["stdout"].strip()
+            if arch not in ("x86_64", "amd64", "aarch64", "arm64"):
+                lib.fail_json(f"Unsupported architecture on {host}: {arch}")
+            arches[host] = "arm64" if arch in ("aarch64", "arm64") else "x86_64"
+        lib.emit_json({"ok": True, "architectures": arches})
+        return
+
+    if args.tier == "real":
         hosts = []
         for host in targets:
             if host == "thinkbook":

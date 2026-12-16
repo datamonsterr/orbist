@@ -32,6 +32,7 @@ use crate::{
 };
 
 pub mod cloud;
+pub(crate) mod trace;
 
 pub(crate) enum Report {
     Session(String, String),
@@ -125,7 +126,9 @@ impl Service {
             data: &data,
             programs: &programs,
         };
-        if let Err(error) = desktop::recover_runs(home, setup) {
+        let recovered = desktop::recover_runs(home, setup);
+        orbist_trace::event!("service.recovery", "success": recovered.is_ok());
+        if let Err(error) = recovered {
             eprintln!("cannot recover the runs: {error}");
         } else {
             cloud.sample_health(home);
@@ -190,6 +193,7 @@ impl Service {
 
     pub(crate) fn advance(&mut self, home: &mut Coordinator) {
         let orders = desktop::prepare_runs(home, self.setup()).unwrap_or_else(|error| {
+            orbist_trace::event!("service.prepare_error");
             eprintln!("cannot start the runs: {error}");
             Vec::new()
         });
@@ -225,6 +229,7 @@ impl Service {
             crate::system1::sweep(&self.data);
         }
         if let Err(reason) = self.cloud.poll_inventory(home, &self.data) {
+            orbist_trace::event!("inventory.paused");
             eprintln!("Inventory paused. {reason}");
         }
         self.cloud.advance(home);
@@ -237,11 +242,20 @@ impl Service {
             Ok(latest) => {
                 self.views.send_if_modified(|held| {
                     let changed = *held != latest;
+                    if changed
+                        && orbist_trace::enabled()
+                        && let Some(cloud) = &latest.cloud
+                    {
+                        trace::cloud(held.cloud.as_deref(), cloud);
+                    }
                     *held = latest;
                     changed
                 });
             }
-            Err(error) => eprintln!("cannot read the view: {error}"),
+            Err(error) => {
+                orbist_trace::event!("service.view_error");
+                eprintln!("cannot read the view: {error}");
+            }
         }
     }
 
@@ -251,11 +265,17 @@ impl Service {
         let millis = view::millis();
         match desktop::capture_runs(home, millis) {
             Ok(failures) => {
+                if !failures.is_empty() {
+                    orbist_trace::event!("recovery.capture_failed", "count": failures.len());
+                }
                 for failure in failures {
                     eprintln!("cannot keep a recoverable copy of {failure}");
                 }
             }
-            Err(error) => eprintln!("cannot keep recoverable copies: {error}"),
+            Err(error) => {
+                orbist_trace::event!("recovery.capture_error");
+                eprintln!("cannot keep recoverable copies: {error}");
+            }
         }
     }
 
@@ -288,14 +308,14 @@ impl Service {
                         eprintln!("cannot record System 1 usage");
                     }
                 }
-                let prefix = format!("{task}/");
-                self.waiting.retain(|id, _| !id.starts_with(&prefix));
+                self.interrupt_approvals(&task);
                 self.stops.remove(&task);
                 self.capture(home);
                 desktop::settle_run(home, self.setup(), &task, outcome)
             }
         };
         if let Err(error) = recorded {
+            orbist_trace::event!("service.report_error");
             eprintln!("cannot record the run: {error}");
         }
     }
@@ -529,16 +549,25 @@ impl Service {
         }
     }
 
+    fn interrupt_approvals(&mut self, task: &str) {
+        let prefix = format!("{task}/");
+        let pending = self.waiting.len();
+        self.waiting.retain(|id, _| !id.starts_with(&prefix));
+        if self.waiting.len() < pending {
+            orbist_trace::event!("approval.interrupted", "task": task);
+        }
+    }
+
     fn stop(&mut self, home: &mut Coordinator, task: &str) -> LocalReply {
         let held = desktop::runs(home).map(|runs| {
             runs.into_iter()
                 .find(|run| run.task == task)
                 .map(|run| run.state)
         });
+        orbist_trace::event!("run.stop_requested", "task": task, "state": held.as_ref().ok());
         match held {
             Ok(Some(RunState::Working)) => {
-                let prefix = format!("{task}/");
-                self.waiting.retain(|id, _| !id.starts_with(&prefix));
+                self.interrupt_approvals(task);
                 match self.stops.get(task) {
                     Some(stop) => {
                         stop.store(true, Ordering::SeqCst);

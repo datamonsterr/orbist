@@ -12,6 +12,7 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
+from lib.capture_metadata import mark_window
 from lib import evidence, reporting
 
 FIXTURE = ROOT / "tests/fixtures/round_20261215T120249Z.json"
@@ -86,6 +87,13 @@ class EvidenceTests(unittest.TestCase):
         self.assertIn("GLIBC_2.38", output_section)
         self.assertIn("exit 127", output_section)
 
+    def test_no_publish_drops_cached_image_links(self):
+        items = [{"links": ["![desktop](x.png?raw=true)", "[x.png](x.png)", "[log](x.log)"]}
+                 for _ in range(3)]
+        evidence.discard_image_links({"journeys": [{"steps": items[:1]}],
+                                      "explorer_runs": items[1:2], "findings": items[2:]})
+        self.assertEqual([item["links"] for item in items], [["[log](x.log)"]] * 3)
+
     def test_explorer_findings_merge_into_report_with_transcripts(self):
         remote = self.root / "bare"
         subprocess.run(["git", "init", "-q", "--bare", remote], check=True)
@@ -97,6 +105,7 @@ class EvidenceTests(unittest.TestCase):
         (exp_fail / "transcript.jsonl").write_text('{"cmd":"orbist revoke","token":"secret123"}\n')
         (exp_fail / "state.png").write_bytes(base64.b64decode(
             "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRz0AAAAASUVORK5CYII="))
+        mark_window(exp_fail / "state.png")
         self.data["pr_number"] = 42
         self.data["explorer"] = [
             {
@@ -208,6 +217,12 @@ class EvidenceTests(unittest.TestCase):
         (directory / "large.log").write_bytes(b"x" * (evidence.MAX_FILE + 1))
         (directory / "view.png").write_bytes(base64.b64decode(
             "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRz0AAAAASUVORK5CYII="))
+        image = directory / "view.png"
+        self.assertIsNone(evidence._sanitize(image, []))
+        mark_window(image)
+        image.write_bytes(image.read_bytes() + b"changed")
+        self.assertIsNone(evidence._sanitize(image, []))
+        image.write_bytes(image.read_bytes()[:-7])
         self.step["artifacts"] = [f"evidence/{p.name}" for p in directory.iterdir()] + ["../escape.txt"]
         for rid in ["first", "second"]:
             self.data["round_id"] = rid

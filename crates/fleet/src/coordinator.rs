@@ -553,6 +553,7 @@ impl Coordinator {
         self.commit(&changes).map_err(unavailable)?;
         self.offers.insert(accept.offer_id, offer);
         self.members.insert(node, member);
+        orbist_trace::event!("fleet.enrolled", "role": accept.role);
         self.admit(session, &advertisement);
         self.welcome(advertisement, accept.role)
     }
@@ -583,6 +584,9 @@ impl Coordinator {
             .contains(&advertisement.version.major)
             .then_some(())
             .ok_or(Refusal::MajorOutOfWindow)?;
+        if Duration::from_millis(now.0.saturating_sub(member.last_seen.0)) > HEARTBEAT_TIMEOUT {
+            orbist_trace::event!("fleet.reconnected", "role": assigned);
+        }
         member.last_seen = now;
         let changed = member.capabilities != advertisement.capabilities;
         member.capabilities.clone_from(&advertisement.capabilities);
@@ -666,6 +670,11 @@ impl Coordinator {
         session.reconcile.extend(stopped);
         if let Some(member) = self.members.get_mut(node) {
             member.last_seen = now;
+            if member.free_slots != heartbeat.free_slots
+                || member.running.len() != heartbeat.running.len()
+            {
+                orbist_trace::event!("worker.load", "free_slots": heartbeat.free_slots, "running": heartbeat.running.len());
+            }
             member.free_slots = heartbeat.free_slots;
             member.running = heartbeat.running;
         }

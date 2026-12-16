@@ -1,0 +1,208 @@
+#!/usr/bin/env python3
+"""Run Orbist real-device mobile journeys, capture PNGs + snapshots, and write reports."""
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+import sys
+import time
+from typing import Any
+
+_SCRIPTS_DIR = Path(__file__).resolve().parent
+sys.path.insert(0, str(_SCRIPTS_DIR))
+
+from lib import analyzer, apk_cache, companion, config, driver, github_report, journeys  # noqa: E402
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    p = argparse.ArgumentParser(prog="mobile-test/run", description="Run Orbist mobile real-device test suite.")
+    p.add_argument("--platform", choices=("auto", "android", "ios"), default="auto")
+    p.add_argument("--serial", help="Explicit adb serial or iOS UDID")
+    p.add_argument("--addr", help="Android TCP-IP address (default: ORBIST_PHONE_ADDR or 100.91.255.106:5555)")
+    p.add_argument("--journeys", help="Comma-separated journey IDs (e.g. M01,M02,M03)")
+    p.add_argument("--include-manual", action="store_true", help="Include M07 manual QR & platform drill checkpoint")
+    p.add_argument("--apk", type=Path, help="Use an explicit APK instead of building/caching")
+    p.add_argument("--from-ci", action="store_true", help="Download latest successful Android APK from GitHub Actions")
+    p.add_argument("--rebuild", action="store_true", help="Force fresh Gradle debug APK build")
+    p.add_argument("--no-install", action="store_true", help="Skip APK build & install (use currently installed app)")
+    p.add_argument("--no-agent-device", action="store_true", help="Force direct ADB backend instead of agent-device")
+    p.add_argument("--compare", type=Path, help="Compare against a baseline run directory")
+    p.add_argument("--fail-on-regression", action="store_true", help="Exit non-zero if --compare finds check regressions")
+    p.add_argument("--export-traces", type=Path, help="Optional ORBIST_PLATFORM_TRACES export directory (with --include-manual)")
+    p.add_argument("--out-dir", type=Path, help="Custom run output directory (default: state/runs/<timestamp>)")
+    p.add_argument("--publish", action="store_true", help="Publish sanitized PNGs/logs to GitHub mdt-evidence")
+    p.add_argument("--file-issues", action="store_true", help="Publish to mdt-evidence and file GitHub sub-issues")
+    p.add_argument("--remove-local", action="store_true", help="Delete local run artifacts after publishing to GitHub")
+    p.add_argument("--repo", help="Target GitHub repo owner/name for --publish / --file-issues")
+    p.add_argument("--pr", type=int, help="Optional PR number for PR summary comment")
+    p.add_argument("--dry-run", action="store_true", help="Print selected journeys and resolved environment without touching a device")
+    return p.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> None:
+    args = parse_args(argv)
+    wanted_ids = [s.strip() for s in args.journeys.split(",")] if args.journeys else None
+    selected = journeys.select_journeys(wanted_ids, include_manual=args.include_manual)
+
+    if args.dry_run:
+        payload = {
+            "dry_run": True,
+            "platform": args.platform,
+            "git_sha": config.git_head_sha(),
+            "android_fingerprint": apk_cache.compute_android_fingerprint(),
+            "agent_device": driver.find_agent_device(),
+            "adb": config.find_adb(),
+            "journeys": [
+                {"id": j.id, "title": j.title, "spec_cases": list(j.spec_cases), "manual": j.manual}
+                for j in selected
+            ],
+        }
+        config.emit_json(payload)
+        return
+
+    run_id = config.run_stamp()
+    run_dir = (args.out_dir or (config.runs_dir() / run_id)).resolve()
+    run_dir.mkdir(parents=True, exist_ok=True)
+    started_at = config.utc_now()
+    t_run = time.monotonic()
+
+    drv = driver.connect_driver(
+        platform=args.platform,
+        serial=args.serial,
+        addr=args.addr,
+        use_agent_device=not args.no_agent_device,
+    )
+    dev_info = drv.info()
+    config.log(f"Connected {dev_info.get('platform')} device {drv.serial} via {drv.backend}/{drv.transport}")
+
+    apk_meta: dict[str, Any] = {"source": "skipped", "fingerprint": apk_cache.compute_android_fingerprint()}
+    if drv.platform == "android" and not args.no_install:
+        apk_meta = apk_cache.ensure_debug_apk(
+            explicit_apk=args.apk,
+            rebuild=args.rebuild,
+            from_ci=args.from_ci,
+        )
+        config.log(f"Installing APK ({apk_meta['source']}, fp={apk_meta['fingerprint']}): {apk_meta['apk']}")
+        drv.install(Path(apk_meta["apk"]))
+
+    # Wake Android screen & prepare isolated companion binary if any live journey is selected
+    adb_sidecar = drv if isinstance(drv, driver.AndroidDriver) else (drv.adb_sidecar if isinstance(drv, driver.AgentDeviceDriver) else None)
+    if adb_sidecar:
+        adb_sidecar.wake_and_keep_awake()
+
+    needs_companion = any(j.id in ("M02", "M03", "M05", "M06") for j in selected)
+    comp_bin = companion.ensure_companion_binary() if needs_companion else None
+
+    ctx = journeys.JourneyContext(
+        driver=drv,
+        run_dir=run_dir,
+        companion_bin=comp_bin,
+        include_manual=args.include_manual,
+        export_traces_dir=args.export_traces,
+    )
+
+    journey_records: list[dict[str, Any]] = []
+    any_failed = False
+    try:
+        for spec in selected:
+            ctx.begin_journey(spec.id)
+            config.log(f"==> Running {spec.id}: {spec.title}")
+            t0 = time.monotonic()
+            status = "pass"
+            note = ""
+            error = ""
+            try:
+                note = spec.fn(ctx)
+                # Mark journey failed if any step had a high-severity check failure
+                for step in ctx._current_steps:
+                    for chk in step.get("checks", []):
+                        if not chk.get("passed") and chk.get("severity") == "high":
+                            status = "fail"
+                            error = f"{step['name']}: {chk['name']} ({chk['detail']})"
+                            break
+            except Exception as exc:
+                status = "fail"
+                error = config.redact(str(exc))
+                config.log(f"  FAIL {spec.id}: {error}")
+                # Best-effort failure screenshot + logcat
+                try:
+                    ctx.observe("failure-state", settle_s=0.0)
+                except Exception:
+                    pass
+                try:
+                    drv.collect_logs(run_dir / "logs" / f"{spec.id}-failure.log")
+                except Exception:
+                    pass
+            if status == "fail":
+                any_failed = True
+            journey_records.append(
+                {
+                    "id": spec.id,
+                    "title": spec.title,
+                    "spec_cases": list(spec.spec_cases),
+                    "manual": spec.manual,
+                    "status": status,
+                    "duration_s": round(time.monotonic() - t0, 2),
+                    "note": note,
+                    "error": error,
+                    "steps": list(ctx._current_steps),
+                }
+            )
+            config.log(f"  {status.upper()} {spec.id} ({journey_records[-1]['duration_s']}s)")
+    finally:
+        ctx.stop_companion()
+        try:
+            drv.collect_logs(run_dir / "logs" / "final-device.log")
+        except Exception:
+            pass
+        drv.close()
+
+    manifest: dict[str, Any] = {
+        "run_id": run_id,
+        "started_at": started_at,
+        "finished_at": config.utc_now(),
+        "duration_s": round(time.monotonic() - t_run, 2),
+        "git_sha": config.git_head_sha(),
+        "apk_source": apk_meta.get("source"),
+        "apk_fingerprint": apk_meta.get("fingerprint"),
+        "device": dev_info,
+        "journeys": journey_records,
+    }
+    outputs = analyzer.write_run_reports(run_dir, manifest)
+
+    comparison: dict[str, Any] | None = None
+    if args.compare:
+        comparison = analyzer.compare_runs(args.compare.resolve(), run_dir)
+        (run_dir / "comparison.json").write_text(json.dumps(comparison, indent=2), encoding="utf-8")
+        if args.fail_on_regression and comparison["has_regressions"]:
+            any_failed = True
+
+    published: dict[str, Any] | None = None
+    if args.publish or args.file_issues:
+        published = github_report.publish_and_report(
+            run_dir,
+            repo=args.repo,
+            file_issues=args.file_issues,
+            remove_local=args.remove_local,
+            pr_number=args.pr,
+        )
+
+    config.emit_json(
+        {
+            "ok": not any_failed,
+            "run_dir": None if (published and published.get("local_removed")) else str(run_dir),
+            "report": None if (published and published.get("local_removed")) else str(outputs["report"]),
+            "gallery": None if (published and published.get("local_removed")) else str(outputs["gallery"]),
+            "summary": manifest["summary"],
+            "comparison": comparison,
+            "published": published,
+        }
+    )
+    if any_failed:
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

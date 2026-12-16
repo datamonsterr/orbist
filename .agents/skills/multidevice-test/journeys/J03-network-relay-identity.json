@@ -118,6 +118,7 @@
       "id": "block-direct-path",
       "action": "netfault",
       "host": "worker",
+      "peer": "coordinator",
       "description": "Block direct connectivity between worker and coordinator with auto-rollback TTL.",
       "args": ["block-direct"],
       "ttl": 600
@@ -126,6 +127,7 @@
       "id": "clear-netfault",
       "action": "netfault",
       "host": "worker",
+      "peer": "coordinator",
       "description": "Restore direct LAN path.",
       "args": ["clear"]
     },

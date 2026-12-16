@@ -33,6 +33,11 @@ pub fn replace_session(
     let current = session(home, target).map_err(|_| Refusal::StorageUnavailable)?;
     let next = session_at(target, current.generation + 1);
     write(home, session_key(target), &next)?;
+    orbist_trace::event!(
+        "conversation.session_replaced",
+        "conversation": target.conversation().0,
+        "generation": next.generation,
+    );
     Ok(next)
 }
 

@@ -99,12 +99,19 @@ pub(super) fn confirm_restart(
         account,
     }) = journal::get(home, &key)?
     {
-        let change = if Some(session.as_str()) == resumed && account == run.account {
+        let restored = Some(session.as_str()) == resumed && account == run.account;
+        let change = if restored {
             journal::put(key, &Restart::Restored(at))?
         } else {
             journal::delete(key)
         };
         Journal(home).record(&[change])?;
+        orbist_trace::event!(
+            "checkpoint.restart_confirmed",
+            "task": run.task,
+            "restored": restored,
+            "checkpoint_at": at,
+        );
     }
     Ok(())
 }
@@ -172,16 +179,26 @@ pub fn capture_run(home: &mut Coordinator, run: &Run, now: u64) -> Result<bool, 
     if changes.is_empty() && last.as_ref().is_some_and(|last| last.evidence == evidence) {
         return Ok(false);
     }
+    let has_session = evidence.provider_session.is_some();
     capture(&run.directory, evidence, &mut Journal(home), now)?;
+    let mut lag_ms = None;
     if last.is_some() && !changes.is_empty() {
         let key = format!("{LAGS}{}", run.task);
         let mut lag: Lag = journal::read(&Journal(home), &key)?.unwrap_or_default();
         let taken = oldest_age(&changes, now);
+        lag_ms = Some(taken);
         lag.last = Some(taken);
         lag.worst = lag.worst.max(taken);
         lag.misses += u32::from(taken > target());
         Journal(home).record(&[journal::put(key, &lag)?])?;
     }
+    orbist_trace::event!(
+        "checkpoint.captured",
+        "task": run.task,
+        "changed_files": changes.len(),
+        "has_session": has_session,
+        "lag_ms": lag_ms,
+    );
     Ok(true)
 }
 
@@ -191,6 +208,11 @@ pub fn capture_runs(home: &mut Coordinator, now: u64) -> Result<Vec<String>, Rep
         if run.state == RunState::Working
             && let Err(error) = capture_run(home, &run, now)
         {
+            orbist_trace::event!(
+                "checkpoint.failed",
+                "task": run.task,
+                "error": error.to_string(),
+            );
             failures.push(format!("{}: {error}", run.task));
         }
     }

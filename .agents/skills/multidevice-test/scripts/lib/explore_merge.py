@@ -267,7 +267,12 @@ def _error_signature(finding):
     evidence = finding.get("evidence", [])
     if isinstance(evidence, str):
         evidence = [evidence]
-    for text in [*evidence, finding.get("root_cause") or ""]:
+    texts = [*evidence, finding.get("root_cause") or ""]
+    for text in texts:
+        loader = re.search(r"""\bversion\s+[`'"]?(GLIBC_[0-9.]+)['"]?\s+not found\b""", text)
+        if loader:
+            return f"{loader[1]} not found"
+    for text in texts:
         for line in text.splitlines():
             if "path must be shorter than sun_len" in line.lower():
                 return "path must be shorter than sun_len"
@@ -291,6 +296,12 @@ def _keys(finding):
 
 
 def _merge_finding(target, finding):
+    if target.get("source") == "explorer" and finding.get("source") != "explorer":
+        # Triage can arrive after an explorer-only merge. Preserve its repro and fix.
+        explorer = target.copy()
+        target.clear()
+        target.update(finding)
+        finding = explorer
     if finding.get("duplicate_of") and target.get("duplicate_of") not in (None, finding["duplicate_of"]):
         raise FindingsValidationError(f"Conflicting duplicate_of values for {target.get('title')!r}")
     if finding.get("harness_induced"):

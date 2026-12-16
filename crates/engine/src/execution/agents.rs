@@ -230,19 +230,24 @@ pub fn launch_agent(
     agent: &str,
     account: &str,
 ) -> Result<AgentLaunch, AgentError> {
-    let login = resolve_mode(journal, &mode_of(account)).map_err(|_| AgentError::NoLogin)?;
+    let login = resolve_mode(journal, &mode_of(account)).map_err(|_| {
+        orbist_trace::event!("agent.no_login", "agent": agent);
+        AgentError::NoLogin
+    })?;
     if another_is_active(journal, &login)? {
         let waiting = Waiting {
             agent: agent.to_owned(),
             account: login.account,
         };
         journal.record(&[journal::put(format!("{QUEUED}{agent}"), &waiting)?])?;
+        orbist_trace::event!("agent.queued", "agent": agent, "provider": login.provider, "slot": waiting.account);
         return Err(AgentError::Queued);
     }
     let Toolset { tools, limit } = toolset(journal, agent)?;
     let held = format!("{HELD}{agent}");
     if tools.len() > limit {
         journal.record(&[journal::put(held, &agent)?])?;
+        orbist_trace::event!("agent.over_budget", "agent": agent, "provider": login.provider, "tools": tools.len(), "limit": limit);
         return Err(AgentError::OverBudget {
             tools: tools.len(),
             limit,
@@ -260,7 +265,9 @@ pub fn launch_agent(
         journal::delete(held),
         journal::delete(format!("{QUEUED}{agent}")),
     ])?;
-    if agent_session(journal, agent)?.is_none() {
+    let session = if let Some(existing) = agent_session(journal, agent)? {
+        existing
+    } else {
         let session = AgentSession {
             account: login.account,
             mode: mode_of(account),
@@ -268,7 +275,10 @@ pub fn launch_agent(
             ..AgentSession::default()
         };
         keep_session(journal, agent, &session)?;
-    }
+        session
+    };
+    orbist_trace::event!("agent.selected", "agent": agent, "session": session.session,
+        "automatic": matches!(account, "Auto" | "default"), "provider": login.provider, "slot": launch.account);
     Ok(launch)
 }
 

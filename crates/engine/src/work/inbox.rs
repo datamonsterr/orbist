@@ -78,6 +78,13 @@ pub fn steer(
     authorize(home, sender)?;
     let current = generation(home, task).map_err(unavailable)?;
     if composed_at != current {
+        orbist_trace::event!(
+            "steering.rejected",
+            "task": task.0,
+            "reason": "stale",
+            "composed_at": composed_at,
+            "current": current,
+        );
         return Err(SteerError::Stale);
     }
     let sequence = journal::get::<u64>(home, &sequence_key(task))
@@ -94,7 +101,15 @@ pub fn steer(
         journal::put(sequence_key(task), &sequence).map_err(unavailable)?,
         journal::put(mail_key(task, sequence), &mail).map_err(unavailable)?,
     ];
-    Ok(home.commit_with(None, &changes)?)
+    home.commit_with(None, &changes)?;
+    orbist_trace::event!(
+        "steering.sent",
+        "task": task.0,
+        "sequence": sequence,
+        "generation": current,
+        "text": text,
+    );
+    Ok(())
 }
 
 pub fn switch_model(home: &mut Coordinator, task: &TaskId) -> Result<(), SteerError> {
@@ -103,7 +118,13 @@ pub fn switch_model(home: &mut Coordinator, task: &TaskId) -> Result<(), SteerEr
     for mail in pending(home, task).map_err(unavailable)? {
         changes.push(journal::delete(mail_key(task, mail.sequence)));
     }
-    Ok(home.commit_with(None, &changes)?)
+    home.commit_with(None, &changes)?;
+    orbist_trace::event!(
+        "steering.generation_advanced",
+        "task": task.0,
+        "generation": next,
+    );
+    Ok(())
 }
 
 pub fn pending(home: &Coordinator, task: &TaskId) -> Result<Vec<Steering>, ReplicaError> {
@@ -136,6 +157,12 @@ pub fn receive(journal: &mut impl Durable, mail: &Steering) -> Result<u64, Repli
         journal::put(cursor_key(&mail.task), &mail.sequence)?,
         journal::put(generation_key(&mail.task), &mail.generation)?,
     ])?;
+    orbist_trace::event!(
+        "steering.received",
+        "task": mail.task.0,
+        "sequence": mail.sequence,
+        "generation": mail.generation,
+    );
     Ok(mail.sequence)
 }
 

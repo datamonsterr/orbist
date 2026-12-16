@@ -4,10 +4,13 @@ set -uo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." || exit 1
 
 quick=0
+use_heavy=0
 if (( $# == 1 )) && [[ $1 == --quick ]]; then
     quick=1
+elif (( $# == 1 )) && [[ $1 == --local ]]; then
+    use_heavy=1
 elif (( $# )); then
-    printf 'Usage: scripts/check [--quick]\n' >&2
+    printf 'Usage: scripts/check [--quick|--local]\n' >&2
     exit 2
 fi
 
@@ -18,12 +21,27 @@ if [[ -n ${CI:-} || ${GITHUB_ACTIONS:-} == true ]]; then
     fi
 elif (( quick )); then
     printf 'Quick checks only. Skipping Clippy and workspace tests.\n'
-elif command -v flock >/dev/null; then
-    common_dir=$(git rev-parse --git-common-dir) || exit 1
-    exec 9>>"$common_dir/orbist-check.lock" || exit 1
-    if ! flock -n 9; then
-        printf 'Waiting for another full check in this repository...\n' >&2
-        flock 9 || exit 1
+else
+    if command -v flock >/dev/null; then
+        common_dir=$(git rev-parse --git-common-dir) || exit 1
+        lock=$common_dir/orbist-check.lock
+        if [[ ${ORBIST_CHECK_LOCKED:-} == 1 ]]; then
+            # Reuse the open file description across heavy. Reopening would deadlock.
+            if [[ ! /dev/fd/9 -ef $lock ]] || ! flock -n 9; then
+                printf 'Repository check lock lost across heavy. Run scripts/check directly.\n' >&2
+                exit 1
+            fi
+            unset ORBIST_CHECK_LOCKED
+        else
+            exec 9>>"$lock" || exit 1
+            if ! flock -n 9; then
+                printf 'Waiting for another full check in this repository...\n' >&2
+                flock 9 || exit 1
+            fi
+        fi
+    fi
+    if (( use_heavy )) && command -v heavy >/dev/null; then
+        ORBIST_CHECK_LOCKED=1 exec heavy scripts/check
     fi
 fi
 
@@ -112,12 +130,14 @@ if [[ ${GITHUB_ACTIONS:-} != true || -z ${CHECK_BASE:-} || $CHECK_BASE =~ ^0+$ ]
 fi
 run_check 'Release notes' python3 scripts/release-notes.py validate
 PYTHONDONTWRITEBYTECODE=1 run_check 'Release notes tests' python3 -m unittest scripts/release_notes_test.py
+run_check 'Debug trace replay' python3 -B -m unittest scripts/debug_trace_test.py
 run_check 'System 1 offline goldens' python3 -B -m unittest discover -s evals/system1
 run_check 'Installer syntax' sh -n packaging/install/install.sh
 run_check 'Installer behaviour' python3 scripts/install_test.py
 run_check 'Release packaging' python3 scripts/package_test.py
 run_check 'Rust format' cargo fmt --all --check
 run_check 'Rust comments' cargo --locked xtask no-comments
+run_check 'Debug trace coverage' cargo --locked xtask trace-coverage
 run_check 'Scenario coverage' cargo --locked xtask scenarios --require-all --no-pending
 run_check 'Engine plan' cargo --locked xtask engine-plan
 run_check 'Visual verdicts' cargo --locked xtask verdicts

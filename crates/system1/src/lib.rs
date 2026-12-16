@@ -100,7 +100,21 @@ pub struct Attempt {
     pub result: Result<Answer, Failure>,
     pub usage: Spend,
 }
+#[derive(Default)]
+pub struct AttemptContext<'a> {
+    pub session: Option<&'a str>,
+    pub model: Option<&'a str>,
+    pub slot: Option<&'a str>,
+}
+
 pub trait Provider {
+    fn attempt_context(&self) -> AttemptContext<'_> {
+        orbist_trace::skip!(
+            "Providers without model metadata use an empty context for system1.attempt"
+        );
+        AttemptContext::default()
+    }
+
     fn ask(&mut self, target: Target, question: &Question, remaining_ms: u32) -> Attempt;
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -352,7 +366,7 @@ pub fn decide(
         return None;
     }
     let mut budget = config.limits.deadline_ms;
-    for &target in &config.chain {
+    for (index, &target) in config.chain.iter().enumerate() {
         budget = budget.min(remaining_ms());
         if budget == 0 {
             break;
@@ -371,6 +385,20 @@ pub fn decide(
         }
         if budget == 0 && attempt.result.is_ok() {
             attempt.result = Err(Failure::Timeout);
+        }
+        if orbist_trace::enabled() {
+            let context = provider.attempt_context();
+            orbist_trace::event!("system1.attempt",
+                "session": context.session, "provider": target, "model": context.model,
+                "decision": match question {
+                    Question::Choose { .. } => "choose",
+                    Question::Skills { .. } => "skills",
+                    Question::Extract { .. } => "extract",
+                },
+                "usage": attempt.usage,
+                "slot": context.slot, "attempt": index + 1, "fallback": index > 0,
+                "success": attempt.result.is_ok(), "failure": attempt.result.as_ref().err(),
+                "remaining_ms": budget);
         }
         let result = attempt.result.clone();
         record(attempt);
@@ -501,4 +529,61 @@ pub fn net(delivery: &Savings, attempts: &[Spend]) -> Option<i128> {
         i128::from(delivery.before) - i128::from(delivery.after),
         |n, s| Some(n - i128::from(s.input?) - i128::from(s.output?)),
     )
+}
+
+#[test]
+fn traces_validated_fallback_without_question_or_answer() {
+    struct Fallback;
+    impl Provider for Fallback {
+        fn attempt_context(&self) -> AttemptContext<'_> {
+            AttemptContext {
+                session: Some("fallback-session"),
+                model: Some("test-model"),
+                slot: Some("test-slot"),
+            }
+        }
+
+        fn ask(&mut self, target: Target, _: &Question, _: u32) -> Attempt {
+            let choice = if target == Target::CheapestSlotted {
+                "private-answer"
+            } else {
+                "private-invalid"
+            };
+            Attempt {
+                target,
+                result: Ok(Answer::Choice(choice.into())),
+                usage: Spend::default(),
+            }
+        }
+    }
+    let mut events = orbist_trace::subscribe();
+    let config = Config {
+        chain: vec![Target::OpenRouterJev, Target::CheapestSlotted],
+        ..Config::default()
+    };
+    let question = Question::Choose {
+        subject: "private-subject".into(),
+        ids: vec!["private-answer".into(), "private-other".into()],
+    };
+    assert_eq!(
+        decide(&config, &mut Fallback, &question, &mut || 500, &mut |_| {}),
+        Some(Answer::Choice("private-answer".into()))
+    );
+    let mut attempts = Vec::new();
+    while let Ok(event) = events.try_recv() {
+        assert!(!event.to_string().contains("private-"));
+        if event["event"] == "system1.attempt" {
+            attempts.push(event["fields"].clone());
+        }
+    }
+    assert_eq!(attempts.len(), 2);
+    assert_eq!(attempts[0]["provider"], "open_router_jev");
+    assert_eq!(attempts[0]["failure"], "invalid");
+    assert_eq!(attempts[1]["provider"], "cheapest_slotted");
+    assert_eq!(attempts[1]["session"], "fallback-session");
+    assert_eq!(attempts[1]["model"], "test-model");
+    assert_eq!(attempts[1]["slot"], "test-slot");
+    assert_eq!(attempts[1]["decision"], "choose");
+    assert_eq!(attempts[1]["fallback"], true);
+    assert_eq!(attempts[1]["success"], true);
 }

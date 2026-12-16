@@ -1,0 +1,169 @@
+#!/usr/bin/env python3
+"""Readiness check for Orbist real-device mobile testing (Redmi Note 14 + future iOS)."""
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+import shutil
+import sys
+from typing import Any
+
+_SCRIPTS_DIR = Path(__file__).resolve().parent
+sys.path.insert(0, str(_SCRIPTS_DIR))
+
+from lib import config, driver  # noqa: E402
+
+
+def collect_doctor() -> dict[str, Any]:
+    checks: list[dict[str, Any]] = []
+
+    ad = driver.find_agent_device()
+    ad_ver = ""
+    if ad:
+        r = config.run_cmd([ad, "--version"], timeout=5)
+        ad_ver = r["stdout"].strip()
+    checks.append(
+        {
+            "id": "agent-device",
+            "label": "Callstack agent-device CLI (unified Android + iOS engine)",
+            "ok": bool(ad),
+            "required": False,
+            "detail": f"{ad} ({ad_ver})" if ad else "not installed",
+            "fix": "" if ad else "npm install -g agent-device",
+        }
+    )
+
+    adb = config.find_adb()
+    adb_devs = driver.list_adb_devices(adb) if adb else []
+    usb_ready = [d for d in adb_devs if d["state"] == "device" and d["transport"] == "usb"]
+    tcp_ready = [d for d in adb_devs if d["state"] == "device" and d["transport"] == "tcpip"]
+    unauth = [d for d in adb_devs if d["state"] == "unauthorized"]
+    checks.append(
+        {
+            "id": "adb",
+            "label": "Android platform-tools (adb)",
+            "ok": bool(adb),
+            "required": True,
+            "detail": adb or "not found",
+            "fix": "" if adb else "Install Android platform-tools into ~/.local/share/android-sdk/platform-tools",
+        }
+    )
+    checks.append(
+        {
+            "id": "android-device",
+            "label": "Redmi Note 14 / Android device (USB or Tailscale/Wi-Fi ADB)",
+            "ok": bool(usb_ready or tcp_ready),
+            "required": False,
+            "detail": (
+                f"USB: {[d['serial'] for d in usb_ready]} | TCP-IP: {[d['serial'] for d in tcp_ready]}"
+                if (usb_ready or tcp_ready)
+                else (
+                    f"unauthorized: {[d['serial'] for d in unauth]} — tap 'Allow USB debugging' on phone"
+                    if unauth
+                    else f"no device attached (Tailscale default: {config.phone_addr()})"
+                )
+            ),
+            "fix": (
+                ""
+                if (usb_ready or tcp_ready)
+                else "Plug Redmi Note 14 via USB (Developer Options -> USB debugging) or run `.agents/skills/mobile-test/scripts/setup-device android`"
+            ),
+        }
+    )
+
+    # Tailscale phone visibility
+    ts_detail = "tailscale CLI not found"
+    ts_online = False
+    if shutil.which("tailscale"):
+        res = config.run_cmd(["tailscale", "status"], timeout=5)
+        for line in res["stdout"].splitlines():
+            if config.PHONE_TAILSCALE_NAME in line or config.phone_addr().split(":")[0] in line:
+                ts_detail = " ".join(line.split())
+                ts_online = "offline" not in line.lower()
+                break
+        else:
+            ts_detail = f"{config.PHONE_TAILSCALE_NAME} not listed in tailscale status"
+    checks.append(
+        {
+            "id": "tailscale-phone",
+            "label": f"Tailscale peer ({config.PHONE_TAILSCALE_NAME})",
+            "ok": ts_online,
+            "required": False,
+            "detail": ts_detail,
+            "fix": "" if ts_online else "Open Tailscale app on Redmi Note 14 to bring it online (or use USB cable).",
+        }
+    )
+
+    # Local Android build toolchain (JDK 21 + Android SDK android-37.2 + pinned NDK)
+    java_home = config.find_java_home()
+    sdk = config.find_android_sdk()
+    ndk_res = config.run_cmd(["bash", str(config.repo_root() / "scripts" / "build-android-tailscale.sh"), "--print-ndk-version"], timeout=5)
+    pinned_ndk = ndk_res["stdout"].strip() if ndk_res["exit_code"] == 0 else "unknown"
+    has_platform = bool(sdk and (sdk / "platforms" / "android-37.2").is_dir())
+    has_ndk = bool(sdk and pinned_ndk != "unknown" and (sdk / "ndk" / pinned_ndk).is_dir())
+    checks.append(
+        {
+            "id": "android-build-toolchain",
+            "label": "Local Android APK build toolchain (JDK 21 + android-37.2 + pinned NDK)",
+            "ok": bool(java_home and has_platform and has_ndk),
+            "required": False,
+            "detail": f"JAVA_HOME={java_home or 'missing'}, SDK={sdk or 'missing'}, platform-37.2={has_platform}, ndk-{pinned_ndk}={has_ndk}",
+            "fix": "" if (java_home and has_platform and has_ndk) else "Wait for SDK install or pass --from-ci / --apk to skip local build.",
+        }
+    )
+
+    # Future iOS readiness
+    ios_devs = driver.probe_ios_devices()
+    has_xcrun = bool(shutil.which("xcrun"))
+    has_usbmux = bool(shutil.which("usbmuxd") or Path("/usr/sbin/usbmuxd").exists())
+    has_idevice = bool(shutil.which("idevice_id"))
+    mac_host = config.os.environ.get("ORBIST_IOS_MAC_HOST", "")
+    checks.append(
+        {
+            "id": "ios-readiness",
+            "label": "Future iOS device support (macOS Xcode/agent-device or Linux USB probe)",
+            "ok": bool(ios_devs or has_xcrun or mac_host),
+            "required": False,
+            "detail": (
+                f"devices={len(ios_devs)}, xcrun={has_xcrun}, ORBIST_IOS_MAC_HOST={mac_host or 'unset'}, "
+                f"linux_usbmuxd={has_usbmux}, idevice_id={has_idevice}"
+            ),
+            "fix": (
+                ""
+                if (ios_devs or has_xcrun or mac_host)
+                else "When an iPhone + Mac are available: run Xcode 27.1 + `agent-device` on macOS (or set ORBIST_IOS_MAC_HOST=<mac-ssh-host>). See `.agents/skills/mobile-test/SKILL.md`."
+            ),
+        }
+    )
+
+    ok_required = all(c["ok"] for c in checks if c["required"])
+    return {"ok": ok_required, "checks": checks}
+
+
+def format_checklist(report: dict[str, Any]) -> str:
+    lines = ["Orbist Mobile Test Doctor:"]
+    for c in report["checks"]:
+        mark = "OK  " if c["ok"] else ("FAIL" if c["required"] else "INFO")
+        lines.append(f"  [{mark}] {c['label']}: {c['detail']}")
+        if not c["ok"] and c["fix"]:
+            lines.append(f"         Fix: {c['fix']}")
+    return "\n".join(lines)
+
+
+def main(argv: list[str] | None = None) -> None:
+    p = argparse.ArgumentParser(prog="mobile-test/doctor")
+    p.add_argument("--json", action="store_true")
+    args = p.parse_args(argv)
+    rep = collect_doctor()
+    if args.json:
+        print(json.dumps(rep, indent=2))
+    else:
+        print(format_checklist(rep))
+    if not rep["ok"]:
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

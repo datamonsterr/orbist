@@ -58,8 +58,10 @@ impl Custodian {
     pub fn keep(&mut self, name: &str, secret: SecretString) -> Result<(), VaultError> {
         if let Some(vault) = &self.vault {
             vault.store(name, &secret)?;
+            self.secrets.remove(name);
+        } else {
+            self.hold(name, secret);
         }
-        self.hold(name, secret);
         Ok(())
     }
 

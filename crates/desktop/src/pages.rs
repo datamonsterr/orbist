@@ -4,7 +4,8 @@ use crate::sources::{
     ProjectChange, READING_FONTS, RuleChoice, RuleDraft, STYLES, SettingsSources, System1Config,
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, strum_macros::AsRefStr)]
+#[strum(serialize_all = "snake_case")]
 pub enum SettingsTab {
     #[default]
     General,
@@ -56,7 +57,8 @@ pub enum Flag {
     Music,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, strum_macros::AsRefStr)]
+#[strum(serialize_all = "snake_case")]
 pub enum Intent {
     Open(SettingsTab),
     Cloud(crate::cloud::Action),

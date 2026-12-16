@@ -1,4 +1,4 @@
-use orbist_protocol::workload::{Batch, EXECUTION, Poll};
+use orbist_protocol::workload::{BUSY_CHECKOUT, Batch, EXECUTION, Poll};
 use std::{
     collections::BTreeMap,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -321,7 +321,7 @@ impl Device {
         };
         let greeting = self.greeting(transport.local_identity(), &nonce, poll)?;
         self.send(&mut connection, greeting).await?;
-        let (steps, discovery, execution) = match self.receive(&mut connection).await? {
+        let (steps, discovery, execution, busy) = match self.receive(&mut connection).await? {
             Message::Welcome {
                 advertisement,
                 role,
@@ -347,6 +347,7 @@ impl Device {
                     advertisement.capabilities.contains(PROGRESS_STEPS),
                     advertisement.capabilities.contains(DRIVER_DISCOVERY),
                     advertisement.capabilities.contains(EXECUTION),
+                    advertisement.capabilities.contains(BUSY_CHECKOUT),
                 )
             }
             other => return Err(SessionError::from_reply(other)),
@@ -397,7 +398,12 @@ impl Device {
             poll.filter(|_| execution && self.role.runs_work() && self.control.is_none())
         {
             return self
-                .exchange_work_poll(&mut connection, transport.local_identity(), poll, permit)
+                .exchange_work_poll(
+                    &mut connection,
+                    transport.local_identity(),
+                    poll,
+                    (permit, busy),
+                )
                 .await;
         }
         Ok(None)
@@ -440,10 +446,13 @@ impl Device {
         connection: &mut C,
         local: &orbist_protocol::PeerIdentity,
         poll: &Poll,
-        permit: Option<&BrainPermit>,
+        (permit, busy): (Option<&BrainPermit>, bool),
     ) -> Result<Option<Batch>, SessionError> {
         orbist_trace::skip!("Frequent work poll exchange; message payloads are not traced");
         let mut authenticated = poll.clone();
+        authenticated.transfer = authenticated
+            .transfer
+            .map(|transfer| transfer.for_peer(busy));
         let now = wall_ms()?;
         if !permit.is_some_and(|p| p.valid_at(self.authenticated_generation(), Instant::now(), now))
         {

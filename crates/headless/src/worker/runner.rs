@@ -80,12 +80,15 @@ pub(super) fn scrub_text(text: &str) -> String {
     )
 }
 
+const CONTINUE: &str =
+    "Continue the task where you stopped. Do not repeat work that is already done.";
+
 pub(super) fn spawn_native(
     directory: &Path,
     programs: &Programs,
     harness: Harness,
     order: &Order,
-    workspace: &Path,
+    (workspace, resume): (&Path, Option<&str>),
     updates: Sender<RunUpdate>,
     check: impl FnOnce() -> io::Result<()>,
 ) -> io::Result<(u32, ActiveRun)> {
@@ -111,6 +114,9 @@ pub(super) fn spawn_native(
     if let Some(text) = &instructions {
         launch = launch.instructed(harness, text);
     }
+    if let Some(session) = resume {
+        launch = launch.resuming(harness, session);
+    }
     let stop = Arc::new(AtomicBool::new(false));
     let run = format!("{}/{}", order.attempt.task_id.0, order.attempt.attempt_id.0);
     let mut process =
@@ -118,7 +124,12 @@ pub(super) fn spawn_native(
     let pid = process.id();
 
     let attempt = order.attempt.clone();
-    let prompt = order.prompt.clone();
+    let prompt = if resume.is_some() {
+        CONTINUE.to_owned()
+    } else {
+        order.prompt.clone()
+    };
+    let resume = resume.map(str::to_owned);
     let grants = order.profile.grants.clone();
     let work_dir = workspace.to_path_buf();
     let stop_for_thread = Arc::clone(&stop);
@@ -131,6 +142,7 @@ pub(super) fn spawn_native(
             updates: updates.clone(),
         };
         let opening = Opening {
+            resume: resume.as_deref(),
             instructions: instructions.as_deref(),
             client: Some(&client),
             ..Opening::in_directory(&work_dir)

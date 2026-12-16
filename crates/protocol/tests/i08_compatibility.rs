@@ -246,3 +246,24 @@ fn retain_split_reads() {
         }
     }
 }
+
+#[test]
+fn an_older_peer_still_reads_a_plain_busy_refusal() -> serde_json::Result<()> {
+    use orbist_protocol::workload::Transfer;
+    #[derive(serde::Deserialize)]
+    #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+    enum Older {
+        Blocked { id: String, reason: String },
+    }
+    let named = Transfer::Blocked {
+        id: "move".into(),
+        reason: "workspace_busy".into(),
+        busy: vec!["ORB-3/1".into()],
+    };
+    assert!(serde_json::from_value::<Older>(serde_json::to_value(&named)?).is_err());
+    let Older::Blocked { id, reason } =
+        serde_json::from_value(serde_json::to_value(named.clone().for_peer(false))?)?;
+    assert_eq!((id.as_str(), reason.as_str()), ("move", "workspace_busy"));
+    assert_eq!(named.clone().for_peer(true), named);
+    Ok(())
+}

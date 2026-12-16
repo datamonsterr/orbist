@@ -98,3 +98,10 @@ origin = "https://github.com/pingdotgg/t3code.git"
 revision = "20a25f27097fd328270ea3b7a845a707da7b8166"
 license = "MIT"
 notice = "notices/t3code-MIT.txt"
+
+[[dependency]]
+name = "t3code-codex-limits"
+origin = "https://github.com/pingdotgg/t3code.git"
+revision = "20a25f27097fd328270ea3b7a845a707da7b8166"
+license = "MIT"
+notice = "notices/t3code-MIT.txt"

@@ -238,4 +238,46 @@ public enum PhoneConversation {
             && !PhoneProjectFocus.holdsBack($0, focus: focus, board: board) }
             .sorted { ($0.value["createdAt"].numeric ?? 0) > ($1.value["createdAt"].numeric ?? 0) }
     }
+
+    /// Waiting cards with unanswered action-requiring cards (`decision` / `attention`) prioritized before `note` cards,
+    /// preserving newest-first order within each group and respecting the active project focus.
+    public static func prioritizedWaiting(_ cards: [PhoneCard], focus: String? = nil, board: PhoneBoard? = nil) -> [PhoneCard] {
+        let filtered = waiting(cards, focus: focus, board: board)
+        let actionCards = filtered.filter { !$0.actions.isEmpty }
+        let noteCards = filtered.filter { $0.actions.isEmpty }
+        return actionCards + noteCards
+    }
+
+    /// Whether `round` matches a search query across visible words, replies, card titles, and answers.
+    /// Blank queries match every round; case is ignored; withdrawn or hidden text is never matched.
+    public static func matches(_ round: PhoneConversationRound, query: String) -> Bool {
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !needle.isEmpty else { return true }
+        if !round.takenBack {
+            if round.shown.localizedCaseInsensitiveContains(needle) { return true }
+            if round.files.contains(where: { $0.shownName.localizedCaseInsensitiveContains(needle) }) { return true }
+        }
+        if let reply = round.reply {
+            if reply.withdrawn == true {
+                if reply.shown.localizedCaseInsensitiveContains(needle) { return true }
+            } else if reply.whole.localizedCaseInsensitiveContains(needle) {
+                return true
+            }
+        }
+        if let title = round.card?.title, title.localizedCaseInsensitiveContains(needle) { return true }
+        if let answer = round.answer?.text, answer.localizedCaseInsensitiveContains(needle) { return true }
+        return false
+    }
+
+    /// Loaded rounds matching `query`, preserving chronological order.
+    public static func matchingRounds(_ rounds: [PhoneConversationRound], query: String) -> [PhoneConversationRound] {
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !needle.isEmpty else { return rounds }
+        return rounds.filter { matches($0, query: needle) }
+    }
+
+    /// Number of loaded rounds matching `query`.
+    public static func matchCount(_ rounds: [PhoneConversationRound], query: String) -> Int {
+        matchingRounds(rounds, query: query).count
+    }
 }

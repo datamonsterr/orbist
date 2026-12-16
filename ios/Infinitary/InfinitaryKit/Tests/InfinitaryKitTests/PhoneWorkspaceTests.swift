@@ -90,4 +90,66 @@ struct PhoneWorkspaceTests {
         cache.clear()
         #expect(cache.entry(for: "project/1") == nil)
     }
+
+    @Test func conversationSearchIgnoresBlankCaseAndWithdrawnHiddenText() throws {
+        let json = """
+        [
+          { "id": "r4", "at": 4000, "kind": "message", "you": "Secret withdrawn words", "takenBack": true, "replaces": "Hidden replaced text" },
+          { "id": "r3", "at": 3000, "kind": "message", "you": "Withdrawn reply hidden", "reply": { "text": "Secret unread reply", "withdrawn": true } },
+          { "id": "r2", "at": 2000, "kind": "reply", "label": "Approve", "you": "Looks good", "card": { "id": "c1", "title": "Deploy Observatory", "presentation": "decision" }, "answer": { "who": "firstmate", "text": "Ready to ship", "at": 2100 } },
+          { "id": "r1", "at": 1000, "kind": "message", "you": "Raw file preview hidden", "words": "Check sensor logs", "reply": { "text": "Logs look clean", "eligibility": "completed" } }
+        ]
+        """
+        let rounds = try JSONDecoder().decode([PhoneConversationRound].self, from: Data(json.utf8))
+
+        // Blank query matches all rounds in original chronological order.
+        #expect(PhoneConversation.matchingRounds(rounds, query: "   \n ").map(\.id) == ["r4", "r3", "r2", "r1"])
+        #expect(PhoneConversation.matchCount(rounds, query: "") == 4)
+
+        // Case-insensitive match on visible words, replies, card titles, and answers.
+        #expect(PhoneConversation.matchingRounds(rounds, query: "OBSERVATORY").map(\.id) == ["r2"])
+        #expect(PhoneConversation.matchingRounds(rounds, query: "ready to ship").map(\.id) == ["r2"])
+        #expect(PhoneConversation.matchingRounds(rounds, query: "logs look CLEAN").map(\.id) == ["r1"])
+        #expect(PhoneConversation.matchCount(rounds, query: "sensor") == 1)
+
+        // Never match withdrawn or hidden text.
+        #expect(PhoneConversation.matchingRounds(rounds, query: "Secret withdrawn").isEmpty)
+        #expect(PhoneConversation.matchingRounds(rounds, query: "Hidden replaced").isEmpty)
+        #expect(PhoneConversation.matchingRounds(rounds, query: "Secret unread").isEmpty)
+        #expect(PhoneConversation.matchingRounds(rounds, query: "Raw file preview").isEmpty)
+    }
+
+    @Test func prioritizedWaitingPutsActionCardsBeforeNotesAndRespectsFocus() throws {
+        let boardJSON = """
+        {
+          "seq": 1,
+          "tasks": [
+            { "id": "t1", "key": "OBS-1", "projectId": "project/1", "kind": "work", "title": "Obs", "status": "active", "activity": "idle", "blockedBy": [], "createdAt": 1, "updatedAt": 1 },
+            { "id": "t2", "key": "GDN-1", "projectId": "project/2", "kind": "work", "title": "Gdn", "status": "active", "activity": "idle", "blockedBy": [], "createdAt": 1, "updatedAt": 1 }
+          ],
+          "projects": [
+            { "id": "project/1", "key": "OBS", "name": "Observatory", "archived": false },
+            { "id": "project/2", "key": "GDN", "name": "Garden", "archived": false }
+          ]
+        }
+        """
+        let board = try JSONDecoder().decode(PhoneBoard.self, from: Data(boardJSON.utf8))
+        let noteCard = try PhoneCard(.object([
+            "id": .string("c-note"), "author": .string("crewmate"), "taskId": .string("t1"),
+            "createdAt": .number(5000), "title": .string("Newer note"), "body": .string("<p>hi</p>"), "actions": .array([])
+        ]))
+        let decisionCard = try PhoneCard(.object([
+            "id": .string("c-dec"), "author": .string("firstmate"), "taskId": .string("t1"),
+            "createdAt": .number(2000), "title": .string("Older decision"), "body": .string("<p>pick</p>"),
+            "actions": .array([.object(["id": .string("yes"), "label": .string("Yes")])])
+        ]))
+        let otherProjectCard = try PhoneCard(.object([
+            "id": .string("c-other"), "author": .string("firstmate"), "taskId": .string("t2"),
+            "createdAt": .number(9000), "title": .string("Other project"), "body": .string("<p>other</p>"),
+            "actions": .array([.object(["id": .string("ok"), "label": .string("OK")])])
+        ]))
+
+        let focused = PhoneConversation.prioritizedWaiting([noteCard, decisionCard, otherProjectCard], focus: "project/1", board: board)
+        #expect(focused.map(\.id) == ["c-dec", "c-note"])
+    }
 }

@@ -334,6 +334,7 @@ class Journey:
         self.device, self.host, self.timeout, self.settle = device, host, timeout, settle
         self.last: Snapshot | None = None
         self.density: int | None = None
+        self.size: tuple[int, int] | None = None
 
     # Screen helpers -------------------------------------------------------------------------------------
 
@@ -379,6 +380,18 @@ class Journey:
             self.density = int(found[-1]) if found else 320
         return round(value * self.density / 160)
 
+    def nav_band(self, snap: Snapshot) -> int:
+        """Pixels Android's navigation may cover at the bottom of the app's window: 48 dp when the window reaches the
+        screen's bottom edge (edge to edge, or the screen size is unknown), none when it ends above the bar, since the
+        dump already clips nodes to the window."""
+        if self.size is None:
+            found = re.findall(r"size: (\d+)x(\d+)", self.device.shell("wm", "size", check=False))
+            self.size = tuple(map(int, found[-1])) if found else (0, 0)
+        window, right = max(n.bounds.bottom for n in snap.nodes), max(n.bounds.right for n in snap.nodes)
+        short, long = sorted(self.size)
+        height = short if right > short else long  # the dump's coordinates follow the screen's rotation
+        return self.dp(48) if not height or window >= height - 2 else 0
+
     @staticmethod
     def filter_rows(snap: Snapshot) -> list[SnapshotNode]:
         """Filter's project rows (filter-all, filter-global, filter-project/N), never the sheet or a paired-home row."""
@@ -397,9 +410,9 @@ class Journey:
         self.see("the Filter's rows", lambda s: s.by_id("filter-sheet") and self.filter_rows(s))
 
     def pick_row(self, what: str, pick, later_first: bool = True) -> None:
-        """Taps the Filter row `pick(snap, rows)` names once at least 48 dp of it (all of a shorter row) lies clear of
-        the bottom 48 dp, where Android's navigation draws over the edge-to-edge sheet; scrolls the sheet otherwise,
-        first toward later rows unless told otherwise, then back."""
+        """Taps the Filter row `pick(snap, rows)` names once at least 48 dp of it (all of a shorter row) lies inside the
+        sheet and clear of Android's navigation (see nav_band); scrolls the sheet otherwise, first toward later rows
+        unless told otherwise, then back."""
         was = None
         for attempt in range(10):
             snap = self.look()
@@ -407,10 +420,12 @@ class Journey:
             if sheet:
                 row = pick(snap, self.filter_rows(snap))
                 if row:
-                    screen = max(n.bounds.bottom for n in snap.nodes)
+                    window = max(n.bounds.bottom for n in snap.nodes)
                     top = max(row.bounds.y, sheet.bounds.y)
-                    bottom = min(row.bounds.bottom, sheet.bounds.bottom, screen - self.dp(48))
-                    if bottom - top >= min(self.dp(48), row.bounds.height):
+                    bottom = min(row.bounds.bottom, sheet.bounds.bottom, window - self.nav_band(snap))
+                    # A row the sheet or window clips is shorter in the dump than it is, so the tallest row sets it.
+                    whole = max(r.bounds.height for r in self.filter_rows(snap))
+                    if bottom - top >= min(self.dp(48), whole):
                         self.device.shell("input", "tap", str(row.bounds.center[0]), str((top + bottom) // 2))
                         return
                     if was == row.bounds:  # the sheet scrolls no further

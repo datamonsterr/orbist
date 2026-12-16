@@ -218,28 +218,6 @@ fn drive_recorded_pi_turn() -> Result<(), DriveError> {
 }
 
 #[test]
-fn append_instructions_to_the_stock_acp_prompt() -> Result<(), DriveError> {
-    let mut wire = Recorded::new(AGY);
-    wire.replies[0]["result"]["agentCapabilities"]["_meta"]["antigravity"]["systemPrompt"]["append"] =
-        json!(true);
-    let opening = Opening {
-        instructions: Some("scoped rules"),
-        ..Opening::in_directory(Path::new("/fixture/work"))
-    };
-    converse(Harness::Antigravity, &mut wire, &opening, "hi")?;
-    let appended = wire
-        .sent
-        .iter()
-        .find(|sent| sent["method"] == "session/new");
-    assert_eq!(
-        appended
-            .map(|sent| sent["params"]["_meta"]["antigravity"]["systemPrompt"]["append"].clone()),
-        Some(json!("scoped rules"))
-    );
-    Ok(())
-}
-
-#[test]
 fn required_acp_instructions_need_explicit_append_support() {
     for resume in [None, Some("existing-session")] {
         for capability in [

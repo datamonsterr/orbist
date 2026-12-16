@@ -594,7 +594,7 @@ async fn outside_intake_retries_an_interrupted_commit() {
             drop(engine);
             engine = home(&path);
         }
-        assert!(work::tasks(&engine, target).unwrap().is_empty());
+        assert_eq!(work::tasks(&engine, target).unwrap(), []);
         for target in [target, other] {
             let delivery = work::OutsideEvent { target, ..event };
             assert!(work::receive_event(&mut engine, &source, &delivery).unwrap());
@@ -650,7 +650,7 @@ async fn outside_intake_processes_the_durable_inbox_once() {
         }
         assert_eq!(work::tasks(&engine, target).unwrap().len(), 1);
     }
-    assert!(Ledger::open(&inbox).unwrap().pending().unwrap().is_empty());
+    assert_eq!(Ledger::open(&inbox).unwrap().pending().unwrap(), []);
 }
 
 #[tokio::test(start_paused = true)]

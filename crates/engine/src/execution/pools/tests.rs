@@ -67,7 +67,7 @@ fn late_sample_cannot_release_before_reset_and_restart_cannot_repeat_it() -> Res
     {
         let mut store = Store::open(&path)?;
         resume_pools(&mut store, 60)?;
-        assert!(held_assignments(&store)?.is_empty());
+        assert_eq!(held_assignments(&store)?, Vec::<String>::new());
         assert_eq!(
             assignment(&store, "task")?.ok_or("missing")?.turns,
             ["a:checkpoint"]
@@ -145,9 +145,9 @@ fn restart_dispatch_rechecks_a_new_pool_hold() -> Result {
     record_start(&mut store, "crash")?;
     assert_eq!(interrupted(&store)?.len(), 1);
     hold(&mut store)?;
-    assert!(interrupted(&store)?.is_empty());
+    assert_eq!(interrupted(&store)?, []);
     dispatch_recovery(&mut store, "task")?;
-    assert!(resumed(&store)?.is_empty());
+    assert_eq!(resumed(&store)?, Vec::<String>::new());
     resume_pools(&mut store, 60)?;
     assert_eq!(resumed(&store)?, ["task"]);
     Ok(())

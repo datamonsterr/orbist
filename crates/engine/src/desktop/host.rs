@@ -347,7 +347,7 @@ fn hold_recovery(
             super::approvals::forget_approvals(home, &run.task)?;
             refuse(home, run, "Stopped")
         }
-        _ => refuse(
+        RecoveryState::Settled => refuse(
             home,
             run,
             "Recovery paused. Review the run before retrying.",
@@ -800,6 +800,13 @@ fn switched_prompt(
 ) -> Result<String, ReplicaError> {
     let mut history = checkpoints::evidence(home, run)?;
     history.objective = original;
+    for entry in history
+        .completed
+        .iter_mut()
+        .chain(&mut history.tool_results)
+    {
+        *entry = scrubbed(entry);
+    }
     let mut pending: Vec<String> =
         journal::get(home, &super::fleet::pending_prompt(&run.task))?.unwrap_or_default();
     pending.extend(messages.iter().map(|(_, body)| body.clone()));

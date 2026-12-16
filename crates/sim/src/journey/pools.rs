@@ -51,7 +51,7 @@ impl Sim {
                 }
             }
             Action::CutOff(task, _) => {
-                cut_off(&mut journal, task, self.now / 1000).map_err(|_| FAILED)?
+                cut_off(&mut journal, task, self.now / 1000).map_err(|_| FAILED)?;
             }
             Action::NextTurn(task) => {
                 let point = interrupted_point(&journal, task).map_err(|_| FAILED)?;

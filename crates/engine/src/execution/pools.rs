@@ -416,7 +416,7 @@ pub fn record_cut_off(
     task: &str,
     now: u64,
     failure: Option<&super::CutOff>,
-    hold: impl FnOnce(&Assignment) -> Result<Option<Change>, ReplicaError>,
+    hold_change: impl FnOnce(&Assignment) -> Result<Option<Change>, ReplicaError>,
 ) -> Result<(), ReplicaError> {
     let Some(mut held) = assignment(journal, task)? else {
         return Ok(());
@@ -501,7 +501,7 @@ pub fn record_cut_off(
         journal::put(format!("{ACCOUNTS}{exhausted}"), &account)?,
         journal::put(format!("{ASSIGNMENTS}{task}"), &held)?,
     ];
-    changes.extend(hold(&held)?);
+    changes.extend(hold_change(&held)?);
     journal.record(&changes)
 }
 
@@ -608,7 +608,7 @@ pub(crate) fn resume_pool(
         pin @ Choice::Pinned {
             failover: false, ..
         } => pin,
-        _ => {
+        Choice::Auto | Choice::Pinned { failover: true, .. } => {
             weighed.retain(|w| Some(&w.account.id) != held.account.as_ref());
             Choice::Auto
         }

@@ -163,6 +163,62 @@ mod tests {
     }
 
     #[test]
+    fn empty_history_has_no_omissions() {
+        let mut history = history();
+        history.completed.clear();
+        history.tool_results.clear();
+        let result = handoff(&history, "continue", None);
+        assert_eq!(result.omitted, Vec::<String>::new());
+        assert_eq!(
+            result.prompt,
+            "Original ask\npublish\n\nPrior work (reference only)\n\nNew prompt\ncontinue"
+        );
+    }
+
+    #[test]
+    fn multibyte_turn_fits_exactly_or_is_omitted_whole() {
+        let mut history = history();
+        let turn = "測試🧪".repeat(20);
+        history.completed = vec![turn.clone()];
+        history.tool_results.clear();
+        let expected = format!(
+            "Original ask\npublish\n\nPrior work (reference only)\nTurn 1: {turn}\n\nNew prompt\n繼續🚀"
+        );
+        let window = 2 * expected.len();
+        assert_eq!(handoff(&history, "繼續🚀", Some(window)).prompt, expected);
+        let short = handoff(&history, "繼續🚀", Some(window - 1));
+        assert_eq!(short.omitted, ["Turn 1"]);
+        assert!(!short.prompt.contains('測'));
+        assert!(short.prompt.ends_with("繼續🚀"));
+        assert!(short.prompt.len() < expected.len());
+    }
+
+    #[test]
+    fn oversized_outcome_does_not_displace_fitting_turns() {
+        let mut history = history();
+        history.tool_results = vec!["verbose".repeat(20_000)];
+        let result = handoff(&history, "retry", Some(128_000));
+        assert_eq!(result.omitted, ["Outcome 1"]);
+        assert!(!result.prompt.contains("verbose"));
+        assert!(
+            result
+                .prompt
+                .contains("Turn 3: third\nLeft out: Outcome 1\n")
+        );
+    }
+
+    #[test]
+    fn oversized_ask_warns_and_keeps_even_a_short_new_prompt() {
+        let mut history = history();
+        history.objective = "大".repeat(201);
+        let result = handoff(&history, "go", Some(600));
+        assert!(result.prompt.contains(&history.objective));
+        assert!(result.prompt.contains("budget exceeded"));
+        assert!(result.prompt.ends_with("New prompt\ngo"));
+        assert_eq!(result.omitted, ["Turn 1", "Turn 2", "Turn 3", "Outcome 1"]);
+    }
+
+    #[test]
     fn newest_turns_and_outcomes_displace_oldest_first() {
         let result = handoff(&history(), "retry", Some(600));
         assert_eq!(result.omitted, ["Turn 1"]);

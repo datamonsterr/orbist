@@ -4,10 +4,13 @@ import android.app.Application
 import android.content.Context
 import android.graphics.Bitmap
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -320,5 +323,32 @@ class OfflineQueueAndConversationTest {
         until { compose.onAllNodesWithTag("conversation-you").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag("conversation-you").assertTextContains("Offline question")
         compose.onNodeWithTag("conversation-words").assertTextContains("Offline reply")
+    }
+
+    @Test
+    @Config(qualifiers = "w640dp-h360dp-xxhdpi", fontScale = 1.35f)
+    fun compactLandscapeWithRightNavigationInsetKeepsClearButtonOutsideNavBar() {
+        val session = PhoneSession(mac, { throw PhoneSocketEnded(null) }, scope, "1.0.0")
+        compose.setContent {
+            PhoneLook {
+                val focus = rememberProjectFocus(session)
+                ConversationSheet(
+                    session = session,
+                    focus = focus,
+                    frosted = false,
+                    onClose = {},
+                    imeUp = true,
+                    horizontalInsets = WindowInsets(left = 60.dp, right = 48.dp),
+                )
+            }
+        }
+        compose.onNodeWithTag("conversation-search").performTextInput("nova")
+        compose.waitForIdle()
+
+        val clearBounds = compose.onNodeWithTag("conversation-clear-search").getBoundsInRoot()
+        assertTrue(
+            "Clear button right (${clearBounds.right}) must stay left of 48.dp nav bar on 640.dp viewport",
+            clearBounds.right <= 640.dp - 48.dp,
+        )
     }
 }

@@ -11,7 +11,10 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.displayCutoutPadding
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -109,6 +112,7 @@ fun ConversationSheet(
     frosted: Boolean,
     onClose: () -> Unit,
     imeUp: Boolean = WindowInsets.isImeVisible,
+    horizontalInsets: WindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal),
     outbox: PhoneOutboxCoordinator? = null,
     onCopyToDraft: ((RecoveredDraft) -> Unit)? = null,
 ) {
@@ -243,7 +247,7 @@ fun ConversationSheet(
         Column(
             Modifier.fillMaxWidth()
                 .fillMaxHeight(if (compactSearch) 1f else 0.92f)
-                .then(if (compactSearch) Modifier.displayCutoutPadding() else Modifier)
+                .windowInsetsPadding(horizontalInsets)
                 .testTag("conversation-sheet"),
         ) {
             if (!compactSearch) {

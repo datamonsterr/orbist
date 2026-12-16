@@ -358,11 +358,10 @@ fun PhoneWorkspace(
     ) {
         val wide = PhoneLayout.wide(maxWidth.value.toInt(), maxHeight.value.toInt())
         val shown = if (wide) PhoneTab.Home else tab
-        // A phone on its side leaves the content too shallow above the keyboard, so while the keyboard is up there the
-        // bar, and the reach line and the focus row under it, step aside for the field or record and come back as it
-        // closes.
+        // A phone on its side leaves Home about two lines above the keyboard, so while the keyboard is up there the bar,
+        // and the reach line and the focus row under it, step aside for the field and come back as it closes.
         val onItsSide = maxHeight < PhoneLayout.REGULAR_HEIGHT.dp
-        val barAside = onItsSide && WindowInsets.isImeVisible
+        val barAside = onItsSide && shown == PhoneTab.Home && WindowInsets.isImeVisible
         // The status bar steps aside with it, as an iPhone on its side shows none, which leaves a three-line reply room
         // above the keyboard; a swipe from the screen's edge shows it for a moment.
         val activity = LocalActivity.current

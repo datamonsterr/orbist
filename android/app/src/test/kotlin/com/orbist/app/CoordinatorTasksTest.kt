@@ -9,6 +9,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -397,25 +398,47 @@ class CoordinatorTasksTest {
         compose.onNodeWithTag("steer-task").assertIsNotEnabled()
     }
 
+    /** The open menu's Continue, as it was drawn: its own click, holding the entry and task that menu showed. */
+    private fun drawnContinue(): () -> Boolean {
+        compose.onNodeWithTag("task-t1").performTouchInput { longClick() }
+        compose.onNodeWithTag("row-move-continue").assertIsEnabled()
+        return compose.onNodeWithTag("row-move-continue").fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
+    }
+
     @Test fun coordinatorLongPressRechecksLiveStateBeforeContinue() {
         val failed = taskJson(id = "t1", status = "active", activity = "interrupted", continueOk = true) + ("group" to "working")
         val working = taskJson(id = "t1", status = "active", activity = "running") + ("group" to "working")
         val served = mutableMapOf(PhoneRequest.`board`.raw to boardJson(listOf(failed)))
-        val (computer, _) = startCoordinator(served)
+        val (computer, session) = startCoordinator(served)
 
         compose.onNodeWithTag("tab-tasks").performClick()
-        compose.onNodeWithTag("task-t1").performTouchInput { longClick() }
-        compose.onNodeWithTag("row-move-continue").assertIsEnabled()
+        val staleContinue = drawnContinue()
 
-        // Board transitions to working before user taps Continue in the open menu.
+        // Board transitions to working before user taps Continue in the menu drawn for the failed task.
         served[PhoneRequest.`board`.raw] = boardJson(listOf(working))
         computer.frame("t" to "push", "seq" to 1, "channel" to "inf:tasks", "payload" to boardJson(listOf(working)))
+        until { session.taskBoard.value?.tasks?.firstOrNull { it.id == "t1" }?.activity == "running" }
         val before = computer.invokes.size
-        if (compose.onAllNodesWithTag("row-move-continue").fetchSemanticsNodes().isNotEmpty()) {
-            compose.onNodeWithTag("row-move-continue").performClick()
-        }
+        val said = compose.runOnIdle { staleContinue(); session.changeNotice.value?.words }
+        assertEquals(context.getString(R.string.task_control_continue_unavailable), said)
         compose.waitForIdle()
         assertFalse(computer.invokes.drop(before).any { it["channel"].text == PhoneRequest.`run`.raw })
+    }
+
+    @Test fun coordinatorLongPressContinueRunsWhileLiveBoardStillAllowsIt() {
+        val failed = taskJson(id = "t1", status = "active", activity = "interrupted", continueOk = true) + ("group" to "working")
+        val served = mutableMapOf(PhoneRequest.`board`.raw to boardJson(listOf(failed)))
+        val (computer, session) = startCoordinator(served)
+
+        compose.onNodeWithTag("tab-tasks").performClick()
+        val continueTap = drawnContinue()
+        val before = computer.invokes.size
+        compose.runOnIdle { continueTap() }
+        until {
+            computer.answer()
+            computer.invokes.drop(before).any { it["channel"].text == PhoneRequest.`run`.raw && it["args"].toString() == "[\"t1\",\"continue-task\"]" }
+        }
+        assertFalse(session.changeNotice.value?.words == context.getString(R.string.task_control_continue_unavailable))
     }
 
     @Test fun coordinatorAskingAndStartingRefuseSteerAndStopWithPlainReasons() {

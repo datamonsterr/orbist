@@ -242,14 +242,14 @@ fn open(path: &Path) -> io::Result<File> {
         .open(path)
 }
 
-fn publish(root: &Path, lease: &Lease) -> io::Result<File> {
+fn publish(root: &Path, lease: &Lease) -> io::Result<(File, PathBuf)> {
     orbist_trace::event!("checkout.lease_published", "run": lease.run);
     let id = orbist_remote::handoff::generate_handoff_id().map_err(io::Error::other)?;
     let path = root.join(format!("{id}.lease"));
     let owner = File::create_new(&path)?;
     owner.try_lock_shared()?;
     fs::write(path.with_extension("meta"), serde_json::to_vec(lease)?)?;
-    Ok(owner)
+    Ok((owner, path))
 }
 
 fn scan(root: &Path) -> io::Result<Vec<Lease>> {
@@ -281,7 +281,7 @@ fn scan(root: &Path) -> io::Result<Vec<Lease>> {
 #[must_use]
 pub struct Reservation {
     id: u64,
-    _owner: Option<File>,
+    owner: Option<(File, PathBuf)>,
     degraded: Option<String>,
 }
 
@@ -289,6 +289,10 @@ impl Drop for Reservation {
     fn drop(&mut self) {
         orbist_trace::event!("checkout.released");
         memory().retain(|(id, _)| *id != self.id);
+        if let Some((_, lease)) = &self.owner {
+            drop(fs::remove_file(lease.with_extension("meta")));
+            drop(fs::remove_file(lease));
+        }
     }
 }
 
@@ -391,7 +395,7 @@ fn acquire(
                 });
             let reservation = Reservation {
                 id,
-                _owner: owner,
+                owner,
                 degraded: degraded.map(|reason| {
                     format!(
                         "Checkout leases are unavailable ({reason}). Only this process is guarded."
@@ -535,6 +539,27 @@ mod tests {
             1,
             "only the gate file remains"
         );
+    }
+
+    #[test]
+    fn a_released_lease_stays_released_while_a_spawned_child_still_holds_its_lock() {
+        let root = tempdir("inherited");
+        let (registry, leases) = files(&root);
+        let work = root.join("work");
+        fs::create_dir(&work).unwrap();
+        let held = admit(&registry, &work, Some("alpha")).unwrap();
+        let lease = fs::read_dir(&leases)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.path())
+            .find(|path| path.extension().is_some_and(|ext| ext == "lease"))
+            .unwrap();
+        let child = File::open(&lease).unwrap();
+        child.try_lock_shared().unwrap();
+        drop(held);
+        let restore = admit(&registry, &work, None);
+        assert!(restore.is_ok(), "{:?}", restore.err());
+        drop((restore, child));
     }
 
     #[test]

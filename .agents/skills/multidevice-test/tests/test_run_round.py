@@ -449,7 +449,7 @@ class RoundTests(unittest.TestCase):
                 raise HostCommandError(
                     "Install Python 3 to read the manifest and archive.",
                     exit_code=1,
-                    stderr="Install Python 3 to read the manifest and archive.",
+                    stderr="Install Python 3 to read the manifest and archive.\nDebian/Ubuntu: sudo apt-get install -y python3",
                     failure_class="product",
                 )
             return {"installed": ["orbist"]}
@@ -462,6 +462,10 @@ class RoundTests(unittest.TestCase):
         j01_runs = [j for j in result["journeys"] if j["id"] == "J01"]
         self.assertEqual(len(j01_runs), 3)
         self.assertTrue(all(j["status"] == "pass" for j in j01_runs))
+        stock = next(j for j in result["journeys"] if j["id"] == "J01b")
+        stderr = stock["steps"][0]["stderr"]
+        self.assertIn("Install Python 3", stderr)
+        self.assertIn("apt-get install -y python3", stderr)
         # Deduplicated product finding candidate recorded for J01b
         cand, = result["finding_candidates"]
         self.assertEqual(cand["failure_class"], "product")

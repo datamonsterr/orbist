@@ -897,13 +897,69 @@ struct PhoneOutboxTests {
         #expect(try await outbox3.beginNextSend(verified: grantA, nowMs: 16_040) == nil)
     }
 
+    private func tamperEnvelopeCombinedByte(_ raw: Data) throws -> Data {
+        struct EnvelopePayload: Codable {
+            let version: Int
+            var combined: Data
+        }
+        var envelope = try JSONDecoder().decode(EnvelopePayload.self, from: raw)
+        envelope.combined[envelope.combined.count - 1] ^= 0x01
+        return try JSONEncoder().encode(envelope)
+    }
+
+    @Test func rawStoreDistinguishesDamagedJSONEnvelopeFromTamperedCombinedBytesWithoutCreatingKey() async throws {
+        final class AuthMockSealer: PhoneOutboxSealer, @unchecked Sendable {
+            private let lock = NSLock()
+            var createKeyCalls = 0
+            func seal(_ plaintext: Data) throws -> Data {
+                lock.withLock { createKeyCalls += 1 }
+                return Data("SEALED:".utf8) + plaintext
+            }
+            func open(_ ciphertext: Data) throws -> Data {
+                // Simulate AES-GCM tag verification failure on tampered combined bytes.
+                throw PhoneOutboxError.storageUnavailable
+            }
+            func deleteKey() throws {}
+        }
+
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("outbox-tamper-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let layout = PhoneOutboxStoreLayout.forPairing(folder: dir, digest: "digest-tamper", installID: "install-1")
+        let sealer = AuthMockSealer()
+        let rawStore = PhoneOutboxRawStore(layout: layout, sealer: sealer)
+        try rawStore.save(Data("{\"version\":1}".utf8))
+        #expect(sealer.createKeyCalls == 1)
+
+        let raw = try Data(contentsOf: layout.fileURL)
+
+        // (1) Damaged JSON envelope throws .storageCorrupt without creating a key.
+        var damagedJSON = raw
+        damagedJSON[damagedJSON.count - 1] ^= 0xff
+        try damagedJSON.write(to: layout.fileURL)
+        #expect(throws: PhoneOutboxError.storageCorrupt) {
+            _ = try rawStore.load()
+        }
+        #expect(sealer.createKeyCalls == 1)
+
+        // (2) Valid JSON with 1 bit flipped in decoded base64 combined bytes reaches sealer.open -> .storageUnavailable.
+        let tamperedCombined = try tamperEnvelopeCombinedByte(raw)
+        try tamperedCombined.write(to: layout.fileURL)
+        #expect(throws: PhoneOutboxError.storageUnavailable) {
+            _ = try rawStore.load()
+        }
+        #expect(sealer.createKeyCalls == 1)
+    }
+
     #if canImport(CryptoKit) && canImport(Security)
     @Test func encryptedStoreRoundTripTamperAndErase() async throws {
         final class MemoryKeyProvider: PhoneOutboxKeyProvider, @unchecked Sendable {
             var key: SymmetricKey? = SymmetricKey(size: .bits256)
+            var createKeyCalls = 0
             func loadKey() throws -> SymmetricKey? { key }
             func loadOrCreateKey() throws -> SymmetricKey {
                 if let key { return key }
+                createKeyCalls += 1
                 let created = SymmetricKey(size: .bits256)
                 key = created
                 return created
@@ -932,14 +988,24 @@ struct PhoneOutboxTests {
         let snap = try await outbox2.restore()
         #expect(snap.pending.map(\.id) == [ask.id])
 
-        // Tampering ciphertext fails closed.
-        var tampered = raw
-        tampered[tampered.count - 1] ^= 0xff
-        try tampered.write(to: fileURL)
+        // (1) Damaged JSON envelope fails closed with .storageCorrupt and never regenerates the key.
+        var damagedJSON = raw
+        damagedJSON[damagedJSON.count - 1] ^= 0xff
+        try damagedJSON.write(to: fileURL)
+        let outboxDamaged = PhoneOutbox(store: store)
+        await #expect(throws: PhoneOutboxError.storageCorrupt) {
+            _ = try await outboxDamaged.restore()
+        }
+        #expect(keyProvider.createKeyCalls == 0)
+
+        // (2) Valid JSON with one bit flipped in decoded base64 combined bytes forces AES-GCM auth failure (.storageUnavailable).
+        let tamperedCombined = try tamperEnvelopeCombinedByte(raw)
+        try tamperedCombined.write(to: fileURL)
         let outboxTampered = PhoneOutbox(store: store)
         await #expect(throws: PhoneOutboxError.storageUnavailable) {
             _ = try await outboxTampered.restore()
         }
+        #expect(keyProvider.createKeyCalls == 0)
 
         // Key loss fails closed.
         try raw.write(to: fileURL)
@@ -948,6 +1014,7 @@ struct PhoneOutboxTests {
         await #expect(throws: PhoneOutboxError.storageUnavailable) {
             _ = try await outboxKeyLost.restore()
         }
+        #expect(keyProvider.createKeyCalls == 0)
 
         // Erase removes file.
         try store.erase()

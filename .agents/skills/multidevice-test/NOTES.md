@@ -25,3 +25,12 @@ tokens, or private user data.
 - **Stale or drifted commands**: installer ships one `orbist` binary, with headless via `orbist --headless`. Journeys use `{headless}`.
 - **Infra / host quirks**: tailscale serve needs `--operator` plus a localhost proxy, not a path. tophost hostname `dat` is unresolvable, so the sudo warning gets stripped. J03 netfault leaks used to cascade into every later journey; run-round now clears and verifies faults after each journey. Explorers share c1–c3, so they run serialized.
 - **Follow-ups for skill**: autopilot `fix` phase with no actions should say what it waits on (PR review / needs-decision). Real tier and phone are still unexercised. Dedupe is now agent-assisted (`duplicate_of`): watch for misses.
+
+### 2026-12-16 — Real rounds @ f5d5237, de4c744 (PR #86, datamonsterr/n02-b)
+- **Tier / Coordinator**: real only. thinkbook (round `20261216T102604Z`), tophost (`20261216T130109Z`).
+- **Stock installs (`s1`/`s2`)**: not run (containers tier skipped).
+- **Scripted journeys**: with CI artifacts J01, J02, J03, J06, J08 and J09 pass. J04, J07 and J10 passed in the first round. J05 and J11 are `needs_human`. J12 blocked: no focused Orbist window, and its local snapshot build could not get a `heavy` slot within 30 minutes.
+- **Explorer goals**: not run.
+- **Stale or drifted commands**: none.
+- **Infra / host quirks**: `--artifacts local` builds on thinkbook need glibc 2.38+ and pull desktop libraries into J01, so real rounds need CI artifacts. Netfault rollback quoting broke `block-direct` and `drop-peer` with `$5: unbound variable` (fixed). Reset left `/tmp/orbist-jNN-*` state, so J02 found the worker already enrolled (fixed). Release binaries took longer than the 25-minute wait and 66 MB downloads took longer than 180 s; the fetcher now reuses a running dry run for the same commit and allows 15 minutes per download.
+- **Follow-ups for skill**: J12 should report `environment` rather than `fail` when no focused session exists. Shared-machine `heavy` contention dominates round time.

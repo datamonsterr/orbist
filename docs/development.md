@@ -41,9 +41,13 @@ Target half the elapsed time from instruction to merge. Run `scripts/pr-cycle PR
 
 ## CI workflow
 
-[CI](../.github/workflows/ci.yml) checks scripts, formatting, Rust comments, scenario references, spec references and visual verdicts first. Missing test references fail `scenarios --require-all` before platform jobs start. Pending rows allow platform tests to run but fail `--no-pending` in the full Linux `scripts/check`. The `check` aggregate blocks merging if Linux fails.
+[CI](../.github/workflows/ci.yml) starts with script tests, spec references, formatting and cheap xtask gates. Missing test references fail before fanout. Pending scenarios fail the Linux lint job, where `scripts/check --ci-lint` runs every repository check including Clippy except the separate Rust tests. Local `scripts/check` still uses Cargo alone.
 
-For PRs and main pushes limited to `docs/`, `site/` or root Markdown files, the required `check` job accepts skips for macOS, Windows, release-boundary and model-sweep. Tags, manual runs and unknown bases require all four. Linux and license checks always remain required.
+Linux tests the whole workspace. macOS and Windows test engine, fleet, net, protocol, store and headless, plus native installers. The shared matrix uses [nextest’s CI profile](../.config/nextest.toml) without retries or fail-fast. Three hash partitions divide headless tests. Linux adds desktop and all remaining packages. Each OS runs Cargo doctests for its full package selection and the separate single-threaded account journey with its manual fixture options. Both ordinary `n03_accounts` binaries use a serial group. Windows also checks desktop targets and pipe timeouts.
+
+The release build uploads the production binary for one day. The boundary job builds the development control, checks both markers and exercises the downloaded binary under Xvfb. Each extended fleet model runs on its own runner with four concurrent seeded searches. Only main saves dependency caches. The doctest job populates the shared test cache on each OS.
+
+The required `check` job always requires gates, lint, Linux tests and licenses. For PRs and main pushes limited to `docs/`, `site/` or root Markdown files, it expects skips for the platform matrix, Windows desktop, both release jobs and the model sweep. Tags, manual runs and unknown bases require all of them.
 
 ## Desktop
 

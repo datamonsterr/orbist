@@ -76,6 +76,10 @@ reject() {
 }
 CI=true reject --quick
 GITHUB_ACTIONS=true reject --quick
+reject --ci-lint
+GITHUB_ACTIONS=true "$check" --ci-lint > lint
+grep -qx '0 of 20 checks failed.' lint
+diff -u <(sed '/^called cargo test/d' expected) <(grep '^called ' lint)
 reject --unknown
 reject --quick extra
 reject --local --quick

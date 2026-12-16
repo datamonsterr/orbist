@@ -4,13 +4,16 @@ set -uo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." || exit 1
 
 quick=0
+ci_lint=0
 use_heavy=0
 if (( $# == 1 )) && [[ $1 == --quick ]]; then
     quick=1
+elif (( $# == 1 )) && [[ $1 == --ci-lint && ${GITHUB_ACTIONS:-} == true ]]; then
+    ci_lint=1
 elif (( $# == 1 )) && [[ $1 == --local ]]; then
     use_heavy=1
 elif (( $# )); then
-    printf 'Usage: scripts/check [--quick|--local]\n' >&2
+    printf 'Usage: scripts/check [--quick|--local|--ci-lint]\n' >&2
     exit 2
 fi
 
@@ -144,7 +147,8 @@ run_check 'Visual verdicts' cargo --locked xtask verdicts
 run_check 'Reuse provenance' cargo --locked xtask reuse
 if (( ! quick )); then
     run_check 'Rust Clippy' cargo clippy --locked --workspace --all-targets --all-features --keep-going -- -D warnings
-    # Cargo test supports --no-fail-fast for test executables.
+fi
+if (( ! quick && ! ci_lint )); then
     run_check 'Rust tests' cargo test --locked --workspace --no-fail-fast
 fi
 

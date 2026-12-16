@@ -632,10 +632,14 @@ object PhoneRecord {
         CrewState.closed -> null
     }
 
-    /** Whether Steer is allowed on this task (coordinator: active Working/Asking with startedAt != null). */
-    fun canSteer(task: PhoneTask, coordinator: Boolean = false): Boolean =
-        if (coordinator) task.status == "active" && task.startedAt != null && task.activity != "interrupted" && task.activity != "stopping"
-        else task.status != "done" && task.status != "dropped"
+    /** Whether Steer is allowed on this task (coordinator: active Working or active Asking with startedAt and needsYou). */
+    fun canSteer(task: PhoneTask, coordinator: Boolean = false): Boolean {
+        if (!coordinator) return task.status != "done" && task.status != "dropped"
+        if (task.status != "active" || task.startedAt == null) return false
+        val working = task.activity == "running" || task.activity == "starting"
+        val asking = (task.activity == "idle" || task.activity == null) && task.flags?.needsYou == true
+        return working || asking
+    }
 
     /** Whether Crew Stop (interrupt) is allowed on this task (coordinator: active Working). */
     fun canStop(task: PhoneTask, live: PhoneCrewLive? = null, coordinator: Boolean = false): Boolean =

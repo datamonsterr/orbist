@@ -75,6 +75,7 @@ import com.orbist.kit.PhoneBoard
 import com.orbist.kit.PhoneIntent
 import com.orbist.kit.PhoneMessages
 import com.orbist.kit.PhoneReach
+import com.orbist.kit.PhoneRecord
 import com.orbist.kit.PhoneRequest
 import com.orbist.kit.PhoneRowMoves
 import com.orbist.kit.PhoneRowOpening
@@ -184,6 +185,12 @@ fun TasksPane(session: PhoneSession, focus: ProjectFocus, findAsked: Boolean, fo
         if (isCoordinator) {
             val op = (args.getOrNull(1) as? JsonPrimitive)?.content
             if (channel != PhoneRequest.`run` || op != "continue-task") { say(unsupportedReason); return }
+            val taskId = (args.getOrNull(0) as? JsonPrimitive)?.content
+            val liveTask = taskId?.let { id -> session.taskBoard.value?.tasks?.firstOrNull { it.id == id } }
+            if (liveTask == null) { say(context.getString(R.string.task_control_task_removed)); return }
+            if (!PhoneRecord.canContinue(liveTask, coordinator = true)) {
+                say(context.getString(R.string.task_control_continue_unavailable)); return
+            }
         }
         scope.launch {
             attempt { PhoneAnswer.read(session.change(channel, args)) }
@@ -195,7 +202,14 @@ fun TasksPane(session: PhoneSession, focus: ProjectFocus, findAsked: Boolean, fo
     /** Start and Continue show the task starting at the tap; the session takes a refused one back and says why. */
     fun start(task: PhoneTask, move: String) {
         if (!session.canChange) return
-        if (isCoordinator && move != "continue-task") { say(unsupportedReason); return }
+        if (isCoordinator) {
+            if (move != "continue-task") { say(unsupportedReason); return }
+            val liveTask = session.taskBoard.value?.tasks?.firstOrNull { it.id == task.id }
+            if (liveTask == null) { say(context.getString(R.string.task_control_task_removed)); return }
+            if (!PhoneRecord.canContinue(liveTask, coordinator = true)) {
+                say(context.getString(R.string.task_control_continue_unavailable)); return
+            }
+        }
         session.launch { attempt { change(PhoneIntent.Kind.Start(task.id, move), PhoneRequest.`run`, listOf(JsonPrimitive(task.id), JsonPrimitive(move))) } }
     }
 
@@ -286,7 +300,7 @@ fun TasksPane(session: PhoneSession, focus: ProjectFocus, findAsked: Boolean, fo
             Row(Modifier.fillMaxWidth().padding(horizontal = PhoneTheme.space2), horizontalArrangement = Arrangement.End) {
                 IconButton(
                     onClick = { searchOpen = true; focusAsked += 1 },
-                    modifier = Modifier.size(44.dp).testTag("tasks-search-open").semantics { contentDescription = PhoneMessages.`phoneTasksFind`() },
+                    modifier = Modifier.size(48.dp).testTag("tasks-search-open").semantics { contentDescription = PhoneMessages.`phoneTasksFind`() },
                 ) { Icon(PhoneIcons.search, contentDescription = null, tint = palette.secondary, modifier = Modifier.size(18.dp)) }
             }
         }
@@ -323,7 +337,7 @@ fun TasksPane(session: PhoneSession, focus: ProjectFocus, findAsked: Boolean, fo
                                 scope.launch { attempt { session.bringBack(card.id) } }
                                 focus.letThrough(card.id)
                                 session.show(card.id)
-                            }.heightIn(min = 44.dp).padding(vertical = PhoneTheme.space3).testTag("aside-${card.id}")
+                            }.heightIn(min = 48.dp).padding(vertical = PhoneTheme.space3).testTag("aside-${card.id}")
                                 .semantics { stateDescription = PhoneMessages.`phoneTasksRestoreHint`() },
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -359,7 +373,7 @@ private fun SearchField(query: String, change: (String) -> Unit, focus: FocusReq
             )
         }
         IconButton(
-            onClick = close, modifier = Modifier.size(44.dp).testTag("tasks-search-close")
+            onClick = close, modifier = Modifier.size(48.dp).testTag("tasks-search-close")
                 .semantics { contentDescription = PhoneMessages.`phoneTasksCloseSearch`() },
         ) { Icon(PhoneIcons.close, contentDescription = null, tint = palette.secondary, modifier = Modifier.size(16.dp)) }
     }
@@ -372,7 +386,7 @@ private fun GroupHeader(part: PhoneTaskList.Part, open: Boolean, toggle: () -> U
     val title = part.section.title.uppercase()
     if (part.section.folds) {
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable(role = Role.Button, onClick = toggle).testTag("group-${part.id}")
+            Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button, onClick = toggle).testTag("group-${part.id}")
                 .semantics {
                     contentDescription = "${part.section.title}, ${part.count}"
                     stateDescription = if (open) PhoneMessages.`phoneTasksGroupExpanded`() else PhoneMessages.`phoneTasksGroupCollapsed`()
@@ -384,7 +398,7 @@ private fun GroupHeader(part: PhoneTaskList.Part, open: Boolean, toggle: () -> U
             Icon(if (open) PhoneIcons.chevronDown else PhoneIcons.chevronRight, contentDescription = null, tint = palette.secondary, modifier = Modifier.size(14.dp))
         }
     } else {
-        Box(Modifier.fillMaxWidth().heightIn(min = 44.dp).semantics { heading() }.testTag("group-${part.id}"), contentAlignment = Alignment.CenterStart) {
+        Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics { heading() }.testTag("group-${part.id}"), contentAlignment = Alignment.CenterStart) {
             Text(title, style = PhoneFonts.micro, color = palette.muted)
         }
     }
@@ -443,7 +457,7 @@ private fun TaskRow(
                     } else false
                 }
                 .semantics { contentDescription = spoken }
-                .padding(start = (row.depth * 20).dp).heightIn(min = 44.dp).padding(vertical = PhoneTheme.space3)
+                .padding(start = (row.depth * 20).dp).heightIn(min = 48.dp).padding(vertical = PhoneTheme.space3)
                 .testTag("task-${task.id}"),
             verticalAlignment = Alignment.Top,
         ) {

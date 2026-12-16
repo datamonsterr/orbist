@@ -152,9 +152,9 @@ class PhoneScreensTest {
     ): PhoneSession {
         val session = PhoneSession(mac, { computer }, scope, "1.0.0", now = now, decoding = decoding)
         val host = scene?.invoke(session)
+        val home = PhoneHome(context, scope, "1.0.0")
         val content = @Composable {
             PhoneLook(dark = dark, appearance = appearance) {
-                val home = PhoneHome(context, scope, "1.0.0")
                 if (host == null) PhoneWorkspace(home, session, appearance) else PhoneWorkspace(home, session, appearance, host)
             }
         }
@@ -1183,6 +1183,7 @@ class PhoneScreensTest {
         window.emulateSavedInstanceStateRestore()
         compose.onNodeWithTag("card-c-buoys").assertIsDisplayed()
         compose.onNodeWithTag("card-c-chart").assertDoesNotExist()
+        assertEquals(words, compose.onNodeWithTag("message-input").fetchSemanticsNode().config.getOrNull(SemanticsProperties.EditableText)?.text)
         assertEquals(null, send()["args"].list[0]["pastCardId"])
     }
 

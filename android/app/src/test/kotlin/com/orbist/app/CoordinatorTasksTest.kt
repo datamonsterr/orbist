@@ -1,7 +1,15 @@
 package com.orbist.app
 
 import android.app.Application
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -12,8 +20,13 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.withKeyDown
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.orbist.kit.JoinedMac
 import com.orbist.kit.PhoneReach
@@ -155,7 +168,7 @@ class CoordinatorTasksTest {
         served[PhoneRequest.`detail`.raw] = StandInComputer.json(failed)
         served[PhoneRequest.`live`.raw] = StandInComputer.json(mapOf("text" to "", "since" to null))
         computer.frame("t" to "push", "seq" to 1, "channel" to "inf:tasks", "payload" to boardJson(listOf(failed)))
-        until { computer.answer(); compose.onAllNodesWithTag("continue-task").fetchSemanticsNodes().isNotEmpty() }
+        until { computer.answer(); runCatching { compose.onNodeWithTag("continue-task").assertIsEnabled() }.isSuccess }
         compose.onNodeWithTag("steer-task").assertIsNotEnabled()
         compose.onNodeWithTag("continue-task").assertIsEnabled()
         compose.onNodeWithTag("continue-task").performClick()
@@ -254,10 +267,147 @@ class CoordinatorTasksTest {
 
         compose.onNodeWithTag("tab-tasks").performClick()
         compose.onNodeWithTag("task-t1").performClick()
-        compose.onNodeWithTag("record-tab-crewmate").assertIsDisplayed().performClick()
+        compose.onNodeWithTag("record-tab-crewmate").performScrollTo().assertIsDisplayed().performClick()
         until { computer.answer(); compose.onAllNodesWithTag("steer-box").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag("steer-box").assertIsDisplayed()
         compose.onNodeWithTag("steer-task").assertIsDisplayed()
         compose.onNodeWithTag("crew-stop").assertIsDisplayed()
+        compose.onNodeWithTag("record-tab-info").assertHeightIsAtLeast(48.dp)
+        compose.onNodeWithTag("record-tab-crewmate").assertHeightIsAtLeast(48.dp)
+        compose.onNodeWithTag("record-back").assertHeightIsAtLeast(48.dp)
+        compose.onNodeWithTag("steer-task").assertHeightIsAtLeast(48.dp)
+    }
+
+    @Test @Config(qualifiers = "w640dp-h360dp-land-xxhdpi", fontScale = 1.35f)
+    fun coordinatorCompactLandscapeAndImeRoom130dpKeepControlsReachable() {
+        val working = taskJson(id = "t1", status = "active", activity = "running")
+        val served = mutableMapOf(
+            PhoneRequest.`board`.raw to boardJson(listOf(working)),
+            PhoneRequest.`detail`.raw to StandInComputer.json(working),
+        )
+        val computer = StandInComputer(served)
+        val session = PhoneSession(mac, { computer }, scope, "1.0.0", decoding = Dispatchers.Default)
+        var imeUp by mutableStateOf(false)
+        compose.setContent {
+            PhoneLook(dark = false) {
+                Box(if (imeUp) Modifier.height(130.dp) else Modifier) {
+                    TaskRecord(session, "t1", rememberProjectFocus(session), onClose = {}, shows = {})
+                }
+            }
+        }
+        session.start()
+        until { computer.sent.isNotEmpty() }
+        computer.welcome(seq = 0, catchUp = "reload", changes = listOf("orbist-workspace-v1", "orbist-keyed-asks-v1"), orbistPairingId = "pair-1")
+        until { computer.answer(StandInComputer.json(emptyList<Any>())); session.reach.value == PhoneReach.InReach }
+
+        compose.onNodeWithTag("record-tab-crewmate").assertIsDisplayed().performClick()
+        until { computer.answer(); compose.onAllNodesWithTag("steer-box").fetchSemanticsNodes().isNotEmpty() }
+        imeUp = true
+        compose.waitForIdle()
+        compose.onNodeWithTag("steer-box").assertIsDisplayed()
+        compose.onNodeWithTag("steer-task").assertIsDisplayed()
+        compose.onNodeWithTag("crew-stop").assertIsDisplayed()
+    }
+
+    @Test fun coordinatorTasksPaneControlsMeet48dpMinimum() {
+        val working = taskJson(id = "t1", status = "active", activity = "running")
+        val served = mutableMapOf(PhoneRequest.`board`.raw to boardJson(listOf(working)))
+        startCoordinator(served)
+
+        compose.onNodeWithTag("tab-tasks").performClick()
+        compose.onNodeWithTag("tasks-search-open").assertHeightIsAtLeast(48.dp).performClick()
+        compose.onNodeWithTag("tasks-search-close").assertHeightIsAtLeast(48.dp)
+        compose.onNodeWithTag("task-t1").assertHeightIsAtLeast(48.dp)
+    }
+
+    @Test fun coordinatorBoardPushUpdatesStateEvenWithStaleDetail() {
+        val working = taskJson(id = "t1", status = "active", activity = "running")
+        val failed = taskJson(id = "t1", status = "active", activity = "interrupted", continueOk = true)
+        val served = mutableMapOf(
+            PhoneRequest.`board`.raw to boardJson(listOf(working)),
+            PhoneRequest.`detail`.raw to StandInComputer.json(working),
+        )
+        val (computer, _) = startCoordinator(served)
+
+        compose.onNodeWithTag("tab-tasks").performClick()
+        compose.onNodeWithTag("task-t1").performClick()
+        compose.onNodeWithTag("record-tab-crewmate").performClick()
+        until {
+            computer.answer()
+            compose.onAllNodesWithTag("crew-stop").fetchSemanticsNodes().isNotEmpty() &&
+                computer.invokes.any { it["channel"].text == PhoneRequest.`detail`.raw }
+        }
+        computer.answer()
+        compose.waitForIdle()
+
+        // Push interrupted state to board while inf:task:detail STILL serves stale working!
+        served[PhoneRequest.`board`.raw] = boardJson(listOf(failed))
+        computer.frame("t" to "push", "seq" to 1, "channel" to "inf:tasks", "payload" to boardJson(listOf(failed)))
+        until { computer.answer(); compose.onAllNodesWithTag("continue-task").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("continue-task").assertIsEnabled()
+        compose.onNodeWithTag("steer-task").assertIsNotEnabled()
+        // Ctrl+C must not send interrupt when board says interrupted, even with stale detail.
+        val before = computer.invokes.size
+        compose.onNodeWithTag("task-record").performKeyInput {
+            withKeyDown(Key.CtrlLeft) { pressKey(Key.C) }
+        }
+        compose.waitForIdle()
+        assertFalse(computer.invokes.drop(before).any { it["channel"].text == PhoneRequest.`interrupt`.raw })
+    }
+
+    @Test fun coordinatorRemovedFromBoardDisablesControlsEvenWhileStaleDetailStillAccessible() {
+        val working = taskJson(id = "t1", status = "active", activity = "running")
+        val served = mutableMapOf(
+            PhoneRequest.`board`.raw to boardJson(listOf(working)),
+            PhoneRequest.`detail`.raw to StandInComputer.json(working),
+        )
+        val (computer, _) = startCoordinator(served)
+
+        compose.onNodeWithTag("tab-tasks").performClick()
+        compose.onNodeWithTag("task-t1").performClick()
+        compose.onNodeWithTag("record-tab-crewmate").performClick()
+        until {
+            computer.answer()
+            compose.onAllNodesWithTag("crew-stop").fetchSemanticsNodes().isNotEmpty() &&
+                computer.invokes.any { it["channel"].text == PhoneRequest.`detail`.raw }
+        }
+        computer.answer()
+        compose.waitForIdle()
+
+        // Remove t1 from board while inf:task:detail STILL serves stale working!
+        served[PhoneRequest.`board`.raw] = boardJson(emptyList())
+        computer.frame("t" to "push", "seq" to 1, "channel" to "inf:tasks", "payload" to boardJson(emptyList()))
+        until {
+            computer.answer()
+            compose.onAllNodesWithTag("task-removed").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithTag("crew-stop").assertIsNotEnabled()
+        compose.onNodeWithTag("steer-task").assertIsNotEnabled()
+        // Stale detail poll answers cannot re-enable actions.
+        repeat(2) { computer.answer(); compose.waitForIdle() }
+        compose.onNodeWithTag("task-removed").assertIsDisplayed()
+        compose.onNodeWithTag("crew-stop").assertIsNotEnabled()
+        compose.onNodeWithTag("steer-task").assertIsNotEnabled()
+    }
+
+    @Test fun coordinatorLongPressRechecksLiveStateBeforeContinue() {
+        val failed = taskJson(id = "t1", status = "active", activity = "interrupted", continueOk = true) + ("group" to "working")
+        val working = taskJson(id = "t1", status = "active", activity = "running") + ("group" to "working")
+        val served = mutableMapOf(PhoneRequest.`board`.raw to boardJson(listOf(failed)))
+        val (computer, _) = startCoordinator(served)
+
+        compose.onNodeWithTag("tab-tasks").performClick()
+        compose.onNodeWithTag("task-t1").performTouchInput { longClick() }
+        compose.onNodeWithTag("row-move-continue").assertIsEnabled()
+
+        // Board transitions to working before user taps Continue in the open menu.
+        served[PhoneRequest.`board`.raw] = boardJson(listOf(working))
+        computer.frame("t" to "push", "seq" to 1, "channel" to "inf:tasks", "payload" to boardJson(listOf(working)))
+        val before = computer.invokes.size
+        if (compose.onAllNodesWithTag("row-move-continue").fetchSemanticsNodes().isNotEmpty()) {
+            compose.onNodeWithTag("row-move-continue").performClick()
+        }
+        compose.waitForIdle()
+        assertFalse(computer.invokes.drop(before).any { it["channel"].text == PhoneRequest.`run`.raw })
     }
 }

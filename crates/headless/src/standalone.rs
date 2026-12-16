@@ -156,7 +156,22 @@ fn hook(state: &Path, args: &[OsString]) -> Option<()> {
     Some(())
 }
 
+#[cfg(unix)]
+fn socket_exists(folder: &Path) -> bool {
+    orbist_trace::skip!("Probe for a running service before the hook runs");
+    crate::local::socket::local_socket(folder).is_ok_and(|socket| socket.exists())
+}
+
+#[cfg(not(unix))]
+fn socket_exists(folder: &Path) -> bool {
+    orbist_trace::skip!("Probe for a running service before the hook runs");
+    folder.join("local.sock").exists()
+}
+
 pub fn dispatch(arguments: &[OsString], folder: Option<PathBuf>) -> Option<ExitCode> {
+    orbist_trace::skip!(
+        "Hook and proxy entry point records nothing before the service sees the request"
+    );
     let [_, command, rest @ ..] = arguments else {
         return None;
     };
@@ -166,7 +181,7 @@ pub fn dispatch(arguments: &[OsString], folder: Option<PathBuf>) -> Option<ExitC
     }
     let directory = env::var_os("ORBIST_DATA_DIR")
         .map(PathBuf::from)
-        .or_else(|| folder.filter(|p| p.join("local.sock").exists()))
+        .or_else(|| folder.filter(|p| socket_exists(p)))
         .or_else(|| crate::state::directory(None, "coordinator").ok());
     if command == "hook" {
         if let Some(state) = directory {

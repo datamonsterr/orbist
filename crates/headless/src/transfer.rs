@@ -327,12 +327,15 @@ pub(crate) fn handle(
         return None;
     }
     Some(
-        exchange(root, message, source, repository).unwrap_or_else(|error| Transfer::Blocked {
-            id: id.clone(),
-            reason: error
-                .downcast_ref::<HandoffError>()
-                .map_or("failed", |err| err.refusal.code())
-                .to_owned(),
+        exchange(root, message, source, repository).unwrap_or_else(|error| {
+            let refused = error.downcast_ref::<HandoffError>();
+            Transfer::Blocked {
+                id: id.clone(),
+                reason: refused
+                    .map_or("failed", |err| err.refusal.code())
+                    .to_owned(),
+                busy: refused.map(|err| err.busy.clone()).unwrap_or_default(),
+            }
         }),
     )
 }

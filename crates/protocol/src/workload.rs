@@ -103,6 +103,8 @@ pub enum Transfer {
     Blocked {
         id: String,
         reason: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        busy: Vec<String>,
     },
 }
 

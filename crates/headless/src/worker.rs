@@ -15,7 +15,10 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use orbist_domain::tasks::AttemptRef;
+use orbist_domain::{
+    recovery::{MAX_AUTO_RECOVERIES, RecoveryState, may_auto_recover},
+    tasks::AttemptRef,
+};
 use orbist_engine::execution::{self, DriveError, Harness, Programs, Turn};
 use orbist_fleet::Device;
 use orbist_protocol::{
@@ -59,6 +62,10 @@ struct RunEntry {
     handoff: bool,
     session: Option<String>,
     lifecycle: Lifecycle,
+    #[serde(default)]
+    order: Option<Order>,
+    #[serde(default)]
+    recoveries: u8,
     #[serde(skip)]
     prepared: Option<(PathBuf, Harness)>,
 }
@@ -364,6 +371,8 @@ impl Worker {
                             handoff: false,
                             session: None,
                             lifecycle: Lifecycle::Finished,
+                            order: None,
+                            recoveries: 0,
                             prepared: None,
                         },
                     );
@@ -397,6 +406,8 @@ impl Worker {
                 handoff: order.handoff.is_some(),
                 session: None,
                 lifecycle: Lifecycle::Pending,
+                order: Some(order.clone()),
+                recoveries: 0,
                 prepared: None,
             },
         );
@@ -473,46 +484,20 @@ impl Worker {
         repository: &Path,
     ) -> io::Result<()> {
         orbist_trace::event!("worker.attempt_launching");
-        let (pid, mut active_run) = match runner::spawn_native(
-            &self.directory,
-            &self.programs,
-            harness,
-            &order,
-            workspace,
-            self.updates_tx.clone(),
-            || {
-                if device.authenticated_generation().is_none()
-                    || device.withdrawal_requested(&order.attempt)
-                    || !config::authorize_profile(&self.directory, &order.profile)
-                        .is_ok_and(|(current, _)| current == repository)
-                {
-                    return Err(io::Error::new(
-                        io::ErrorKind::PermissionDenied,
-                        Refusal::Revoked,
-                    ));
+        let key = serde_json::to_string(&order.attempt)?;
+        let (pid, mut active_run) =
+            match self.launch(device, &order, (harness, repository), &key, None) {
+                Ok(spawned) => spawned,
+                Err(error) => {
+                    return self.fail_before_start(
+                        device,
+                        &order.attempt,
+                        digest,
+                        &error.to_string(),
+                        false,
+                    );
                 }
-                let key = serde_json::to_string(&order.attempt)?;
-                let change = orbist_fleet::spending(
-                    &self.pools,
-                    &key,
-                    &format!("{digest:x?}"),
-                    (self.launch_time)()?,
-                )
-                .map_err(launch_error)?;
-                self.pools.apply(&[change]).map_err(io::Error::other)
-            },
-        ) {
-            Ok(spawned) => spawned,
-            Err(error) => {
-                return self.fail_before_start(
-                    device,
-                    &order.attempt,
-                    digest,
-                    &error.to_string(),
-                    false,
-                );
-            }
-        };
+            };
 
         let thread_id = format!("pid-{pid}");
         let run_id = if order.attempt.attempt_id.0.is_empty() {
@@ -562,6 +547,109 @@ impl Worker {
         Ok(())
     }
 
+    fn launch(
+        &self,
+        device: &Device,
+        order: &Order,
+        (harness, repository): (Harness, &Path),
+        key: &str,
+        resume: Option<&str>,
+    ) -> io::Result<(u32, ActiveRun)> {
+        orbist_trace::skip!(
+            "Spawns under the launch approval; start_process and resume_orphan record the launch"
+        );
+        let entry = self
+            .runs
+            .get(&order.attempt)
+            .ok_or_else(|| io::Error::other("unknown attempt"))?;
+        let digest = entry.digest;
+        let workspace = entry
+            .workspace
+            .as_deref()
+            .ok_or_else(|| io::Error::other("missing prepared workspace"))?;
+        runner::spawn_native(
+            &self.directory,
+            &self.programs,
+            harness,
+            order,
+            workspace,
+            resume,
+            self.updates_tx.clone(),
+            || {
+                if device.authenticated_generation().is_none()
+                    || device.withdrawal_requested(&order.attempt)
+                    || !config::authorize_profile(&self.directory, &order.profile)
+                        .is_ok_and(|(current, _)| current == repository)
+                {
+                    return Err(io::Error::new(
+                        io::ErrorKind::PermissionDenied,
+                        Refusal::Revoked,
+                    ));
+                }
+                let change = orbist_fleet::spending(
+                    &self.pools,
+                    key,
+                    &format!("{digest:x?}"),
+                    (self.launch_time)()?,
+                )
+                .map_err(launch_error)?;
+                self.pools.apply(&[change]).map_err(io::Error::other)
+            },
+        )
+    }
+
+    fn resume_orphan(
+        &mut self,
+        device: &Device,
+        attempt: &AttemptRef,
+        digest: [u8; 32],
+    ) -> io::Result<bool> {
+        let Some(entry) = self.runs.get_mut(attempt) else {
+            return Ok(false);
+        };
+        let Some(order) = entry.order.clone().filter(|_| entry.workspace.is_some()) else {
+            return Ok(false);
+        };
+        if !may_auto_recover(RecoveryState::Interrupted, entry.recoveries) {
+            return Ok(false);
+        }
+        entry.recoveries += 1;
+        let recovery = entry.recoveries;
+        let session = entry.session.clone();
+        orbist_trace::event!("worker.attempt_resuming", "task": &attempt.task_id.0, "recovery": recovery);
+        self.save()?;
+        let Ok((repository, harness)) = config::authorize_profile(&self.directory, &order.profile)
+        else {
+            return Ok(false);
+        };
+        let key = format!("{}#recovery-{recovery}", serde_json::to_string(attempt)?);
+        let scope = format!("{digest:x?}");
+        if orbist_fleet::reserve_launch(&mut self.pools, &key, &scope, (self.launch_time)()?)
+            .is_err()
+        {
+            return Ok(false);
+        }
+        let Ok((pid, active_run)) = self.launch(
+            device,
+            &order,
+            (harness, &repository),
+            &key,
+            session.as_deref(),
+        ) else {
+            return Ok(false);
+        };
+        if let Some(entry) = self.runs.get_mut(attempt) {
+            drop(entry.control.record(
+                Status::Progress,
+                format!(
+                    "resumed after worker restart ({recovery} of {MAX_AUTO_RECOVERIES}, pid {pid})"
+                ),
+            ));
+        }
+        self.active.insert(attempt.clone(), active_run);
+        Ok(true)
+    }
+
     fn prepare_workspace(&self, repository: &Path, order: &Order) -> io::Result<PathBuf> {
         orbist_trace::skip!(
             "Prepares the workspace on disk; failure surfaces through fail_before_start"
@@ -587,12 +675,15 @@ impl Worker {
         device
             .finish_order(attempt, digest, state)
             .map_err(io::Error::other)?;
-        self.pools
-            .apply(&[orbist_store::Change::Delete {
+        let key = serde_json::to_string(attempt)?;
+        let changes: Vec<_> = std::iter::once(key.clone())
+            .chain((1..=MAX_AUTO_RECOVERIES).map(|n| format!("{key}#recovery-{n}")))
+            .map(|key| orbist_store::Change::Delete {
                 scope: orbist_store::Scope::Approvals,
-                key: serde_json::to_string(attempt)?,
-            }])
-            .map_err(io::Error::other)
+                key,
+            })
+            .collect();
+        self.pools.apply(&changes).map_err(io::Error::other)
     }
 
     fn fail_before_start(
@@ -657,6 +748,14 @@ impl Worker {
                     )?;
                 }
                 Lifecycle::Running => {
+                    if !stop_requested {
+                        if device.authenticated_generation().is_none() {
+                            continue;
+                        }
+                        if self.resume_orphan(device, &attempt, digest)? {
+                            continue;
+                        }
+                    }
                     let (attempt_state, status, summary) = if stop_requested {
                         (
                             AttemptState::Failed {

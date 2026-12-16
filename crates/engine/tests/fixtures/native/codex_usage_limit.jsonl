@@ -1,0 +1,8 @@
+{"id":1,"result":{"userAgent":"orbist/0.177.4 (Debian 13.0.0; x86_64) unknown (orbist; 0.1.0)","codexHome":"/fixture/codex","platformFamily":"unix","platformOs":"linux"}}
+{"method":"remoteControl/status/changed","params":{"status":"disabled"}}
+{"id":2,"result":{"thread":{"id":"thread-recorded","sessionId":"thread-recorded","cwd":"/fixture/work"}}}
+{"method":"thread/started","params":{"thread":{"id":"thread-recorded"}}}
+{"id":3,"result":{"turn":{"id":"turn-1","status":"inProgress"}}}
+{"method":"account/rateLimits/updated","params":{"rateLimits":{"limitId":"premium","primary":{"usedPercent":100,"resetsAt":2000900000}}}}
+{"method":"account/rateLimits/updated","params":{"rateLimits":{"limitId":"codex","primary":{"usedPercent":100,"resetsAt":2000100000,"windowDurationMins":300}}}}
+{"method":"turn/completed","params":{"threadId":"thread-recorded","turn":{"id":"turn-1","status":"failed","error":{"message":"Usage limit reached","codexErrorInfo":"usageLimitExceeded"}}}}

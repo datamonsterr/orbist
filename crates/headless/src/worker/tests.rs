@@ -28,7 +28,7 @@ use orbist_protocol::{
 use orbist_remote::control::Status;
 use orbist_store::{Change, Record, Scope, Store};
 
-use super::{Worker, configure};
+use super::{Lifecycle, Worker, configure};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -660,72 +660,203 @@ async fn auth_cutoff_blocks_profile_across_worker_restart() -> TestResult {
 }
 
 #[cfg(unix)]
+fn counting_blocking_claude_script(launches: &Path) -> String {
+    format!(
+        "#!/bin/sh\n\
+if [ \"$1\" = \"--version\" ]; then\n\
+  echo \"claude 1.2.3\"\n\
+  exit 0\n\
+fi\n\
+echo \"$*\" >> \"{}\"\n\
+read -r _line1\n\
+echo '{{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"sess-block\"}}'\n\
+while read -r _block; do :; done\n",
+        launches.display()
+    )
+}
+
+#[cfg(unix)]
+struct CrashLoop {
+    _temp: tempfile::TempDir,
+    fleet: TestFleet,
+    programs: Programs,
+    state: PathBuf,
+    launches: PathBuf,
+    order: Order,
+}
+
+#[cfg(unix)]
+impl CrashLoop {
+    async fn started() -> Result<Self, Box<dyn Error>> {
+        let temp = tempfile::tempdir()?;
+        let repo = temp.path().join("repo");
+        let repo_id = init_git_repo(&repo)?;
+        let launches = temp.path().join("launches.log");
+        let bin = temp.path().join("bin");
+        write_executable(&bin, "claude", &counting_blocking_claude_script(&launches))?;
+        let programs = Programs::confined(bin.as_os_str(), temp.path());
+        let state = temp.path().join("worker");
+        let profile = Profile {
+            project: 3,
+            repository: repo_id,
+            revision: 1,
+            driver: "claude".to_owned(),
+            account: "system-claude".to_owned(),
+            grants: Vec::new(),
+        };
+        configure(&state, &repo, &profile)?;
+        let mut fleet = TestFleet::new(temp.path())?;
+        let mut device = fleet.open_device().await?;
+        let node = TestFleet::worker_node();
+        let mut worker = Worker::open(&state, &programs, &node)?;
+        let order = Order {
+            attempt: attempt("ORB-52", "crash-1"),
+            origin: "first-mate".to_owned(),
+            worker: node,
+            profile,
+            prompt: "interrupted".to_owned(),
+            instructions: Vec::new(),
+            handoff: None,
+        };
+        receive_batch(&mut worker, &mut device, Some(order.clone()), Vec::new())?;
+        let started = wait_for_event(&mut worker, &mut device, 1000)?;
+        assert_eq!(started.report.status, Status::Started);
+        let crash = Self {
+            _temp: temp,
+            fleet,
+            programs,
+            state,
+            launches,
+            order,
+        };
+        crash.await_session(&mut worker, &mut device)?;
+        Ok(crash)
+    }
+
+    fn await_session(&self, worker: &mut Worker, device: &mut Device) -> TestResult {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while worker.runs[&self.order.attempt].session.as_deref() != Some("sess-block") {
+            if Instant::now() > deadline {
+                return Err("the driver never reported its session".into());
+            }
+            worker.poll(device, 1500)?;
+            thread::sleep(Duration::from_millis(25));
+        }
+        Ok(())
+    }
+
+    fn launches(&self) -> Result<Vec<String>, Box<dyn Error>> {
+        Ok(fs::read_to_string(&self.launches)?
+            .lines()
+            .map(str::to_owned)
+            .collect())
+    }
+
+    fn launched(&self, count: usize) -> Result<Vec<String>, Box<dyn Error>> {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while self.launches()?.len() < count && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(25));
+        }
+        thread::sleep(Duration::from_millis(100));
+        let launches = self.launches()?;
+        assert_eq!(launches.len(), count, "{launches:?}");
+        Ok(launches)
+    }
+
+    async fn restart(&mut self) -> Result<(Device, Worker), Box<dyn Error>> {
+        let mut device = self.fleet.open_device().await?;
+        let mut worker = Worker::open(&self.state, &self.programs, &TestFleet::worker_node())?;
+        worker.poll(&mut device, 2000)?;
+        Ok((device, worker))
+    }
+}
+
+#[cfg(unix)]
 #[tokio::test]
-async fn crash_recovery_reconciles_running_attempt_without_duplicate_or_guessed_result()
--> TestResult {
-    let temp = tempfile::tempdir()?;
-    let repo = temp.path().join("repo");
-    let repo_id = init_git_repo(&repo)?;
-    let bin = temp.path().join("bin");
-    write_executable(&bin, "claude", fake_blocking_claude_script())?;
-    let programs = Programs::confined(bin.as_os_str(), temp.path());
-    let state = temp.path().join("worker");
+async fn a_restarted_worker_resumes_its_run_once_despite_repeated_delivery() -> TestResult {
+    let mut crash = CrashLoop::started().await?;
+    let (mut device, mut worker) = crash.restart().await?;
+    let launches = crash.launched(2)?;
+    assert!(!launches[0].contains("--resume"));
+    assert!(launches[1].contains("--resume sess-block"));
+    let run = &worker.runs[&crash.order.attempt];
+    assert_eq!(run.recoveries, 1);
+    assert_eq!(run.lifecycle, Lifecycle::Running);
+    assert!(matches!(
+        device.attempt(&crash.order.attempt),
+        Some(AttemptState::Running)
+    ));
+    for now in [2100, 2200, 2300] {
+        receive_batch(
+            &mut worker,
+            &mut device,
+            Some(crash.order.clone()),
+            Vec::new(),
+        )?;
+        worker.poll(&mut device, now)?;
+    }
+    crash.launched(2)?;
+    assert_eq!(device.executions(), 0);
+    let summaries: Vec<String> = worker.runs[&crash.order.attempt]
+        .control
+        .pending()
+        .iter()
+        .map(|report| report.summary.clone())
+        .collect();
+    assert!(
+        summaries
+            .iter()
+            .any(|summary| summary.starts_with("resumed after worker restart (1 of 3")),
+        "{summaries:?}"
+    );
+    Ok(())
+}
 
-    let profile = Profile {
-        project: 3,
-        repository: repo_id,
-        revision: 1,
-        driver: "claude".to_owned(),
-        account: "system-claude".to_owned(),
-        grants: Vec::new(),
-    };
-    configure(&state, &repo, &profile)?;
-
-    let mut fleet = TestFleet::new(temp.path())?;
-    let mut device = fleet.open_device().await?;
-    let node = TestFleet::worker_node();
-    let mut worker = Worker::open(&state, &programs, &node)?;
-
-    let run_ref = attempt("ORB-52", "crash-1");
-    let order = Order {
-        attempt: run_ref.clone(),
-        origin: "first-mate".to_owned(),
-        worker: node.clone(),
-        profile,
-        prompt: "interrupted".to_owned(),
-        instructions: Vec::new(),
-        handoff: None,
-    };
-    receive_batch(&mut worker, &mut device, Some(order.clone()), Vec::new())?;
-    let unacked_start = wait_for_event(&mut worker, &mut device, 1000)?;
-    assert_eq!(unacked_start.report.status, Status::Started);
+#[cfg(unix)]
+#[tokio::test]
+async fn a_worker_crash_loop_stops_resuming_after_three_recoveries() -> TestResult {
+    let mut crash = CrashLoop::started().await?;
+    for recovery in 1..=3_u8 {
+        let (mut device, mut worker) = crash.restart().await?;
+        assert_eq!(worker.runs[&crash.order.attempt].recoveries, recovery);
+        crash.launched(usize::from(recovery) + 1)?;
+        crash.await_session(&mut worker, &mut device)?;
+    }
+    let (mut device, mut worker) = crash.restart().await?;
+    crash.launched(4)?;
+    let run = &worker.runs[&crash.order.attempt];
+    assert_eq!(run.recoveries, 3);
+    assert_eq!(run.lifecycle, Lifecycle::Finished);
+    assert!(
+        run.control
+            .pending()
+            .iter()
+            .any(|report| report.status == Status::Failed)
+    );
+    assert!(matches!(
+        device.attempt(&crash.order.attempt),
+        Some(AttemptState::Failed { .. })
+    ));
+    assert!(worker.pools.records(Scope::Approvals)?.is_empty());
+    receive_batch(
+        &mut worker,
+        &mut device,
+        Some(crash.order.clone()),
+        Vec::new(),
+    )?;
     drop(worker);
     drop(device);
-
-    let mut recovered_device = fleet.open_device().await?;
-    let mut recovered_worker = Worker::open(&state, &programs, &node)?;
-    let replayed_start = wait_for_event(&mut recovered_worker, &mut recovered_device, 2000)?;
-    assert_eq!(replayed_start.report.sequence, 1);
-    assert_eq!(replayed_start.report.status, Status::Started);
-    ack(&mut recovered_worker, &mut recovered_device, &run_ref, 1)?;
-
-    let reconciled = wait_for_event(&mut recovered_worker, &mut recovered_device, 2100)?;
-    assert_eq!(reconciled.report.sequence, 2);
-    assert_eq!(reconciled.report.status, Status::Failed);
-    ack(&mut recovered_worker, &mut recovered_device, &run_ref, 2)?;
-    drop(recovered_worker);
-    drop(recovered_device);
-
-    for _ in 0..4 {
-        let mut device = fleet.open_device().await?;
-        let mut worker = Worker::open(&state, &programs, &node)?;
-        receive_batch(&mut worker, &mut device, Some(order.clone()), Vec::new())?;
+    for _ in 0..2 {
+        let (mut device, mut worker) = crash.restart().await?;
+        receive_batch(
+            &mut worker,
+            &mut device,
+            Some(crash.order.clone()),
+            Vec::new(),
+        )?;
         assert_eq!(device.executions(), 0);
-        assert!(matches!(
-            device.attempt(&run_ref),
-            Some(AttemptState::Failed { .. })
-        ));
     }
+    crash.launched(4)?;
     Ok(())
 }
 

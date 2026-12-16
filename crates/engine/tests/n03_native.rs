@@ -573,6 +573,78 @@ wait
     Ok(())
 }
 
+#[cfg(windows)]
+#[test]
+fn native_job_object_stops_the_whole_tree_on_windows() -> Result<(), Box<dyn std::error::Error>> {
+    use orbist_engine::execution::{Process, Programs};
+    use orbist_fleet::checkpoint::checkout;
+    use std::{
+        fs,
+        process::Command,
+        thread,
+        time::{Duration, Instant},
+    };
+    const NAME: &str = "native_job_object_stops_the_whole_tree_on_windows";
+    match std::env::var("ORBIST_TEST_JOB_ROLE").as_deref() {
+        Ok("helper") => {
+            let lock = fs::File::create("helper")?;
+            lock.lock()?;
+            fs::write("ready", "")?;
+            thread::sleep(Duration::from_secs(20));
+            return Ok(());
+        }
+        Ok("driver") => {
+            Command::new(std::env::current_exe()?)
+                .args(["--exact", NAME, "--nocapture"])
+                .env("ORBIST_TEST_JOB_ROLE", "helper")
+                .spawn()?
+                .wait()?;
+            return Ok(());
+        }
+        _ => {}
+    }
+    checkout::configure(
+        std::env::temp_dir().join(format!("orbist-native-leases-{}", std::process::id())),
+    );
+    let temp = tempfile::tempdir()?;
+    let work = temp.path().join("work");
+    fs::create_dir(&work)?;
+    fs::copy(std::env::current_exe()?, temp.path().join("claude.exe"))?;
+    let programs = Programs::confined(temp.path(), temp.path());
+    let mut launch = native_launch(Harness::Claude, &work).ok_or("missing launch")?;
+    launch.arguments = vec!["--exact".into(), NAME.into(), "--nocapture".into()];
+    launch
+        .environment
+        .push(("ORBIST_TEST_JOB_ROLE", "driver".into()));
+    let process = Process::spawn(&launch, &programs, &work, "job", std::sync::Arc::default())?;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !work.join("ready").exists() {
+        assert!(Instant::now() < deadline, "helper failed to start");
+        thread::sleep(Duration::from_millis(10));
+    }
+    let helper = fs::File::open(work.join("helper"))?;
+    assert!(matches!(
+        helper.try_lock(),
+        Err(fs::TryLockError::WouldBlock)
+    ));
+    drop(process);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        match helper.try_lock() {
+            Ok(()) => break,
+            Err(fs::TryLockError::Error(error)) => return Err(error.into()),
+            Err(fs::TryLockError::WouldBlock) => {
+                assert!(
+                    Instant::now() < deadline,
+                    "the job object left the helper running"
+                );
+                thread::sleep(Duration::from_millis(10));
+            }
+        }
+    }
+    Ok(())
+}
+
 fn steer_once(wire: &mut Recorded) -> Result<Turn, DriveError> {
     let pending = std::cell::Cell::new(Some("adjust".to_owned()));
     let opening = Opening {
@@ -707,21 +779,21 @@ fn codex_filters_foreign_turns_and_handles_overlapping_request_ids() -> Result<(
 
 #[test]
 fn native_errors_are_classified_without_provider_details() {
-    for (harness, frame, rate) in [
+    for (harness, frame, expected) in [
         (
             Harness::Claude,
             json!({"type":"result","is_error":true,"result":"rate_limit_error SECRET"}),
-            true,
+            "rate",
         ),
         (
             Harness::Pi,
             json!({"id":"state","type":"response","success":false,"error":"Invalid API key SECRET"}),
-            false,
+            "signed out",
         ),
         (
             Harness::Codex,
             json!({"id":1,"error":{"message":"SECRET","codexErrorInfo":"usageLimitExceeded"}}),
-            true,
+            "quota",
         ),
     ] {
         let mut wire = Recorded::new(&frame.to_string());
@@ -729,12 +801,177 @@ fn native_errors_are_classified_without_provider_details() {
             unreachable!()
         };
         assert!(!format!("{error:?} {error}").contains("SECRET"));
-        assert!(if rate {
-            matches!(error, DriveError::RateLimited)
-        } else {
-            matches!(error, DriveError::SignedOut)
+        assert!(match expected {
+            "rate" => matches!(error, DriveError::RateLimited),
+            "quota" => matches!(
+                &error,
+                DriveError::CutOff(CutOff { cause: Cause::Quota, pool, resets_at: None }) if pool == "codex"
+            ),
+            _ => matches!(error, DriveError::SignedOut),
         });
     }
+}
+
+fn codex_failure(error: Value, limits: Option<Value>) -> DriveError {
+    let mut wire = Recorded::new(CODEX);
+    wire.replies.pop_back();
+    if let Some(limits) = limits {
+        wire.replies.push_back(
+            json!({"method":"account/rateLimits/updated","params":{"rateLimits":limits}}),
+        );
+    }
+    wire.replies.push_back(json!({"method":"turn/completed","params":{"threadId":"thread-recorded","turn":{"id":"turn-1","status":"failed","error":error}}}));
+    match watched(Harness::Codex, &mut wire, &Watched::default()) {
+        Err(error) => error,
+        Ok(turn) => panic!("a failed turn finished: {turn:?}"),
+    }
+}
+
+fn local_reset(year: i16, month: i8, day: i8, hour: i8, minute: i8) -> u64 {
+    jiff::tz::TimeZone::system()
+        .to_ambiguous_timestamp(jiff::civil::date(year, month, day).at(hour, minute, 0, 0))
+        .later()
+        .map(|at| at.as_second().unsigned_abs())
+        .unwrap_or_default()
+}
+
+#[test]
+fn codex_usage_and_rate_limits_are_cut_offs_with_their_reset() {
+    let sharing = "stream disconnected before completion: The ChatGPT user has reached their Subscription Sharing usage limit. Ask the user to try again after their usage limit resets or use an API key instead.";
+    let exhausted = json!({"limitId":"codex","primary":{"usedPercent":100,"resetsAt":2_000_100_000_u64,"windowDurationMins":300}});
+    let cases = [
+        (
+            json!({"message":"You’ve hit your usage limit. Try again at Nov 11th, 2033 3:37 PM.","codexErrorInfo":"usageLimitExceeded"}),
+            None,
+            Some((Cause::Quota, Some(local_reset(2033, 11, 11, 15, 38)))),
+        ),
+        (
+            json!({"message":"Usage limit reached","codexErrorInfo":"usageLimitExceeded"}),
+            Some(exhausted.clone()),
+            Some((Cause::Quota, Some(2_000_100_000))),
+        ),
+        (
+            json!({"message":"Usage limit reached","codexErrorInfo":"usageLimitExceeded"}),
+            Some(
+                json!({"limitId":"premium","primary":{"usedPercent":100,"resetsAt":2_000_900_000_u64}}),
+            ),
+            Some((Cause::Quota, None)),
+        ),
+        (
+            json!({"message":"Usage limit reached","codexErrorInfo":"usageLimitExceeded"}),
+            Some(
+                json!({"primary":{"usedPercent":100},"secondary":{"usedPercent":100,"resetsAt":2_000_100_000_u64}}),
+            ),
+            Some((Cause::Quota, None)),
+        ),
+        (
+            json!({"message":"Slow down","codexErrorInfo":"rateLimitExceeded"}),
+            Some(
+                json!({"secondary":{"usedPercent":100,"resetsAt":2_000_200_000_u64},"individualLimit":{"remainingPercent":0,"resetsAt":2_000_300_000_u64}}),
+            ),
+            Some((Cause::RateLimit, Some(2_000_300_000))),
+        ),
+        (
+            json!({"message":"Provider stopped.","codexErrorInfo":{"responseTooManyFailedAttempts":{"httpStatusCode":429}}}),
+            None,
+            Some((Cause::RateLimit, None)),
+        ),
+        (
+            json!({"message":sharing,"codexErrorInfo":{"responseStreamDisconnected":{"httpStatusCode":null}}}),
+            Some(exhausted.clone()),
+            Some((Cause::Quota, None)),
+        ),
+        (
+            json!({"message":"Provider stopped","additionalDetails":"{\"error\":{\"code\":\"subscription_sharing_workplace_individual_usage_limit_exceeded\"}}","codexErrorInfo":"other"}),
+            None,
+            Some((Cause::Quota, None)),
+        ),
+        (
+            json!({"message":"Server error","codexErrorInfo":{"responseTooManyFailedAttempts":{"httpStatusCode":500}}}),
+            Some(exhausted.clone()),
+            None,
+        ),
+        (
+            json!({"message":"Connection lost.","codexErrorInfo":{"responseStreamDisconnected":{"httpStatusCode":null}}}),
+            None,
+            None,
+        ),
+        (
+            json!({"message":"ChatGPT usage is temporarily unavailable.","codexErrorInfo":"other","additionalDetails":"subscription_sharing_usage_unavailable"}),
+            None,
+            None,
+        ),
+    ];
+    for (error, limits, expected) in cases {
+        let found = codex_failure(error.clone(), limits);
+        match (expected, &found) {
+            (Some((cause, resets_at)), DriveError::CutOff(signal)) => assert_eq!(
+                signal,
+                &CutOff {
+                    cause,
+                    pool: "codex".into(),
+                    resets_at
+                },
+                "{error}"
+            ),
+            (None, DriveError::Refused(_)) => {}
+            _ => panic!("{error} classified as {found:?}"),
+        }
+    }
+}
+
+#[test]
+fn pi_limits_stay_unmapped_without_a_recorded_shape() {
+    for frame in [
+        json!({"type":"auto_retry_start","errorMessage":"429 Too Many Requests"}),
+        json!({"type":"message_update","assistantMessageEvent":{"type":"error","error":"You have hit your usage limit"}}),
+    ] {
+        let mut wire = Recorded::new(PI);
+        wire.replies.insert(2, frame);
+        assert!(matches!(
+            watched(Harness::Pi, &mut wire, &Watched::default()),
+            Err(DriveError::RateLimited)
+        ));
+    }
+}
+
+#[test]
+fn recorded_codex_cut_off_holds_its_pool_until_the_reported_reset()
+-> Result<(), Box<dyn std::error::Error>> {
+    use orbist_engine::execution::{
+        assignment, available, bind_pool, held_assignments, record_cut_off, register_pool,
+        resume_pools,
+    };
+    let mut wire = Recorded::new(include_str!("fixtures/native/codex_usage_limit.jsonl"));
+    let Err(DriveError::CutOff(signal)) = watched(Harness::Codex, &mut wire, &Watched::default())
+    else {
+        return Err("the recorded usage limit was not a cut-off".into());
+    };
+    assert_eq!(
+        signal,
+        CutOff {
+            cause: Cause::Quota,
+            pool: "codex".into(),
+            resets_at: Some(2_000_100_000),
+        }
+    );
+    let dir = tempfile::tempdir()?;
+    let mut store = orbist_store::Store::open(&dir.path().join("pool.redb"))?;
+    bind_pool(&mut store, "task", "codex-a", "codex", "Pinned:codex-a")?;
+    register_pool(&mut store, "codex-b", "codex")?;
+    let now = 2_000_000_000;
+    record_cut_off(&mut store, "task", now, Some(&signal), |_| Ok(None))?;
+    let held = assignment(&store, "task")?.ok_or("missing hold")?;
+    assert!(held.held && held.cut_off);
+    assert_eq!(held.failure, Some(signal));
+    assert!(!available(&store, "codex-a", "codex", 2_000_099_999)?);
+    resume_pools(&mut store, 2_000_099_999)?;
+    assert_eq!(held_assignments(&store)?, ["task"]);
+    resume_pools(&mut store, 2_000_100_000)?;
+    assert!(held_assignments(&store)?.is_empty());
+    resume_pools(&mut store, 2_000_100_001)?;
+    assert!(held_assignments(&store)?.is_empty());
+    Ok(())
 }
 
 #[test]

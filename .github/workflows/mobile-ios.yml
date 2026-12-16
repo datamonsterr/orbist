@@ -11,6 +11,7 @@ on:
       - 'crates/mobile/src/**'
       - 'rust-toolchain.toml'
       - 'scripts/test-ios-phone'
+      - 'scripts/test-ios-workspace'
       - 'scripts/build-phone-tailscale.sh'
       - '.github/workflows/mobile-ios.yml'
   push:
@@ -47,6 +48,9 @@ jobs:
         run: |
           xcodebuild -version
           scripts/test-ios-phone --all
+      - name: Test InfinitaryUI on iOS Simulator
+        if: github.event_name == 'pull_request'
+        run: scripts/test-ios-workspace
 
   device:
     if: github.event_name == 'pull_request'

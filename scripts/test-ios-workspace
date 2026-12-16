@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+if (( $# > 0 )); then
+    echo "Usage: scripts/test-ios-workspace" >&2
+    exit 2
+fi
+
+test_class="ConversationSampleTests"
+test_target="InfinitaryUITests/$test_class"
+
+is_ci() {
+    [[ ${CI:-} == true || ${CI:-} == 1 ]]
+}
+
+select_simulator_udid() {
+    xcrun simctl list devices available -j | python3 -c '
+import json, re, sys
+
+data = json.load(sys.stdin)
+candidates = []
+for runtime, devices in data.get("devices", {}).items():
+    match = re.search(r"SimRuntime\.iOS-(\d+)-(\d+)(?:-(\d+))?$", runtime)
+    if not match:
+        continue
+    version = tuple(int(part or 0) for part in match.groups())
+    if version[0] < 18:
+        continue
+    for device in devices:
+        if not device.get("isAvailable", False):
+            continue
+        udid = device.get("udid", "")
+        if not udid:
+            continue
+        dev_type = device.get("deviceTypeIdentifier", "")
+        name = device.get("name", "")
+        if "iPhone" not in dev_type and "iPhone" not in name:
+            continue
+        booted = 1 if device.get("state") == "Booted" else 0
+        candidates.append((version, booted, udid))
+
+if candidates:
+    candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    print(candidates[0][2])
+'
+}
+
+if [[ -n ${SIMULATOR_UDID:-} ]]; then
+    echo "Using explicit SIMULATOR_UDID=$SIMULATOR_UDID"
+else
+    SIMULATOR_UDID="$(select_simulator_udid)"
+    if [[ -z $SIMULATOR_UDID ]] && is_ci; then
+        echo "No available iPhone simulator with iOS 18+ runtime found; provisioning iOS runtime via xcodebuild..." >&2
+        xcodebuild -downloadPlatform iOS
+        SIMULATOR_UDID="$(select_simulator_udid)"
+    fi
+    if [[ -z $SIMULATOR_UDID ]]; then
+        echo "No available iPhone simulator with iOS 18+ runtime found. Set SIMULATOR_UDID or install an iOS 18+ Simulator runtime." >&2
+        exit 1
+    fi
+    echo "Selected iOS 18+ iPhone simulator UDID=$SIMULATOR_UDID"
+    if is_ci; then
+        xcrun simctl shutdown "$SIMULATOR_UDID" >/dev/null 2>&1 || true
+        xcrun simctl erase "$SIMULATOR_UDID"
+    fi
+fi
+
+if [[ -n ${RUNNER_TEMP:-} ]]; then
+    derived_data="$RUNNER_TEMP/DerivedData-simulator-tests"
+else
+    derived_data="$(mktemp -d)"
+    trap 'rm -rf "$derived_data"' EXIT
+fi
+
+# xcodebuild also exits successfully when XCTest skips tests or runs no matching tests.
+xcodebuild test \
+    -project ios/Infinitary/Infinitary.xcodeproj \
+    -scheme Infinitary \
+    -configuration Debug \
+    -xcconfig ios/Infinitary/SimulatorTests.xcconfig \
+    -destination "platform=iOS Simulator,id=$SIMULATOR_UDID" \
+    -onlyUsePackageVersionsFromResolvedFile \
+    -derivedDataPath "$derived_data" \
+    -testLanguage en \
+    -testRegion US \
+    -only-testing:"$test_target" 2>&1 | awk -v target="$test_class" '
+    { print }
+    $0 ~ ("^Test Case .*[^[:alnum:]_]" target "[ .].* passed ") { target_passed++ }
+    /^Test Case .* failed / { any_failed++ }
+    /^Test Case .* skipped / { any_skipped++ }
+    END {
+        if (any_failed > 0 || any_skipped > 0 || target_passed < 1) {
+            printf "XCTest verification failed for %s (passed=%d, failed=%d, skipped=%d)\n", target, target_passed + 0, any_failed + 0, any_skipped + 0 > "/dev/stderr"
+            exit 1
+        }
+    }
+'

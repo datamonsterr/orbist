@@ -21,11 +21,20 @@ forwards nothing, pairs again with a fresh invitation that holds nothing pending
                    refused entry: its reason, no Retry, a required Copy to draft that appends to an existing All
                    projects draft and keeps the entry, nothing sent, no Harbor draft, Discard only after
                    confirmation, then one fresh Harbor ask.
+  paired-homes     pairs two private coordinators A and B (same projects and ids, distinct state, port and pin),
+                   keeps an unsent A draft, sends once to each, submits a late ask to A while B is shown, and
+                   switches homes through Filter's paired-home rows (filter-home-current, filter-home-other-0): the
+                   draft stays in A's Moonrise, late words show only on A, nothing crosses or repeats, no pin shows.
+  identity-change  queues an ask while A is down, restarts the phone against a fresh B on A's port (another pin,
+                   never invited): the ask is held for the identity change through relaunches, Queue is unavailable,
+                   nothing reaches B; A back verifies, offline is plain again, the held ask is only copied or
+                   discarded by hand, and a fresh message reaches A once.
 
 It never builds or installs anything. Install the APK first, then run:
 
     scripts/test-android-workspace --serial emulator-5554 --disposable-phone \
-        --headless target/debug/orbist-headless [--scenario workspace|paging|removed-project]
+        --headless target/debug/orbist-headless \
+        [--scenario workspace|paging|removed-project|paired-homes|identity-change]
 
 --disposable-phone confirms the emulator may lose its Orbist app data (pm clear dev.orbist.android).
 Physical devices are refused. Nothing else on the device or the computer is touched.
@@ -34,6 +43,8 @@ Physical devices are refused. Nothing else on the device or the computer is touc
 from __future__ import annotations
 
 import argparse
+import base64
+import hashlib
 import json
 import os
 import re
@@ -41,6 +52,7 @@ import secrets as tokens
 import shutil
 import signal
 import socket
+import ssl
 import struct
 import subprocess
 import sys
@@ -329,10 +341,86 @@ def pending_entries(snap: Snapshot) -> list[SnapshotNode]:
     return [n for n in snap.nodes if tag_of(n).startswith("pending-ask-") and tag_of(n) != "pending-ask-reason"]
 
 
+IDENTITY_REASON = "identity changed"  # pending_reason_home_changed
+IDENTITY_PAUSED = "until the original connection is verified"  # identity_changed_banner_body
+
+
+def add_reverse(device: Device, port: int) -> None:
+    """Reverses tcp:port to the same loopback port, refusing to reuse or replace a reverse anyone else holds."""
+    if f"tcp:{port}" in device.run("reverse", "--list", timeout=10).split():
+        raise Refusal(f"tcp:{port} is already reversed on {device.serial}; refusing to reuse it")
+    try:  # --no-rebind: adb refuses atomically if another reverse took the port since the list above
+        device.run("reverse", "--no-rebind", f"tcp:{port}", f"tcp:{port}", timeout=10)
+    except Failure:
+        raise Refusal(f"could not reverse tcp:{port} on {device.serial} without replacing one; refusing") from None
+
+
+def spki_pin(der: bytes) -> str:
+    """base64url SHA-256 of a certificate's SubjectPublicKeyInfo: the pin an invitation carries as its key."""
+    def tlv(at: int) -> tuple[int, int]:
+        size, at = der[at + 1], at + 2
+        if size & 0x80:
+            count = size & 0x7F
+            size, at = int.from_bytes(der[at:at + count], "big"), at + count
+        return at, at + size
+
+    at, end = tlv(tlv(0)[0])  # Certificate, then TBSCertificate
+    fields = []
+    while at < end:
+        fields.append((at, tlv(at)[1]))
+        at = fields[-1][1]
+    first, last = fields[1:][5] if der[fields[0][0]] == 0xA0 else fields[5]  # past an explicit version
+    return base64.urlsafe_b64encode(hashlib.sha256(der[first:last]).digest()).decode().rstrip("=")
+
+
+def served_pin(port: int) -> str:
+    """The pin a private coordinator serves on its phone port; compared, redacted, never printed."""
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.check_hostname, context.verify_mode = False, ssl.CERT_NONE  # identity is the pin, compared by callers
+    with socket.create_connection(("127.0.0.1", port), timeout=10) as raw, context.wrap_socket(raw) as line:
+        return spki_pin(line.getpeercert(binary_form=True))
+
+
+def pin_leaks(snap: Snapshot, pins: list[str]) -> list[str]:
+    """Tags of nodes whose identifier, words or label hold a known pin or any pin-shaped token."""
+    return [tag_of(n) or n.class_name for n in snap.nodes
+            if any(p and p in f"{n.resource_id} {n.text} {n.content_desc}" for p in pins)
+            or PINS.search(f"{n.resource_id} {n.text} {n.content_desc}")]
+
+
+def words_on(snap: Snapshot, token: str) -> list[str]:
+    return [tag_of(n) or n.class_name for n in snap.nodes if token in n.text or token in n.content_desc]
+
+
+def held(snap: Snapshot, text: str):
+    """The pending entry holding the words, held for an identity change: the reason, Copy and Discard, no Retry."""
+    card = next((c for c in pending_entries(snap) if Journey.within(snap, c, text)), None)
+    if not card:
+        return None
+    if snap.by_id("retry-ask"):
+        raise Failure("a held ask offers Retry")
+    area = snap.by_id("pending-ask-reason") or card
+    reason = any(area.bounds.x <= n.bounds.center[0] <= area.bounds.right and area.bounds.y <= n.bounds.center[1]
+                 <= area.bounds.bottom and IDENTITY_REASON in f"{n.text} {n.content_desc}".lower() for n in snap.nodes)
+    return reason and snap.by_id("copy-ask") and snap.by_id("discard-ask") and card
+
+
+def offline(snap: Snapshot, paused: bool):
+    """Out of reach in the workspace, never Join or revoked; paused for the identity change (Queue gone, the line
+    naming it) or plainly offline (no such line)."""
+    line = snap.by_id("message-line")
+    named = bool(line) and IDENTITY_PAUSED in line.text.lower()
+    return (snap.by_id("reach-line") and snap.by_id("message-input") and not snap.by_id("join-again")
+            and not any(snap.by_id(t) for t in JOIN_TAGS) and named == paused
+            and (not paused or not snap.by_id("queue-ask")))
+
+
 class Journey:
     def __init__(self, device: Device, host: Host, timeout: float, settle: float) -> None:
         self.device, self.host, self.timeout, self.settle = device, host, timeout, settle
         self.last: Snapshot | None = None
+        self.cleanups: list = []  # run() undoes these, newest first, however a scenario ends
+        self.seen_tags: set[str] = set()
         self.density: int | None = None
         self.size: tuple[int, int] | None = None
 
@@ -424,7 +512,7 @@ class Journey:
                     top = max(row.bounds.y, sheet.bounds.y)
                     bottom = min(row.bounds.bottom, sheet.bounds.bottom, window - self.nav_band(snap))
                     # A row the sheet or window clips is shorter in the dump than it is, so the tallest row sets it.
-                    whole = max(r.bounds.height for r in self.filter_rows(snap))
+                    whole = max((r.bounds.height for r in self.filter_rows(snap)), default=row.bounds.height)
                     if bottom - top >= min(self.dp(48), whole):
                         self.device.shell("input", "tap", str(row.bounds.center[0]), str((top + bottom) // 2))
                         return
@@ -469,11 +557,12 @@ class Journey:
             sheet = snap.by_id("filter-sheet")
             if not sheet:
                 break
+            tags = {tag_of(n) for n in snap.nodes if tag_of(n)}  # home rows below the project rows count as new
             seen = {n.text.strip() for r in self.filter_rows(snap) for n in snap.nodes if n.text.strip()
                     and r.bounds.x <= n.bounds.center[0] <= r.bounds.right and r.bounds.y <= n.bounds.center[1] <= r.bounds.bottom}
-            if seen <= names:
+            if seen <= names and tags <= self.seen_tags:
                 break
-            names |= seen
+            names, self.seen_tags = names | seen, self.seen_tags | tags
             self.swipe_sheet(sheet, up=True)
             time.sleep(0.5)
         return names
@@ -566,9 +655,10 @@ class Journey:
             raise Failure("a revoked phone shows a workspace message box")
         return next((snap.by_id(t) for t in ("join-again", *JOIN_TAGS) if snap.by_id(t)), None)
 
-    def pair(self) -> None:
-        # A fresh one-use invitation; the link holds the key and code, so it is redacted everywhere.
-        host, device = self.host, self.device
+    def pair(self, host: Host | None = None) -> None:
+        # A fresh one-use invitation; the link holds the key and code, so it is redacted everywhere. Another host's
+        # link, opened while a home shows, always waits for Join.
+        host, device, other = host or self.host, self.device, host not in (None, self.host)
         link = host.done("invite_phone")["body"]["link"]
         SECRETS.extend([link, *re.findall(r"(?:key|code)=([^&]+)", link)])
         at = re.search(r"[?&]at=([^&]+)", link)
@@ -576,7 +666,7 @@ class Journey:
             raise Failure("the invitation does not point at the private loopback phone port")
         device.open_link(link)
         first = self.see("the workspace or Join confirmation",
-                         lambda s: s.by_id("message-input") or s.by_id("join-confirm"))
+                         lambda s: s.by_id("join-confirm") if other else s.by_id("message-input") or s.by_id("join-confirm"))
         if tag_of(first) == "join-confirm":
             device.tap(first)
         self.tag("message-input")
@@ -610,9 +700,34 @@ class Journey:
 
     # The journeys ---------------------------------------------------------------------------------------
 
-    def run(self, scenario: str, crew: bool) -> None:
-        {"workspace": lambda: self.workspace(crew), "paging": self.paging,
-         "removed-project": self.removed_project}[scenario]()
+    def run(self, scenario: str = "workspace", crew: bool = True) -> None:
+        try:
+            {"workspace": lambda: self.workspace(crew), "paging": self.paging, "removed-project": self.removed_project,
+             "paired-homes": self.paired_homes, "identity-change": self.identity_change}[scenario]()
+        finally:
+            while self.cleanups:
+                try:
+                    self.cleanups.pop()()
+                except Exception as error:  # noqa: BLE001 - report and keep cleaning
+                    say(f"cleanup problem: {type(error).__name__}: {error}")
+
+    def add_projects(self, host: Host) -> dict[str, object]:
+        for name, goal in (("Moonrise", "Garden"), ("Harbor", "Boats")):
+            host.done("add_project", folder=str(host.root / "work" / name), goal=goal)
+        return {m["name"]: m["target"] for m in host.mates()}
+
+    def second_host(self, folder: str, port: int | None = None) -> Host:
+        """Another private coordinator under the run's folder, with its own state and pin; on its own port, reversed
+        with --no-rebind, unless given one. Stopped, and its reverse removed, however the scenario ends."""
+        own = port is None
+        while own and port in (None, self.host.port):
+            port = free_port()
+        host = Host(self.host.binary, self.host.root / folder, port)
+        self.cleanups.append(host.stop)
+        if own:
+            add_reverse(self.device, port)
+            self.cleanups.append(lambda: self.device.run("reverse", "--remove", f"tcp:{port}", timeout=10, check=False))
+        return host
 
     def start_workspace(self) -> dict[str, object]:
         """Clears the disposable app, starts the coordinator with Moonrise and Harbor, and names each mate's target."""
@@ -622,9 +737,7 @@ class Journey:
 
         step("start the private coordinator with Moonrise and Harbor")
         self.host.start(self.timeout)
-        for name, goal in (("Moonrise", "Garden"), ("Harbor", "Boats")):
-            self.host.done("add_project", folder=str(self.host.root / "work" / name), goal=goal)
-        return {m["name"]: m["target"] for m in self.host.mates()}
+        return self.add_projects(self.host)
 
     def workspace(self, crew: bool) -> None:
         nonce = tokens.token_hex(3)
@@ -997,6 +1110,295 @@ class Journey:
         if self.last.by_id("retry-ask"):
             raise Failure("a refused entry offers Retry")
 
+    # Shared guards for two homes -------------------------------------------------------------------------
+
+    def unsent(self, texts: list[str], hosts: list[Host], why: str) -> None:
+        """None of the words reached any of the coordinators, in a history or as a crew task."""
+        for host in hosts:
+            if any(t in said for m in host.mates() for said in m["history"] for t in texts) or any(
+                    host.crew(t) for t in texts):
+                raise Failure(f"{why}: words that must stay on the phone reached a coordinator")
+
+    def no_pins(self, pins: list[str], why: str) -> None:
+        snap = self.look()
+        if snap.nodes and pin_leaks(snap, pins):
+            raise Failure(f"{why}: a raw pin shows in {pin_leaks(snap, pins)[:5]}")
+
+    def none_of(self, token: str, why: str) -> None:
+        snap = self.look()
+        if snap.nodes and words_on(snap, token):
+            raise Failure(f"{why}: the other home's words show in {words_on(snap, token)[:5]}")
+
+    def composer(self, what: str, check) -> None:
+        self.see(what, lambda s: (box := s.by_id("message-input")) and check(box.text))
+
+    # Paired homes (I07-E20) ------------------------------------------------------------------------------
+
+    def switch_home(self, pins: list[str]) -> None:
+        """Filter > the other paired home: the shown home marked, one other, no pin anywhere in the sheet."""
+        self.open_filter()
+        look = self.look
+
+        def guarded() -> Snapshot:  # every dump of the sheet, while scanning and picking
+            snap = look()
+            if pin_leaks(snap, pins):
+                raise Failure(f"Filter shows a raw pin in {pin_leaks(snap, pins)[:5]}")
+            return snap
+
+        self.look, self.seen_tags = guarded, set()
+        try:
+            self.filter_names()  # scrolls the whole sheet, noting its tags
+            if not {"filter-home-current", "filter-home-other-0"} <= self.seen_tags:
+                raise Failure("Filter lacks the paired-home rows filter-home-current and filter-home-other-0")
+            if "filter-home-other-1" in self.seen_tags:
+                raise Failure("Filter offers more than the one other paired home")
+            self.pick_row("the other paired home in the filter",
+                          lambda snap, _rows: next((n for n in snap.nodes if tag_of(n) == "filter-home-other-0"), None))
+        finally:
+            del self.look
+        self.gone("filter-sheet")
+        self.in_reach()
+        self.no_pins(pins, "after switching homes")
+
+    def homes_hold(self, why: str, a: Host, a_want: dict, b: Host, b_want: dict) -> None:
+        for name, host, want in (("A", a, a_want), ("B", b, b_want)):
+            seen = host.histories()
+            if seen != want:
+                raise Failure(f"{why}: {name}'s histories hold {({k: len(v) for k, v in seen.items()})} message(s), "
+                              f"expected {({k: len(v) for k, v in want.items()})}")
+            if len(host.phones()) != 1:
+                raise Failure(f"{why}: {name} lists {len(host.phones())} phone(s), expected its one pairing")
+
+    def paired_homes(self) -> None:
+        nonce = tokens.token_hex(3)
+        ta, tb = f"alpha{nonce}", f"bravo{nonce}"
+        a_sent, a_draft, a_late = f"{ta} sent to home A", f"{ta} draft kept on A", f"{ta} late update from A"
+        b_sent, b_again = f"{tb} sent to home B", f"{tb} again on B"
+        a, empty = self.host, {"Global": [], "Moonrise": [], "Harbor": []}
+        targets = self.start_workspace()
+
+        step("pair A; send to A's Moonrise and leave an unsent draft there")
+        self.pair()
+        pin_a = served_pin(a.port)
+        if pin_a not in SECRETS:
+            raise Failure("A's served pin is not its invitation's key")
+        self.focus("Moonrise")
+        self.write("message-input", a_sent)
+        self.tap("send-button")
+        until("A's message in A's Moonrise", lambda: a.histories().get("Moonrise") == [a_sent], self.timeout)
+        self.write("message-input", a_draft)
+
+        step("start B with the same project names and ids; pair B by its invitation and Join")
+        b = self.second_host("b")
+        b.start(self.timeout)
+        if self.add_projects(b) != targets:
+            raise Failure("B's projects do not carry the same names and ids as A's")
+        self.pair(b)
+        self.in_reach()
+        pin_b = served_pin(b.port)
+        if pin_b not in SECRETS or pin_b == pin_a:
+            raise Failure("B's served pin is not its own invitation's key, distinct from A's")
+        pins = [pin_a, pin_b]
+        for host in (a, b):
+            SECRETS.extend(host.phones())
+        a_now, b_now = {**empty, "Moonrise": [a_sent]}, empty
+        self.homes_hold("after pairing B", a, a_now, b, b_now)
+        self.no_pins(pins, "B shown")
+
+        step("B shows none of A's words or draft, in Moonrise or All projects; send to B's Moonrise once")
+        self.focus("Moonrise")
+        self.composer("B's Moonrise composer without A's draft", lambda text: ta not in text)
+        self.shown_once("Moonrise", [], [a_sent, a_draft])
+        self.focus_all()
+        self.composer("B's All projects composer without A's draft", lambda text: ta not in text)
+        self.open_conversation()
+        self.steady(lambda: self.none_of(ta, "B's All projects Conversation"))
+        self.close_conversation()
+        self.focus("Moonrise")
+        self.write("message-input", b_sent)
+        self.tap("send-button")
+        until("B's message in B's Moonrise", lambda: b.histories().get("Moonrise") == [b_sent], self.timeout)
+        b_now = {**empty, "Moonrise": [b_sent]}
+        self.steady(lambda: self.homes_hold("after B's send", a, a_now, b, b_now))
+
+        step("a late update reaches A straight from its socket while B is shown; it never crosses")
+        a.done("submit", type="ask", body={"request": f"paired-{nonce}-late", "target": targets["Moonrise"],
+                                           "capture": {"type": "typed", "body": a_late}})
+        a_now = {**empty, "Moonrise": [a_sent, a_late]}
+        until("A to hold the late update", lambda: a.histories() == a_now, self.timeout)
+
+        def isolated() -> None:
+            self.none_of(ta, "with B shown after A's late update")
+            self.homes_hold("after A's late update", a, a_now, b, b_now)
+            self.unsent([a_draft], [a, b], "after A's late update")
+
+        self.steady(isolated)
+        self.open_conversation()
+        self.steady(lambda: self.none_of(ta, "B's Moonrise Conversation after A's late update"))
+        self.close_conversation()
+
+        step("switch to A through Filter: draft kept in A's Moonrise, late words shown, B's nowhere")
+        self.switch_home(pins)
+        self.focus("Moonrise")
+        self.composer("A's original draft in A's Moonrise", lambda text: text.strip() == a_draft)
+        self.shown_once("Moonrise", [a_sent, a_late], [b_sent, a_draft])
+        self.focus_all()
+        self.composer("A's All projects composer without the Moonrise draft", lambda text: ta not in text)
+        self.steady(lambda: (self.none_of(tb, "A shown"), self.homes_hold("with A shown", a, a_now, b, b_now)))
+
+        step("switch back to B: its words once, a second B message reaches B only")
+        self.switch_home(pins)
+        self.shown_once("Moonrise", [b_sent], [a_sent, a_late, a_draft])
+        self.write("message-input", b_again)
+        self.tap("send-button")
+        b_now = {**empty, "Moonrise": [b_sent, b_again]}
+        until("the second B message in B's Moonrise", lambda: b.histories() == b_now, self.timeout)
+
+        def settled() -> None:
+            self.none_of(ta, "B shown again")
+            self.homes_hold("after switching back", a, a_now, b, b_now)
+            self.unsent([a_draft], [a, b], "after switching back")
+            self.no_pins(pins, "B shown again")
+
+        self.steady(settled)
+        self.shown_once("Moonrise", [b_sent, b_again], [a_sent, a_late, a_draft])
+
+    # Identity change -------------------------------------------------------------------------------------
+
+    def check_held(self, queued: str, why: str, pins: list[str]) -> None:
+        self.open_conversation()
+        try:
+            self.see(f"the held entry {why}", lambda s: held(s, queued))
+            self.no_pins(pins, f"the held entry {why}")
+        finally:
+            self.close_conversation()
+
+    def stays_offline(self, why: str, paused: bool) -> None:
+        self.see(f"{'the identity pause' if paused else 'plain out of reach'} {why}",
+                 lambda s: offline(s, paused), self.timeout * 2)
+
+        def still() -> None:
+            snap = self.look()
+            if snap.nodes and not offline(snap, paused):  # an empty dump is a uiautomator hiccup, not a change
+                raise Failure(f"{why}: the {'identity pause' if paused else 'plain offline state'} did not hold "
+                              "(Queue, Join, the line or reach changed)")
+
+        self.steady(still)
+
+    def clear_draft(self, text: str) -> None:
+        self.tap("message-input")
+        self.device.shell("input", "keyevent", "KEYCODE_MOVE_END")
+        self.device.shell("input", "keyevent", *["KEYCODE_DEL"] * (len(text) + 4))
+        self.see("the draft to clear", lambda s: (box := s.by_id("message-input")) and text not in box.text)
+
+    def identity_change(self) -> None:
+        nonce = tokens.token_hex(3)
+        queued, spare, fresh = f"identity queued {nonce}", f"identity spare {nonce}", f"identity fresh {nonce}"
+        a, device = self.host, self.device
+        self.start_workspace()
+        step("pair A")
+        self.pair()
+        original = served_pin(a.port)
+        if original not in SECRETS:
+            raise Failure("A's served pin is not its invitation's key")
+
+        step("A down: queue one ask in Moonrise, see it pending, stop the app")
+        self.focus("Moonrise")
+        a.stop()
+        self.out_of_reach()
+        self.write("message-input", queued)
+        self.tap("queue-ask")
+        self.check_pending(queued, pending=True)
+        device.shell("am", "force-stop", ANDROID_PACKAGE)
+
+        step("a fresh test-only B on A's port: other state, other pin, no phone, never invited")
+        b = self.second_host("impostor", port=a.port)
+        b.start(self.timeout)
+        impostor = served_pin(b.port)
+        SECRETS.append(impostor)
+        pins = [original, impostor]
+        if impostor == original or b.phones():
+            raise Failure("B serves A's pin or lists a phone")
+
+        step("launch against B: identity changed, held, Queue unavailable, B idle")
+        device.restart_app()
+        self.stays_offline("against B", paused=True)
+        self.check_held(queued, "against B", pins)
+
+        def idle() -> None:
+            self.unsent([queued], [b], "while B listens")
+            if b.phones() or any(m["history"] or m["crew"] for m in b.mates()):
+                raise Failure("while B listens: B holds a phone or work")
+
+        self.steady(idle)
+        b.stop()
+
+        step("relaunch with no coordinator listening: the block is durable")
+        device.restart_app()
+        self.stays_offline("after a relaunch with B gone", paused=True)
+        self.check_held(queued, "after the relaunch", pins)
+
+        step("A back with its original state and port; relaunch: verified in reach, entry still held")
+        a.start(self.timeout)
+        if served_pin(a.port) != original:
+            raise Failure("A restarted with another pin")
+        device.restart_app()
+        self.in_reach()
+        self.check_held(queued, "after A was verified", pins)
+        self.steady(lambda: self.unsent([queued], [a], "after A was verified"))
+
+        step("A down again: plain offline, Queue enabled for a disposable draft (not tapped), entry still held")
+        a.stop()
+        self.stays_offline("after A was verified", paused=False)
+        self.check_held(queued, "while plainly offline", pins)
+        self.write("message-input", spare)
+        self.see("Queue enabled for new text", lambda s: (q := s.by_id("queue-ask")) and q.enabled and q)
+        self.clear_draft(spare)
+
+        step("second reconnect: the held entry and the cleared draft stay unsent")
+        a.start(self.timeout)
+        self.in_reach()
+        self.check_held(queued, "after the second reconnect", pins)
+        self.steady(lambda: self.unsent([queued, spare], [a], "after the second reconnect"))
+
+        step("manual recovery: Copy to draft does not send")
+        self.open_conversation()
+        self.see("the held entry", lambda s: held(s, queued))
+        self.tap("copy-ask")
+        self.composer("the copied draft", lambda text: queued in text)
+        self.steady(lambda: self.unsent([queued], [a], "after Copy to draft"))
+        self.clear_draft(queued)
+
+        step("Discard, confirmed: gone, still after a relaunch, never sent")
+        self.open_conversation()
+        self.see("the held entry", lambda s: held(s, queued))
+        self.tap("discard-ask")
+        self.tap("discard-ask-confirm")
+        gone = lambda s: s.by_id("conversation-sheet") and not any(  # noqa: E731
+            self.within(s, c, queued) for c in pending_entries(s))
+        self.see("the entry to go", gone)
+        self.close_conversation()
+        device.restart_app()
+        self.in_reach()
+        self.open_conversation()
+        self.see("no held entry after relaunch", gone)
+        self.close_conversation()
+        self.unsent([queued], [a], "after Discard")
+
+        step("a fresh message reaches the verified A once")
+        self.focus("Moonrise")
+        self.write("message-input", fresh)
+        self.tap("send-button")
+        until("the fresh message to reach A", lambda: a.said(fresh) == 1, self.timeout)
+
+        def counted() -> None:
+            seen = a.tally({"fresh": fresh, "queued": queued})
+            if seen != {"fresh": (1, 1), "queued": (0, 0)}:
+                raise Failure(f"(anywhere, in Moonrise) counts are {seen}, expected fresh once and queued never")
+            self.unsent([spare], [a], "at the end")
+
+        self.steady(counted)
+
 
 def step(text: str) -> None:
     say(f"-- {text}")
@@ -1041,7 +1443,8 @@ def main() -> int:
     parser.add_argument("--adb", help="adb binary (default: found on PATH or in the Android SDK)")
     parser.add_argument("--timeout", type=float, default=120, help="seconds for each wait (rejoin waits double)")
     parser.add_argument("--settle", type=float, default=8, help="seconds to watch for repeats after each reconnect")
-    parser.add_argument("--scenario", choices=("workspace", "paging", "removed-project"), default="workspace",
+    parser.add_argument("--scenario", default="workspace",
+                        choices=("workspace", "paging", "removed-project", "paired-homes", "identity-change"),
                         help="journey to run (default: workspace)")
     parser.add_argument("--no-crew", action="store_true",
                         help="workspace: exclude the task search and crewmate steer, Stop and Continue steps")
@@ -1065,13 +1468,8 @@ def main() -> int:
     host: Host | None = None
     try:
         port = free_port()
-        if f"tcp:{port}" in device.run("reverse", "--list", timeout=10).split():
-            raise Refusal(f"tcp:{port} is already reversed on {args.serial}; refusing to reuse it")
         host = Host(binary, root, port)
-        try:  # --no-rebind: adb refuses atomically if another reverse took the port since the list above
-            device.run("reverse", "--no-rebind", f"tcp:{port}", f"tcp:{port}", timeout=10)
-        except Failure:
-            raise Refusal(f"could not reverse tcp:{port} on {args.serial} without replacing one; refusing") from None
+        add_reverse(device, port)
         reversed_port = port
         Journey(device, host, args.timeout, args.settle).run(args.scenario, crew=not args.no_crew)
         say(f"PASS: installed Android {args.scenario} journey")

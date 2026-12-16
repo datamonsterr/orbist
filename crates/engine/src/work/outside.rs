@@ -48,7 +48,7 @@ pub fn receive_event(
     source: &PeerIdentity,
     event: &OutsideEvent<'_>,
 ) -> Result<bool, OutsideError> {
-    orbist_trace::event!("outside.event_received", "node": source.node_key.0.to_string());
+    orbist_trace::event!("outside.event_received", "node": source.node_key.0.clone());
     home.confirms(source)
         .map_err(|_| OutsideError::Unverified)?;
     let origin = (&source.tailnet_id, &source.node_key, event.target, event.id);

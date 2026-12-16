@@ -175,8 +175,8 @@ struct Retry {
 
 impl Retry {
     fn defer(&mut self, now_ms: u64) {
-        orbist_trace::event!("remote.control.retry_deferred", "now_ms": now_ms);
         const BACKOFF_MS: [u64; 6] = [250, 1000, 2000, 4000, 8000, 15000];
+        orbist_trace::event!("remote.control.retry_deferred", "now_ms": now_ms);
         let delay = BACKOFF_MS.get(self.attempt).copied().unwrap_or(60000);
         self.attempt = self.attempt.saturating_add(1);
         self.due_ms = now_ms.saturating_add(delay);

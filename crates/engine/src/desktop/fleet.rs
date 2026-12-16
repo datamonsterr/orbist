@@ -73,7 +73,7 @@ pub fn set_participation(
     node: &NodeKey,
     mode: Participation,
 ) -> Result<(), ReplicaError> {
-    orbist_trace::event!("fleet.participation_set", "node": node.0.to_string());
+    orbist_trace::event!("fleet.participation_set", "node": node.0.clone());
     if home
         .status(node, home.now())
         .is_none_or(|s| !s.role.runs_work() || s.liveness == Liveness::Revoked)
@@ -547,7 +547,7 @@ pub fn retire_worker(
     worker: &NodeKey,
     now_ms: u64,
 ) -> Result<RetirementRecord, RetirementError> {
-    orbist_trace::event!("retirement.requested", "node": worker.0.to_string());
+    orbist_trace::event!("retirement.requested", "node": worker.0.clone());
     personal_cloud::retire_machine(
         home,
         worker,
@@ -563,7 +563,7 @@ pub fn abort_retirement(
     worker: &NodeKey,
     now_ms: u64,
 ) -> Result<RetirementRecord, RetirementError> {
-    orbist_trace::event!("retirement.abort_requested", "node": worker.0.to_string());
+    orbist_trace::event!("retirement.abort_requested", "node": worker.0.clone());
     personal_cloud::abort_retirement(home, worker, now_ms)
 }
 
@@ -573,7 +573,7 @@ pub fn emergency_revoke(
     reason: &str,
     now_ms: u64,
 ) -> Result<EmergencyRevocationReceipt, RetirementError> {
-    orbist_trace::event!("revocation.requested", "node": worker.0.to_string());
+    orbist_trace::event!("revocation.requested", "node": worker.0.clone());
     personal_cloud::emergency_revoke_machine(home, worker, reason, now_ms)
 }
 

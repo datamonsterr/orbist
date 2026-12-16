@@ -33,7 +33,7 @@ pub fn observe_worker(
     pressure: WorkerPressure,
     learn: bool,
 ) -> Result<WorkerObservation, ReplicaError> {
-    orbist_trace::event!("worker.observed", "node": node.0.to_string(), "learn": learn);
+    orbist_trace::event!("worker.observed", "node": node.0.clone(), "learn": learn);
     let key = format!("awake/{}", node.0);
     let previous = journal::read::<AwakeLog>(journal, &key)?;
     let availability = if learn {
@@ -74,7 +74,7 @@ pub fn report_telemetry(
     report: &TelemetryReport,
     now: u64,
 ) -> Result<(), Blocked> {
-    orbist_trace::event!("worker.telemetry_reported", "node": peer.node_key.0.to_string());
+    orbist_trace::event!("worker.telemetry_reported", "node": peer.node_key.0.clone());
     report_worker(
         journal,
         home,
@@ -95,7 +95,7 @@ pub fn report_worker(
     observation: &WorkerObservation,
     now: u64,
 ) -> Result<(), Blocked> {
-    orbist_trace::event!("worker.observation_reported", "node": peer.node_key.0.to_string());
+    orbist_trace::event!("worker.observation_reported", "node": peer.node_key.0.clone());
     identified(home, peer).map_err(Blocked::Distrusted)?;
     let node = &peer.node_key;
     let report = &observation.report;

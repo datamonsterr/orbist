@@ -252,10 +252,10 @@ pub fn run_git(
 }
 
 pub fn repository_identity(directory: &Path) -> std::io::Result<String> {
+    use sha2::{Digest, Sha256};
     orbist_trace::skip!(
         "Pure repository identity hash from the checkout; file contents are not traced"
     );
-    use sha2::{Digest, Sha256};
     let invalid = || std::io::Error::other("Select a Git checkout with a complete initial commit.");
     let metadata = directory
         .join(".git")

@@ -103,10 +103,10 @@ fn invalid(detail: impl Into<String>) -> HandoffError {
 
 #[must_use]
 pub fn sha256_hex(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
     orbist_trace::skip!(
         "sha256_hex handles key, proof or sensitive-path material so recording it could leak secrets; it is deterministic with no transition"
     );
-    const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut out = String::with_capacity(64);
     for &b in digest(&SHA256, bytes).as_ref() {
         out.push(HEX[(b >> 4) as usize] as char);

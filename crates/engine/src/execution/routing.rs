@@ -842,7 +842,7 @@ fn eligible<'a>(
 ) -> Result<Eligible<'a>, Blocked> {
     orbist_trace::skip!("Pure eligibility computation; review_placement records the decision");
     let long_job = stored::<bool>(journal, &format!("long-job/{}", launch.task))?;
-    let mut hold = None;
+    let mut hold: Option<PlacementHold> = None;
     let active_reservations = reservations(journal)?;
     let mut unplaced = Unplaced::NoMachine;
     let mut doubted = None;
@@ -903,7 +903,10 @@ fn eligible<'a>(
                     check_observed_worker(task, &observed, policy, launch.pinned.is_some())
                 {
                     reasons.insert(id.to_owned(), rejection(reason).to_string());
-                    hold = Some(reason.max(hold.unwrap_or(reason)));
+                    hold = Some(match hold {
+                        Some(worst) if worst.rank() > reason.rank() => worst,
+                        _ => reason,
+                    });
                     continue;
                 }
                 if long_job

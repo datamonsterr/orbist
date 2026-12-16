@@ -87,10 +87,10 @@ impl<T: Clone> VersionCache<T> {
         changed: E,
         probe: impl Future<Output = Result<T, E>>,
     ) -> Result<T, E> {
+        static SALT: LazyLock<RandomState> = LazyLock::new(RandomState::new);
         orbist_trace::skip!(
             "VersionCache < T >::probe is an internal helper of the driver runtime stamp with no externally visible transition of its own"
         );
-        static SALT: LazyLock<RandomState> = LazyLock::new(RandomState::new);
         let context = SALT.hash_one(context);
         let fingerprint = || resolve().as_deref().and_then(Executable::read);
         let Some(binary) = fingerprint() else {
@@ -205,10 +205,10 @@ impl<T: Clone> SyncVersionCache<T> {
         changed: E,
         probe: impl FnOnce() -> Result<T, E>,
     ) -> Result<T, E> {
+        static SALT: LazyLock<RandomState> = LazyLock::new(RandomState::new);
         orbist_trace::skip!(
             "SyncVersionCache < T >::probe is an internal helper of the driver runtime stamp with no externally visible transition of its own"
         );
-        static SALT: LazyLock<RandomState> = LazyLock::new(RandomState::new);
         let context = SALT.hash_one(context);
         let fingerprint = || resolve().as_deref().and_then(Executable::read);
         let Some(binary) = fingerprint() else {

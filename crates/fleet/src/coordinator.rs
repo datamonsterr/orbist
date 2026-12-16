@@ -221,7 +221,7 @@ impl Coordinator {
         message: Message,
         now: Timestamp,
     ) -> Result<Message, Refusal> {
-        orbist_trace::event!("coordinator.message_received", "node": session.peer.node_key.0.to_string());
+        orbist_trace::event!("coordinator.message_received", "node": session.peer.node_key.0.clone());
         self.generation()?;
         self.clock = self.clock.max(now);
         match message {
@@ -656,7 +656,7 @@ impl Coordinator {
     }
 
     fn admit(&self, session: &mut Session, advertisement: &Advertisement) {
-        orbist_trace::event!("coordinator.session_admitted", "node": session.peer.node_key.0.to_string());
+        orbist_trace::event!("coordinator.session_admitted", "node": session.peer.node_key.0.clone());
         session.authenticated = true;
         session.capabilities.clone_from(&advertisement.capabilities);
         session.reconcile = self
@@ -725,7 +725,7 @@ impl Coordinator {
         attempt: &AttemptRef,
         accepted: bool,
     ) -> Result<(), Refusal> {
-        orbist_trace::event!("coordinator.attempt_acknowledged", "node": node.0.to_string(), "accepted": accepted);
+        orbist_trace::event!("coordinator.attempt_acknowledged", "node": node.0.clone(), "accepted": accepted);
         if self
             .assignments
             .get(attempt)
@@ -747,7 +747,7 @@ impl Coordinator {
     }
 
     fn reconcile(&mut self, node: &NodeKey, reports: Vec<AttemptReport>) -> Result<(), Refusal> {
-        orbist_trace::event!("coordinator.reconciled", "node": node.0.to_string(), "reports": reports.len());
+        orbist_trace::event!("coordinator.reconciled", "node": node.0.clone(), "reports": reports.len());
         if reports.iter().any(|report| {
             self.assignments
                 .get(&report.attempt)

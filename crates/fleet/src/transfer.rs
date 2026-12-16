@@ -60,7 +60,7 @@ impl Move {
     }
 
     pub fn save(&self, home: &mut Coordinator) -> Result<(), Refusal> {
-        orbist_trace::event!("transfer.move_saved", "move": self.id.to_string());
+        orbist_trace::event!("transfer.move_saved", "move": self.id.clone());
         let change = self.change().map_err(|_| Refusal::StorageUnavailable)?;
         home.commit_with(None, &[change])
     }
@@ -95,7 +95,7 @@ impl Move {
     }
 
     fn accept(&mut self, peer: &NodeKey, message: &Transfer) -> Result<(), Refusal> {
-        orbist_trace::event!("transfer.accepted", "move": self.id.to_string());
+        orbist_trace::event!("transfer.accepted", "move": self.id.clone());
         let source = peer == &self.from;
         let target = peer == &self.successor.worker;
         if !source && !target {
@@ -233,7 +233,7 @@ pub(crate) fn exchange(
     peer: &NodeKey,
     incoming: Option<&Transfer>,
 ) -> Result<Option<Transfer>, Refusal> {
-    orbist_trace::event!("transfer.exchange", "node": peer.0.to_string(), "incoming": incoming.is_some());
+    orbist_trace::event!("transfer.exchange", "node": peer.0.clone(), "incoming": incoming.is_some());
     let mut moves = Move::list(home).map_err(|_| Refusal::StorageUnavailable)?;
     if let Some(message) = incoming {
         let id = reply_id(message).ok_or(Refusal::OutOfScope)?;

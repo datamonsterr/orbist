@@ -1,4 +1,3 @@
-use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
@@ -252,7 +251,8 @@ pub enum PlacementHold {
 }
 
 impl PlacementHold {
-    const fn rank(self) -> u8 {
+    #[must_use]
+    pub const fn rank(self) -> u8 {
         orbist_trace::skip!(
             "PlacementHold::rank is a pure read over its arguments and records nothing"
         );
@@ -281,24 +281,6 @@ impl PlacementHold {
             Self::Router(HoldReason::AtCapacity) => 21,
             Self::Router(HoldReason::InteractiveReserve) => 22,
         }
-    }
-}
-
-impl PartialOrd for PlacementHold {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        orbist_trace::skip!(
-            "<PlacementHold as PartialOrd>::partial_cmp is a pure read over its arguments and records nothing"
-        );
-        Some(self.cmp(other))
-    }
-}
-
-impl Ord for PlacementHold {
-    fn cmp(&self, other: &Self) -> Ordering {
-        orbist_trace::skip!(
-            "<PlacementHold as Ord>::cmp is a pure read over its arguments and records nothing"
-        );
-        self.rank().cmp(&other.rank())
     }
 }
 
@@ -333,7 +315,11 @@ pub fn select_machine_with_availability<'id>(
                 };
                 eligible.push((id, worker, avail_rank));
             }
-            Err(reason) => hold = hold.max(reason),
+            Err(reason) => {
+                if reason.rank() >= hold.rank() {
+                    hold = reason;
+                }
+            }
         }
     }
 

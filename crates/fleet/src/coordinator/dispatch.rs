@@ -73,7 +73,7 @@ impl Coordinator {
         changes: &[Change],
         revoked: impl Fn(&Self, &str) -> Result<bool, Refusal>,
     ) -> Result<(), Refusal> {
-        orbist_trace::event!("coordinator.orders_withdrawn", "node": node.map(|n| n.0.to_string()));
+        orbist_trace::event!("coordinator.orders_withdrawn", "node": node.map(|n| n.0.clone()));
         let mut withdrawn = Vec::new();
         for (id, held) in &self.assignments {
             if held.state.is_final()
@@ -121,7 +121,7 @@ impl Coordinator {
     }
 
     pub fn dispatch_order(&mut self, order: Order, extra: &[Change]) -> Result<(), Refusal> {
-        orbist_trace::event!("coordinator.order_dispatched", "task": order.attempt.task_id.0, "attempt": order.attempt.attempt_id.0, "worker": order.worker.0.to_string());
+        orbist_trace::event!("coordinator.order_dispatched", "task": order.attempt.task_id.0, "attempt": order.attempt.attempt_id.0, "worker": order.worker.0.clone());
         self.check_caller(&order.attempt.task_id.0)?;
         if !valid_order_scope(&order) {
             return Err(Refusal::OutOfScope);
@@ -327,7 +327,7 @@ impl Coordinator {
     }
 
     fn record_event(&mut self, node: &NodeKey, event: Event) -> Result<Receipt, Refusal> {
-        orbist_trace::event!("coordinator.event_recorded", "node": node.0.to_string());
+        orbist_trace::event!("coordinator.event_recorded", "node": node.0.clone());
         let attempt = AttemptRef {
             task_id: TaskId(event.report.scope.task.clone()),
             attempt_id: AttemptId(event.report.scope.run.clone()),

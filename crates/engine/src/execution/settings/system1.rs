@@ -225,7 +225,7 @@ pub fn install(
     wanted: &Applied,
     data: &Path,
 ) -> Result<bool, Error> {
-    orbist_trace::event!("system1.settings_installed", "node": peer.node_key.0.to_string());
+    orbist_trace::event!("system1.settings_installed", "node": peer.node_key.0.clone());
     if wanted.name != name(scope)
         || !belongs_to(&wanted.name, &peer.node_key.0)
         || wanted.revision == 0

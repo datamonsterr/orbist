@@ -279,8 +279,8 @@ impl Worker {
         send: &Dispatch,
         ctx: &AdmitContext,
     ) -> AdmitDecision {
-        orbist_trace::event!("remote.launch.admit", "term": term);
         use AdmitDecision::{Admitted, Answer};
+        orbist_trace::event!("remote.launch.admit", "term": term);
         if let Err(reason) = self.authorize(placer, term, &send.target) {
             return Answer(TargetAnswer::Refused(reason));
         }

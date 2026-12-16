@@ -486,7 +486,7 @@ fn workspace(
     setup: Setup<'_>,
     task: &work::Task,
 ) -> Result<Result<PathBuf, String>, ReplicaError> {
-    orbist_trace::event!("run.workspace_prepared", "task": task.id.0.to_string());
+    orbist_trace::event!("run.workspace_prepared", "task": task.id.0.clone());
     if let NavigationTarget::Project(project) = task.target
         && !work::owns_folder(home, project)?
     {

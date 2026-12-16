@@ -305,7 +305,7 @@ pub fn retire_machine(
     dry_run: bool,
     now_ms: u64,
 ) -> Result<RetirementRecord, RetirementError> {
-    orbist_trace::event!("retirement.started", "node": node.0.to_string(), "dry_run": dry_run);
+    orbist_trace::event!("retirement.started", "node": node.0.clone(), "dry_run": dry_run);
     orbist_remote::retire::validate_options(&options)?;
 
     let existing = retirement_status(home, node)?;
@@ -358,7 +358,7 @@ fn run_stage(
     profile: &FleetProfile,
     now_ms: u64,
 ) -> Result<bool, RetirementError> {
-    orbist_trace::event!("retirement.stage_run", "node": node.0.to_string());
+    orbist_trace::event!("retirement.stage_run", "node": node.0.clone());
     match stage {
         RetirementStage::Drain => run_drain(home, node, record, now_ms),
         RetirementStage::WaitRuns => run_wait_runs(home, node, record, profile, now_ms),
@@ -376,7 +376,7 @@ fn run_drain(
     record: &mut RetirementRecord,
     now_ms: u64,
 ) -> Result<bool, RetirementError> {
-    orbist_trace::event!("retirement.drain_run", "node": node.0.to_string());
+    orbist_trace::event!("retirement.drain_run", "node": node.0.clone());
     let member_name = home.member_name(node).map(str::to_owned);
     orbist_remote::retire::set_stage(
         record,
@@ -408,7 +408,7 @@ fn run_wait_runs(
     profile: &FleetProfile,
     now_ms: u64,
 ) -> Result<bool, RetirementError> {
-    orbist_trace::event!("retirement.wait_runs_checked", "node": node.0.to_string());
+    orbist_trace::event!("retirement.wait_runs_checked", "node": node.0.clone());
     let preview = preview_retirement(home, node, profile)?;
     orbist_remote::retire::update_preview(record, preview, now_ms);
     orbist_remote::retire::wait_runs(record, now_ms);
@@ -423,7 +423,7 @@ fn run_resolve_dependencies(
     profile: &FleetProfile,
     now_ms: u64,
 ) -> Result<bool, RetirementError> {
-    orbist_trace::event!("retirement.dependencies_checked", "node": node.0.to_string());
+    orbist_trace::event!("retirement.dependencies_checked", "node": node.0.clone());
     let preview = preview_retirement(home, node, profile)?;
     orbist_remote::retire::update_preview(record, preview, now_ms);
     match orbist_remote::retire::check_removal_ready(record) {
@@ -459,7 +459,7 @@ fn run_revoke_trust(
     record: &mut RetirementRecord,
     now_ms: u64,
 ) -> Result<bool, RetirementError> {
-    orbist_trace::event!("retirement.trust_revocation_run", "node": node.0.to_string());
+    orbist_trace::event!("retirement.trust_revocation_run", "node": node.0.clone());
     let member_name = home.member_name(node).map(str::to_owned);
     orbist_remote::retire::set_stage(
         record,
@@ -493,7 +493,7 @@ fn run_forget_machine(
     record: &mut RetirementRecord,
     now_ms: u64,
 ) -> Result<bool, RetirementError> {
-    orbist_trace::event!("retirement.forget_machine_run", "node": node.0.to_string());
+    orbist_trace::event!("retirement.forget_machine_run", "node": node.0.clone());
     orbist_remote::retire::set_stage(
         record,
         RetirementStage::ForgetMachine,
@@ -524,7 +524,7 @@ pub fn abort_retirement(
     node: &NodeKey,
     now_ms: u64,
 ) -> Result<RetirementRecord, RetirementError> {
-    orbist_trace::event!("retirement.aborted", "node": node.0.to_string());
+    orbist_trace::event!("retirement.aborted", "node": node.0.clone());
     let mut record = retirement_status(home, node)?.ok_or(RetirementError::NotEnrolled)?;
     let _ = orbist_remote::retire::abort(&mut record, now_ms)?;
     save_record(home, node, &record)?;
@@ -537,7 +537,7 @@ pub fn emergency_revoke_machine(
     reason: impl Into<String>,
     now_ms: u64,
 ) -> Result<EmergencyRevocationReceipt, RetirementError> {
-    orbist_trace::event!("revocation.emergency", "node": node.0.to_string());
+    orbist_trace::event!("revocation.emergency", "node": node.0.clone());
     if home.status(node, home.now()).is_none() {
         return Err(RetirementError::NotEnrolled);
     }

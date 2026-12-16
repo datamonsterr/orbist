@@ -155,15 +155,9 @@ impl Options {
                 let result = crate::remote::pull_home(&data)
                     .await
                     .map_err(|e| e.to_string())
-                    .and_then(|files| {
-                        inherited::materialize(
-                            files
-                                .into_iter()
-                                .map(|(name, text)| (name, text.into_bytes()))
-                                .collect(),
-                        )
-                    })
-                    .and_then(|root| self.reconcile(root.path()));
+                    .and_then(|(peer, snapshot)| {
+                        inherited::receive(&data, &peer, snapshot, |root| self.reconcile(root))
+                    });
                 if self.once {
                     return result;
                 }

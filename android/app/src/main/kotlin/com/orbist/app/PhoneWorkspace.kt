@@ -101,6 +101,7 @@ import com.orbist.kit.PhoneReach
 import com.orbist.kit.PhoneRequest
 import com.orbist.kit.PhoneSecrets
 import com.orbist.kit.PhoneSession
+import com.orbist.kit.RecoveredDraft
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.testTagsAsResourceId
@@ -524,17 +525,10 @@ fun PhoneWorkspace(
             onClose = { sheet = PhoneSheet.None },
             outbox = outbox,
             onCopyToDraft = { recovered ->
-                val targetFocus = when (val s = recovered.scope) {
-                    is OutboxScope.Project -> s.projectId
-                    OutboxScope.Global -> if (focus.pills.projects.any { it.id == "global" }) "global" else null
-                    OutboxScope.All -> null
-                }
                 val homeKey = if (session.isSample) "sample" else mac.pin
-                val targetDraft = draftStore.forScope(homeKey, targetFocus)
-                val existing = targetDraft.text.text.toString()
-                val combined = if (existing.isEmpty()) recovered.text else "$existing\n${recovered.text}"
-                targetDraft.text.setTextAndPlaceCursorAtEnd(combined)
-                if (targetFocus == null || focus.pills.projects.any { it.id == targetFocus }) {
+                val available = focus.pills.projects.mapTo(HashSet()) { it.id }
+                val targetFocus = applyRecoveredDraft(draftStore, homeKey, available, recovered)
+                if (targetFocus == null || targetFocus in available) {
                     focus.choose(targetFocus)
                 }
                 tab = PhoneTab.Home
@@ -543,6 +537,24 @@ fun PhoneWorkspace(
             },
         )
     }
+}
+
+internal fun applyRecoveredDraft(
+    draftStore: MessageDraftStore,
+    homeKey: String,
+    availableProjectIds: Set<String>,
+    recovered: RecoveredDraft,
+): String? {
+    val targetFocus = when (val s = recovered.scope) {
+        is OutboxScope.Project -> if (s.projectId in availableProjectIds) s.projectId else null
+        OutboxScope.Global -> if ("global" in availableProjectIds) "global" else null
+        OutboxScope.All -> null
+    }
+    val targetDraft = draftStore.forScope(homeKey, targetFocus)
+    val existing = targetDraft.text.text.toString()
+    val combined = if (existing.isEmpty()) recovered.text else "$existing\n${recovered.text}"
+    targetDraft.text.setTextAndPlaceCursorAtEnd(combined)
+    return targetFocus
 }
 
 /**

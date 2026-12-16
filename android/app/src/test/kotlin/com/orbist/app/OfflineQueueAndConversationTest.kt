@@ -38,6 +38,7 @@ import com.orbist.kit.PhoneSession
 import com.orbist.kit.PhoneSocket
 import com.orbist.kit.PhoneSocketEnded
 import com.orbist.kit.PhoneWords
+import com.orbist.kit.RecoveredDraft
 import com.orbist.kit.StandInComputer
 import com.orbist.kit.VerifiedAuthority
 import com.orbist.kit.get
@@ -112,13 +113,14 @@ class OfflineQueueAndConversationTest {
         fullAccess: Boolean = true,
         capabilities: Set<String> = setOf(PhoneOutbox.CAPABILITY_WORKSPACE, PhoneOutbox.CAPABILITY_KEYED_ASKS),
         pairingId: String = "pair-1",
+        projects: List<OutboxProject> = listOf(proj1, proj2),
     ) = VerifiedAuthority(
         hostPin = hostPin,
         phonePin = phonePin,
         pairingId = pairingId,
         fullAccess = fullAccess,
         capabilities = capabilities,
-        projects = listOf(proj1, proj2),
+        projects = projects,
         contactAtMs = 1_000L,
     )
 
@@ -350,5 +352,64 @@ class OfflineQueueAndConversationTest {
             "Clear button right (${clearBounds.right}) must stay left of 48.dp nav bar on 640.dp viewport",
             clearBounds.right <= 640.dp - 48.dp,
         )
+    }
+
+    @Test
+    fun refusedRemovedProjectShowsReasonAndNoRetry() {
+        val storage = FakeStorage()
+        val outbox = PhoneOutbox(hostPin, phonePin, storage)
+        val coordinator = PhoneOutboxCoordinator(outbox, scope)
+        runBlocking {
+            outbox.recordVerifiedSession(auth(projects = listOf(proj1, proj2)))
+            outbox.enqueue("Moonrise orphan", OutboxScope.Project(proj1.id))
+            val withoutProj1 = auth(projects = listOf(proj2))
+            outbox.recordVerifiedSession(withoutProj1)
+            outbox.beginNextSend(withoutProj1)
+            coordinator.refreshState()
+        }
+
+        val session = PhoneSession(mac, { throw PhoneSocketEnded(null) }, scope, "1.0.0")
+        compose.setContent {
+            PhoneLook {
+                val outboxState = coordinator.state.value
+                val focus = rememberProjectFocus(session, outboxState)
+                ConversationSheet(
+                    session = session,
+                    focus = focus,
+                    frosted = false,
+                    onClose = {},
+                    outbox = coordinator,
+                )
+            }
+        }
+
+        compose.onNodeWithTag("pending-asks").assertIsDisplayed()
+        compose.onNodeWithText("Moonrise orphan").assertIsDisplayed()
+        compose.onNodeWithTag("pending-ask-reason").assertIsDisplayed()
+        assertEquals(0, compose.onAllNodesWithTag("retry-ask").fetchSemanticsNodes().size)
+        compose.onNodeWithTag("discard-ask").assertIsDisplayed()
+    }
+
+    @Test
+    fun copyToDraftForRemovedProjectFallsBackToAllAndPreservesExistingDraftAndPhotos() {
+        val store = MessageDraftStore()
+        val homeKey = hostPin
+        val allDraft = store.forScope(homeKey, null)
+        allDraft.text.edit { append("Existing all text") }
+        allDraft.photos.add(PhonePhoto.of(Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)))
+        val harborDraft = store.forScope(homeKey, proj2.id)
+        harborDraft.text.edit { append("Harbor draft") }
+
+        val target = applyRecoveredDraft(
+            draftStore = store,
+            homeKey = homeKey,
+            availableProjectIds = setOf("global", proj2.id),
+            recovered = RecoveredDraft("Moonrise orphan", OutboxScope.Project(proj1.id)),
+        )
+
+        assertEquals(null, target)
+        assertEquals("Existing all text\nMoonrise orphan", allDraft.text.text.toString())
+        assertEquals(1, allDraft.photos.size)
+        assertEquals("Harbor draft", harborDraft.text.text.toString())
     }
 }

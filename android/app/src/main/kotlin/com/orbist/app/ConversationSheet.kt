@@ -725,7 +725,7 @@ private fun PendingAsksSection(
                     }
                 }
                 Text(entry.text, style = PhoneFonts.callout, color = palette.text)
-                Text(reasonText, style = PhoneFonts.caption, color = palette.secondary)
+                Text(reasonText, style = PhoneFonts.caption, color = palette.secondary, modifier = Modifier.testTag("pending-ask-reason"))
                 if (confirmingDiscardId == entry.id) {
                     Column(
                         Modifier.fillMaxWidth()

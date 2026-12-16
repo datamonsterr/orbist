@@ -166,36 +166,96 @@ fn a_configured_tailnet_node_is_preferred_to_loopback() {
     assert_eq!(service::nodes(false, false)[0][1], "loopback");
 }
 
+fn start_debug(folder: &Path, programs: &Path, traces: &Path) -> Service {
+    fs::create_dir_all(folder).expect("a state folder");
+    let log = fs::File::options()
+        .create(true)
+        .append(true)
+        .open(folder.join("service.log"))
+        .expect("a service log");
+    let programs = programs.to_string_lossy();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_orbist"))
+        .args([
+            "--debug",
+            "--headless",
+            "coordinator",
+            "--node",
+            "loopback",
+            "--tailnet",
+            "local",
+            "--port",
+            "0",
+            "--name",
+            "This computer",
+            "--state",
+        ])
+        .arg(folder)
+        .args(["--confine-programs", &programs])
+        .env("ORBIST_TRACE_DIR", traces)
+        .stdin(std::process::Stdio::null())
+        .stdout(log.try_clone().expect("stdout log"))
+        .stderr(log)
+        .spawn()
+        .expect("a debug service");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let socket = folder.join("local.sock");
+    while std::os::unix::net::UnixStream::connect(&socket).is_err() {
+        assert!(
+            child.try_wait().expect("child status").is_none(),
+            "debug service exited before answering"
+        );
+        assert!(Instant::now() < deadline, "debug service did not answer");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let id = child.id();
+    std::thread::spawn(move || child.wait());
+    Service(id)
+}
+
+fn run_debug_child(directory: &Path) -> anyhow::Result<()> {
+    let _guard = orbist_trace::start("desktop")?;
+    let home = Home::connect(directory, directory)?;
+    home.settle();
+    let workspace = LiveWorkspace::new(Rc::clone(&home));
+    assert!(workspace.ask("global", "test from the window"));
+    let asked = until(&home, |workspace| {
+        workspace
+            .deck("global")
+            .iter()
+            .any(|card| card.chip == Chip::RequiredAction)
+    });
+    asked
+        .decide(&asked.deck("global")[0], "Allow once", false)
+        .map_err(anyhow::Error::msg)?;
+    until(&home, |workspace| {
+        workspace.first_mates()[0].crew[0].state == CrewState::Landed
+    });
+    Ok(())
+}
+
+fn read_single_trace(traces: &Path) -> anyhow::Result<Vec<serde_json::Value>> {
+    let files = traces.read_dir()?.collect::<Result<Vec<_>, _>>()?;
+    assert_eq!(files.len(), 1);
+    let log = fs::read_to_string(files[0].path())?;
+    log.lines()
+        .map(serde_json::from_str)
+        .collect::<Result<Vec<serde_json::Value>, _>>()
+        .map_err(Into::into)
+}
+
 #[test]
 fn debug_window_collects_an_existing_services_turn() -> anyhow::Result<()> {
     const CHILD: &str = "ORBIST_TEST_TRACE_SERVICE";
     if let Some(directory) = std::env::var_os(CHILD) {
-        let _guard = orbist_trace::start("desktop")?;
-        let directory = Path::new(&directory);
-        let home = Home::connect(directory, directory)?;
-        home.settle();
-        let workspace = LiveWorkspace::new(Rc::clone(&home));
-        assert!(workspace.ask("global", "test from the window"));
-        let asked = until(&home, |workspace| {
-            workspace
-                .deck("global")
-                .iter()
-                .any(|card| card.chip == Chip::RequiredAction)
-        });
-        asked
-            .decide(&asked.deck("global")[0], "Allow once", false)
-            .map_err(anyhow::Error::msg)?;
-        until(&home, |workspace| {
-            workspace.first_mates()[0].crew[0].state == CrewState::Landed
-        });
-        return Ok(());
+        return run_debug_child(Path::new(&directory));
     }
 
     let folder = tempfile::tempdir()?;
     let data = folder.path().join("data");
     let bin = agent(folder.path());
     fs::write(bin.join("finish"), "")?;
-    let service = start(&data, &bin).expect("a new service");
+    let service_traces = folder.path().join("service-traces");
+    let service = start_debug(&data, &bin, &service_traces);
     let traces = folder.path().join("traces");
     let status = Command::new(std::env::current_exe()?)
         .args(["--exact", "debug_window_collects_an_existing_services_turn"])
@@ -203,13 +263,7 @@ fn debug_window_collects_an_existing_services_turn() -> anyhow::Result<()> {
         .env("ORBIST_TRACE_DIR", &traces)
         .status()?;
     assert!(status.success());
-    let files = traces.read_dir()?.collect::<Result<Vec<_>, _>>()?;
-    assert_eq!(files.len(), 1);
-    let log = fs::read_to_string(files[0].path())?;
-    let rows = log
-        .lines()
-        .map(serde_json::from_str)
-        .collect::<Result<Vec<serde_json::Value>, _>>()?;
+    let rows = read_single_trace(&traces)?;
     assert!(
         rows.iter()
             .any(|row| row["event"] == "chat.user"
@@ -226,6 +280,38 @@ fn debug_window_collects_an_existing_services_turn() -> anyhow::Result<()> {
         && row["fields"]["request"].is_string()
         && row["fields"]["request"] == desktop["fields"]["request"]));
     assert!(rows.iter().any(|row| row["event"] == "machine.snapshot"));
+    assert_eq!(rows.last().expect("trace closed")["event"], "process.exit");
+    Ok(())
+}
+
+#[test]
+fn debug_window_gets_trace_off_from_non_debug_service() -> anyhow::Result<()> {
+    const CHILD: &str = "ORBIST_TEST_TRACE_OFF_SERVICE";
+    if let Some(directory) = std::env::var_os(CHILD) {
+        return run_debug_child(Path::new(&directory));
+    }
+
+    let folder = tempfile::tempdir()?;
+    let data = folder.path().join("data");
+    let bin = agent(folder.path());
+    fs::write(bin.join("finish"), "")?;
+    let _service = start(&data, &bin).expect("a new service");
+    let traces = folder.path().join("traces");
+    let status = Command::new(std::env::current_exe()?)
+        .args([
+            "--exact",
+            "debug_window_gets_trace_off_from_non_debug_service",
+        ])
+        .env(CHILD, &data)
+        .env("ORBIST_TRACE_DIR", &traces)
+        .status()?;
+    assert!(status.success());
+    let rows = read_single_trace(&traces)?;
+    assert!(rows.iter().any(|row| {
+        row["event"] == "trace.off" && row["fields"]["reason"] == "service_not_debug"
+    }));
+    assert!(!rows.iter().any(|row| row["event"] == "chat.assistant"));
+    assert!(!rows.iter().any(|row| row["event"] == "service.request"));
     assert_eq!(rows.last().expect("trace closed")["event"], "process.exit");
     Ok(())
 }

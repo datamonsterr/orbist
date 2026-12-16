@@ -1,0 +1,263 @@
+package com.orbist.app
+
+import android.app.Application
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.test.core.app.ApplicationProvider
+import com.orbist.kit.JoinedMac
+import com.orbist.kit.PhoneReach
+import com.orbist.kit.PhoneRequest
+import com.orbist.kit.PhoneSession
+import com.orbist.kit.PhoneWords
+import com.orbist.kit.StandInComputer
+import com.orbist.kit.list
+import com.orbist.kit.text
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonPrimitive
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLooper
+import java.util.concurrent.TimeUnit
+
+@RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class, sdk = [35], qualifiers = "w411dp-h891dp-xxhdpi")
+class CoordinatorTasksTest {
+    @get:Rule val compose = createComposeRule()
+
+    private val context: Application = ApplicationProvider.getApplicationContext()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val mac = JoinedMac(listOf("192.168.1.20:47623"), "a".repeat(43), "phone-1", "Northstar")
+
+    @Before fun words() { PhoneWords.source = ResourceWords(context.resources, context.packageName) }
+    @After fun end() = scope.cancel()
+
+    private fun until(condition: () -> Boolean) = compose.waitUntil(10_000) {
+        ShadowLooper.idleMainLooper(500, TimeUnit.MILLISECONDS)
+        condition()
+    }
+
+    private fun taskJson(
+        id: String = "t1",
+        status: String = "active",
+        activity: String? = "running",
+        startedAt: Long? = 1_700_000_000_000L,
+        waitingCardId: String? = null,
+        continueOk: Boolean = false,
+        note: String = "",
+    ): Map<String, Any?> {
+        val map = mutableMapOf<String, Any?>(
+            "id" to id,
+            "key" to "p1-$id",
+            "projectId" to "project/1",
+            "kind" to "work",
+            "title" to "Garden club hero photo",
+            "goal" to "Garden club hero photo",
+            "status" to status,
+            "createdAt" to 1_700_000_000_000L,
+            "blockedBy" to emptyList<String>(),
+            "moves" to mapOf("start-task" to mapOf("ok" to false), "continue-task" to mapOf("ok" to continueOk)),
+            "flags" to mapOf("blocked" to (waitingCardId != null), "held" to false, "needsYou" to (waitingCardId != null), "ready" to continueOk),
+        )
+        if (startedAt != null) map["startedAt"] = startedAt
+        if (activity != null) map["activity"] = activity
+        if (waitingCardId != null) map["waitingCardId"] = waitingCardId
+        if (status == "active" && activity == "interrupted" && note.isNotEmpty()) map["problem"] = note
+        if (status == "done" && note.isNotEmpty()) map["outcomeSummary"] = note
+        return map
+    }
+
+    private fun boardJson(tasks: List<Map<String, Any?>>): JsonElement = StandInComputer.json(mapOf(
+        "seq" to 0,
+        "tasks" to tasks,
+        "projects" to listOf(mapOf("id" to "project/1", "key" to "p1", "name" to "Moonrise", "repo" to mapOf("name" to "Moonrise"))),
+        "links" to emptyList<Any>(),
+        "moves" to emptyMap<String, Any>(),
+    ))
+
+    private fun startCoordinator(served: MutableMap<String, JsonElement>): Pair<StandInComputer, PhoneSession> {
+        val computer = StandInComputer(served)
+        val session = PhoneSession(mac, { computer }, scope, "1.0.0", decoding = Dispatchers.Default)
+        val content = @Composable {
+            PhoneLook(dark = false) {
+                PhoneWorkspace(PhoneHome(context, scope, "1.0.0"), session, null)
+            }
+        }
+        compose.setContent(content)
+        session.start()
+        until { computer.sent.isNotEmpty() }
+        computer.welcome(seq = 0, catchUp = "reload", changes = listOf("orbist-workspace-v1", "orbist-keyed-asks-v1"), orbistPairingId = "pair-1")
+        until { computer.answer(StandInComputer.json(emptyList<Any>())); session.reach.value == PhoneReach.InReach }
+        return computer to session
+    }
+
+    @Test fun coordinatorCrewmateSteerIsTextOnlyAndContinueShowsAfterStop() {
+        val working = taskJson(id = "t1", status = "active", activity = "running")
+        val failed = taskJson(id = "t1", status = "active", activity = "interrupted", continueOk = true)
+        val crew = StandInComputer.json(mapOf(
+            "taskId" to "t1", "earlier" to 0, "revision" to "t1:1",
+            "lines" to listOf(mapOf("id" to "brief", "kind" to "brief", "text" to "Garden club hero photo")),
+        ))
+        val served = mutableMapOf(
+            PhoneRequest.`board`.raw to boardJson(listOf(working)),
+            PhoneRequest.`detail`.raw to StandInComputer.json(working),
+            PhoneRequest.`crew`.raw to crew,
+            PhoneRequest.`live`.raw to StandInComputer.json(mapOf("text" to "", "since" to 1_700_000_000_000L)),
+        )
+        val (computer, _) = startCoordinator(served)
+
+        compose.onNodeWithTag("tab-tasks").performClick()
+        compose.onNodeWithTag("task-t1").performClick()
+        compose.onNodeWithTag("record-tab-crewmate").performClick()
+        until { computer.answer(); compose.onAllNodesWithTag("steer-box").fetchSemanticsNodes().isNotEmpty() }
+
+        // Text-only steer: no photo picker on coordinator.
+        compose.onAllNodesWithTag("steer-photos").fetchSemanticsNodes().let { assertEquals(0, it.size) }
+
+        compose.onNodeWithTag("steer-box").performTextInput("  Keep caption short  ")
+        compose.onNodeWithTag("steer-task").assertIsEnabled().performClick()
+        until { computer.answer(); computer.invokes.any { it["channel"].text == PhoneRequest.`steer`.raw } }
+        val steerReq = computer.invokes.last { it["channel"].text == PhoneRequest.`steer`.raw }["args"].toString()
+        assertFalse("steer must not include images", steerReq.contains("images"))
+        assertTrue("steer must be trimmed", steerReq.contains("\"Keep caption short\""))
+
+        // Stop uses inf:task:interrupt, never stop-task.
+        until { computer.answer(); runCatching { compose.onNodeWithTag("crew-stop").assertIsEnabled() }.isSuccess }
+        compose.onNodeWithTag("crew-stop").performClick()
+        until { computer.answer(); computer.invokes.any { it["channel"].text == PhoneRequest.`interrupt`.raw } }
+        assertFalse(computer.invokes.any { it["args"].toString().contains("\"stop-task\"") })
+
+        // Transition to Failed: Steer disabled with reason, Continue visible on Crewmate tab.
+        served[PhoneRequest.`board`.raw] = boardJson(listOf(failed))
+        served[PhoneRequest.`detail`.raw] = StandInComputer.json(failed)
+        served[PhoneRequest.`live`.raw] = StandInComputer.json(mapOf("text" to "", "since" to null))
+        computer.frame("t" to "push", "seq" to 1, "channel" to "inf:tasks", "payload" to boardJson(listOf(failed)))
+        until { computer.answer(); compose.onAllNodesWithTag("continue-task").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("steer-task").assertIsNotEnabled()
+        compose.onNodeWithTag("continue-task").assertIsEnabled()
+        compose.onNodeWithTag("continue-task").performClick()
+        until { computer.answer(); computer.invokes.any { it["channel"].text == PhoneRequest.`run`.raw && it["args"].toString().contains("\"continue-task\"") } }
+    }
+
+    @Test fun coordinatorInfoTabDisablesDropWithReason() {
+        val failed = taskJson(id = "t1", status = "active", activity = "interrupted", continueOk = true, note = "Paused")
+        val served = mutableMapOf(
+            PhoneRequest.`board`.raw to boardJson(listOf(failed)),
+            PhoneRequest.`detail`.raw to StandInComputer.json(failed),
+        )
+        val (computer, _) = startCoordinator(served)
+
+        compose.onNodeWithTag("tab-tasks").performClick()
+        compose.onNodeWithTag("task-t1").performClick()
+        until { computer.answer(); compose.onAllNodesWithTag("drop-task").fetchSemanticsNodes().isNotEmpty() }
+
+        compose.onNodeWithTag("drop-task").assertIsNotEnabled()
+        compose.onNodeWithText(context.getString(R.string.task_control_drop_unsupported)).assertIsDisplayed()
+        compose.onNodeWithTag("continue-task").assertIsEnabled()
+    }
+
+    @Test fun coordinatorLongPressDisablesPinAndDropWithReason() {
+        val working = taskJson(id = "t1", status = "active", activity = "running")
+        val served = mutableMapOf(PhoneRequest.`board`.raw to boardJson(listOf(working)))
+        startCoordinator(served)
+
+        compose.onNodeWithTag("tab-tasks").performClick()
+        compose.onNodeWithTag("task-t1").performTouchInput { longClick() }
+        compose.onNodeWithTag("row-move-pin").assertIsNotEnabled()
+        compose.onNodeWithTag("row-move-drop").assertIsNotEnabled()
+        compose.onAllNodesWithText(context.getString(R.string.task_control_action_unsupported))[0].assertIsDisplayed()
+    }
+
+    @Test fun coordinatorAskingShowCardUsesLocalCardAndDisablesMissingCard() {
+        val asking = taskJson(id = "t1", status = "active", activity = "idle", waitingCardId = "c1")
+        val card = mapOf("id" to "c1", "taskId" to "t1", "author" to "firstmate", "title" to "Question", "body" to "<p>Pick one</p>", "createdAt" to 0, "actions" to emptyList<Any>())
+        val served = mutableMapOf(
+            PhoneRequest.`board`.raw to boardJson(listOf(asking)),
+            PhoneRequest.`detail`.raw to StandInComputer.json(asking),
+            "inf:cards:list" to StandInComputer.json(emptyList<Any>()),
+        )
+        val (computer, _) = startCoordinator(served)
+
+        compose.onNodeWithTag("tab-tasks").performClick()
+        compose.onNodeWithTag("task-t1").performClick()
+        until { computer.answer(); compose.onAllNodesWithTag("show-card").fetchSemanticsNodes().isNotEmpty() }
+        // Card c1 is not in liveCards -> show-card is disabled with unavailable reason.
+        compose.onNodeWithTag("show-card").assertIsNotEnabled()
+        compose.onNodeWithTag("card-unavailable-reason").assertIsDisplayed()
+
+        // Push card c1 -> show-card becomes enabled and opens c1 without inf:task:run show-card.
+        served["inf:cards:list"] = StandInComputer.json(listOf(card))
+        computer.frame("t" to "push", "seq" to 1, "channel" to "inf:cards", "payload" to StandInComputer.json(listOf(card)))
+        until { computer.answer(); compose.onAllNodesWithTag("card-unavailable-reason").fetchSemanticsNodes().isEmpty() }
+        compose.onNodeWithTag("show-card").assertIsEnabled().performClick()
+        assertFalse(computer.invokes.any { it["args"].toString().contains("\"show-card\"") })
+    }
+
+    @Test fun coordinatorRemovedTaskDisablesStaleControls() {
+        val working = taskJson(id = "t1", status = "active", activity = "running")
+        val served = mutableMapOf(
+            PhoneRequest.`board`.raw to boardJson(listOf(working)),
+            PhoneRequest.`detail`.raw to StandInComputer.json(working),
+        )
+        val (computer, _) = startCoordinator(served)
+
+        compose.onNodeWithTag("tab-tasks").performClick()
+        compose.onNodeWithTag("task-t1").performClick()
+        compose.onNodeWithTag("record-tab-crewmate").performClick()
+        until { computer.answer(); compose.onAllNodesWithTag("crew-stop").fetchSemanticsNodes().isNotEmpty() && computer.invokes.any { it["channel"].text == PhoneRequest.`detail`.raw } }
+        computer.answer()
+        compose.waitForIdle()
+
+        // Remove task from coordinator: detail fails and board no longer lists t1.
+        served[PhoneRequest.`board`.raw] = boardJson(emptyList())
+        served.remove(PhoneRequest.`detail`.raw)
+        computer.frame("t" to "push", "seq" to 1, "channel" to "inf:tasks", "payload" to boardJson(emptyList()))
+        until {
+            computer.answer()
+            compose.onAllNodesWithTag("task-removed").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithTag("crew-stop").assertIsNotEnabled()
+        compose.onNodeWithTag("steer-task").assertIsNotEnabled()
+    }
+
+    @Test @Config(qualifiers = "w640dp-h360dp-land-xxhdpi", fontScale = 1.35f)
+    fun coordinatorCompactLandscapeAndLargeTextKeepControlsReachable() {
+        val working = taskJson(id = "t1", status = "active", activity = "running")
+        val served = mutableMapOf(
+            PhoneRequest.`board`.raw to boardJson(listOf(working)),
+            PhoneRequest.`detail`.raw to StandInComputer.json(working),
+        )
+        val (computer, _) = startCoordinator(served)
+
+        compose.onNodeWithTag("tab-tasks").performClick()
+        compose.onNodeWithTag("task-t1").performClick()
+        compose.onNodeWithTag("record-tab-crewmate").assertIsDisplayed().performClick()
+        until { computer.answer(); compose.onAllNodesWithTag("steer-box").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("steer-box").assertIsDisplayed()
+        compose.onNodeWithTag("steer-task").assertIsDisplayed()
+        compose.onNodeWithTag("crew-stop").assertIsDisplayed()
+    }
+}

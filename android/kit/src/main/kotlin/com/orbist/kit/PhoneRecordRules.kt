@@ -632,6 +632,21 @@ object PhoneRecord {
         CrewState.closed -> null
     }
 
+    /** Whether Steer is allowed on this task (coordinator: active Working/Asking with startedAt != null). */
+    fun canSteer(task: PhoneTask, coordinator: Boolean = false): Boolean =
+        if (coordinator) task.status == "active" && task.startedAt != null && task.activity != "interrupted" && task.activity != "stopping"
+        else task.status != "done" && task.status != "dropped"
+
+    /** Whether Crew Stop (interrupt) is allowed on this task (coordinator: active Working). */
+    fun canStop(task: PhoneTask, live: PhoneCrewLive? = null, coordinator: Boolean = false): Boolean =
+        if (coordinator) task.status == "active" && task.activity == "running"
+        else crewState(task, live) == CrewState.working
+
+    /** Whether Continue is allowed on this task (coordinator: active interrupted with continue-task move ok). */
+    fun canContinue(task: PhoneTask, coordinator: Boolean = false): Boolean =
+        if (coordinator) task.status == "active" && task.activity == "interrupted" && task.moves?.get("continue-task")?.ok == true
+        else bar(task)?.let { it.next == Next.`continue` && !it.blocked } == true
+
     /** How long the turn has run: `42s`, `3m 05s`, `1h 07m`. */
     fun elapsed(ms: Double): String {
         val seconds = max(0L, floor(ms / 1000).toLong())

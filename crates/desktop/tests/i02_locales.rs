@@ -29,6 +29,7 @@ fn views() -> Vec<PathBuf> {
 struct Literal {
     text: String,
     translated: bool,
+    trace_reason: bool,
     line: usize,
 }
 
@@ -77,9 +78,11 @@ fn literals(source: &str) -> Vec<Literal> {
                 c => text.push(c),
             }
         }
+        let before = source[..start].trim_end();
         found.push(Literal {
             text,
-            translated: source[..start].trim_end().ends_with("tr!("),
+            translated: before.ends_with("tr!("),
+            trace_reason: before.ends_with("orbist_trace::skip!("),
             line: source[..start].matches('\n').count() + 1,
         });
     }
@@ -148,7 +151,9 @@ fn views_show_no_text_that_bypasses_the_locale_files() {
         for literal in literals(&source) {
             let known = english.contains_key(&literal.text);
             let skipped = !literal.translated
-                && (!prose(&literal.text) || allowed.contains(literal.text.as_str()));
+                && (literal.trace_reason
+                    || !prose(&literal.text)
+                    || allowed.contains(literal.text.as_str()));
             if !known && !skipped {
                 let name = path.strip_prefix(root("")).expect("inside the crate");
                 missing.push(format!(
@@ -175,4 +180,16 @@ fn every_translation_answers_an_english_key_with_the_same_placeholders() {
     for (key, value) in &english {
         assert_eq!(key, value);
     }
+}
+
+#[test]
+fn only_trace_skip_reasons_escape_the_view_text_check() {
+    let found = literals(
+        "orbist_trace::skip!(\n    \"Render only; callers record changes\"\n);\ndiv().child(\"Tailscale is down\");",
+    );
+    let flags: Vec<(bool, bool)> = found
+        .iter()
+        .map(|literal| (literal.trace_reason, prose(&literal.text)))
+        .collect();
+    assert_eq!(flags, [(true, true), (false, true)]);
 }

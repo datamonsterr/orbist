@@ -6111,6 +6111,7 @@ dependencies = [
  "orbist-engine",
  "orbist-fleet",
  "orbist-headless",
+ "orbist-net",
  "orbist-protocol",
  "orbist-routing",
  "orbist-store",
@@ -6124,6 +6125,7 @@ dependencies = [
  "serde_json",
  "strum_macros",
  "tempfile",
+ "tokio",
  "tray-icon",
 ]
 
@@ -6277,6 +6279,7 @@ dependencies = [
  "hyper-util",
  "orbist-fleet",
  "orbist-protocol",
+ "orbist-trace",
  "rand 0.10.5",
  "rcgen",
  "russh",

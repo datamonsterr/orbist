@@ -37,6 +37,30 @@ fn serve_local_api(name: &str, status: &'static str, body: &'static str) -> Path
     path
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn a_hung_daemon_times_out_and_the_connection_is_released() {
+    let path = std::env::temp_dir().join(format!("orbist-hung-{}.sock", std::process::id()));
+    std::fs::remove_file(&path).ok();
+    let listener = UnixListener::bind(&path).unwrap();
+    let server = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut buffer = [0; 1024];
+        loop {
+            if stream.read(&mut buffer).await.unwrap() == 0 {
+                return;
+            }
+        }
+    });
+    let api = LocalApi::new(path);
+    let result = tokio::time::timeout(std::time::Duration::from_millis(200), api.status()).await;
+    assert!(result.is_err());
+    tokio::time::timeout(std::time::Duration::from_secs(5), server)
+        .await
+        .unwrap()
+        .unwrap();
+}
+
 fn identity(name: &str, tailnet: &str) -> PeerIdentity {
     PeerIdentity {
         node_key: NodeKey(format!("node-{name}")),
@@ -89,6 +113,38 @@ async fn whois_for_an_unknown_address_reports_the_status() {
         .whois(SocketAddr::from(([10, 0, 0, 1], 1)))
         .await;
     assert!(matches!(result, Err(LocalApiError::Status(404))));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn status_reads_this_device_address_and_identity() {
+    let socket = serve_local_api(
+        "status-ok",
+        "200 OK",
+        r#"{"Self":{"ID":"nSelf","DNSName":"desk.acme.ts.net.","TailscaleIPs":["100.64.0.9"]}}"#,
+    );
+    let status = LocalApi::new(socket).status().await.unwrap();
+    assert_eq!(status.address, std::net::IpAddr::from([100, 64, 0, 9]));
+    assert_eq!(
+        status.identity,
+        PeerIdentity {
+            node_key: NodeKey("nSelf".into()),
+            tailnet_id: TailnetId("acme.ts.net".into()),
+            device_name: "desk".into(),
+        }
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn status_without_addresses_reports_no_address() {
+    let socket = serve_local_api(
+        "status-empty",
+        "200 OK",
+        r#"{"Self":{"ID":"","DNSName":"","TailscaleIPs":[]}}"#,
+    );
+    let result = LocalApi::new(socket).status().await;
+    assert!(matches!(result, Err(LocalApiError::NoAddress)));
 }
 
 struct LoopbackNode {

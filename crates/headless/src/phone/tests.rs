@@ -1162,6 +1162,35 @@ async fn tasks_search_detail_crewmate_live_and_state_guards() -> anyhow::Result<
         invoke(&mut ws, 10, "inf:task:interrupt", json!([photo_task_id])).await["ok"],
         false
     );
+    let lit_id = lit_task["id"].as_str().unwrap().to_owned();
+    let finish_id = lit_id.clone();
+    home.service.run_with_service(move |coordinator, _| {
+        orbist_engine::work::finish_task(
+            coordinator,
+            &orbist_domain::tasks::TaskId(finish_id),
+            None,
+        )
+        .unwrap();
+    });
+    let landed_detail = invoke(&mut ws, 13, "inf:tasks:detail", json!([lit_id])).await;
+    assert_eq!(landed_detail["value"]["status"], "done");
+    assert_eq!(landed_detail["value"]["moves"]["start-task"]["ok"], false);
+    assert_eq!(
+        landed_detail["value"]["moves"]["continue-task"]["ok"],
+        false
+    );
+    assert_eq!(landed_detail["value"]["flags"]["ready"], false);
+    for move_name in ["continue-task", "start-task", "start-again", "bad-move"] {
+        assert_eq!(
+            invoke(&mut ws, 14, "inf:task:run", json!([lit_id, move_name])).await["ok"],
+            false,
+            "landed task must refuse {move_name}"
+        );
+    }
+
+    assert_eq!(detail["value"]["moves"]["start-task"]["ok"], false);
+    assert_eq!(detail["value"]["moves"]["continue-task"]["ok"], true);
+    assert_eq!(detail["value"]["flags"]["ready"], true);
     assert_eq!(
         invoke(
             &mut ws,
@@ -1249,6 +1278,122 @@ async fn tasks_search_detail_crewmate_live_and_state_guards() -> anyhow::Result<
     assert_eq!(
         invoke(&mut active_ws, 6, "inf:task:interrupt", json!([active_id])).await["value"]["ok"],
         true
+    );
+    let stopped_task = {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let tasks = board(&mut active_ws).await;
+            if let Some(t) = tasks
+                .iter()
+                .find(|t| t["id"] == active_id && t["activity"] == "interrupted")
+            {
+                break t.clone();
+            }
+            assert!(Instant::now() < deadline, "{tasks:?}");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    assert_eq!(stopped_task["moves"]["continue-task"]["ok"], true);
+    assert_eq!(stopped_task["moves"]["start-task"]["ok"], false);
+    assert_eq!(stopped_task["flags"]["ready"], true);
+    assert_eq!(
+        invoke(
+            &mut active_ws,
+            7,
+            "inf:task:steer",
+            json!([active_id, "too late"])
+        )
+        .await["ok"],
+        false
+    );
+    assert_eq!(
+        invoke(&mut active_ws, 8, "inf:task:interrupt", json!([active_id])).await["ok"],
+        false
+    );
+    assert_eq!(
+        invoke(
+            &mut active_ws,
+            9,
+            "inf:task:run",
+            json!([active_id, "start-task"])
+        )
+        .await["value"]["ok"],
+        true
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn approvals_are_refused_and_asking_task_rejects_working_only_steer() -> anyhow::Result<()> {
+    let home = Home::start(Some("read line\nexec /bin/sleep 30\n"));
+    let mut ws = Handset::new().native(&home).await;
+    assert_eq!(
+        invoke(
+            &mut ws,
+            1,
+            "inf:converse",
+            json!([{"text":"needs approval","images":[],"key":"appr-1"}])
+        )
+        .await["value"]["ok"],
+        true
+    );
+    let task_id = {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let tasks = board(&mut ws).await;
+            if let Some(t) = tasks.iter().find(|t| t["activity"] == "running") {
+                break t["id"].as_str().unwrap().to_owned();
+            }
+            assert!(Instant::now() < deadline, "{tasks:?}");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    let approval_task = task_id.clone();
+    home.service.run_with_service(move |coordinator, _| {
+        let ask = orbist_engine::execution::Ask {
+            tool: "request_approval".to_owned(),
+            detail: "Run rm -rf".to_owned(),
+        };
+        orbist_engine::desktop::request_approval(coordinator, &approval_task, &ask).unwrap();
+    });
+
+    let cards = invoke(&mut ws, 2, "inf:cards:list", json!([])).await["value"]
+        .as_array()
+        .cloned()
+        .unwrap();
+    let card_id = cards
+        .iter()
+        .find(|c| c["taskId"] == task_id && c["title"] == "Approval")
+        .expect("approval card")["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    assert_eq!(
+        invoke(&mut ws, 3, "inf:cards:reply", json!([card_id, "approve"])).await["ok"],
+        false
+    );
+    assert_eq!(
+        invoke(&mut ws, 4, "inf:cards:act", json!([card_id, "approve"])).await["ok"],
+        false
+    );
+    assert_eq!(
+        invoke(&mut ws, 5, "inf:task:steer", json!([task_id, "proceed"])).await["ok"],
+        false
+    );
+    assert_eq!(
+        invoke(&mut ws, 6, "inf:task:interrupt", json!([task_id])).await["ok"],
+        false
+    );
+    assert_eq!(
+        invoke(
+            &mut ws,
+            7,
+            "inf:task:run",
+            json!([task_id, "continue-task"])
+        )
+        .await["ok"],
+        false
     );
     Ok(())
 }

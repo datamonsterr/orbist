@@ -116,6 +116,11 @@ impl Caller {
         }
     }
 
+    pub(crate) const fn is_phone(&self) -> bool {
+        orbist_trace::skip!("Pure caller role check for phone-scoped keyed idempotency");
+        matches!(self.role, Some(Role::Phone))
+    }
+
     fn permits(&self, request: &Request) -> bool {
         self.role.is_none_or(|role| permits(role, request))
     }

@@ -337,6 +337,7 @@ impl Service {
         reply: oneshot::Sender<LocalReply>,
         caller: &cloud::Caller,
     ) {
+        orbist_trace::skip!("Callers trace service requests through service::trace");
         if request.is_cloud()
             || matches!(&request,LocalRequest::Keyed{request,..} if request.is_cloud())
         {
@@ -386,7 +387,7 @@ impl Service {
                     .map_or_else(|error| refused(&error), LocalReply::Output),
                 Err(error) => refused(&error),
             },
-            request => self.answer(home, request),
+            request => self.answer(home, request, caller.is_phone()),
         };
         self.advance(home);
         reply.send(answered).ok();
@@ -427,7 +428,13 @@ impl Service {
         }
     }
 
-    fn once(&mut self, home: &mut Coordinator, key: &str, request: LocalRequest) -> LocalReply {
+    fn once(
+        &mut self,
+        home: &mut Coordinator,
+        key: &str,
+        request: LocalRequest,
+        is_phone: bool,
+    ) -> LocalReply {
         orbist_trace::skip!("Service::handle_as traces keyed requests through service.request");
         if matches!(
             request,
@@ -440,13 +447,17 @@ impl Service {
         ) {
             return refused(&"this request must be sent directly");
         }
-        let Ok(encoded) = serde_json::to_vec(&request) else {
-            return refused(&"the request could not be encoded");
+        let digest = if is_phone {
+            let Ok(encoded) = serde_json::to_vec(&request) else {
+                return refused(&"the request could not be encoded");
+            };
+            Some(base64::Engine::encode(
+                &base64::engine::general_purpose::URL_SAFE_NO_PAD,
+                <sha2::Sha256 as sha2::Digest>::digest(&encoded),
+            ))
+        } else {
+            None
         };
-        let digest = base64::Engine::encode(
-            &base64::engine::general_purpose::URL_SAFE_NO_PAD,
-            <sha2::Sha256 as sha2::Digest>::digest(&encoded),
-        );
         let key = format!("keyed/{key}");
         let mut applied: Vec<Record> = match home.records(Scope::Engine) {
             Ok(records) => records
@@ -456,6 +467,9 @@ impl Service {
             Err(error) => return refused(&error),
         };
         if let Some(existing) = applied.iter().find(|record| record.key == key) {
+            let Some(digest) = digest.as_deref() else {
+                return LocalReply::Done;
+            };
             return match existing.value.as_str() {
                 Some(held) if held == digest => LocalReply::Done,
                 None if existing.value.is_null() => match request {
@@ -463,7 +477,7 @@ impl Service {
                         request: ref req_id,
                         ..
                     }) if matches!(work::receipt_exists(home, PRINCIPAL, req_id), Ok(true)) => {
-                        self.answer(home, request)
+                        self.answer(home, request, is_phone)
                     }
                     _ => refused(&"this key already names another request"),
                 },
@@ -471,7 +485,7 @@ impl Service {
             };
         }
         self.batch.begin();
-        let reply = self.answer(home, request);
+        let reply = self.answer(home, request, is_phone);
         crash_point();
         let mut changes = self.batch.take();
         if !matches!(reply, LocalReply::Refused { .. }) {
@@ -491,7 +505,7 @@ impl Service {
                 scope: Scope::Engine,
                 key,
                 updated_at: next,
-                value: Value::String(digest),
+                value: digest.map_or(Value::Null, Value::String),
             }));
         }
         match home.commit_with(None, &changes) {
@@ -500,14 +514,20 @@ impl Service {
         }
     }
 
-    fn answer(&mut self, home: &mut Coordinator, request: LocalRequest) -> LocalReply {
+    fn answer(
+        &mut self,
+        home: &mut Coordinator,
+        request: LocalRequest,
+        is_phone: bool,
+    ) -> LocalReply {
+        orbist_trace::skip!("Callers trace dispatched local requests through service::trace");
         match request {
             LocalRequest::Tools { agent } => {
                 tools::offered(home, &agent).map_or_else(|error| refused(&error), LocalReply::Tools)
             }
             LocalRequest::Tool { name, .. } => refused(&format!("{name} was not routed")),
             LocalRequest::Submit(command) => submit(home, &command),
-            LocalRequest::Keyed { key, request } => self.once(home, &key, *request),
+            LocalRequest::Keyed { key, request } => self.once(home, &key, *request, is_phone),
             LocalRequest::Select { target } => done(work::select(home, PRINCIPAL, target)),
             LocalRequest::Answer {
                 task,
@@ -682,7 +702,7 @@ fn retry(home: &mut Coordinator, task: &str) -> LocalReply {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::{net::SocketAddr, panic::AssertUnwindSafe, path::Path};
 
     use orbist_protocol::{NodeKey, PeerIdentity, TailnetId};
@@ -691,7 +711,7 @@ mod tests {
     use super::*;
     use crate::staged::Staged;
 
-    pub(super) fn open(folder: &Path) -> (Coordinator, Service) {
+    pub(crate) fn open(folder: &Path) -> (Coordinator, Service) {
         open_with(folder, cloud::Runtime::default())
     }
 
@@ -727,6 +747,17 @@ mod tests {
             key: key.to_owned(),
             request: Box::new(request),
         }
+    }
+
+    pub(super) fn call_as(
+        home: &mut Coordinator,
+        service: &mut Service,
+        request: LocalRequest,
+        caller: &cloud::Caller,
+    ) -> LocalReply {
+        let (reply, mut answered) = oneshot::channel();
+        service.handle_as(home, request, reply, caller);
+        answered.try_recv().unwrap()
     }
 
     pub(super) fn call(
@@ -807,9 +838,10 @@ mod tests {
     }
 
     #[test]
-    fn null_keyed_record_refuses_different_request_and_eviction_keeps_receipt() {
+    fn phone_null_keyed_record_refuses_different_request_and_eviction_keeps_receipt() {
         let folder = tempfile::tempdir().unwrap();
         let (mut home, mut service) = open(folder.path());
+        let phone = cloud::Caller::remote("pair1", orbist_protocol::Role::Phone);
         home.commit_with(
             None,
             &[Change::Put(Record {
@@ -828,7 +860,7 @@ mod tests {
             },
         );
         assert!(matches!(
-            call(&mut home, &mut service, stop),
+            call_as(&mut home, &mut service, stop, &phone),
             LocalReply::Refused { .. }
         ));
 
@@ -841,7 +873,7 @@ mod tests {
             }),
         );
         assert!(matches!(
-            call(&mut home, &mut service, unreceipted),
+            call_as(&mut home, &mut service, unreceipted, &phone),
             LocalReply::Refused { .. }
         ));
 
@@ -850,10 +882,11 @@ mod tests {
             target: orbist_domain::projects::NavigationTarget::Global,
             capture: orbist_protocol::Capture::Typed("durable ask".to_owned()),
         };
-        let first = call(
+        let first = call_as(
             &mut home,
             &mut service,
             keyed("pair1-ask1", LocalRequest::Submit(ask_cmd.clone())),
+            &phone,
         );
         let LocalReply::Accepted { task } = first else {
             panic!("expected Accepted, got {first:?}");
@@ -876,14 +909,15 @@ mod tests {
             );
         }
 
-        let replay = call(
+        let replay = call_as(
             &mut home,
             &mut service,
             keyed("pair1-ask1", LocalRequest::Submit(ask_cmd)),
+            &phone,
         );
         assert_eq!(replay, LocalReply::Accepted { task });
 
-        let changed = call(
+        let changed = call_as(
             &mut home,
             &mut service,
             keyed(
@@ -894,8 +928,62 @@ mod tests {
                     capture: orbist_protocol::Capture::Typed("changed ask".to_owned()),
                 }),
             ),
+            &phone,
         );
         assert!(matches!(changed, LocalReply::Refused { .. }));
+    }
+
+    #[test]
+    fn generic_keyed_requests_preserve_null_record_and_avoid_secret_digests() {
+        let folder = tempfile::tempdir().unwrap();
+        let (mut home, mut service) = open(folder.path());
+        home.commit_with(
+            None,
+            &[Change::Put(Record {
+                scope: Scope::Engine,
+                key: "keyed/generic-null".to_owned(),
+                updated_at: 1,
+                value: Value::Null,
+            })],
+        )
+        .unwrap();
+
+        let replay = call(
+            &mut home,
+            &mut service,
+            keyed(
+                "generic-null",
+                LocalRequest::Stop {
+                    task: "t1".to_owned(),
+                },
+            ),
+        );
+        assert_eq!(replay, LocalReply::Done);
+
+        let save = call(
+            &mut home,
+            &mut service,
+            keyed(
+                "save-secret",
+                LocalRequest::SaveSecret {
+                    name: "API_KEY".to_owned(),
+                    use_note: "secret-value".to_owned(),
+                },
+            ),
+        );
+        assert_eq!(save, LocalReply::Done);
+
+        let records = home.records(Scope::Engine).unwrap();
+        let generic = records
+            .iter()
+            .find(|r| r.key == "keyed/generic-null")
+            .unwrap();
+        assert!(generic.value.is_null());
+        let secret = records
+            .iter()
+            .find(|r| r.key == "keyed/save-secret")
+            .unwrap();
+        assert!(secret.value.is_null(), "secret keyed record must stay null");
     }
 }
 

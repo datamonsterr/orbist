@@ -75,7 +75,7 @@ pub use inbox::{
 };
 pub use intake::{
     Receipt, SubmitError, Task, Turn, TurnKind, Unusable, draft, history, receipt_exists, submit,
-    submit_at, tasks,
+    submit_at, tasks, turns_for_targets,
 };
 pub use integrations::{
     Health, Integration, IntegrationError, Reachable, configure_integration, enable_action,

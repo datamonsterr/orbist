@@ -244,6 +244,27 @@ pub fn history(home: &Coordinator, target: NavigationTarget) -> Result<Vec<Turn>
     journal::list(home, &format!("turn/{}/", target.conversation().0))
 }
 
+pub fn turns_for_targets(
+    home: &Coordinator,
+    targets: &[NavigationTarget],
+) -> Result<Vec<Turn>, ReplicaError> {
+    orbist_trace::skip!("Read-only single-pass lookup of conversation turns for selected targets");
+    if targets.is_empty() {
+        return Ok(Vec::new());
+    }
+    let prefixes: Vec<String> = targets
+        .iter()
+        .map(|target| format!("turn/{}/", target.conversation().0))
+        .collect();
+    let mut turns = Vec::new();
+    for record in home.records(orbist_store::Scope::Engine)? {
+        if prefixes.iter().any(|prefix| record.key.starts_with(prefix)) {
+            turns.push(serde_json::from_value(record.value)?);
+        }
+    }
+    Ok(turns)
+}
+
 fn save_draft(
     home: &mut Coordinator,
     target: NavigationTarget,

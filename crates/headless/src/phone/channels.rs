@@ -56,23 +56,27 @@ struct Meta {
 }
 
 impl Meta {
-    fn for_scope(home: &Coordinator, view: &PhoneView, scope: Option<&str>) -> Self {
-        orbist_trace::skip!("Collects read-only metadata for scoped projects in phone views");
-        let mut created_at = HashMap::new();
-        let mut full_text = HashMap::new();
-        for project in view
+    fn for_scope(
+        home: &Coordinator,
+        view: &PhoneView,
+        scope: Option<&str>,
+    ) -> Result<Self, String> {
+        orbist_trace::skip!("Collects read-only metadata for scoped projects in one pass");
+        let targets: Vec<NavigationTarget> = view
             .projects
             .iter()
             .filter(|project| scope.is_none_or(|id| project.id == id))
+            .map(|project| project.target)
+            .collect();
+        let mut created_at = HashMap::new();
+        let mut full_text = HashMap::new();
+        for turn in orbist_engine::work::turns_for_targets(home, &targets)
+            .map_err(|error| error.to_string())?
         {
-            if let Ok(turns) = orbist_engine::work::history(home, project.target) {
-                for turn in turns {
-                    if let Some(ms) = turn.received_at_ms {
-                        created_at.insert(turn.task.0.clone(), ms);
-                    }
-                    full_text.insert(turn.task.0, turn.text);
-                }
+            if let Some(ms) = turn.received_at_ms {
+                created_at.insert(turn.task.0.clone(), ms);
             }
+            full_text.insert(turn.task.0, turn.text);
         }
         let mut waiting_card = HashMap::new();
         for card in &view.cards {
@@ -85,15 +89,15 @@ impl Meta {
             .iter()
             .map(|row| (row.task.clone(), row.project.clone()))
             .collect();
-        Self {
+        Ok(Self {
             created_at,
             full_text,
             waiting_card,
             task_project,
-        }
+        })
     }
 
-    fn for_task(home: &Coordinator, view: &PhoneView, task_id: &str) -> Self {
+    fn for_task(home: &Coordinator, view: &PhoneView, task_id: &str) -> Result<Self, String> {
         orbist_trace::skip!("Collects read-only metadata for a single task's project");
         let project = view
             .tasks
@@ -134,7 +138,7 @@ fn task_with_meta(
         CrewStatus::Working | CrewStatus::Asking | CrewStatus::Failed => "active",
         CrewStatus::Landed => "done",
     };
-    let retry = matches!(row.status, CrewStatus::Failed | CrewStatus::Landed);
+    let retry = row.status == CrewStatus::Failed;
     let mut obj = serde_json::Map::new();
     obj.insert("id".into(), json!(row.task));
     obj.insert("key".into(), json!(task_key(&row.project, &row.task)));
@@ -304,7 +308,7 @@ fn read_conversation(
                 ProjectScope::Project(id) => Some(id),
                 ProjectScope::Missing => return Ok(Value::Null),
             };
-            let meta = Meta::for_scope(home, view, scope);
+            let meta = Meta::for_scope(home, view, scope)?;
             let mut ordered: Vec<(u64, &PhoneTask)> = view
                 .tasks
                 .iter()
@@ -370,7 +374,7 @@ fn read_conversation(
                     Some((at, id))
                 }
             };
-            let meta = Meta::for_scope(home, view, scope);
+            let meta = Meta::for_scope(home, view, scope)?;
             let mut ordered: Vec<(u64, &PhoneTask)> = view
                 .tasks
                 .iter()
@@ -416,7 +420,7 @@ fn read_task(
     let first = args.first().unwrap_or(&Value::Null);
     match channel {
         "inf:tasks:board" => {
-            let meta = Meta::for_scope(home, view, None);
+            let meta = Meta::for_scope(home, view, None)?;
             let projects = view
                 .projects
                 .iter()
@@ -438,7 +442,7 @@ fn read_task(
         }
         "inf:tasks:detail" => {
             let row = find_task(view, first)?;
-            let meta = Meta::for_task(home, view, &row.task);
+            let meta = Meta::for_task(home, view, &row.task)?;
             let log = desktop::turns(home, &row.task)
                 .map_err(|e| e.to_string())?
                 .into_iter()
@@ -466,7 +470,7 @@ fn read_task(
             if needle.is_empty() {
                 return Ok(json!([]));
             }
-            let meta = Meta::for_scope(home, view, None);
+            let meta = Meta::for_scope(home, view, None)?;
             let found = view
                 .tasks
                 .iter()
@@ -489,7 +493,7 @@ fn read_task(
                 return Err("invalid crewmate arguments".into());
             }
             let row = find_task(view, first)?;
-            let meta = Meta::for_task(home, view, &row.task);
+            let meta = Meta::for_task(home, view, &row.task)?;
             let turns = desktop::turns(home, &row.task).map_err(|e| e.to_string())?;
             let mut lines = vec![json!({
                 "id": "brief",
@@ -548,7 +552,7 @@ fn read(
             read_conversation(home, view, channel, args)?
         }
         "inf:feed:recent" => {
-            let meta = Meta::for_scope(home, view, None);
+            let meta = Meta::for_scope(home, view, None)?;
             Value::Array(
                 view.activity
                     .iter()
@@ -616,6 +620,14 @@ fn message(view: &PhoneView, first: &Value, key: String) -> Result<PhoneRequest,
     })
 }
 
+fn task_row<'a>(view: &'a PhoneView, task: &str) -> Result<&'a PhoneTask, String> {
+    orbist_trace::skip!("Pure lookup of a task row in the phone view");
+    view.tasks
+        .iter()
+        .find(|r| r.task == task)
+        .ok_or_else(|| "unknown task".to_owned())
+}
+
 fn write(
     view: &PhoneView,
     channel: &str,
@@ -646,12 +658,8 @@ fn write(
     let second = args.get(1).unwrap_or(&Value::Null);
     Ok(match channel {
         "inf:task:steer" if args.len() == 2 => {
-            let row = view
-                .tasks
-                .iter()
-                .find(|r| r.task == task)
-                .ok_or("unknown task")?;
-            if !matches!(row.status, CrewStatus::Working | CrewStatus::Asking) || row.started == 0 {
+            let row = task_row(view, &task)?;
+            if row.status != CrewStatus::Working || row.started == 0 {
                 return Err("task is not active".into());
             }
             PhoneRequest::Steer {
@@ -665,26 +673,21 @@ fn write(
             }
         }
         "inf:task:interrupt" if args.len() == 1 => {
-            let row = view
-                .tasks
-                .iter()
-                .find(|r| r.task == task)
-                .ok_or("unknown task")?;
-            if row.status != CrewStatus::Working {
+            let row = task_row(view, &task)?;
+            if row.status != CrewStatus::Working || row.started == 0 {
                 return Err("task is not running".into());
             }
             PhoneRequest::Stop { key, task }
         }
         "inf:task:run"
             if args.len() == 2
-                && matches!(second.as_str(), Some("continue-task" | "start-again")) =>
+                && matches!(
+                    second.as_str(),
+                    Some("start-task" | "continue-task" | "start-again")
+                ) =>
         {
-            let row = view
-                .tasks
-                .iter()
-                .find(|r| r.task == task)
-                .ok_or("unknown task")?;
-            if !matches!(row.status, CrewStatus::Failed | CrewStatus::Landed) {
+            let row = task_row(view, &task)?;
+            if row.status != CrewStatus::Failed {
                 return Err("task cannot continue".into());
             }
             PhoneRequest::Continue { key, task }
@@ -754,5 +757,75 @@ pub(super) fn invoke(
         PhoneReply::Done | PhoneReply::Accepted { .. } => Ok(json!({"ok": true})),
         PhoneReply::PushKept { kept } => Ok(json!({"kept": kept})),
         _ => Err("refused".into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use orbist_protocol::PhoneProject;
+    use orbist_store::{Change, Record, Scope};
+
+    #[test]
+    fn meta_for_scope_propagates_corrupt_turn_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut home, _) = crate::service::tests::open(dir.path());
+        home.commit_with(
+            None,
+            &[Change::Put(Record {
+                scope: Scope::Engine,
+                key: "turn/global/corrupt".to_owned(),
+                updated_at: 1,
+                value: Value::String("not-a-turn".to_owned()),
+            })],
+        )
+        .unwrap();
+        let view = PhoneView {
+            projects: vec![PhoneProject {
+                id: "global".to_owned(),
+                name: "Global".to_owned(),
+                target: NavigationTarget::Global,
+            }],
+            cards: Vec::new(),
+            tasks: Vec::new(),
+            activity: Vec::new(),
+            moves: Vec::new(),
+        };
+        assert!(
+            read(&home, &view, "inf:tasks:board", &[], "host").is_err(),
+            "Meta::for_scope must propagate corrupt turn records instead of swallowing errors"
+        );
+    }
+
+    #[test]
+    fn working_task_without_started_refuses_stop_and_steer() {
+        let view = PhoneView {
+            projects: Vec::new(),
+            cards: Vec::new(),
+            tasks: vec![PhoneTask {
+                task: "t1".to_owned(),
+                project: "global".to_owned(),
+                title: "Working unstarted".to_owned(),
+                started: 0,
+                status: CrewStatus::Working,
+                note: String::new(),
+            }],
+            activity: Vec::new(),
+            moves: Vec::new(),
+        };
+        assert!(
+            write(&view, "inf:task:interrupt", &[json!("t1")], "k1".into()).is_err(),
+            "Stop must refuse Working task with started == 0"
+        );
+        assert!(
+            write(
+                &view,
+                "inf:task:steer",
+                &[json!("t1"), json!("nudge")],
+                "k2".into()
+            )
+            .is_err(),
+            "Steer must refuse Working task with started == 0"
+        );
     }
 }

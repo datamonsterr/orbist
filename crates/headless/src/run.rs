@@ -28,7 +28,7 @@ use orbist_net::{
 };
 use orbist_protocol::{
     DeviceControl, HomePin, LocalReply, LocalRequest, NodeKey, PairingOffer, PeerIdentity,
-    ProtocolError, TailnetId, Timestamp, workload,
+    ProtocolError, Refusal, TailnetId, Timestamp, workload,
 };
 use orbist_store::{Store, StoreError};
 
@@ -1108,33 +1108,23 @@ async fn work<T: Transport>(
     } else {
         None
     };
-    let mut reply: Option<workload::Transfer> = None;
     let mut enrolled = false;
     loop {
         let synced = match worker.as_mut() {
             Some(worker) => {
-                let mut poll = worker.poll(&mut device, now().0)?;
-                poll.transfer = reply.take();
-                let sent = poll.transfer.clone();
+                let poll = worker.poll(&mut device, now().0)?;
                 match device.sync_work(transport, Some(&poll)).await {
                     Ok(batch) => {
                         if let Some(batch) = batch {
-                            if let Some(request) = batch.transfer.as_ref() {
-                                reply = transfer::handle(
-                                    &root,
-                                    request,
-                                    |attempt| worker.workspace(attempt),
-                                    |profile| worker.repository(profile),
-                                );
-                            }
+                            let offered = batch.order.is_some();
                             worker.receive(&mut device, batch)?;
+                            if offered && worker.awaiting_launch() {
+                                continue;
+                            }
                         }
                         Ok(())
                     }
-                    Err(error) => {
-                        reply = sent;
-                        Err(error)
-                    }
+                    Err(error) => Err(error),
                 }
             }
             None => device.sync(transport).await,
@@ -1150,8 +1140,15 @@ async fn work<T: Transport>(
                 }
                 follow_orders(transport, &mut device, agents.updater.as_deref()).await;
             }
-            Err(error @ SessionError::Refused(_)) => return Err(error.into()),
             Err(error) if once => return Err(error.into()),
+            Err(SessionError::Refused(reason))
+                if !matches!(
+                    reason,
+                    Refusal::StorageUnavailable | Refusal::StaleGeneration
+                ) =>
+            {
+                return Err(SessionError::Refused(reason).into());
+            }
             Err(error) => eprintln!("{error}"),
         }
         tokio::time::sleep(HEARTBEAT_INTERVAL).await;

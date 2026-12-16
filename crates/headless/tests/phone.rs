@@ -22,7 +22,7 @@ fn delayed_agent(folder: &std::path::Path) -> std::path::PathBuf {
         &format!(
             r#"
 read line
-: > '{}'
+echo $$ >> '{}'
 while [ ! -f '{}' ]; do /bin/sleep 0.02; done
 echo '{{"type":"result","is_error":false,"session_id":"s1","result":"private result"}}'
 "#,
@@ -97,13 +97,19 @@ async fn apps_join_write_once_and_lose_access_on_removal() -> Result<()> {
         local.call(&LocalRequest::RemovePhone { device }),
         LocalReply::Done
     );
-    std::fs::write(folder.path().join("release"), "")?;
     let view = local.until(|view| {
         view.runs
             .iter()
             .any(|run| run.status == orbist_protocol::CrewStatus::Failed)
     });
     assert!(view.runs[0].detail.contains("revoked"), "{:?}", view.runs);
+    assert_eq!(
+        std::fs::read_to_string(folder.path().join("started"))?
+            .lines()
+            .count(),
+        1
+    );
+    std::fs::write(folder.path().join("release"), "")?;
     assert!(!serde_json::to_string(&view)?.contains("private result"));
     let error = phone.connect(address, pin).await.unwrap_err();
     assert!(

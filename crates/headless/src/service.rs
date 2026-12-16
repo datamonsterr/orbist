@@ -17,7 +17,7 @@ use orbist_engine::{
     work,
 };
 use orbist_fleet::{Coordinator, ReplicaError};
-use orbist_protocol::{Command, LocalReply, LocalRequest, LocalView};
+use orbist_protocol::{Command, LocalReply, LocalRequest, LocalView, Refusal};
 use orbist_store::{Change, Record, Scope};
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot, watch};
@@ -89,6 +89,7 @@ pub(crate) struct Service {
     actions: ToolServer,
     batch: Batch,
     reports: mpsc::UnboundedSender<Report>,
+    deferred: Vec<Report>,
     waiting: HashMap<String, Vec<Waiter>>,
     deliveries: crate::system1::Deliveries,
     proxies: crate::proxy_service::Proxies,
@@ -144,6 +145,7 @@ impl Service {
             actions,
             batch,
             reports,
+            deferred: Vec::new(),
             waiting: HashMap::new(),
             deliveries: crate::system1::Deliveries::default(),
             proxies: crate::proxy_service::Proxies::default(),
@@ -192,6 +194,19 @@ impl Service {
     }
 
     pub(crate) fn advance(&mut self, home: &mut Coordinator) {
+        for (task, stop) in &self.stops {
+            if !stop.load(Ordering::SeqCst) && home.check_caller(task) == Err(Refusal::Revoked) {
+                stop.store(true, Ordering::SeqCst);
+                let prefix = format!("{task}/");
+                self.waiting.retain(|id, _| !id.starts_with(&prefix));
+                if let Err(error) = execution::request_stop(&mut desktop::Journal(home), task) {
+                    eprintln!("cannot record revocation: {error}");
+                }
+            }
+        }
+        for report in std::mem::take(&mut self.deferred) {
+            self.take(home, report);
+        }
         let orders = desktop::prepare_runs(home, self.setup()).unwrap_or_else(|error| {
             eprintln!("cannot start the runs: {error}");
             Vec::new()
@@ -277,9 +292,19 @@ impl Service {
     }
 
     pub(crate) fn take(&mut self, home: &mut Coordinator, report: Report) {
+        let authority = match &report {
+            Report::Authorize(task, _) | Report::Ask(task, ..) | Report::Done(task, ..) => {
+                home.check_caller(task)
+            }
+            Report::Session(..) => Ok(()),
+        };
+        if !matches!(authority, Ok(()) | Err(Refusal::Revoked)) {
+            self.deferred.push(report);
+            return;
+        }
         let recorded = match report {
-            Report::Authorize(task, answer) => {
-                answer.send(home.check_caller(&task)).ok();
+            Report::Authorize(_, answer) => {
+                answer.send(authority).ok();
                 return;
             }
             Report::Session(task, session) => {
@@ -287,7 +312,7 @@ impl Service {
                 desktop::note_session(home, &task, &session)
             }
             Report::Ask(task, ask, answer) => {
-                if home.check_caller(&task).is_err() {
+                if authority.is_err() {
                     answer.send(false).ok();
                     return;
                 }
@@ -312,8 +337,7 @@ impl Service {
                 {
                     return;
                 }
-                let outcome = home
-                    .check_caller(&task)
+                let outcome = authority
                     .map_err(|reason| execution::DriveError::Refused(reason.to_string()))
                     .and(outcome);
                 if let (Ok(turn), Some(mut entry)) = (&outcome, delivery) {
@@ -384,14 +408,15 @@ impl Service {
                 offset,
                 limit,
             } => crate::system1::requery(home, &self.data, &handle, offset, limit),
-            LocalRequest::Tool { ref agent, .. } if home.check_caller(agent).is_err() => {
-                refused(&orbist_protocol::Refusal::Revoked)
-            }
             LocalRequest::Tool {
                 agent,
                 name,
                 arguments,
-            } => match tools::offered(home, &agent) {
+            } => match home
+                .check_caller(&agent)
+                .map_err(|e| e.to_string())
+                .and_then(|()| tools::offered(home, &agent))
+            {
                 Ok(offered) if !offered.contains(&name) => {
                     refused(&format!("{name} is not offered to {agent}"))
                 }
@@ -405,6 +430,14 @@ impl Service {
                     .map_or_else(|error| refused(&error), LocalReply::Output),
                 Err(error) => refused(&error),
             },
+            request @ (LocalRequest::Answer { .. } | LocalRequest::Retry { .. }) => {
+                let (reply, changes) = self.staged_answer(home, request, None);
+                if reply == LocalReply::Done {
+                    done(home.commit_with(None, &changes))
+                } else {
+                    reply
+                }
+            }
             request => self.answer(home, request),
         };
         self.advance(home);
@@ -475,27 +508,9 @@ impl Service {
         if applied.iter().any(|record| record.key == key) {
             return LocalReply::Done;
         }
-        let resumed = match &request {
-            LocalRequest::Retry { task } | LocalRequest::Answer { task, .. } => Some(task.clone()),
-            _ => None,
-        };
-        self.batch.begin();
-        let reply = self.answer(home, request);
+        let (reply, mut changes) = self.staged_answer(home, request, caller);
         crash_point();
-        let mut changes = self.batch.take();
         if !matches!(reply, LocalReply::Refused { .. }) {
-            let task = match &reply {
-                LocalReply::Accepted { task } => Some(task),
-                _ => resumed.as_ref(),
-            };
-            if let (Some(task), Some(phone)) = (task, caller) {
-                changes.push(Change::Put(Record {
-                    scope: Scope::Engine,
-                    key: Coordinator::caller_key(task),
-                    updated_at: 0,
-                    value: json!({"pin":phone.pin, "grant":phone.grant, "node":phone.node}),
-                }));
-            }
             applied.sort_by_key(|record| record.updated_at);
             let next = applied.last().map_or(0, |record| record.updated_at + 1);
             let stale = (applied.len() + 1).saturating_sub(KEPT_KEYS);
@@ -519,6 +534,47 @@ impl Service {
             Ok(()) => reply,
             Err(refusal) => refused(&format!("the change could not be saved: {refusal:?}")),
         }
+    }
+
+    fn staged_answer(
+        &mut self,
+        home: &mut Coordinator,
+        request: LocalRequest,
+        caller: Option<&phone::Phone>,
+    ) -> (LocalReply, Vec<Change>) {
+        let resumed = match &request {
+            LocalRequest::Retry { task } => Some(task.clone()),
+            LocalRequest::Answer { task, .. } if caller.is_none() => Some(task.clone()),
+            _ => None,
+        };
+        self.batch.begin();
+        let reply = self.answer(home, request);
+        let mut changes = self.batch.take();
+        let task = match (&reply, resumed.as_ref()) {
+            (LocalReply::Accepted { task }, _) if caller.is_some() => task,
+            (LocalReply::Done, Some(task)) => task,
+            _ => return (reply, changes),
+        };
+        let key = Coordinator::caller_key(task);
+        if let Some(phone) = caller {
+            match home.lookup(Scope::Engine, &key) {
+                Ok(Some(_)) => return (reply, changes),
+                Err(error) => return (refused(&error), Vec::new()),
+                Ok(None) => {}
+            }
+            changes.push(Change::Put(Record {
+                scope: Scope::Engine,
+                key,
+                updated_at: 0,
+                value: json!({"pin":phone.pin, "grant":phone.grant, "node":phone.node}),
+            }));
+        } else {
+            changes.push(Change::Delete {
+                scope: Scope::Engine,
+                key,
+            });
+        }
+        (reply, changes)
     }
 
     fn answer(&mut self, home: &mut Coordinator, request: LocalRequest) -> LocalReply {
@@ -628,7 +684,11 @@ impl Service {
             Ok(None) => return refused(&"nothing waits on this approval"),
             Err(error) => return refused(&error),
         };
-        let allow = allow && home.check_caller(&approval.task).is_ok();
+        let allow = match home.check_caller(&approval.task) {
+            Ok(()) => allow,
+            Err(Refusal::Revoked) => false,
+            Err(error) => return refused(&error),
+        };
         match self.waiting.remove(id) {
             Some(waiters) => done(desktop::decide_approval(home, &approval, allow).map(
                 |allowed| {
@@ -688,20 +748,7 @@ fn retry(home: &mut Coordinator, task: &str) -> LocalReply {
             .map(|run| run.state)
     });
     match held {
-        Ok(Some(RunState::Done | RunState::Failed)) => {
-            if let Err(error) = desktop::queue_run(home, task) {
-                return refused(&error);
-            }
-            // An explicit retry gets its own caller. A phone binding, if any,
-            // is written in the same staged batch by once().
-            done(home.commit_with(
-                None,
-                &[Change::Delete {
-                    scope: Scope::Engine,
-                    key: Coordinator::caller_key(task),
-                }],
-            ))
-        }
+        Ok(Some(RunState::Done | RunState::Failed)) => done(desktop::queue_run(home, task)),
         Ok(_) => refused(&"this task has no finished run to retry"),
         Err(error) => refused(&error),
     }

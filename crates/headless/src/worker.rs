@@ -16,11 +16,11 @@ use std::{
 };
 
 use orbist_domain::tasks::AttemptRef;
-use orbist_engine::execution::{self, DriveError, Programs, Turn};
+use orbist_engine::execution::{self, DriveError, Harness, Programs, Turn};
 use orbist_fleet::Device;
 use orbist_protocol::{
     AttemptState, NodeKey, Refusal,
-    workload::{Batch, Event, Order, Poll, Profile, Started},
+    workload::{Batch, Event, Order, Poll, Profile, Started, Transfer},
 };
 use orbist_remote::{
     control::{Delivery, RunControl, RunScope, Status},
@@ -59,6 +59,8 @@ struct RunEntry {
     handoff: bool,
     session: Option<String>,
     lifecycle: Lifecycle,
+    #[serde(skip)]
+    prepared: Option<(PathBuf, Harness)>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -85,6 +87,7 @@ pub(crate) struct Worker {
     last_now_ms: u64,
     max_concurrent: u32,
     handoff: HandoffResolver,
+    transfer_reply: Option<Transfer>,
     launch_time: fn() -> io::Result<u64>,
 }
 
@@ -111,6 +114,7 @@ impl Worker {
             last_now_ms: 0,
             max_concurrent: 1,
             handoff: crate::transfer::imported,
+            transfer_reply: None,
             launch_time: wall_ms,
         })
     }
@@ -198,7 +202,7 @@ impl Worker {
             observed_ms: now_ms,
             capacity,
             event,
-            transfer: None,
+            transfer: self.transfer_reply.clone(),
         })
     }
 
@@ -224,7 +228,22 @@ impl Worker {
                 .settle(&sent, Delivery::Received, self.last_now_ms);
         }
         for attempt in &batch.stops {
-            dirty |= self.request_stop_for(attempt);
+            if let Some(entry) = self
+                .runs
+                .get(attempt)
+                .filter(|r| r.lifecycle == Lifecycle::Pending)
+            {
+                self.fail_before_start(
+                    device,
+                    attempt,
+                    entry.digest,
+                    "stopped before launch",
+                    false,
+                )?;
+                dirty = true;
+            } else {
+                dirty |= self.request_stop_for(attempt);
+            }
         }
         if let Some(order) = batch.order {
             let stopped = batch.stops.contains(&order.attempt);
@@ -234,7 +253,23 @@ impl Worker {
         if dirty {
             self.save()?;
         }
+        match batch.transfer.as_ref() {
+            Some(Transfer::Confirmed { .. }) => self.transfer_reply = None,
+            Some(request) if self.transfer_reply.is_none() => {
+                self.transfer_reply = crate::transfer::handle(
+                    &self.directory,
+                    request,
+                    |attempt| self.workspace(attempt),
+                    |profile| self.repository(profile),
+                );
+            }
+            _ => {}
+        }
         Ok(())
+    }
+
+    pub(crate) fn awaiting_launch(&self) -> bool {
+        self.runs.values().any(|entry| entry.prepared.is_some())
     }
 
     fn handle_order(
@@ -255,7 +290,36 @@ impl Worker {
             .map_err(|error| io::Error::new(io::ErrorKind::PermissionDenied, error))?;
         match decision {
             AdmitDecision::Admitted => {
-                self.launch_admitted(device, order, digest, stopped_in_batch)
+                self.prepare_admitted(device, order, digest, stopped_in_batch)
+            }
+            AdmitDecision::Answer(TargetAnswer::Pending) => {
+                let Some(entry) = self.runs.get_mut(&order.attempt) else {
+                    return Ok(());
+                };
+                let Some((repository, harness)) = entry.prepared.take() else {
+                    return Ok(());
+                };
+                let workspace = entry
+                    .workspace
+                    .clone()
+                    .ok_or_else(|| io::Error::other("missing prepared workspace"))?;
+                let key = serde_json::to_string(&order.attempt)?;
+                let scope = format!("{digest:x?}");
+                if let Err(error) = orbist_fleet::reserve_launch(
+                    &mut self.pools,
+                    &key,
+                    &scope,
+                    (self.launch_time)()?,
+                ) {
+                    return self.fail_before_start(
+                        device,
+                        &order.attempt,
+                        digest,
+                        &launch_error(error).to_string(),
+                        false,
+                    );
+                }
+                self.start_process(device, order, digest, harness, &workspace, &repository)
             }
             AdmitDecision::Answer(TargetAnswer::Settled(Outcome::NotStarted {
                 reason,
@@ -282,6 +346,7 @@ impl Worker {
                             handoff: false,
                             session: None,
                             lifecycle: Lifecycle::Finished,
+                            prepared: None,
                         },
                     );
                 }
@@ -291,7 +356,7 @@ impl Worker {
         }
     }
 
-    fn launch_admitted(
+    fn prepare_admitted(
         &mut self,
         device: &mut Device,
         order: Order,
@@ -311,6 +376,7 @@ impl Worker {
                 handoff: order.handoff.is_some(),
                 session: None,
                 lifecycle: Lifecycle::Pending,
+                prepared: None,
             },
         );
         self.save()?;
@@ -357,19 +423,6 @@ impl Worker {
                 true,
             );
         }
-        let key = serde_json::to_string(&order.attempt)?;
-        let scope = format!("{digest:x?}");
-        if let Err(error) =
-            orbist_fleet::reserve_launch(&mut self.pools, &key, &scope, (self.launch_time)()?)
-        {
-            return self.fail_before_start(
-                device,
-                &order.attempt,
-                digest,
-                &launch_error(error).to_string(),
-                false,
-            );
-        }
         let workspace = match self.prepare_workspace(&repository, &order) {
             Ok(path) => path,
             Err(error) => {
@@ -383,9 +436,10 @@ impl Worker {
             }
         };
         if let Some(entry) = self.runs.get_mut(&order.attempt) {
-            entry.workspace = Some(workspace.clone());
+            entry.workspace = Some(workspace);
+            entry.prepared = Some((repository, harness));
         }
-        self.start_process(device, order, digest, harness, &workspace, &repository)
+        Ok(())
     }
 
     fn start_process(
@@ -393,7 +447,7 @@ impl Worker {
         device: &mut Device,
         order: Order,
         digest: [u8; 32],
-        harness: orbist_engine::execution::Harness,
+        harness: Harness,
         workspace: &Path,
         repository: &Path,
     ) -> io::Result<()> {
@@ -497,6 +551,24 @@ impl Worker {
         }
     }
 
+    fn finish_order(
+        &self,
+        device: &mut Device,
+        attempt: &AttemptRef,
+        digest: [u8; 32],
+        state: AttemptState,
+    ) -> io::Result<()> {
+        device
+            .finish_order(attempt, digest, state)
+            .map_err(io::Error::other)?;
+        self.pools
+            .apply(&[orbist_store::Change::Delete {
+                scope: orbist_store::Scope::Approvals,
+                key: serde_json::to_string(attempt)?,
+            }])
+            .map_err(io::Error::other)
+    }
+
     fn fail_before_start(
         &mut self,
         device: &mut Device,
@@ -506,17 +578,17 @@ impl Worker {
         can_retry: bool,
     ) -> io::Result<()> {
         let scrubbed = scrub_text(reason);
-        device
-            .finish_order(
-                attempt,
-                digest,
-                AttemptState::Failed {
-                    reason: scrubbed.clone(),
-                },
-            )
-            .map_err(io::Error::other)?;
+        self.finish_order(
+            device,
+            attempt,
+            digest,
+            AttemptState::Failed {
+                reason: scrubbed.clone(),
+            },
+        )?;
         if let Some(entry) = self.runs.get_mut(attempt) {
             entry.lifecycle = Lifecycle::Finished;
+            entry.prepared = None;
             drop(
                 entry
                     .control
@@ -531,7 +603,9 @@ impl Worker {
             .runs
             .iter()
             .filter(|(attempt, entry)| {
-                entry.lifecycle != Lifecycle::Finished && !self.active.contains_key(*attempt)
+                entry.lifecycle != Lifecycle::Finished
+                    && entry.prepared.is_none()
+                    && !self.active.contains_key(*attempt)
             })
             .map(|(attempt, entry)| (attempt.clone(), entry.lifecycle, entry.digest))
             .collect();
@@ -573,9 +647,7 @@ impl Worker {
                             reason,
                         )
                     };
-                    device
-                        .finish_order(&attempt, digest, attempt_state)
-                        .map_err(io::Error::other)?;
+                    self.finish_order(device, &attempt, digest, attempt_state)?;
                     if let Some(entry) = self.runs.get_mut(&attempt) {
                         entry.lifecycle = Lifecycle::Finished;
                         drop(entry.control.record(status, summary));
@@ -652,9 +724,7 @@ impl Worker {
                 .map_err(io::Error::other)?;
         }
         let (attempt_state, status, summary, tokens) = classify_outcome(stopped, outcome);
-        device
-            .finish_order(attempt, digest, attempt_state)
-            .map_err(io::Error::other)?;
+        self.finish_order(device, attempt, digest, attempt_state)?;
         if let Some(entry) = self.runs.get_mut(attempt) {
             entry.tokens = tokens;
             entry.lifecycle = Lifecycle::Finished;
@@ -683,6 +753,9 @@ impl Worker {
         let Some(entry) = self.runs.get_mut(attempt) else {
             return false;
         };
+        if entry.control.queue_held() {
+            return false;
+        }
         let scope = RunScope {
             origin: entry.origin.clone(),
             task: attempt.task_id.0.clone(),

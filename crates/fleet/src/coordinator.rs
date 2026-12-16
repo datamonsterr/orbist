@@ -360,6 +360,12 @@ impl Coordinator {
         self.put_assignments(changed, records)
     }
 
+    pub fn lookup(&self, scope: Scope, key: &str) -> Result<Option<Record>, ReplicaError> {
+        self.store
+            .as_ref()
+            .map_or(Ok(None), |store| store.lookup(scope, key))
+    }
+
     pub fn records(&self, scope: Scope) -> Result<Vec<Record>, ReplicaError> {
         self.store
             .as_ref()

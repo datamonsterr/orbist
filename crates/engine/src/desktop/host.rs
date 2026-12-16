@@ -511,10 +511,20 @@ pub(super) fn scrubbed(text: &str) -> String {
 
 pub fn prepare_runs(home: &mut Coordinator, setup: Setup<'_>) -> Result<Vec<Order>, ReplicaError> {
     super::fleet::reconcile(home, home.now().0)?;
-    let waiting: Vec<Run> = journal::list::<Run>(home, RUNS)?
-        .into_iter()
-        .filter(|run| run.state == RunState::Waiting)
-        .collect();
+    let mut waiting = Vec::new();
+    for run in journal::list::<Run>(home, RUNS)? {
+        if !matches!(run.state, RunState::Waiting | RunState::WaitingOnUser) {
+            continue;
+        }
+        match home.check_caller(&run.task) {
+            Ok(()) if run.state == RunState::Waiting => waiting.push(run),
+            Ok(()) => {}
+            Err(orbist_protocol::Refusal::Revoked) => {
+                refuse(home, run, Coordinator::CALLER_REVOKED)?;
+            }
+            Err(_) => return Err(ReplicaError::Unreplicated),
+        }
+    }
     if waiting.is_empty() {
         return Ok(Vec::new());
     }

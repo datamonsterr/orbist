@@ -54,6 +54,7 @@ fn removals(home: &Coordinator, task: &TaskId) -> Result<Vec<Change>, ReplicaErr
     ];
     let mut keys = vec![
         closed_key(task),
+        Coordinator::caller_key(&task.0),
         format!("order/{}", task.0),
         journal::held_key(&task.0),
     ];

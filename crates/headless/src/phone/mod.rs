@@ -207,10 +207,7 @@ fn held<T: serde::de::DeserializeOwned>(
     home: &Coordinator,
     key: &str,
 ) -> Result<Option<T>, ReplicaError> {
-    let found = home
-        .records(Scope::Engine)?
-        .into_iter()
-        .find(|record| record.key == key);
+    let found = home.lookup(Scope::Engine, key)?;
     Ok(found
         .map(|record| serde_json::from_value(record.value))
         .transpose()?)
@@ -262,7 +259,8 @@ pub(crate) fn revoke_invites(home: &mut Coordinator) -> Result<(), String> {
 }
 
 pub(crate) fn remove(home: &mut Coordinator, pin: &str) -> Result<(), String> {
-    commit(home, &[drop_key(format!("{DEVICES}{pin}"))])
+    home.replace_phone(pin, &[drop_key(format!("{DEVICES}{pin}"))])
+        .map_err(|error| error.to_string())
 }
 
 fn refusal(code: PhoneRefusal, reason: &(impl ToString + ?Sized)) -> PhoneReply {
@@ -297,7 +295,8 @@ fn join(
         return Err("paired");
     }
     let device = put(format!("{DEVICES}{}", joined.pin), joined).map_err(|_| "unavailable")?;
-    commit(home, &[drop_key(key), device]).map_err(|_| "unavailable")
+    home.replace_phone(&joined.pin, &[drop_key(key), device])
+        .map_err(|_| "unavailable")
 }
 
 pub(crate) fn view_of(

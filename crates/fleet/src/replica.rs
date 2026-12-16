@@ -140,6 +140,10 @@ impl Replica {
         self.node.topology()
     }
 
+    pub(crate) fn lookup(&self, scope: Scope, key: &str) -> Result<Option<Record>, ReplicaError> {
+        Ok(self.store.lookup(scope, key)?)
+    }
+
     pub fn records(&self, scope: Scope) -> Result<Vec<Record>, ReplicaError> {
         Ok(self.store.records(scope)?)
     }

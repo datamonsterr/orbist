@@ -14,6 +14,7 @@ use std::{
 
 use orbist_domain::tasks::{AttemptId, AttemptRef, TaskId};
 use orbist_engine::{
+    desktop::{self, RunState, Setup},
     execution::{self, Cause, CutOff, DriveError, Programs},
     work::repository_identity,
 };
@@ -22,10 +23,10 @@ use orbist_fleet::{Coordinator, Device, exchange};
 use orbist_net::{MemoryNetwork, MemoryTransport};
 use orbist_protocol::{
     AttemptState, DeviceKey, NodeKey, PeerIdentity, Role, TailnetId, Timestamp,
-    workload::{Batch, Order, Profile, Receipt},
+    workload::{Batch, Order, Profile, Receipt, Transfer},
 };
 use orbist_remote::control::Status;
-use orbist_store::Store;
+use orbist_store::{Change, Record, Scope, Store};
 
 use super::{Worker, configure};
 
@@ -135,7 +136,11 @@ impl TestFleet {
         let network = MemoryNetwork::new();
         let home = network.bind(identity("home"), address(1));
         let transport = network.bind(identity("box"), address(2));
-        let mut coordinator = Coordinator::new(identity("home"), address(1));
+        let mut coordinator = Coordinator::restore(
+            identity("home"),
+            address(1),
+            Store::open(&root.join("home.redb"))?,
+        )?;
         let offer = coordinator.issue_offer("box", Role::Worker, Timestamp(1000))?;
         Ok(Self {
             coordinator,
@@ -197,16 +202,18 @@ fn receive_batch(
     stops: Vec<AttemptRef>,
 ) -> io::Result<()> {
     let generation = device.authenticated_generation().unwrap_or(0);
-    worker.receive(
-        device,
-        Batch {
-            generation,
-            receipt: None,
-            order,
-            stops,
-            transfer: None,
-        },
-    )
+    let batch = Batch {
+        generation,
+        receipt: None,
+        order,
+        stops,
+        transfer: None,
+    };
+    worker.receive(device, batch.clone())?;
+    if worker.awaiting_launch() {
+        worker.receive(device, batch)?;
+    }
+    Ok(())
 }
 
 fn ack(
@@ -833,8 +840,18 @@ async fn sync_once(
     worker: &mut Worker,
     now_ms: u64,
 ) -> Result<(), Box<dyn Error>> {
-    use orbist_net::Transport as _;
     let poll = worker.poll(device, now_ms)?;
+    sync_poll(fleet, device, worker, poll).await
+}
+
+async fn sync_poll(
+    fleet: &mut TestFleet,
+    device: &mut Device,
+    worker: &mut Worker,
+    poll: super::Poll,
+) -> TestResult {
+    use orbist_net::Transport as _;
+    let now_ms = poll.observed_ms;
     let coordinator = &mut fleet.coordinator;
     let home_net = &fleet.home;
     let worker_net = &fleet.transport;
@@ -923,6 +940,9 @@ async fn coordinator_dispatch_launches_once_reports_started_to_completed_and_sur
     fleet.coordinator.dispatch_order(order.clone(), &[])?;
 
     sync_once(&mut fleet, &mut device, &mut worker, 1050).await?;
+    assert!(worker.awaiting_launch());
+    assert_eq!(device.executions(), 0);
+    sync_once(&mut fleet, &mut device, &mut worker, 1060).await?;
     assert_eq!(device.executions(), 1);
 
     fleet.coordinator.dispatch_order(order.clone(), &[])?;
@@ -972,13 +992,12 @@ async fn coordinator_dispatch_launches_once_reports_started_to_completed_and_sur
         }
     );
     assert_eq!(fs::read_to_string(&launches_file)?.lines().count(), 1);
+    assert!(worker.pools.records(Scope::Approvals)?.is_empty());
     Ok(())
 }
 
-#[tokio::test]
-async fn a_grant_expiring_during_preparation_refuses_and_reports_the_order() -> TestResult {
-    let temp = tempfile::tempdir()?;
-    let repo = temp.path().join("repo");
+async fn offered_order(root: &Path) -> Result<(TestFleet, Device, Worker, Order), Box<dyn Error>> {
+    let repo = root.join("repo");
     let profile = Profile {
         project: 1,
         repository: init_git_repo(&repo)?,
@@ -987,41 +1006,311 @@ async fn a_grant_expiring_during_preparation_refuses_and_reports_the_order() -> 
         account: "system-codex".into(),
         grants: vec!["read".into()],
     };
-    let bin = temp.path().join("bin");
-    let proof = temp.path().join("launches");
-    write_executable(&bin, "codex", &counting_codex_script(&proof))?;
-    let programs = Programs::confined(bin.as_os_str(), temp.path()).recording();
-    let state = temp.path().join("worker");
+    let bin = root.join("bin");
+    write_executable(
+        &bin,
+        "codex",
+        &counting_codex_script(&root.join("launches")),
+    )?;
+    let programs = Programs::confined(bin.as_os_str(), root);
+    let state = root.join("worker");
     configure(&state, &repo, &profile)?;
-    let mut fleet = TestFleet::new(temp.path())?;
+    let mut fleet = TestFleet::new(root)?;
     let mut device = fleet.open_device().await?;
     let node = TestFleet::worker_node();
     let mut worker = Worker::open(&state, &programs, &node)?;
-    worker.launch_time = || {
-        static NOW: AtomicU64 = AtomicU64::new(1);
-        Ok(NOW.fetch_add(60_000, Ordering::Relaxed))
-    };
+    sync_once(&mut fleet, &mut device, &mut worker, 1000).await?;
     let order = Order {
-        attempt: attempt("expiry", "1"),
-        origin: "first-mate".into(),
+        attempt: attempt("child", "1"),
+        origin: "parent".into(),
         worker: node,
         profile,
-        prompt: "must not start".into(),
+        prompt: "run".into(),
         instructions: vec![],
         handoff: None,
     };
-    receive_batch(&mut worker, &mut device, Some(order.clone()), vec![])?;
-    let event = wait_for_event(&mut worker, &mut device, 1000)?;
+    let put = |key: String, value| {
+        Change::Put(Record {
+            scope: Scope::Engine,
+            key,
+            updated_at: 0,
+            value,
+        })
+    };
+    let grant = serde_json::json!({"pin":"abc", "grant":"initial"});
+    fleet.coordinator.commit_with(
+        None,
+        &[
+            put(Coordinator::caller_key("child"), grant.clone()),
+            put("phone/device/abc".into(), grant),
+            put(
+                "desktop/origin/child".into(),
+                serde_json::json!({"parent":"parent", "grants":[]}),
+            ),
+        ],
+    )?;
+    Ok((fleet, device, worker, order))
+}
+
+#[tokio::test]
+async fn slow_preparation_gets_fresh_authority_before_launch() -> TestResult {
+    static NOW: AtomicU64 = AtomicU64::new(1);
+    let temp = tempfile::tempdir()?;
+    let (mut fleet, mut device, mut worker, mut order) = offered_order(temp.path()).await?;
+    worker.launch_time = || Ok(NOW.load(Ordering::Relaxed));
+    worker.handoff = |root, _, _, _| {
+        NOW.fetch_add(20_000, Ordering::Relaxed);
+        Ok(root.to_owned())
+    };
+    order.handoff = Some("handoff-1".into());
+    fleet.coordinator.dispatch_order(order, &[])?;
+    sync_once(&mut fleet, &mut device, &mut worker, 1010).await?;
+    assert_eq!(device.executions(), 0);
+    assert!(worker.pools.records(Scope::Approvals)?.is_empty());
+    sync_once(&mut fleet, &mut device, &mut worker, 21_010).await?;
+    assert_eq!(device.executions(), 1);
     assert_eq!(
-        event.report.status,
+        wait_for_event(&mut worker, &mut device, 21_020)?
+            .report
+            .status,
+        Status::Started
+    );
+    Ok(())
+}
+
+fn revoke_phone(home: &mut Coordinator) -> TestResult {
+    home.commit_with(
+        None,
+        &[Change::Delete {
+            scope: Scope::Engine,
+            key: "phone/device/abc".into(),
+        }],
+    )?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn revocation_between_offer_and_launch_withdraws_the_prepared_order() -> TestResult {
+    let temp = tempfile::tempdir()?;
+    let (mut fleet, mut device, mut worker, order) = offered_order(temp.path()).await?;
+    fleet.coordinator.dispatch_order(order.clone(), &[])?;
+    sync_once(&mut fleet, &mut device, &mut worker, 1010).await?;
+    assert!(worker.awaiting_launch());
+    revoke_phone(&mut fleet.coordinator)?;
+    sync_once(&mut fleet, &mut device, &mut worker, 1020).await?;
+    assert!(!worker.awaiting_launch());
+    assert_eq!(device.executions(), 0);
+    assert!(!temp.path().join("launches").exists());
+    assert_eq!(
+        wait_for_event(&mut worker, &mut device, 1030)?
+            .report
+            .status,
         Status::PreparationFailed { can_retry: false }
     );
-    assert_eq!(
-        event.report.summary,
-        orbist_protocol::Refusal::Revoked.to_string()
+    sync_once(&mut fleet, &mut device, &mut worker, 1040).await?;
+    assert!(
+        fleet
+            .coordinator
+            .assignment(&order.attempt)
+            .ok_or("missing order")?
+            .state
+            .is_final()
     );
-    receive_batch(&mut worker, &mut device, Some(order), vec![])?;
-    assert_eq!(device.executions(), 0);
-    assert!(!proof.exists());
+    Ok(())
+}
+
+#[tokio::test]
+async fn revoking_a_running_worker_stops_it_once_despite_repeated_polls() -> TestResult {
+    let temp = tempfile::tempdir()?;
+    let (mut fleet, mut device, mut worker, order) = offered_order(temp.path()).await?;
+    write_executable(
+        &temp.path().join("bin"),
+        "codex",
+        fake_blocking_claude_script(),
+    )?;
+    fleet.coordinator.dispatch_order(order.clone(), &[])?;
+    for time in [1010, 1020, 1030] {
+        sync_once(&mut fleet, &mut device, &mut worker, time).await?;
+    }
+    let id = &order.attempt;
+    assert_eq!(device.attempt(id), Some(&AttemptState::Running));
+    let home = &mut fleet.coordinator;
+    home.replace_phone(
+        "abc",
+        &[Change::Delete {
+            scope: Scope::Engine,
+            key: "phone/device/abc".into(),
+        }],
+    )?;
+    assert!(
+        home.assignment(id)
+            .and_then(|a| a.execution.as_ref())
+            .is_some_and(|exec| exec.stop_requested)
+    );
+    for time in [1040, 1050] {
+        let mut poll = worker.poll(&mut device, time)?;
+        poll.event = None;
+        sync_poll(&mut fleet, &mut device, &mut worker, poll).await?;
+    }
+    assert_eq!(
+        wait_for_event(&mut worker, &mut device, 1060)?
+            .report
+            .status,
+        Status::Cancelled
+    );
+    sync_once(&mut fleet, &mut device, &mut worker, 1070).await?;
+    assert!(worker.poll(&mut device, 1080)?.event.is_none());
+    assert!(worker.pools.records(Scope::Approvals)?.is_empty());
+    assert_eq!(device.executions(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn revoked_child_settles_once_without_a_parent_message_or_wake() -> TestResult {
+    let temp = tempfile::tempdir()?;
+    let (mut fleet, mut device, mut worker, order) = offered_order(temp.path()).await?;
+    fleet.coordinator.dispatch_order(order.clone(), &[])?;
+    for time in [1010, 1020, 1030] {
+        sync_once(&mut fleet, &mut device, &mut worker, time).await?;
+    }
+    assert_eq!(
+        wait_for_event(&mut worker, &mut device, 1040)?
+            .report
+            .status,
+        Status::Completed
+    );
+    sync_once(&mut fleet, &mut device, &mut worker, 1050).await?;
+    let home = &mut fleet.coordinator;
+    revoke_phone(home)?;
+    for _ in 0..2 {
+        assert!(
+            desktop::prepare_runs(
+                home,
+                Setup {
+                    data: temp.path(),
+                    programs: &worker.programs
+                }
+            )?
+            .is_empty()
+        );
+    }
+    assert!(
+        home.assignment(&order.attempt)
+            .and_then(|a| a.execution.as_ref())
+            .is_some_and(|exec| exec.parent_notified)
+    );
+    let runs = desktop::runs(home)?;
+    assert_eq!(runs[0].state, RunState::Failed);
+    assert_eq!(runs[0].detail, "caller revoked");
+    let turns = desktop::turns(home, "child")?;
+    assert_eq!(turns.len(), 1);
+    assert_eq!(turns[0].message, "caller revoked");
+    assert!(
+        !home
+            .records(Scope::Engine)?
+            .iter()
+            .any(|r| r.key.starts_with("inbox/") || r.key.starts_with("desktop/wake/"))
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn withheld_transfer_reply_survives_until_confirmation() -> TestResult {
+    let temp = tempfile::tempdir()?;
+    let (mut fleet, mut device, mut worker, order) = offered_order(temp.path()).await?;
+    let id = "12345678-1234-4234-8234-123456789abc".to_owned();
+    let movement = orbist_fleet::transfer::Move {
+        id: id.clone(),
+        source: attempt("child", "0"),
+        from: NodeKey("source".into()),
+        successor: order,
+        stage: orbist_fleet::transfer::Stage::Probe,
+        manifest: None,
+        changes: vec![],
+        revision: String::new(),
+    };
+    movement.save(&mut fleet.coordinator)?;
+    let reply = Transfer::Have {
+        id,
+        commits: vec![],
+    };
+    worker.transfer_reply = Some(reply.clone());
+    let mut stale = worker.poll(&mut device, 1010)?;
+    stale.generation += 1;
+    sync_poll(&mut fleet, &mut device, &mut worker, stale).await?;
+    assert_eq!(worker.poll(&mut device, 1020)?.transfer, Some(reply));
+    sync_once(&mut fleet, &mut device, &mut worker, 1030).await?;
+    assert!(worker.poll(&mut device, 1040)?.transfer.is_none());
+    assert_eq!(
+        orbist_fleet::transfer::Move::list(&fleet.coordinator)?[0].stage,
+        orbist_fleet::transfer::Stage::Export(vec![])
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn unreadable_caller_holds_a_successful_report_until_the_binding_recovers() -> TestResult {
+    use crate::service::{Report, Service};
+    use orbist_domain::projects::NavigationTarget;
+    use orbist_protocol::{Capture, RequestId};
+
+    let root = tempfile::tempdir()?;
+    let bin = root.path().join("bin");
+    write_executable(&bin, "codex", fake_codex_script())?;
+    let mut home = TestFleet::new(root.path())?.coordinator;
+    let (mut service, mut reports) = Service::start(
+        &mut home,
+        root.path().to_owned(),
+        Programs::confined(bin.as_os_str(), root.path()),
+        execution::ToolServer {
+            program: "true".into(),
+            arguments: vec![],
+        },
+        crate::staged::Batch::default(),
+        crate::CloudRuntime::default(),
+    )?;
+    let command = orbist_protocol::Command::Ask {
+        request: RequestId("transient".into()),
+        target: NavigationTarget::Global,
+        capture: Capture::Typed("run".into()),
+    };
+    let task = orbist_engine::work::submit(&mut home, "local", &command)?
+        .ok_or("missing task")?
+        .task
+        .0;
+    desktop::queue_run(&mut home, &task)?;
+    service.advance(&mut home);
+    let report = loop {
+        let report = tokio::time::timeout(Duration::from_secs(10), reports.recv())
+            .await?
+            .ok_or("missing report")?;
+        if matches!(report, Report::Done(..)) {
+            break report;
+        }
+        service.take(&mut home, report);
+    };
+    assert!(matches!(report, Report::Done(_, _, Ok(_), _)));
+    let key = Coordinator::caller_key(&task);
+    home.commit_with(
+        None,
+        &[Change::Put(Record {
+            scope: Scope::Engine,
+            key: key.clone(),
+            updated_at: 0,
+            value: serde_json::Value::Null,
+        })],
+    )?;
+    service.take(&mut home, report);
+    assert_eq!(desktop::runs(&home)?[0].state, RunState::Working);
+    home.commit_with(
+        None,
+        &[Change::Delete {
+            scope: Scope::Engine,
+            key,
+        }],
+    )?;
+    service.advance(&mut home);
+    assert_eq!(desktop::runs(&home)?[0].state, RunState::Done);
+    assert_eq!(desktop::turns(&home, &task)?.len(), 1);
     Ok(())
 }

@@ -26,31 +26,72 @@ struct Pairing {
 }
 
 impl Coordinator {
+    pub const CALLER_REVOKED: &'static str = "caller revoked";
+
     #[must_use]
     pub fn caller_key(task: &str) -> String {
         format!("phone/caller/{task}")
     }
 
+    fn pairing(&self, key: &str) -> Result<Option<Pairing>, Refusal> {
+        self.lookup(Scope::Engine, key)
+            .map_err(|_| Refusal::StorageUnavailable)?
+            .map(|r| Pairing::deserialize(r.value).map_err(|_| Refusal::StorageUnavailable))
+            .transpose()
+    }
+
     pub fn check_caller(&self, task: &str) -> Result<(), Refusal> {
         self.generation()?;
-        let records = self
-            .records(Scope::Engine)
-            .map_err(|_| Refusal::StorageUnavailable)?;
-        let key = Self::caller_key(task);
-        let Some(binding) = records.iter().find(|r| r.key == key) else {
+        let Some(caller) = self.pairing(&Self::caller_key(task))? else {
             return Ok(());
         };
-        let caller = Pairing::deserialize(&binding.value).map_err(|_| Refusal::Revoked)?;
-        let device = format!("phone/device/{}", caller.pin);
-        let current = records
-            .iter()
-            .find(|r| r.key == device)
-            .and_then(|r| Pairing::deserialize(&r.value).ok());
-        if current == Some(caller) {
+        if self.pairing(&format!("phone/device/{}", caller.pin))? == Some(caller) {
             Ok(())
         } else {
             Err(Refusal::Revoked)
         }
+    }
+
+    pub fn replace_phone(&mut self, pin: &str, changes: &[Change]) -> Result<(), Refusal> {
+        self.generation()?;
+        self.withdraw_orders(None, changes, |home, task| {
+            Ok(home
+                .pairing(&Self::caller_key(task))?
+                .is_some_and(|caller| caller.pin == pin))
+        })
+    }
+
+    fn withdraw_orders(
+        &mut self,
+        node: Option<&NodeKey>,
+        changes: &[Change],
+        revoked: impl Fn(&Self, &str) -> Result<bool, Refusal>,
+    ) -> Result<(), Refusal> {
+        let mut withdrawn = Vec::new();
+        for (id, held) in &self.assignments {
+            if held.state.is_final()
+                || node.is_some_and(|node| node != &held.node)
+                || held
+                    .execution
+                    .as_ref()
+                    .is_none_or(|exec| held.offered && exec.stop_requested)
+                || !revoked(self, &id.task_id.0)?
+            {
+                continue;
+            }
+            let mut updated = held.clone();
+            if held.offered {
+                if let Some(exec) = updated.execution.as_mut() {
+                    exec.stop_requested = true;
+                }
+            } else {
+                updated.state = AttemptState::Failed {
+                    reason: Self::CALLER_REVOKED.into(),
+                };
+            }
+            withdrawn.push((id.clone(), updated));
+        }
+        self.put_assignments(withdrawn, changes)
     }
 
     #[must_use]
@@ -141,14 +182,40 @@ impl Coordinator {
         attempt: &AttemptRef,
         extra: &[Change],
     ) -> Result<bool, Refusal> {
+        self.settle_attempt(attempt, extra, false)
+    }
+
+    pub fn settle_revoked(
+        &mut self,
+        attempt: &AttemptRef,
+        local: &[Change],
+    ) -> Result<bool, Refusal> {
+        self.settle_attempt(attempt, local, true)
+    }
+
+    fn settle_attempt(
+        &mut self,
+        attempt: &AttemptRef,
+        extra: &[Change],
+        revoked: bool,
+    ) -> Result<bool, Refusal> {
         self.generation()?;
         let current = self.assignments.get(attempt).ok_or(Refusal::OutOfScope)?;
         let exec = current.execution.as_deref().ok_or(Refusal::OutOfScope)?;
         if !current.state.is_final() || exec.parent_notified {
             return Ok(false);
         }
-        self.check_caller(&attempt.task_id.0)?;
+        match self.check_caller(&attempt.task_id.0) {
+            Err(Refusal::Revoked) if revoked => {}
+            Ok(()) if revoked => return Err(Refusal::OutOfScope),
+            other => other?,
+        }
         let mut updated = current.clone();
+        if revoked {
+            updated.state = AttemptState::Failed {
+                reason: Self::CALLER_REVOKED.into(),
+            };
+        }
         if let Some(exec) = updated.execution.as_deref_mut() {
             exec.parent_notified = true;
         }
@@ -184,6 +251,13 @@ impl Coordinator {
                 capacity: poll.capacity,
             },
         );
+        self.withdraw_orders(Some(&node), &[], |home, task| {
+            match home.check_caller(task) {
+                Ok(()) => Ok(false),
+                Err(Refusal::Revoked) => Ok(true),
+                Err(error) => Err(error),
+            }
+        })?;
         let receipt = match poll.event {
             Some(event) => Some(self.record_event(&node, event)?),
             None => None,
@@ -320,13 +394,6 @@ impl Coordinator {
         let Some((attempt, order)) = chosen else {
             return Ok(None);
         };
-        if let Err(error) = self.check_caller(&attempt.task_id.0) {
-            if error != Refusal::Revoked {
-                return Err(error);
-            }
-            self.stop_order(&attempt)?;
-            return Ok(None);
-        }
         self.mark_offered(&attempt)?;
         Ok(Some(order))
     }

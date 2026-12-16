@@ -9,7 +9,7 @@ use orbist_domain::{
 };
 use orbist_fleet::{Coordinator, Execution, Liveness, ReplicaError};
 use orbist_protocol::{
-    NodeKey, Timestamp,
+    AttemptState, NodeKey, Refusal, Timestamp,
     fleet::{self, Participation, Placement},
     workload::{Order, Profile},
 };
@@ -688,21 +688,32 @@ pub fn view(home: &Coordinator, now: u64) -> Result<fleet::View, ReplicaError> {
                 .and_then(|n| n.checked_add(1))
                 .is_some_and(|number| number.to_string() == next.attempt_id.0)
         });
+        let revoked = matches!(&assignment.state, AttemptState::Failed { reason } if reason == Coordinator::CALLER_REVOKED);
         result.attempts.push(fleet::Attempt {
             id: id.clone(),
             worker: assignment.node.clone(),
             project: execution.order.profile.project,
             active,
             movable: !active
+                && !revoked
                 && latest
                 && started.is_some()
                 && pending == 0
                 && execution.parent_notified,
-            state: state_of(execution).to_owned(),
-            reason: execution
-                .events
-                .last()
-                .map_or_else(String::new, |e| host::scrubbed(&e.report.summary)),
+            state: if revoked {
+                "Failed"
+            } else {
+                state_of(execution)
+            }
+            .to_owned(),
+            reason: if revoked {
+                Coordinator::CALLER_REVOKED.to_owned()
+            } else {
+                execution
+                    .events
+                    .last()
+                    .map_or_else(String::new, |e| host::scrubbed(&e.report.summary))
+            },
             started,
             origin: execution.order.origin.clone(),
             pending_children: pending,
@@ -736,11 +747,32 @@ pub(super) fn reconcile(home: &mut Coordinator, now_ms: u64) -> Result<(), Repli
         let Some(execution) = home.assignment(&id).and_then(|a| a.execution.as_deref()) else {
             continue;
         };
+        let task = &id.task_id.0;
+        let mut run = presentation(home, execution, now_ms);
+        match home.check_caller(task) {
+            Err(Refusal::Revoked) => {
+                run.state = RunState::Failed;
+                run.detail = Coordinator::CALLER_REVOKED.to_owned();
+                run.ended = now_ms / 1000;
+                let turn = Turn {
+                    message: run.detail.clone(),
+                    tokens: 0,
+                    calls: Vec::new(),
+                };
+                let local = [
+                    journal::put(format!("{}{task}", host::RUNS), &run)?,
+                    journal::put(turn_key(task, &id), &turn)?,
+                ];
+                home.settle_revoked(&id, &local)
+                    .map_err(|_| ReplicaError::Unreplicated)?;
+                continue;
+            }
+            Err(_) => return Err(ReplicaError::Unreplicated),
+            Ok(()) => {}
+        }
         let Some(event) = execution.events.last() else {
             continue;
         };
-        let task = &id.task_id.0;
-        let run = presentation(home, execution, now_ms);
         let message = host::scrubbed(&event.report.summary);
         let turn = Turn {
             message,
@@ -768,10 +800,8 @@ pub(super) fn reconcile(home: &mut Coordinator, now_ms: u64) -> Result<(), Repli
                 &data,
             )?);
         }
-        match home.notify_parent(&id, &updates) {
-            Ok(_) | Err(orbist_protocol::Refusal::Revoked) => {}
-            Err(_) => return Err(ReplicaError::Unreplicated),
-        }
+        home.notify_parent(&id, &updates)
+            .map_err(|_| ReplicaError::Unreplicated)?;
     }
     for run in super::runs(home)? {
         if run.state == RunState::Done && !journal::keys(home, &wake_prefix(&run.task))?.is_empty()

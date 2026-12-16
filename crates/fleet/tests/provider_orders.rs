@@ -956,12 +956,26 @@ async fn a_repaired_phone_cannot_send_its_old_queued_order() -> TestResult {
         ],
     )?;
     link.coord.dispatch_order(
-        order(&worker.local_identity().node_key, id, profile(&["read"])),
+        order(
+            &worker.local_identity().node_key,
+            id.clone(),
+            profile(&["read"]),
+        ),
         &[],
     )?;
     link.coord
         .commit_with(None, &[pairing("phone/device/abc".into(), "new")])?;
     assert_eq!(link.coord.check_caller("queued"), Err(Refusal::Revoked));
-    assert!(link.poll(1, None, 1010).await?.order.is_none());
+    let batch = link.poll(1, None, 1010).await?;
+    assert!(batch.order.is_none() && batch.stops.is_empty());
+    assert_eq!(
+        link.coord
+            .assignment(&id)
+            .ok_or("missing assignment")?
+            .state,
+        AttemptState::Failed {
+            reason: "caller revoked".into()
+        }
+    );
     Ok(())
 }

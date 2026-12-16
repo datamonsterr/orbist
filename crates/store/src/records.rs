@@ -105,6 +105,21 @@ pub(crate) fn apply(transaction: &WriteTransaction, changes: &[Change]) -> Resul
     Ok(())
 }
 
+pub(crate) fn lookup(
+    transaction: &ReadTransaction,
+    scope: Scope,
+    key: &str,
+) -> Result<Option<Record>, StoreError> {
+    let table = transaction
+        .open_table(RECORDS)
+        .map_err(StoreError::database)?;
+    table
+        .get((scope.name(), key))
+        .map_err(StoreError::database)?
+        .map(|value| serde_json::from_slice(value.value()).map_err(|error| damaged(&error)))
+        .transpose()
+}
+
 pub(crate) fn read(transaction: &ReadTransaction, scope: Scope) -> Result<Vec<Record>, StoreError> {
     let table = transaction
         .open_table(RECORDS)

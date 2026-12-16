@@ -92,6 +92,11 @@ impl Store {
         transaction.commit().map_err(StoreError::database)
     }
 
+    pub fn lookup(&self, scope: Scope, key: &str) -> Result<Option<Record>, StoreError> {
+        let transaction = self.database.begin_read().map_err(StoreError::database)?;
+        records::lookup(&transaction, scope, key)
+    }
+
     pub fn records(&self, scope: Scope) -> Result<Vec<Record>, StoreError> {
         let transaction = self.database.begin_read().map_err(StoreError::database)?;
         records::read(&transaction, scope)

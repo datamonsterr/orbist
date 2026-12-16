@@ -1016,6 +1016,7 @@ async fn open_phones(
     Ok((gate, phones))
 }
 
+#[allow(clippy::too_many_lines)]
 async fn coordinate<T: Transport>(
     transport: &T,
     home: Home<'_>,

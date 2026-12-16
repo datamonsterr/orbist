@@ -124,7 +124,7 @@ fn unreachable(directory: &Path, error: &io::Error) -> io::Error {
 
 fn render(view: &StatusView) -> String {
     orbist_trace::skip!("Pure text rendering of a status reply");
-    let mut out = String::new();
+    let mut lines = Vec::new();
     for member in &view.members {
         let role = serde_json::to_value(member.role)
             .ok()
@@ -136,27 +136,26 @@ fn render(view: &StatusView) -> String {
         let name = &member.name;
         match (member.health, member.last_contact_ms, ago) {
             (MemberHealth::Connected, _, Some(ago)) => {
-                out.push_str(&format!("{name} ({role}): connected, last contact {ago}\n"));
+                lines.push(format!("{name} ({role}): connected, last contact {ago}"));
             }
             (MemberHealth::Unreachable, Some(at), Some(ago)) => {
-                out.push_str(&format!(
-                    "{name} ({role}): unreachable, last seen {} ({ago})\n",
+                lines.push(format!(
+                    "{name} ({role}): unreachable, last seen {} ({ago})",
                     utc(at)
                 ));
                 if let Some(reason) = &member.last_failure {
-                    out.push_str(&format!("  last failure: {reason}\n"));
+                    lines.push(format!("  last failure: {reason}"));
                 }
-                out.push_str(&format!(
-                    "  recovery: check that {name} is online, then restart it with orbist --headless worker --state <its state directory>\n"
+                lines.push(format!(
+                    "  recovery: check that {name} is online, then restart it with orbist --headless worker --state <its state directory>"
                 ));
             }
-            (MemberHealth::Retired, ..) => {
-                out.push_str(&format!("{name} ({role}): retired\n"));
-            }
-            _ => out.push_str(&format!("{name} ({role}): {:?}\n", member.health)),
+            (MemberHealth::Retired, ..) => lines.push(format!("{name} ({role}): retired")),
+            _ => lines.push(format!("{name} ({role}): {:?}", member.health)),
         }
     }
-    out
+    lines.push(String::new());
+    lines.join("\n")
 }
 
 fn ago(millis: u64) -> String {

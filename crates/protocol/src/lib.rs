@@ -3,6 +3,7 @@ mod command;
 pub mod contract;
 mod control;
 mod error;
+pub mod fleet;
 mod identity;
 pub mod local;
 mod message;
@@ -11,6 +12,7 @@ mod pairing;
 mod phone;
 mod steering;
 mod version;
+pub mod workload;
 
 pub use command::{Capture, Command, Order, RequestId};
 pub use control::{ControlOrder, DEVICE_CONTROL, DeviceControl};

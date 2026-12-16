@@ -1,5 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
+use orbist_domain::decisions::{Navigation, select};
+
 use crate::card::{Card, Chip};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -68,6 +70,7 @@ pub struct Deck {
     pub view: CardView,
     index: usize,
     selected: Option<String>,
+    decisions: Vec<String>,
     drafts: HashMap<String, String>,
     answers: HashMap<String, Answer>,
     open_details: HashSet<(String, usize)>,
@@ -75,6 +78,13 @@ pub struct Deck {
     seen: HashSet<String>,
     size: CardSize,
     steps: HashMap<String, usize>,
+}
+
+fn decision(card: &Card) -> bool {
+    orbist_trace::skip!(
+        "decision is a pure decision or conversion and the caller records the outcome"
+    );
+    matches!(card.chip, Chip::Decision | Chip::RequiredAction)
 }
 
 impl Deck {
@@ -88,11 +98,38 @@ impl Deck {
 
     #[must_use]
     pub fn position(&self, cards: &[Card]) -> usize {
+        orbist_trace::skip!("Deck::position is a pure read over its arguments and records nothing");
         let visible = self.visible(cards);
-        self.selected
-            .as_ref()
-            .and_then(|id| visible.iter().position(|card| card.id == *id))
-            .unwrap_or_else(|| self.index.min(visible.len().saturating_sub(1)))
+        let current = self.selected.as_deref();
+        let position = visible
+            .iter()
+            .position(|card| Some(card.id.as_str()) == current);
+        if !self.decisions.is_empty()
+            && position.is_none_or(|i| !decision(visible[i]))
+            && current.is_some_and(|id| !self.aside.contains(id))
+        {
+            let remaining: HashMap<_, _> = visible
+                .iter()
+                .enumerate()
+                .filter(|(_, card)| decision(card))
+                .map(|(i, card)| (card.id.as_str(), i))
+                .collect();
+            let order: Vec<_> = self
+                .decisions
+                .iter()
+                .map(String::as_str)
+                .filter(|id| Some(*id) == current || remaining.contains_key(id))
+                .collect();
+            if let Some(next) = select(&order, current, Navigation::AfterResolve)
+                && let Some(index) = remaining.get(next)
+            {
+                return *index;
+            }
+            if let Some(first) = remaining.values().min() {
+                return *first;
+            }
+        }
+        position.unwrap_or_else(|| self.index.min(visible.len().saturating_sub(1)))
     }
 
     #[must_use]
@@ -101,18 +138,45 @@ impl Deck {
     }
 
     pub fn select(&mut self, cards: &[Card], index: usize) {
+        orbist_trace::skip!(
+            "Deck::select is a pure decision or conversion and the caller records the outcome"
+        );
         let visible = self.visible(cards);
         let Some(card) = visible.get(index) else {
             return;
         };
+        self.decisions.clear();
+        if decision(card) {
+            self.decisions.extend(
+                visible
+                    .iter()
+                    .filter(|item| decision(item))
+                    .map(|item| item.id.clone()),
+            );
+        }
         self.index = index;
         self.selected = Some(card.id.clone());
         self.seen.insert(card.id.clone());
     }
 
     pub fn turn(&mut self, cards: &[Card], delta: isize) {
-        let length = self.visible(cards).len();
-        if length > 0 {
+        orbist_trace::skip!("Moves the selection cursor in memory only");
+        let visible = self.visible(cards);
+        let length = visible.len();
+        if matches!(delta, -1 | 1) {
+            let order: Vec<_> = visible.iter().map(|card| card.id.as_str()).collect();
+            let current = order.get(self.position(cards)).copied();
+            let direction = if delta > 0 {
+                Navigation::Next
+            } else {
+                Navigation::Previous
+            };
+            if let Some(next) = select(&order, current, direction)
+                && let Some(index) = order.iter().position(|id| *id == next)
+            {
+                self.select(cards, index);
+            }
+        } else if length > 0 {
             let shift = delta.rem_euclid(length.cast_signed()).cast_unsigned();
             self.select(cards, (self.position(cards) + shift) % length);
         }
@@ -201,7 +265,11 @@ impl Deck {
     }
 
     pub fn restore(&mut self, id: &str) {
+        orbist_trace::skip!(
+            "Restores selection from the in-memory card list without any external transition"
+        );
         self.aside.remove(id);
+        self.decisions.clear();
         self.selected = Some(id.to_owned());
     }
 
@@ -251,5 +319,78 @@ impl Deck {
 
     pub fn set_step(&mut self, id: &str, step: usize) {
         self.steps.insert(id.to_owned(), step);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Deck;
+    use crate::card::{Card, Chip};
+
+    fn card(id: &str, chip: Chip) -> Card {
+        Card::new(id, chip, id, "task · local")
+    }
+
+    #[test]
+    fn focus_advances_after_decision_resolves_and_falls_back_from_last() {
+        let initial = [
+            card("a", Chip::RequiredAction),
+            card("b", Chip::Decision),
+            card("c", Chip::Decision),
+            card("done", Chip::Ended),
+        ];
+        let mut deck = Deck::default();
+        deck.select(&initial, 1);
+        assert_eq!(deck.current(&initial).map(|c| c.id.as_str()), Some("b"));
+
+        let after_removed = [
+            card("a", Chip::RequiredAction),
+            card("c", Chip::Decision),
+            card("done", Chip::Ended),
+        ];
+        assert_eq!(
+            deck.current(&after_removed).map(|c| c.id.as_str()),
+            Some("c")
+        );
+
+        let after_ended = [
+            card("a", Chip::RequiredAction),
+            card("b", Chip::Ended),
+            card("c", Chip::Decision),
+            card("done", Chip::Ended),
+        ];
+        assert_eq!(deck.current(&after_ended).map(|c| c.id.as_str()), Some("c"));
+
+        deck.select(&initial, 2);
+        let after_last_removed = [
+            card("a", Chip::RequiredAction),
+            card("b", Chip::Decision),
+            card("done", Chip::Ended),
+        ];
+        assert_eq!(
+            deck.current(&after_last_removed).map(|c| c.id.as_str()),
+            Some("b")
+        );
+    }
+
+    #[test]
+    fn keyboard_navigation_wraps_and_restore_returns_focus() {
+        let cards = [
+            card("a", Chip::RequiredAction),
+            card("b", Chip::Decision),
+            card("c", Chip::Decision),
+        ];
+        let mut deck = Deck::default();
+        deck.select(&cards, 0);
+        deck.turn(&cards, -1);
+        assert_eq!(deck.current(&cards).map(|c| c.id.as_str()), Some("c"));
+        deck.turn(&cards, 1);
+        assert_eq!(deck.current(&cards).map(|c| c.id.as_str()), Some("a"));
+
+        deck.select(&cards, 1);
+        deck.put_aside("b");
+        assert_eq!(deck.current(&cards).map(|c| c.id.as_str()), Some("c"));
+        deck.restore("b");
+        assert_eq!(deck.current(&cards).map(|c| c.id.as_str()), Some("b"));
     }
 }

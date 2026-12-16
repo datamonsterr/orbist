@@ -12,6 +12,10 @@ use orbist_store::Store;
 static NEXT: AtomicU32 = AtomicU32::new(0);
 
 pub fn scratch(name: &str) -> PathBuf {
+    orbist_fleet::checkpoint::checkout::configure(
+        PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+            .join(format!("checkout-leases-{}", std::process::id())),
+    );
     let unique = NEXT.fetch_add(1, Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!(
         "orbist-fleet-{name}-{}-{unique}",

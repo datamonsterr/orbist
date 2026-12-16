@@ -113,7 +113,10 @@ fn machine_setup_record_and_sign_in_steps(cx: &mut TestAppContext) {
     );
     assert!(!seen(cx, "Attention") || seen(cx, "Resume setup"));
     click(cx, "View record");
-    assert_seen(cx, &["Smart wake, off", "Smart sleep, off"]);
+    assert_seen(
+        cx,
+        &["Configuration applied · Matches the workspace template. · rev 12"],
+    );
 }
 
 #[gpui::test]

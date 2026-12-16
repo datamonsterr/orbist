@@ -1,4 +1,5 @@
 pub mod accounts;
+pub mod availability;
 pub mod budget;
 pub mod forecast;
 pub mod judgment;

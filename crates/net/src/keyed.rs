@@ -7,7 +7,7 @@ use std::{
 };
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use orbist_protocol::PeerIdentity;
+use orbist_protocol::{NodeKey, PeerIdentity, TailnetId};
 use rustls::{
     ClientConfig, DigitallySignedStruct, DistinguishedName, ServerConfig, SignatureScheme,
     client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
@@ -27,7 +27,7 @@ use tokio::{
 };
 use tokio_rustls::{TlsAcceptor, TlsConnector};
 
-use crate::{FramedConnection, NetError, Transport};
+use crate::{Connection, FramedConnection, NetError, Transport, verify_pinned};
 
 const NAME: &str = "orbist.device";
 const PATIENCE: Duration = Duration::from_secs(10);
@@ -301,6 +301,103 @@ impl<R: Route> KeyedTransport<R> {
         self.patience = patience;
         self
     }
+
+    #[must_use]
+    pub fn roster(&self) -> &Roster {
+        orbist_trace::skip!(
+            "KeyedTransport < R >::roster is a read-only or arithmetic helper for the keyed transport wrapper; its caller records any transition"
+        );
+        &self.roster
+    }
+
+    #[must_use]
+    pub fn patience(&self) -> Duration {
+        orbist_trace::skip!(
+            "KeyedTransport < R >::patience is a read-only or arithmetic helper for the keyed transport wrapper; its caller records any transition"
+        );
+        self.patience
+    }
+
+    pub async fn dial_stream(
+        &self,
+        stream: Stream,
+        address: SocketAddr,
+    ) -> Result<FramedConnection<Stream>, NetError> {
+        orbist_trace::skip!(
+            "KeyedTransport < R >::dial_stream is a deterministic or low-level step of the keyed transport wrapper and its owning caller records the resulting state change"
+        );
+        let handshake = async {
+            let name = ServerName::try_from(NAME).map_err(unusable)?;
+            let stream = self.connector.connect(name, stream).await?;
+            let peer = self
+                .roster
+                .known(stream.get_ref().1.peer_certificates(), address)?;
+            Ok(FramedConnection::new(peer, Box::new(stream) as Stream))
+        };
+        timeout(self.patience, handshake)
+            .await
+            .map_err(|_| NetError::TimedOut)?
+    }
+
+    pub async fn connect_stream(
+        &self,
+        stream: Stream,
+        address: SocketAddr,
+        pinned: &PeerIdentity,
+    ) -> Result<FramedConnection<Stream>, NetError> {
+        orbist_trace::skip!(
+            "KeyedTransport < R >::connect_stream is a deterministic or low-level step of the keyed transport wrapper and its owning caller records the resulting state change"
+        );
+        let connection = self.dial_stream(stream, address).await?;
+        verify_pinned(connection.peer(), pinned)?;
+        Ok(connection)
+    }
+
+    pub async fn accept_stream(
+        &self,
+        stream: Stream,
+        address: SocketAddr,
+    ) -> Result<FramedConnection<Stream>, NetError> {
+        orbist_trace::skip!(
+            "KeyedTransport < R >::accept_stream is a deterministic or low-level step of the keyed transport wrapper and its owning caller records the resulting state change"
+        );
+        let handshake = async {
+            let stream = self.acceptor.accept(stream).await?;
+            let peer = self
+                .roster
+                .known(stream.get_ref().1.peer_certificates(), address)?;
+            Ok(FramedConnection::new(peer, Box::new(stream) as Stream))
+        };
+        timeout(self.patience, handshake)
+            .await
+            .map_err(|_| NetError::TimedOut)?
+    }
+
+    pub async fn accept_unverified(&self) -> Result<FramedConnection<Stream>, NetError> {
+        orbist_trace::skip!(
+            "KeyedTransport < R >::accept_unverified is a deterministic or low-level step of the keyed transport wrapper and its owning caller records the resulting state change"
+        );
+        let (stream, address) = self.listener.accept().await?;
+        let handshake = async {
+            let stream = self.acceptor.accept(Box::new(stream) as Stream).await?;
+            let certificate = stream
+                .get_ref()
+                .1
+                .peer_certificates()
+                .and_then(<[CertificateDer<'_>]>::first)
+                .ok_or(NetError::UnknownPeer(address))?;
+            let fingerprint = fingerprint_of(certificate)?;
+            let peer = PeerIdentity {
+                node_key: NodeKey(fingerprint),
+                tailnet_id: TailnetId("unverified".to_owned()),
+                device_name: String::new(),
+            };
+            Ok(FramedConnection::new(peer, Box::new(stream) as Stream))
+        };
+        timeout(self.patience, handshake)
+            .await
+            .map_err(|_| NetError::TimedOut)?
+    }
 }
 
 impl<R: Route> Transport for KeyedTransport<R> {
@@ -315,14 +412,12 @@ impl<R: Route> Transport for KeyedTransport<R> {
     }
 
     async fn dial_unverified(&self, address: SocketAddr) -> Result<Self::Connection, NetError> {
+        orbist_trace::skip!(
+            "<KeyedTransport < R > as Transport>::dial_unverified is a deterministic or low-level step of the keyed transport wrapper and its owning caller records the resulting state change"
+        );
         let handshake = async {
             let stream = self.route.open(address).await?;
-            let name = ServerName::try_from(NAME).map_err(unusable)?;
-            let stream = self.connector.connect(name, stream).await?;
-            let peer = self
-                .roster
-                .known(stream.get_ref().1.peer_certificates(), address)?;
-            Ok(FramedConnection::new(peer, Box::new(stream) as Stream))
+            self.dial_stream(stream, address).await
         };
         timeout(self.patience, handshake)
             .await
@@ -330,16 +425,10 @@ impl<R: Route> Transport for KeyedTransport<R> {
     }
 
     async fn accept(&self) -> Result<Self::Connection, NetError> {
+        orbist_trace::skip!(
+            "<KeyedTransport < R > as Transport>::accept is a deterministic or low-level step of the keyed transport wrapper and its owning caller records the resulting state change"
+        );
         let (stream, address) = self.listener.accept().await?;
-        let handshake = async {
-            let stream = self.acceptor.accept(stream).await?;
-            let peer = self
-                .roster
-                .known(stream.get_ref().1.peer_certificates(), address)?;
-            Ok(FramedConnection::new(peer, Box::new(stream) as Stream))
-        };
-        timeout(self.patience, handshake)
-            .await
-            .map_err(|_| NetError::TimedOut)?
+        self.accept_stream(Box::new(stream), address).await
     }
 }

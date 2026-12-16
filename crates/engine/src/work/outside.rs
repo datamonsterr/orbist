@@ -48,22 +48,26 @@ pub fn receive_event(
     source: &PeerIdentity,
     event: &OutsideEvent<'_>,
 ) -> Result<bool, OutsideError> {
+    orbist_trace::event!("outside.event_received", "node": source.node_key.0.clone());
     home.confirms(source)
         .map_err(|_| OutsideError::Unverified)?;
-    let ruled = journal::get::<bool>(home, &rule_key(event.target, event.kind))?;
     let origin = (&source.tailnet_id, &source.node_key, event.target, event.id);
     let key = serde_json::to_string(&origin).map_err(ReplicaError::from)?;
     let seen = format!("intake-origin/{key}");
-    if !ruled.unwrap_or_default() || journal::get::<bool>(home, &seen)?.is_some() {
-        return Ok(false);
+    if let Some(outcome) = journal::get::<bool>(home, &seen)? {
+        return Ok(outcome);
     }
     let tasks = journal::list::<intake::Task>(home, "task/")?;
     let legacy = format!("intake-event/{}", event.id);
-    if journal::get::<bool>(home, &legacy)?.is_some()
+    if let Some(outcome) = journal::get::<bool>(home, &legacy)?
         && tasks
             .iter()
             .any(|task| task.id.0 == event.id && task.target == event.target)
     {
+        return Ok(outcome);
+    }
+    if !journal::get::<bool>(home, &rule_key(event.target, event.kind))?.unwrap_or_default() {
+        commit(home, &[journal::put(seen, &false)?])?;
         return Ok(false);
     }
     let used: BTreeSet<_> = tasks.into_iter().map(|task| task.id.0).collect();

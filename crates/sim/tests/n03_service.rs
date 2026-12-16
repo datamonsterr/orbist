@@ -102,6 +102,7 @@ fn the_stock_service_asks_the_configured_provider_and_fails_soft() {
         .unwrap();
     let service = Embedded::start(state.path(), Programs::none()).unwrap();
     let folder = cwd.clone();
+    let data = state.path().to_owned();
     service
         .run(move |home| {
             let id = work::register(home, &folder, &[]).unwrap();
@@ -120,13 +121,14 @@ fn the_stock_service_asks_the_configured_provider_and_fails_soft() {
                 old.revision,
                 old.computer_revision,
                 &Overrides {
+                    enabled: Some(true),
                     standalone: Some(true),
                     compress: Some(true),
                     extract: Some(true),
                     limits: Some(limits),
                     ..Overrides::default()
                 },
-                true,
+                Some(&data),
             )
             .unwrap()
             .unwrap();

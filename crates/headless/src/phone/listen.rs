@@ -137,7 +137,7 @@ struct Session {
     pending: bool,
 }
 
-fn authorized(
+pub(super) fn authorized(
     home: &orbist_fleet::Coordinator,
     pin: &str,
     node: Option<&str>,

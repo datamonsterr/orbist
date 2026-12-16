@@ -6,7 +6,7 @@ use crate::{journal, work};
 
 const AUTHOR: &str = "desktop/identity";
 const PROPOSALS: &str = "desktop/proposal/";
-const TURNS: &str = "desktop/turn/";
+pub(super) const TURNS: &str = "desktop/turn/";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Author {
@@ -79,9 +79,18 @@ pub fn approve_proposal(
 }
 
 pub fn record_turn(home: &mut Coordinator, task: &str, turn: &Turn) -> Result<(), ReplicaError> {
+    orbist_trace::event!("turn.recorded", "task": task);
+    commit(home, &[turn_change(home, task, turn)?])
+}
+
+pub(super) fn turn_change(
+    home: &Coordinator,
+    task: &str,
+    turn: &Turn,
+) -> Result<orbist_store::Change, ReplicaError> {
+    orbist_trace::skip!("Pure change assembly; record_turn records the committed turn");
     let position = turns(home, task)?.len();
-    let change = journal::put(format!("{TURNS}{task}/{position:010}"), turn)?;
-    commit(home, &[change])
+    journal::put(format!("{TURNS}{task}/{position:010}"), turn)
 }
 
 pub fn turns(home: &Coordinator, task: &str) -> Result<Vec<Turn>, ReplicaError> {

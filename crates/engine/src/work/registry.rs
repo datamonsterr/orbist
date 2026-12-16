@@ -5,7 +5,7 @@ use std::{
 
 use orbist_domain::projects::{GitSelection, GitTarget, ProjectId, RepositoryId};
 use orbist_fleet::{Coordinator, ReplicaError};
-use orbist_protocol::Refusal;
+use orbist_protocol::{NodeKey, Refusal};
 use serde::{Deserialize, Serialize};
 
 use crate::journal;
@@ -15,6 +15,8 @@ struct Registration {
     id: u64,
     folder: PathBuf,
     repositories: Vec<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    folder_owner: Option<orbist_protocol::NodeKey>,
     selection: GitSelection,
     ready: bool,
 }
@@ -91,6 +93,7 @@ pub fn register(
     folder: &Path,
     repositories: &[PathBuf],
 ) -> Result<ProjectId, RegistryError> {
+    orbist_trace::event!("project.register_requested", "repositories": repositories.len());
     if let Some(existing) = all(home)?.into_iter().find(|known| known.folder == folder) {
         return Ok(ProjectId(existing.id));
     }
@@ -99,6 +102,9 @@ pub fn register(
         id,
         folder: folder.to_path_buf(),
         repositories: repositories.to_vec(),
+        folder_owner: repositories
+            .is_empty()
+            .then(|| home.identity().node_key.clone()),
         selection: GitSelection::default(),
         ready: false,
     };
@@ -108,6 +114,50 @@ pub fn register(
     ];
     home.commit_with(None, &changes)?;
     Ok(ProjectId(id))
+}
+
+pub fn local_folder(home: &Coordinator, project: ProjectId) -> Result<bool, ReplicaError> {
+    orbist_trace::skip!("Read-only folder locality check");
+    let registration: Option<Registration> = journal::get(home, &key(project.0))?;
+    Ok(registration.is_some_and(|r| r.repositories.is_empty()))
+}
+
+pub(crate) fn folder_elsewhere(
+    home: &Coordinator,
+    project: ProjectId,
+    worker: &NodeKey,
+) -> Result<bool, ReplicaError> {
+    orbist_trace::skip!("Read-only folder ownership check");
+    let registration: Option<Registration> = journal::get(home, &key(project.0))?;
+    Ok(registration.is_some_and(|r| {
+        r.repositories.is_empty()
+            && r.folder_owner.as_ref().unwrap_or(&home.identity().node_key) != worker
+    }))
+}
+
+pub(crate) fn owns_folder(
+    home: &mut Coordinator,
+    project: ProjectId,
+) -> Result<bool, ReplicaError> {
+    orbist_trace::event!("project.folder_ownership_checked", "project": project.0.to_string());
+    let Some(mut registration) = journal::get::<Registration>(home, &key(project.0))? else {
+        return Ok(false);
+    };
+    if !registration.repositories.is_empty() {
+        return Ok(true);
+    }
+    let owner = &home.identity().node_key;
+    if let Some(held) = registration.folder_owner.as_ref() {
+        return Ok(held == owner);
+    }
+    if !registration.folder.is_dir() {
+        return Ok(false);
+    }
+    registration.folder_owner = Some(owner.clone());
+    let update = journal::put(key(project.0), &registration)?;
+    home.commit_with(None, &[update])
+        .map_err(|_| ReplicaError::Unreplicated)?;
+    Ok(true)
 }
 
 pub fn registered(home: &Coordinator) -> Result<Vec<ProjectId>, ReplicaError> {
@@ -199,4 +249,48 @@ pub fn run_git(
         .and_then(|index| registration.repositories.get(index))
         .ok_or(RegistryError::NoRepository)?;
     git(repository, arguments)
+}
+
+pub fn repository_identity(directory: &Path) -> std::io::Result<String> {
+    use sha2::{Digest, Sha256};
+    orbist_trace::skip!(
+        "Pure repository identity hash from the checkout; file contents are not traced"
+    );
+    let invalid = || std::io::Error::other("Select a Git checkout with a complete initial commit.");
+    let metadata = directory
+        .join(".git")
+        .symlink_metadata()
+        .map_err(|_| invalid())?;
+    if !(metadata.is_dir() || metadata.is_file()) {
+        return Err(invalid());
+    }
+    let output = Command::new("git")
+        .current_dir(directory)
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_OBJECT_DIRECTORY")
+        .env_remove("GIT_ALTERNATE_OBJECT_DIRECTORIES")
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .args([
+            "--no-replace-objects",
+            "rev-list",
+            "--max-parents=0",
+            "HEAD",
+        ])
+        .output()?;
+    let roots = std::str::from_utf8(&output.stdout).map_err(|_| invalid())?;
+    let mut ids: Vec<_> = roots.lines().collect();
+    if !output.status.success()
+        || ids.is_empty()
+        || ids
+            .iter()
+            .any(|id| !matches!(id.len(), 40 | 64) || !id.bytes().all(|b| b.is_ascii_hexdigit()))
+    {
+        return Err(invalid());
+    }
+    ids.sort_unstable();
+    Ok(orbist_fleet::checkpoint::hex(&Sha256::digest(
+        ids.join("\n"),
+    )))
 }

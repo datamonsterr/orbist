@@ -3,7 +3,7 @@ use std::{
     env,
     io::{self, BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::{Command, Stdio},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -13,6 +13,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+use orbist_fleet::checkpoint::checkout::{Reservation, Wait};
+use process_wrap::std::{ChildWrapper, CommandWrap};
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::{Value, json};
 
@@ -447,6 +449,10 @@ pub trait Client {
 pub enum DriveError {
     #[error("this provider has no native driver")]
     Unsupported,
+    #[error("{0}")]
+    CutOff(CutOff),
+    #[error("{0}")]
+    Other(String),
     #[error("the account is signed out")]
     SignedOut,
     #[error("provider rate limit reached")]
@@ -661,7 +667,44 @@ fn acp_permission(
     Ok(true)
 }
 
-fn failure(error: &Value) -> DriveError {
+impl From<String> for DriveError {
+    fn from(message: String) -> Self {
+        orbist_trace::skip!("Pure error conversion from an owned message");
+        Self::Other(message)
+    }
+}
+
+impl From<&str> for DriveError {
+    fn from(message: &str) -> Self {
+        orbist_trace::skip!("Pure error conversion from a borrowed message");
+        Self::Other(message.to_owned())
+    }
+}
+
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, thiserror::Error,
+)]
+pub enum Cause {
+    #[error("quota exhausted")]
+    Quota,
+    #[error("rate limit reached")]
+    RateLimit,
+    #[error("the account is signed out")]
+    Auth,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, thiserror::Error)]
+#[error("{cause}")]
+pub struct CutOff {
+    pub cause: Cause,
+    pub pool: String,
+    pub resets_at: Option<u64>,
+}
+
+fn failure(harness: Harness, error: &Value) -> DriveError {
+    orbist_trace::skip!(
+        "Pure classification of a provider error payload; the raw payload is not traced"
+    );
     let mut signed_out = false;
     for value in [
         error,
@@ -729,11 +772,34 @@ fn failure(error: &Value) -> DriveError {
             .any(|s| message.contains(s))
             || message == "unauthorized";
     }
-    if signed_out {
-        DriveError::SignedOut
-    } else {
-        DriveError::Refused("provider error".to_owned())
-    }
+    let pool = match harness {
+        Harness::Claude
+            if error["is_error"] == true
+                && error["result"] == "Not logged in · Please run /login" =>
+        {
+            "claude"
+        }
+        Harness::Antigravity
+            if error["code"] == -32000 && error["message"] == "Authentication required" =>
+        {
+            "antigravity"
+        }
+        _ if error["message"] == "Authentication required"
+            && error["code"].as_i64().is_some_and(|code| code < 0) =>
+        {
+            return DriveError::Refused("Authentication required".to_owned());
+        }
+        _ if error == "Not logged in · Please run /login" => {
+            return DriveError::Refused("provider error".to_owned());
+        }
+        _ if signed_out => return DriveError::SignedOut,
+        _ => return DriveError::Refused("provider error".to_owned()),
+    };
+    DriveError::CutOff(CutOff {
+        cause: Cause::Auth,
+        pool: pool.into(),
+        resets_at: None,
+    })
 }
 
 fn rpc(wire: &mut impl Wire) -> Result<Value, DriveError> {
@@ -759,14 +825,15 @@ fn rpc(wire: &mut impl Wire) -> Result<Value, DriveError> {
     Ok(message)
 }
 
-fn answer(wire: &mut impl Wire, id: u64) -> Result<Value, DriveError> {
+fn answer(wire: &mut impl Wire, id: u64, harness: Harness) -> Result<Value, DriveError> {
+    orbist_trace::skip!("Reads wire messages from the harness driver; raw payloads are not traced");
     loop {
         let message = rpc(wire)?;
         if refuse_request(wire, &message)? || message["id"] != id {
             continue;
         }
         return match message.get("error") {
-            Some(error) => Err(failure(error)),
+            Some(error) => Err(failure(harness, error)),
             None if message["result"].is_object() || (id == 2 && message["result"].is_null()) => {
                 Ok(message["result"].clone())
             }
@@ -788,7 +855,7 @@ fn codex(wire: &mut impl Wire, opening: &Opening<'_>, text: &str) -> Result<Turn
         "method": "initialize",
         "params": { "clientInfo": { "name": "orbist", "version": env!("CARGO_PKG_VERSION") } },
     }))?;
-    answer(wire, 1)?;
+    answer(wire, 1, Harness::Codex)?;
     wire.send(&json!({ "method": "initialized" }))?;
     let directory = opening.directory;
     let (method, mut params) = match opening.resume {
@@ -802,7 +869,7 @@ fn codex(wire: &mut impl Wire, opening: &Opening<'_>, text: &str) -> Result<Turn
         params["developerInstructions"] = json!(instructions);
     }
     wire.send(&json!({ "id": 2, "method": method, "params": params }))?;
-    let started = answer(wire, 2)?;
+    let started = answer(wire, 2, Harness::Codex)?;
     let session = text_of(&started["thread"]["id"])?;
     orbist_trace::event!("driver.model", "harness": "codex", "session": session,
         "model": started["model"].as_str(), "effort": started["reasoningEffort"].as_str());
@@ -811,7 +878,7 @@ fn codex(wire: &mut impl Wire, opening: &Opening<'_>, text: &str) -> Result<Turn
         "method": "turn/start",
         "params": { "threadId": session, "input": [{ "type": "text", "text": text }] },
     }))?;
-    let started = answer(wire, 3)?;
+    let started = answer(wire, 3, Harness::Codex)?;
     let turn_id = started["turn"].get("id");
     opening.started(&session);
     let mut reply = String::new();
@@ -861,7 +928,7 @@ fn codex(wire: &mut impl Wire, opening: &Opening<'_>, text: &str) -> Result<Turn
                         tokens,
                     })
                 } else {
-                    Err(failure(&turn["error"]))
+                    Err(failure(Harness::Codex, &turn["error"]))
                 };
             }
             _ => {}
@@ -904,7 +971,7 @@ fn claude(wire: &mut impl Wire, opening: &Opening<'_>, text: &str) -> Result<Tur
                 .as_str()
                 .is_some_and(|s| s.starts_with("error"))
         {
-            return Err(failure(&message));
+            return Err(failure(Harness::Claude, &message));
         }
         let reply = text_of(&message["result"])?;
         let usage = &message["usage"];
@@ -949,7 +1016,7 @@ fn acp(wire: &mut impl Wire, opening: &Opening<'_>, text: &str) -> Result<Turn, 
         "initialize",
         &json!({ "protocolVersion": 1, "clientCapabilities": {} }),
     )?;
-    let initialized = answer(wire, 1)?;
+    let initialized = answer(wire, 1, Harness::Antigravity)?;
     if opening.instructions.is_some()
         && initialized["agentCapabilities"]["_meta"]["antigravity"]["systemPrompt"]["append"]
             != true
@@ -966,7 +1033,7 @@ fn acp(wire: &mut impl Wire, opening: &Opening<'_>, text: &str) -> Result<Turn, 
         "session/new"
     };
     call(wire, 2, method, &params)?;
-    let started = answer(wire, 2)?;
+    let started = answer(wire, 2, Harness::Antigravity)?;
     let session = match opening.resume {
         Some(session) => session.to_owned(),
         None => text_of(&started["sessionId"])?,
@@ -1053,7 +1120,7 @@ fn drive_prompts(
             open.retain(|known| *known != id);
             let steering = steer.take_if(|(known, _)| *known == id);
             if let Some(error) = message.get("error") {
-                let reason = failure(error);
+                let reason = failure(Harness::Antigravity, error);
                 let cancelled = replacement.is_some()
                     && (error["code"] == -32800
                         || matches!(
@@ -1139,11 +1206,11 @@ fn pi(wire: &mut impl Wire, opening: &Opening<'_>, text: &str) -> Result<Turn, D
         if message["type"] == "message_update" && update["type"] == "text_delta" {
             reply.push_str(update["delta"].as_str().unwrap_or_default());
         } else if message["type"] == "message_update" && update["type"] == "error" {
-            return Err(failure(&update["error"]));
+            return Err(failure(Harness::Pi, &update["error"]));
         } else if message["type"] == "auto_retry_start"
             || (message["type"] == "agent_end" && message["willRetry"] == true)
         {
-            return Err(failure(&message));
+            return Err(failure(Harness::Pi, &message));
         } else if message["type"] == "agent_settled" {
             return if message["aborted"] == true {
                 Err(DriveError::Refused("aborted".to_owned()))
@@ -1159,6 +1226,7 @@ fn pi(wire: &mut impl Wire, opening: &Opening<'_>, text: &str) -> Result<Turn, D
 }
 
 fn response(wire: &mut impl Wire, id: &str) -> Result<Value, DriveError> {
+    orbist_trace::skip!("Reads wire messages from the harness driver; raw payloads are not traced");
     loop {
         let message = next(wire)?;
         if !message["type"].is_string() {
@@ -1173,7 +1241,7 @@ fn response(wire: &mut impl Wire, id: &str) -> Result<Value, DriveError> {
         }
         return match message["success"].as_bool() {
             Some(true) => Ok(message["data"].clone()),
-            Some(false) => Err(failure(&message["error"])),
+            Some(false) => Err(failure(Harness::Pi, &message["error"])),
             None => Err(DriveError::Protocol),
         };
     }
@@ -1184,22 +1252,30 @@ const GLANCE: Duration = Duration::from_millis(200);
 
 const FRAME_LIMIT: u64 = 4 * 1024 * 1024;
 
-pub(super) struct Driver(pub(super) Child);
+pub(super) struct Driver(pub(super) Box<dyn ChildWrapper>);
 
 impl Driver {
-    pub(super) fn spawn(command: &mut Command) -> io::Result<Self> {
+    pub(super) fn spawn(command: Command) -> io::Result<Self> {
+        orbist_trace::skip!("Process spawn wrapper; Process::spawn_checked records the launch");
+        let mut command = CommandWrap::from(command);
         #[cfg(unix)]
-        std::os::unix::process::CommandExt::process_group(command, 0);
+        command.wrap(process_wrap::std::ProcessGroup::leader());
+        #[cfg(windows)]
+        command.wrap(process_wrap::std::JobObject);
         command.spawn().map(Self)
     }
 
     pub(super) fn success(&mut self) -> io::Result<Option<bool>> {
+        orbist_trace::skip!("Frequent non-blocking child exit poll");
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
             use rustix::process::{Pid, WaitId, WaitIdOptions as Options, waitid};
             let flags = Options::NOHANG | Options::EXITED | Options::NOWAIT;
-            Ok(waitid(WaitId::Pid(Pid::from_child(&self.0)), flags)?
-                .map(|status| status.exit_status() == Some(0)))
+            let pid = i32::try_from(self.0.id())
+                .ok()
+                .and_then(Pid::from_raw)
+                .ok_or(io::ErrorKind::InvalidInput)?;
+            Ok(waitid(WaitId::Pid(pid), flags)?.map(|status| status.exit_status() == Some(0)))
         }
         #[cfg(windows)]
         {
@@ -1212,28 +1288,11 @@ impl Driver {
 
 impl Drop for Driver {
     fn drop(&mut self) {
-        #[cfg(unix)]
-        {
-            use rustix::process::{Pid, Signal, kill_process_group};
-            let _group = kill_process_group(Pid::from_child(&self.0), Signal::KILL);
+        orbist_trace::skip!("Drop-time child cleanup; the owner records why the driver ended");
+        if self.0.kill().is_err() {
+            drop(self.0.inner_mut().kill());
+            drop(self.0.wait());
         }
-        #[cfg(windows)]
-        if let Some(root) = std::env::var_os("SystemRoot")
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
-            && matches!(self.0.try_wait(), Ok(None))
-        {
-            drop(
-                Command::new(root.join("System32/taskkill.exe"))
-                    .args(["/PID", &self.0.id().to_string(), "/T", "/F"])
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .status(),
-            );
-        }
-        drop(self.0.kill());
-        drop(self.0.wait());
     }
 }
 
@@ -1243,6 +1302,7 @@ pub struct Process {
     written: Receiver<io::Result<()>>,
     output: Receiver<io::Result<Vec<u8>>>,
     stop: Arc<AtomicBool>,
+    checkout: Reservation,
 }
 
 fn read_frame(reader: &mut impl BufRead) -> io::Result<Vec<u8>> {
@@ -1258,16 +1318,43 @@ fn read_frame(reader: &mut impl BufRead) -> io::Result<Vec<u8>> {
 }
 
 impl Process {
-    pub fn spawn(launch: &NativeLaunch, programs: &Programs, directory: &Path) -> io::Result<Self> {
-        let mut command = launch.command(programs)?;
-        let mut driver = Driver::spawn(
-            command
-                .current_dir(directory)
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::null()),
+    pub fn spawn(
+        launch: &NativeLaunch,
+        programs: &Programs,
+        directory: &Path,
+        run: &str,
+        stop: Arc<AtomicBool>,
+    ) -> io::Result<Self> {
+        orbist_trace::skip!("Thin wrapper over spawn_checked, which records the launch");
+        Self::spawn_checked(launch, programs, directory, run, stop, || Ok(()))
+    }
+
+    pub fn spawn_checked(
+        launch: &NativeLaunch,
+        programs: &Programs,
+        directory: &Path,
+        run: &str,
+        stop: Arc<AtomicBool>,
+        check: impl FnOnce() -> io::Result<()>,
+    ) -> io::Result<Self> {
+        orbist_trace::event!("driver.launched", "run": run);
+        let checkout = Reservation::turn_waiting(
+            directory,
+            run,
+            &Wait {
+                stop: Some(&stop),
+                ..Wait::default()
+            },
         )?;
-        let (Some(mut input), Some(output)) = (driver.0.stdin.take(), driver.0.stdout.take())
+        let mut command = launch.command(programs)?;
+        command
+            .current_dir(directory)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        check()?;
+        let mut driver = Driver::spawn(command)?;
+        let (Some(mut input), Some(output)) = (driver.0.stdin().take(), driver.0.stdout().take())
         else {
             return Err(io::ErrorKind::BrokenPipe.into());
         };
@@ -1296,12 +1383,21 @@ impl Process {
             input: send,
             written,
             output: received,
-            stop: Arc::default(),
+            stop,
+            checkout,
         })
     }
 
-    pub(crate) fn stop_on(&mut self, stop: Arc<AtomicBool>) {
-        self.stop = stop;
+    #[must_use]
+    pub fn guard_degraded(&self) -> Option<&str> {
+        orbist_trace::skip!("Read-only guard status accessor");
+        self.checkout.degraded()
+    }
+
+    #[must_use]
+    pub fn id(&self) -> u32 {
+        orbist_trace::skip!("Read-only process id accessor");
+        self.driver.0.id()
     }
 
     fn wait<T>(&mut self, channel: impl Fn(&Self) -> &Receiver<io::Result<T>>) -> io::Result<T> {
@@ -1374,6 +1470,10 @@ pub(super) fn append_descriptions(
     prior: &str,
     selected: &[&orbist_system1::Skill],
 ) -> String {
+    orbist_trace::skip!("Pure prompt assembly from skill descriptions; prompt text is not traced");
+    if !config.enabled {
+        return prior.to_owned();
+    }
     let mut result = prior.to_owned();
     let mut left = config.limits.prompt_bytes as usize;
     let mut append = |line: &str| {
@@ -1421,7 +1521,8 @@ pub fn claude_hooks_config(
     config: &orbist_system1::Config,
     managed_prompt: bool,
 ) -> Option<Value> {
-    if !valid_binary(orbist) {
+    orbist_trace::skip!("Pure hook configuration builder; binary paths are not traced");
+    if !config.enabled || !valid_binary(orbist) {
         return None;
     }
     let mut hooks = serde_json::Map::new();
@@ -1457,7 +1558,12 @@ pub fn codex_hooks_config(
     config: &orbist_system1::Config,
     managed_prompt: bool,
 ) -> Option<Value> {
-    if !valid_binary(orbist) || managed_prompt || (!config.skills && !config.terse) {
+    orbist_trace::skip!("Pure hook configuration builder; binary paths are not traced");
+    if !config.enabled
+        || !valid_binary(orbist)
+        || managed_prompt
+        || (!config.skills && !config.terse)
+    {
         return None;
     }
     Some(json!({
@@ -1489,4 +1595,69 @@ pub fn write_opencode_bridge(directory: &Path, orbist: &str) -> io::Result<PathB
     let target = directory.join(OPENCODE_BRIDGE);
     file.persist(&target).map_err(|error| error.error)?;
     Ok(target)
+}
+
+#[cfg(test)]
+mod cutoff_tests {
+    use std::collections::VecDeque;
+
+    use super::*;
+
+    struct Script(VecDeque<Value>);
+
+    impl Wire for Script {
+        fn send(&mut self, _: &Value) -> io::Result<()> {
+            Ok(())
+        }
+
+        fn receive(&mut self) -> io::Result<Option<Value>> {
+            Ok(self.0.pop_front())
+        }
+    }
+
+    #[test]
+    fn unknown_providers_do_not_inherit_another_drivers_error_mapping()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let recorded = include_str!("../../tests/fixtures/native/agy_signed_out.jsonl");
+        let reply: Value = serde_json::from_str(
+            recorded
+                .lines()
+                .next_back()
+                .ok_or("missing recorded ACP failure")?,
+        )?;
+        for harness in [Harness::Codex, Harness::Pi] {
+            assert!(matches!(
+                failure(harness, &reply["error"]),
+                DriveError::Refused(_)
+            ));
+        }
+
+        let mut codex_wire = Script(VecDeque::from([json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "error": reply["error"],
+        })]));
+        let codex_err = converse(
+            Harness::Codex,
+            &mut codex_wire,
+            &Opening::in_directory(Path::new("/tmp")),
+            "hi",
+        );
+        assert!(matches!(codex_err, Err(DriveError::Refused(_))));
+
+        let mut pi_wire = Script(VecDeque::from([json!({
+            "type": "response",
+            "id": "state",
+            "success": false,
+            "error": "Not logged in · Please run /login",
+        })]));
+        let pi_err = converse(
+            Harness::Pi,
+            &mut pi_wire,
+            &Opening::in_directory(Path::new("/tmp")),
+            "hi",
+        );
+        assert!(matches!(pi_err, Err(DriveError::Refused(_))));
+        Ok(())
+    }
 }

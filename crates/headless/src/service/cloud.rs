@@ -27,6 +27,7 @@ mod machine;
 mod mobile;
 #[cfg(test)]
 mod production_tests;
+mod relay;
 mod vault;
 use orbist_engine::inventory::{GitInventory, MachineAdapter, MachineScanner, SanitizedValue};
 use orbist_mobile::outbox::{Authority, Challenge, Outbox};
@@ -59,6 +60,9 @@ pub struct Runtime {
     pub vault: Option<vault::Vault>,
     pub members: Vec<vault::Member>,
     pub kit_requests: std::collections::BTreeSet<Id>,
+    pub relay_registry: Option<cloud::RelayRegistry>,
+    pub relay_passthrough: cloud::RelayPassthrough,
+    pub relay_cursors: cloud::CursorTracker,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -325,8 +329,8 @@ impl Runtime {
         Ok(view)
     }
 
-    pub(super) fn sample_health(&self, home: &mut Coordinator) {
-        if let Err(reason) = machine::ingest(home, self.host().as_ref()) {
+    pub(super) fn sample_health(&self, home: &mut Coordinator, running_agents: usize) {
+        if let Err(reason) = machine::ingest(home, self.host().as_ref(), running_agents) {
             orbist_trace::event!("machine.health_error");
             eprintln!("Cannot record device health. {reason}");
         }
@@ -366,6 +370,9 @@ impl Runtime {
         data: &Path,
         caller: &Caller,
     ) -> Result<Reply> {
+        orbist_trace::skip!(
+            "Per-request cloud dispatch; the relay and provider handlers trace their transitions"
+        );
         let records = home
             .records(Scope::Engine)
             .map_err(|_| "Cannot read workspace")?;
@@ -402,10 +409,11 @@ impl Runtime {
             _ => {}
         }
         match request {
-            Request::SetPower(change) => {
-                device(&view, change.value.device)?;
-            }
+            Request::SetPower(_) => return Err("Power controls are unavailable"),
             Request::Maintain(change) => {
+                if matches!(change.value.action, Action::Sleep | Action::Wake) {
+                    return Err("Power controls are unavailable");
+                }
                 device(&view, change.value.device)?;
             }
             Request::StartSetup(change) => {
@@ -451,6 +459,9 @@ impl Runtime {
         request: &Request,
         data: &Path,
     ) -> Result<Reply> {
+        orbist_trace::skip!(
+            "Applies a cloud mutation whose specific transitions are traced by their handlers"
+        );
         match request {
             Request::SignIn(_) | Request::SetSync(_) | Request::RetrySync(_) => {
                 self.configure(view, request)
@@ -459,7 +470,6 @@ impl Runtime {
             Request::StartSetup(_)
             | Request::ResumeSetup(_)
             | Request::RollbackSetup(_)
-            | Request::SetPower(_)
             | Request::Maintain(_) => machine::change(self, home, view, request, data),
             Request::ScanMachine(_)
             | Request::ConfigureInventory(_)

@@ -1,3 +1,4 @@
+use orbist_protocol::fleet::{self, Action as FleetAction};
 use std::cell::RefCell;
 
 use crate::card::Fact;
@@ -17,6 +18,7 @@ use crate::sources::{
 };
 
 pub struct FixtureSettings {
+    pub fleet: RefCell<fleet::View>,
     pub(crate) cloud: RefCell<orbist_protocol::cloud::CloudView>,
     pub(crate) managed_usage: RefCell<Vec<orbist_protocol::cloud::Usage>>,
     pub(crate) reference: bool,
@@ -55,7 +57,14 @@ fn tagged(mut settings: ProjectSettings) -> ProjectSettings {
     settings
 }
 
-fn project(folder: &str, goal: &str, repositories: &[&str], counts: (u8, u8)) -> ProjectSettings {
+fn project(
+    id: u64,
+    folder: &str,
+    goal: &str,
+    repositories: &[&str],
+    counts: (u8, u8),
+) -> ProjectSettings {
+    orbist_trace::skip!("project only builds view elements from current state and changes nothing");
     ProjectSettings {
         project: Project::new(folder, goal, repositories),
         instructions: "AGENTS.md".to_owned(),
@@ -67,7 +76,7 @@ fn project(folder: &str, goal: &str, repositories: &[&str], counts: (u8, u8)) ->
         working: counts.1,
         rigor: 1,
         cost_limit: 0,
-        runs_on: "This computer".to_owned(),
+        id,
         accounts: 2,
         remote: repositories.first().map_or_else(String::new, |repository| {
             format!("github.com/octo-example/{repository}")
@@ -513,8 +522,42 @@ impl FixtureSettings {
     }
 }
 
+fn fleet_view() -> fleet::View {
+    orbist_trace::skip!(
+        "fleet_view only builds view elements from current state and changes nothing"
+    );
+    fleet::View {
+        projects: (1..=3)
+            .map(|id| fleet::Project {
+                id,
+                living_spec: true,
+                placement: if id == 1 {
+                    fleet::Placement::Here
+                } else {
+                    fleet::Placement::Auto
+                },
+                local_only: id == 1,
+            })
+            .collect(),
+        workers: vec![fleet::Worker {
+            id: orbist_protocol::NodeKey("studio-mac".into()),
+            name: "studio-mac".into(),
+            mode: fleet::Participation::Automatic,
+            projects: vec![2],
+            last_contact_ms: crate::sources::fleet_time(),
+            observed_ms: crate::sources::fleet_time(),
+            free_slots: 2,
+            reason: None,
+        }],
+        ..fleet::View::default()
+    }
+}
+
 impl Default for FixtureSettings {
     fn default() -> Self {
+        orbist_trace::skip!(
+            "<FixtureSettings as Default>::default only builds view elements from current state and changes nothing"
+        );
         let secret = |name: &str, use_note: &str, protected| Secret {
             name: name.to_owned(),
             use_note: use_note.to_owned(),
@@ -547,20 +590,24 @@ impl Default for FixtureSettings {
                 volume: 60,
             }),
             task_key: RefCell::new("INF".to_owned()),
+            fleet: RefCell::new(fleet_view()),
             projects: RefCell::new(vec![
                 project(
+                    1,
                     "~/work/fieldnotes",
                     "Make field research searchable",
                     &[],
                     (0, 1),
                 ),
                 project(
+                    2,
                     "~/work/orbist",
                     "A local-first workspace",
                     &["orbist"],
                     (1, 1),
                 ),
                 tagged(project(
+                    3,
                     "~/work/apps",
                     "Two apps, one goal",
                     &["ios", "web"],
@@ -625,9 +672,20 @@ impl ProjectSource for FixtureSettings {
         self.projects.borrow().clone()
     }
     fn add_project(&self, folder: &str, goal: &str) {
+        orbist_trace::skip!(
+            "<FixtureSettings as ProjectSource>::add_project only builds view elements from current state and changes nothing"
+        );
+        let mut fleet = self.fleet.borrow_mut();
+        let id = fleet.projects.last().map_or(1, |p| p.id + 1);
+        fleet.projects.push(fleet::Project {
+            id,
+            living_spec: true,
+            placement: fleet::Placement::Here,
+            local_only: true,
+        });
         self.projects
             .borrow_mut()
-            .push(project(folder, goal, &[], (0, 0)));
+            .push(project(id, folder, goal, &[], (0, 0)));
     }
     fn set_delivery(&self, index: usize, delivery: usize) {
         if let Some(project) = self.projects.borrow_mut().get_mut(index) {
@@ -644,10 +702,17 @@ impl ProjectSource for FixtureSettings {
         key.clone_into(&mut self.task_key.borrow_mut());
     }
     fn change_project(&self, index: usize, change: &ProjectChange) {
+        orbist_trace::skip!(
+            "<FixtureSettings as ProjectSource>::change_project only builds view elements from current state and changes nothing"
+        );
         let mut projects = self.projects.borrow_mut();
         if *change == ProjectChange::Remove {
             if index < projects.len() {
-                projects.remove(index);
+                let removed = projects.remove(index);
+                self.fleet
+                    .borrow_mut()
+                    .projects
+                    .retain(|p| p.id != removed.id);
             }
             return;
         }
@@ -669,7 +734,163 @@ impl ProjectSource for FixtureSettings {
     }
 }
 
+fn preview_move(
+    view: &mut fleet::View,
+    attempt: &orbist_domain::tasks::AttemptRef,
+    worker: &orbist_protocol::NodeKey,
+) -> Option<()> {
+    orbist_trace::skip!(
+        "preview_move only builds view elements from current state and changes nothing"
+    );
+    let source = view
+        .attempts
+        .iter()
+        .find(|a| a.id == *attempt && a.movable && a.worker != *worker)?;
+    let project = view
+        .projects
+        .iter()
+        .find(|p| p.id == source.project && !p.local_only)?;
+    let target = view.workers.iter().find(|w| {
+        w.id == *worker
+            && w.projects.contains(&project.id)
+            && crate::sources::worker_exclusions(w, crate::sources::fleet_time()).is_empty()
+    })?;
+    let id = format!(
+        "{}:{}:{}",
+        attempt.task_id.0, attempt.attempt_id.0, worker.0
+    );
+    view.proposals.retain(|p| p.id != id);
+    view.proposals.push(fleet::Proposal {
+        id: id.clone(),
+        title: attempt.task_id.0.clone(),
+        detail: target.name.clone(),
+        blocked: false,
+        action: FleetAction::ConfirmMove { id },
+    });
+    Some(())
+}
+
+fn preview_retirement_proposal(
+    view: &mut fleet::View,
+    worker: &orbist_protocol::NodeKey,
+) -> Option<()> {
+    orbist_trace::skip!(
+        "preview_retirement_proposal only builds view elements from current state and changes nothing"
+    );
+    let name = view.workers.iter().find(|w| w.id == *worker)?.name.clone();
+    view.proposals.retain(|p| p.id != worker.0);
+    view.proposals.push(fleet::Proposal {
+        id: worker.0.clone(),
+        title: name,
+        detail: tr!("No active tasks").into(),
+        blocked: false,
+        action: FleetAction::Retire {
+            worker: worker.clone(),
+        },
+    });
+    Some(())
+}
+
 impl DeviceSource for FixtureSettings {
+    fn fleet(&self) -> fleet::View {
+        orbist_trace::skip!(
+            "<FixtureSettings as DeviceSource>::fleet only builds view elements from current state and changes nothing"
+        );
+        self.fleet.borrow().clone()
+    }
+
+    fn fleet_action(&self, action: &FleetAction) -> Result<(), String> {
+        orbist_trace::skip!(
+            "<FixtureSettings as DeviceSource>::fleet_action only builds view elements from current state and changes nothing"
+        );
+        let mut view = self.fleet.borrow_mut();
+        let refused = || tr!("This choice is no longer available").to_owned();
+        match action {
+            FleetAction::Learning { enabled } => view.learning = *enabled,
+            FleetAction::LivingSpec { project, enabled } => {
+                view.projects
+                    .iter_mut()
+                    .find(|p| p.id == *project)
+                    .ok_or_else(refused)?
+                    .living_spec = *enabled;
+            }
+            FleetAction::Place { project, placement } => {
+                if let fleet::Placement::Worker(id) = placement
+                    && !view.workers.iter().any(|w| {
+                        w.id == *id
+                            && w.projects.contains(project)
+                            && crate::sources::worker_exclusions(w, crate::sources::fleet_time())
+                                .is_empty()
+                    })
+                {
+                    return Err(refused());
+                }
+                let p = view
+                    .projects
+                    .iter_mut()
+                    .find(|p| p.id == *project)
+                    .ok_or_else(refused)?;
+                if p.local_only && *placement != fleet::Placement::Here {
+                    return Err(refused());
+                }
+                p.placement.clone_from(placement);
+            }
+            FleetAction::Participate { worker, mode } => {
+                view.workers
+                    .iter_mut()
+                    .find(|w| w.id == *worker)
+                    .ok_or_else(refused)?
+                    .mode = *mode;
+            }
+            FleetAction::Stop { attempt } | FleetAction::StopTree { attempt } => {
+                let source = view
+                    .attempts
+                    .iter_mut()
+                    .find(|a| a.id == *attempt && a.active)
+                    .ok_or_else(refused)?;
+                tr!("Stop requested").clone_into(&mut source.state);
+                source.active = false;
+                source.movable = false;
+                view.proposals.retain(|p| {
+                    !matches!(p.action, FleetAction::ConfirmMove { .. })
+                        || p.title != attempt.task_id.0
+                });
+            }
+            FleetAction::PreviewMove { attempt, worker } => {
+                preview_move(&mut view, attempt, worker).ok_or_else(refused)?;
+            }
+            FleetAction::PreviewRetirement { worker } => {
+                preview_retirement_proposal(&mut view, worker).ok_or_else(refused)?;
+            }
+            FleetAction::AbortRetirement { worker } => {
+                view.proposals.retain(|p| p.id != worker.0);
+            }
+            FleetAction::EmergencyRevoke { worker, .. } => {
+                view.proposals.retain(|p| p.id != worker.0);
+                view.workers.retain(|w| w.id != *worker);
+                self.device_action(&worker.0, DeviceAction::Remove);
+            }
+            FleetAction::Cancel { id } | FleetAction::ReviewHost { id, allow: false } => {
+                view.proposals.retain(|p| p.id != *id);
+            }
+            FleetAction::ConfirmMove { .. }
+            | FleetAction::Retire { .. }
+            | FleetAction::ReviewHost { allow: true, .. } => {
+                let index = view
+                    .proposals
+                    .iter()
+                    .position(|p| !p.blocked && p.action == *action)
+                    .ok_or_else(refused)?;
+                view.proposals.remove(index);
+                if let FleetAction::Retire { worker } = action {
+                    view.workers.retain(|w| w.id != *worker);
+                    self.device_action(&worker.0, DeviceAction::Remove);
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn cloud(&self) -> Option<orbist_protocol::cloud::CloudView> {
         Some(self.cloud.borrow().clone())
     }
@@ -748,6 +969,7 @@ impl DeviceSource for FixtureSettings {
 
 fn models() -> ModelBoard {
     use crate::sources::DecisionTarget::{CheapestSlotted, Clairic, Clef, Jev};
+    orbist_trace::skip!("models only builds view elements from current state and changes nothing");
     let level = |name: &str, preferred: &str, fallback: &str, reasoning: &str| Level {
         name: name.to_owned(),
         preferred: preferred.to_owned(),
@@ -767,6 +989,7 @@ fn models() -> ModelBoard {
             revision: 4,
             applied_revision: 4,
             effective: System1Config {
+                enabled: false,
                 chain: vec![Clef, Clairic, Jev, CheapestSlotted],
                 skills: true,
                 compress: true,
@@ -811,11 +1034,15 @@ fn models() -> ModelBoard {
 }
 
 impl ModelSource for FixtureSettings {
-    fn edit_system1(&self, config: &System1Config) {
+    fn edit_system1(&self, config: &System1Config) -> Result<(), String> {
+        orbist_trace::skip!(
+            "<FixtureSettings as ModelSource>::edit_system1 only builds view elements from current state and changes nothing"
+        );
         if let Some(s) = &mut self.models.borrow_mut().system1 {
             s.revision += 1;
             s.pending = Some(config.clone());
         }
+        Ok(())
     }
     fn models(&self) -> ModelBoard {
         self.models.borrow().clone()

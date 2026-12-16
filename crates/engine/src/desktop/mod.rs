@@ -3,6 +3,7 @@ mod approvals;
 mod catalog;
 mod checkpoints;
 mod decisions;
+pub mod fleet;
 mod host;
 mod journal;
 mod projects;
@@ -25,9 +26,11 @@ pub use checkpoints::{
     CaptureError, RecoveryView, capture_run, capture_runs, recovery_summary, recovery_view,
 };
 pub use decisions::{Decision, answer, decisions, record_decision};
+pub(crate) use host::working;
 pub use host::{
-    Order, Run, RunState, Setup, choose_login, drive, login_mode, note_session, prepare_runs,
-    publish_report, queue_run, recover_runs, runs, settle_run, system_logins, task_of,
+    Order, Run, RunState, Setup, choose_login, dispatch_recovery, drive, drive_checked, login_mode,
+    note_session, prepare_runs, publish_report, queue_run, recover_runs, resume_pools, runs,
+    settle_run, system_logins, task_of,
 };
 pub use journal::Journal;
 pub use projects::{AssignError, Project, Settings, assign, projects, save_project};

@@ -1,0 +1,125 @@
+{
+  "version": "pen-conformance/1",
+  "description": "Direct-hint handoff between the Go-owned phone cache (pen/mobile direct_addrs_share.go) and the Rust mobile transport (goat2-client-ffi pen_direct_hints_ffi.rs). goStoredToRust: a canonical candidate in Go's cache file and the bare form SharedHints hands Rust (null: left out), and whether Rust dials it. rustAnswerToGo: a candidate in an authenticated answer Rust hands CompleteShared and the canonical form Go stores (null: refused). rustSnapshotRejects: snapshot entries Rust refuses whatever Go sent. relays: offered relay spellings and what both allowlists (release channel) keep.",
+  "goStoredToRust": [
+    {
+      "stored": "ws://10.0.0.7:47021",
+      "shared": "10.0.0.7:47021",
+      "rustDials": true
+    },
+    {
+      "stored": "ws://192.168.1.20:47021",
+      "shared": "192.168.1.20:47021",
+      "rustDials": true
+    },
+    {
+      "stored": "ws://172.16.5.4:9",
+      "shared": "172.16.5.4:9",
+      "rustDials": true
+    },
+    {
+      "stored": "ws://100.64.0.1:47021",
+      "shared": "100.64.0.1:47021",
+      "rustDials": true
+    },
+    {
+      "stored": "ws://[fd7a:115c:a1e0::1]:47021",
+      "shared": "[fd7a:115c:a1e0::1]:47021",
+      "rustDials": true
+    },
+    {
+      "stored": "ws://[fd00::5]:2",
+      "shared": "[fd00::5]:2",
+      "rustDials": true
+    },
+    {
+      "stored": "wss://10.0.0.8:47021",
+      "shared": null,
+      "rustDials": false
+    }
+  ],
+  "rustAnswerToGo": [
+    {
+      "answer": "10.0.0.7:47021",
+      "stored": "ws://10.0.0.7:47021"
+    },
+    {
+      "answer": "[fd7a:115c:a1e0::1]:47021",
+      "stored": "ws://[fd7a:115c:a1e0::1]:47021"
+    },
+    {
+      "answer": "100.100.1.2:80",
+      "stored": "ws://100.100.1.2:80"
+    },
+    {
+      "answer": "203.0.113.7:47021",
+      "stored": null
+    },
+    {
+      "answer": "8.8.8.8:443",
+      "stored": null
+    },
+    {
+      "answer": "127.0.0.1:47021",
+      "stored": null
+    },
+    {
+      "answer": "[fe80::1]:47021",
+      "stored": null
+    },
+    {
+      "answer": "10.0.0.7:0",
+      "stored": null
+    },
+    {
+      "answer": "[::ffff:10.0.0.9]:1",
+      "stored": "ws://10.0.0.9:1"
+    },
+    {
+      "answer": "[fd00::1%3]:9",
+      "stored": null
+    }
+  ],
+  "rustSnapshotRejects": [
+    "ws://10.0.0.7:1",
+    "8.8.8.8:1",
+    "[::ffff:10.0.0.9]:1",
+    "127.0.0.1:1",
+    "10.0.0.7:0",
+    "[fe80::1%en0]:1",
+    "010.0.0.7:1",
+    "[FD00::5]:2",
+    "10.0.0.7",
+    "[fd00::1%3]:9"
+  ],
+  "relays": [
+    {
+      "offered": "https://goat2-pen-relay.pos090001.workers.dev",
+      "allowed": "https://goat2-pen-relay.pos090001.workers.dev"
+    },
+    {
+      "offered": "https://goat2-pen-relay.pos090001.workers.dev/",
+      "allowed": "https://goat2-pen-relay.pos090001.workers.dev"
+    },
+    {
+      "offered": "wss://goat2-pen-relay.pos090001.workers.dev",
+      "allowed": "https://goat2-pen-relay.pos090001.workers.dev"
+    },
+    {
+      "offered": "https://goat2-pen-relay.pos090001.workers.dev//",
+      "allowed": null
+    },
+    {
+      "offered": "https://goat2-pen-relay.pos090001.workers.dev/v1",
+      "allowed": null
+    },
+    {
+      "offered": "https://goat2-pen-relay.pos090001.workers.dev:8443",
+      "allowed": null
+    },
+    {
+      "offered": "https://unlisted.example",
+      "allowed": null
+    }
+  ]
+}

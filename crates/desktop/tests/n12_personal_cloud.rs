@@ -63,14 +63,12 @@ fn inspect_health(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn power_settings_are_scoped_to_the_selected_host(cx: &mut TestAppContext) {
-    let (shell, cx) = open_settings(cx, FixtureWorkspace::sample(), SettingsTab::DeviceHealth(1));
-    assert_seen(cx, &["Smart wake, off", "Smart sleep, off"]);
-    click(cx, "Smart wake, off");
-    assert_seen(cx, &["Smart wake, on", "Smart sleep, off"]);
-    click(cx, "Smart sleep, off");
-    show_settings(&shell, cx, SettingsTab::DeviceHealth(0));
-    assert_seen(cx, &["Smart wake, off", "Smart sleep, off"]);
-    show_settings(&shell, cx, SettingsTab::DeviceHealth(1));
-    assert_seen(cx, &["Smart wake, on", "Smart sleep, on"]);
+fn health_has_no_automatic_power_controls(cx: &mut TestAppContext) {
+    let (_, cx) = open_settings(cx, FixtureWorkspace::sample(), SettingsTab::DeviceHealth(1));
+    assert_seen(
+        cx,
+        &["Configuration applied · Matches the workspace template. · rev 12"],
+    );
+    assert!(!seen(cx, "Smart wake, off"));
+    assert!(!seen(cx, "Smart sleep, off"));
 }

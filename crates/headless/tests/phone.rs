@@ -14,12 +14,30 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio_tungstenite::tungstenite::{Error, Message};
 
+fn delayed_agent(folder: &std::path::Path) -> std::path::PathBuf {
+    let release = folder.join("release");
+    let started = folder.join("started");
+    support::agent(
+        folder,
+        &format!(
+            r#"
+read line
+echo $$ >> '{}'
+while [ ! -f '{}' ]; do /bin/sleep 0.02; done
+echo '{{"type":"result","is_error":false,"session_id":"s1","result":"private result"}}'
+"#,
+            started.display(),
+            release.display()
+        ),
+    )
+}
+
 #[tokio::test]
 async fn apps_join_write_once_and_lose_access_on_removal() -> Result<()> {
     let folder = tempfile::tempdir()?;
     let state = folder.path().join("state");
-    let (_home, _) =
-        support::coordinator(&state, folder.path(), &["--phone-listen", "127.0.0.1:0"]);
+    let programs = delayed_agent(folder.path());
+    let (_home, _) = support::coordinator(&state, &programs, &["--phone-listen", "127.0.0.1:0"]);
     let mut local = support::Client::connect(&state);
     let LocalReply::Output(output) = local.call(&LocalRequest::InvitePhone) else {
         anyhow::bail!("no invitation")
@@ -73,11 +91,26 @@ async fn apps_join_write_once_and_lose_access_on_removal() -> Result<()> {
     assert_eq!(tasks[0]["title"], "review the notes");
     let view = local.view_after(&LocalRequest::View);
     assert_eq!(view.mates.iter().map(|m| m.crew.len()).sum::<usize>(), 1);
+    local.until(|_| folder.path().join("started").exists());
     let device = orbist_mobile::tls::pin(&phone.certificate)?;
     assert_eq!(
         local.call(&LocalRequest::RemovePhone { device }),
         LocalReply::Done
     );
+    let view = local.until(|view| {
+        view.runs
+            .iter()
+            .any(|run| run.status == orbist_protocol::CrewStatus::Failed)
+    });
+    assert!(view.runs[0].detail.contains("revoked"), "{:?}", view.runs);
+    assert_eq!(
+        std::fs::read_to_string(folder.path().join("started"))?
+            .lines()
+            .count(),
+        1
+    );
+    std::fs::write(folder.path().join("release"), "")?;
+    assert!(!serde_json::to_string(&view)?.contains("private result"));
     let error = phone.connect(address, pin).await.unwrap_err();
     assert!(
         matches!(error.downcast_ref::<Error>(), Some(Error::Http(reply)) if reply.status() == 401)

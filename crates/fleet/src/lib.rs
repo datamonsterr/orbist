@@ -1,5 +1,5 @@
 pub mod backup;
-mod checkpoint;
+pub mod checkpoint;
 pub mod consensus;
 mod control;
 mod coordinator;
@@ -14,6 +14,7 @@ mod orders;
 mod persisted;
 mod replica;
 mod session;
+pub mod transfer;
 mod wire;
 
 pub use checkpoint::{
@@ -23,7 +24,10 @@ pub use checkpoint::{
 pub use consensus::witness::CloudWitness;
 pub use consensus::{Fence, FenceReceipt, Takeover, Topology};
 pub use control::{ControlState, Controlled, WorkerVersion};
-pub use coordinator::{Assignment, Coordinator, CoordinatorError, Liveness, MemberStatus, Session};
+pub use coordinator::enrollment;
+pub use coordinator::{
+    Assignment, Coordinator, CoordinatorError, Execution, Liveness, MemberStatus, Session,
+};
 pub use election::{Tick, Watchdog};
 pub use wire::{Caller, Follower, Relay, Remote, Reply, Request, route, serve_replica};
 pub const CONSENT_GATE: &str = "consent-gate";
@@ -34,8 +38,8 @@ pub use jobs::{Cleanup, Identity, Job, Processes, cleanup_jobs, register_job};
 pub use movement::{HomeMove, MoveError, MoveStatus, MoveStep, Project, StartupPhase};
 pub use orbist_domain::tasks::AttemptId;
 pub use orders::{
-    Approval, OrderError, accept_request, approvals, approve, expire, request, requests, revoke,
-    spend, spending, standing,
+    Approval, OrderError, accept_request, approvals, approve, expire, request, requests,
+    reserve_launch, revoke, spend, spending, standing,
 };
 pub use replica::{Election, Link, Replica, ReplicaError};
 pub use session::{SessionError, exchange, serve};
@@ -45,6 +49,7 @@ const ATTEMPT_WITHDRAWAL: &str = "attempt-withdrawal";
 const DRIVER_DISCOVERY: &str = "driver-discovery";
 const CAPABILITIES: &[&str] = &[
     DRIVER_DISCOVERY,
+    orbist_protocol::workload::EXECUTION,
     "assignment",
     "heartbeat",
     "reconcile",

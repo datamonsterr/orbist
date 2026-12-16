@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+pub use orbist_remote::usage::TokenCounts;
 use serde_json::{Map, Value};
 
 use super::{
@@ -15,17 +16,32 @@ pub struct Usage {
     pub time: u64,
 }
 
+#[derive(Debug, Clone)]
+pub struct TokenUsageReport<'a> {
+    pub provider: &'a str,
+    pub account: &'a str,
+    pub snapshot_id: Option<&'a str>,
+    pub counts: TokenCounts,
+    pub time: u64,
+}
+
 #[derive(Debug, Default)]
 pub struct Reporter {
     queue: Vec<Report>,
     totals: BTreeMap<String, u64>,
+    seen_snapshots: BTreeMap<(String, String), TokenCounts>,
+    breakdowns: BTreeMap<String, TokenCounts>,
 }
 
 impl Reporter {
     pub fn record(&mut self, usage: &Usage, scrubber: &Scrubber, settings: &Settings) {
+        orbist_trace::skip!(
+            "Accumulates scrubbed usage totals; account labels and counts pass through the scrubber"
+        );
         let account = scrubber.text(&usage.account).value().clone();
         let label = account.as_str().unwrap_or_default().to_owned();
-        *self.totals.entry(label).or_default() += usage.tokens;
+        let entry = self.totals.entry(label).or_default();
+        *entry = entry.saturating_add(usage.tokens);
         let fields = Map::from_iter([
             ("account".to_owned(), account),
             ("provider".to_owned(), Value::from(usage.provider.clone())),
@@ -34,6 +50,68 @@ impl Reporter {
         ]);
         self.queue
             .extend(prepare(scrubber, settings, Channel::Usage, &fields));
+    }
+
+    pub fn record_tokens(
+        &mut self,
+        report: &TokenUsageReport<'_>,
+        scrubber: &Scrubber,
+        settings: &Settings,
+    ) -> bool {
+        orbist_trace::skip!(
+            "Accumulates scrubbed token usage deltas; the counts pass through the scrubber"
+        );
+        let delta = if let Some(id) = report.snapshot_id.map(str::trim).filter(|s| !s.is_empty()) {
+            let key = (report.provider.to_owned(), id.to_owned());
+            if let Some(prior) = self.seen_snapshots.get_mut(&key) {
+                let mut merged = *prior;
+                merged.merge_max(&report.counts);
+                let diff = TokenCounts {
+                    input_tokens: merged.input_tokens - prior.input_tokens,
+                    cache_read_tokens: merged.cache_read_tokens - prior.cache_read_tokens,
+                    cache_write_tokens: merged.cache_write_tokens - prior.cache_write_tokens,
+                    output_tokens: merged.output_tokens - prior.output_tokens,
+                    reasoning_tokens: merged.reasoning_tokens - prior.reasoning_tokens,
+                };
+                *prior = merged;
+                diff
+            } else {
+                self.seen_snapshots.insert(key, report.counts);
+                report.counts
+            }
+        } else {
+            report.counts
+        };
+        if delta.is_zero() {
+            return false;
+        }
+        let scrubbed_account = scrubber.text(report.account).value().clone();
+        let label = scrubbed_account.as_str().unwrap_or_default().to_owned();
+        self.breakdowns
+            .entry(label.clone())
+            .or_default()
+            .add_assign(&delta);
+        let total = delta.total_tokens();
+        let entry = self.totals.entry(label).or_default();
+        *entry = entry.saturating_add(total);
+        let fields = Map::from_iter([
+            ("account".to_owned(), scrubbed_account),
+            (
+                "provider".to_owned(),
+                Value::from(report.provider.to_owned()),
+            ),
+            ("tokens".to_owned(), Value::from(total)),
+            ("time".to_owned(), Value::from(report.time)),
+        ]);
+        self.queue
+            .extend(prepare(scrubber, settings, Channel::Usage, &fields));
+        true
+    }
+
+    #[must_use]
+    pub fn token_breakdown(&self, account: &str) -> Option<TokenCounts> {
+        orbist_trace::skip!("Read-only token breakdown lookup");
+        self.breakdowns.get(account).copied()
     }
 
     pub fn flush(&mut self, settings: &Settings, outbound: &mut impl Outbound) {
@@ -202,4 +280,93 @@ pub fn system1_breakdown(
             .add(&entry.receipt);
     }
     Ok(slices)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use orbist_remote::usage::CodexUsage;
+    use secrecy::SecretString;
+
+    #[derive(Default)]
+    struct Collector(Vec<String>);
+
+    impl Outbound for Collector {
+        fn send(&mut self, _channel: Channel, _destination: &str, body: super::super::Scrubbed) {
+            self.0.push(body.value().to_string());
+        }
+    }
+
+    #[test]
+    fn reporter_splits_cache_suppresses_duplicates_and_scrubs_secrets()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let scrubber = Scrubber::new([SecretString::from("sk-secret-42".to_owned())])?;
+        let mut settings = Settings::default();
+        settings.enable(Channel::Usage, "collector");
+        let mut reporter = Reporter::default();
+        let mut out = Collector::default();
+
+        let counts = TokenCounts::from(CodexUsage {
+            input_tokens: 1000,
+            cached_input_tokens: 400,
+            cache_write_input_tokens: 100,
+            output_tokens: 200,
+            reasoning_output_tokens: 50,
+            total_tokens: Some(1200),
+        });
+        assert!(reporter.record_tokens(
+            &TokenUsageReport {
+                provider: "codex",
+                account: "team sk-secret-42",
+                snapshot_id: Some("snap-1"),
+                counts,
+                time: 10,
+            },
+            &scrubber,
+            &settings,
+        ));
+        assert!(!reporter.record_tokens(
+            &TokenUsageReport {
+                provider: "codex",
+                account: "team sk-secret-42",
+                snapshot_id: Some("snap-1"),
+                counts,
+                time: 11,
+            },
+            &scrubber,
+            &settings,
+        ));
+        let grown = TokenCounts {
+            output_tokens: 250,
+            ..counts
+        };
+        assert!(reporter.record_tokens(
+            &TokenUsageReport {
+                provider: "codex",
+                account: "team sk-secret-42",
+                snapshot_id: Some("snap-1"),
+                counts: grown,
+                time: 12,
+            },
+            &scrubber,
+            &settings,
+        ));
+
+        let breakdown = reporter
+            .token_breakdown("team [masked]")
+            .ok_or("missing breakdown")?;
+        assert_eq!(breakdown.input_tokens, 500);
+        assert_eq!(breakdown.cache_read_tokens, 400);
+        assert_eq!(breakdown.cache_write_tokens, 100);
+        assert_eq!(breakdown.output_tokens, 250);
+        assert_eq!(breakdown.reasoning_tokens, 50);
+        assert_eq!(breakdown.total_tokens(), 1300);
+
+        let totals: Vec<(&str, u64)> = reporter.totals().collect();
+        assert_eq!(totals, [("team [masked]", 1300)]);
+        reporter.flush(&settings, &mut out);
+        assert_eq!(out.0.len(), 2);
+        assert!(out.0.iter().all(|msg| !msg.contains("sk-secret-42")));
+        Ok(())
+    }
 }

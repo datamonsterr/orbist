@@ -42,22 +42,30 @@ fn edit(home: &mut Coordinator, revision: u64, overrides: Overrides) -> anyhow::
         scope: scope.clone(),
         revision,
         computer_revision: revision,
-        overrides,
+        overrides: Overrides {
+            enabled: Some(true),
+            ..overrides
+        },
     };
     assert!(matches!(
-        orbist_headless::system1::settings(home, &request),
+        orbist_headless::system1::settings(home, std::path::Path::new("."), &request),
         LocalReply::System1(_)
     ));
     execution::pending_setting(&Journal(home), &system1::name(&scope))?
         .ok_or_else(|| anyhow::anyhow!("missing revision"))
 }
-fn install(worker: &mut Coordinator, receipt: &Applied) -> anyhow::Result<bool> {
+fn install(
+    data: &std::path::Path,
+    worker: &mut Coordinator,
+    receipt: &Applied,
+) -> anyhow::Result<bool> {
     let peer = worker.identity().clone();
     Ok(system1::install(
         &mut Journal(worker),
         &peer,
         &computer("node-a"),
         receipt,
+        data,
     )?)
 }
 #[tokio::test(start_paused = true)]
@@ -78,8 +86,14 @@ async fn share_one_revision() -> anyhow::Result<()> {
             ..Overrides::default()
         },
     )?;
-    assert!(install(&mut b, &receipt).is_err());
-    assert!(install(&mut a, &receipt)?);
+    assert!(install(dir.path(), &mut b, &receipt).is_err());
+    assert!(install(dir.path(), &mut a, &receipt).is_err());
+    assert_eq!(
+        system1::read(&Journal(&mut a), &scope)?.computer_revision,
+        0
+    );
+    token::provision(dir.path())?;
+    assert!(install(dir.path(), &mut a, &receipt)?);
     execution::acknowledge_setting(&mut Journal(fleet.coordinator()), &receipt)?;
     let snapshot = system1::read(&Journal(&mut a), &scope)?;
     assert_eq!(snapshot.computer_revision, receipt.revision);
@@ -155,6 +169,7 @@ fn isolate_project_override() -> anyhow::Result<()> {
     let mut limits = Config::default().limits;
     limits.schema_bytes = 1;
     enable(
+        dir.path(),
         &mut worker,
         &computer("worker"),
         &Overrides {
@@ -166,6 +181,7 @@ fn isolate_project_override() -> anyhow::Result<()> {
     )?;
     for prune in [Some(false), None] {
         enable(
+            dir.path(),
             &mut worker,
             &first,
             &Overrides {
@@ -185,7 +201,7 @@ fn isolate_project_override() -> anyhow::Result<()> {
                 let args = managed(&mut worker, dir.path(), scope, &request)?;
                 assert_eq!(args.join(" ").contains("mcp-proxy"), expected);
             }
-            let names = proxy(&mut worker, folder)?;
+            let names = proxy(&mut worker, dir.path(), folder)?;
             assert!(names.iter().any(|s| s == "system1_requery"));
             assert_eq!(names.iter().any(|s| s == "extra"), !expected);
         }
@@ -197,6 +213,7 @@ fn isolate_project_override() -> anyhow::Result<()> {
 async fn reconcile_offline_settings() -> anyhow::Result<()> {
     let mut fleet = support::fleet(&[("a", Role::Worker)]).await?;
     let dir = tempfile::tempdir()?;
+    token::provision(dir.path())?;
     let mut worker = home::home(dir.path(), "a")?;
     let first = edit(
         fleet.coordinator(),
@@ -206,7 +223,7 @@ async fn reconcile_offline_settings() -> anyhow::Result<()> {
             ..Overrides::default()
         },
     )?;
-    install(&mut worker, &first)?;
+    install(dir.path(), &mut worker, &first)?;
     execution::acknowledge_setting(&mut Journal(fleet.coordinator()), &first)?;
     fleet.partition("home", "a");
     assert!(fleet.sync("a").await.is_err());
@@ -248,9 +265,9 @@ async fn reconcile_offline_settings() -> anyhow::Result<()> {
     assert_eq!(ask(&fleet, &mut provider), (None, 0));
     fleet.heal("home", "a");
     fleet.sync("a").await?;
-    assert!(install(&mut worker, &last)?);
-    assert!(!install(&mut worker, &last)?);
-    assert!(install(&mut worker, &first).is_err());
+    assert!(install(dir.path(), &mut worker, &last)?);
+    assert!(!install(dir.path(), &mut worker, &last)?);
+    assert!(install(dir.path(), &mut worker, &first).is_err());
     execution::acknowledge_setting(&mut Journal(fleet.coordinator()), &last)?;
     let current = system1::read(&Journal(&mut worker), &computer("a"))?.effective;
     provider.config = current.clone();

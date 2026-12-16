@@ -554,6 +554,9 @@ fn chain_name(chain: &[DecisionTarget]) -> String {
 
 fn decisions(s: &System1Snapshot, state: &PageState, cx: &mut Context<Shell>) -> AnyElement {
     use DecisionTarget::{CheapestSlotted, Clairic, Clef, Gemini, Jev};
+    orbist_trace::skip!(
+        "decisions only builds view elements from current state and changes nothing"
+    );
     let config = s.pending.as_ref().unwrap_or(&s.effective);
     let scope = match &s.project {
         Some(project) => tr!(
@@ -572,7 +575,9 @@ fn decisions(s: &System1Snapshot, state: &PageState, cx: &mut Context<Shell>) ->
             pending = s.revision
         )
     };
-    let status = if s.outage {
+    let status = if !s.effective.enabled {
+        tr!("System 1 is off")
+    } else if s.outage {
         tr!("Providers unavailable · Local rules remain active")
     } else if s.effective.chain.is_empty() {
         tr!("Local rules remain active")
@@ -630,12 +635,26 @@ fn append_switches(
     config: &System1Config,
     cx: &mut Context<Shell>,
 ) {
-    let coverage = if s.effective.standalone && !s.hooks.is_empty() {
+    orbist_trace::skip!(
+        "append_switches only builds view elements from current state and changes nothing"
+    );
+    let coverage = if s.effective.enabled && s.effective.standalone && !s.hooks.is_empty() {
         tr!("CLI coverage · {hooks}", hooks = s.hooks.join(", "))
     } else {
         tr!("Orbist only").to_owned()
     };
     for (glyph, name, hint, on, applied, change) in [
+        (
+            "cpu",
+            tr!("Enable System 1"),
+            tr!("Requires a configured provider API key"),
+            config.enabled,
+            s.effective.enabled,
+            System1Config {
+                enabled: !config.enabled,
+                ..config.clone()
+            },
+        ),
         (
             "route",
             tr!("Hidden skill routing"),
@@ -955,6 +974,7 @@ fn limits(board: &ModelBoard, cx: &mut Context<Shell>) -> AnyElement {
 }
 
 pub fn view(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
+    orbist_trace::skip!("view only builds view elements from current state and changes nothing");
     if state.tab == SettingsTab::Intelligence {
         return accounts_tab(state, shell, cx);
     }
@@ -973,6 +993,27 @@ pub fn view(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head,
                 decisions(snapshot, state, cx),
             ));
         }
+        let learning = shell.sources().fleet().learning;
+        let title = tr!("Learn personal preferences");
+        let hint = tr!("Remember corrections for future tasks");
+        body.push(
+            super::card()
+                .child(lined(
+                    "book",
+                    title,
+                    hint,
+                    hint.to_owned(),
+                    vec![switch(
+                        title,
+                        learning,
+                        Intent::Fleet(orbist_protocol::fleet::Action::Learning {
+                            enabled: !learning,
+                        }),
+                        cx,
+                    )],
+                ))
+                .into_any_element(),
+        );
         body.push(section(tr!("Helpers"), helpers(&board, state, cx)));
     }
     if all || state.tab == SettingsTab::Routing {

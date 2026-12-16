@@ -29,24 +29,24 @@ fn reject_stale_settings() {
             ..Overrides::default()
         },
     };
-    let first = settings(&mut home, &edit(0, None));
+    let first = settings(&mut home, tmp.path(), &edit(0, None));
     assert!(
         matches!(&first,LocalReply::System1(s) if s.revision==1 && s.applied_revision==1 && s.effective.terse)
     );
     assert!(
-        matches!(settings(&mut home, &edit(0,None)),LocalReply::System1Conflict(s) if s.revision==1)
+        matches!(settings(&mut home, tmp.path(), &edit(0,None)),LocalReply::System1Conflict(s) if s.revision==1)
     );
     for chain in [
         vec![Target::CheapestSlotted, Target::CheapestSlotted],
         vec![Target::CheapestSlotted, Target::CloudflareClef],
     ] {
         assert!(matches!(
-            settings(&mut home, &edit(1, Some(chain))),
+            settings(&mut home, tmp.path(), &edit(1, Some(chain))),
             LocalReply::Refused { .. }
         ));
     }
     assert_eq!(
-        settings(&mut home, &LocalRequest::ReadSystem1 { scope }),
+        settings(&mut home, tmp.path(), &LocalRequest::ReadSystem1 { scope }),
         first
     );
 }
@@ -54,6 +54,14 @@ fn reject_stale_settings() {
 #[cfg(unix)]
 #[allow(clippy::panic)]
 mod support;
+#[cfg(unix)]
+#[path = "../../engine/tests/system1/token.rs"]
+mod token;
+
+#[cfg(unix)]
+fn keychain_shared() -> bool {
+    cfg!(target_os = "linux") || std::env::var("ORBIST_KEYRING").as_deref() == Ok("1")
+}
 
 #[cfg(unix)]
 #[test]
@@ -255,9 +263,13 @@ fn adapt_hook_frames() {
 #[test]
 fn isolate_concurrent_hooks() {
     use support::{Client, coordinator};
+    if !keychain_shared() {
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     let state = dir.path().join("home");
     let (_home, _) = coordinator(&state, dir.path(), &[]);
+    token::provision(&state).unwrap();
     let mut client = Client::connect(&state);
     let dirs = [dir.path().join("left"), dir.path().join("right")];
     for (i, path) in dirs.iter().enumerate() {
@@ -278,6 +290,7 @@ fn isolate_concurrent_hooks() {
                 revision: 0,
                 computer_revision: 0,
                 overrides: Overrides {
+                    enabled: Some(true),
                     standalone: Some(true),
                     terse: Some(i == 0),
                     ..Overrides::default()
@@ -311,6 +324,8 @@ fn isolate_concurrent_hooks() {
             .unwrap()
             .contains("additionalContext")
     );
+    token::credential(&state, None).unwrap();
+    assert_eq!(run(0), b"");
     let rows = client.call(&LocalRequest::Records {
         scope: "engine".into(),
     });
@@ -328,9 +343,13 @@ fn isolate_concurrent_hooks() {
 fn proxy_uses_project_settings_and_records_flushed_page() {
     use std::os::unix::fs::PermissionsExt;
     use support::{Client, coordinator};
+    if !keychain_shared() {
+        return;
+    }
     let root = tempfile::tempdir().unwrap();
     let state = root.path().join("home");
     let (_home, _) = coordinator(&state, root.path(), &[]);
+    token::provision(&state).unwrap();
     let mut api = Client::connect(&state);
     assert_eq!(
         api.call(&LocalRequest::AddProject {
@@ -350,6 +369,7 @@ fn proxy_uses_project_settings_and_records_flushed_page() {
             revision: 0,
             computer_revision: 0,
             overrides: Overrides {
+                enabled: Some(true),
                 standalone: Some(true),
                 prune: Some(true),
                 limits: Some(limits),
@@ -383,6 +403,9 @@ fn proxy_uses_project_settings_and_records_flushed_page() {
         }),
         LocalReply::Done
     );
+    token::credential(&state, None).unwrap();
+    assert!(!command.status().unwrap().success());
+    token::provision(&state).unwrap();
     let mut child = command.spawn().unwrap();
     writeln!(
         child.stdin.take().unwrap(),
@@ -411,4 +434,127 @@ fn proxy_uses_project_settings_and_records_flushed_page() {
             .count(),
         1
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn opt_in_requires_a_device_token_and_survives_restart() {
+    use support::{Client, coordinator};
+    if !keychain_shared() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().join("home");
+    let (service, _) = coordinator(&state, dir.path(), &[]);
+    let mut client = Client::connect(&state);
+    let scope = Scope::Computer {
+        machine: "desk".into(),
+    };
+    let edit = |revision, enabled| LocalRequest::EditSystem1 {
+        scope: scope.clone(),
+        revision,
+        computer_revision: revision,
+        overrides: Overrides {
+            enabled: Some(enabled),
+            standalone: Some(true),
+            terse: Some(true),
+            ..Overrides::default()
+        },
+    };
+    let read = LocalRequest::ReadSystem1 {
+        scope: scope.clone(),
+    };
+    let initial = client.call(&read);
+    assert!(matches!(&initial, LocalReply::System1(s) if !s.effective.enabled));
+    assert!(
+        matches!(client.call(&edit(0,true)), LocalReply::Refused { reason } if reason.contains("API token"))
+    );
+    token::provision(&state).unwrap();
+
+    for invalid in [
+        "",
+        "  ",
+        "abc\r\nextra",
+        "ya29.fixture",
+        "eyJfixture.fake.token",
+    ] {
+        if invalid.trim().is_empty() {
+            assert!(token::credential(&state, Some(invalid)).is_err());
+            token::credential(&state, None).unwrap();
+        } else {
+            token::credential(&state, Some(invalid)).unwrap();
+        }
+        assert!(matches!(
+            client.call(&edit(0, true)),
+            LocalReply::Refused { .. }
+        ));
+        assert_eq!(client.call(&read), initial);
+    }
+    token::provision(&state).unwrap();
+    let saved = client.call(&edit(0, true));
+    assert!(matches!(&saved, LocalReply::System1(s) if s.effective.enabled));
+    assert!(
+        !serde_json::to_string(&saved)
+            .unwrap()
+            .contains("fixture-token")
+    );
+    drop(client);
+    drop(service);
+    let (_service, _) = coordinator(&state, dir.path(), &[]);
+    let mut client = Client::connect(&state);
+    assert_eq!(client.call(&read), saved);
+    token::credential(&state, None).unwrap();
+    assert!(matches!(
+        client.call(&edit(1, true)),
+        LocalReply::Refused { .. }
+    ));
+    assert!(
+        matches!(client.call(&edit(1,false)), LocalReply::System1(s) if !s.effective.enabled && s.effective.terse)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn token_management_reads_stdin_without_echo_or_automatic_activation() {
+    use orbist_engine::execution::{DeviceVault, Vault};
+    use std::{io::Write as _, process::Stdio};
+    if !keychain_shared() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path();
+    token::provision(state).unwrap();
+    let run = |name: &str, value: Option<&str>| {
+        let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_orbist-headless"));
+        cmd.arg("system1-token")
+            .arg("--state")
+            .arg(state)
+            .arg(name)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        if value.is_none() {
+            cmd.arg("--remove");
+        }
+        let mut child = cmd.spawn().unwrap();
+        if let Some(value) = value {
+            child
+                .stdin
+                .take()
+                .unwrap()
+                .write_all(value.as_bytes())
+                .unwrap();
+        }
+        let result = child.wait_with_output().unwrap();
+        for stream in [&result.stdout, &result.stderr] {
+            assert!(!String::from_utf8_lossy(stream).contains("private-test-value"));
+        }
+        result.status.success()
+    };
+    assert!(!run("other", Some("private-test-value")));
+    assert!(!run("test-provider", Some("private-test-value\nextra")));
+    assert!(run("test-provider", Some("private-test-value\r\n")));
+    assert!(DeviceVault::new(state).contains("test-provider").unwrap());
+    assert!(run("test-provider", None));
+    assert!(!DeviceVault::new(state).contains("test-provider").unwrap());
 }

@@ -83,6 +83,7 @@ impl Home {
     }
 
     fn settings_of(&self, saved: &desktop::Project) -> ProjectSettings {
+        orbist_trace::skip!("Read-only projection of settings for display");
         let folder = saved.folder.to_string_lossy().into_owned();
         let present = |name: &str| {
             if saved.folder.join(name).is_file() {
@@ -115,7 +116,7 @@ impl Home {
             working: 0,
             rigor: settings.rigor,
             cost_limit: settings.cost_limit,
-            runs_on: self.computer.clone(),
+            id: saved.id.0,
             accounts: u8::try_from(self.accounts().len()).unwrap_or(u8::MAX),
             remote: String::new(),
             working_branch: String::new(),
@@ -432,6 +433,26 @@ impl Home {
 }
 
 impl DeviceSource for Home {
+    fn fleet(&self) -> orbist_protocol::fleet::View {
+        orbist_trace::skip!(
+            "Reads fleet devices for the settings view; the listing can include identifiers not worth recording"
+        );
+        self.link
+            .mirror()
+            .view
+            .as_ref()
+            .map_or_default(|view| view.fleet.clone())
+    }
+
+    fn fleet_action(&self, action: &orbist_protocol::fleet::Action) -> Result<(), String> {
+        orbist_trace::skip!(
+            "Forwards a fleet action to the headless service, which records the transition"
+        );
+        self.link
+            .request(LocalRequest::Fleet(action.clone()))
+            .map(drop)
+    }
+
     fn cloud(&self) -> Option<orbist_protocol::cloud::CloudView> {
         self.link.mirror().view.as_ref()?.cloud.as_deref().cloned()
     }
@@ -647,7 +668,11 @@ const fn system1_target(target: DecisionTarget) -> orbist_system1::Target {
 }
 
 fn system1_config(config: &orbist_system1::Config) -> System1Config {
+    orbist_trace::skip!(
+        "system1_config is a pure decision or conversion and the caller records the outcome"
+    );
     System1Config {
+        enabled: config.enabled,
         chain: config.chain.iter().copied().map(decision_target).collect(),
         skills: config.skills,
         compress: config.compress,
@@ -728,19 +753,25 @@ impl Home {
 }
 
 impl ModelSource for Home {
-    fn edit_system1(&self, config: &System1Config) {
-        let Some(snapshot) = self.link.mirror().system1.clone() else {
-            return;
-        };
+    fn edit_system1(&self, config: &System1Config) -> Result<(), String> {
+        orbist_trace::skip!(
+            "Forwards a system1 settings edit that can carry credentials, so nothing is recorded here"
+        );
+        let snapshot = self
+            .link
+            .mirror()
+            .system1
+            .clone()
+            .ok_or_else(|| tr!("System 1 settings unavailable").to_owned())?;
         let mut overrides = snapshot.overrides;
-        let Ok(previous) = orbist_system1::resolve(&snapshot.effective, &overrides) else {
-            return;
-        };
+        let previous = orbist_system1::resolve(&snapshot.effective, &overrides)
+            .map_err(|_| tr!("System 1 settings unavailable").to_owned())?;
         let previous = system1_config(&previous);
         if config.chain != previous.chain {
             overrides.chain = Some(config.chain.iter().copied().map(system1_target).collect());
         }
         for (current, next, value) in [
+            (previous.enabled, config.enabled, &mut overrides.enabled),
             (previous.skills, config.skills, &mut overrides.skills),
             (previous.compress, config.compress, &mut overrides.compress),
             (previous.prune, config.prune, &mut overrides.prune),
@@ -755,15 +786,12 @@ impl ModelSource for Home {
                 *value = Some(next);
             }
         }
-        report(
-            self.link.edit_system1(LocalRequest::EditSystem1 {
-                scope: snapshot.scope,
-                revision: snapshot.revision,
-                computer_revision: snapshot.computer_revision,
-                overrides,
-            }),
-            "save the decision settings",
-        );
+        self.link.edit_system1(LocalRequest::EditSystem1 {
+            scope: snapshot.scope,
+            revision: snapshot.revision,
+            computer_revision: snapshot.computer_revision,
+            overrides,
+        })
     }
 
     fn models(&self) -> ModelBoard {
@@ -1011,8 +1039,50 @@ impl Home {
     }
 }
 
+fn token_parts(
+    records: &impl orbist_fleet::Durable,
+    account: &str,
+    spends: &[desktop::Spend],
+) -> [(String, u8); 4] {
+    orbist_trace::skip!(
+        "token_parts is a pure decision or conversion and the caller records the outcome"
+    );
+    let mut counts = execution::TokenCounts::default();
+    for spend in spends.iter().filter(|spend| spend.account == account) {
+        if let Ok(Some(part)) = execution::token_breakdown(records, account, &spend.charge) {
+            counts.add_assign(&part);
+        }
+    }
+    if counts.is_zero()
+        && let Ok(totals) = execution::account_token_totals(records, account)
+    {
+        counts = totals;
+    }
+    let total = counts.total_tokens();
+    if total == 0 {
+        return std::array::from_fn(|_| (String::new(), 0));
+    }
+    let output = counts.output_tokens.saturating_add(counts.reasoning_tokens);
+    [
+        (
+            counts.input_tokens.to_string(),
+            share(counts.input_tokens, total),
+        ),
+        (output.to_string(), share(output, total)),
+        (
+            counts.cache_read_tokens.to_string(),
+            share(counts.cache_read_tokens, total),
+        ),
+        (
+            counts.cache_write_tokens.to_string(),
+            share(counts.cache_write_tokens, total),
+        ),
+    ]
+}
+
 impl UsageSource for Home {
     fn usage(&self, days: u16, work: usize) -> UsageBoard {
+        orbist_trace::skip!("Read-only usage listing for display");
         let providers = self.accounts();
         let provider = |account: &str| {
             providers
@@ -1055,6 +1125,7 @@ impl UsageSource for Home {
         let accounts = by(&|spend| spend.account.clone());
         let most = accounts.first().map_or(0, |(_, cost)| *cost);
         let charged = by(&|spend| spend.charge.clone()).len();
+        let records = self.link.records();
         UsageBoard {
             savings,
             days,
@@ -1071,13 +1142,16 @@ impl UsageSource for Home {
                 .collect(),
             models: accounts
                 .into_iter()
-                .map(|(account, cost)| ModelSpend {
-                    provider: provider(&account),
-                    amount: Used::of(spends.iter().filter(|spend| spend.account == account))
-                        .amount(),
-                    model: account,
-                    share: share(cost, most),
-                    parts: std::array::from_fn(|_| (String::new(), 0)),
+                .map(|(account, cost)| {
+                    let parts = token_parts(&records, &account, &spends);
+                    ModelSpend {
+                        provider: provider(&account),
+                        amount: Used::of(spends.iter().filter(|spend| spend.account == account))
+                            .amount(),
+                        model: account,
+                        share: share(cost, most),
+                        parts,
+                    }
                 })
                 .collect(),
             recent: spends
@@ -1512,21 +1586,36 @@ impl ObserveSource for Home {
     }
 
     fn traces(&self) -> Vec<Trace> {
+        orbist_trace::skip!(
+            "Reads trace listings for the observe view, and tracing it would only record its own reads"
+        );
         let traced = report(desktop::traces(&mut self.coordinator()), "read the traces");
+        let records = self.link.records();
         traced
             .into_iter()
             .map(|trace| {
                 let turns = self.turns(&trace.task.id.0);
                 let routed = trace.routed;
+                let stamp = execution::attempt_stamp(&records, &trace.task.id.0)
+                    .ok()
+                    .flatten();
                 Trace {
                     key: trace.task.id.0,
-                    provider: routed
+                    provider: stamp
                         .as_ref()
-                        .and_then(|routed| routed.account.clone())
+                        .map(|s| s.applied().driver.clone())
+                        .or_else(|| routed.as_ref().and_then(|routed| routed.account.clone()))
                         .unwrap_or_default(),
-                    model: routed
-                        .and_then(|routed| routed.model)
-                        .map_or_else(String::new, |model| model.name),
+                    model: stamp
+                        .as_ref()
+                        .filter(|s| !s.applied().model.is_empty())
+                        .map(|s| s.applied().model.clone())
+                        .or_else(|| {
+                            routed
+                                .and_then(|routed| routed.model)
+                                .map(|model| model.name)
+                        })
+                        .unwrap_or_default(),
                     duration: String::new(),
                     input: trace.task.input,
                     output: trace.evidence.join("\n"),

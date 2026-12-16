@@ -1,8 +1,8 @@
 use std::{cell::RefCell, collections::VecDeque, io, path::Path};
 
 use orbist_engine::execution::{
-    Ask, Client, DriveError, Harness, Opening, ToolServer, Turn, Wire, converse, native_launch,
-    pi_launch, prepare_pi_home,
+    Ask, Cause, Client, CutOff, DriveError, Harness, Opening, ToolServer, Turn, Wire, converse,
+    native_launch, pi_launch, prepare_pi_home,
 };
 use secrecy::SecretString;
 use serde_json::{Value, json};
@@ -122,7 +122,26 @@ fn drive_recorded_claude_turn() -> Result<(), DriveError> {
         &Opening::in_directory(work),
         "hi",
     );
-    assert!(matches!(refused, Err(DriveError::SignedOut)));
+    assert!(
+        matches!(refused, Err(DriveError::CutOff(CutOff {cause: Cause::Auth, pool, resets_at: None})) if pool == "claude")
+    );
+    Ok(())
+}
+
+#[test]
+fn login_text_alone_cannot_exhaust_a_pool() -> Result<(), DriveError> {
+    let opening = Opening::in_directory(Path::new("/fixture/work"));
+    let mut claude = Recorded::new(CLAUDE_SIGNED_OUT);
+    claude.replies.back_mut().ok_or("missing result")?["is_error"] = json!(false);
+    let turn = converse(Harness::Claude, &mut claude, &opening, "quote the error")?;
+    assert_eq!(turn.reply, "Not logged in · Please run /login");
+
+    let mut agy = Recorded::new(AGY_SIGNED_OUT);
+    agy.replies.back_mut().ok_or("missing error")?["error"]["code"] = json!(-32602);
+    assert!(matches!(
+        converse(Harness::Antigravity, &mut agy, &opening, "hi"),
+        Err(DriveError::Refused(message)) if message == "Authentication required"
+    ));
     Ok(())
 }
 
@@ -163,7 +182,9 @@ fn drive_recorded_antigravity_turn() -> Result<(), DriveError> {
         &Opening::in_directory(work),
         "hi",
     );
-    assert!(matches!(refused, Err(DriveError::SignedOut)));
+    assert!(
+        matches!(refused, Err(DriveError::CutOff(CutOff {cause: Cause::Auth, pool, resets_at: None})) if pool == "antigravity")
+    );
     Ok(())
 }
 
@@ -503,6 +524,90 @@ fn an_acp_session_opens_with_the_actions_server() -> Result<(), DriveError> {
     Ok(())
 }
 
+#[cfg(unix)]
+#[test]
+fn native_lease_names_the_run_without_agent_and_drop_stops_helpers()
+-> Result<(), Box<dyn std::error::Error>> {
+    use orbist_engine::execution::{Process, Programs};
+    use orbist_fleet::checkpoint::{
+        CheckpointError,
+        checkout::{self, Reservation},
+    };
+    use std::{
+        fs,
+        os::unix::fs::PermissionsExt,
+        thread,
+        time::{Duration, Instant},
+    };
+    if std::env::var_os("ORBIST_TEST_NATIVE_HELPER").is_some() {
+        let lock = fs::File::create("helper")?;
+        lock.lock()?;
+        fs::write("ready", "")?;
+        thread::sleep(Duration::from_secs(20));
+        return Ok(());
+    }
+    let temp = tempfile::tempdir()?;
+    checkout::configure(
+        std::env::temp_dir().join(format!("orbist-native-leases-{}", std::process::id())),
+    );
+    let work = temp.path().join("work");
+    fs::create_dir(&work)?;
+    let program = temp.path().join("claude");
+    fs::write(
+        &program,
+        r#"#!/bin/sh
+ORBIST_TEST_NATIVE_HELPER=1 "$TEST_BINARY" --exact native_lease_names_the_run_without_agent_and_drop_stops_helpers &
+wait
+"#,
+    )?;
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755))?;
+    let programs = Programs::confined(temp.path(), temp.path());
+    let mut launch = native_launch(Harness::Claude, &work).ok_or("missing launch")?;
+    launch.serve(
+        Harness::Claude,
+        &ToolServer {
+            program: "orbist".into(),
+            arguments: vec!["mcp".into()],
+        },
+    );
+    launch.environment.push((
+        "TEST_BINARY",
+        std::env::current_exe()?.display().to_string(),
+    ));
+    let process = Process::spawn(
+        &launch,
+        &programs,
+        &work,
+        "conversation",
+        std::sync::Arc::default(),
+    )?;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !work.join("ready").exists() {
+        assert!(Instant::now() < deadline, "helper failed to start");
+        thread::sleep(Duration::from_millis(10));
+    }
+    let helper = fs::File::open(work.join("helper"))?;
+    assert!(matches!(
+        helper.try_lock(),
+        Err(fs::TryLockError::WouldBlock)
+    ));
+    assert!(matches!(Reservation::restore(&work, None),
+        Err(CheckpointError::Busy(busy)) if busy.runs == ["conversation"]));
+    drop(process);
+    let _restore = Reservation::restore(&work, None)?;
+    loop {
+        match helper.try_lock() {
+            Ok(()) => break,
+            Err(fs::TryLockError::Error(error)) => return Err(error.into()),
+            Err(fs::TryLockError::WouldBlock) => {
+                assert!(Instant::now() < deadline, "helper survived Process::drop");
+                thread::sleep(Duration::from_millis(10));
+            }
+        }
+    }
+    Ok(())
+}
+
 fn steer_once(wire: &mut Recorded) -> Result<Turn, DriveError> {
     let pending = std::cell::Cell::new(Some("adjust".to_owned()));
     let opening = Opening {
@@ -535,6 +640,42 @@ fn unsupported_steer_cancels_once_and_ignores_late_replies() -> Result<(), Drive
     assert_eq!(wire.sent.len(), 6);
     assert_eq!(wire.sent[4]["method"], "session/cancel");
     assert_eq!(wire.sent[5]["params"]["prompt"][0]["text"], "adjust");
+    Ok(())
+}
+
+#[test]
+fn native_stop_cancels_blocked_checkout_admission_before_launch()
+-> Result<(), Box<dyn std::error::Error>> {
+    use orbist_engine::execution::{Process, Programs};
+    use orbist_fleet::checkpoint::checkout::{self, Reservation};
+    use std::{
+        sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        },
+        thread,
+        time::Duration,
+    };
+    checkout::configure(
+        std::env::temp_dir().join(format!("orbist-native-leases-{}", std::process::id())),
+    );
+    let temp = tempfile::tempdir()?;
+    let work = temp.path();
+    let _restore = Reservation::restore(work, None)?;
+    let stop = Arc::new(AtomicBool::new(false));
+    let launch = native_launch(Harness::Claude, work).ok_or("missing launch")?;
+    let programs = Programs::none().recording();
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            thread::sleep(Duration::from_millis(50));
+            stop.store(true, Ordering::SeqCst);
+        });
+        let error = Process::spawn(&launch, &programs, work, "blocked", Arc::clone(&stop)).err();
+        assert_eq!(error.map(|e| e.kind()), Some(io::ErrorKind::Interrupted));
+    });
+    let error = Process::spawn(&launch, &programs, work, "", Arc::default()).err();
+    assert_eq!(error.map(|e| e.kind()), Some(io::ErrorKind::InvalidInput));
+    assert_eq!(programs.recorded(), Vec::<String>::new());
     Ok(())
 }
 

@@ -1,28 +1,139 @@
-# Orbist
+<p align="center">
+  <a href="#what-is-orbist">
+    <img src="./site/public/favicon.svg" width="80" height="80" alt="Orbist logo" />
+  </a>
+</p>
 
-Use Global for a briefing across projects. Switch tabs to continue a project’s own conversation. Pair a worker directly or over an encrypted relay, set what it may run, and let the first mate place work. Routine progress stays on the board. Decisions that need you come back to the conversation.
+<h1 align="center">Orbist</h1>
 
-**Foundation stage.** Try the [local sample](docs/mobile.md#run-the-sample) on iPhone or iPad (iOS 18+) or Android 10+. On Unix, [pair with the Rust companion](docs/mobile.md#pair-with-a-computer) to exchange messages, answer questions and annotate notes. A person replies from the terminal. The GPUI desktop and headless node use a separate [phone protocol](docs/adr/0007-phone-wire-and-trust.md). Native app integration with that protocol remains pending.
+<p align="center">
+  Lead your coding agents like a good boss—never micromanage them.
+</p>
 
-[Product requirements](docs/product.md) · [Migration inventory](docs/infinitary-coverage.md) · [GPUI design](design/gpui-redesign/design.md) · [Interactive reference](design/gpui-redesign/orbist.html) · [Brand and mark](design/gpui-redesign/canvas/Brand.dc.html)
+<p align="center">
+  <a href="#what-is-orbist"><strong>What is Orbist</strong></a> ·
+  <a href="#prerequisites">Prerequisites</a> ·
+  <a href="#installation">Install</a> ·
+  <a href="#quick-start">Quick Start</a> ·
+  <a href="./docs/product.md">Spec</a> ·
+  <a href="./docs/development.md">Develop</a>
+</p>
 
-See [remote work coverage](docs/acceptance.md#remote-work) and [headless commands](crates/headless/src/args.rs). Run `orbist-headless` with `worker-configure`, `enroll`, `remote-routes`, `retire` or `system1-token` followed by `--help`.
+> **Foundation stage.** Source builds, library tests, design previews, and the local mobile sample work today. Signed desktop installers, public sites, and App Store / Google Play listings are not published yet.
 
-## Develop
+## Table of Contents
 
-See [development setup](docs/development.md). Open `design/gpui-redesign/orbist.html` in a browser for the standalone design preview with sample data. The [acceptance map](docs/acceptance.md) separates implemented rules from the journeys still needed.
+- [What is Orbist?](#what-is-orbist)
+- [Why Orbist](#why-orbist)
+- [Prerequisites](#prerequisites)
+- [Installation](#installation)
+  - [Build from source (available now)](#build-from-source-available-now)
+  - [Planned installers (preview)](#planned-installers-preview)
+  - [Mobile sample (iOS & Android)](#mobile-sample-ios--android)
+- [Quick Start](#quick-start)
+  - [Desktop and headless service](#desktop-and-headless-service)
+  - [Debug a run](#debug-a-run)
+- [Where Decisions Live](#where-decisions-live)
+- [Develop & Verify](#develop--verify)
+- [Documentation](#documentation)
+- [Reference Revisions](#reference-revisions)
+- [Delivery & Notices](#delivery--notices)
 
-Install Rust with rustfmt and Clippy. Run from a Git checkout with Bash and Python 3.
+## What is Orbist?
+
+Orbist is a Rust and GPUI control plane for solo builders running parallel coding agents across harnesses, accounts, and machines.
+
+Give **Global** (for cross-project briefings) or a project's **first mate** a goal. Crewmates execute in isolated working copies while routine progress stays on the board. Decisions, approvals, and risks come back to you as focused cards—so you manage outcomes, not transcripts.
+
+## Why Orbist
+
+- **Be a good boss, never a micromanager.** Set direction once and let first mates split tasks across isolated worktrees. Routine retries and placement stay out of your way; only real decisions and blockers surface as keyboard-navigable cards.
+- **Many harnesses, many accounts, zero self-selection.** Drive Codex (`codex app-server`), Claude Code, Antigravity (`agy acp`), and Pi (Grok, Kimi Code, Copilot, OpenCode Go, OpenRouter, Bedrock) through isolated per-account directories. `Auto` spreads load deterministically across quota windows, headroom, and machine capacity—burning zero tokens on routing—or `Pin` any session in place.
+- **Scale endlessly, effortlessly.** Pair trusted desktops, headless Linux/macOS workers, and standbys over LAN, SSH, Tailscale, or an encrypted relay using single-use offers. Put the coordinator on an always-on machine, close your laptop, and pick up right where the crew left off.
+- **Your phones stay in the loop.** Native SwiftUI (iOS 18+) and Kotlin/Compose (Android 10+) apps act as remote views for reviewing cards, answering questions, and annotating notes—never executing agent work themselves.
+- **Exact consent and crash recovery.** Every external action passes through an exact-operation approval gate. Adaptive checkpoints, per-account secret custody, and durable effect journals keep interrupted runs recoverable without duplicate side effects.
+- **Native and lean.** Built in Rust and GPUI for low-overhead desktop rendering, with a single `orbist` binary (`orbist --headless` for servers).
+
+## Prerequisites
+
+### Building from source
+
+- **Rust toolchain** pinned in [`rust-toolchain.toml`](./rust-toolchain.toml) (`1.100.0` with `clippy` and `rustfmt`) via `rustup`
+- **Git**, **Bash**, and **Python 3**
+- **Linux desktop build libraries** (Ubuntu / Debian):
+  ```sh
+  sudo apt-get install --yes build-essential pkg-config \
+    libfontconfig-dev libfreetype-dev libwayland-dev \
+    libx11-xcb-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
+  ```
+
+### Running agents & optional tools
+
+- **Agent harnesses** installed and authenticated as needed: Antigravity (`agy`), Codex, Claude Code, or Pi
+- **Planned installer runtime**: `curl`, `python3`, and `sha256sum` or `shasum` on macOS/Linux/WSL; PowerShell 5.1+ on Windows
+- **Optional**:
+  - **Chromium** for [`design/gpui-redesign/orbist.html`](./design/gpui-redesign/orbist.html) and `cargo xtask snapshot`
+  - **Node 24 + npm** for `scripts/record-parity --check` and mobile CSP checks
+  - **Xcode 27.1** (iOS 18+) or **JDK 21 + Android SDK `android-37.2` + Go** (Android 10+) for mobile samples
+
+## Installation
+
+### Build from source (available now)
 
 ```sh
-scripts/check
+git clone https://github.com/datamonsterr/orbist.git
+cd orbist
+cargo build --locked --workspace
 ```
 
-The gate checks the product and design references, runs tests once and reports independent failures together. A compiler error can prevent affected tests from starting. Use `cargo test -p orbist-routing` to focus on placement while editing. Normal tests replay committed examples without Node, agent logins or a live tailnet.
+Built binaries live in `target/debug/orbist` (desktop + `--headless`) and `target/debug/orbist-headless`.
+
+### Planned installers (preview)
+
+> **Preview only.** Public release binaries are not published yet. Inspect [`packaging/install/install.sh`](./packaging/install/install.sh) or [`packaging/install/install.ps1`](./packaging/install/install.ps1) locally with `--dry-run` / `-DryRun`.
+
+| Target | Planned command |
+| --- | --- |
+| macOS / Linux / WSL (desktop) | `curl -fsSL https://datamonsterr.github.io/orbist/install.sh \| sh` |
+| macOS / Linux / WSL (headless) | `curl -fsSL https://datamonsterr.github.io/orbist/install.sh \| sh -s -- --headless --yes` |
+| Windows (PowerShell 5.1+) | `irm https://datamonsterr.github.io/orbist/install.ps1 \| iex` |
+
+### Mobile sample (iOS & Android)
+
+Try the isolated local sample without credentials or live agent work (see [`docs/mobile.md`](./docs/mobile.md)):
+
+- **iOS 18+**: open [`ios/Infinitary/Infinitary.xcodeproj`](./ios/Infinitary/Infinitary.xcodeproj) in Xcode, choose the `Infinitary` scheme, and run (`⌘R`).
+- **Android 10+**: with a device or emulator connected, run:
+  ```sh
+  (cd android && ./gradlew :app:installDebug) && adb shell am start -n dev.orbist.android/com.orbist.app.MainActivity
+  ```
+- **Unix phone companion**: practice pairing and live message/card flows over a private LAN or tailnet address:
+  ```sh
+  cargo run -p orbist-mobile -- --bind <PRIVATE_IP>:8443
+  ```
+
+## Quick Start
+
+### Desktop and headless service
+
+- **Launch the desktop shell** (over fixture data during foundation stage):
+  ```sh
+  cargo run -p orbist-desktop
+  ```
+- **Inspect headless commands** (`coordinator`, `worker`, `standby`, `witness`, `service-unit`, `mcp`, `request-desktop`, `allow-desktop`, `forget-desktop`, `remote-key`, `remote-join`, `remote-leave`, `remote`, `system1-token`):
+  ```sh
+  cargo run -p orbist-headless -- --help
+  ```
+- **Standalone System 1 hooks & MCP proxy** (when using installed `orbist`):
+  ```sh
+  orbist hook claude UserPromptSubmit
+  orbist mcp-proxy -- <command> [arguments...]
+  ```
+- **Preview the GPUI interactive design**: open [`design/gpui-redesign/orbist.html`](./design/gpui-redesign/orbist.html) in a browser.
 
 ### Debug a run
 
-Start `orbist --debug` for the desktop or `orbist --headless --debug coordinator` for a coordinator. When built from source, `orbist-headless --debug coordinator` does the same. Installers ship only `orbist`. Keep your usual node arguments. Set `TRACE_ID` to the 32-character ID printed to stderr. Use `--summary` to check errors, gaps and unanswered requests without displaying messages.
+Start `orbist --debug` for the desktop or `orbist --headless --debug coordinator` for a coordinator (`orbist-headless --debug coordinator` when built from source). Set `TRACE_ID` to the 32-character ID printed to stderr:
 
 ```sh
 scripts/debug-trace --list
@@ -31,31 +142,55 @@ scripts/debug-trace "$TRACE_ID"
 scripts/debug-trace --jsonl "$TRACE_ID"
 ```
 
-Pass the ID to the [debug-trace skill](.agents/skills/debug-trace/SKILL.md) to investigate a failure. The desktop records events from its local service while connected. A remote computer needs its own debug launch. Match the task and session across traces.
+Pass the ID to [the debug-trace skill](./.agents/skills/debug-trace/SKILL.md) to investigate failures. Traces write compact JSON Lines to `~/.orbist/traces/<id>.jsonl` (override with `ORBIST_TRACE_DIR`, capped at 8 KiB per string / 32 MiB per trace). Review and delete traces when finished.
 
-Each launch writes compact JSON Lines to `~/.orbist/traces/<id>.jsonl`. Set `ORBIST_TRACE_DIR` for both the app and the reader to choose another private directory. Each string is bounded to 8 KiB. A trace stops collecting at 32 MiB and marks the loss. Logs can include submitted messages and replies even with credential masking. Review before sharing and delete the file when finished.
+## Where Decisions Live
 
-## Where decisions live
+- **[Placement (`crates/routing`)](./crates/routing)**: deterministic eligibility and ranking across machines and accounts. The coordinator revalidates identity, configuration, and capacity at dispatch and reserves work once.
+- **[Permissions (`crates/policy`)](./crates/policy)**: resolves what a worker or action may do. Network reachability alone grants no authority.
+- **[Domain (`crates/domain`)](./crates/domain)**: models Global and project navigation, handoff evidence, and task-key behavior alongside [recorded examples](./parity).
+- **Execution binding**: Orbist owns task identity, placement, consent, and recovery. An adapter must honor the selected machine, account, and model or return a refusal.
 
-- [Placement](crates/routing) chooses among eligible machines from a snapshot. The active coordinator must revalidate identity, configuration and capacity at dispatch and reserve work exactly once.
-- [Permissions](crates/policy) resolves what a worker may do. A network connection alone grants no authority.
-- [Domain](crates/domain) models Global and project navigation, checks handoff evidence, and preserves task-key behavior with [recorded examples](parity). To check the reference answers, run `INFINITARY_DIR=/path/to/infinitary-fork scripts/record-parity --check` with Node 24 and npm installed.
+## Develop & Verify
 
-Orbist owns task identity, placement, consent and recovery. An execution adapter must honor the selected machine, account and model or return a refusal. A second router silently changing the selection would invalidate the user's approval.
+Run the full repository gate from a Git checkout (checks spec/design references, formatting, clippy, scenario coverage, trace coverage, and tests using committed fixtures without live logins or tailnets):
 
-## Reference revisions
+```sh
+scripts/check
+```
+
+Useful targeted commands while iterating:
+
+- `scripts/check --quick` — fast structural, format, and xtask checks (skips Clippy and workspace tests)
+- `cargo test -p orbist-routing` — focused placement tests
+- `cargo xtask snapshot` — offscreen GPUI visual capture (requires GPU + Chromium)
+- `INFINITARY_DIR=/path/to/infinitary-fork scripts/record-parity --check` — verify task-key parity (requires Node 24 + npm)
+
+See [`docs/development.md`](./docs/development.md) for the full workflow and [`docs/acceptance.md`](./docs/acceptance.md) for implemented vs. open journeys.
+
+## Documentation
+
+- [Product specification](./docs/product.md)
+- [Acceptance map](./docs/acceptance.md)
+- [Development setup](./docs/development.md)
+- [Mobile guide & verification](./docs/mobile.md)
+- [Release plan](./docs/release.md)
+- [GPUI design spec](./design/gpui-redesign/design.md) & [interactive reference](./design/gpui-redesign/orbist.html)
+- [Migration inventory](./docs/infinitary-coverage.md)
+
+## Reference Revisions
 
 | Source | What to carry forward |
 | --- | --- |
-| [Infinitary fork](https://github.com/datamonsterr/infinitary-apps/tree/9a264649d50f83aa83a28be23c86149672cfe161) | Product behavior and wire contracts. See [original notices](notices/). |
-| [Orbist redesign](https://github.com/datamonsterr/infinitary-apps/tree/bd9e59befa2fc7ddd17a1a6239a2b3c3cd397c38/design/gpui-redesign) | Original canvas, visual tokens and brand. Orbist's current interaction guide records subsequent decisions. |
-| [Sorcar](https://github.com/datamonsterr/sorcar/tree/5c0aa87df5a0759a148f5e8ef49af0a89872bcbe) | Recorded examples and Rust replay. Evaluate the GPUI kit and supervisor client when connecting the desktop. |
-| [Orca](https://github.com/stablyai/orca/tree/c19ce4fcc3c412d771d19264180d0866e9598f4f/src/shared/agent-launch/permissions) | Workspace trust, permission scope, worktrees, instant account switching (`Auto`/`Pinned`/`system`), shared Codex session layout across `CODEX_HOME` directories and `agy acp` steering via concurrent `session/prompt` with `session/cancel` fallback. Remote execution requires explicit grants. |
-| [SO](https://github.com/datamonsterr/so/tree/446d988220f8554d493c6517c468e47d2efaf9cf/crates/so-router/src) | Reference only for separating eligibility from ranking and fencing single-holder login leases by epoch. Orbist owns the orchestrator and native drivers and runs without SO. |
+| [Infinitary fork](https://github.com/datamonsterr/infinitary-apps/tree/9a264649d50f83aa83a28be23c86149672cfe161) | Product behavior and wire contracts. See [original notices](./notices/). |
+| [Orbist redesign](https://github.com/datamonsterr/infinitary-apps/tree/bd9e59befa2fc7ddd17a1a6239a2b3c3cd397c38/design/gpui-redesign) | Original canvas, visual tokens, and brand. Orbist's interaction guide records subsequent decisions. |
+| [Sorcar](https://github.com/datamonsterr/sorcar/tree/5c0aa87df5a0759a148f5e8ef49af0a89872bcbe) | Recorded examples and Rust replay; GPUI kit and supervisor client reference. |
+| [Orca](https://github.com/stablyai/orca/tree/c19ce4fcc3c412d771d19264180d0866e9598f4f/src/shared/agent-launch/permissions) | Workspace trust, permission scope, worktrees, instant account switching (`Auto`/`Pinned`/`system`), shared Codex session layout across `CODEX_HOME`, and `agy acp` steering (`session/prompt` with `session/cancel` fallback). |
+| [SO](https://github.com/datamonsterr/so/tree/446d988220f8554d493c6517c468e47d2efaf9cf/crates/so-router/src) | Reference only for separating eligibility from ranking and fencing single-holder login leases by epoch. Orbist owns its orchestrator and native drivers and runs without SO. |
 | [rust-anything](https://github.com/erkamyaman/rust-anything/tree/fab11cb103f811d3c2a2870866614c708a5a3df2) | Record deterministic TypeScript results when changing the baseline. |
 
-## Delivery
+## Delivery & Notices
 
-Pull requests to main and pushes to main run the same gate. Manual runs and version tags matching `v*` also produce a source archive with SHA-256 checksums after the gate passes. Download the artifact from GitHub Actions. This workflow does not sign or distribute a desktop build.
-
-[Android](.github/workflows/mobile-android.yml) and [iOS](.github/workflows/mobile-ios.yml) CI filter PRs and main pushes to related changes. See [mobile checks and private artifacts](docs/mobile.md#verification) and [privacy](docs/mobile.md#privacy). No public releases or hosted Orbist services are available.
+- PRs and pushes to `main` run [`ci.yml`](./.github/workflows/ci.yml). Manual runs and `v*` tags produce a source archive with SHA-256 checksums (no signed desktop binaries yet).
+- [Android](./.github/workflows/mobile-android.yml) and [iOS](./.github/workflows/mobile-ios.yml) workflows filter on mobile changes; see [mobile verification](./docs/mobile.md#verification) and [privacy](./docs/mobile.md#privacy).
+- Third-party and upstream notices live in [`notices/`](./notices/).

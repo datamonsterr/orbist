@@ -657,7 +657,7 @@ struct PhoneWorkspace<Tasks: View, Composer: View>: View {
                 Text(session.reachLine).lineLimit(1).minimumScaleFactor(0.8)
             }
             .font(PhoneFont.micro).foregroundStyle(PhoneTheme.secondary)
-            .padding(.horizontal, PhoneTheme.space4).padding(.bottom, PhoneTheme.space1)
+            .padding(.horizontal, PhoneTheme.space4).padding(.bottom, 4)
             .frame(maxWidth: .infinity)
             .background(tab == .home ? .clear : PhoneTheme.background)
             .accessibilityElement(children: .combine).accessibilityIdentifier("operational-header")

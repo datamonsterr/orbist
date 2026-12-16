@@ -101,8 +101,7 @@ public struct PhoneOutboxGrant: Codable, Equatable, Sendable {
     }
 
     public var normalizedPairingID: String? {
-        let trimmed = pairingID.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
+        pairingID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : pairingID
     }
 
     public var supportsOfflineQueue: Bool {
@@ -346,9 +345,7 @@ public actor PhoneOutbox {
         }
 
         let incomingPairing = grant.normalizedPairingID
-        if let existingPairing = record.pairingID,
-           let incomingPairing,
-           existingPairing != incomingPairing {
+        if let existingPairing = record.pairingID, existingPairing != incomingPairing {
             try applyIdentityChanged(&record)
             throw PhoneOutboxError.identityMismatch
         }
@@ -696,9 +693,7 @@ public actor PhoneOutbox {
         }
 
         let incomingPairing = verified.normalizedPairingID
-        if let existingPairing = record.pairingID,
-           let incomingPairing,
-           existingPairing != incomingPairing {
+        if let existingPairing = record.pairingID, existingPairing != incomingPairing {
             try applyIdentityChanged(&record)
             throw PhoneOutboxError.identityMismatch
         }
@@ -717,6 +712,7 @@ public actor PhoneOutbox {
     private func applyIdentityChanged(_ record: inout Record) throws {
         activeDispatch = nil
         record.epoch &+= 1
+        record.canQueueOffline = false
         record.identityBlocked = true
         for idx in record.pending.indices {
             switch record.pending[idx].status {

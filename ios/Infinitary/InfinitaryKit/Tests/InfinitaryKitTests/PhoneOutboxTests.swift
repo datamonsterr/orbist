@@ -262,15 +262,17 @@ struct PhoneOutboxTests {
             _ = try await outbox.enqueue(text: "Hello", scope: .global, nowMs: 5_010)
         }
 
-        // Empty pairingID cannot queue offline.
-        _ = try await outbox.recordVerifiedSession(makeGrant(pairingID: ""))
+        // Empty pairingID cannot queue offline (fresh unpaired outbox).
+        let emptyPairingOutbox = PhoneOutbox(store: MemoryOutboxStore())
+        _ = try await emptyPairingOutbox.restore()
+        _ = try await emptyPairingOutbox.recordVerifiedSession(makeGrant(pairingID: ""))
         await #expect(throws: PhoneOutboxError.offlineQueueUnsupported) {
-            _ = try await outbox.enqueue(text: "Hello", scope: .global, nowMs: 5_020)
+            _ = try await emptyPairingOutbox.enqueue(text: "Hello", scope: .global, nowMs: 5_020)
         }
 
-        // Full valid grant allows queueing.
+        // Full valid grant allows queueing (explicit rePair to switch to a new pairing).
         let fullGrant = makeGrant(pairingID: "pair-valid")
-        _ = try await outbox.recordVerifiedSession(fullGrant)
+        _ = try await outbox.rePair(with: fullGrant)
         let askVanished = try await outbox.enqueue(text: "Fix project 2", scope: .project(id: "project/2"), nowMs: 5_030)
         let askGlobal = try await outbox.enqueue(text: "Global ask", scope: .global, nowMs: 5_040)
 
@@ -528,17 +530,26 @@ struct PhoneOutboxTests {
         }
 
         // Now pair with a full grant, queue an ask, then reconnect as legacy (missing grant):
-        // must NOT inherit the old grant, must NOT purge, and must NOT deliver.
+        // must fence (never forget bound grant on downgrade), and a subsequent new full B must also be rejected!
         let fullGrant = makeGrant(pairingID: "pair-full", projects: [project1])
         _ = try await outbox.rePair(with: fullGrant)
         let queued = try await outbox.enqueue(text: "Queued before downgrade", scope: .global, nowMs: 11_030)
 
-        let downgradedSnap = try await outbox.recordVerifiedSession(legacyGrant)
+        await #expect(throws: PhoneOutboxError.identityMismatch) {
+            _ = try await outbox.recordVerifiedSession(legacyGrant)
+        }
+        let downgradedSnap = try await outbox.snapshot()
         #expect(!downgradedSnap.canQueueOffline)
-        #expect(downgradedSnap.pairingID == nil) // missing grant is nil, not inherited "pair-full"
-        #expect(downgradedSnap.pending.map(\.id) == [queued.id])
-        await #expect(throws: PhoneOutboxError.offlineQueueUnsupported) {
-            _ = try await outbox.beginNextSend(verified: legacyGrant, nowMs: 11_040)
+        #expect(downgradedSnap.identityBlocked)
+        #expect(downgradedSnap.pairingID == "pair-full")
+        #expect(downgradedSnap.pending.first { $0.id == queued.id }?.status == .refused(.homeChanged))
+
+        let fullGrantB = makeGrant(pairingID: "pair-b", projects: [project1])
+        await #expect(throws: PhoneOutboxError.identityMismatch) {
+            _ = try await outbox.recordVerifiedSession(fullGrantB)
+        }
+        await #expect(throws: PhoneOutboxError.identityMismatch) {
+            _ = try await outbox.beginNextSend(verified: fullGrantB, nowMs: 11_040)
         }
 
         // Revoked grant (nonempty pairingID with fullAccess: false) keeps pairingID distinct from nil missing grant.
@@ -827,6 +838,63 @@ struct PhoneOutboxTests {
         // Pending ask is still intact!
         let snap = try await outbox.snapshot()
         #expect(snap.pending.map(\.id) == [pendingAsk.id])
+    }
+
+    @Test func downgradeMissingPairingIDCannotClearBoundPairingOrAdoptNewPairingBAcrossRestart() async throws {
+        let store = MemoryOutboxStore()
+        let outbox1 = PhoneOutbox(store: store)
+        _ = try await outbox1.restore()
+
+        let grantA = makeGrant(identity: identityA, pairingID: "pair-a", projects: [project1])
+        _ = try await outbox1.recordVerifiedSession(grantA)
+        let q1 = try await outbox1.enqueue(text: "Uncertain from A", scope: .project(id: "project/1"), nowMs: 16_000)
+        let q2 = try await outbox1.enqueue(text: "Queued from A", scope: .global, nowMs: 16_010)
+        let d1 = try await outbox1.beginNextSend(verified: grantA, nowMs: 16_020)!
+        try await outbox1.markTransportLost(dispatch: d1)
+
+        // Persist & restore before downgrade.
+        let outbox2 = PhoneOutbox(store: store)
+        _ = try await outbox2.restore()
+
+        // Same pins with missing/blank pairingID must fence (never clear bound pairingID or identityBlocked).
+        let missingGrant = makeGrant(identity: identityA, pairingID: "   ", fullAccess: true, capabilities: [], projects: [project1])
+        await #expect(throws: PhoneOutboxError.identityMismatch) {
+            _ = try await outbox2.recordVerifiedSession(missingGrant)
+        }
+        let afterMissing = try await outbox2.snapshot()
+        #expect(afterMissing.identityBlocked)
+        #expect(afterMissing.pairingID == "pair-a")
+        #expect(afterMissing.pending.first { $0.id == q1.id }?.status == .refused(.homeChanged))
+        #expect(afterMissing.pending.first { $0.id == q2.id }?.status == .refused(.homeChanged))
+
+        // Persist & restore after downgrade, then reconnect with B (same pins, different pairingID):
+        // must NOT adopt B or send A's pending asks!
+        let outbox3 = PhoneOutbox(store: store)
+        let restoredAfterMissing = try await outbox3.restore()
+        #expect(restoredAfterMissing.identityBlocked)
+        #expect(restoredAfterMissing.pairingID == "pair-a")
+
+        let grantB = makeGrant(identity: identityA, pairingID: "pair-b", projects: [project1])
+        await #expect(throws: PhoneOutboxError.identityMismatch) {
+            _ = try await outbox3.recordVerifiedSession(grantB)
+        }
+        await #expect(throws: PhoneOutboxError.identityMismatch) {
+            _ = try await outbox3.beginNextSend(verified: grantB, nowMs: 16_030)
+        }
+
+        // Exact opaque pairingID equality: leading/trailing whitespace must NOT match "pair-a".
+        let paddedGrantA = makeGrant(identity: identityA, pairingID: " pair-a ", projects: [project1])
+        await #expect(throws: PhoneOutboxError.identityMismatch) {
+            _ = try await outbox3.recordVerifiedSession(paddedGrantA)
+        }
+
+        // Only re-verifying original exact pairingID ("pair-a") clears the block, while refused entries stay refused.
+        let unblocked = try await outbox3.recordVerifiedSession(grantA)
+        #expect(!unblocked.identityBlocked)
+        #expect(unblocked.pairingID == "pair-a")
+        #expect(unblocked.pending.first { $0.id == q1.id }?.status == .refused(.homeChanged))
+        #expect(unblocked.pending.first { $0.id == q2.id }?.status == .refused(.homeChanged))
+        #expect(try await outbox3.beginNextSend(verified: grantA, nowMs: 16_040) == nil)
     }
 
     #if canImport(CryptoKit) && canImport(Security)

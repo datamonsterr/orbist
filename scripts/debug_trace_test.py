@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -205,6 +206,60 @@ class DebugTraceTest(unittest.TestCase):
         lines = res.stdout.splitlines()
         self.assertEqual(len(lines), 2001)
         self.assertEqual(json.loads(lines[-1])["valid"], 2000)
+
+    def test_clean_removes_only_regular_trace_files(self):
+        trace_c = "00112233445566778899aabbccddeeff"
+        trace_d = "ffeeddccbbaa99887766554433221100"
+        (self.trace_dir / f"{TRACE_A}.jsonl").write_text(row(TRACE_A, 1, 0, "a") + "\n", encoding="utf-8")
+        (self.trace_dir / f"{TRACE_B}.jsonl").write_text(row(TRACE_B, 1, 0, "b") + "\n", encoding="utf-8")
+        other = self.trace_dir / "keep.jsonl"
+        other.write_text("keep\n", encoding="utf-8")
+        upper = self.trace_dir / f"{TRACE_A.upper()}.jsonl"
+        upper.write_text("keep\n", encoding="utf-8")
+        outside = Path(self.temp.name) / "outside.jsonl"
+        outside.write_text("do not delete\n", encoding="utf-8")
+        link = self.trace_dir / f"{trace_c}.jsonl"
+        link.symlink_to(outside)
+        subdir = self.trace_dir / f"{trace_d}.jsonl"
+        subdir.mkdir()
+        old = time.time() - 120
+        for trace_id in (TRACE_A, TRACE_B):
+            os.utime(self.trace_dir / f"{trace_id}.jsonl", (old, old))
+        fresh = self.trace_dir / ("9" * 32 + ".jsonl")
+        fresh.touch()
+
+        res = self.run_cli("--clean")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(res.stdout.strip(), "Removed 2 traces; skipped 1 active")
+        self.assertTrue(fresh.exists())
+        self.assertFalse((self.trace_dir / f"{TRACE_A}.jsonl").exists())
+        self.assertFalse((self.trace_dir / f"{TRACE_B}.jsonl").exists())
+        self.assertTrue(other.exists())
+        self.assertTrue(upper.exists())
+        self.assertTrue(link.is_symlink())
+        self.assertTrue(outside.exists())
+        self.assertTrue(subdir.is_dir())
+
+        res_again = self.run_cli("--clean", "--jsonl")
+        self.assertEqual(res_again.returncode, 0, res_again.stderr)
+        self.assertEqual(json.loads(res_again.stdout), {"kind": "clean", "removed": 0, "skipped": 1})
+
+    def test_clean_handles_missing_and_symlinked_dir_and_bad_args(self):
+        missing = Path(self.temp.name) / "missing"
+        res = self.run_cli("--clean", env=dict(os.environ, ORBIST_TRACE_DIR=str(missing)))
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(res.stdout.strip(), "Removed 0 traces; skipped 0 active")
+
+        (self.trace_dir / f"{TRACE_A}.jsonl").write_text(row(TRACE_A, 1, 0, "a") + "\n", encoding="utf-8")
+        dir_link = Path(self.temp.name) / "dir_link"
+        dir_link.symlink_to(self.trace_dir)
+        res_link = self.run_cli("--clean", env=dict(os.environ, ORBIST_TRACE_DIR=str(dir_link)))
+        self.assertEqual(res_link.returncode, 2)
+        self.assertTrue((self.trace_dir / f"{TRACE_A}.jsonl").exists())
+
+        self.assertEqual(self.run_cli("--clean", TRACE_A).returncode, 2)
+        self.assertEqual(self.run_cli("--clean", "--list").returncode, 2)
+        self.assertEqual(self.run_cli("--clean", "--summary").returncode, 2)
 
 
 if __name__ == "__main__":

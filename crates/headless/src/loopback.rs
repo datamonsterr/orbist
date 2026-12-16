@@ -24,6 +24,7 @@ pub(crate) struct LoopbackNode {
 
 impl LoopbackNode {
     pub(crate) async fn bind(identity: PeerIdentity, port: u16) -> Result<Self, NetError> {
+        orbist_trace::skip!("The caller records node.bind_failed with the address and error kind");
         let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
         let listener = TcpListener::bind(address)
             .await

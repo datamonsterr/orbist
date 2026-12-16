@@ -41,6 +41,7 @@ pub(crate) async fn start(
 ) -> io::Result<Started> {
     let (acceptor, pin) = tls::load(directory)?;
     let listener = TcpListener::bind(address).await.map_err(|source| {
+        orbist_trace::event!("phone.bind_failed", "address": address.to_string(), "kind": format!("{:?}", source.kind()));
         io::Error::other(crate::run::RunError::Listen {
             address,
             option: "--phone-listen",

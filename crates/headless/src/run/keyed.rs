@@ -17,6 +17,7 @@ pub(super) async fn bind(
     directory: &Path,
     task: &mut Task,
 ) -> Result<KeyedTransport<remote::Way>, RunError> {
+    orbist_trace::skip!("The caller records node.bind_failed with the address and error kind");
     let name = node
         .name
         .filter(|name| !name.trim().is_empty())

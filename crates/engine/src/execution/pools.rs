@@ -106,6 +106,20 @@ fn keep_assignment(
     journal.record(&[journal::put(format!("{ASSIGNMENTS}{task}"), held)?])
 }
 
+pub(crate) fn disarm_switched_pool(
+    journal: &mut impl Durable,
+    task: &str,
+    mode: &str,
+) -> Result<(), ReplicaError> {
+    if let Some(mut held) = assignment(journal, task)?
+        && held.mode != mode
+        && held.resume.take().is_some()
+    {
+        keep_assignment(journal, task, &held)?;
+    }
+    Ok(())
+}
+
 pub fn record_window(
     journal: &mut impl Durable,
     account: &str,
@@ -417,12 +431,13 @@ pub fn record_cut_off(
     let mut account = pool_account(journal, &exhausted)?;
     let windows = account.pools.entry(held.pool.clone()).or_default();
     // Selection requires headroom in every window exhausted by this cut-off.
-    let reset = failure.and_then(|signal| signal.resets_at).or_else(|| {
+    let reported = failure.and_then(|signal| signal.resets_at);
+    let reset = reported.or_else(|| {
         windows
             .iter()
             .map(|window| window.resets_at)
             .max()
-            .filter(|at| *at != u64::MAX)
+            .filter(|at| *at > now && *at != u64::MAX)
     });
     if windows.is_empty() {
         windows.push(Window {
@@ -432,10 +447,16 @@ pub fn record_cut_off(
         });
     }
     for window in windows {
-        window.remaining = 0;
-        if let Some(at) = failure.and_then(|signal| signal.resets_at) {
-            window.resets_at = at;
+        if let Some(at) = reported {
+            window.resets_at = if window.remaining == 0 && window.resets_at != u64::MAX {
+                window.resets_at.max(at)
+            } else {
+                at
+            };
+        } else if failure.is_some() && reset.is_none() {
+            window.resets_at = u64::MAX;
         }
+        window.remaining = 0;
     }
     held.cut_off = true;
     held.held = failure.is_some()
@@ -556,7 +577,14 @@ pub(crate) fn resume_pool(
     let point = if let Some(arm) = held.resume.take() {
         match recovery(&held, Some(arm.resets_at), arm.cut_off_at, now) {
             Some(Decision::Arm(_)) => return Ok(()),
-            Some(Decision::Fire) => arm.point,
+            Some(Decision::Fire) => {
+                if let Some(account) = &held.account
+                    && !available(journal, account, &held.pool, now)?
+                {
+                    return Ok(());
+                }
+                arm.point
+            }
             _ => return keep_assignment(journal, task, &held),
         }
     } else if held.failure.is_some()

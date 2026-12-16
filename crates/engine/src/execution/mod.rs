@@ -102,12 +102,12 @@ pub use native::{
 pub use orbist_routing::{Priority, Resources, WorkKind, presets::Preset};
 pub use pi::{pi_launch, prepare_pi_home};
 pub use placement::{Machine, Need, Placed, Unplaced, place};
-pub(crate) use pools::resume_pool;
 pub use pools::{
     Assignment, PoolAccount, Window, assignment, available, bind_pool, cut_off, held_assignments,
     next_turn, pool_account, record_cut_off, record_pushed_limit, record_window, register_pool,
     release_pool, resume_pools, select_account, set_account_metric,
 };
+pub(crate) use pools::{disarm_switched_pool, resume_pool};
 pub use profile::{Profile, payload};
 pub use programs::Programs;
 pub use provision::{Dependency, ProvisionError, provision, provisioned};

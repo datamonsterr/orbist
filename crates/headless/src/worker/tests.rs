@@ -13,7 +13,10 @@ use std::{
 };
 
 use orbist_domain::tasks::{AttemptId, AttemptRef, TaskId};
-use orbist_engine::{execution::Programs, work::repository_identity};
+use orbist_engine::{
+    execution::{self, Cause, CutOff, DriveError, Programs},
+    work::repository_identity,
+};
 use orbist_fleet::checkpoint::{CheckpointError, checkout::Reservation};
 use orbist_fleet::{Coordinator, Device, exchange};
 use orbist_net::{MemoryNetwork, MemoryTransport};
@@ -521,13 +524,71 @@ async fn cancellation_stops_running_attempt_without_affecting_newer_attempt() ->
             instructions: Vec::new(),
             handoff: None,
         }),
-        vec![first],
+        vec![first.clone()],
     )?;
+    let stale = DriveError::CutOff(CutOff {
+        cause: Cause::Auth,
+        pool: "claude".into(),
+        resets_at: None,
+    });
+    worker.settle_finished(&mut device, &first, false, Err(stale))?;
+    assert_eq!(worker.runs[&second].lifecycle, super::Lifecycle::Running);
+    assert!(execution::available(
+        &worker.pools,
+        "system-claude",
+        "claude",
+        1
+    )?);
+    assert!(execution::held_assignments(&worker.pools)?.is_empty());
     let second_started = wait_for_event(&mut worker, &mut device, 1200)?;
     assert_eq!(second_started.report.status, Status::Started);
     ack(&mut worker, &mut device, &second, 1)?;
     let second_done = wait_for_event(&mut worker, &mut device, 1300)?;
     assert_eq!(second_done.report.status, Status::Completed);
+    Ok(())
+}
+
+#[tokio::test]
+async fn worker_profile_uses_poll_time_across_skew_and_restart() -> TestResult {
+    let temp = tempfile::tempdir()?;
+    let repo = temp.path().join("repo");
+    let profile = Profile {
+        project: 3,
+        repository: init_git_repo(&repo)?,
+        revision: 1,
+        driver: "claude".into(),
+        account: "system-claude".into(),
+        grants: Vec::new(),
+    };
+    let bin = temp.path().join("bin");
+    write_executable(&bin, "claude", fake_blocking_claude_script())?;
+    let programs = Programs::confined(bin.as_os_str(), temp.path());
+    let state = temp.path().join("worker");
+    configure(&state, &repo, &profile)?;
+    let mut fleet = TestFleet::new(temp.path())?;
+    let mut device = fleet.open_device().await?;
+    let node = TestFleet::worker_node();
+    let mut worker = Worker::open(&state, &programs, &node)?;
+    execution::bind_pool(
+        &mut worker.pools,
+        "run",
+        &profile.account,
+        "claude",
+        "Pinned:system-claude",
+    )?;
+    let signal = CutOff {
+        cause: Cause::RateLimit,
+        pool: "claude".into(),
+        resets_at: Some(60),
+    };
+    execution::record_cut_off(&mut worker.pools, "run", 50, Some(&signal), |_| Ok(None))?;
+    assert!(worker.poll(&mut device, 59_999)?.profiles.is_empty());
+    drop(worker);
+    let mut worker = Worker::open(&state, &programs, &node)?;
+    for at in [40_000, 50_000, 59_999] {
+        assert!(worker.poll(&mut device, at)?.profiles.is_empty());
+    }
+    assert_eq!(worker.poll(&mut device, 60_000)?.profiles, [profile]);
     Ok(())
 }
 

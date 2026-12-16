@@ -134,7 +134,6 @@ pub(super) fn ingest(
     source: &dyn HostSource,
     running_agents: usize,
 ) -> Result<()> {
-    static SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let local = home.identity().node_key.clone();
     let device = health::Device::authorized(&local, std::slice::from_ref(&local)).ok_or(UNKNOWN)?;
     let at = now();
@@ -144,9 +143,17 @@ pub(super) fn ingest(
     let live = live(home, running_agents)?;
     let cores =
         std::thread::available_parallelism().map_or(1, |n| u32::try_from(n.get()).unwrap_or(1));
+    let boot = boot();
+    let sequence = device
+        .history(&Journal(home), at)
+        .map_err(|_| UNKNOWN)?
+        .samples
+        .last()
+        .filter(|last| last.sample.boot == boot)
+        .map_or(1, |last| last.sample.sequence.saturating_add(1));
     let sample = health::Sample {
-        boot: boot(),
-        sequence: SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+        boot,
+        sequence,
         observed: at,
         revision: 0,
         session: None,

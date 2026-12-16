@@ -353,3 +353,40 @@ async fn resume_pinned_once_at_reset() -> Result {
     );
     Ok(())
 }
+
+#[tokio::test(start_paused = true)]
+async fn standby_resumes_both_held_turns_once_after_the_reset() -> Result {
+    let mut sim = support::fleet(&[("standby", Role::Standby), ("witness", Role::Witness)]).await?;
+    sim.act("home", Action::PoolWindow("a", "gemini", "daily", 80, 1))?;
+    for task in ["crew-z", "crew-a"] {
+        sim.act("home", Action::SelectAccount(task, "gemini", "Pinned:a"))?;
+        sim.act("home", Action::SaveProgress(task, task))?;
+    }
+    for task in ["crew-z", "crew-a"] {
+        sim.act("home", Action::CutOff(task, "quota"))?;
+        sim.act("home", Action::NextTurn(task))?;
+    }
+    assert_eq!(sim.history("home", Record::Held)?, ["crew-a", "crew-z"]);
+    sim.sync("standby").await?;
+    sim.kill("home");
+    sim.act("standby", Action::Promote)?;
+    assert_eq!(sim.history("standby", Record::Writers)?, ["standby"]);
+    sim.advance(Duration::from_secs(60)).await;
+    assert_eq!(sim.history("standby", Record::Writers)?, ["standby"]);
+    for task in ["crew-a", "crew-z"] {
+        assert_eq!(
+            sim.history("standby", Record::TurnBindings(task))?,
+            [format!("a:{task}")]
+        );
+    }
+    sim.restart("home");
+    sim.advance(Duration::from_secs(60)).await;
+    assert_eq!(sim.history("standby", Record::Writers)?, ["standby"]);
+    for task in ["crew-a", "crew-z"] {
+        assert_eq!(
+            sim.history("standby", Record::TurnBindings(task))?,
+            [format!("a:{task}")]
+        );
+    }
+    Ok(())
+}

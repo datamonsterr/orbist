@@ -255,6 +255,84 @@ mod recovery {
         }
     }
 
+    fn hold_at_cutoff(setup: Setup<'_>, coord: &mut Coordinator, task: &str, mode: &str) {
+        desktop::choose_login(coord, setup, "global", mode).unwrap();
+        execution::bind_pool(&mut Journal(coord), task, "system-claude", "claude", mode).unwrap();
+        let signal = execution::CutOff {
+            cause: execution::Cause::RateLimit,
+            pool: "claude".into(),
+            resets_at: Some(u64::MAX - 1),
+        };
+        desktop::settle_run(
+            coord,
+            setup,
+            task,
+            Err(execution::DriveError::CutOff(signal)),
+        )
+        .unwrap();
+        assert_eq!(
+            desktop::runs(coord).unwrap()[0].state,
+            RunState::WaitingOnUser
+        );
+    }
+
+    #[test]
+    fn failover_with_only_a_disabled_sibling_explains_the_hold() {
+        for mode in ["Auto", "Pinned:system-claude:failover"] {
+            with_run("disabled-sibling", |setup, mut coord, task| {
+                execution::record_login(&mut Journal(&mut coord), "other", "claude").unwrap();
+                execution::set_account_metric(
+                    &mut Journal(&mut coord),
+                    "other",
+                    "enabled",
+                    "false",
+                )
+                .unwrap();
+                hold_at_cutoff(setup, &mut coord, task, mode);
+                let run = &desktop::runs(&coord).unwrap()[0];
+                assert!(run.detail.contains("no eligible sibling"), "{}", run.detail);
+                desktop::resume_pools(&mut coord, u64::MAX).unwrap();
+                assert!(desktop::prepare_runs(&mut coord, setup).unwrap().is_empty());
+                assert_eq!(attempt(&mut coord, task).consecutive_recoveries, 0);
+            });
+        }
+    }
+
+    #[test]
+    fn switching_the_conversation_disarms_the_held_turn_across_restart() {
+        with_run("switch-held", |setup, mut coord, task| {
+            execution::record_login(&mut Journal(&mut coord), "other", "claude").unwrap();
+            hold_at_cutoff(setup, &mut coord, task, "Pinned:system-claude");
+            desktop::choose_login(&mut coord, setup, "global", "Pinned:other").unwrap();
+            drop(coord);
+            let mut coord = reopen(setup);
+            desktop::resume_pools(&mut coord, u64::MAX).unwrap();
+            assert_eq!(attempt(&mut coord, task).consecutive_recoveries, 0);
+            assert!(desktop::prepare_runs(&mut coord, setup).unwrap().is_empty());
+            assert_eq!(
+                desktop::login_mode(&mut coord, "global").unwrap(),
+                "Pinned:other"
+            );
+        });
+    }
+
+    #[test]
+    fn stop_while_held_survives_restart_and_reset() {
+        with_run("stop-held", |setup, mut coord, task| {
+            hold_at_cutoff(setup, &mut coord, task, "Pinned:system-claude");
+            execution::request_stop(&mut Journal(&mut coord), task).unwrap();
+            drop(coord);
+            let mut coord = reopen(setup);
+            desktop::resume_pools(&mut coord, u64::MAX).unwrap();
+            assert_eq!(
+                attempt(&mut coord, task).recovery_state,
+                RecoveryState::Stopped
+            );
+            assert_eq!(attempt(&mut coord, task).consecutive_recoveries, 0);
+            assert!(desktop::prepare_runs(&mut coord, setup).unwrap().is_empty());
+        });
+    }
+
     #[test]
     fn crash_loop_requires_review_after_three_recoveries() {
         let data = scratch("crash-loop");

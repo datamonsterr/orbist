@@ -422,15 +422,20 @@ pub fn choose_login(
     let held = execution::agent_session(&Journal(home), agent)?;
     if held.is_some_and(|session| session.confirmed.is_some()) {
         execution::switch_login(&mut Journal(home), agent, mode)?;
-        return Ok(());
+    } else {
+        let login = execution::resolve_mode(&Journal(home), mode)?;
+        let session = execution::AgentSession {
+            account: login.account,
+            mode: mode.to_owned(),
+            ..execution::AgentSession::default()
+        };
+        execution::keep_session(&mut Journal(home), agent, &session)?;
     }
-    let login = execution::resolve_mode(&Journal(home), mode)?;
-    let session = execution::AgentSession {
-        account: login.account,
-        mode: mode.to_owned(),
-        ..execution::AgentSession::default()
-    };
-    execution::keep_session(&mut Journal(home), agent, &session)?;
+    for task in execution::held_assignments(&Journal(home))? {
+        if task_of(home, &task)?.is_some_and(|held| held.target.conversation().0 == agent) {
+            execution::disarm_switched_pool(&mut Journal(home), &task, mode)?;
+        }
+    }
     Ok(())
 }
 

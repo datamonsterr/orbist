@@ -39,6 +39,7 @@ pub(crate) enum Report {
     Ask(String, Ask, Sender<bool>),
     Done(
         String,
+        Arc<AtomicBool>,
         Result<Turn, execution::DriveError>,
         Option<Box<(execution::Operation, execution::System1Receipt)>>,
     ),
@@ -223,6 +224,7 @@ impl Service {
                 });
                 drop(reporter.reports.send(Report::Done(
                     reporter.task.clone(),
+                    order.stop_switch(),
                     outcome,
                     order.delivery,
                 )));
@@ -302,7 +304,14 @@ impl Service {
                     }
                 })
             }
-            Report::Done(task, outcome, delivery) => {
+            Report::Done(task, stop, outcome, delivery) => {
+                if self
+                    .stops
+                    .get(&task)
+                    .is_none_or(|live| !Arc::ptr_eq(live, &stop))
+                {
+                    return;
+                }
                 let outcome = home
                     .check_caller(&task)
                     .map_err(|reason| execution::DriveError::Refused(reason.to_string()))

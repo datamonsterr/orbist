@@ -129,6 +129,23 @@ fn drive_recorded_claude_turn() -> Result<(), DriveError> {
 }
 
 #[test]
+fn login_text_alone_cannot_exhaust_a_pool() -> Result<(), DriveError> {
+    let opening = Opening::in_directory(Path::new("/fixture/work"));
+    let mut claude = Recorded::new(CLAUDE_SIGNED_OUT);
+    claude.replies.back_mut().ok_or("missing result")?["is_error"] = json!(false);
+    let turn = converse(Harness::Claude, &mut claude, &opening, "quote the error")?;
+    assert_eq!(turn.reply, "Not logged in · Please run /login");
+
+    let mut agy = Recorded::new(AGY_SIGNED_OUT);
+    agy.replies.back_mut().ok_or("missing error")?["error"]["code"] = json!(-32602);
+    assert!(matches!(
+        converse(Harness::Antigravity, &mut agy, &opening, "hi"),
+        Err(DriveError::Refused(message)) if message == "Authentication required"
+    ));
+    Ok(())
+}
+
+#[test]
 fn launch_antigravity_with_private_file_storage() {
     let root = Path::new("/roots/c");
     let launch = native_launch(Harness::Antigravity, root);

@@ -765,3 +765,100 @@ fn a_run_that_is_both_reserved_and_live_is_counted_once() {
     service.cloud.sample_health(&mut home, 1);
     assert_eq!(pressure_of(&mut home), (1, 0));
 }
+
+#[test]
+fn short_turns_and_a_build_on_the_same_task_release_independently() {
+    use super::{Report, SAMPLE_EVERY};
+    use orbist_engine::{
+        desktop::Journal,
+        execution::{self, WorkKind},
+    };
+    use std::sync::Arc;
+
+    let folder = tempfile::tempdir().unwrap();
+    let (mut home, mut service) = sensed(folder.path());
+    reserve(&mut home, "shared", "desk", WorkKind::Build);
+    for task in ["shared", "two", "three"] {
+        service.stops.insert(task.into(), Arc::default());
+    }
+    let stops = service.stops.clone();
+    service.sampled -= SAMPLE_EVERY;
+    service.advance(&mut home);
+    assert_eq!(pressure_of(&mut home), (3, 1));
+
+    for (task, left) in [("two", 2), ("two", 2), ("three", 1), ("shared", 0)] {
+        service.take(
+            &mut home,
+            Report::Done(
+                task.into(),
+                Arc::clone(&stops[task]),
+                Err("stopped".into()),
+                None,
+            ),
+        );
+        service.sampled -= SAMPLE_EVERY;
+        service.advance(&mut home);
+        assert_eq!(pressure_of(&mut home), (left, 1));
+    }
+    for _ in 0..2 {
+        execution::release(&mut Journal(&mut home), "shared").unwrap();
+    }
+    service.sampled -= SAMPLE_EVERY;
+    service.advance(&mut home);
+    assert_eq!(pressure_of(&mut home), (0, 0));
+}
+
+#[test]
+fn rapid_restart_replaces_pre_crash_pressure_even_in_the_same_boot_second() {
+    use orbist_engine::{desktop::Journal, health::Device};
+
+    let folder = tempfile::tempdir().unwrap();
+    let (mut home, service) = sensed(folder.path());
+    let node = home.identity().node_key.clone();
+    let device = Device::authorized(&node, std::slice::from_ref(&node)).unwrap();
+    let reading = *latest(&mut home).samples.last().unwrap();
+    let mut sample = reading.sample;
+    sample.sequence += 10_000;
+    sample.pressure.agents = 9;
+    sample.pressure.builds = 3;
+    assert!(
+        device
+            .receive(&mut Journal(&mut home), sample, reading.received)
+            .unwrap()
+    );
+    assert_eq!(pressure_of(&mut home), (9, 3));
+    drop((home, service));
+
+    let (mut home, _service) = sensed(folder.path());
+    assert_eq!(pressure_of(&mut home), (0, 0));
+}
+
+#[test]
+fn late_cutoff_does_not_remove_a_newer_turn_from_live_pressure() {
+    use super::{Report, SAMPLE_EVERY};
+    use orbist_engine::execution::{Cause, CutOff, DriveError};
+    use std::sync::Arc;
+
+    let folder = tempfile::tempdir().unwrap();
+    let (mut home, mut service) = sensed(folder.path());
+    service.stops.insert("same".into(), Arc::default());
+    let late = Report::Done(
+        "same".into(),
+        Arc::clone(&service.stops["same"]),
+        Err(DriveError::CutOff(CutOff {
+            cause: Cause::RateLimit,
+            pool: "claude".into(),
+            resets_at: None,
+        })),
+        None,
+    );
+    let replacement = Arc::default();
+    service
+        .stops
+        .insert("same".into(), Arc::clone(&replacement));
+    service.take(&mut home, late);
+    service.sampled -= SAMPLE_EVERY;
+    service.advance(&mut home);
+    assert_eq!(pressure_of(&mut home), (1, 0));
+    assert!(Arc::ptr_eq(&service.stops["same"], &replacement));
+}

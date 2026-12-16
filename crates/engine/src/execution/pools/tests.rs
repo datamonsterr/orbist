@@ -1,4 +1,5 @@
 use super::*;
+use crate::execution::{Cause, CutOff};
 use orbist_store::Store;
 
 type Result = std::result::Result<(), Box<dyn std::error::Error>>;
@@ -154,7 +155,6 @@ fn restart_dispatch_rechecks_a_new_pool_hold() -> Result {
 
 #[test]
 fn native_cutoff_preserves_cause_and_only_arms_a_known_future_reset() -> Result {
-    use crate::execution::{Cause, CutOff};
     for (cause, reset) in [
         (Cause::Quota, Some(60)),
         (Cause::RateLimit, Some(10)),
@@ -180,6 +180,166 @@ fn native_cutoff_preserves_cause_and_only_arms_a_known_future_reset() -> Result 
         if reset.is_none() {
             assert!(!available(&store, "a", "gemini", 60)?);
         }
+    }
+    Ok(())
+}
+
+fn report(store: &mut Store, task: &str, now: u64, cause: Cause, resets_at: Option<u64>) -> Result {
+    let signal = CutOff {
+        cause,
+        pool: "pool".into(),
+        resets_at,
+    };
+    record_cut_off(store, task, now, Some(&signal), |_| Ok(None))?;
+    Ok(())
+}
+
+#[test]
+fn outage_just_under_a_day_resumes_once_and_a_repeat_cutoff_cannot_loop() -> Result {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("pool.redb");
+    hold(&mut Store::open(&path)?)?;
+    let mut store = Store::open(&path)?;
+    let now = 60 + 86_399;
+    resume_pools(&mut store, now)?;
+    resume_pools(&mut store, now)?;
+    assert_eq!(
+        assignment(&store, "task")?.ok_or("missing")?.turns,
+        ["a:checkpoint"]
+    );
+
+    report(&mut store, "task", now, Cause::RateLimit, Some(now))?;
+    drop(store);
+    let mut store = Store::open(&path)?;
+    for at in [now - 1, now, now + 1, now + 86_400] {
+        resume_pools(&mut store, at)?;
+    }
+    let held = assignment(&store, "task")?.ok_or("missing")?;
+    assert!(held.held && held.resume.is_none());
+    assert_eq!(held.turns, ["a:checkpoint"]);
+    Ok(())
+}
+
+#[test]
+fn auth_without_a_future_reset_stays_exhausted_despite_an_old_window() -> Result {
+    let dir = tempfile::tempdir()?;
+    let mut store = Store::open(&dir.path().join("pool.redb"))?;
+    record_window(
+        &mut store,
+        "a",
+        "pool",
+        Window {
+            name: "daily".into(),
+            remaining: 50,
+            resets_at: 60,
+        },
+        0,
+    )?;
+    bind_pool(&mut store, "task", "a", "pool", "Pinned:a")?;
+    report(&mut store, "task", 61, Cause::Auth, None)?;
+    resume_pools(&mut store, 61 + 86_400)?;
+    let held = assignment(&store, "task")?.ok_or("missing")?;
+    assert!(held.held && held.resume.is_none() && held.turns.is_empty());
+    assert!(!available(&store, "a", "pool", 61 + 86_400)?);
+    Ok(())
+}
+
+#[test]
+fn far_future_reset_survives_clock_rollback_without_overflow() -> Result {
+    let dir = tempfile::tempdir()?;
+    let mut store = Store::open(&dir.path().join("pool.redb"))?;
+    bind_pool(&mut store, "task", "a", "pool", "Pinned:a")?;
+    report(&mut store, "task", 100, Cause::Quota, Some(u64::MAX - 1))?;
+    next_turn(&mut store, "task", "saved")?;
+    for at in [1, 100, u64::MAX - 2] {
+        resume_pools(&mut store, at)?;
+        assert_eq!(held_assignments(&store)?, ["task"]);
+    }
+    resume_pools(&mut store, u64::MAX - 1)?;
+    resume_pools(&mut store, u64::MAX)?;
+    assert_eq!(
+        assignment(&store, "task")?.ok_or("missing")?.turns,
+        ["a:saved"]
+    );
+    Ok(())
+}
+
+fn hold_pair(store: &mut Store, resets: [u64; 2]) -> Result {
+    for task in ["z", "a"] {
+        bind_pool(store, task, "owner", "pool", "Pinned:owner")?;
+    }
+    for (task, reset) in ["z", "a"].into_iter().zip(resets) {
+        report(store, task, 10, Cause::RateLimit, Some(reset))?;
+        next_turn(store, task, task)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn overlapping_cutoffs_wait_for_the_later_reset_in_either_order() -> Result {
+    for resets in [[60, 90], [90, 60]] {
+        let dir = tempfile::tempdir()?;
+        let mut store = Store::open(&dir.path().join("pool.redb"))?;
+        hold_pair(&mut store, resets)?;
+        resume_pools(&mut store, 60)?;
+        assert!(!available(&store, "owner", "pool", 60)?);
+        assert_eq!(held_assignments(&store)?, ["a", "z"]);
+        resume_pools(&mut store, 90)?;
+        resume_pools(&mut store, 91)?;
+        for task in ["a", "z"] {
+            assert_eq!(
+                assignment(&store, task)?.ok_or("missing")?.turns,
+                [format!("owner:{task}")]
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn interrupted_heartbeat_resumes_in_task_order_without_repeating_the_first() -> Result {
+    use orbist_store::{Record, Scope};
+
+    struct FailSecond(Store, usize);
+
+    impl Durable for FailSecond {
+        fn records(&self, scope: Scope) -> std::result::Result<Vec<Record>, ReplicaError> {
+            Durable::records(&self.0, scope)
+        }
+
+        fn record(&mut self, changes: &[Change]) -> std::result::Result<(), ReplicaError> {
+            self.1 += 1;
+            if self.1 == 2 {
+                return Err(ReplicaError::Unreplicated);
+            }
+            self.0.record(changes)
+        }
+    }
+
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("pool.redb");
+    let mut store = Store::open(&path)?;
+    hold_pair(&mut store, [60, 60])?;
+    let mut interrupted = FailSecond(store, 0);
+    assert!(matches!(
+        resume_pools(&mut interrupted, 60),
+        Err(ReplicaError::Unreplicated)
+    ));
+    assert_eq!(held_assignments(&interrupted)?, ["z"]);
+    assert_eq!(
+        assignment(&interrupted, "a")?.ok_or("missing")?.turns,
+        ["owner:a"]
+    );
+    drop(interrupted);
+
+    let mut store = Store::open(&path)?;
+    resume_pools(&mut store, 61)?;
+    resume_pools(&mut store, 62)?;
+    for task in ["a", "z"] {
+        assert_eq!(
+            assignment(&store, task)?.ok_or("missing")?.turns,
+            [format!("owner:{task}")]
+        );
     }
     Ok(())
 }

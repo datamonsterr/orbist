@@ -297,18 +297,23 @@ pub(crate) struct Offer {
     pub name: String,
     pub role: Role,
     pub pin: Option<NodeKey>,
+    pub worker_flags: String,
 }
 
 impl FromStr for Offer {
     type Err = String;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
+        orbist_trace::skip!(
+            "Argument parsing precedes trace startup; node.start records the offers' node"
+        );
         let (name, role) = text.split_once('=').ok_or("expected NAME=ROLE")?;
         let role = self::role(role)?;
         Ok(Self {
             name: name.to_owned(),
             role,
             pin: None,
+            worker_flags: String::new(),
         })
     }
 }

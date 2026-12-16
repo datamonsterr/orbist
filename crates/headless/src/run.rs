@@ -236,8 +236,13 @@ async fn start_node(
             .phone_relay
             .as_deref()
             .map(|base| Arc::new(Hosted::new(base)) as Posting),
-        worker_flags: token::flags(&node),
     };
+    if let Task::Coordinate { offers, .. } = &mut task {
+        let flags = token::flags(&node);
+        for offer in offers {
+            offer.worker_flags.clone_from(&flags);
+        }
+    }
     let port = node.port.unwrap_or(default_port);
     if matches!(node.kind, NodeKind::Lan | NodeKind::Ssh) {
         if node.tailnet.is_some() {
@@ -757,7 +762,6 @@ struct Agents {
     remote: Option<SocketAddr>,
     whois: Option<Whois>,
     relay: Option<Posting>,
-    worker_flags: String,
 }
 
 struct Home<'a> {
@@ -804,11 +808,7 @@ async fn ask_local(state: Option<PathBuf>, request: LocalRequest) -> Result<(), 
     Ok(())
 }
 
-fn issue_offers(
-    coordinator: &mut Coordinator,
-    offers: Vec<Offer>,
-    worker_flags: &str,
-) -> Result<(), RunError> {
+fn issue_offers(coordinator: &mut Coordinator, offers: Vec<Offer>) -> Result<(), RunError> {
     for offer in offers {
         let lifetime = u64::try_from(OFFER_LIFETIME.as_millis()).unwrap_or(u64::MAX);
         let expires_at = Timestamp(now().0.saturating_add(lifetime));
@@ -818,8 +818,8 @@ fn issue_offers(
         orbist_trace::event!("pairing.offer_issued", "device": offer.name.as_str());
         println!("offer {} {token}", offer.name);
         println!(
-            "join {0}: orbist --headless worker{worker_flags} --name {0} --join -",
-            offer.name
+            "join {0}: orbist --headless worker{1} --name {0} --join -",
+            offer.name, offer.worker_flags
         );
     }
     Ok(())
@@ -831,13 +831,12 @@ async fn coordinate<T: Transport>(
     offers: Vec<Offer>,
     replica: Option<Replicating<'_>>,
 ) -> Result<(), RunError> {
-    orbist_trace::skip!("node.start records the coordinator start and issue_offers each offer");
     let (mut coordinator, mut standbys) = (home.coordinator, home.standbys);
     let (directory, agents) = (home.directory, home.agents);
     let mut pins = Vec::new();
     pin(transport, &mut standbys, &mut pins).await;
     coordinator.set_standbys(pins.clone());
-    issue_offers(&mut coordinator, offers, &agents.worker_flags)?;
+    issue_offers(&mut coordinator, offers)?;
     let (mut service, mut reports) = Service::start(
         &mut coordinator,
         directory.to_owned(),

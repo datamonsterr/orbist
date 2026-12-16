@@ -16,8 +16,14 @@ static SECRET: LazyLock<Result<Regex, regex::Error>> = LazyLock::new(|| {
     | \b(?:bearer|basic)\s+\S+
     | \b(?:sk-|rk-|gh[pousr]_|github_pat_|glpat-|xox[baprs]-|AIza|AKIA|ASIA|npm_|hf_|ya29\.)[a-z0-9_-]{4,}
     | \beyJ[\w-]+\.[\w-]+\.[\w-]+
-    | (?:auth(?:orization)?|password|passwd|passphrase|pwd|secret|credential|token|cookie|key|signature)["']?\s*(?:[:=]|\s+\S)
-    | \b(?-i:[A-Z_][A-Z_0-9]*)\s*=
+    # Match sensitive key[:=]value pairs, CLI flags, prose secrets, and shell env assignments
+    # without redacting ordinary prose ("the key idea") or short math assignments ("set N = 3").
+    | (?:auth(?:orization)?|password|passwd|passphrase|pwd|secret|credential|token|cookie|key|signature)["']?\s*[:=]
+    | (?:^|\s)--?[\w-]*(?:auth(?:orization)?|password|passwd|passphrase|pwd|secret|credential|token|cookie|key|signature)\s+\S
+    | (?:password|passwd|passphrase|secret|token|credential)\s+\S
+    | \b(?-i:[A-Z][A-Z0-9]{2,})\s*=
+    | \bexport\s+(?-i:[A-Z_][A-Z_0-9]*)=
+    | \b(?-i:[A-Z][A-Z0-9]*_[A-Z0-9_]+)=
     "#,
     )
 });
@@ -111,4 +117,40 @@ fn bounds() {
     let mut fields = json!({"items":vec![1;2000]});
     scrub(&mut fields);
     assert_eq!(fields, json!({"truncated":true}));
+}
+
+#[test]
+fn prose_and_cli_redaction() {
+    let keep = ["the key idea", "set N = 3 in the loop", "X=5"];
+    for s in keep {
+        assert_eq!(text(s), s, "should not redact: {s}");
+    }
+    let redact = [
+        "--token planted",
+        "--access-token abc",
+        "--auth-token abc",
+        "--client-secret abc",
+        "--db-password abc",
+        "--bearer-token abc",
+        "-db_key abc",
+        "--session-cookie abc",
+        "password hunter2",
+        "my token abc123",
+        "passwd planted",
+        "passphrase planted",
+        "credential planted",
+        "a secret garden",
+        "use the token count",
+        "AUTH0=planted",
+        "PGURI=planted",
+        "ABC = planted",
+        "API_KEY=planted",
+        "password: planted",
+        "key=planted",
+        "export ANY_VAR=planted",
+        "run --password planted",
+    ];
+    for s in redact {
+        assert_eq!(text(s), REDACTED, "should redact: {s}");
+    }
 }

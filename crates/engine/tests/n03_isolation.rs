@@ -3,14 +3,14 @@
 use std::{
     collections::BTreeMap,
     env, fs,
-    os::unix::fs::PermissionsExt,
+    io::Write,
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
     thread,
 };
 
 use orbist_engine::execution::{
-    Harness, NativeLaunch, Programs, discover, native_launch, pi_launch,
+    Harness, Installed, NativeLaunch, Programs, discover, native_launch, pi_launch,
 };
 use secrecy::SecretString;
 
@@ -39,8 +39,21 @@ const SYS_XDG: &str = "/poison/system-xdg";
 
 fn write_script(dir: &Path, name: &str, body: &str) -> Result<PathBuf> {
     let path = dir.join(name);
-    fs::write(&path, body)?;
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o755))?;
+    let mut child = Command::new("/bin/sh")
+        .args(["-c", r#"cat > "$1" && chmod 755 "$1""#, "sh"])
+        .arg(&path)
+        .stdin(Stdio::piped())
+        .spawn()?;
+    let written = child
+        .stdin
+        .take()
+        .ok_or("missing script writer stdin")?
+        .write_all(body.as_bytes());
+    let status = child.wait()?;
+    if !status.success() {
+        return Err(format!("writing {} failed with {status}", path.display()).into());
+    }
+    written?;
     Ok(path)
 }
 
@@ -334,7 +347,19 @@ fn probe_closes_inherited_stdout_on_leader_exit() -> Result {
     )?;
     let programs = Programs::confined(temp.path(), temp.path());
     let start = std::time::Instant::now();
-    assert_eq!(discover(&programs)[0].version, "codex");
+    let found = discover(&programs);
+    assert_eq!(
+        found,
+        vec![Installed {
+            harness: Harness::Codex,
+            version: "codex".into(),
+        }],
+        "direct codex --version: {:?}",
+        Command::new(temp.path().join("codex"))
+            .arg("--version")
+            .stdout(Stdio::null())
+            .status()
+    );
     assert!(start.elapsed().as_secs() < 3);
     write_script(temp.path(), "codex", "#!/bin/sh\nprintf 'codex 1.'\n")?;
     assert_eq!(discover(&programs), Vec::new());

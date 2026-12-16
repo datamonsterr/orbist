@@ -104,10 +104,14 @@ trap 'rm -rf "$work"; if [ -n "$stage" ]; then rm -f "$stage"; fi' EXIT
 trap 'exit 1' HUP INT TERM
 
 fetch() {
+    progress_flag=-s
+    if [ "${3-}" = progress ] && [ -t 2 ]; then
+        progress_flag=--progress-bar
+    fi
     case $1 in
-        https://*) curl -q -fsSL --proto '=https' -o "$2" -- "$1" ;;
+        https://*) curl -q -fSL "$progress_flag" --proto '=https' -o "$2" -- "$1" ;;
         file://*) case $manifest in
-            file://*) curl -q -fsS --proto '=file' -o "$2" -- "$1" ;;
+            file://*) curl -q -fS "$progress_flag" --proto '=file' -o "$2" -- "$1" ;;
             *) fail "Remote manifest cannot select a local file" ;;
         esac ;;
         *) fail "Use HTTPS or file:// for offline testing." ;;
@@ -143,7 +147,9 @@ PY
     read -r expected
     IFS= read -r url
 } < "$work/artifact"
-fetch "$url" "$work/archive" || fail "Artifact unavailable. $guidance"
+printf 'Downloading %s\n' "$url"
+fetch "$url" "$work/archive" progress || fail "Artifact unavailable. $guidance"
+echo 'Verifying SHA256'
 if command -v sha256sum >/dev/null; then
     digest=$(sha256sum < "$work/archive")
 else
@@ -180,6 +186,8 @@ stage=$(mktemp "$prefix/bin/.orbist.XXXXXX")
 cat "$work/orbist" > "$stage"
 chmod 755 "$stage"
 mv -f "$stage" "$target"
-echo "Installed $target"
+bytes=$(wc -c < "$target")
+tenths=$(( (bytes * 10 + 524288) / 1048576 ))
+printf 'Installed %s (%s.%s MB)\n' "$target" "$(( tenths / 10 ))" "$(( tenths % 10 ))"
 printf 'Add %s to PATH to run orbist from your shell.\n' "$prefix/bin"
 headless_help

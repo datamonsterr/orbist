@@ -154,6 +154,8 @@ class CIArtifactsTests(unittest.TestCase):
             calls.append(cmd)
             if cmd[:3] == ["gh", "pr", "view"]:
                 return subprocess.CompletedProcess(cmd, 0, json.dumps({"headRefName": "fix/55-headless-glibc-baseline"}), "")
+            if cmd[:3] == ["gh", "run", "list"]:
+                return subprocess.CompletedProcess(cmd, 0, "[]", "")
             if cmd[:3] == ["gh", "workflow", "run"]:
                 return subprocess.CompletedProcess(
                     cmd,
@@ -198,7 +200,7 @@ class CIArtifactsTests(unittest.TestCase):
             with self.assertRaisesRegex(CIArtifactsError, "SHA-256"):
                 collect_archive_digests(dest)
             # gh workflow run used --ref and -f dry_run=true
-            dispatch_cmd = calls[1]
+            dispatch_cmd = calls[2]
             self.assertEqual(
                 dispatch_cmd,
                 [
@@ -218,7 +220,7 @@ class CIArtifactsTests(unittest.TestCase):
                 return subprocess.CompletedProcess(cmd, 0, "✓ Created workflow_dispatch event\n", "")
             if cmd[:3] == ["gh", "run", "list"]:
                 list_calls += 1
-                if list_calls == 1:
+                if list_calls <= 2:
                     return subprocess.CompletedProcess(cmd, 0, "[]", "")
                 return subprocess.CompletedProcess(
                     cmd,
@@ -257,11 +259,42 @@ class CIArtifactsTests(unittest.TestCase):
                 runner=fake_runner,
                 sleep_fn=lambda _: None,
             )
-            self.assertEqual(list_calls, 2)
+            self.assertEqual(list_calls, 3)
             self.assertEqual(meta["run_id"], "555123")
             self.assertEqual(set(meta["digests"]), {
                 "orbist-v0.0.0-linux-x86_64-headless.tar.gz", "orbist-v0.0.0-linux-arm64-headless.tar.gz",
             })
+
+    def test_fetch_ci_artifacts_reuses_running_dry_run_for_same_sha(self) -> None:
+        runs = [
+            {"databaseId": 1, "url": "https://example.invalid/runs/1", "headSha": "feedface",
+             "status": "completed", "conclusion": "failure", "createdAt": "2099-01-02T00:00:00Z"},
+            {"databaseId": 2, "url": "https://example.invalid/runs/2", "headSha": "feedface",
+             "status": "in_progress", "conclusion": "", "createdAt": "2099-01-01T00:00:00Z"},
+        ]
+
+        def fake_runner(cmd: list[str], *, timeout: int = 120) -> subprocess.CompletedProcess[str]:
+            if cmd[:3] == ["gh", "run", "list"]:
+                return subprocess.CompletedProcess(cmd, 0, json.dumps(runs), "")
+            if cmd[:3] == ["gh", "run", "view"]:
+                self.assertIn("2", cmd)
+                return _view("feedface", {X86: "success"})
+            if cmd[:3] == ["gh", "run", "download"]:
+                dest = Path(cmd[cmd.index("-D") + 1])
+                _make_tar_gz(dest / "orbist-v0.0.0-linux-x86_64-headless.tar.gz", b"hl")
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+            raise AssertionError(f"Unexpected command: {cmd}")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            meta = fetch_ci_artifacts(
+                repo="datamonsterr/orbist",
+                ref="main",
+                head_sha="feedface",
+                dest_dir=Path(tmp) / "ci",
+                runner=fake_runner,
+                sleep_fn=lambda _: None,
+            )
+            self.assertEqual(meta["run_id"], "2")
 
     def test_dispatch_not_permitted_raises_specific_error(self) -> None:
         def denied_runner(cmd: list[str], *, timeout: int = 120) -> subprocess.CompletedProcess[str]:

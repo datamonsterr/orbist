@@ -241,6 +241,46 @@ def find_run_for_sha(
     )
 
 
+def reusable_run_for_sha(
+    repo: str,
+    head_sha: str,
+    *,
+    workflow: str = "release.yml",
+    runner: RunnerFn = _default_runner,
+) -> tuple[str, str] | None:
+    """Return the newest dry run for `head_sha` that is still running or succeeded."""
+    if not head_sha:
+        return None
+    proc = runner(
+        [
+            "gh", "run", "list", "--repo", repo, "--workflow", workflow,
+            "--event", "workflow_dispatch", "--commit", head_sha, "--limit", "10",
+            "--json", "databaseId,url,headSha,status,conclusion,createdAt",
+        ],
+        timeout=30,
+    )
+    if proc.returncode != 0:
+        return None
+    try:
+        runs = json.loads(proc.stdout or "[]")
+    except json.JSONDecodeError:
+        return None
+    candidates = []
+    for item in runs if isinstance(runs, list) else []:
+        if not isinstance(item, dict) or str(item.get("headSha") or "").strip() != head_sha:
+            continue
+        if str(item.get("conclusion") or "") not in ("", "success"):
+            continue
+        if item.get("databaseId") and item.get("url"):
+            created = _parse_iso_utc(item.get("createdAt"))
+            candidates.append((created or dt.datetime.min.replace(tzinfo=dt.timezone.utc), item))
+    if not candidates:
+        return None
+    candidates.sort(key=lambda pair: pair[0], reverse=True)
+    chosen = candidates[0][1]
+    return str(chosen["databaseId"]), str(chosen["url"])
+
+
 def _job_progress(run: dict, arches: tuple[str, ...]) -> tuple[dict, list[str]]:
     waited, ignored = {}, {}
     missing = set(arches)
@@ -449,13 +489,18 @@ def fetch_ci_artifacts(
         effective_ref = resolve_pr_ref(repo, pr_number, runner=runner)
 
     dispatched_at = dt.datetime.now(dt.timezone.utc)
-    run_id, run_url = dispatch_release_dry_run(
-        repo,
-        effective_ref,
-        workflow=workflow,
-        channel=channel,
-        runner=runner,
-    )
+    reused = None if channel else reusable_run_for_sha(repo, head_sha, workflow=workflow, runner=runner)
+    if reused:
+        run_id, run_url = reused
+        print(f"Reusing {workflow} dry run {run_url} for {head_sha[:12]}", file=sys.stderr, flush=True)
+    else:
+        run_id, run_url = dispatch_release_dry_run(
+            repo,
+            effective_ref,
+            workflow=workflow,
+            channel=channel,
+            runner=runner,
+        )
     if not run_id or not run_url:
         run_id, run_url = find_run_for_sha(
             repo,

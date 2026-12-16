@@ -185,6 +185,16 @@ fn hashed(text: &str) -> String {
     URL_SAFE_NO_PAD.encode(Sha256::digest(text.as_bytes()))
 }
 
+pub(super) fn pairing_id(pin: &str, grant: &str) -> String {
+    orbist_trace::skip!("Pure domain-separated digest for welcome.orbistPairingId");
+    let mut hasher = Sha256::new();
+    hasher.update(b"orbist-pairing-v1\0");
+    hasher.update(pin.as_bytes());
+    hasher.update(b"\0");
+    hasher.update(grant.as_bytes());
+    URL_SAFE_NO_PAD.encode(hasher.finalize())
+}
+
 fn put(key: String, value: &impl Serialize) -> Result<Change, String> {
     Ok(Change::Put(Record {
         scope: Scope::Engine,

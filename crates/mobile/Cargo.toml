@@ -9,6 +9,7 @@ workspace = true
 
 [dependencies]
 anyhow = "1"
+orbist-trace = { path = "../trace" }
 axum = { version = "0.8", features = ["ws"] }
 base64 = "0.22"
 hyper = { version = "1", features = ["server", "http1"] }

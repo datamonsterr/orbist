@@ -46,6 +46,8 @@ pub struct Turn {
     pub kind: TurnKind,
     pub text: String,
     pub task: TaskId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub received_at_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -71,6 +73,17 @@ pub fn submit(
     principal: &str,
     command: &Command,
 ) -> Result<Option<Receipt>, SubmitError> {
+    orbist_trace::skip!("submit delegates to submit_at without a live timestamp");
+    submit_at(home, principal, command, None)
+}
+
+pub fn submit_at(
+    home: &mut Coordinator,
+    principal: &str,
+    command: &Command,
+    received_at_ms: Option<u64>,
+) -> Result<Option<Receipt>, SubmitError> {
+    orbist_trace::skip!("accept records chat.user or task.rejected for submitted asks");
     match command {
         Command::SaveDraft { target, text } => {
             save_draft(home, *target, text)?;
@@ -117,7 +130,7 @@ pub fn submit(
                 );
                 return Err(SubmitError::Unusable(problem));
             }
-            accept(home, &ask, kind, text, command).map(Some)
+            accept(home, &ask, kind, text, command, received_at_ms).map(Some)
         }
     }
 }
@@ -128,6 +141,7 @@ fn accept(
     kind: TurnKind,
     text: &str,
     command: &Command,
+    received_at_ms: Option<u64>,
 ) -> Result<Receipt, SubmitError> {
     let receipt_key = format!("receipt/{}/{}", ask.principal, ask.request.0);
     if let Some(accepted) = journal::get::<Accepted>(home, &receipt_key)? {
@@ -152,6 +166,7 @@ fn accept(
         kind,
         text: text.to_owned(),
         task: task.id.clone(),
+        received_at_ms,
     };
     let receipt = Receipt {
         task: task.id.clone(),

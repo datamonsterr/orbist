@@ -68,6 +68,10 @@ pub trait Backend: Clone + Send + Sync + 'static {
         args: Vec<Value>,
     ) -> impl Future<Output = Result<Value>> + Send;
     fn leave(&self, pin: String) -> impl Future<Output = Result<()>> + Send;
+    fn pairing_id(&self) -> Option<String> {
+        orbist_trace::skip!("Legacy companion backends have no coordinator pairing id");
+        None
+    }
     fn change(
         &mut self,
         pin: String,
@@ -145,6 +149,7 @@ async fn session<B: Backend>(
     pin: String,
     system: String,
 ) -> Result<()> {
+    orbist_trace::skip!("Transport session delegates authorization and invocations to Backend");
     let Some(Ok(Message::Text(text))) = timeout(TIMEOUT, ws.recv()).await? else {
         return Ok(());
     };
@@ -161,11 +166,14 @@ async fn session<B: Backend>(
     if host.authorize(&pin).await.as_ref() != Some(&system) {
         return close(&mut ws, 4401, "removed").await;
     }
-    let welcome = json!({
+    let mut welcome = json!({
         "t":"welcome", "epoch":host.host_pin(), "seq":seq, "catchUp":"reload",
         "access":"full", "protocolVersion":VERSION, "name":"Orbist",
         "changes":B::FEATURES
     });
+    if let Some(pairing_id) = host.pairing_id() {
+        welcome["orbistPairingId"] = json!(pairing_id);
+    }
     send(&mut ws, welcome).await?;
     loop {
         let outgoing = tokio::select! {

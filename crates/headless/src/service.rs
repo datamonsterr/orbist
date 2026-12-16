@@ -428,6 +428,7 @@ impl Service {
     }
 
     fn once(&mut self, home: &mut Coordinator, key: &str, request: LocalRequest) -> LocalReply {
+        orbist_trace::skip!("Service::handle_as traces keyed requests through service.request");
         if matches!(
             request,
             LocalRequest::Keyed { .. }
@@ -439,6 +440,13 @@ impl Service {
         ) {
             return refused(&"this request must be sent directly");
         }
+        let Ok(encoded) = serde_json::to_vec(&request) else {
+            return refused(&"the request could not be encoded");
+        };
+        let digest = base64::Engine::encode(
+            &base64::engine::general_purpose::URL_SAFE_NO_PAD,
+            <sha2::Sha256 as sha2::Digest>::digest(&encoded),
+        );
         let key = format!("keyed/{key}");
         let mut applied: Vec<Record> = match home.records(Scope::Engine) {
             Ok(records) => records
@@ -447,8 +455,14 @@ impl Service {
                 .collect(),
             Err(error) => return refused(&error),
         };
-        if applied.iter().any(|record| record.key == key) {
-            return LocalReply::Done;
+        if let Some(existing) = applied.iter().find(|record| record.key == key) {
+            return match existing.value.as_str() {
+                Some(held) if held == digest => LocalReply::Done,
+                Some(_) => refused(&"this key already names another request"),
+                None if matches!(request, LocalRequest::Submit(_)) => self.answer(home, request),
+                None if existing.value.is_null() => LocalReply::Done,
+                None => refused(&"this key already names another request"),
+            };
         }
         self.batch.begin();
         let reply = self.answer(home, request);
@@ -471,7 +485,7 @@ impl Service {
                 scope: Scope::Engine,
                 key,
                 updated_at: next,
-                value: Value::Null,
+                value: Value::String(digest),
             }));
         }
         match home.commit_with(None, &changes) {
@@ -622,7 +636,8 @@ fn adopt_selection(home: &mut Coordinator) -> Result<(), String> {
 }
 
 fn submit(home: &mut Coordinator, command: &Command) -> LocalReply {
-    let receipt = match work::submit(home, PRINCIPAL, command) {
+    orbist_trace::skip!("Service::handle_as traces submit requests through service.request");
+    let receipt = match work::submit_at(home, PRINCIPAL, command, Some(crate::view::millis())) {
         Ok(Some(receipt)) => receipt,
         Ok(None) => return LocalReply::Done,
         Err(error) => return refused(&error),

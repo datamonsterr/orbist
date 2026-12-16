@@ -74,7 +74,7 @@ pub use inbox::{
     SteerError, acknowledge, authorize, generation, inbox, pending, receive, steer, switch_model,
 };
 pub use intake::{
-    Receipt, SubmitError, Task, Turn, TurnKind, Unusable, draft, history, submit, tasks,
+    Receipt, SubmitError, Task, Turn, TurnKind, Unusable, draft, history, submit, submit_at, tasks,
 };
 pub use integrations::{
     Health, Integration, IntegrationError, Reachable, configure_integration, enable_action,

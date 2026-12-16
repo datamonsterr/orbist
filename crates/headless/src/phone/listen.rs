@@ -97,13 +97,14 @@ async fn accept(listener: TcpListener, acceptor: TlsAcceptor, shared: Shared, pi
             }
             let backend = Session {
                 grant: None,
+                phone_pin: None,
                 nonce: u128::from_be_bytes(session),
                 shared,
                 pin,
                 node,
                 _slot: Arc::new(slot),
                 seq: 0,
-                pending: false,
+                pending: 0,
             };
             orbist_trace::event!("phone.connected");
             orbist_mobile::serve_connection(stream, acceptor, backend).await;
@@ -133,8 +134,9 @@ struct Session {
     _slot: Arc<tokio::sync::OwnedSemaphorePermit>,
     nonce: u128,
     grant: Option<String>,
+    phone_pin: Option<String>,
     seq: u64,
-    pending: bool,
+    pending: u8,
 }
 
 fn authorized(
@@ -160,6 +162,8 @@ impl Backend for Session {
         "phone-push",
         "phone-push-withdraw",
         "phone-push-fcm",
+        "orbist-workspace-v1",
+        "orbist-keyed-asks-v1",
     ];
     const LIMIT: usize = 46 << 20;
 
@@ -169,6 +173,13 @@ impl Backend for Session {
 
     fn host_pin(&self) -> &str {
         &self.pin
+    }
+
+    fn pairing_id(&self) -> Option<String> {
+        orbist_trace::skip!("Pure domain-separated digest of authorized phone grant");
+        let phone_pin = self.phone_pin.as_deref()?;
+        let grant = self.grant.as_deref()?;
+        Some(super::pairing_id(phone_pin, grant))
     }
 
     async fn pair(&self, pin: String, body: Value) -> (u16, Value) {
@@ -208,6 +219,7 @@ impl Backend for Session {
     }
 
     async fn authorize(&mut self, pin: &str) -> Option<String> {
+        orbist_trace::skip!("Connection upgrade and frame checks validate phone grant");
         let pin = pin.to_owned();
         let node = self.node.clone();
         let grant = self.grant.clone();
@@ -217,6 +229,7 @@ impl Backend for Session {
         .await
         .ok()
         .flatten()?;
+        self.phone_pin = Some(known.pin);
         self.grant = Some(known.grant);
         Some(
             match known.system {
@@ -257,19 +270,26 @@ impl Backend for Session {
     }
 
     async fn change(&mut self, pin: String, changes: &mut Self::Changes) -> anyhow::Result<Value> {
-        let (channel, read) = if std::mem::take(&mut self.pending) {
-            ("inf:tasks", "inf:tasks:board")
-        } else {
-            match tokio::time::timeout(REFRESH, changes.changed()).await {
-                Err(_) => return Ok(Value::Null),
-                Ok(update) => update?,
-            }
-            self.pending = true;
-            ("inf:cards", "inf:cards:list")
-        };
-        let payload = self.invoke(pin, 0, read.to_owned(), vec![]).await?;
+        orbist_trace::skip!("Forwards local view changes as phone push frames");
+        if self.pending == 1 {
+            self.pending = 2;
+            let payload = self.invoke(pin, 0, "inf:tasks:board".to_owned(), vec![]).await?;
+            self.seq += 1;
+            return Ok(json!({"t":"push","seq":self.seq,"channel":"inf:tasks","payload":payload}));
+        }
+        if self.pending == 2 {
+            self.pending = 0;
+            self.seq += 1;
+            return Ok(json!({"t":"push","seq":self.seq,"channel":"inf:event","payload":{"type":"firstmate_reply"}}));
+        }
+        match tokio::time::timeout(REFRESH, changes.changed()).await {
+            Err(_) => return Ok(Value::Null),
+            Ok(update) => update?,
+        }
+        self.pending = 1;
+        let payload = self.invoke(pin, 0, "inf:cards:list".to_owned(), vec![]).await?;
         self.seq += 1;
-        Ok(json!({"t":"push","seq":self.seq,"channel":channel,"payload":payload}))
+        Ok(json!({"t":"push","seq":self.seq,"channel":"inf:cards","payload":payload}))
     }
 }
 

@@ -163,6 +163,7 @@ fn forward(payload: &[u8]) -> io::Result<()> {
         fields.insert("coordinator_ts_ms".to_owned(), ts_ms);
     }
     if event == "trace.off" {
+        use std::io::Write as _;
         drop(writeln!(
             io::stderr(),
             "Orbist service tracing is off; start the service with --debug to collect its events"

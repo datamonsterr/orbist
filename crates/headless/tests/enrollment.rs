@@ -906,3 +906,27 @@ fn an_oversized_token_file_is_refused() -> anyhow::Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn enroll_command_refuses_a_home_that_does_not_match_the_pin() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let state = dir.path().join("home");
+    let mut command = headless();
+    command
+        .args(["coordinator", "--node", "lan", "--name", "desk"])
+        .args(["--bind", "127.0.0.1", "--port", "0", "--state"])
+        .arg(&state)
+        .arg("--confine-programs")
+        .arg(dir.path())
+        .args(["--enroll-listen", "127.0.0.1:0"]);
+    let home = start(command);
+    let address = home.line_starting("enroll ");
+    let impostor = orbist_headless::desktop_key(&dir.path().join("impostor"))?;
+    let refused = headless()
+        .args(["enroll", "--home", &address, "--pin", &impostor, "--state"])
+        .arg(dir.path().join("worker"))
+        .output()?;
+    assert!(!refused.status.success(), "{refused:?}");
+    assert!(!String::from_utf8_lossy(&refused.stdout).contains("enrolled"));
+    Ok(())
+}

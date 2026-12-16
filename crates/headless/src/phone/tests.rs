@@ -687,21 +687,68 @@ async fn re_pairing_the_same_phone_stops_the_running_turn_once() -> anyhow::Resu
         LocalReply::Done
     );
     let mut paired = handset.joined(&home).await;
+    let before = paired.view().await;
+    assert_eq!(before.tasks.len(), 1);
+    assert_eq!(status(&before, &task), Some(CrewStatus::Failed));
+    assert_eq!(fs::read_to_string(&launches)?.lines().count(), 1);
+    let caller = |task: &str| {
+        let task = task.to_owned();
+        home.service
+            .run(move |home| home.check_caller(&task))
+            .unwrap()
+    };
+    assert_eq!(caller(&task), Err(orbist_protocol::Refusal::Revoked));
+    let PhoneReply::Accepted { task: fresh } = paired.ask(message("run", "run once", vec![])).await
+    else {
+        anyhow::bail!("a new grant did not start its own task for a reused key")
+    };
+    assert_ne!(fresh, task);
     assert_eq!(
         paired.ask(message("run", "run once", vec![])).await,
         PhoneReply::Done
     );
+    let after = paired.view().await;
+    assert_eq!(after.tasks.len(), 2);
+    assert_eq!(status(&after, &task), Some(CrewStatus::Failed));
+    let started = fresh.clone();
+    let fresh_launches = tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            let started = started.clone();
+            let directory = home
+                .service
+                .run(move |home| {
+                    orbist_engine::desktop::runs(home)
+                        .unwrap()
+                        .into_iter()
+                        .find(|run| run.task == started)
+                        .map(|run| run.directory)
+                })
+                .unwrap()
+                .filter(|directory| !directory.as_os_str().is_empty());
+            if let Some(launches) = directory.map(|directory| directory.join("launches"))
+                && launches.exists()
+            {
+                return launches;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await?;
+    assert_ne!(fresh_launches, launches);
+    assert_eq!(fs::read_to_string(&fresh_launches)?.lines().count(), 1);
+    assert_eq!(fs::read_to_string(&launches)?.lines().count(), 1);
     assert_eq!(
         status(&paired.view().await, &task),
         Some(CrewStatus::Failed)
     );
-    assert_eq!(fs::read_to_string(launches)?.lines().count(), 1);
+    assert_eq!(caller(&task), Err(orbist_protocol::Refusal::Revoked));
+    assert_eq!(caller(&fresh), Ok(()));
+    let device = paired.pin.clone();
     assert_eq!(
-        home.service
-            .run(move |home| home.check_caller(&task))
-            .unwrap(),
-        Err(orbist_protocol::Refusal::Revoked)
+        home.local(LocalRequest::RemovePhone { device }).await,
+        LocalReply::Done
     );
+    assert_eq!(caller(&fresh), Err(orbist_protocol::Refusal::Revoked));
     Ok(())
 }
 

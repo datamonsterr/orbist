@@ -405,3 +405,362 @@ fn offline_revoke_fences_existing_companion_and_preserves_history() -> Result<()
         Ok(())
     })
 }
+struct Heard {
+    frame: Value,
+    text: String,
+    pieces: Vec<String>,
+}
+
+async fn text_message(ws: &mut Socket) -> Result<String> {
+    orbist_trace::skip!("Test helper for frame-parts transport tests");
+    let msg = tokio::time::timeout(Duration::from_secs(3), ws.next())
+        .await?
+        .context("closed")??;
+    ensure!(msg.is_text(), "expected a text message, got {msg:?}");
+    Ok(msg.to_text()?.to_owned())
+}
+
+async fn heard(ws: &mut Socket) -> Result<Heard> {
+    orbist_trace::skip!("Test helper for frame-parts transport tests");
+    let first = text_message(ws).await?;
+    let header: Value = serde_json::from_str(&first)?;
+    if header["t"] != "parts" {
+        return Ok(Heard {
+            frame: header,
+            text: first,
+            pieces: Vec::new(),
+        });
+    }
+    ensure!(first.len() <= 64, "parts header of {} bytes", first.len());
+    let bytes = header["bytes"].as_u64().context("parts without bytes")?;
+    ensure!(
+        bytes > 0 && header == json!({"t":"parts","bytes":bytes}),
+        "invalid parts header {header}"
+    );
+    let mut pieces = Vec::new();
+    let mut have = 0;
+    while have < bytes {
+        let piece = text_message(ws).await?;
+        ensure!(
+            !piece.is_empty() && piece.len() <= 65_536,
+            "piece of {} bytes",
+            piece.len()
+        );
+        have += u64::try_from(piece.len())?;
+        pieces.push(piece);
+    }
+    ensure!(have == bytes, "parts ran to {have} of {bytes} bytes");
+    let text = pieces.concat();
+    Ok(Heard {
+        frame: serde_json::from_str(&text)?,
+        text,
+        pieces,
+    })
+}
+
+fn utf8_text(seed: usize, bytes: usize) -> String {
+    orbist_trace::skip!("Test helper for frame-parts transport tests");
+    let mut text = format!("{seed:03}·");
+    for c in "é😀漢字ßЖ".chars().cycle() {
+        if text.len() + c.len_utf8() > bytes {
+            break;
+        }
+        text.push(c);
+    }
+    text
+}
+
+async fn paired(host: &Host) -> Result<KeyPair> {
+    orbist_trace::skip!("Test helper for frame-parts transport tests");
+    let phone = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)?;
+    let link = host.invite()?;
+    let (_, code) = link.split_once("&code=").context("code")?;
+    let pair = json!({"code":code,"system":"android","name":"Pixel","kind":"view"});
+    ensure!(
+        request(host, Some(&phone), "POST /pair", pair)
+            .await?
+            .starts_with("HTTP/1.1 201"),
+        "pairing refused"
+    );
+    Ok(phone)
+}
+
+async fn seed_exchanges(host: &Host, phone: &KeyPair) -> Result<Vec<(String, String)>> {
+    orbist_trace::skip!("Test helper for frame-parts transport tests");
+    let mut ws = socket(host, phone, "android").await?;
+    let mut seeded = Vec::new();
+    for i in 0..20 {
+        let you = utf8_text(i, 16_000);
+        let reply = utf8_text(i, 8_000);
+        ws.send(Message::text(
+            json!({"t":"invoke","channel":"inf:converse","id":i,"args":[{"text":you,"images":[]}]})
+                .to_string(),
+        ))
+        .await?;
+        assert_eq!(receive(&mut ws).await?["ok"], true);
+        assert_eq!(receive(&mut ws).await?["payload"]["type"], "user_turn");
+        host.command(&format!("reply {reply}"))?;
+        assert_eq!(
+            receive(&mut ws).await?["payload"]["type"],
+            "firstmate_reply"
+        );
+        seeded.push((you, reply));
+    }
+    Ok(seeded)
+}
+
+async fn socket_with(host: &Host, key: &KeyPair, changes: &Value) -> Result<Socket> {
+    orbist_trace::skip!("Test helper for frame-parts transport tests");
+    let mut ws = upgrade(host, key).await?;
+    ws.send(Message::text(
+        json!({"t":"hello","as":"view","system":"android","protocolVersion":"16.0.0","changes":changes})
+            .to_string(),
+    ))
+    .await?;
+    let welcome = heard(&mut ws).await?;
+    assert_eq!(welcome.pieces, Vec::<String>::new());
+    assert_eq!(welcome.frame["t"], "welcome");
+    Ok(ws)
+}
+
+async fn call(ws: &mut Socket, id: u64, channel: &str, args: &Value) -> Result<()> {
+    orbist_trace::skip!("Test helper for frame-parts transport tests");
+    ws.send(Message::text(
+        json!({"t":"invoke","channel":channel,"id":id,"args":args}).to_string(),
+    ))
+    .await?;
+    Ok(())
+}
+
+async fn quiet_after(ws: &mut Socket, id: u64) -> Result<()> {
+    orbist_trace::skip!("Test helper for frame-parts transport tests");
+    call(ws, id, "inf:conversation:state", &json!([])).await?;
+    let next = heard(ws).await?;
+    assert_eq!(next.pieces, Vec::<String>::new());
+    assert!(next.text.len() <= 1_024);
+    assert_eq!(
+        next.frame,
+        json!({"t":"result","id":id,"ok":true,"value":{"busy":false}})
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn frame_parts_split_long_history_only_for_phones_that_ask() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let (host, listener) = Host::bind(&dir.path().join("host"), "127.0.0.1:0".parse()?).await?;
+    let task = tokio::spawn(host.clone().serve(listener));
+    let phone = paired(&host).await?;
+    let seeded = seed_exchanges(&host, &phone).await?;
+    let mut parts = socket_with(&host, &phone, &json!(["frame-parts"])).await?;
+    let mut plain = socket(&host, &phone, "android").await?;
+    let mut unknown =
+        socket_with(&host, &phone, &json!(["future-change", "frame-parts-v2"])).await?;
+    for ws in [&mut parts, &mut plain, &mut unknown] {
+        call(ws, 7, "inf:conversation:thread", &json!([{"limit":20}])).await?;
+    }
+    let split = heard(&mut parts).await?;
+    let whole = heard(&mut plain).await?;
+    let other = heard(&mut unknown).await?;
+    assert_eq!(whole.pieces, Vec::<String>::new());
+    assert_eq!(other.pieces, Vec::<String>::new());
+    assert!(whole.text.len() > 65_536);
+    assert_eq!(other.text, whole.text);
+    assert!(split.pieces.len() >= 2);
+    assert_eq!(split.text.len(), whole.text.len());
+    assert_eq!(split.frame, whole.frame);
+    assert_eq!(split.frame["id"], 7);
+    assert_eq!(split.frame["ok"], true);
+    assert_eq!(split.frame["value"]["more"], false);
+    let rounds = split.frame["value"]["rounds"]
+        .as_array()
+        .context("rounds")?;
+    assert_eq!(rounds.len(), seeded.len());
+    for (round, (you, reply)) in rounds.iter().zip(seeded.iter().rev()) {
+        assert_eq!(round["you"], you.as_str());
+        assert_eq!(round["reply"]["text"], reply.as_str());
+    }
+    let ids = rounds
+        .iter()
+        .filter_map(|round| round["id"].as_str())
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(ids.len(), seeded.len());
+    for (ws, id) in [(&mut parts, 8), (&mut plain, 9), (&mut unknown, 10)] {
+        quiet_after(ws, id).await?;
+    }
+    task.abort();
+    Ok(())
+}
+
+#[tokio::test]
+async fn frame_parts_keep_pushes_whole_and_in_sequence() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let (host, listener) = Host::bind(&dir.path().join("host"), "127.0.0.1:0".parse()?).await?;
+    let task = tokio::spawn(host.clone().serve(listener));
+    let phone = paired(&host).await?;
+    seed_exchanges(&host, &phone).await?;
+    let mut parts = socket_with(&host, &phone, &json!(["frame-parts"])).await?;
+    let mut plain = socket(&host, &phone, "android").await?;
+    let mut seq = None;
+    let mut parted = 0;
+    for n in 0..10 {
+        let text = if n == 0 {
+            "ok".to_string()
+        } else {
+            utf8_text(100 + n, 8_000)
+        };
+        host.command(&format!("note {text}"))?;
+        let split = heard(&mut parts).await?;
+        let whole = heard(&mut plain).await?;
+        assert_eq!(whole.pieces, Vec::<String>::new());
+        assert_eq!(split.frame, whole.frame);
+        assert_eq!(split.frame["t"], "push");
+        assert_eq!(split.frame["channel"], "inf:cards");
+        assert_eq!(split.frame["payload"].as_array().map(Vec::len), Some(n + 1));
+        assert_eq!(split.frame["payload"][0]["body"], format!("<p>{text}</p>"));
+        if let Some(previous) = seq {
+            assert_eq!(split.frame["seq"], json!(previous + 1));
+        }
+        seq = split.frame["seq"].as_u64();
+        if whole.text.len() <= 1_024 {
+            assert_eq!(split.pieces, Vec::<String>::new());
+        }
+        if whole.text.len() > 65_536 {
+            assert!(split.pieces.len() >= 2);
+            parted += 1;
+        }
+    }
+    assert!(parted > 0);
+    call(
+        &mut parts,
+        30,
+        "inf:conversation:thread",
+        &json!([{"limit":20}]),
+    )
+    .await?;
+    let last = utf8_text(200, 8_000);
+    host.command(&format!("note {last}"))?;
+    let first = heard(&mut parts).await?;
+    let second = heard(&mut parts).await?;
+    let (result, push) = if first.frame["t"] == "result" {
+        (first, second)
+    } else {
+        (second, first)
+    };
+    assert_eq!(result.frame["id"], 30);
+    assert_eq!(
+        result.frame["value"]["rounds"].as_array().map(Vec::len),
+        Some(20)
+    );
+    assert!(result.pieces.len() >= 2);
+    assert_eq!(push.frame["t"], "push");
+    assert_eq!(push.frame["seq"], json!(seq.context("seq")? + 1));
+    assert_eq!(push.frame["payload"][0]["body"], format!("<p>{last}</p>"));
+    assert!(push.pieces.len() >= 2);
+    let whole = heard(&mut plain).await?;
+    assert_eq!(whole.pieces, Vec::<String>::new());
+    assert_eq!(whole.frame, push.frame);
+    quiet_after(&mut parts, 31).await?;
+    quiet_after(&mut plain, 32).await?;
+    task.abort();
+    Ok(())
+}
+
+#[tokio::test]
+async fn frame_parts_oversized_logical_frame_fails_closed() -> Result<()> {
+    #[derive(Clone)]
+    struct OversizedBackend {
+        host_pin: String,
+    }
+
+    impl crate::Backend for OversizedBackend {
+        type Changes = tokio::sync::broadcast::Receiver<Value>;
+
+        fn host_pin(&self) -> &str {
+            &self.host_pin
+        }
+
+        fn pair(&self, _: String, _: Value) -> impl Future<Output = (u16, Value)> {
+            ready((404, Value::Null))
+        }
+
+        fn authorize(&mut self, _: &str) -> impl Future<Output = Result<Option<String>>> {
+            ready(Ok(Some("android".to_owned())))
+        }
+
+        fn subscribe(&self) -> Result<(Self::Changes, u64)> {
+            let (tx, rx) = tokio::sync::broadcast::channel(4);
+            drop(tx);
+            Ok((rx, 0))
+        }
+
+        fn invoke(
+            &self,
+            _: String,
+            _: u64,
+            _: String,
+            _: Vec<Value>,
+        ) -> impl Future<Output = Result<Value>> {
+            ready(Ok(Value::String("a".repeat((64 << 20) + 1))))
+        }
+
+        fn leave(&self, _: String) -> impl Future<Output = Result<()>> {
+            ready(Ok(()))
+        }
+
+        async fn change(&mut self, _: String, _: &mut Self::Changes) -> Result<Value> {
+            std::future::pending().await
+        }
+    }
+
+    let dir = tempfile::tempdir()?;
+    let (host, _) = Host::bind(&dir.path().join("host"), "127.0.0.1:0".parse()?).await?;
+    let key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)?;
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let addr = listener.local_addr()?;
+    let acceptor = host.tls.clone();
+    let backend = OversizedBackend {
+        host_pin: host.pin.clone(),
+    };
+    let server = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        crate::serve_connection(stream, acceptor, backend).await;
+    });
+
+    let mut roots = RootCertStore::empty();
+    let server_key = KeyPair::from_pem(&host.lock()?.data.key)?;
+    roots.add(
+        CertificateParams::new(vec!["localhost".into()])?
+            .self_signed(&server_key)?
+            .der()
+            .clone(),
+    )?;
+    let cert = CertificateParams::new(vec!["phone".into()])?.self_signed(&key)?;
+    let client_cfg = ClientConfig::builder_with_provider(Arc::new(tls::provider()))
+        .with_safe_default_protocol_versions()?
+        .with_root_certificates(roots)
+        .with_client_auth_cert(
+            vec![cert.der().clone()],
+            PrivatePkcs8KeyDer::from(key.serialize_der()).into(),
+        )?;
+    let tcp = TcpStream::connect(addr).await?;
+    let tls_stream = TlsConnector::from(Arc::new(client_cfg))
+        .connect("localhost".try_into()?, tcp)
+        .await?;
+    let (mut ws, _) = client_async("wss://localhost/connection", tls_stream).await?;
+    ws.send(Message::text(
+        json!({"t":"hello","as":"view","system":"android","protocolVersion":"16.0.0","changes":["frame-parts"]})
+            .to_string(),
+    ))
+    .await?;
+    let welcome = heard(&mut ws).await?;
+    assert_eq!(welcome.frame["t"], "welcome");
+    call(&mut ws, 99, "inf:conversation:thread", &json!([])).await?;
+    let next = tokio::time::timeout(Duration::from_secs(5), ws.next()).await?;
+    match next {
+        None | Some(Err(_) | Ok(Message::Close(_))) => {}
+        Some(Ok(msg)) => anyhow::bail!("expected closed socket on >64MiB frame, got {msg:?}"),
+    }
+    server.abort();
+    Ok(())
+}

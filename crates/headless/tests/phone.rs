@@ -197,14 +197,11 @@ async fn project(
     folder: &str,
 ) -> Result<String> {
     let ids = |board: &Value| -> Vec<String> {
-        board["projects"]
-            .as_array()
-            .map(|all| {
-                all.iter()
-                    .filter_map(|p| p["id"].as_str().map(str::to_owned))
-                    .collect()
-            })
-            .unwrap_or_default()
+        board["projects"].as_array().map_or_default(|all| {
+            all.iter()
+                .filter_map(|p| p["id"].as_str().map(str::to_owned))
+                .collect()
+        })
     };
     let before = ids(&line.read("inf:tasks:board", json!([])).await?);
     let path = root.join(folder);
@@ -231,19 +228,16 @@ async fn project(
 }
 
 fn said(page: &Value) -> Vec<String> {
-    page["rounds"]
-        .as_array()
-        .map(|rounds| {
-            rounds
-                .iter()
-                .filter_map(|r| r["you"].as_str().map(str::to_owned))
-                .collect()
-        })
-        .unwrap_or_default()
+    page["rounds"].as_array().map_or_default(|rounds| {
+        rounds
+            .iter()
+            .filter_map(|r| r["you"].as_str().map(str::to_owned))
+            .collect()
+    })
 }
 
 struct Workspace {
-    _folder: tempfile::TempDir,
+    folder: tempfile::TempDir,
     _home: support::Running,
     local: support::Client,
     phone: Handset,
@@ -279,7 +273,7 @@ async fn seeded(asks: bool) -> Result<Workspace> {
     let (mut line, welcome) = join(&phone, address, &pin).await?;
     if !asks {
         return Ok(Workspace {
-            _folder: folder,
+            folder,
             _home: home,
             local,
             phone,
@@ -315,7 +309,7 @@ async fn seeded(asks: bool) -> Result<Workspace> {
         true
     );
     Ok(Workspace {
-        _folder: folder,
+        folder,
         _home: home,
         local,
         phone,
@@ -366,12 +360,12 @@ async fn pairing_id_is_opaque_stable_on_reconnect_and_new_on_repair() -> Result<
         "pairing id embeds a TLS pin"
     );
     drop(w.line);
-    let (_line, again) = join(&w.phone, w.address, &w.pin).await?;
+    let (reconnect_line, again) = join(&w.phone, w.address, &w.pin).await?;
     assert!(
         again["orbistPairingId"].as_str() == Some(first.as_str()),
         "pairing id changed on reconnect"
     );
-    drop(_line);
+    drop(reconnect_line);
     assert_eq!(
         w.local.call(&LocalRequest::RemovePhone {
             device: device.clone()
@@ -648,6 +642,90 @@ async fn keyed_ask_is_not_repeated_across_reconnects_or_moved_by_its_key() -> Re
     Ok(())
 }
 
+struct RestartRetryCheck<'a> {
+    state: &'a std::path::Path,
+    phone: &'a Handset,
+    address: std::net::SocketAddr,
+    pin: &'a str,
+    pairing: &'a str,
+    garden: &'a str,
+    sky: &'a str,
+    text: &'a str,
+    ask: Value,
+    held: &'a Value,
+    round: &'a Value,
+}
+
+async fn verify_retried_ask_after_restart(check: RestartRetryCheck<'_>) -> Result<()> {
+    let RestartRetryCheck {
+        state,
+        phone,
+        address,
+        pin,
+        pairing,
+        garden,
+        sky,
+        text,
+        ask,
+        held,
+        round,
+    } = check;
+    let mut local = support::Client::connect(state);
+    let (mut line, welcome) = join(phone, address, pin).await?;
+    assert!(
+        welcome["orbistPairingId"].as_str() == Some(pairing),
+        "the pairing id changed across a coordinator restart"
+    );
+    let retried = line.call("inf:converse", ask).await?;
+    assert_eq!(retried["ok"], true, "the retry is answered");
+    assert_eq!(retried["value"]["ok"], true, "the retry is accepted");
+    let after = line.read("inf:tasks:board", json!([])).await?["tasks"].clone();
+    let after = after.as_array().context("no tasks")?;
+    assert_eq!(
+        after.len(),
+        1,
+        "the retry after restart made no second task"
+    );
+    for field in ["id", "projectId", "title", "createdAt"] {
+        assert_eq!(
+            after[0][field], held[field],
+            "{field} changed across restart"
+        );
+    }
+    let view = local.view_after(&LocalRequest::View);
+    let crew: Vec<String> = view
+        .mates
+        .iter()
+        .flat_map(|mate| mate.crew.iter().map(|c| c.title.clone()))
+        .collect();
+    assert_eq!(crew, [text], "the coordinator holds one task");
+    let thread = line.thread(json!({"projectId":garden,"limit":50})).await?;
+    assert_eq!(said(&thread), [text], "Garden's history holds the ask once");
+    for field in ["id", "at"] {
+        assert_eq!(
+            thread["rounds"][0][field], round[field],
+            "the round's {field} changed across restart"
+        );
+    }
+    let sky_rounds = said(&line.thread(json!({"projectId":sky,"limit":50})).await?);
+    assert!(
+        sky_rounds.is_empty(),
+        "Observatory's history holds no Garden ask"
+    );
+    let garden_turn = line
+        .read("inf:conversation:last-turn", json!([{"projectId":garden}]))
+        .await?;
+    assert_eq!(garden_turn["you"], text, "Garden's last turn is the ask");
+    let sky_turn = line
+        .read("inf:conversation:last-turn", json!([{"projectId":sky}]))
+        .await?;
+    assert!(
+        !sky_turn.to_string().contains(text),
+        "Observatory's last turn leaks Garden's text"
+    );
+    Ok(())
+}
+
 #[tokio::test]
 async fn unread_text_ask_survives_restart_and_its_retry_lands_once_in_its_project() -> Result<()> {
     const TEXT: &str = "repot the basil before the frost";
@@ -707,55 +785,20 @@ async fn unread_text_ask_survives_restart_and_its_retry_lands_once_in_its_projec
     drop(home);
 
     let (_home, _) = support::coordinator(&state, folder.path(), &flags);
-    let mut local = support::Client::connect(&state);
-    let (mut line, welcome) = join(&phone, address, &pin).await?;
-    assert!(
-        welcome["orbistPairingId"].as_str() == Some(pairing.as_str()),
-        "the pairing id changed across a coordinator restart"
-    );
-    let retried = line.call("inf:converse", ask).await?;
-    assert_eq!(retried["ok"], true, "the retry is answered");
-    assert_eq!(retried["value"]["ok"], true, "the retry is accepted");
-    let after = line.read("inf:tasks:board", json!([])).await?["tasks"].clone();
-    let after = after.as_array().context("no tasks")?;
-    assert_eq!(
-        after.len(),
-        1,
-        "the retry after restart made no second task"
-    );
-    for field in ["id", "projectId", "title", "createdAt"] {
-        assert_eq!(
-            after[0][field], held[field],
-            "{field} changed across restart"
-        );
-    }
-    let view = local.view_after(&LocalRequest::View);
-    assert_eq!(crew(&view), [TEXT], "the coordinator holds one task");
-    let thread = line.thread(json!({"projectId":garden,"limit":50})).await?;
-    assert_eq!(said(&thread), [TEXT], "Garden's history holds the ask once");
-    for field in ["id", "at"] {
-        assert_eq!(
-            thread["rounds"][0][field], round[field],
-            "the round's {field} changed across restart"
-        );
-    }
-    let sky_rounds = said(&line.thread(json!({"projectId":sky,"limit":50})).await?);
-    assert!(
-        sky_rounds.is_empty(),
-        "Observatory's history holds no Garden ask"
-    );
-    let garden_turn = line
-        .read("inf:conversation:last-turn", json!([{"projectId":garden}]))
-        .await?;
-    assert_eq!(garden_turn["you"], TEXT, "Garden's last turn is the ask");
-    let sky_turn = line
-        .read("inf:conversation:last-turn", json!([{"projectId":sky}]))
-        .await?;
-    assert!(
-        !sky_turn.to_string().contains(TEXT),
-        "Observatory's last turn leaks Garden's text"
-    );
-    Ok(())
+    verify_retried_ask_after_restart(RestartRetryCheck {
+        state: &state,
+        phone: &phone,
+        address,
+        pin: &pin,
+        pairing: &pairing,
+        garden: &garden,
+        sky: &sky,
+        text: TEXT,
+        ask,
+        held: &held,
+        round: &round,
+    })
+    .await
 }
 
 #[tokio::test]
@@ -764,7 +807,7 @@ async fn a_new_grant_for_the_same_phone_does_not_inherit_its_old_request_keys() 
     const OLD: &str = "water the tomatoes";
     const NEW: &str = "sweep the observatory dome";
     let mut w = seeded(false).await?;
-    let root = w._folder.path().to_owned();
+    let root = w.folder.path().to_owned();
     let garden = project(&mut w.local, &mut w.line, &root, "garden").await?;
     let sky = project(&mut w.local, &mut w.line, &root, "observatory").await?;
     let sent = w.line.ask(OLD, Some(&garden), KEY).await?;
@@ -840,10 +883,62 @@ async fn a_new_grant_for_the_same_phone_does_not_inherit_its_old_request_keys() 
     Ok(())
 }
 
+async fn assert_stale_or_malformed_focus_fails_closed(
+    line: &mut Line,
+    focus: Value,
+    words: &[&str],
+    stale_check: bool,
+) -> Result<()> {
+    let turn = line
+        .call("inf:conversation:last-turn", json!([{"projectId":focus}]))
+        .await?;
+    if stale_check {
+        assert_eq!(turn["ok"], true, "a stale focus can still warm up");
+        assert!(
+            turn["value"].is_null() || turn["value"] == json!({}),
+            "a stale focus has no last turn"
+        );
+        let state = line
+            .call("inf:conversation:state", json!([{"projectId":focus}]))
+            .await?;
+        assert_eq!(state["ok"], true, "a stale focus can read its state");
+        assert_eq!(state["value"]["busy"], false, "a stale focus is not busy");
+        let state_text = state.to_string();
+        assert!(
+            !words.iter().any(|word| state_text.contains(word)),
+            "a stale focus shows another project's words"
+        );
+    }
+    let turn_text = turn.to_string();
+    assert!(
+        !words.iter().any(|word| turn_text.contains(word)),
+        "a stale or malformed focus shows a project's words"
+    );
+    let thread = line
+        .call(
+            "inf:conversation:thread",
+            json!([{"projectId":focus,"limit":5}]),
+        )
+        .await?;
+    assert_eq!(thread["ok"], false, "an invalid focus cannot read history");
+    let key = if stale_check { "stale-1" } else { "stale-2" };
+    let ask = line
+        .call(
+            "inf:converse",
+            json!([{"text":"left on a stale focus","focusedProjectId":focus,"key":key}]),
+        )
+        .await?;
+    assert!(
+        ask["value"]["ok"] != true,
+        "an ask to an invalid project is refused"
+    );
+    Ok(())
+}
+
 #[tokio::test]
 async fn warmup_reads_with_a_stale_project_focus_leak_nothing_and_fail_closed() -> Result<()> {
     let mut w = workspace().await?;
-    let root = w._folder.path().to_owned();
+    let root = w.folder.path().to_owned();
     let attic = project(&mut w.local, &mut w.line, &root, "attic").await?;
     let number: u64 = attic
         .strip_prefix("project/")
@@ -880,73 +975,10 @@ async fn warmup_reads_with_a_stale_project_focus_leak_nothing_and_fail_closed() 
         .collect();
     let (mut line, _) = join(&w.phone, w.address, &w.pin).await?;
     for stale in [json!(attic), json!("project/999999")] {
-        let turn = line
-            .call("inf:conversation:last-turn", json!([{"projectId":stale}]))
-            .await?;
-        assert_eq!(turn["ok"], true, "a stale focus can still warm up");
-        assert!(
-            turn["value"].is_null() || turn["value"] == json!({}),
-            "a stale focus has no last turn"
-        );
-        let state = line
-            .call("inf:conversation:state", json!([{"projectId":stale}]))
-            .await?;
-        assert_eq!(state["ok"], true, "a stale focus can read its state");
-        assert_eq!(state["value"]["busy"], false, "a stale focus is not busy");
-        for reply in [&turn, &state] {
-            let text = reply.to_string();
-            assert!(
-                !words.iter().any(|word| text.contains(word)),
-                "a stale focus shows another project's words"
-            );
-        }
-        let thread = line
-            .call(
-                "inf:conversation:thread",
-                json!([{"projectId":stale,"limit":5}]),
-            )
-            .await?;
-        assert_eq!(thread["ok"], false, "a stale focus cannot read history");
-        let ask = line
-            .call(
-                "inf:converse",
-                json!([{"text":"left on a stale focus","focusedProjectId":stale,"key":"stale-1"}]),
-            )
-            .await?;
-        assert!(
-            ask["value"]["ok"] != true,
-            "an ask to a stale project is refused"
-        );
+        assert_stale_or_malformed_focus_fails_closed(&mut line, stale, &words, true).await?;
     }
     for malformed in [json!(7), json!(["project/1"]), json!({"id":"project/1"})] {
-        let turn = line
-            .call(
-                "inf:conversation:last-turn",
-                json!([{"projectId":malformed}]),
-            )
-            .await?;
-        let text = turn.to_string();
-        assert!(
-            !words.iter().any(|word| text.contains(word)),
-            "a malformed focus shows a project's words"
-        );
-        let thread = line
-            .call(
-                "inf:conversation:thread",
-                json!([{"projectId":malformed,"limit":5}]),
-            )
-            .await?;
-        assert_eq!(thread["ok"], false, "a malformed project id is refused");
-        let ask = line
-            .call(
-                "inf:converse",
-                json!([{"text":"left on a malformed focus","focusedProjectId":malformed,"key":"stale-2"}]),
-            )
-            .await?;
-        assert!(
-            ask["value"]["ok"] != true,
-            "an ask to a malformed project is refused"
-        );
+        assert_stale_or_malformed_focus_fails_closed(&mut line, malformed, &words, false).await?;
     }
     let board = line.read("inf:tasks:board", json!([])).await?;
     let tasks = board["tasks"].as_array().context("no tasks")?;
@@ -972,5 +1004,117 @@ async fn warmup_reads_with_a_stale_project_focus_leak_nothing_and_fail_closed() 
             .is_some_and(|you| GARDEN.contains(&you)),
         "Garden's last turn is one of its asks"
     );
+    Ok(())
+}
+async fn ended_without_revocation(ws: &mut handset::Socket) -> Result<()> {
+    loop {
+        let next = tokio::time::timeout(std::time::Duration::from_secs(10), ws.next())
+            .await
+            .context("the phone socket stayed open after the coordinator stopped")?;
+        match next {
+            None | Some(Err(_)) => return Ok(()),
+            Some(Ok(Message::Close(close))) => {
+                let code = close.map(|close| u16::from(close.code));
+                anyhow::ensure!(
+                    code.is_none_or(|code| [1000, 1001, 1011, 1012].contains(&code)),
+                    "an orderly shutdown closed a paired phone socket with {code:?}"
+                );
+                return Ok(());
+            }
+            Some(Ok(frame)) if frame.is_text() => {
+                let frame: Value = serde_json::from_str(frame.to_text()?)?;
+                anyhow::ensure!(
+                    frame["t"] == "push",
+                    "an orderly shutdown sent {}",
+                    frame["t"]
+                );
+            }
+            Some(Ok(_)) => {}
+        }
+    }
+}
+
+#[tokio::test]
+async fn orderly_shutdown_never_unpairs_open_phone_sockets_and_the_grant_reconnects() -> Result<()>
+{
+    let folder = tempfile::tempdir()?;
+    let state = folder.path().join("state");
+    let listen = ports::free_address();
+    let flags = ["--phone-listen", listen.as_str()];
+    let (home, _) = support::coordinator(&state, folder.path(), &flags);
+    let mut local = support::Client::connect(&state);
+    let (address, pin, code) = invite(&mut local)?;
+    let phone = Handset::new();
+    let paired = phone.pair(address, &pin, &code).await?;
+    anyhow::ensure!(paired.starts_with("HTTP/1.1 201"), "pairing failed");
+    let mut lines = Vec::new();
+    for _ in 0..3 {
+        lines.push(join(&phone, address, &pin).await?);
+    }
+    let pairing = lines[0].1["orbistPairingId"]
+        .as_str()
+        .context("no pairing id")?
+        .to_owned();
+    assert_eq!(
+        lines[1].0.read("inf:tasks:board", json!([])).await?["tasks"],
+        json!([])
+    );
+    assert_eq!(local.call(&LocalRequest::Shutdown), LocalReply::Done);
+    let mut late = Vec::new();
+    for _ in 0..50 {
+        match phone.connect(address, &pin).await {
+            Ok(ws) => late.push(ws),
+            Err(error) => {
+                anyhow::ensure!(
+                    !matches!(error.downcast_ref::<Error>(), Some(Error::Http(reply)) if reply.status() == 401),
+                    "a paired phone dialing during shutdown was refused as removed"
+                );
+                break;
+            }
+        }
+    }
+    for (line, _) in &mut lines {
+        ended_without_revocation(&mut line.ws).await?;
+    }
+    for ws in &mut late {
+        ended_without_revocation(ws).await?;
+    }
+    drop(local);
+    drop(home);
+    let (_home, _) = support::coordinator(&state, folder.path(), &flags);
+    let (mut line, welcome) = join(&phone, address, &pin).await?;
+    assert!(
+        welcome["orbistPairingId"].as_str() == Some(pairing.as_str()),
+        "the pairing id changed across an orderly restart"
+    );
+    assert_eq!(
+        line.read("inf:tasks:board", json!([])).await?["tasks"],
+        json!([])
+    );
+    let mut local = support::Client::connect(&state);
+    let device = orbist_mobile::tls::pin(&phone.certificate)?;
+    assert_eq!(
+        local.call(&LocalRequest::RemovePhone { device }),
+        LocalReply::Done
+    );
+    let error = phone.connect(address, &pin).await.unwrap_err();
+    assert!(
+        matches!(error.downcast_ref::<Error>(), Some(Error::Http(reply)) if reply.status() == 401)
+    );
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            let frame = line.ws.next().await.context("missing removal notice")??;
+            if let Message::Close(Some(close)) = frame {
+                assert_eq!(u16::from(close.code), 4401);
+                break;
+            }
+            anyhow::ensure!(
+                serde_json::from_str::<Value>(frame.to_text()?)?["t"] == "push",
+                "unexpected response"
+            );
+        }
+        Ok::<_, anyhow::Error>(())
+    })
+    .await??;
     Ok(())
 }

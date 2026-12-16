@@ -183,20 +183,31 @@ fn changed_replies(view: &LocalView, previous: &HashMap<String, String>) -> Vec<
     replies
 }
 
-pub(super) fn authorized(
+fn try_authorized(
     home: &orbist_fleet::Coordinator,
     pin: &str,
     node: Option<&str>,
     grant: Option<&str>,
-) -> Option<Phone> {
-    super::phone(home, pin).ok().flatten().filter(|known| {
+) -> Result<Option<Phone>, orbist_fleet::ReplicaError> {
+    orbist_trace::skip!("Checks phone grant and node identity against coordinator store");
+    Ok(super::phone(home, pin)?.filter(|known| {
         grant.is_none_or(|id| id == known.grant)
             && known
                 .node
                 .as_deref()
                 .zip(node)
                 .is_none_or(|(held, seen)| held == seen)
-    })
+    }))
+}
+
+pub(super) fn authorized(
+    home: &orbist_fleet::Coordinator,
+    pin: &str,
+    node: Option<&str>,
+    grant: Option<&str>,
+) -> Option<Phone> {
+    orbist_trace::skip!("Checks phone grant and node identity for push notifications");
+    try_authorized(home, pin, node, grant).ok().flatten()
 }
 
 impl Backend for Session {
@@ -255,6 +266,7 @@ impl Backend for Session {
                     "expired" => 410,
                     "paired" => 409,
                     "malformed" => 400,
+                    "unavailable" => 503,
                     _ => 500,
                 };
                 (status, json!({"refused":reason}))
@@ -262,26 +274,27 @@ impl Backend for Session {
         }
     }
 
-    async fn authorize(&mut self, pin: &str) -> Option<String> {
+    async fn authorize(&mut self, pin: &str) -> anyhow::Result<Option<String>> {
         orbist_trace::skip!("Connection upgrade and frame checks validate phone grant");
         let pin = pin.to_owned();
         let node = self.node.clone();
         let grant = self.grant.clone();
         let known = ask(&self.shared.jobs, move |home, _| {
-            authorized(home, &pin, node.as_deref(), grant.as_deref())
+            try_authorized(home, &pin, node.as_deref(), grant.as_deref())
         })
-        .await
-        .ok()
-        .flatten()?;
+        .await??;
+        let Some(known) = known else {
+            return Ok(None);
+        };
         self.phone_pin = Some(known.pin);
         self.grant = Some(known.grant);
-        Some(
+        Ok(Some(
             match known.system {
                 PhoneSystem::Android => "android",
                 PhoneSystem::Ios => "ios",
             }
             .to_owned(),
-        )
+        ))
     }
 
     async fn invoke(
@@ -291,11 +304,16 @@ impl Backend for Session {
         channel: String,
         args: Vec<Value>,
     ) -> anyhow::Result<Value> {
+        orbist_trace::skip!(
+            "Forwards authorized phone channel invocation to coordinator job queue"
+        );
         let node = self.node.clone();
         let grant = self.grant.clone();
         let key = format!("session-{}-{id}", self.nonce);
         ask(&self.shared.jobs, move |home, service| {
-            authorized(home, &pin, node.as_deref(), grant.as_deref()).ok_or("removed")?;
+            try_authorized(home, &pin, node.as_deref(), grant.as_deref())
+                .map_err(|_| "unavailable".to_owned())?
+                .ok_or_else(|| "removed".to_owned())?;
             channels::invoke(home, service, &pin, &channel, &args, key)
         })
         .await?
@@ -303,10 +321,13 @@ impl Backend for Session {
     }
 
     async fn leave(&self, pin: String) -> anyhow::Result<()> {
+        orbist_trace::skip!("Forwards authorized phone leave request to coordinator job queue");
         let node = self.node.clone();
         let grant = self.grant.clone();
         ask(&self.shared.jobs, move |home, _| {
-            authorized(home, &pin, node.as_deref(), grant.as_deref()).ok_or("removed")?;
+            try_authorized(home, &pin, node.as_deref(), grant.as_deref())
+                .map_err(|_| "unavailable".to_owned())?
+                .ok_or_else(|| "removed".to_owned())?;
             super::remove(home, &pin)
         })
         .await?
@@ -549,5 +570,179 @@ mod tests {
         };
         assert_eq!(board_frame["channel"], "inf:tasks");
         assert_eq!(board_frame["seq"], 2);
+    }
+
+    #[tokio::test]
+    async fn closed_job_queue_refuses_http_handshake_with_503_and_unknown_with_401() {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        use tokio_rustls::rustls::{
+            ClientConfig, DigitallySignedStruct, SignatureScheme,
+            client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
+            crypto::{aws_lc_rs as rustls_crypto, verify_tls13_signature},
+            pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName, UnixTime},
+            version::TLS13,
+        };
+
+        #[derive(Debug)]
+        struct AcceptAny;
+        impl ServerCertVerifier for AcceptAny {
+            fn verify_server_cert(
+                &self,
+                _: &CertificateDer<'_>,
+                _: &[CertificateDer<'_>],
+                _: &ServerName<'_>,
+                _: &[u8],
+                _: UnixTime,
+            ) -> Result<ServerCertVerified, tokio_rustls::rustls::Error> {
+                Ok(ServerCertVerified::assertion())
+            }
+            fn verify_tls12_signature(
+                &self,
+                _: &[u8],
+                _: &CertificateDer<'_>,
+                _: &DigitallySignedStruct,
+            ) -> Result<HandshakeSignatureValid, tokio_rustls::rustls::Error> {
+                Err(tokio_rustls::rustls::Error::General("tls13".into()))
+            }
+            fn verify_tls13_signature(
+                &self,
+                message: &[u8],
+                cert: &CertificateDer<'_>,
+                sig: &DigitallySignedStruct,
+            ) -> Result<HandshakeSignatureValid, tokio_rustls::rustls::Error> {
+                let algs = rustls_crypto::default_provider().signature_verification_algorithms;
+                verify_tls13_signature(message, cert, sig, &algs)
+            }
+            fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+                rustls_crypto::default_provider()
+                    .signature_verification_algorithms
+                    .supported_schemes()
+            }
+        }
+
+        async fn handshake_status(addr: SocketAddr, client_cfg: Arc<ClientConfig>) -> String {
+            let tcp = tokio::net::TcpStream::connect(addr).await.unwrap();
+            let connector = tokio_rustls::TlsConnector::from(client_cfg);
+            let mut tls = connector
+                .connect(ServerName::try_from("localhost").unwrap(), tcp)
+                .await
+                .unwrap();
+            let req = concat!(
+                "GET /connection HTTP/1.1\r\n",
+                "Host: localhost\r\n",
+                "Upgrade: websocket\r\n",
+                "Connection: Upgrade\r\n",
+                "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n",
+                "Sec-WebSocket-Version: 13\r\n\r\n",
+            );
+            tls.write_all(req.as_bytes()).await.unwrap();
+            let mut buf = [0u8; 512];
+            let n = tls.read(&mut buf).await.unwrap();
+            String::from_utf8_lossy(&buf[..n])
+                .lines()
+                .next()
+                .unwrap_or("")
+                .to_owned()
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let (acceptor, pin) = tls::load(dir.path()).unwrap();
+        let (home, mut service) = crate::service::tests::open(dir.path());
+        let (_tx, rx) = watch::channel(empty_view());
+
+        let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
+        let cert = rcgen::CertificateParams::new(vec!["phone".to_owned()])
+            .unwrap()
+            .self_signed(&key)
+            .unwrap();
+        let client_cfg = Arc::new(
+            ClientConfig::builder_with_provider(Arc::new(rustls_crypto::default_provider()))
+                .with_protocol_versions(&[&TLS13])
+                .unwrap()
+                .dangerous()
+                .with_custom_certificate_verifier(Arc::new(AcceptAny))
+                .with_client_auth_cert(
+                    vec![cert.der().clone()],
+                    PrivateKeyDer::from(PrivatePkcs8KeyDer::from(key.serialize_der())),
+                )
+                .unwrap(),
+        );
+
+        let (jobs_tx, jobs_rx) = mpsc::channel::<Job>(4);
+        drop(jobs_rx);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let session = Session {
+            shared: Shared {
+                jobs: jobs_tx,
+                views: rx.clone(),
+                whois: Arc::new(|_| Box::pin(async { None })),
+            },
+            pin: pin.clone(),
+            node: None,
+            _slot: Arc::new(Arc::new(Semaphore::new(1)).try_acquire_owned().unwrap()),
+            nonce: 1,
+            grant: None,
+            phone_pin: None,
+            seq: 0,
+            pending_cards: false,
+            pending_board: false,
+            pending_replies: VecDeque::new(),
+            last_replies: HashMap::new(),
+        };
+        let accept_closed = tokio::spawn({
+            let acceptor = acceptor.clone();
+            async move {
+                let (stream, _) = listener.accept().await.unwrap();
+                orbist_mobile::serve_connection(stream, acceptor, session).await;
+            }
+        });
+        let status_503 = handshake_status(addr, Arc::clone(&client_cfg)).await;
+        accept_closed.await.unwrap();
+        assert!(
+            status_503.starts_with("HTTP/1.1 503"),
+            "expected 503 on closed job queue, got {status_503:?}"
+        );
+
+        let (jobs_tx, mut jobs_rx) = mpsc::channel::<Job>(4);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let session = Session {
+            shared: Shared {
+                jobs: jobs_tx,
+                views: rx,
+                whois: Arc::new(|_| Box::pin(async { None })),
+            },
+            pin,
+            node: None,
+            _slot: Arc::new(Arc::new(Semaphore::new(1)).try_acquire_owned().unwrap()),
+            nonce: 2,
+            grant: None,
+            phone_pin: None,
+            seq: 0,
+            pending_cards: false,
+            pending_board: false,
+            pending_replies: VecDeque::new(),
+            last_replies: HashMap::new(),
+        };
+        let mut home = home;
+        let accept_unknown = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            orbist_mobile::serve_connection(stream, acceptor, session).await;
+        });
+        let status_401 = {
+            let mut req = Box::pin(handshake_status(addr, client_cfg));
+            loop {
+                tokio::select! {
+                    res = &mut req => break res,
+                    Some(job) = jobs_rx.recv() => job(&mut home, &mut service),
+                }
+            }
+        };
+        accept_unknown.await.unwrap();
+        assert!(
+            status_401.starts_with("HTTP/1.1 401"),
+            "expected 401 for unknown credential, got {status_401:?}"
+        );
     }
 }

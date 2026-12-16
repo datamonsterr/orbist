@@ -1887,3 +1887,138 @@ async fn nonconversation_change_does_not_emit_firstmate_reply() -> anyhow::Resul
     assert!(saw_board);
     Ok(())
 }
+async fn closing_code(ws: &mut Socket, wait: Duration) -> anyhow::Result<Option<u16>> {
+    let deadline = tokio::time::Instant::now() + wait;
+    loop {
+        let Ok(next) = tokio::time::timeout_at(deadline, futures_util::StreamExt::next(ws)).await
+        else {
+            return Ok(None);
+        };
+        match next {
+            None | Some(Err(_)) => return Ok(None),
+            Some(Ok(tokio_tungstenite::tungstenite::Message::Close(close))) => {
+                return Ok(Some(close.map_or(1005, |close| u16::from(close.code))));
+            }
+            Some(Ok(frame)) if frame.is_text() => {
+                let frame: Value = serde_json::from_str(frame.to_text()?)?;
+                anyhow::ensure!(
+                    frame["t"] != "unpaired",
+                    "an unavailable home sent unpaired"
+                );
+            }
+            Some(Ok(_)) => {}
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_closed_job_queue_never_unpairs_an_open_phone_socket() -> anyhow::Result<()> {
+    let home = Home::start(None);
+    let (pin, code) = home.link().await;
+    let state = home.state();
+    let views = home
+        .service
+        .run_with_service(|_, service| service.views())
+        .ok_or_else(|| anyhow::anyhow!("no views"))?;
+    let whois: super::Whois = Arc::new(|_| Box::pin(async { None }));
+    let started = super::listen::start(
+        &state,
+        SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+        views,
+        whois,
+        None,
+    )
+    .await?;
+    assert!(started.pin == pin, "the listener serves another identity");
+    let address = started.address;
+    let mut jobs = started.jobs;
+    let Home {
+        folder: _folder,
+        service,
+        address: door,
+        ..
+    } = home;
+    let service = Arc::new(service);
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let forwarder = {
+        let service = Arc::clone(&service);
+        tokio::spawn(async move {
+            let forward = async {
+                while let Some(job) = jobs.recv().await {
+                    let service = Arc::clone(&service);
+                    tokio::task::spawn_blocking(move || service.run_with_service(job))
+                        .await
+                        .ok();
+                }
+            };
+            tokio::select! {
+                () = forward => {}
+                _ = stopped => {}
+            }
+        })
+    };
+    let phone = Handset::new();
+    let paired = phone.pair(address, &pin, &code).await?;
+    assert!(paired.starts_with("HTTP/1.1 201"), "pairing failed");
+    let device = tls::pin(&phone.certificate)?;
+    let grant = {
+        let device = device.clone();
+        service
+            .run(move |home| {
+                super::phone(home, &device)
+                    .ok()
+                    .flatten()
+                    .map(|known| known.grant)
+            })
+            .flatten()
+            .ok_or_else(|| anyhow::anyhow!("not paired"))?
+    };
+    let hello = json!({"t":"hello","as":"view","system":"android","protocolVersion":"16.0.0"});
+    let mut idle = phone.connect(address, &pin).await?;
+    assert_eq!(exchange(&mut idle, hello.clone()).await?["t"], "welcome");
+    let mut asking = phone.connect(address, &pin).await?;
+    assert_eq!(exchange(&mut asking, hello.clone()).await?["t"], "welcome");
+    stop.send(()).ok();
+    forwarder.await?;
+    futures_util::SinkExt::send(
+        &mut asking,
+        tokio_tungstenite::tungstenite::Message::text(
+            json!({"t":"invoke","id":1,"channel":"inf:tasks:board","args":[]}).to_string(),
+        ),
+    )
+    .await?;
+    assert_ne!(
+        closing_code(&mut asking, Duration::from_secs(5)).await?,
+        Some(4401)
+    );
+    assert_ne!(
+        closing_code(&mut idle, Duration::from_secs(5)).await?,
+        Some(4401)
+    );
+    let kept = {
+        let device = device.clone();
+        service
+            .run(move |home| {
+                super::phone(home, &device)
+                    .ok()
+                    .flatten()
+                    .map(|known| known.grant)
+            })
+            .flatten()
+    };
+    assert!(
+        kept.as_deref() == Some(grant.as_str()),
+        "the grant was lost while the job queue was closed"
+    );
+    let mut again = phone.connect(door, &pin).await?;
+    assert_eq!(exchange(&mut again, hello).await?["t"], "welcome");
+    assert_eq!(
+        call(&state, &LocalRequest::RemovePhone { device }).await?,
+        LocalReply::Done
+    );
+    assert_eq!(
+        closing_code(&mut again, Duration::from_secs(5)).await?,
+        Some(4401)
+    );
+    Ok(())
+}

@@ -16,7 +16,7 @@ The [identity file](../packaging/release-identity.json) records public identifie
 
 ### Update signing
 
-Orbist verifies release signatures itself. Generate one minisign key pair with `minisign -G`, store the secret key file and its password as the `MINISIGN_SECRET_KEY` and `MINISIGN_PASSWORD` repository secrets, and give headless nodes the public key with `--update-key` or `ORBIST_UPDATE_KEY` together with `--update-manifest`. The publish job then signs the manifest and every archive. Without the secrets no signatures are published and the updater installs nothing. A node checks every `--update-interval` seconds and installs only with `--update-automatic`.
+Orbist verifies release signatures itself. Generate one minisign key pair with `minisign -G`, store the secret key file and its password as the `MINISIGN_SECRET_KEY` and `MINISIGN_PASSWORD` repository secrets, and give headless nodes the public key with `--update-key` or `ORBIST_UPDATE_KEY` together with `--update-manifest`. The publish job then signs both manifest files and every archive. Without the secrets no signatures are published and the updater installs nothing. A node checks every `--update-interval` seconds and installs only with `--update-automatic`.
 
 ### What signing needs from the owner
 
@@ -103,6 +103,15 @@ Pass an array like this to `manifest --artifacts-json PATH` once binaries exist.
 ```json
 [{"os":"linux","arch":"arm64","url":"https://example.org/orbist.tar.gz","sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}]
 ```
+
+The updater uses `update-manifest.json` as its authority. The release passes `--sidecar-out dist/update-manifest.txt` to the same `manifest` command to derive an ASCII installer sidecar from the validated data.
+
+```text
+orbist-manifest 1 <channel> <version>
+<os> <arch> <kind> <sha256> <url>
+```
+
+Each line ends with LF. Fields use single spaces with no trailing whitespace. One line per artifact follows JSON order, including Windows. Omitted kinds become `desktop`. Digests use 64 lowercase hexadecimal characters and URLs use HTTPS. Source-only releases contain only the header. Both files appear in `SHA256SUMS`. When signing is configured, minisign produces a separate `.minisig` for each file.
 
 `idle -> checking -> available -> downloading -> verifying -> draining -> staged -> restarting`
 

@@ -244,7 +244,7 @@ struct PhoneConversationSheet: View {
     private var searchBar: some View {
         let loaded = model.shown(session.lastTurn)
         let matched = model.filteredRounds(session.lastTurn)
-        return VStack(alignment: .leading, spacing: PhoneTheme.space1) {
+        return VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: PhoneTheme.space2) {
                 TextField(String(localized: "conversationSearchPlaceholder", table: "Workspace"),
                           text: $model.history.searchQuery)
@@ -279,7 +279,7 @@ struct PhoneConversationSheet: View {
             }
         }
         .padding(.horizontal, PhoneTheme.space4)
-        .padding(.bottom, compact ? PhoneTheme.space1 : PhoneTheme.space2)
+        .padding(.bottom, compact ? 4 : PhoneTheme.space2)
     }
 
     private func matchCountText(matched: Int, loaded: Int) -> String {

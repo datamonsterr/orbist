@@ -980,6 +980,7 @@ mod tests {
             version: 0,
             invite: None,
             minutes: None,
+            tailscale: TailscaleProbe::default(),
         }));
         let (sender, jobs) = channel();
         let outbox = Arc::new(Mutex::new(Outbox::load(directory.join("unsent.json"))));

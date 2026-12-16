@@ -499,6 +499,7 @@ fn opt_in_requires_a_device_token_and_survives_restart() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn token_management_reads_stdin_without_echo_or_automatic_activation() {
     use orbist_engine::execution::{DeviceVault, Vault};

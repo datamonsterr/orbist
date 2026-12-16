@@ -112,8 +112,8 @@ fn print_unit(platform: ServicePlatform, arguments: &[String]) -> Result<(), Run
 }
 
 fn store_system1_token(state: Option<PathBuf>, name: &str, remove: bool) -> Result<(), RunError> {
-    orbist_trace::skip!("Stores a system1 credential, so nothing about it may be recorded");
     use std::io::{IsTerminal, Read};
+    orbist_trace::skip!("Stores a system1 credential, so nothing about it may be recorded");
     let directory = state::directory(state, "coordinator")?;
     let token = if remove {
         None
@@ -957,9 +957,7 @@ async fn coordinate<T: Transport>(
     offers: Vec<Offer>,
     replica: Option<Replicating<'_>>,
 ) -> Result<(), RunError> {
-    orbist_trace::skip!(
-        "Coordinator main loop; its transitions are traced in the handlers it calls"
-    );
+    orbist_trace::skip!("Coordinator loop; the handlers it calls trace each transition");
     let (mut coordinator, mut standbys) = (home.coordinator, home.standbys);
     let (directory, agents) = (home.directory, home.agents);
     let mut pins = Vec::new();
@@ -1016,8 +1014,7 @@ async fn coordinate<T: Transport>(
                 service.advance(&mut coordinator);
             }
             Some((request, reply)) = next_enrollment(&mut enroll_calls) => {
-                let answer = enroll::handle_wire_request(&mut coordinator, request, now());
-                reply.send(answer).ok();
+                reply.send(enroll::handle_wire_request(&mut coordinator, request, now())).ok();
             }
             Some((request, reply, caller)) = calls.recv() => {
                 if request == LocalRequest::Shutdown {

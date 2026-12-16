@@ -220,6 +220,76 @@ mod recovery {
         );
     }
 
+    fn delivered_prompt(setup: Setup<'_>, order: &desktop::Order) -> String {
+        let capture = setup.data.join("prompt.json");
+        fs::write(
+            setup.data.join("claude"),
+            format!(
+                r#"#!/bin/sh
+if [ "$1" = --version ]; then echo 2.1.121; exit; fi
+read -r line
+printf '%s' "$line" > '{}'
+echo '{{"type":"result","session_id":"session-recorded","result":"done"}}'
+"#,
+                capture.display()
+            ),
+        )
+        .unwrap();
+        desktop::drive(order, &NativeClient).unwrap();
+        let sent: serde_json::Value = serde_json::from_slice(&fs::read(capture).unwrap()).unwrap();
+        sent["message"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    }
+
+    fn wake(coord: &mut Coordinator, task: &str, body: &str) {
+        Journal(coord)
+            .record(&[Change::Put(Record {
+                scope: Scope::Engine,
+                key: format!("desktop/wake/{}/{task}/update", task.len()),
+                updated_at: 0,
+                value: body.into(),
+            })])
+            .unwrap();
+    }
+
+    fn completed(coord: &mut Coordinator, setup: Setup<'_>, task: &str) {
+        desktop::settle_run(
+            coord,
+            setup,
+            task,
+            Ok(execution::Turn {
+                session: "session-recorded".into(),
+                reply: "previous answer".into(),
+                tokens: 0,
+            }),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn manual_switch_carries_history_but_native_resume_only_sends_updates() {
+        for account in ["system-claude", "other"] {
+            with_run(account, |setup, mut coord, task| {
+                execution::record_login(&mut Journal(&mut coord), "other", "claude").unwrap();
+                completed(&mut coord, setup, task);
+                desktop::choose_login(&mut coord, setup, "global", &format!("Pinned:{account}"))
+                    .unwrap();
+                wake(&mut coord, task, "new request");
+                queue_run(&mut coord, task).unwrap();
+                let order = desktop::prepare_runs(&mut coord, setup).unwrap().remove(0);
+                let prompt = delivered_prompt(setup, &order);
+                if account == "system-claude" {
+                    assert_eq!(prompt, "new request");
+                } else {
+                    assert!(prompt.contains("previous answer"));
+                    assert!(prompt.ends_with("new request"));
+                }
+            });
+        }
+    }
+
     #[test]
     fn auto_and_pinned_failover_launch_the_ranked_sibling() {
         for (dir, mode) in [
@@ -227,6 +297,12 @@ mod recovery {
             ("pinned-failover", "Pinned:system-claude:failover"),
         ] {
             with_run(dir, |setup, mut coord, task| {
+                if mode == "Auto" {
+                    completed(&mut coord, setup, task);
+                    wake(&mut coord, task, "interrupted follow-up");
+                    queue_run(&mut coord, task).unwrap();
+                    assert_eq!(desktop::prepare_runs(&mut coord, setup).unwrap().len(), 1);
+                }
                 execution::record_login(&mut Journal(&mut coord), "other", "claude").unwrap();
                 desktop::choose_login(&mut coord, setup, "global", mode).unwrap();
                 execution::bind_pool(
@@ -237,6 +313,21 @@ mod recovery {
                     mode,
                 )
                 .unwrap();
+                desktop::record_turn(
+                    &mut coord,
+                    task,
+                    &desktop::Turn {
+                        message: "old".repeat(22_000),
+                        calls: vec![desktop::Call {
+                            tool: "build".into(),
+                            arguments: "private".into(),
+                            failed: true,
+                        }],
+                        tokens: 0,
+                    },
+                )
+                .unwrap();
+                desktop::publish_report(&mut coord, task, "most recent reply").unwrap();
                 let signal = execution::CutOff {
                     cause: execution::Cause::Quota,
                     pool: "claude".into(),
@@ -249,7 +340,19 @@ mod recovery {
                     Err(execution::DriveError::CutOff(signal)),
                 )
                 .unwrap();
-                assert_eq!(desktop::prepare_runs(&mut coord, setup).unwrap().len(), 1);
+                let order = desktop::prepare_runs(&mut coord, setup).unwrap().remove(0);
+                let prompt = delivered_prompt(setup, &order);
+                assert!(prompt.contains("publish"));
+                assert!(prompt.contains("most recent reply"));
+                assert!(prompt.contains("build failed"));
+                if mode == "Auto" {
+                    assert!(prompt.ends_with("interrupted follow-up"));
+                    assert!(prompt.contains("Left out: Turn 2"));
+                } else {
+                    assert!(prompt.contains("Left out: Turn 1"));
+                }
+                assert!(!prompt.contains("oldold"));
+                assert!(!prompt.contains("private"));
                 assert_eq!(desktop::runs(&coord).unwrap()[0].account, "other");
             });
         }

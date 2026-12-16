@@ -330,10 +330,20 @@ async fn a_refused_stranger_is_told_why_before_the_connection_closes() {
         let mut connection = worker.connect(address, &identity("home")).await.unwrap();
         connection.receive().await.unwrap()
     });
-    let Some(NetError::Unpinned { key: Some(key), .. }) = accepted.err() else {
+    let Some(error @ NetError::Unpinned { .. }) = accepted.err() else {
         panic!("the stranger was not refused as unpinned");
     };
-    assert!(fingerprint.starts_with(&key));
+    let NetError::Unpinned {
+        key: Some(ref key),
+        name: Some(ref name),
+        ..
+    } = error
+    else {
+        panic!("the refusal lacks the key start or name");
+    };
+    assert!(fingerprint.starts_with(key));
+    assert_eq!(name, "worker");
+    assert!(error.to_string().starts_with("worker at "), "{error}");
     assert_eq!(
         Envelope::decode(&told).unwrap().message,
         Message::Refused {

@@ -8,13 +8,6 @@ if (( $# > 0 )); then
     exit 2
 fi
 
-test_class="ConversationSampleTests"
-test_target="InfinitaryUITests/$test_class"
-
-is_ci() {
-    [[ ${CI:-} == true || ${CI:-} == 1 ]]
-}
-
 select_simulator_udid() {
     xcrun simctl list devices available -j | python3 -c '
 import json, re, sys
@@ -32,11 +25,9 @@ for runtime, devices in data.get("devices", {}).items():
         if not device.get("isAvailable", False):
             continue
         udid = device.get("udid", "")
-        if not udid:
-            continue
         dev_type = device.get("deviceTypeIdentifier", "")
         name = device.get("name", "")
-        if "iPhone" not in dev_type and "iPhone" not in name:
+        if not udid or ("iPhone" not in dev_type and "iPhone" not in name):
             continue
         booted = 1 if device.get("state") == "Booted" else 0
         candidates.append((version, booted, udid))
@@ -51,20 +42,11 @@ if [[ -n ${SIMULATOR_UDID:-} ]]; then
     echo "Using explicit SIMULATOR_UDID=$SIMULATOR_UDID"
 else
     SIMULATOR_UDID="$(select_simulator_udid)"
-    if [[ -z $SIMULATOR_UDID ]] && is_ci; then
-        echo "No available iPhone simulator with iOS 18+ runtime found; provisioning iOS runtime via xcodebuild..." >&2
-        xcodebuild -downloadPlatform iOS
-        SIMULATOR_UDID="$(select_simulator_udid)"
-    fi
     if [[ -z $SIMULATOR_UDID ]]; then
-        echo "No available iPhone simulator with iOS 18+ runtime found. Set SIMULATOR_UDID or install an iOS 18+ Simulator runtime." >&2
+        echo "No available iPhone simulator with an iOS 18+ runtime found. Install an iOS 18+ Simulator runtime or set SIMULATOR_UDID to a fresh simulator." >&2
         exit 1
     fi
     echo "Selected iOS 18+ iPhone simulator UDID=$SIMULATOR_UDID"
-    if is_ci; then
-        xcrun simctl shutdown "$SIMULATOR_UDID" >/dev/null 2>&1 || true
-        xcrun simctl erase "$SIMULATOR_UDID"
-    fi
 fi
 
 if [[ -n ${RUNNER_TEMP:-} ]]; then
@@ -83,16 +65,31 @@ xcodebuild test \
     -destination "platform=iOS Simulator,id=$SIMULATOR_UDID" \
     -onlyUsePackageVersionsFromResolvedFile \
     -derivedDataPath "$derived_data" \
+    -parallel-testing-enabled NO \
     -testLanguage en \
     -testRegion US \
-    -only-testing:"$test_target" 2>&1 | awk -v target="$test_class" '
+    -only-testing:InfinitaryUITests/ConversationSampleTests 2>&1 | awk '
+    BEGIN {
+        n = split("testConversationOpensBeforeFirstSendAndLeadsToTheWaitingQuestion testSearchFindsALoadedRoundSaysNoMatchesAndClears testEachProjectKeepsItsOwnDraft", methods, " ")
+    }
     { print }
-    $0 ~ ("^Test Case .*[^[:alnum:]_]" target "[ .].* passed ") { target_passed++ }
-    /^Test Case .* failed / { any_failed++ }
-    /^Test Case .* skipped / { any_skipped++ }
+    /^Test [Cc]ase '\''([^'\'']*[^[:alnum:]_])?ConversationSampleTests[ .][^'\'']*'\'' passed (\(|on )/ {
+        for (i = 1; i <= n; i++) {
+            if ($0 ~ ("[^[:alnum:]_]" methods[i] "(\\(\\)|])")) {
+                seen[methods[i]] = 1
+            }
+        }
+    }
+    /^Test [Cc]ase '\''.*'\'' (failed|skipped) / { bad++ }
+    /^Test [Ss]uite '\''.*'\'' failed / { bad++ }
+    /^\*\* TEST FAILED \*\*$/ { bad++ }
     END {
-        if (any_failed > 0 || any_skipped > 0 || target_passed < 1) {
-            printf "XCTest verification failed for %s (passed=%d, failed=%d, skipped=%d)\n", target, target_passed + 0, any_failed + 0, any_skipped + 0 > "/dev/stderr"
+        passed_count = 0
+        for (i = 1; i <= n; i++) {
+            if (seen[methods[i]]) passed_count++
+        }
+        if (bad > 0 || passed_count != n) {
+            printf "XCTest verification failed for ConversationSampleTests (unique_passed=%d/%d, bad=%d)\n", passed_count, n, bad + 0 > "/dev/stderr"
             exit 1
         }
     }

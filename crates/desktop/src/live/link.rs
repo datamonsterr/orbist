@@ -50,7 +50,6 @@ fn set_timeouts(stream: &Stream, timeout: Duration) -> io::Result<()> {
 
 #[cfg(windows)]
 fn set_timeouts(_stream: &Stream, _timeout: Duration) -> io::Result<()> {
-    // Synchronous Windows named pipes do not support per-call read/write timeouts.
     Ok(())
 }
 const PATIENCE: Duration = Duration::from_secs(35);

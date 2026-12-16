@@ -182,6 +182,7 @@ fn fence_proxy_launch() {
             computer_revision: 0,
             overrides: orbist_system1::Overrides {
                 enabled: Some(true),
+                standalone: Some(true),
                 ..orbist_system1::Overrides::default()
             }
         }),

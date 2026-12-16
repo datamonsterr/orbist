@@ -3,15 +3,47 @@ title: Headless
 description: Plan a coordinator or worker that stays online when the laptop closes.
 ---
 
-A headless machine runs without the desktop window. `orbist --headless` requires a subcommand (`coordinator`, `worker`, `standby`, `witness`, or `service-unit`) and its flags.
+A headless machine runs without the desktop window. Run `orbist --headless <SUBCOMMAND>` and name the subcommand. A bare `orbist --headless` prints a notice on stderr and starts the `coordinator`, so name it to avoid surprises. Run `orbist --headless --help` for the full list and `orbist --headless <SUBCOMMAND> --help` for its flags. Installers ship only the `orbist` binary. `orbist-headless` exists only when you build from source, and takes the same subcommands.
+
+| Subcommand | What it does |
+| --- | --- |
+| `coordinator` | Run the coordinator that issues pairing offers and assigns work. |
+| `worker` | Run a worker that joins a coordinator with `--join PAIRING_TOKEN`. |
+| `standby` | Run a standby replica that follows the home coordinator. |
+| `witness` | Run a witness replica that follows the home coordinator. |
+| `service-unit` | Print a service unit that starts a headless command at boot. |
+| `mcp` | Serve Orbist actions to a coding agent over MCP on stdio. |
+| `request-desktop` | Queue a desktop key and role for approval on this computer and print a link. |
+| `allow-desktop` | Allow a desktop key and role on this computer and print a link. |
+| `forget-desktop` | Remove an allowed desktop by key fingerprint. |
+| `remote-key` | Print this computer's remote key fingerprint. |
+| `remote-join` | Save a home link so this computer can reach its home computer. |
+| `remote-leave` | Forget the saved home link. |
+| `remote` | Proxy the home computer's local API over the saved link. |
 
 ## Choose the machine that stays awake
 
 Put the active coordinator on an always-on Linux server or spare Mac. Keep files and required accounts available there or on reachable workers. Adding a worker alone leaves a laptop coordinator vulnerable to sleep.
 
+## Install on Unix
+
+The Unix installer requires `curl`, Python 3 and either `sha256sum` or `shasum`. If Python 3 is missing, run the command for your system.
+
+- Debian/Ubuntu — `sudo apt-get install -y python3`
+- Fedora/RHEL — `sudo dnf install -y python3`
+- Alpine — `sudo apk add python3`
+- Arch — `sudo pacman -S --needed python`
+- macOS — `brew install python`
+
+Once the [planned installer](../installation/#options) is published, install to `~/.local/bin/orbist` with
+
+```sh
+curl -fsSL https://datamonsterr.github.io/orbist/install.sh | sh -s -- --headless --yes
+```
+
 ## Start at boot
 
-The planned [installer](../installation/#options) takes `--headless --yes` and installs to `~/.local/bin/orbist`. Generate a service unit with `orbist --headless service-unit --platform <linux|macos|windows> <ARGUMENTS>...`, where `<ARGUMENTS>...` is the headless subcommand and its flags (for example `coordinator` or `worker --join PAIRING_TOKEN`). It prints the unit to stdout and the save and enable commands to stderr.
+Generate a service unit with `orbist --headless service-unit --platform <linux|macos|windows> <ARGUMENTS>...`, where `<ARGUMENTS>...` is the headless subcommand and its flags (for example `coordinator` or `worker --join PAIRING_TOKEN`). It prints the unit to stdout and the save and enable commands to stderr.
 
 On Linux, run the service under a dedicated user with systemd:
 

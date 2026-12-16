@@ -637,7 +637,9 @@ impl Gate {
         let transport = Arc::new(
             KeyedTransport::bind(Direct, identity, key, roster.clone(), listen)
                 .await
-                .map_err(io::Error::other)?,
+                .map_err(|error| {
+                    io::Error::other(crate::run::listening(error, "--remote-listen"))
+                })?,
         );
         let dedup = DedupCache::default();
         let desktops = Desktops {

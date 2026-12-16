@@ -11,6 +11,8 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+#[cfg(windows)]
+use interprocess::ConnectWaitMode;
 use orbist_domain::projects::NavigationTarget;
 use orbist_fleet::{Durable, ReplicaError};
 use orbist_protocol::{LocalReply, LocalRequest, LocalView};
@@ -22,6 +24,9 @@ use orbist_store::{Change, Record, Scope};
 use orbist_system1::{Scope as System1Scope, Snapshot as System1Snapshot};
 
 use super::cards::CardProjection;
+#[cfg(windows)]
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
 use super::outbox::Outbox;
 
 #[cfg(unix)]
@@ -31,6 +36,10 @@ pub(super) const SOCKET: &str = "local.pipe";
 
 #[cfg(unix)]
 type Stream = std::os::unix::net::UnixStream;
+#[cfg(windows)]
+type AsyncStream = interprocess::os::windows::named_pipe::tokio::DuplexPipeStream<
+    interprocess::os::windows::named_pipe::pipe_mode::Bytes,
+>;
 #[cfg(windows)]
 type Stream = interprocess::os::windows::named_pipe::DuplexPipeStream<
     interprocess::os::windows::named_pipe::pipe_mode::Bytes,
@@ -60,11 +69,6 @@ fn set_timeouts(stream: &Stream, timeout: Duration) -> io::Result<()> {
     stream.set_write_timeout(Some(timeout))
 }
 
-#[cfg(windows)]
-fn set_timeouts(_stream: &Stream, _timeout: Duration) -> io::Result<()> {
-    orbist_trace::skip!("Windows named pipes do not configure per-stream timeouts here");
-    Ok(())
-}
 const PATIENCE: Duration = Duration::from_secs(35);
 const TICK: Duration = Duration::from_secs(2);
 const LONGEST_WAIT: Duration = Duration::from_secs(30);
@@ -72,6 +76,7 @@ const WAKE_POLL_INTERVAL: Duration = Duration::from_secs(1);
 const DRAIN: Duration = Duration::from_millis(500);
 const TRIES: u32 = 5;
 const LINGER: Duration = Duration::from_secs(5);
+const PROBE: Duration = Duration::from_secs(2);
 const TAILSCALE_POLL: Duration = Duration::from_secs(5);
 const TAILSCALE_TIMEOUT: Duration = Duration::from_secs(2);
 
@@ -226,46 +231,187 @@ fn held(mirror: &Mutex<Mirror>) -> MutexGuard<'_, Mirror> {
     mirror.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+fn frame(request: &LocalRequest) -> io::Result<Vec<u8>> {
+    orbist_trace::skip!("callers propagate framing errors to Worker::request and Worker::step");
+    let body = serde_json::to_vec(request)?;
+    let length = u32::try_from(body.len()).map_err(io::Error::other)?;
+    let mut frame = length.to_be_bytes().to_vec();
+    frame.extend_from_slice(&body);
+    Ok(frame)
+}
+
+fn decode(body: &[u8]) -> io::Result<LocalReply> {
+    orbist_trace::skip!("callers propagate decode errors to Worker::request and Worker::step");
+    Ok(serde_json::from_slice(body)?)
+}
+
 fn send(stream: &mut Stream, request: &LocalRequest) -> io::Result<()> {
-    let frame = serde_json::to_vec(request)?;
-    let length = u32::try_from(frame.len()).map_err(io::Error::other)?;
-    stream.write_all(&length.to_be_bytes())?;
-    stream.write_all(&frame)
+    orbist_trace::skip!("callers propagate write errors to Worker::request and Worker::step");
+    stream.write_all(&frame(request)?)
 }
 
 fn receive(stream: &mut Stream) -> io::Result<LocalReply> {
+    orbist_trace::skip!("callers propagate read errors to Worker::request and Worker::step");
     let mut length = [0; 4];
     stream.read_exact(&mut length)?;
     let length = u64::from(u32::from_be_bytes(length));
-    let mut frame = Vec::new();
-    stream.take(length).read_to_end(&mut frame)?;
-    Ok(serde_json::from_slice(&frame)?)
+    let mut body = Vec::new();
+    stream.take(length).read_to_end(&mut body)?;
+    decode(&body)
 }
 
 fn call(socket: &Path, request: &LocalRequest) -> io::Result<LocalReply> {
     orbist_trace::skip!(
         "Worker::request records desktop.request_failed and Worker::step records desktop.sync_failed"
     );
+    exchange(socket, request, PATIENCE)
+}
+
+#[cfg(unix)]
+fn exchange(socket: &Path, request: &LocalRequest, patience: Duration) -> io::Result<LocalReply> {
+    orbist_trace::skip!("call propagates timeout errors to Worker::request and Worker::step");
     let mut stream = connect(socket)?;
-    set_timeouts(&stream, PATIENCE)?;
+    set_timeouts(&stream, patience)?;
     send(&mut stream, request)?;
     receive(&mut stream)
+}
+
+#[cfg(windows)]
+fn exchange(socket: &Path, request: &LocalRequest, patience: Duration) -> io::Result<LocalReply> {
+    orbist_trace::skip!("call propagates timeout errors to Worker::request and Worker::step");
+    let frame = frame(request)?;
+    within(patience, async {
+        let mut stream = open(socket, patience).await?;
+        stream.write_all(&frame).await?;
+        let mut length = [0; 4];
+        stream.read_exact(&mut length).await?;
+        let mut body = Vec::new();
+        (&mut *stream)
+            .take(u64::from(u32::from_be_bytes(length)))
+            .read_to_end(&mut body)
+            .await?;
+        decode(&body)
+    })
+}
+
+#[cfg(windows)]
+struct Settled(AsyncStream);
+
+#[cfg(windows)]
+impl std::ops::Deref for Settled {
+    type Target = AsyncStream;
+
+    fn deref(&self) -> &AsyncStream {
+        orbist_trace::skip!("accessor with no failure path");
+        &self.0
+    }
+}
+
+#[cfg(windows)]
+impl std::ops::DerefMut for Settled {
+    fn deref_mut(&mut self) -> &mut AsyncStream {
+        orbist_trace::skip!("accessor with no failure path");
+        &mut self.0
+    }
+}
+
+#[cfg(windows)]
+impl Drop for Settled {
+    fn drop(&mut self) {
+        orbist_trace::skip!(
+            "abandoned calls are reported by their callers; unflushed bytes are discarded so the pipe handle is not parked in the linger pool"
+        );
+        self.0.assume_flushed();
+    }
+}
+
+#[cfg(windows)]
+async fn open(socket: &Path, patience: Duration) -> io::Result<Settled> {
+    orbist_trace::skip!("callers propagate connect errors to Worker::request and Worker::step");
+    let name = std::fs::read_to_string(socket)?;
+    AsyncStream::connect_by_path_with_wait_mode(name.trim(), ConnectWaitMode::Timeout(patience))
+        .await
+        .map(Settled)
+}
+
+#[cfg(windows)]
+fn within<T>(
+    patience: Duration,
+    work: impl std::future::Future<Output = io::Result<T>>,
+) -> io::Result<T> {
+    orbist_trace::skip!("callers propagate timeout errors to Worker::request and Worker::step");
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_io()
+        .enable_time()
+        .build()?;
+    let outcome = runtime.block_on(async {
+        tokio::time::timeout(patience, work)
+            .await
+            .unwrap_or_else(|_| Err(io::ErrorKind::TimedOut.into()))
+    });
+    runtime.shutdown_background();
+    outcome
+}
+
+#[cfg(unix)]
+fn shutdown(socket: &Path, patience: Duration) -> bool {
+    orbist_trace::skip!("stop falls back to probing the socket until it disappears");
+    let Ok(mut stream) = connect(socket) else {
+        return false;
+    };
+    stream.set_read_timeout(Some(patience)).ok();
+    if send(&mut stream, &LocalRequest::Shutdown).is_ok() {
+        stream.read_to_end(&mut Vec::new()).ok();
+    }
+    true
+}
+
+#[cfg(windows)]
+fn shutdown(socket: &Path, patience: Duration) -> bool {
+    orbist_trace::skip!("stop falls back to probing the pipe until it disappears");
+    let Ok(frame) = frame(&LocalRequest::Shutdown) else {
+        return false;
+    };
+    within(patience, async {
+        let Ok(mut stream) = open(socket, patience).await else {
+            return Ok(false);
+        };
+        if stream.write_all(&frame).await.is_ok() {
+            stream.read_to_end(&mut Vec::new()).await.ok();
+        }
+        Ok(true)
+    })
+    .unwrap_or(true)
+}
+
+#[cfg(unix)]
+fn reachable(socket: &Path, _patience: Duration) -> bool {
+    orbist_trace::skip!("callers record desktop.connect_failed or finish stopping");
+    connect(socket).is_ok()
+}
+
+#[cfg(windows)]
+fn reachable(socket: &Path, patience: Duration) -> bool {
+    orbist_trace::skip!("callers record desktop.connect_failed or finish stopping");
+    within(patience, async { open(socket, patience).await.map(drop) }).is_ok()
 }
 
 pub(super) fn stop(socket: &Path) {
     orbist_trace::skip!(
         "Worker::restart and service shutdown callers record the restart lifecycle event"
     );
-    let Ok(mut stream) = connect(socket) else {
+    stopped(socket, PATIENCE);
+}
+
+fn stopped(socket: &Path, patience: Duration) {
+    orbist_trace::skip!(
+        "Worker::restart and service shutdown callers record the restart lifecycle event"
+    );
+    if !shutdown(socket, patience) {
         return;
-    };
-    #[cfg(unix)]
-    stream.set_read_timeout(Some(PATIENCE)).ok();
-    if send(&mut stream, &LocalRequest::Shutdown).is_ok() {
-        stream.read_to_end(&mut Vec::new()).ok();
     }
     let deadline = Instant::now() + LINGER;
-    while connect(socket).is_ok() && Instant::now() < deadline {
+    while reachable(socket, PROBE) && Instant::now() < deadline {
         thread::sleep(Duration::from_millis(20));
     }
 }
@@ -274,7 +420,7 @@ pub(super) fn answers(directory: &Path) -> bool {
     orbist_trace::skip!(
         "liveness probe whose failure is recorded by Worker::step as desktop.connect_failed"
     );
-    connect(&directory.join(SOCKET)).is_ok()
+    reachable(&directory.join(SOCKET), PROBE)
 }
 
 fn drawn(view: Option<&LocalView>) -> Option<LocalView> {
@@ -1156,3 +1302,7 @@ mod tests {
         Ok(())
     }
 }
+
+#[cfg(all(test, windows))]
+#[path = "link/tests.rs"]
+mod windows_tests;

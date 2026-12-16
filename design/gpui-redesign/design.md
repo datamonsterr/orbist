@@ -271,7 +271,7 @@ In Cards, put Waiting on you above Answered. Open the exact current card on Home
 
 - Queue requires an explicit tap. Save only text, leaving photos intact in the draft. Drain queued entries in order on a verified reconnect to the original computer, with the original phone identity, project and key. Ordinary drafts stay unsent.
 - Only an uncertain delivery can offer Retry, online and with the same key. Confirm before removing one locally. “Discard this entry locally? Work may already have started.”
-- Explain terminal refusals in plain language. Offer Copy to draft and Discard. An identity change turns all queued and uncertain entries for that computer into terminal `home_changed` refusals. Never forward or retry them, even on reconnect. To pair again, choose Add a phone on the computer, then scan the QR code or paste the new link.
+- Explain terminal refusals in plain language. Offer Copy to draft and Discard. An identity change turns all queued and uncertain entries for that computer into terminal `home_changed` refusals. Never forward or retry them, even on reconnect. Pause sending until the original pin and pairing verify again or the user pairs anew. In the preview, Connected simulates verification of the original pairing. To pair again, choose Add a phone on the computer, then scan the QR code or paste the new link.
 - On revocation, purge cached data, pending entries and drafts. Return to Join. A new pairing starts empty. [Offline decisions and schedule changes](../../docs/acceptance.md) still require the N10 grant, revision and expiry checks.
 
 ### Task record

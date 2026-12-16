@@ -243,7 +243,7 @@
             <span class="comp-icon disabled" aria-label="Photos unavailable"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.5"/><path d="m21 16-5-5-6 6-3-3-4 4"/></svg></span>
             <span class="comp-text" style="color:var(--muted)">Draft kept locally</span>
           </div>
-          <div class="hint">Sending and queueing are paused until you re-pair with Northstar.</div>
+          <div class="hint">Sending is paused until the original connection is verified or you pair again.</div>
         </div>
       </section>
     </div>
@@ -325,7 +325,7 @@
           </div>
           <div class="spec-box">
             <strong>2 · Online Retry (ADR 0006)</strong>
-            Allowed <strong>only</strong> for transport uncertainty (connection dropped mid-send) using the original idempotency key. Never shown offline or on terminal refusals.
+            Retry online with the original key only when the connection dropped before confirmation. Never retry a terminal refusal.
           </div>
           <div class="spec-box">
             <strong>3 · Terminal refusal kinds (no Retry)</strong>

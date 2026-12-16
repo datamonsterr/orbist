@@ -31,7 +31,7 @@ Source review against Orbist `af73274` and its [Infinitary inventory](infinitary
 | Step | Needs | Observable result |
 | --- | --- | --- |
 | A. Canvas and design review | Source comparison | Review compact and landscape states against the design guide and both native workspaces. Resolve blocking findings before code. |
-| B. Coordinator and sample | A | Reuse protocol 16. A paired client pages tied timestamps without omissions, gets the right project and task state and sees supported capabilities. Legacy and sample clients remain usable. |
+| B. Coordinator and sample | A | Reuse protocol 16. The authenticated welcome lists `orbist-workspace-v1` and `orbist-keyed-asks-v1`. Its opaque `orbistPairingId` stays stable across reconnect and changes on re-pair. A client pages tied timestamps without omissions and reads the correct project and task state. Legacy and sample clients remain usable. |
 | C. Workspace and Conversation | A, B for live verification | Switch All projects → A → B → A. Drafts and photos return only to their owner. Find earlier text, clear the search, open a waiting card and handle its removal. |
 | D. Pending text | B, C | Disconnect after pairing. Queue once, reconnect twice and observe one task in the original project. Changing home or losing access never forwards it. An ordinary draft stays unsent. |
 | E. Task progress | B | Search, open a task, inspect current progress, steer or stop active work, and continue eligible work. Read-only and unsupported actions send nothing. |

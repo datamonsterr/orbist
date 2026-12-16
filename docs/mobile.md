@@ -55,6 +55,25 @@ For fast real-device automation, manual QA control and screenshot analysis on An
 
 Connected alert tests cover [Swift](../ios/Infinitary/InfinitaryKit/Tests/InfinitaryKitTests/LiveCardAlertTests.swift) and [Kotlin](../android/app/src/test/kotlin/com/orbist/app/LiveCardAlertsTest.kt). See also [iOS sample replies](../ios/Infinitary/InfinitaryKit/Tests/InfinitaryKitTests/PhoneSampleTests.swift), [Android annotations](../android/app/src/test/kotlin/com/orbist/app/CardNotesTest.kt) and [Android screen tests](../android/app/src/test/kotlin/com/orbist/app/PhoneScreensTest.kt).
 
+### Workspace journeys
+
+The [Android](../android/app/src/androidTest/kotlin/com/orbist/app/journeys/ConversationSampleJourney.kt) and [iOS](../ios/Infinitary/InfinitaryUITests/ConversationSampleTests.swift) sample scenarios use the app's own data. They open Conversation before the first send, follow a waiting question back to Home, filter the loaded rounds and restore separate project drafts. Neither needs `PHONE_TEST_HOME`. On Android enable the software keyboard to exercise sending while the keyboard is up.
+
+For Android, use a fresh disposable emulator in English. Set `ANDROID_SERIAL` to its explicit `emulator-<number>` serial. The final command **clears Orbist's app data on that emulator**. Run these commands from the repository root, using the [local build limiter](development.md#development-setup) where installed.
+
+```bash
+cargo build --locked -p orbist-headless
+android/gradlew -p android :app:assembleDebug :app:assembleDebugAndroidTest
+adb -s "${ANDROID_SERIAL:?}" install -r -t android/app/build/outputs/apk/debug/app-debug.apk
+adb -s "$ANDROID_SERIAL" install -r -t android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+adb -s "$ANDROID_SERIAL" shell am instrument -w \
+  -e class com.orbist.app.journeys.ConversationSampleJourney \
+  dev.orbist.android.test/androidx.test.runner.AndroidJUnitRunner
+scripts/test-android-workspace --serial "$ANDROID_SERIAL" --disposable-phone
+```
+
+The [live Android journey](../scripts/test-android-workspace) starts a private coordinator on loopback. It pairs, selects an empty project, sends a message, searches, disconnects and queues text. It restarts the phone process and reconnects repeatedly. The host's history must show each ask exactly once in the selected project and no copy of an unsent draft. The journey also steers, stops and continues a confined test program, then revokes the phone and checks access stays removed after relaunch. It opens the invitation link directly, so camera scanning still needs a separate check.
+
 ## Open journeys
 
 On both platforms, verify sample isolation. Scan once, confirm the computer and reject a reused code or mismatched identity. Exchange messages, answer a question and review an annotated reply after reconnecting. Rotate a narrow phone with the keyboard open and check that the composer and card actions stay reachable. Check alert opt-in, denial and opt-out with a new card. Revoke the phone and try to reconnect.

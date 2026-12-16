@@ -156,7 +156,7 @@ async fn a_suspended_computer_probes_its_current_path_on_wake() -> TestResult {
         .args(["--exact", NAME, "--nocapture", "--test-threads=1"])
         .env(PLAN, &plan)
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::inherit())
         .kill_on_drop(true)
         .spawn()?;
     let mut lines = BufReader::new(child.stdout.take().ok_or("no output")?).lines();

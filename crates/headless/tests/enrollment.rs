@@ -454,11 +454,19 @@ fn signal(running: &Running, signal: rustix::process::Signal) {
 }
 
 #[cfg(unix)]
-fn silent(running: &Running, prefix: &str, window: Duration) {
+fn silent(running: &Running, prefix: &str, since: u64, window: Duration) {
+    let current = |line: &str| {
+        line.strip_prefix(prefix)
+            .and_then(|generation| generation.parse::<u64>().ok())
+            .is_some_and(|generation| generation >= since)
+    };
+    if let Some(line) = running.skipped.borrow().iter().find(|line| current(line)) {
+        panic!("unexpected {line:?}");
+    }
     let deadline = Instant::now() + window;
     while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
         match running.lines.recv_timeout(remaining) {
-            Ok(line) => assert!(!line.starts_with(prefix), "unexpected {line:?}"),
+            Ok(line) => assert!(!current(&line), "unexpected {line:?}"),
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => return,
             Err(error) => panic!("the process stopped: {error}"),
         }
@@ -526,8 +534,13 @@ fn a_suspended_home_wakes_as_a_follower_and_never_takes_authority_back() {
     };
     let mut returned = Client::connect(&dir.join("desk"));
     refused_on_return(&mut returned);
-    silent(&home, "leading generation ", Duration::from_secs(5));
-    silent(&standby, "following generation ", Duration::from_secs(1));
+    silent(&home, "leading generation ", taken, Duration::from_secs(25));
+    silent(
+        &standby,
+        "following generation ",
+        taken,
+        Duration::from_secs(1),
+    );
     refused_on_return(&mut Client::connect(&dir.join("desk")));
     let mut leader = Client::connect(&dir.join("spare"));
     leader.view_after(&LocalRequest::View);

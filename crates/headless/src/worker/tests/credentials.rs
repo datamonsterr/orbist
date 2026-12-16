@@ -254,7 +254,7 @@ impl Member {
         fs::read_to_string(&self.launches).map_or(0, |log| log.lines().count())
     }
 
-    async fn refuses_directly(&mut self, run: &str, profile: Profile) -> TestResult {
+    fn refuses_directly(&mut self, run: &str, profile: Profile) -> TestResult {
         let before = self.launches();
         let order = self.order(run, profile);
         receive_batch(
@@ -331,6 +331,19 @@ async fn a_provider_token_stays_on_its_machine_and_only_the_reference_reaches_th
         Some(REFERENCE)
     );
     assert_eq!(leaks(root, &[&desk], &[DESK])?, Vec::<String>::new());
+    let planted = desk.state.join("planted");
+    fs::write(&planted, format!("prefix {DESK} suffix"))?;
+    let clean = desk.wire.len();
+    desk.wire.extend(DESK.as_bytes());
+    assert_eq!(
+        leaks(root, &[&desk], &[DESK])?,
+        [
+            format!("{DESK} in {}", planted.display()),
+            format!("{DESK} on the wire of {}", desk.node.0),
+        ]
+    );
+    fs::remove_file(planted)?;
+    desk.wire.truncate(clean);
 
     let mut desk = desk.restart(&mut fleet).await?;
     let advertised = desk.worker.poll(&mut desk.device, 2000)?;
@@ -379,9 +392,7 @@ async fn one_account_signed_in_on_two_machines_keeps_each_token_where_it_was_ent
     stranger.sync(&mut fleet, 1200).await?;
     let foreign = stranger.order("foreign", desk.profile.clone());
     assert!(fleet.coordinator.dispatch_order(foreign, &[]).is_err());
-    stranger
-        .refuses_directly("stranger", desk.profile.clone())
-        .await?;
+    stranger.refuses_directly("stranger", desk.profile.clone())?;
     assert_eq!(
         leaks(root, &[&desk, &laptop, &stranger], &[DESK, LAPTOP])?,
         Vec::<String>::new()
@@ -435,10 +446,10 @@ async fn renamed_unknown_and_legacy_references_never_reach_a_provider() -> TestR
                 .is_err(),
             "{run}"
         );
-        desk.refuses_directly(run, profile).await?;
+        desk.refuses_directly(run, profile)?;
     }
 
-    let mut legacy = Member::join(&mut fleet, root, "legacy", 6, None).await?;
+    let legacy = Member::join(&mut fleet, root, "legacy", 6, None).await?;
     let repo = fs::canonicalize(root.join("legacy").join("repo"))?;
     fs::create_dir_all(&legacy.state)?;
     fs::write(
@@ -461,10 +472,8 @@ async fn renamed_unknown_and_legacy_references_never_reach_a_provider() -> TestR
     let mut legacy = legacy.restart(&mut fleet).await?;
     legacy.sync(&mut fleet, 1100).await?;
     let advertised = legacy.worker.poll(&mut legacy.device, 1200)?;
-    assert!(advertised.profiles.is_empty());
-    legacy
-        .refuses_directly("legacy", legacy.profile.clone())
-        .await?;
+    assert_eq!(advertised.profiles, Vec::new());
+    legacy.refuses_directly("legacy", legacy.profile.clone())?;
     assert_eq!(
         leaks(root, &[&desk, &legacy], &[DESK])?,
         Vec::<String>::new()

@@ -71,21 +71,13 @@ impl ServerCertVerifier for Pinned {
             message,
             cert,
             signature,
-            &provider().signature_verification_algorithms,
+            &tls::provider().signature_verification_algorithms,
         )
     }
 
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
         vec![SignatureScheme::ECDSA_NISTP256_SHA256]
     }
-}
-
-#[allow(
-    deprecated,
-    reason = "the companion serves the ring provider, which has no post-quantum key exchange"
-)]
-fn provider() -> rustls::crypto::CryptoProvider {
-    rustls::crypto::ring::default_provider()
 }
 
 struct Invitation {
@@ -132,7 +124,7 @@ impl Phone {
 
     async fn connect(&self) -> Result<TlsStream<TcpStream>> {
         let cert = CertificateParams::new(vec!["phone".into()])?.self_signed(&self.key)?;
-        let config = ClientConfig::builder_with_provider(Arc::new(provider()))
+        let config = ClientConfig::builder_with_provider(Arc::new(tls::provider()))
             .with_safe_default_protocol_versions()?
             .dangerous()
             .with_custom_certificate_verifier(Arc::new(Pinned(self.pin.clone())))
@@ -352,6 +344,7 @@ async fn revoke_offline(state: &Path, pin: &str, captain_id: &str, lost_id: &str
     lost_queue.queue("takeover", Action::Revoke(captain_id.to_owned()))?;
     captain_queue.queue("notice", Action::NotifyOnReturn("desk".into()))?;
     captain_queue.queue("remove", Action::Revoke(lost_id.to_owned()))?;
+    captain_queue.queue("asked", Action::Ask("Written by the captain".into()))?;
     home.replay(&mut [&mut lost_queue, &mut captain_queue], 1, 10)?;
     home.replay(&mut [&mut lost_queue, &mut captain_queue], 1, 11)?;
     assert_eq!(captain_queue.status("remove"), Some(Status::Applied));
@@ -371,6 +364,10 @@ async fn revoke_offline(state: &Path, pin: &str, captain_id: &str, lost_id: &str
         home.update_offline(|authority| Ok(authority.return_alerts("desk")))?,
         Vec::<String>::new()
     );
+    assert_eq!(captain_queue.status("asked"), Some(Status::Applied));
+    let history = home.command("history")?.to_string();
+    assert!(history.contains("Written by the captain"));
+    assert!(!history.contains("Written by the lost phone"));
     Ok(())
 }
 
@@ -446,20 +443,28 @@ async fn phones_pair_from_link_files_talk_and_a_revoked_phone_stays_out() -> Res
     let phones = desk.run("list", Value::is_array).await?;
     assert_eq!(phones.as_array().map(Vec::len), Some(1));
     assert_eq!(phones[0]["id"], captain_id.as_str());
-    let history = desk.run("history", Value::is_array).await?;
-    assert!(!history.to_string().contains("Written by the lost phone"));
     let mut on_captain = captain.socket().await?;
     say(&mut on_captain, 1, "Still here").await?;
-    desk.run(&format!("remove {captain_id}"), Value::is_string)
-        .await?;
-    captain.refused().await?;
+    drop(on_captain);
     desk.quit().await?;
 
     let (home, _) = Host::bind(&state, "127.0.0.1:0".parse()?).await?;
+    let queue = tempfile::tempdir()?;
+    let mut returning = Outbox::open(queue.path(), &first.pin, &captain_id, &[3; 32])?;
+    returning.queue("notice-again", Action::NotifyOnReturn("desk".into()))?;
+    home.replay(&mut [&mut returning], 1, 20)?;
+    assert_eq!(returning.status("notice-again"), Some(Status::Applied));
+    home.command(&format!("remove {captain_id}"))?;
     assert_eq!(
         home.update_offline(|authority| Ok(authority.return_alerts("desk")))?,
         Vec::<String>::new(),
-        "a removed phone gets no alert after the computer returns again"
+        "a removed phone gets no alert when the computer returns"
     );
+    drop(home);
+
+    let (desk, addr) = Companion::start(&state, None).await?;
+    captain.at = addr;
+    captain.refused().await?;
+    desk.quit().await?;
     Ok(())
 }

@@ -327,7 +327,7 @@ impl<R: Route> KeyedTransport<R> {
             "KeyedTransport < R >::dial_stream is a deterministic or low-level step of the keyed transport wrapper and its owning caller records the resulting state change"
         );
         let handshake = async {
-            let name = ServerName::try_from(NAME).map_err(unusable)?;
+            let name = hello_name(&self.identity.device_name)?;
             let stream = self.connector.connect(name, stream).await?;
             let peer = self
                 .roster
@@ -379,6 +379,12 @@ impl<R: Route> KeyedTransport<R> {
             match self.roster.known(certificates, address) {
                 Ok(peer) => Ok(FramedConnection::new(peer, Box::new(stream) as Stream)),
                 Err(NetError::UnknownPeer(_)) => {
+                    let name = stream
+                        .get_ref()
+                        .1
+                        .server_name()
+                        .filter(|seen| *seen != NAME)
+                        .map(str::to_owned);
                     let key = certificates
                         .and_then(<[CertificateDer<'_>]>::first)
                         .and_then(|certificate| fingerprint_of(certificate).ok())
@@ -386,7 +392,7 @@ impl<R: Route> KeyedTransport<R> {
                     if explain {
                         explain_refusal(&mut stream).await;
                     }
-                    Err(NetError::Unpinned { address, key })
+                    Err(NetError::Unpinned { address, key, name })
                 }
                 Err(error) => Err(error),
             }
@@ -454,6 +460,31 @@ impl<R: Route> Transport for KeyedTransport<R> {
         let (stream, address) = self.listener.accept().await?;
         self.admit(Box::new(stream), address, true).await
     }
+}
+
+fn hello_name(device: &str) -> Result<ServerName<'static>, NetError> {
+    orbist_trace::skip!("Pure conversion of the device name into a TLS server name");
+    let label: String = device
+        .chars()
+        .map(|letter| {
+            let letter = letter.to_ascii_lowercase();
+            if letter.is_ascii_lowercase() || letter.is_ascii_digit() {
+                letter
+            } else {
+                '-'
+            }
+        })
+        .take(63)
+        .collect();
+    let label = label.trim_matches('-').to_owned();
+    let chosen = if label.is_empty() {
+        NAME.to_owned()
+    } else {
+        label
+    };
+    ServerName::try_from(chosen)
+        .or_else(|_| ServerName::try_from(NAME.to_owned()))
+        .map_err(unusable)
 }
 
 async fn explain_refusal<S: AsyncWrite + Unpin>(stream: &mut S) {

@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -221,10 +222,16 @@ class DebugTraceTest(unittest.TestCase):
         link.symlink_to(outside)
         subdir = self.trace_dir / f"{trace_d}.jsonl"
         subdir.mkdir()
+        old = time.time() - 120
+        for trace_id in (TRACE_A, TRACE_B):
+            os.utime(self.trace_dir / f"{trace_id}.jsonl", (old, old))
+        fresh = self.trace_dir / ("9" * 32 + ".jsonl")
+        fresh.touch()
 
         res = self.run_cli("--clean")
         self.assertEqual(res.returncode, 0, res.stderr)
-        self.assertEqual(res.stdout.strip(), "Removed 2 traces")
+        self.assertEqual(res.stdout.strip(), "Removed 2 traces; skipped 1 active")
+        self.assertTrue(fresh.exists())
         self.assertFalse((self.trace_dir / f"{TRACE_A}.jsonl").exists())
         self.assertFalse((self.trace_dir / f"{TRACE_B}.jsonl").exists())
         self.assertTrue(other.exists())
@@ -235,13 +242,13 @@ class DebugTraceTest(unittest.TestCase):
 
         res_again = self.run_cli("--clean", "--jsonl")
         self.assertEqual(res_again.returncode, 0, res_again.stderr)
-        self.assertEqual(json.loads(res_again.stdout), {"kind": "clean", "removed": 0})
+        self.assertEqual(json.loads(res_again.stdout), {"kind": "clean", "removed": 0, "skipped": 1})
 
     def test_clean_handles_missing_and_symlinked_dir_and_bad_args(self):
         missing = Path(self.temp.name) / "missing"
         res = self.run_cli("--clean", env=dict(os.environ, ORBIST_TRACE_DIR=str(missing)))
         self.assertEqual(res.returncode, 0, res.stderr)
-        self.assertEqual(res.stdout.strip(), "Removed 0 traces")
+        self.assertEqual(res.stdout.strip(), "Removed 0 traces; skipped 0 active")
 
         (self.trace_dir / f"{TRACE_A}.jsonl").write_text(row(TRACE_A, 1, 0, "a") + "\n", encoding="utf-8")
         dir_link = Path(self.temp.name) / "dir_link"

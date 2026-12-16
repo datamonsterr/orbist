@@ -140,6 +140,12 @@ fn forward(payload: &[u8]) -> io::Result<()> {
     if let Some(ts_ms) = frame.remove("ts_ms") {
         fields.insert("coordinator_ts_ms".to_owned(), ts_ms);
     }
+    if event == "trace.off" {
+        drop(writeln!(
+            io::stderr(),
+            "Orbist service tracing is off; start the service with --debug to collect its events"
+        ));
+    }
     orbist_trace::record(&event, Value::Object(fields));
     Ok(())
 }
@@ -253,6 +259,20 @@ mod tests {
         drop(subscription);
         assert!(next_matching(|| rx.try_recv(), |v| v["event"] == "trace.link.detached").is_some());
         assert_eq!(server.join().map_err(|_| "server panicked")??, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn forwards_trace_off() -> io::Result<()> {
+        let mut rx = orbist_trace::subscribe();
+        super::forward(br#"{"event":"trace.off","fields":{"reason":"service_not_debug"}}"#)?;
+        assert!(
+            next_matching(
+                || rx.try_recv(),
+                |v| v["event"] == "trace.off" && v["fields"]["reason"] == "service_not_debug"
+            )
+            .is_some()
+        );
         Ok(())
     }
 

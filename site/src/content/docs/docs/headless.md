@@ -8,7 +8,7 @@ A headless machine runs without the desktop window. Run `orbist --headless <SUBC
 | Subcommand | What it does |
 | --- | --- |
 | `coordinator` | Run the coordinator that issues pairing offers and assigns work. |
-| `worker` | Run a worker that joins a coordinator with a pairing token from `--join-file PATH`, `--join -` (stdin) or `ORBIST_JOIN`. |
+| `worker` | Run a worker that joins a coordinator with a pairing token from `--join-file PATH` or `--join -` (stdin). |
 | `standby` | Run a standby replica that follows the home coordinator. |
 | `witness` | Run a witness replica that follows the home coordinator. |
 | `service-unit` | Print a service unit that starts a headless command at boot. |
@@ -73,7 +73,7 @@ Both sides pin each other's key fingerprint. The offer carries the coordinator's
 
 1. On the worker, print its key fingerprint: `orbist --headless remote-key --state DIR`. Use the `--state` the worker will run with (default `~/.local/state/orbist/worker`, or `$XDG_STATE_HOME/orbist/worker`).
 2. On the coordinator, start with the pin and the offer: `orbist --headless coordinator --node lan --name desk --bind <LAN_IP> --port <PORT> --pin box=<FINGERPRINT> --offer box=worker`. Without the pin it fails with `missing --pin for box`, followed by the exact `remote-key` command to run.
-3. The coordinator prints `offer box <TOKEN>` and a ready-to-paste line starting `join box:` with the worker command, for example `orbist --headless worker --node lan --name box --join -`. Run it on the worker and paste the token at the prompt (stdin). Alternatives: `--join-file PATH` (on Unix, `chmod 600 PATH`; a file readable by group or others is refused) or the `ORBIST_JOIN` environment variable.
+3. The coordinator prints `offer box <TOKEN>` and a ready-to-paste line starting `join box:` with the worker command, for example `orbist --headless worker --node lan --name box --join -`. Run it on the worker and paste the token at the prompt (stdin). Alternative: `--join-file PATH`, a regular file of at most 4096 bytes. On Unix it must be owned by you and `chmod 600` (a file accessible by group or others is refused); symlinks are followed and the target is checked. On Windows its access rights are not checked.
 4. `--join TOKEN` still works but prints a warning: argv is visible to other local users and stored in shell history. The token is a single-use secret scoped to that device and role. Request a new offer if it leaks or expires.
 
 Adding an offer currently requires restarting the coordinator with the new `--offer`.

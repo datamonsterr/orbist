@@ -136,11 +136,13 @@ pub(crate) enum Command {
         #[command(flatten)]
         node: NodeArgs,
         #[arg(
-            help = "Pairing token from a coordinator offer, or - to read it from stdin; prefer --join-file or ORBIST_JOIN"
+            help = "Pairing token from a coordinator offer, or - to read it from stdin; prefer --join-file"
         )]
         #[arg(long, value_name = "PAIRING_TOKEN")]
         join: Option<String>,
-        #[arg(help = "Read the pairing token from a file that only its owner can read")]
+        #[arg(
+            help = "Read the pairing token from a regular file only its owner can access (at most 4096 bytes); on Windows its access rights are not checked"
+        )]
         #[arg(long, value_name = "PATH", conflicts_with = "join")]
         join_file: Option<PathBuf>,
         #[arg(help = "Enroll and sync once, then exit")]

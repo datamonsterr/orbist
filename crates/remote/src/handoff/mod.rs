@@ -69,6 +69,7 @@ impl HandoffRefusal {
 pub struct HandoffError {
     pub refusal: HandoffRefusal,
     pub detail: String,
+    pub busy: Vec<String>,
 }
 
 impl HandoffError {
@@ -79,6 +80,7 @@ impl HandoffError {
         Self {
             refusal,
             detail: detail.into(),
+            busy: Vec::new(),
         }
     }
 }

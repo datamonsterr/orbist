@@ -8,7 +8,7 @@ A headless machine runs without the desktop window. Run `orbist --headless <SUBC
 | Subcommand | What it does |
 | --- | --- |
 | `coordinator` | Run the coordinator that issues pairing offers and assigns work. |
-| `worker` | Run a worker that joins a coordinator with `--join PAIRING_TOKEN`. |
+| `worker` | Run a worker that joins a coordinator with a pairing token from `--join-file PATH` or `--join -` (stdin). |
 | `standby` | Run a standby replica that follows the home coordinator. |
 | `witness` | Run a witness replica that follows the home coordinator. |
 | `service-unit` | Print a service unit that starts a headless command at boot. |
@@ -27,7 +27,7 @@ Put the active coordinator on an always-on Linux server or spare Mac. Keep files
 
 ## Install on Unix
 
-The Unix installer requires `curl`, Python 3 and either `sha256sum` or `shasum`. If Python 3 is missing, run the command for your system.
+The Unix installer requires `curl`, `tar`, `awk` and either `sha256sum` or `shasum`. Older releases without `update-manifest.txt` also require `python3`. To install it, run the command for your system.
 
 - Debian/Ubuntu — `sudo apt-get install -y python3`
 - Fedora/RHEL — `sudo dnf install -y python3`
@@ -43,7 +43,7 @@ curl -fsSL https://datamonsterr.github.io/orbist/install.sh | sh -s -- --headles
 
 ## Start at boot
 
-Generate a service unit with `orbist --headless service-unit --platform <linux|macos|windows> <ARGUMENTS>...`, where `<ARGUMENTS>...` is the headless subcommand and its flags (for example `coordinator` or `worker --join PAIRING_TOKEN`). It prints the unit to stdout and the save and enable commands to stderr.
+Generate a service unit with `orbist --headless service-unit --platform <linux|macos|windows> <ARGUMENTS>...`, where `<ARGUMENTS>...` is the headless subcommand and its flags (for example `coordinator` or `worker --join-file PATH`). It prints the unit to stdout and the save and enable commands to stderr.
 
 On Linux, run the service under a dedicated user with systemd:
 
@@ -66,6 +66,17 @@ If the Linux service stops, inspect `systemctl --user status orbist.service` and
 1. Connect both machines to the intended tailnet. In Devices, check the target identity and choose its role and [trust profile](../settings/).
 2. Copy the single-use join command to the intended machine. Its credential is scoped to that device and role. Keep it private.
 3. Confirm the pinned identity and applied settings before assigning work. If enrollment fails, request a fresh credential.
+
+## Pair over a LAN
+
+Both sides pin each other's key fingerprint. The offer carries the coordinator's key, so the worker needs no `--pin` for the coordinator.
+
+1. On the worker, print its key fingerprint: `orbist --headless remote-key --state DIR`. Use the `--state` the worker will run with (default `~/.local/state/orbist/worker`, or `$XDG_STATE_HOME/orbist/worker`).
+2. On the coordinator, start with the pin and the offer: `orbist --headless coordinator --node lan --name desk --bind <LAN_IP> --port <PORT> --pin box=<FINGERPRINT> --offer box=worker`. Without the pin it fails with `missing --pin for box`, followed by the exact `remote-key` command to run.
+3. The coordinator prints `offer box <TOKEN>` and a ready-to-paste line starting `join box:` with the worker command, for example `orbist --headless worker --node lan --name box --join -`. Run it on the worker and paste the token at the prompt (stdin). Alternative: `--join-file PATH`, a regular file of at most 4096 bytes. On Unix it must be owned by you and `chmod 600` (a file accessible by group or others is refused); symlinks are followed and the target is checked. On Windows its access rights are not checked.
+4. `--join TOKEN` still works but prints a warning: argv is visible to other local users and stored in shell history. The token is a single-use secret scoped to that device and role. Request a new offer if it leaks or expires.
+
+Adding an offer currently requires restarting the coordinator with the new `--offer`.
 
 ## Close the laptop
 

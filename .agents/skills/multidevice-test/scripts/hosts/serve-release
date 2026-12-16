@@ -407,6 +407,13 @@ def main(argv: list[str] | None = None) -> None:
     manifest_path = serve_dir / "update-manifest.json"
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 
+    lines = [f"orbist-manifest {manifest['schemaVersion']} {manifest['channel']} {manifest['version']}"]
+    lines.extend(
+        f"{a['os']} {a['arch']} {a.get('kind', 'desktop')} {a['sha256']} {a['url']}"
+        for a in manifest["artifacts"]
+    )
+    manifest_path.with_suffix(".txt").write_bytes(("\n".join(lines) + "\n").encode("ascii"))
+
     manifest_url = f"{base_url}/update-manifest.json"
     if not args.no_serve and not args.base_url:
         start_tailscale_serve(serve_dir, manifest_url)

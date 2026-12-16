@@ -50,6 +50,7 @@ const DRIVER_DISCOVERY: &str = "driver-discovery";
 const CAPABILITIES: &[&str] = &[
     DRIVER_DISCOVERY,
     orbist_protocol::workload::EXECUTION,
+    orbist_protocol::workload::BUSY_CHECKOUT,
     "assignment",
     "heartbeat",
     "reconcile",

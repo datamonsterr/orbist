@@ -151,7 +151,10 @@ impl From<RestoreError> for HandoffError {
     fn from(error: RestoreError) -> Self {
         orbist_trace::skip!("Pure error conversion");
         match error {
-            RestoreError::Busy(busy) => Self::new(HandoffRefusal::WorkspaceBusy, busy.to_string()),
+            RestoreError::Busy(busy) => Self {
+                busy: busy.runs.clone(),
+                ..Self::new(HandoffRefusal::WorkspaceBusy, busy.to_string())
+            },
             RestoreError::Refused(error) => error,
         }
     }

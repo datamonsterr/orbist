@@ -197,11 +197,11 @@ jobs:
             targets=(--artifacts-json "$RUNNER_TEMP/artifacts.json")
           fi
           python3 scripts/release-notes.py manifest --version "$VERSION" --channel "$CHANNEL" \
-            "${targets[@]}" --out dist/update-manifest.json
+            "${targets[@]}" --out dist/update-manifest.json --sidecar-out dist/update-manifest.txt
           git archive --format=tar.gz --prefix="orbist-$VERSION/" --output="dist/orbist-$VERSION-source.tar.gz" "$GITHUB_SHA"
           cd dist
           tar -tzf "orbist-$VERSION-source.tar.gz" > /dev/null
-          sha256sum orbist-* update-manifest.json > SHA256SUMS
+          sha256sum orbist-* update-manifest.json update-manifest.txt > SHA256SUMS
           sha256sum --check SHA256SUMS
       - name: Verify the assembled source and every advertised archive
         env:
@@ -237,7 +237,7 @@ jobs:
             sudo apt-get update -q && sudo apt-get install -y -q minisign
             key=$(mktemp)
             printf '%s\n' "$MINISIGN_SECRET_KEY" > "$key"
-            for file in ./*.tar.gz ./*.zip update-manifest.json; do
+            for file in ./*.tar.gz ./*.zip update-manifest.json update-manifest.txt; do
               printf '%s\n' "$MINISIGN_PASSWORD" | minisign -S -s "$key" -m "$file"
               signatures+=("$file.minisig")
             done
@@ -251,4 +251,4 @@ jobs:
           [[ $current == "$GITHUB_SHA" ]] || { echo "::error::Release tag moved"; exit 1; }
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "$GITHUB_REF_NAME" --notes-file RELEASE_NOTES.md "${flags[@]}" \
-            ./*.tar.gz ./*.zip SHA256SUMS update-manifest.json "${signatures[@]}"
+            ./*.tar.gz ./*.zip SHA256SUMS update-manifest.json update-manifest.txt "${signatures[@]}"

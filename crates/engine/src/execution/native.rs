@@ -705,6 +705,141 @@ pub struct CutOff {
     pub resets_at: Option<u64>,
 }
 
+const CODEX_SHARING_LIMITS: [&str; 2] = [
+    "subscription_sharing_usage_limit_exceeded",
+    "subscription_sharing_workplace_individual_usage_limit_exceeded",
+];
+
+fn codex_sharing_limit(value: &Value) -> bool {
+    orbist_trace::skip!("Pure check of a Codex error code; the raw payload is not traced");
+    let parsed = value
+        .as_str()
+        .and_then(|text| serde_json::from_str::<Value>(text).ok());
+    let value = parsed.as_ref().unwrap_or(value);
+    let error = value.get("error").unwrap_or(value);
+    error
+        .get("code")
+        .unwrap_or(error)
+        .as_str()
+        .is_some_and(|code| CODEX_SHARING_LIMITS.contains(&code))
+}
+
+fn codex_limit_reset(limits: &Value, now: u64) -> Option<u64> {
+    orbist_trace::skip!("Pure reading of a Codex rate-limit snapshot");
+    let individual = &limits["individualLimit"];
+    let mut reset = None;
+    for (window, used) in [
+        (
+            &limits["primary"],
+            limits["primary"]["usedPercent"].as_f64(),
+        ),
+        (
+            &limits["secondary"],
+            limits["secondary"]["usedPercent"].as_f64(),
+        ),
+        (
+            individual,
+            individual["remainingPercent"]
+                .as_f64()
+                .map(|left| 100.0 - left),
+        ),
+    ] {
+        if used.is_none_or(|used| used < 100.0) {
+            continue;
+        }
+        let at = window["resetsAt"].as_u64()?;
+        if at > now {
+            reset = reset.max(Some(at));
+        }
+    }
+    reset
+}
+
+const MONTHS: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+
+fn codex_message_reset(message: &str, now: jiff::Timestamp) -> Option<u64> {
+    orbist_trace::skip!("Pure parsing of Codex reset text; the message is not traced");
+    let lower = message.to_ascii_lowercase();
+    let start = lower.find("try again at ")? + "try again at ".len();
+    let rest = message.get(start..)?;
+    let text = &rest[..rest.find('.')?];
+    let mut words: Vec<&str> = text.split_whitespace().collect();
+    let meridiem = words.pop()?;
+    let (hour, minute) = words.pop()?.split_once(':')?;
+    if minute.len() != 2 {
+        return None;
+    }
+    let (hour, minute) = (hour.parse::<i8>().ok()?, minute.parse::<i8>().ok()?);
+    if !(1..=12).contains(&hour) || !(0..60).contains(&minute) {
+        return None;
+    }
+    let hour = hour % 12
+        + match meridiem {
+            "AM" => 0,
+            "PM" => 12,
+            _ => return None,
+        };
+    let zone = jiff::tz::TimeZone::system();
+    let date = match words.as_slice() {
+        [] => now.to_zoned(zone.clone()).date(),
+        [month, day, year] => {
+            let month = MONTHS.iter().position(|name| name == month)?;
+            let day = day
+                .strip_suffix(',')?
+                .trim_end_matches(char::is_alphabetic)
+                .parse()
+                .ok()?;
+            jiff::civil::Date::new(year.parse().ok()?, i8::try_from(month + 1).ok()?, day).ok()?
+        }
+        _ => return None,
+    };
+    let resets_at = zone
+        .to_ambiguous_timestamp(date.at(hour, minute, 0, 0))
+        .later()
+        .ok()?
+        .as_second()
+        .checked_add(60)?;
+    (resets_at > now.as_second()).then_some(resets_at.unsigned_abs())
+}
+
+fn codex_cut_off(error: &Value, limits: &Value) -> Option<CutOff> {
+    orbist_trace::skip!("Pure classification of a Codex error payload; the caller records it");
+    let info = &error["codexErrorInfo"];
+    let code = info
+        .as_str()
+        .or_else(|| info.as_object()?.keys().next().map(String::as_str));
+    let sharing = codex_sharing_limit(error)
+        || [&error["message"], &error["additionalDetails"]]
+            .into_iter()
+            .any(|text| {
+                codex_sharing_limit(text)
+                    || text.as_str().is_some_and(|text| {
+                        text.contains("has reached their Subscription Sharing usage limit")
+                    })
+            });
+    let cause = match code {
+        _ if sharing => Cause::Quota,
+        Some("usageLimitExceeded") => Cause::Quota,
+        Some("rateLimitExceeded") => Cause::RateLimit,
+        _ if info["responseTooManyFailedAttempts"]["httpStatusCode"] == 429 => Cause::RateLimit,
+        _ => return None,
+    };
+    let now = jiff::Timestamp::now();
+    let resets_at = if sharing {
+        None
+    } else {
+        codex_limit_reset(limits, now.as_second().unsigned_abs())
+            .or_else(|| codex_message_reset(error["message"].as_str()?, now))
+    };
+    Some(CutOff {
+        cause,
+        pool: "codex".into(),
+        resets_at,
+    })
+}
+
 fn failure(harness: Harness, error: &Value) -> DriveError {
     orbist_trace::skip!(
         "Pure classification of a provider error payload; the raw payload is not traced"
@@ -733,11 +868,17 @@ fn failure(harness: Harness, error: &Value) -> DriveError {
     {
         return DriveError::Suspended;
     }
-    classify_failure(harness, error)
+    match harness {
+        Harness::Codex => codex_cut_off(error, &Value::Null)
+            .map_or_else(|| provider_failure(harness, error), DriveError::CutOff),
+        _ => provider_failure(harness, error),
+    }
 }
 
-fn classify_failure(harness: Harness, error: &Value) -> DriveError {
-    orbist_trace::skip!("Pure provider error classification without logging raw errors");
+fn provider_failure(harness: Harness, error: &Value) -> DriveError {
+    orbist_trace::skip!(
+        "Pure classification of a provider error payload; the raw payload is not traced"
+    );
     let mut signed_out = false;
     for value in [
         error,
@@ -917,6 +1058,7 @@ fn codex(wire: &mut impl Wire, opening: &Opening<'_>, text: &str) -> Result<Turn
     let mut reply = String::new();
     let mut tokens = 0_u64;
     let mut items = HashMap::new();
+    let mut limits = json!({});
     loop {
         let message = rpc(wire)?;
         let params = &message["params"];
@@ -952,6 +1094,16 @@ fn codex(wire: &mut impl Wire, opening: &Opening<'_>, text: &str) -> Result<Turn
             Some("item/agentMessage/delta") => {
                 reply.push_str(message["params"]["delta"].as_str().unwrap_or_default());
             }
+            Some("account/rateLimits/updated") => {
+                let update = &params["rateLimits"];
+                if update["limitId"].as_str().is_none_or(|id| id == "codex")
+                    && let Some(fields) = update.as_object()
+                {
+                    for (key, value) in fields {
+                        limits[key] = value.clone();
+                    }
+                }
+            }
             Some("turn/completed") => {
                 let turn = &message["params"]["turn"];
                 return if turn["status"] == "completed" {
@@ -961,7 +1113,10 @@ fn codex(wire: &mut impl Wire, opening: &Opening<'_>, text: &str) -> Result<Turn
                         tokens,
                     })
                 } else {
-                    Err(failure(Harness::Codex, &turn["error"]))
+                    Err(codex_cut_off(&turn["error"], &limits).map_or_else(
+                        || provider_failure(Harness::Codex, &turn["error"]),
+                        DriveError::CutOff,
+                    ))
                 };
             }
             _ => {}

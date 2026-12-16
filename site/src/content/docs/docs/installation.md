@@ -22,7 +22,7 @@ Run `target/debug/orbist` after building. Linux builds need the desktop librarie
 
 ### macOS, Linux and WSL
 
-The Unix installer requires `curl`, Python 3 and either `sha256sum` or `shasum`. If Python 3 is missing, run the command for your system.
+The Unix installer requires `curl`, `tar`, `awk` and either `sha256sum` or `shasum`. Older releases without `update-manifest.txt` also require `python3`. To install it, run the command for your system.
 
 - Debian/Ubuntu — `sudo apt-get install -y python3`
 - Fedora/RHEL — `sudo dnf install -y python3`
@@ -48,7 +48,7 @@ irm https://datamonsterr.github.io/orbist/install.ps1 | iex
 
 Pass `--headless` to skip the desktop, `--yes` to skip confirmation (required when no terminal is available, such as CI or SSH without a TTY), and `--channel stable` or `--channel alpha` to select an [update channel](../updates/). Alpha needs an explicit version such as `--channel alpha --version v1.1.0-alpha.1`. On Unix, `install.sh` installs to `~/.local/bin/orbist` by default. PowerShell uses `-Channel`, `-Version`, `-Headless` and `-Yes`.
 
-For an always-on Unix machine, check that `curl`, Python 3 and either `sha256sum` or `shasum` are available, then run
+For an always-on Unix machine, check that `curl`, `tar`, `awk` and either `sha256sum` or `shasum` are available, then run
 
 ```sh
 curl -fsSL https://datamonsterr.github.io/orbist/install.sh | sh -s -- --headless --yes

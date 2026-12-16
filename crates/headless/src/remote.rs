@@ -1863,6 +1863,14 @@ mod tests {
     use orbist_remote::paths::{REOPEN_BURST, RouteClass, retry_delay};
     use std::sync::atomic::AtomicUsize;
 
+    #[cfg(unix)]
+    mod sleep;
+
+    #[cfg(not(unix))]
+    #[test]
+    #[ignore = "pausing the computer process needs SIGSTOP and SIGCONT, which Windows lacks; the in-process wake tests still run"]
+    fn a_suspended_computer_probes_its_current_path_on_wake() {}
+
     fn test_view(marker: &str) -> LocalView {
         LocalView {
             fleet: FleetView {
@@ -1984,12 +1992,18 @@ mod tests {
     type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
     async fn setup_relay_harness() -> TestResult<RelayTestHarness> {
-        setup_harness(None).await
+        setup_harness(None, DeviceKey::generate()?).await
     }
 
     async fn scripted_home() -> TestResult<(RelayTestHarness, mpsc::UnboundedReceiver<HomeLine>)> {
+        scripted_home_for(DeviceKey::generate()?).await
+    }
+
+    async fn scripted_home_for(
+        client_key: DeviceKey,
+    ) -> TestResult<(RelayTestHarness, mpsc::UnboundedReceiver<HomeLine>)> {
         let (tx, rx) = mpsc::unbounded_channel();
-        Ok((setup_harness(Some(tx)).await?, rx))
+        Ok((setup_harness(Some(tx), client_key).await?, rx))
     }
 
     async fn next_request(
@@ -2031,9 +2045,9 @@ mod tests {
 
     async fn setup_harness(
         scripted: Option<mpsc::UnboundedSender<HomeLine>>,
+        client_key: DeviceKey,
     ) -> TestResult<RelayTestHarness> {
         let home_key = DeviceKey::generate()?;
-        let client_key = DeviceKey::generate()?;
         let home_pin = home_key.fingerprint()?;
         let client_pin = client_key.fingerprint()?;
         let home_identity = keyed(&home_pin, "home");

@@ -659,6 +659,16 @@ async fn unread_text_ask_survives_restart_and_its_retry_lands_once_in_its_projec
     let held = before[0].clone();
     assert_eq!(held["title"], TEXT);
     assert_eq!(held["projectId"], json!(garden), "the ask went to Garden");
+    let thread = reader
+        .thread(json!({"projectId":garden,"limit":50}))
+        .await?;
+    assert_eq!(said(&thread), [TEXT], "Garden's history holds the ask once");
+    let round = thread["rounds"][0].clone();
+    assert!(round["id"].is_string(), "the round has an id");
+    assert!(
+        round["at"].as_u64().is_some_and(|at| at > 0),
+        "the coordinator recorded when the ask arrived"
+    );
     drop(reader);
     drop(local);
     drop(home);
@@ -688,25 +698,25 @@ async fn unread_text_ask_survives_restart_and_its_retry_lands_once_in_its_projec
     }
     let view = local.view_after(&LocalRequest::View);
     assert_eq!(crew(&view), [TEXT], "the coordinator holds one task");
-    let garden_rounds = said(&line.thread(json!({"projectId":garden,"limit":50})).await?);
-    assert_eq!(garden_rounds, [TEXT], "Garden's history holds the ask once");
+    let thread = line.thread(json!({"projectId":garden,"limit":50})).await?;
+    assert_eq!(said(&thread), [TEXT], "Garden's history holds the ask once");
+    for field in ["id", "at"] {
+        assert_eq!(
+            thread["rounds"][0][field], round[field],
+            "the round's {field} changed across restart"
+        );
+    }
     let sky_rounds = said(&line.thread(json!({"projectId":sky,"limit":50})).await?);
     assert!(
         sky_rounds.is_empty(),
         "Observatory's history holds no Garden ask"
     );
     let garden_turn = line
-        .read(
-            "inf:conversation:last-turn",
-            json!([{"focusedProjectId":garden}]),
-        )
+        .read("inf:conversation:last-turn", json!([{"projectId":garden}]))
         .await?;
     assert_eq!(garden_turn["you"], TEXT, "Garden's last turn is the ask");
     let sky_turn = line
-        .read(
-            "inf:conversation:last-turn",
-            json!([{"focusedProjectId":sky}]),
-        )
+        .read("inf:conversation:last-turn", json!([{"projectId":sky}]))
         .await?;
     assert!(
         !sky_turn.to_string().contains(TEXT),

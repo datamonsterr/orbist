@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+set -euo pipefail
+root=$(mktemp -d)
+trap 'rm -rf "$root"' EXIT
+script=$(dirname "$0")/install-tailscale-worker
+sed "s|/home/coder|$root/home/coder|g" "$script" >"$root/setup"
+cd "$root"
+mkdir bin home
+for cmd in jq mktemp rm; do ln -s "$(command -v "$cmd")" "bin/$cmd"; done
+
+cat >fake <<'FAKE'
+#!/bin/bash
+set -eu
+cmd=${0##*/}
+echo "$cmd $*" >>calls
+case "$cmd" in
+    id) case "$*" in
+        -u) echo 0 ;;
+        '-u coder') echo 1001 ;;
+        '-Gn coder') echo coder ;;
+        *) exit 1 ;;
+    esac ;;
+    getent) [[ $scenario == collision ]] || exit 2 ;;
+    curl)
+        [[ $* == *"https://tailscale.com/install.sh -o "* ]]
+        echo fake >"${!#}" ;;
+    sh) /bin/ln -s ../fake bin/tailscale ;;
+    systemctl|useradd) ;;
+    sudo)
+        [[ $LC_ALL == C && $* == '-n -l -U coder' ]]
+        case $scenario in
+            privileged) echo 'User coder may run the following commands on localhost:'; exit 0 ;;
+            sudo-warning) echo 'sudo: policy error' >&2 ;;
+            sudo-other) echo 'User other is not allowed to run sudo on localhost.'; exit 1 ;;
+        esac
+        echo 'User coder is not allowed to run sudo on localhost.'
+        if [[ $scenario == sudo-zero ]]; then exit 0; fi
+        if [[ $scenario == sudo-error ]]; then exit 2; fi
+        exit 1 ;;
+    tailscale)
+        case "$*" in
+            'status --json')
+                if [[ -e joined ]]; then
+                    tag=worker online=true
+                    if [[ $scenario == wrong ]]; then tag=other; fi
+                    if [[ $scenario == offline ]]; then online=false; fi
+                    printf '{"BackendState":"Running","Self":{"Online":%s,"Tags":["tag:%s"],"TailscaleIPs":["100.64.0.7"]}}\n' "$online" "$tag"
+                elif [[ $scenario == enrolled ]]; then
+                    echo '{"BackendState":"Running"}'
+                else
+                    echo '{"BackendState":"NeedsLogin"}'
+                fi ;;
+            'switch --list --json')
+                if [[ $scenario == profile ]]; then echo '[{}]'; else echo '[]'; fi ;;
+            'up --auth-key=file:/dev/stdin --ssh=false --timeout=60s')
+                read -r secret </dev/stdin
+                [[ $secret == tskey-auth-"offline-$nonce" ]]
+                echo "$secret" >&2
+                if [[ $scenario == timeout ]]; then exit 124; fi
+                : >joined ;;
+            'set --ssh') [[ -f joined ]] ;;
+            *) exit 1 ;;
+        esac ;;
+    *) exit 1 ;;
+esac
+FAKE
+chmod +x fake
+for cmd in id getent curl sh systemctl useradd sudo; do ln -s ../fake "bin/$cmd"; done
+ln -s "$(command -v timeout)" bin/timeout
+nonce=$RANDOM-$RANDOM
+key=tskey-auth-offline-$nonce
+for scenario in install installed sudo-zero enrolled profile collision wrong offline timeout privileged sudo-warning sudo-other sudo-error; do
+    rm -f joined calls
+    rc=0
+    printf %s "$key" | env -i PATH="$root/bin" TMPDIR="$root" scenario="$scenario" nonce="$nonce" \
+        /bin/bash -x setup >output 2>&1 || rc=$?
+    if grep -rqF -f <(printf '%s\n' "$key") .; then echo "Secret leaked in $scenario"; exit 1; fi
+    if [[ $scenario != install ]] && grep -q '^curl ' calls; then exit 1; fi
+    case $scenario in
+        install|installed|sudo-zero)
+            (( rc == 0 ))
+            grep -q 'ssh coder@100.64.0.7' output
+            grep -q '^tailscale set --ssh$' calls
+            grep -q '^useradd -m -U .* coder$' calls ;;
+        *)
+            (( rc != 0 ))
+            if grep -q '^tailscale set ' calls; then exit 1; fi
+            case $scenario in
+                enrolled|profile|collision) if grep -q '^tailscale up ' calls; then exit 1; fi ;;
+                *) grep -q '^tailscale up ' calls ;;
+            esac
+            case $scenario in
+                privileged|sudo-*) grep -q '^sudo -n -l -U coder$' calls ;;
+                *) if grep -q '^useradd ' calls; then exit 1; fi ;;
+            esac ;;
+    esac
+    echo "ok $scenario"
+done

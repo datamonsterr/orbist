@@ -2311,6 +2311,44 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn approved_snapshot_closes_revoked_session_without_reply() -> TestResult {
+        let home = setup_relay_harness().await?;
+        let client = direct_client(&home);
+        let mut live = client.dial().await?;
+        send(&mut live.connection, &LocalRequest::View).await?;
+        assert!(matches!(
+            receive::<LocalReply>(&mut live.connection).await?,
+            LocalReply::View(_)
+        ));
+        home.roles.write().unwrap().clear();
+        send(&mut live.connection, &SnapshotRequest::Pull).await?;
+        assert!(
+            tokio::time::timeout(Duration::from_secs(5), receive_bytes(&mut live.connection))
+                .await?
+                .is_err()
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn approved_snapshot_rejects_unsequenced_files() -> TestResult {
+        let (home, mut incoming) = scripted_home().await?;
+        let client = direct_client(&home);
+        let pull = tokio::spawn(async move { client.pull_snapshot().await });
+        let mut line = tokio::time::timeout(Duration::from_secs(5), incoming.recv())
+            .await?
+            .ok_or("missing snapshot request")?;
+        let _: SnapshotRequest = receive(&mut line).await?;
+        send(
+            &mut line,
+            &BTreeMap::from([(".orbist/config.toml", "version=1")]),
+        )
+        .await?;
+        assert_eq!(pull.await?.unwrap_err().kind(), io::ErrorKind::InvalidData);
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn approved_snapshot_uses_private_transport_and_checks_live_roles() -> TestResult {
         let home = setup_relay_harness().await?;
         let direct = direct_client(&home);

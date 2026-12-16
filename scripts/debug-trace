@@ -10,6 +10,7 @@ import os
 import re
 import stat
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -190,14 +191,16 @@ def clean_traces(trace_dir: Path, as_jsonl: bool) -> int:
         check_dir(trace_dir)
     except FileNotFoundError:
         if as_jsonl:
-            emit_jsonl({"kind": "clean", "removed": 0})
+            emit_jsonl({"kind": "clean", "removed": 0, "skipped": 0})
         else:
-            print("Removed 0 traces")
+            print("Removed 0 traces; skipped 0 active")
         return 0
     except (OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
 
+    cutoff = time.time() - 60
+    skipped = 0
     removed = 0
     errors = 0
     with os.scandir(trace_dir) as it:
@@ -206,6 +209,9 @@ def clean_traces(trace_dir: Path, as_jsonl: bool) -> int:
                 continue
             try:
                 if e.is_symlink() or not e.is_file(follow_symlinks=False):
+                    continue
+                if e.stat(follow_symlinks=False).st_mtime > cutoff:
+                    skipped += 1
                     continue
                 os.unlink(e.path)
                 removed += 1
@@ -216,10 +222,10 @@ def clean_traces(trace_dir: Path, as_jsonl: bool) -> int:
                 errors += 1
 
     if as_jsonl:
-        emit_jsonl({"kind": "clean", "removed": removed})
+        emit_jsonl({"kind": "clean", "removed": removed, "skipped": skipped})
     else:
         noun = "trace" if removed == 1 else "traces"
-        print(f"Removed {removed} {noun}")
+        print(f"Removed {removed} {noun}; skipped {skipped} active")
     return 1 if errors else 0
 
 
@@ -373,7 +379,7 @@ def main(argv: list[str] | None = None) -> int:
     modes = p.add_mutually_exclusive_group()
     modes.add_argument("--list", action="store_true", dest="list_traces", help="List local trace IDs")
     modes.add_argument("--summary", action="store_true", help="Show findings without event fields")
-    modes.add_argument("--clean", action="store_true", help="Delete all local trace files")
+    modes.add_argument("--clean", action="store_true", help="Delete local trace files last written at least a minute ago")
     p.add_argument("--jsonl", action="store_true", help="Print machine-readable JSON Lines")
     p.add_argument("--gap-ms", type=int, default=1000, help="Highlight gaps of at least this many ms")
     args = p.parse_args(argv)

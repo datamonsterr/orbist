@@ -563,7 +563,7 @@
         {
           id: "t3", key: "BCN-4", home: "beacon", project: null, state: "working", agent: "Claude",
           title: "Verify local build script flags",
-          note: "Running on Beacon without phone task-action capabilities.",
+          note: "Checking the build options on Beacon.",
           checkpoint: "1 of 2",
           files: [
             "scripts/build.sh · Build flag check"
@@ -830,15 +830,15 @@
     let html = "";
     if (state.conn === "offline") {
       const offlineDetail = canQueueOffline()
-        ? "Cached history is readable. Text asks can be queued; decisions and photos stay unavailable until reconnect."
+        ? "You can read saved history and queue text. Reconnect to send photos or answer a card."
         : (state.sampleMode
-          ? "Cached history is readable. Offline queueing is unavailable in the local sample; decisions and photos stay unavailable until reconnect."
-          : `Cached history is readable. ${esc(home.name)} doesn’t support queued asks; decisions and photos stay unavailable until reconnect.`);
+          ? "You can read saved history. The sample can’t queue asks."
+          : `You can read saved history. ${esc(home.name)} doesn’t support queued asks. Reconnect to send or reply.`);
       html += `<div class="banner"><strong>${esc(home.name)} is out of reach</strong><span class="sec">${offlineDetail}</span></div>`;
     } else if (state.conn === "untrusted") {
       html += `<div class="banner danger">
         <strong>${esc(home.name)}’s identity changed</strong>
-        <span class="sec">Cannot verify ${esc(home.name)}. Held asks will not be forwarded. On your computer, choose Add a phone to re-pair (or reconnect only if the original pinned identity verifies).</span>
+        <span class="sec">Your pending asks won’t be sent again. Reconnect to the original computer or choose Add a phone on your computer to pair again.</span>
         <div class="untrusted-actions">
           <button class="btn primary" id="untrusted-scan-qr" type="button">Scan QR code</button>
           <button class="btn" id="untrusted-paste-link" type="button">Paste invite link</button>

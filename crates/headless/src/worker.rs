@@ -93,6 +93,9 @@ pub(crate) struct Worker {
 
 impl Worker {
     pub(crate) fn open(directory: &Path, programs: &Programs, node: &NodeKey) -> io::Result<Self> {
+        orbist_trace::skip!(
+            "Worker::open is a storage helper and its caller records the resulting transition"
+        );
         ensure_private_dir(directory)?;
         let state = read_json::<PersistedState>(&directory.join(STATE_FILE))?.unwrap_or_default();
         let runs = state
@@ -126,10 +129,12 @@ impl Worker {
     }
 
     pub(crate) fn repository(&self, profile: &Profile) -> io::Result<PathBuf> {
+        orbist_trace::skip!("Resolves the repository path and records nothing");
         config::authorize_profile(&self.directory, profile).map(|(repo, _)| repo)
     }
 
     pub(crate) fn workspace(&self, source: &AttemptRef) -> io::Result<PathBuf> {
+        orbist_trace::skip!("Resolves the workspace path and records nothing");
         let entry = self
             .runs
             .get(source)
@@ -160,6 +165,7 @@ impl Worker {
     }
 
     fn pool_available(&self, profile: &Profile) -> io::Result<bool> {
+        orbist_trace::skip!("Reads pool capacity and records nothing");
         let pool = if profile.driver == "agy" {
             "antigravity"
         } else {
@@ -175,6 +181,9 @@ impl Worker {
     }
 
     pub(crate) fn poll(&mut self, device: &mut Device, now_ms: u64) -> io::Result<Poll> {
+        orbist_trace::skip!(
+            "Frequent worker loop poll; real transitions are traced in the handlers it calls"
+        );
         self.last_now_ms = now_ms;
         let mut dirty = self.reconcile_orphans(device)?;
         dirty |= self.drain_updates(device)?;
@@ -207,6 +216,9 @@ impl Worker {
     }
 
     pub(crate) fn receive(&mut self, device: &mut Device, batch: Batch) -> io::Result<()> {
+        orbist_trace::skip!(
+            "Receives orders over the coordinator link, and handle_order traces each order"
+        );
         if device.authenticated_generation() != Some(batch.generation) {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
@@ -273,6 +285,7 @@ impl Worker {
     }
 
     pub(crate) fn awaiting_launch(&self) -> bool {
+        orbist_trace::skip!("Reads whether any run awaits launch");
         self.runs.values().any(|entry| entry.prepared.is_some())
     }
 
@@ -282,6 +295,7 @@ impl Worker {
         order: Order,
         stopped_in_batch: bool,
     ) -> io::Result<()> {
+        orbist_trace::event!("worker.order_received");
         if order.worker != self.node {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
@@ -367,6 +381,9 @@ impl Worker {
         digest: [u8; 32],
         stopped_in_batch: bool,
     ) -> io::Result<()> {
+        orbist_trace::skip!(
+            "Prepares an admitted order; launch and refusal are traced in start_process and fail_before_start"
+        );
         self.runs.insert(
             order.attempt.clone(),
             RunEntry {
@@ -455,6 +472,7 @@ impl Worker {
         workspace: &Path,
         repository: &Path,
     ) -> io::Result<()> {
+        orbist_trace::event!("worker.attempt_launching");
         let (pid, mut active_run) = match runner::spawn_native(
             &self.directory,
             &self.programs,
@@ -545,6 +563,9 @@ impl Worker {
     }
 
     fn prepare_workspace(&self, repository: &Path, order: &Order) -> io::Result<PathBuf> {
+        orbist_trace::skip!(
+            "Prepares the workspace on disk; failure surfaces through fail_before_start"
+        );
         if let Some(handoff_id) = order.handoff.as_deref() {
             validate_handoff_id(handoff_id)?;
             let imported =
@@ -562,6 +583,7 @@ impl Worker {
         digest: [u8; 32],
         state: AttemptState,
     ) -> io::Result<()> {
+        orbist_trace::event!("worker.order_finished");
         device
             .finish_order(attempt, digest, state)
             .map_err(io::Error::other)?;
@@ -581,6 +603,7 @@ impl Worker {
         reason: &str,
         can_retry: bool,
     ) -> io::Result<()> {
+        orbist_trace::event!("worker.attempt_refused", "task": &attempt.task_id.0, "can_retry": can_retry);
         let scrubbed = scrub_text(reason);
         self.finish_order(
             device,
@@ -603,6 +626,7 @@ impl Worker {
     }
 
     fn reconcile_orphans(&mut self, device: &mut Device) -> io::Result<bool> {
+        orbist_trace::event!("worker.orphans_reconciled");
         let orphans: Vec<(AttemptRef, Lifecycle, [u8; 32])> = self
             .runs
             .iter()
@@ -664,6 +688,7 @@ impl Worker {
     }
 
     fn drain_updates(&mut self, device: &mut Device) -> io::Result<bool> {
+        orbist_trace::skip!("Per-poll update drain on the worker loop");
         let mut dirty = false;
         while let Ok(update) = self.updates_rx.try_recv() {
             dirty = true;
@@ -690,6 +715,7 @@ impl Worker {
         cancelled: bool,
         outcome: Result<Turn, DriveError>,
     ) -> io::Result<()> {
+        orbist_trace::event!("worker.attempt_settled", "cancelled": cancelled);
         if let Some(mut active) = self.active.remove(attempt)
             && let Some(handle) = active.handle.take()
         {
@@ -736,6 +762,9 @@ impl Worker {
     }
 
     fn check_withdrawals(&mut self, device: &Device) -> bool {
+        orbist_trace::skip!(
+            "Worker::check_withdrawals is a pure decision or conversion and the caller records the outcome"
+        );
         let withdrawn: Vec<AttemptRef> = self
             .runs
             .iter()
@@ -752,6 +781,7 @@ impl Worker {
     }
 
     fn request_stop_for(&mut self, attempt: &AttemptRef) -> bool {
+        orbist_trace::event!("worker.stop_requested", "task": &attempt.task_id.0);
         let Some(entry) = self.runs.get_mut(attempt) else {
             return false;
         };
@@ -772,6 +802,7 @@ impl Worker {
     }
 
     fn next_due_event(&self, now_ms: u64) -> Option<Event> {
+        orbist_trace::skip!("Computes the next due timer from run state");
         for entry in self.runs.values() {
             if let Ok(Some(report)) = entry.control.due(now_ms) {
                 let started = (report.status == Status::Started)
@@ -793,6 +824,9 @@ impl Worker {
     }
 
     fn current_ms(&self) -> u64 {
+        orbist_trace::skip!(
+            "Worker::current_ms is a pure read over its arguments and records nothing"
+        );
         if self.last_now_ms > 0 {
             return self.last_now_ms;
         }
@@ -804,6 +838,9 @@ impl Worker {
     }
 
     fn save(&self) -> io::Result<()> {
+        orbist_trace::skip!(
+            "Worker::save is a storage helper and its caller records the resulting transition"
+        );
         let persisted = PersistedStateRef {
             version: 1,
             runs: self.runs.values().collect(),
@@ -818,6 +855,7 @@ impl Worker {
 
 impl Drop for Worker {
     fn drop(&mut self) {
+        orbist_trace::skip!("Drop only releases local handles after the run is already traced");
         for active in self.active.values() {
             active.stop.store(true, Ordering::SeqCst);
         }
@@ -833,6 +871,9 @@ fn classify_outcome(
     stopped: bool,
     outcome: Result<Turn, DriveError>,
 ) -> (AttemptState, Status, String, u64) {
+    orbist_trace::skip!(
+        "classify_outcome is a pure decision or conversion and the caller records the outcome"
+    );
     if stopped {
         return (
             AttemptState::Failed {
@@ -881,6 +922,9 @@ fn classify_outcome(
 }
 
 fn scope_for(order: &Order, node: &NodeKey) -> RunScope {
+    orbist_trace::skip!(
+        "scope_for is a pure decision or conversion and the caller records the outcome"
+    );
     RunScope {
         origin: order.origin.clone(),
         task: order.attempt.task_id.0.clone(),
@@ -890,6 +934,7 @@ fn scope_for(order: &Order, node: &NodeKey) -> RunScope {
 }
 
 fn wall_ms() -> io::Result<u64> {
+    orbist_trace::skip!("wall_ms is a pure read over its arguments and records nothing");
     let elapsed = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(io::Error::other)?;
@@ -897,6 +942,9 @@ fn wall_ms() -> io::Result<u64> {
 }
 
 fn launch_error(error: orbist_fleet::OrderError) -> io::Error {
+    orbist_trace::skip!(
+        "launch_error is a pure decision or conversion and the caller records the outcome"
+    );
     if matches!(error, orbist_fleet::OrderError::Durability(_)) {
         return io::Error::other(error);
     }
@@ -904,6 +952,7 @@ fn launch_error(error: orbist_fleet::OrderError) -> io::Error {
 }
 
 fn order_digest(order: &Order) -> io::Result<[u8; 32]> {
+    orbist_trace::skip!("order_digest is a pure read over its arguments and records nothing");
     let encoded = serde_json::to_vec(order)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
     Ok(Sha256::digest(&encoded).into())

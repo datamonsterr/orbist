@@ -227,6 +227,7 @@ pub fn discovery(
     mut launch: orbist_system1::HookEvent,
     line: &str,
 ) -> Option<String> {
+    orbist_trace::skip!("Test discovery helper that builds fixtures");
     let mut sessions = crate::proxy_service::Proxies::default();
     sessions.handle(home, actions, data, &launch)?;
     launch.event = "policy".into();

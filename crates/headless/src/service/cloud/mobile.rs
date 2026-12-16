@@ -92,6 +92,7 @@ impl Runtime {
         view: &CloudView,
         request: &Request,
     ) -> Result<Reply> {
+        orbist_trace::skip!("Applies a mobile change whose payload can hold device secrets");
         let (current, epoch) = self.mobile.as_ref().ok_or(UNAUTHORIZED)?;
         let (mut next, epoch) = (current.clone(), *epoch);
         let now = crate::view::millis() / 1000;

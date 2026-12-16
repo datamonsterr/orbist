@@ -104,6 +104,7 @@ pub(super) struct Live {
 }
 
 pub(super) fn live(home: &mut Coordinator, running_agents: usize) -> Result<Live> {
+    orbist_trace::skip!("Reads live machine state");
     let machine = home.identity().device_name.clone();
     let builds = orbist_engine::execution::reservations(&Journal(home))
         .map_err(|_| UNKNOWN)?
@@ -334,6 +335,7 @@ fn maintain(
     change: &orbist_protocol::cloud::Change<orbist_protocol::cloud::MaintenanceRequest>,
     data: &Path,
 ) -> Result<Reply> {
+    orbist_trace::skip!("Periodic machine maintenance poll");
     let request = checked(view, change)?;
     device(view, request.device)?;
     let target = node(view, request.device)?;
@@ -413,6 +415,7 @@ pub(super) fn change(
     request: &Request,
     data: &Path,
 ) -> Result<Reply> {
+    orbist_trace::skip!("Applies a machine change; the provider layer traces the resulting state");
     match request {
         Request::Maintain(change) => maintain(home, view, change, data),
         _ => session(runtime, home, view, request, data),

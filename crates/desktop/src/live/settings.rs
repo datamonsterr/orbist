@@ -82,6 +82,7 @@ impl Home {
     }
 
     fn settings_of(&self, saved: &desktop::Project) -> ProjectSettings {
+        orbist_trace::skip!("Read-only projection of settings for display");
         let folder = saved.folder.to_string_lossy().into_owned();
         let present = |name: &str| {
             if saved.folder.join(name).is_file() {
@@ -432,6 +433,9 @@ impl Home {
 
 impl DeviceSource for Home {
     fn fleet(&self) -> orbist_protocol::fleet::View {
+        orbist_trace::skip!(
+            "Reads fleet devices for the settings view; the listing can include identifiers not worth recording"
+        );
         self.link
             .mirror()
             .view
@@ -440,6 +444,9 @@ impl DeviceSource for Home {
     }
 
     fn fleet_action(&self, action: &orbist_protocol::fleet::Action) -> Result<(), String> {
+        orbist_trace::skip!(
+            "Forwards a fleet action to the headless service, which records the transition"
+        );
         self.link
             .request(LocalRequest::Fleet(action.clone()))
             .map(drop)
@@ -652,6 +659,9 @@ const fn system1_target(target: DecisionTarget) -> orbist_system1::Target {
 }
 
 fn system1_config(config: &orbist_system1::Config) -> System1Config {
+    orbist_trace::skip!(
+        "system1_config is a pure decision or conversion and the caller records the outcome"
+    );
     System1Config {
         enabled: config.enabled,
         chain: config.chain.iter().copied().map(decision_target).collect(),
@@ -735,6 +745,9 @@ impl Home {
 
 impl ModelSource for Home {
     fn edit_system1(&self, config: &System1Config) -> Result<(), String> {
+        orbist_trace::skip!(
+            "Forwards a system1 settings edit that can carry credentials, so nothing is recorded here"
+        );
         let snapshot = self
             .link
             .mirror()
@@ -1022,6 +1035,9 @@ fn token_parts(
     account: &str,
     spends: &[desktop::Spend],
 ) -> [(String, u8); 4] {
+    orbist_trace::skip!(
+        "token_parts is a pure decision or conversion and the caller records the outcome"
+    );
     let mut counts = execution::TokenCounts::default();
     for spend in spends.iter().filter(|spend| spend.account == account) {
         if let Ok(Some(part)) = execution::token_breakdown(records, account, &spend.charge) {
@@ -1057,6 +1073,7 @@ fn token_parts(
 
 impl UsageSource for Home {
     fn usage(&self, days: u16, work: usize) -> UsageBoard {
+        orbist_trace::skip!("Read-only usage listing for display");
         let providers = self.accounts();
         let provider = |account: &str| {
             providers
@@ -1560,6 +1577,9 @@ impl ObserveSource for Home {
     }
 
     fn traces(&self) -> Vec<Trace> {
+        orbist_trace::skip!(
+            "Reads trace listings for the observe view, and tracing it would only record its own reads"
+        );
         let traced = report(desktop::traces(&mut self.coordinator()), "read the traces");
         let records = self.link.records();
         traced

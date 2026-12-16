@@ -642,6 +642,7 @@ fn runs(
     view: &orbist_protocol::fleet::View,
     cx: &mut Context<Shell>,
 ) -> AnyElement {
+    orbist_trace::skip!("runs only builds view elements from current state and changes nothing");
     let mut rows = super::fleet::placement(view, settings.id, cx);
     let manage = link(
         tr!("Accounts: Manage"),
@@ -709,6 +710,7 @@ pub fn page(
     state: &PageState,
     cx: &mut Context<Shell>,
 ) -> Option<(Head, Vec<AnyElement>)> {
+    orbist_trace::skip!("page only builds view elements from current state and changes nothing");
     let settings = shell.sources().projects().into_iter().nth(index)?;
     let name = settings.project.name.clone();
     let mut head = Head::new(

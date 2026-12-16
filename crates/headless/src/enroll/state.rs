@@ -43,6 +43,9 @@ pub struct PendingEnrollment {
 impl PendingEnrollment {
     #[must_use]
     pub fn is_resumable(&self, now: Timestamp) -> bool {
+        orbist_trace::skip!(
+            "PendingEnrollment::is_resumable is a pure read over its arguments and records nothing"
+        );
         matches!(
             self.phase,
             EnrollmentPhase::Pending | EnrollmentPhase::Approved
@@ -51,10 +54,12 @@ impl PendingEnrollment {
 }
 
 fn state_path(directory: &Path) -> PathBuf {
+    orbist_trace::skip!("state_path is a pure read over its arguments and records nothing");
     directory.join(PENDING_FILE)
 }
 
 pub fn load(directory: &Path) -> io::Result<Option<PendingEnrollment>> {
+    orbist_trace::skip!("load is a storage helper and its caller records the resulting transition");
     let path = state_path(directory);
     match fs::read(&path) {
         Ok(bytes) => {
@@ -68,6 +73,7 @@ pub fn load(directory: &Path) -> io::Result<Option<PendingEnrollment>> {
 }
 
 pub fn save(directory: &Path, state: &PendingEnrollment) -> io::Result<()> {
+    orbist_trace::skip!("save is a storage helper and its caller records the resulting transition");
     fs::create_dir_all(directory)?;
     let bytes = serde_json::to_vec_pretty(state)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
@@ -89,6 +95,9 @@ pub fn save(directory: &Path, state: &PendingEnrollment) -> io::Result<()> {
 }
 
 pub fn clear(directory: &Path) -> io::Result<()> {
+    orbist_trace::skip!(
+        "clear is a storage helper and its caller records the resulting transition"
+    );
     match fs::remove_file(state_path(directory)) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),

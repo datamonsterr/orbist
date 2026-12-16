@@ -20,6 +20,7 @@ pub(crate) const EARLIER_PRINCIPAL: &str = "captain";
 const GLOBAL_NAME: &str = "Global";
 
 const fn status(state: RunState) -> CrewStatus {
+    orbist_trace::skip!("Builds the status view and records nothing");
     match state {
         RunState::Waiting => CrewStatus::Queued,
         RunState::Working => CrewStatus::Working,
@@ -69,6 +70,9 @@ pub(crate) fn read_with(
     mut recovery: Option<&mut Recovery>,
     cloud: Option<&crate::service::cloud::Runtime>,
 ) -> Result<LocalView, ReplicaError> {
+    orbist_trace::skip!(
+        "read_with is a storage helper and its caller records the resulting transition"
+    );
     let snapshot = Snapshot {
         runs: desktop::runs(home)?,
         approvals: desktop::pending_approvals(home)?,

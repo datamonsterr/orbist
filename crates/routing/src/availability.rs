@@ -7,6 +7,7 @@ use crate::{HoldReason, Task, Worker};
 
 #[must_use]
 pub fn busy(running: u32, heavy_slots: u32, pending: u32) -> u32 {
+    orbist_trace::skip!("Pure predicate over the availability state");
     running.max(heavy_slots).saturating_add(pending)
 }
 
@@ -24,6 +25,9 @@ pub enum HostAvailability {
 impl HostAvailability {
     #[must_use]
     pub const fn as_str(self) -> &'static str {
+        orbist_trace::skip!(
+            "HostAvailability::as_str is a pure read over its arguments and records nothing"
+        );
         match self {
             Self::AlwaysOn => "always_on",
             Self::Sleeps => "sleeps",
@@ -32,6 +36,9 @@ impl HostAvailability {
     }
 
     const fn preference_rank(self) -> u8 {
+        orbist_trace::skip!(
+            "HostAvailability::preference_rank is a pure read over its arguments and records nothing"
+        );
         match self {
             Self::AlwaysOn => 3,
             Self::Learning => 2,
@@ -50,6 +57,9 @@ pub struct AwakeLog {
 impl AwakeLog {
     #[must_use]
     pub const fn new(now_ms: u64) -> Self {
+        orbist_trace::skip!(
+            "AwakeLog::new only builds an in-memory value and no transition happens"
+        );
         Self {
             since_ms: now_ms,
             last_ms: now_ms,
@@ -58,6 +68,7 @@ impl AwakeLog {
     }
 
     pub fn observe(&mut self, now_ms: u64) -> bool {
+        orbist_trace::skip!("Per-heartbeat observation append that runs frequently");
         let Some(step) = now_ms.checked_sub(self.last_ms) else {
             self.last_ms = now_ms;
             return false;
@@ -72,6 +83,9 @@ impl AwakeLog {
 
     #[must_use]
     pub fn classify(&self, now_ms: u64) -> HostAvailability {
+        orbist_trace::skip!(
+            "AwakeLog::classify is a pure decision or conversion and the caller records the outcome"
+        );
         if let Some((_, end)) = self.last_off
             && now_ms.checked_sub(end).is_none_or(|ago| ago < WINDOW_MS)
         {
@@ -89,6 +103,7 @@ impl AwakeLog {
 
     #[must_use]
     pub fn class_at(&self, now_ms: u64) -> HostAvailability {
+        orbist_trace::skip!("Pure classification at a point in time");
         let mut snapshot = self.clone();
         snapshot.observe(now_ms);
         snapshot.classify(now_ms)
@@ -96,6 +111,7 @@ impl AwakeLog {
 
     #[must_use]
     pub fn observation_at(&self, now_ms: u64) -> AvailabilityObservation {
+        orbist_trace::skip!("Pure lookup of an observation at a point in time");
         AvailabilityObservation {
             availability: self.class_at(now_ms),
             observed_at_ms: self.last_ms,
@@ -112,6 +128,9 @@ pub struct AvailabilityObservation {
 impl AvailabilityObservation {
     #[must_use]
     pub const fn new(availability: HostAvailability, observed_at_ms: u64) -> Self {
+        orbist_trace::skip!(
+            "AvailabilityObservation::new only builds an in-memory value and no transition happens"
+        );
         Self {
             availability,
             observed_at_ms,
@@ -120,6 +139,9 @@ impl AvailabilityObservation {
 
     #[must_use]
     pub const fn freshness(self, now_ms: u64, max_age_ms: u64) -> ObservationFreshness {
+        orbist_trace::skip!(
+            "AvailabilityObservation::freshness is a pure read over its arguments and records nothing"
+        );
         match now_ms.checked_sub(self.observed_at_ms) {
             Some(age_ms) if age_ms <= max_age_ms => ObservationFreshness::Fresh { age_ms },
             Some(age_ms) => ObservationFreshness::Stale { age_ms },
@@ -139,6 +161,9 @@ pub enum ObservationFreshness {
 impl ObservationFreshness {
     #[must_use]
     pub const fn is_fresh(self) -> bool {
+        orbist_trace::skip!(
+            "ObservationFreshness::is_fresh is a pure read over its arguments and records nothing"
+        );
         matches!(self, Self::Fresh { .. })
     }
 }
@@ -161,6 +186,9 @@ pub struct ObservedWorker<'a> {
 impl<'a> ObservedWorker<'a> {
     #[must_use]
     pub const fn new(worker: Worker<'a>) -> Self {
+        orbist_trace::skip!(
+            "ObservedWorker < 'a >::new only builds an in-memory value and no transition happens"
+        );
         Self {
             worker,
             mode: PlacementMode::Auto,
@@ -170,6 +198,9 @@ impl<'a> ObservedWorker<'a> {
 
     #[must_use]
     pub const fn freshness(&self, now_ms: u64, max_age_ms: u64) -> ObservationFreshness {
+        orbist_trace::skip!(
+            "ObservedWorker < 'a >::freshness is a pure read over its arguments and records nothing"
+        );
         match self.observation {
             Some(obs) => obs.freshness(now_ms, max_age_ms),
             None => ObservationFreshness::Missing,
@@ -188,6 +219,9 @@ pub struct AvailabilityPolicy {
 impl AvailabilityPolicy {
     #[must_use]
     pub const fn new(now_ms: u64) -> Self {
+        orbist_trace::skip!(
+            "AvailabilityPolicy::new only builds an in-memory value and no transition happens"
+        );
         Self {
             now_ms,
             max_observation_age_ms: Some(OFF_GAP_MS),
@@ -198,6 +232,7 @@ impl AvailabilityPolicy {
 
     #[must_use]
     pub const fn unrestricted(now_ms: u64) -> Self {
+        orbist_trace::skip!("Builds a policy value with no restrictions");
         Self {
             now_ms,
             max_observation_age_ms: None,
@@ -218,6 +253,9 @@ pub enum PlacementHold {
 
 impl PlacementHold {
     const fn rank(self) -> u8 {
+        orbist_trace::skip!(
+            "PlacementHold::rank is a pure read over its arguments and records nothing"
+        );
         match self {
             Self::Router(HoldReason::NoWorkers) => 0,
             Self::Router(HoldReason::UnknownPin) => 1,
@@ -248,12 +286,18 @@ impl PlacementHold {
 
 impl PartialOrd for PlacementHold {
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        orbist_trace::skip!(
+            "<PlacementHold as PartialOrd>::partial_cmp is a pure read over its arguments and records nothing"
+        );
         Some(self.cmp(other))
     }
 }
 
 impl Ord for PlacementHold {
     fn cmp(&self, other: &Self) -> Ordering {
+        orbist_trace::skip!(
+            "<PlacementHold as Ord>::cmp is a pure read over its arguments and records nothing"
+        );
         self.rank().cmp(&other.rank())
     }
 }
@@ -263,6 +307,9 @@ pub fn select_machine_with_availability<'id>(
     workers: &BTreeMap<&'id str, ObservedWorker<'_>>,
     policy: AvailabilityPolicy,
 ) -> Result<&'id str, PlacementHold> {
+    orbist_trace::skip!(
+        "select_machine_with_availability is a pure decision or conversion and the caller records the outcome"
+    );
     if let Some(pin) = task.pinned_machine {
         let (&id, observed) = workers
             .get_key_value(pin)
@@ -312,6 +359,9 @@ pub fn check_observed_worker<'a>(
     policy: AvailabilityPolicy,
     pinned: bool,
 ) -> Result<Worker<'a>, PlacementHold> {
+    orbist_trace::skip!(
+        "check_observed_worker is a pure decision or conversion and the caller records the outcome"
+    );
     let mut effective = observed.worker;
     if observed.mode == PlacementMode::Paused {
         effective.admission.paused = true;

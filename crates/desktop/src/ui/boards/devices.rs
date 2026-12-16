@@ -233,6 +233,9 @@ fn topology(devices: &[Device]) -> AnyElement {
 }
 
 fn device_menu(device: &Device, fleet: &View, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!(
+        "device_menu only builds view elements from current state and changes nothing"
+    );
     let name = device.name.clone();
     let ask = |text: &str| Intent::Ask(format!("{text} {name}"));
     let act_on = |action| Intent::Device(name.clone(), action);
@@ -284,6 +287,9 @@ fn device_row(
     state: &PageState,
     cx: &mut Context<Shell>,
 ) -> AnyElement {
+    orbist_trace::skip!(
+        "device_row only builds view elements from current state and changes nothing"
+    );
     let menu = tr!("menu {a0}", a0 = device.name);
     let open = state.menu.as_deref() == Some(menu.as_str());
     let color = if device.progress.is_some() {
@@ -357,6 +363,7 @@ fn yours(
     state: &PageState,
     cx: &mut Context<Shell>,
 ) -> AnyElement {
+    orbist_trace::skip!("yours only builds view elements from current state and changes nothing");
     let mut rows = vec![topology(&board.devices)];
     rows.extend(
         board
@@ -731,6 +738,7 @@ fn in_effect(board: &DeviceBoard) -> AnyElement {
 }
 
 pub fn view(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
+    orbist_trace::skip!("view only builds view elements from current state and changes nothing");
     let board = shell.sources().devices();
     shell.desktop_request.set(board.requests.first().cloned());
     let mut body = Vec::new();

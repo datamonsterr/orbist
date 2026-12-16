@@ -123,6 +123,7 @@ pub(crate) fn answer(
     data: &std::path::Path,
     request: LocalRequest,
 ) -> LocalReply {
+    orbist_trace::skip!("Carries the user's settings answer, which must stay out of the trace");
     let done = match request {
         LocalRequest::ReadSystem1 { .. } | LocalRequest::EditSystem1 { .. } => {
             return crate::system1::settings(home, data, &request);

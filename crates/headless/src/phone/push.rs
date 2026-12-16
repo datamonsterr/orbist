@@ -160,6 +160,9 @@ impl Notifier {
         path: RelayPath,
         payload: &PushPayload,
     ) -> Option<Outgoing> {
+        orbist_trace::skip!(
+            "Builds a push message from notification text that must stay out of the trace"
+        );
         Some(Outgoing {
             pin: phone.pin.clone(),
             grant: phone.grant.clone(),
@@ -286,6 +289,7 @@ pub(crate) async fn notify(
     mut views: watch::Receiver<LocalView>,
     relay: Posting,
 ) {
+    orbist_trace::skip!("Delivers push content that can hold user text, so it is not recorded");
     let mut notifier = Notifier::default();
     loop {
         let Ok((phones, view)) = listen::current(&jobs).await else {

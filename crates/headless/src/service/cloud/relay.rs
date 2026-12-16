@@ -8,6 +8,7 @@ use orbist_cloud::{
 
 impl Runtime {
     fn provider_refs(&self) -> Vec<&dyn Provider> {
+        orbist_trace::skip!("Collects provider references for a policy and records nothing");
         self.providers
             .iter()
             .map(|(service, _)| service as &dyn Provider)
@@ -15,11 +16,13 @@ impl Runtime {
     }
 
     fn relay_registry(&self) -> std::result::Result<&cloud::RelayRegistry, Reason> {
+        orbist_trace::skip!("Opens the registry handle and records nothing");
         self.relay_registry.as_ref().ok_or(Reason::Unavailable)
     }
 
     #[must_use]
     pub fn relay_availability(&self, routes: &Routes, enabled: bool) -> RelayAvailability {
+        orbist_trace::skip!("Reads relay availability for display");
         let providers = self.provider_refs();
         let policy = RelayPolicy {
             enabled,
@@ -35,6 +38,7 @@ impl Runtime {
         identity: DeviceIdentity,
         epoch: u64,
     ) -> std::result::Result<Enrollment, Reason> {
+        orbist_trace::event!("relay.device_enrolled", "epoch": epoch);
         self.relay_registry()?.enroll(workspace, identity, epoch)
     }
 
@@ -44,6 +48,7 @@ impl Runtime {
         routes: &Routes,
         enabled: bool,
     ) -> std::result::Result<AllocationOutcome, Reason> {
+        orbist_trace::event!("relay.connector_requested", "enabled": enabled);
         let providers = self.provider_refs();
         let policy = RelayPolicy {
             enabled,
@@ -62,6 +67,7 @@ impl Runtime {
         routes: &Routes,
         enabled: bool,
     ) -> std::result::Result<UpgradeCandidate, Reason> {
+        orbist_trace::event!("relay.upgrade_prepared", "enabled": enabled);
         let providers = self.provider_refs();
         let policy = RelayPolicy {
             enabled,
@@ -84,6 +90,7 @@ impl Runtime {
         routes: &Routes,
         enabled: bool,
     ) -> std::result::Result<ConnectorAllocation, Reason> {
+        orbist_trace::event!("relay.upgrade_committed", "enabled": enabled);
         let providers = self.provider_refs();
         let policy = RelayPolicy {
             enabled,
@@ -98,6 +105,7 @@ impl Runtime {
         &self,
         lease: AllocationLease,
     ) -> std::result::Result<(), Reason> {
+        orbist_trace::event!("relay.connector_released");
         self.relay_registry()?.release_connector(lease)
     }
 
@@ -108,6 +116,7 @@ impl Runtime {
         routes: &Routes,
         enabled: bool,
     ) -> std::result::Result<(), Reason> {
+        orbist_trace::skip!("Per-frame forwarding on the relay hot path");
         let providers: Vec<&dyn Provider> = self
             .providers
             .iter()
@@ -127,6 +136,7 @@ impl Runtime {
         &mut self,
         receiver_lease: AllocationLease,
     ) -> std::result::Result<Vec<SealedRelayFrame>, Reason> {
+        orbist_trace::skip!("Per-poll frame drain on the relay hot path");
         let registry = self.relay_registry.as_ref().ok_or(Reason::Unavailable)?;
         self.relay_passthrough.drain(registry, receiver_lease)
     }
@@ -137,10 +147,12 @@ impl Runtime {
         peer: Id,
         cursor: Cursor,
     ) -> CursorDecision {
+        orbist_trace::event!("relay.cursor_accepted");
         self.relay_cursors.accept(workspace, peer, cursor)
     }
 
     pub(super) fn revoke_relay_device(&mut self, workspace: Id, device: Id, epoch: u64) {
+        orbist_trace::event!("relay.device_revoked", "epoch": epoch);
         if let Some(registry) = &self.relay_registry
             && let Err(error) = registry.revoke(workspace, device, epoch.max(1))
         {

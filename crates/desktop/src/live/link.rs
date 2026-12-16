@@ -227,6 +227,9 @@ fn probe(socket: &Path, _timeout: Duration) -> ProbeOutcome {
 
 #[cfg(unix)]
 fn probe(socket: &Path, timeout: Duration) -> ProbeOutcome {
+    orbist_trace::skip!(
+        "Short socket liveness probe whose Dead or Inconclusive result is acted on and traced by the caller"
+    );
     let Ok(mut stream) = connect(socket) else {
         return ProbeOutcome::Dead;
     };
@@ -248,6 +251,7 @@ fn probe(socket: &Path, timeout: Duration) -> ProbeOutcome {
 }
 
 fn system_ms() -> u64 {
+    orbist_trace::skip!("system_ms is a pure read over its arguments and records nothing");
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .ok()
@@ -264,6 +268,7 @@ struct Clock {
 
 impl Clock {
     fn new(wall_ms: Box<dyn Fn() -> u64 + Send>) -> Self {
+        orbist_trace::skip!("Clock::new only builds an in-memory value and no transition happens");
         let now = Instant::now();
         Self {
             origin: now,
@@ -274,10 +279,12 @@ impl Clock {
     }
 
     fn mono_ms(&self) -> u64 {
+        orbist_trace::skip!("Clock::mono_ms is a pure read over its arguments and records nothing");
         u64::try_from(self.origin.elapsed().as_millis()).unwrap_or(u64::MAX)
     }
 
     fn wake(&mut self) -> Option<WakeReason> {
+        orbist_trace::skip!("Clock::wake is a pure read over its arguments and records nothing");
         let wall = (self.wall_ms)();
         let now = Instant::now();
         let reason = detect_clock_jump(
@@ -324,6 +331,7 @@ impl Worker {
         start: Start,
         outbox: Arc<Mutex<Outbox>>,
     ) -> Self {
+        orbist_trace::skip!("Worker::new only builds an in-memory value and no transition happens");
         Self {
             mirror,
             jobs,
@@ -400,6 +408,7 @@ impl Worker {
     }
 
     fn lost(&mut self) -> Duration {
+        orbist_trace::skip!("Worker::lost is a pure read over its arguments and records nothing");
         let now = self.clock.mono_ms();
         let decision = if self.retry.is_connected() {
             self.retry.on_disconnected(now, (self.jitter)())
@@ -410,6 +419,7 @@ impl Worker {
     }
 
     fn mark_lost(&mut self) {
+        orbist_trace::event!("desktop.link_lost");
         self.disconnect();
         let mut mirror = held(&self.mirror);
         mirror.cards.disconnected();
@@ -420,6 +430,9 @@ impl Worker {
     }
 
     fn on_tick(&mut self) -> Option<Duration> {
+        orbist_trace::skip!(
+            "Frequent link tick that only schedules probes; probe results drive the traced transitions"
+        );
         let reason = self.clock.wake()?;
         let now = self.clock.mono_ms();
         match self.retry.on_wake(reason, true, now) {
@@ -804,6 +817,7 @@ impl Link {
     }
 
     pub(super) fn rejoin(&self, own: PathBuf) {
+        orbist_trace::event!("desktop.link_rejoin");
         {
             let mut mirror = held(&self.mirror);
             mirror.cards.disconnected();

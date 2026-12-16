@@ -803,6 +803,7 @@ fn session_row(
 const STEPS: usize = 5;
 
 pub fn health(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
+    orbist_trace::skip!("health only builds view elements from current state and changes nothing");
     let sources = shell.sources();
     let board = sources.devices();
     let Some(device) = board.devices.get(index).filter(|d| !d.phone) else {

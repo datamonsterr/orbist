@@ -255,6 +255,9 @@ fn members(vault: &Vault) -> io::Result<Vec<Member>> {
 
 impl Runtime {
     pub fn open(directory: &Path) -> io::Result<Self> {
+        orbist_trace::skip!(
+            "Runtime::open is a storage helper and its caller records the resulting transition"
+        );
         let base = directory.join(DIR);
         private_directory(&base)?;
         let device = device_key(&base)?;

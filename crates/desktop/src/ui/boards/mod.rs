@@ -52,6 +52,7 @@ pub fn view(
     state: &PageState,
     cx: &mut Context<Shell>,
 ) -> Option<(Head, Vec<AnyElement>)> {
+    orbist_trace::skip!("view only builds view elements from current state and changes nothing");
     let (head, mut body) = match state.tab {
         SettingsTab::Appearance => Some(appearance::view(shell, cx)),
         SettingsTab::Intelligence
@@ -94,6 +95,7 @@ pub fn act(
     intent: Intent,
     cx: &mut Context<Shell>,
 ) -> Stateful<Div> {
+    orbist_trace::skip!("act only builds view elements from current state and changes nothing");
     let label: SharedString = label.into();
     let keyboard = matches!(
         &intent,

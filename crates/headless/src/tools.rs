@@ -159,6 +159,7 @@ fn read<T: DeserializeOwned>(arguments: Value) -> Result<T, String> {
 }
 
 fn is_builtin(tool: &str) -> bool {
+    orbist_trace::skip!("is_builtin is a pure read over its arguments and records nothing");
     ORBIST_ACTIONS.contains(&tool)
         || tool == "system1_requery"
         || tool == TOOL_DISCOVER
@@ -166,6 +167,7 @@ fn is_builtin(tool: &str) -> bool {
 }
 
 fn tools_revoked(home: &Coordinator, agent: &str) -> Result<bool, String> {
+    orbist_trace::skip!("tools_revoked is a pure read over its arguments and records nothing");
     let key = format!("tools-revoked/{agent}");
     let revoked = home
         .records(Scope::Engine)
@@ -180,6 +182,7 @@ fn tools_revoked(home: &Coordinator, agent: &str) -> Result<bool, String> {
 }
 
 fn catalog_entries(home: &Coordinator) -> Result<Vec<CatalogEntry>, String> {
+    orbist_trace::skip!("Lists catalog entries for display");
     let mut records: Vec<_> = home
         .records(Scope::Engine)
         .map_err(text)?
@@ -194,6 +197,9 @@ fn catalog_entries(home: &Coordinator) -> Result<Vec<CatalogEntry>, String> {
 }
 
 fn validated_toolset(home: &mut Coordinator, agent: &str) -> Result<Toolset, String> {
+    orbist_trace::skip!(
+        "validated_toolset is a pure decision or conversion and the caller records the outcome"
+    );
     if !desktop::runs(home)
         .map_err(text)?
         .iter()
@@ -218,6 +224,7 @@ fn with_authorized_catalog<T>(
     toolset: &Toolset,
     action: impl FnOnce(&Catalog<'_>) -> Result<T, String>,
 ) -> Result<T, String> {
+    orbist_trace::skip!("Scopes a closure to the authorized catalog and records nothing itself");
     let revoked = tools_revoked(home, agent)?;
     let grants = work::grants(home, agent).map_err(text)?;
     let entries = catalog_entries(home)?;
@@ -238,6 +245,7 @@ fn with_authorized_catalog<T>(
 }
 
 pub(crate) fn offered(home: &mut Coordinator, agent: &str) -> Result<Vec<String>, String> {
+    orbist_trace::skip!("offered is a pure read over its arguments and records nothing");
     let toolset = validated_toolset(home, agent)?;
     let mut listed: Vec<String> = toolset
         .tools
@@ -279,6 +287,9 @@ fn known(home: &mut Coordinator, task: &str) -> Result<(NavigationTarget, Value)
 }
 
 fn launch(home: &mut Coordinator, task: &str) -> Result<Value, String> {
+    orbist_trace::skip!(
+        "Tool launch carrying arguments and environment, so none of it is recorded"
+    );
     let held = desktop::runs(home)
         .map_err(text)?
         .into_iter()
@@ -353,6 +364,9 @@ pub(crate) fn act(
     name: &str,
     arguments: Value,
 ) -> Result<Value, String> {
+    orbist_trace::skip!(
+        "Carries tool call arguments and results, which must stay out of the trace"
+    );
     match name {
         "task_create" => create(home, agent, read(arguments)?),
         "task_status" => {

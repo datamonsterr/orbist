@@ -8,6 +8,7 @@ use crate::{
 };
 
 fn button(subject: &str, label: &str, action: Action, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("button only builds view elements from current state and changes nothing");
     outline(
         format!("{subject}: {label}"),
         label.to_owned(),
@@ -18,6 +19,9 @@ fn button(subject: &str, label: &str, action: Action, cx: &mut Context<Shell>) -
 }
 
 pub(super) fn placement(view: &View, id: u64, cx: &mut Context<Shell>) -> Vec<AnyElement> {
+    orbist_trace::skip!(
+        "placement only builds view elements from current state and changes nothing"
+    );
     let Some(project) = view.projects.iter().find(|p| p.id == id) else {
         return vec![];
     };
@@ -93,6 +97,9 @@ pub(super) fn placement(view: &View, id: u64, cx: &mut Context<Shell>) -> Vec<An
 }
 
 fn timestamp(ms: u64) -> String {
+    orbist_trace::skip!(
+        "timestamp only builds view elements from current state and changes nothing"
+    );
     if ms == 0 {
         tr!("Unknown").to_owned()
     } else {
@@ -101,6 +108,9 @@ fn timestamp(ms: u64) -> String {
 }
 
 fn worker_row(w: &Worker, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!(
+        "worker_row only builds view elements from current state and changes nothing"
+    );
     let modes = [
         (tr!("Auto"), Participation::Automatic),
         (tr!("Explicit only"), Participation::ExplicitOnly),
@@ -149,6 +159,9 @@ fn worker_row(w: &Worker, cx: &mut Context<Shell>) -> AnyElement {
 }
 
 fn proposal_row(p: &Proposal, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!(
+        "proposal_row only builds view elements from current state and changes nothing"
+    );
     let (label, cancel) = match &p.action {
         Action::ReviewHost { id, .. } => (
             tr!("Approve"),
@@ -198,6 +211,9 @@ fn proposal_row(p: &Proposal, cx: &mut Context<Shell>) -> AnyElement {
 }
 
 fn evidence(a: &Attempt) -> String {
+    orbist_trace::skip!(
+        "evidence only builds view elements from current state and changes nothing"
+    );
     let unknown = tr!("Unknown");
     let Some(s) = &a.started else {
         return tr!("Start details · {unknown}", unknown = unknown);
@@ -222,6 +238,9 @@ fn evidence(a: &Attempt) -> String {
 }
 
 fn attempt_row(a: &Attempt, view: &View, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!(
+        "attempt_row only builds view elements from current state and changes nothing"
+    );
     let task = &a.id.task_id.0;
     let title = format!("{task} · {} · {}", a.id.attempt_id.0, a.state);
     let detail = tr!(
@@ -280,6 +299,7 @@ fn attempt_row(a: &Attempt, view: &View, cx: &mut Context<Shell>) -> AnyElement 
 }
 
 pub(super) fn devices(view: &View, cx: &mut Context<Shell>) -> Vec<AnyElement> {
+    orbist_trace::skip!("devices only builds view elements from current state and changes nothing");
     let mut sections = vec![];
     if !view.proposals.is_empty() {
         sections.push(section(

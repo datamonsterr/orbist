@@ -110,6 +110,9 @@ pub(crate) fn lookup(
     scope: Scope,
     key: &str,
 ) -> Result<Option<Record>, StoreError> {
+    orbist_trace::skip!(
+        "lookup is a storage helper and its caller records the resulting transition"
+    );
     let table = transaction
         .open_table(RECORDS)
         .map_err(StoreError::database)?;

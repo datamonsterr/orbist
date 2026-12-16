@@ -44,6 +44,9 @@ struct WorkerClient {
 
 impl Client for WorkerClient {
     fn started(&self, session: &str) {
+        orbist_trace::skip!(
+            "Run start callback from the driver; start_process already traces the launch"
+        );
         drop(self.updates.send(RunUpdate::Session {
             attempt: self.attempt.clone(),
             session: session.to_owned(),
@@ -51,6 +54,9 @@ impl Client for WorkerClient {
     }
 
     fn allow(&self, ask: &Ask) -> bool {
+        orbist_trace::skip!(
+            "Per-call permission check inside a run, and its payload must stay out of the trace"
+        );
         if self.stop.load(Ordering::SeqCst) {
             return false;
         }
@@ -61,6 +67,7 @@ impl Client for WorkerClient {
 }
 
 pub(super) fn scrub_text(text: &str) -> String {
+    orbist_trace::skip!("scrub_text is a pure read over its arguments and records nothing");
     Scrubber::new(std::iter::empty()).map_or_else(
         |_| text.to_owned(),
         |scrubber| {
@@ -82,6 +89,9 @@ pub(super) fn spawn_native(
     updates: Sender<RunUpdate>,
     check: impl FnOnce() -> io::Result<()>,
 ) -> io::Result<(u32, ActiveRun)> {
+    orbist_trace::skip!(
+        "Spawns the native process with environment values that must stay out of the trace; start_process traces the launch"
+    );
     let mut launch = if matches!(harness, Harness::Codex | Harness::Claude)
         && order.profile.account == super::config::expected_account(&order.profile.driver)
     {

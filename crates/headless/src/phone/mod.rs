@@ -210,6 +210,7 @@ fn held<T: serde::de::DeserializeOwned>(
     home: &Coordinator,
     key: &str,
 ) -> Result<Option<T>, ReplicaError> {
+    orbist_trace::skip!("held is a storage helper and its caller records the resulting transition");
     let found = home.lookup(Scope::Engine, key)?;
     Ok(found
         .map(|record| serde_json::from_value(record.value))
@@ -262,6 +263,9 @@ pub(crate) fn revoke_invites(home: &mut Coordinator) -> Result<(), String> {
 }
 
 pub(crate) fn remove(home: &mut Coordinator, pin: &str) -> Result<(), String> {
+    orbist_trace::skip!(
+        "remove is a storage helper and its caller records the resulting transition"
+    );
     home.replace_phone(pin, &[drop_key(format!("{DEVICES}{pin}"))])
         .map_err(|error| error.to_string())
 }
@@ -283,6 +287,7 @@ fn join(
     joined: &Phone,
     again: bool,
 ) -> Result<(), &'static str> {
+    orbist_trace::skip!("Phone join exchange carrying pairing secrets, so it is not recorded");
     let key = format!("{INVITES}{}", hashed(code));
     let invite = held::<Invite>(home, &key)
         .map_err(|_| "unavailable")?

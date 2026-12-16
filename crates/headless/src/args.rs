@@ -341,6 +341,9 @@ pub(crate) struct RelayArg {
 
 impl RelayArg {
     pub fn into_endpoint(self, primary: bool) -> RelayEndpoint {
+        orbist_trace::skip!(
+            "RelayArg::into_endpoint is a pure decision or conversion and the caller records the outcome"
+        );
         RelayEndpoint {
             address: self.address,
             token: self.token,
@@ -354,6 +357,9 @@ impl FromStr for RelayArg {
     type Err = String;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
+        orbist_trace::skip!(
+            "<RelayArg as FromStr>::from_str only builds an in-memory value and no transition happens"
+        );
         let (address, token) = text.split_once('=').ok_or("expected ADDRESS=TOKEN")?;
         let address = address
             .parse()

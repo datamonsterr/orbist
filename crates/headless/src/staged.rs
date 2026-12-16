@@ -52,6 +52,9 @@ fn overlay(records: &mut Vec<Record>, scope: Scope, change: &Change) {
 
 impl<S: Durable> Durable for Staged<S> {
     fn lookup(&self, scope: Scope, key: &str) -> Result<Option<Record>, ReplicaError> {
+        orbist_trace::skip!(
+            "<Staged < S > as Durable>::lookup is a storage helper and its caller records the resulting transition"
+        );
         if let Some(held) = self.batch.held().as_ref() {
             for change in held.iter().rev() {
                 match change {

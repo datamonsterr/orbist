@@ -553,6 +553,9 @@ fn chain_name(chain: &[DecisionTarget]) -> String {
 }
 
 fn decisions(s: &System1Snapshot, state: &PageState, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!(
+        "decisions only builds view elements from current state and changes nothing"
+    );
     use DecisionTarget::{CheapestSlotted, Clairic, Clef, Gemini, Jev};
     let config = s.pending.as_ref().unwrap_or(&s.effective);
     let scope = match &s.project {
@@ -632,6 +635,9 @@ fn append_switches(
     config: &System1Config,
     cx: &mut Context<Shell>,
 ) {
+    orbist_trace::skip!(
+        "append_switches only builds view elements from current state and changes nothing"
+    );
     let coverage = if s.effective.enabled && s.effective.standalone && !s.hooks.is_empty() {
         tr!("CLI coverage · {hooks}", hooks = s.hooks.join(", "))
     } else {
@@ -968,6 +974,7 @@ fn limits(board: &ModelBoard, cx: &mut Context<Shell>) -> AnyElement {
 }
 
 pub fn view(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
+    orbist_trace::skip!("view only builds view elements from current state and changes nothing");
     if state.tab == SettingsTab::Intelligence {
         return accounts_tab(state, shell, cx);
     }

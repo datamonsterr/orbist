@@ -6082,6 +6082,7 @@ dependencies = [
  "hkdf 0.13.0",
  "hmac 0.13.0",
  "orbist-cloud",
+ "orbist-trace",
  "rcgen",
  "rusqlite",
  "rustls",
@@ -6132,6 +6133,7 @@ dependencies = [
 name = "orbist-domain"
 version = "0.1.0"
 dependencies = [
+ "orbist-trace",
  "petgraph",
  "serde",
  "serde_json",
@@ -6339,6 +6341,7 @@ dependencies = [
 name = "orbist-routing"
 version = "0.1.0"
 dependencies = [
+ "orbist-trace",
  "serde",
 ]
 
@@ -6380,6 +6383,7 @@ dependencies = [
  "orbist-fleet",
  "orbist-policy",
  "orbist-protocol",
+ "orbist-trace",
  "redb",
  "secrecy",
  "serde",

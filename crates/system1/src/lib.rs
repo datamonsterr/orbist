@@ -245,6 +245,9 @@ use std::collections::BTreeSet;
 
 impl Default for Config {
     fn default() -> Self {
+        orbist_trace::skip!(
+            "<Config as Default>::default only builds an in-memory value and no transition happens"
+        );
         Self {
             enabled: false,
             chain: vec![Target::CheapestSlotted],
@@ -278,6 +281,7 @@ pub fn resolve_within(
     project: &Overrides,
     bounds: &Bounds,
 ) -> Result<Config, ConfigError> {
+    orbist_trace::skip!("Pure path containment check on caller input");
     let chain = project.chain.as_ref().unwrap_or(&computer.chain);
     if chain.last() != Some(&Target::CheapestSlotted)
         || chain.len() > 5

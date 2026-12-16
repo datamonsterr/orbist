@@ -93,10 +93,14 @@ pub struct CursorTracker {
 impl CursorTracker {
     #[must_use]
     pub fn confirmed(&self, workspace: Id, peer: Id) -> Option<Cursor> {
+        orbist_trace::skip!("Reads the confirmed cursor and records nothing");
         self.confirmed.get(&(workspace, peer)).copied()
     }
 
     pub fn accept(&mut self, workspace: Id, peer: Id, cursor: Cursor) -> CursorDecision {
+        orbist_trace::skip!(
+            "Per-frame cursor bookkeeping on the relay hot path, so tracing each frame would flood the recording"
+        );
         let key = (workspace, peer);
         if let Some(current) = self.confirmed.get(&key).copied() {
             if cursor.epoch < current.epoch {
@@ -141,6 +145,7 @@ pub struct ConnectorAllocation {
 impl ConnectorAllocation {
     #[must_use]
     pub fn lease(&self) -> AllocationLease {
+        orbist_trace::skip!("Builds a lease value from an allocation and mutates nothing");
         AllocationLease {
             workspace: self.workspace,
             device: self.device,
@@ -197,6 +202,9 @@ pub struct RelayPeerKey {
 impl RelayPeerKey {
     #[must_use]
     pub fn generate() -> Self {
+        orbist_trace::skip!(
+            "RelayPeerKey::generate only builds an in-memory value and no transition happens"
+        );
         let seed = Zeroizing::new(random::<32>());
         Self {
             private: PrivateKey::generate(),
@@ -206,6 +214,9 @@ impl RelayPeerKey {
 
     #[must_use]
     pub fn identity(&self, device: Id) -> DeviceIdentity {
+        orbist_trace::skip!(
+            "RelayPeerKey::identity is a pure read over its arguments and records nothing"
+        );
         DeviceIdentity {
             device,
             recipient: self.private.public(),
@@ -221,6 +232,9 @@ impl RelayPeerKey {
         session_id: u32,
         message: &RelayMessage,
     ) -> Result<SealedRelayFrame, Reason> {
+        orbist_trace::skip!(
+            "RelayPeerKey::seal_for is a pure decision or conversion and the caller records the outcome"
+        );
         if session_id == 0 || from == target.device {
             return Err(Reason::Invalid);
         }
@@ -281,6 +295,9 @@ impl RelayPeerKey {
         sender: DeviceIdentity,
         frame: &SealedRelayFrame,
     ) -> Result<RelayMessage, Reason> {
+        orbist_trace::skip!(
+            "RelayPeerKey::open_from is a pure decision or conversion and the caller records the outcome"
+        );
         if frame.session_id == 0
             || frame.ciphertext.is_empty()
             || frame.ciphertext.len() > RELAY_FRAME_MAX_BYTES
@@ -357,6 +374,7 @@ fn relay_aad(
     cursor: Cursor,
     wrapped_key: &[u8],
 ) -> Vec<u8> {
+    orbist_trace::skip!("relay_aad is a pure read over its arguments and records nothing");
     let mut out = Vec::with_capacity(RELAY_AAD_PREFIX.len() + 8 * 5 + 4 + 4 + wrapped_key.len());
     out.extend_from_slice(RELAY_AAD_PREFIX);
     out.extend_from_slice(&workspace.get().to_be_bytes());
@@ -372,11 +390,15 @@ fn relay_aad(
 }
 
 fn check_sqlite_u64(value: u64) -> Result<u64, Reason> {
+    orbist_trace::skip!("check_sqlite_u64 is a pure read over its arguments and records nothing");
     i64::try_from(value).map_err(|_| Reason::Invalid)?;
     Ok(value)
 }
 
 fn encode_provider_kind(kind: ProviderKind) -> u8 {
+    orbist_trace::skip!(
+        "encode_provider_kind is a pure read over its arguments and records nothing"
+    );
     match kind {
         ProviderKind::Local => 0,
         ProviderKind::OrbistManaged => 1,
@@ -386,6 +408,9 @@ fn encode_provider_kind(kind: ProviderKind) -> u8 {
 }
 
 fn decode_provider_kind(raw: u8) -> Result<ProviderKind, Reason> {
+    orbist_trace::skip!(
+        "decode_provider_kind is a pure read over its arguments and records nothing"
+    );
     match raw {
         0 => Ok(ProviderKind::Local),
         1 => Ok(ProviderKind::OrbistManaged),
@@ -396,6 +421,9 @@ fn decode_provider_kind(raw: u8) -> Result<ProviderKind, Reason> {
 }
 
 fn validate_path(path: &RoutePath) -> Result<(), Reason> {
+    orbist_trace::skip!(
+        "validate_path is a pure decision or conversion and the caller records the outcome"
+    );
     if let RoutePath::Direct { endpoint } = path
         && (endpoint.trim().is_empty() || endpoint.len() > 256)
     {
@@ -405,6 +433,9 @@ fn validate_path(path: &RoutePath) -> Result<(), Reason> {
 }
 
 fn authorize_path(path: &RoutePath, policy: &RelayPolicy<'_>) -> Result<(), Reason> {
+    orbist_trace::skip!(
+        "authorize_path is a pure decision or conversion and the caller records the outcome"
+    );
     validate_path(path)?;
     if let RoutePath::Relayed { destination } = path {
         let resolved = policy
@@ -419,6 +450,9 @@ fn authorize_path(path: &RoutePath, policy: &RelayPolicy<'_>) -> Result<(), Reas
 
 #[must_use]
 pub fn evaluate_relay_availability(policy: &RelayPolicy<'_>) -> RelayAvailability {
+    orbist_trace::skip!(
+        "evaluate_relay_availability is a pure decision or conversion and the caller records the outcome"
+    );
     if !policy.enabled {
         return RelayAvailability::Disabled;
     }
@@ -439,14 +473,23 @@ pub struct RelayRegistry(Connection);
 
 impl RelayRegistry {
     pub fn memory() -> Result<Self, Reason> {
+        orbist_trace::skip!(
+            "RelayRegistry::memory only builds an in-memory value and no transition happens"
+        );
         Self::init(Connection::open_in_memory()?)
     }
 
     pub fn open(path: &Path) -> Result<Self, Reason> {
+        orbist_trace::skip!(
+            "RelayRegistry::open is a storage helper and its caller records the resulting transition"
+        );
         Self::init(Connection::open(path)?)
     }
 
     fn init(db: Connection) -> Result<Self, Reason> {
+        orbist_trace::skip!(
+            "RelayRegistry::init is a storage helper and its caller records the resulting transition"
+        );
         let version: u32 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
         if version > 1 {
             return Err(Reason::Incompatible);
@@ -489,6 +532,9 @@ impl RelayRegistry {
     }
 
     fn lock(&self) -> Result<Transaction<'_>, Reason> {
+        orbist_trace::skip!(
+            "RelayRegistry::lock is a storage helper and its caller records the resulting transition"
+        );
         Ok(Transaction::new_unchecked(
             &self.0,
             TransactionBehavior::Immediate,
@@ -500,6 +546,9 @@ impl RelayRegistry {
         workspace: Id,
         device: Id,
     ) -> Result<Option<Enrollment>, Reason> {
+        orbist_trace::skip!(
+            "RelayRegistry::load_enrollment_tx is a storage helper and its caller records the resulting transition"
+        );
         let row = tx
             .query_row(
                 "SELECT recipient, signer, state, enrolled_epoch, revoked_epoch
@@ -546,6 +595,9 @@ impl RelayRegistry {
         workspace: Id,
         device: Id,
     ) -> Result<Option<ConnectorAllocation>, Reason> {
+        orbist_trace::skip!(
+            "RelayRegistry::load_allocation_tx is a storage helper and its caller records the resulting transition"
+        );
         let row = tx
             .query_row(
                 "SELECT allocation_id, generation, path_kind, endpoint, provider_kind, provider_instance, cursor_epoch, cursor_seq
@@ -602,6 +654,7 @@ impl RelayRegistry {
     }
 
     fn next_generation_tx(tx: &Transaction<'_>, workspace: Id, device: Id) -> Result<u64, Reason> {
+        orbist_trace::skip!("Transaction helper that only computes the next generation number");
         let current: u64 = tx
             .query_row(
                 "SELECT last_generation FROM generations WHERE workspace=? AND device=?",
@@ -623,6 +676,9 @@ impl RelayRegistry {
         tx: &Transaction<'_>,
         allocation: &ConnectorAllocation,
     ) -> Result<(), Reason> {
+        orbist_trace::skip!(
+            "RelayRegistry::save_allocation_tx is a storage helper and its caller records the resulting transition"
+        );
         check_sqlite_u64(allocation.generation)?;
         check_sqlite_u64(allocation.cursor.epoch)?;
         check_sqlite_u64(allocation.cursor.seq)?;
@@ -662,6 +718,9 @@ impl RelayRegistry {
         identity: DeviceIdentity,
         epoch: u64,
     ) -> Result<Enrollment, Reason> {
+        orbist_trace::skip!(
+            "Registry storage step; the runtime wrapper records the device enrollment"
+        );
         if epoch == 0 {
             return Err(Reason::Invalid);
         }
@@ -710,6 +769,7 @@ impl RelayRegistry {
     }
 
     pub fn enrollment(&self, workspace: Id, device: Id) -> Result<Option<Enrollment>, Reason> {
+        orbist_trace::skip!("Read-only enrollment lookup");
         let tx = Transaction::new_unchecked(&self.0, TransactionBehavior::Deferred)?;
         Self::load_enrollment_tx(&tx, workspace, device)
     }
@@ -719,11 +779,15 @@ impl RelayRegistry {
         workspace: Id,
         device: Id,
     ) -> Result<Option<ConnectorAllocation>, Reason> {
+        orbist_trace::skip!("Read-only lookup of the live allocation");
         let tx = Transaction::new_unchecked(&self.0, TransactionBehavior::Deferred)?;
         Self::load_allocation_tx(&tx, workspace, device)
     }
 
     pub fn revoke(&self, workspace: Id, device: Id, epoch: u64) -> Result<(), Reason> {
+        orbist_trace::skip!(
+            "Registry storage step; the runtime wrapper records the device revocation"
+        );
         if epoch == 0 {
             return Err(Reason::Invalid);
         }
@@ -758,6 +822,9 @@ impl RelayRegistry {
         request: AllocationRequest,
         policy: &RelayPolicy<'_>,
     ) -> Result<AllocationOutcome, Reason> {
+        orbist_trace::skip!(
+            "Registry storage step; the runtime wrapper records the connector request"
+        );
         check_sqlite_u64(request.cursor.epoch)?;
         check_sqlite_u64(request.cursor.seq)?;
         authorize_path(&request.path, policy)?;
@@ -787,6 +854,9 @@ impl RelayRegistry {
     }
 
     pub fn release_connector(&self, lease: AllocationLease) -> Result<(), Reason> {
+        orbist_trace::skip!(
+            "Registry storage step; the runtime wrapper records the connector release"
+        );
         let tx = self.lock()?;
         let active = Self::load_allocation_tx(&tx, lease.workspace, lease.device)?;
         let Some(current) = active else {
@@ -804,6 +874,9 @@ impl RelayRegistry {
     }
 
     pub fn advance_cursor(&self, lease: AllocationLease, cursor: Cursor) -> Result<Cursor, Reason> {
+        orbist_trace::skip!(
+            "Per-frame cursor persistence; the runtime records accepted cursors once"
+        );
         check_sqlite_u64(cursor.epoch)?;
         check_sqlite_u64(cursor.seq)?;
         let tx = self.lock()?;
@@ -834,6 +907,9 @@ impl RelayRegistry {
         resume_cursor: Cursor,
         policy: &RelayPolicy<'_>,
     ) -> Result<UpgradeCandidate, Reason> {
+        orbist_trace::skip!(
+            "Registry storage step; the runtime wrapper records the prepared upgrade"
+        );
         check_sqlite_u64(resume_cursor.epoch)?;
         check_sqlite_u64(resume_cursor.seq)?;
         authorize_path(&target_path, policy)?;
@@ -865,6 +941,9 @@ impl RelayRegistry {
         next_allocation_id: Id,
         policy: &RelayPolicy<'_>,
     ) -> Result<ConnectorAllocation, Reason> {
+        orbist_trace::skip!(
+            "Registry storage step; the runtime wrapper records the committed upgrade"
+        );
         authorize_path(&candidate.target_path, policy)?;
         let tx = self.lock()?;
         let lease = candidate.lease;
@@ -898,6 +977,7 @@ impl RelayRegistry {
         &self,
         lease: AllocationLease,
     ) -> Result<(Enrollment, ConnectorAllocation), Reason> {
+        orbist_trace::skip!("Pure lease validation; callers act on the Result");
         let tx = Transaction::new_unchecked(&self.0, TransactionBehavior::Deferred)?;
         let enrollment =
             Self::load_enrollment_tx(&tx, lease.workspace, lease.device)?.ok_or(Reason::Denied)?;
@@ -921,11 +1001,17 @@ pub struct RelayPassthrough {
 impl RelayPassthrough {
     #[must_use]
     pub fn new() -> Self {
+        orbist_trace::skip!(
+            "RelayPassthrough::new only builds an in-memory value and no transition happens"
+        );
         Self::default()
     }
 
     #[must_use]
     pub fn pending_count(&self, workspace: Id, device: Id) -> usize {
+        orbist_trace::skip!(
+            "RelayPassthrough::pending_count is a pure read over its arguments and records nothing"
+        );
         self.queues
             .get(&(workspace, device))
             .map_or(0, VecDeque::len)
@@ -938,6 +1024,9 @@ impl RelayPassthrough {
         frame: SealedRelayFrame,
         policy: &RelayPolicy<'_>,
     ) -> Result<(), Reason> {
+        orbist_trace::skip!(
+            "Per-frame forwarding on the relay hot path, so a trace per frame would flood the recording"
+        );
         if frame.session_id == 0
             || frame.ciphertext.is_empty()
             || frame.ciphertext.len() > RELAY_FRAME_MAX_BYTES
@@ -986,6 +1075,9 @@ impl RelayPassthrough {
         registry: &RelayRegistry,
         receiver_lease: AllocationLease,
     ) -> Result<Vec<SealedRelayFrame>, Reason> {
+        orbist_trace::skip!(
+            "Per-poll queue drain on the relay hot path; the runtime wrapper owns the decision"
+        );
         let _verified = registry.verify_lease(receiver_lease)?;
         let Some(queue) = self
             .queues
@@ -997,6 +1089,7 @@ impl RelayPassthrough {
     }
 
     pub fn drop_for_device(&mut self, workspace: Id, device: Id) {
+        orbist_trace::event!("relay.frames_dropped");
         self.queues.remove(&(workspace, device));
     }
 }

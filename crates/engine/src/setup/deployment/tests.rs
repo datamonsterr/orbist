@@ -206,3 +206,42 @@ fn a_reverted_revision_stays_reverted_until_explicit_apply_or_a_new_revision() {
     assert_eq!(call("auto", "bad")["applied_revision"], "good");
     assert_eq!(call("auto", "fixed")["applied_revision"], "fixed");
 }
+
+#[test]
+fn sync_refuses_downgrades_and_equivocation_before_provisioning() {
+    use crate::setup::inherited::{approve, receive, shared};
+    let home = tempfile::tempdir().unwrap();
+    let peer = tempfile::tempdir().unwrap();
+    let publish = |value: &str| {
+        let files = BTreeMap::from([(
+            ".orbist/config.toml".to_owned(),
+            format!("version=1\n[defaults.settings]\nmodel='{value}'").into_bytes(),
+        )]);
+        approve(home.path(), value, &files, &["peer".into()]).unwrap();
+        shared(home.path(), "peer").unwrap()
+    };
+    let old = publish("first");
+    let new = publish("next");
+    assert!(new.sequence > old.sequence);
+    assert_eq!(publish("next"), new);
+    let apply = |path: &Path| {
+        fs::read_to_string(path.join(".orbist/config.toml")).map_err(|e| e.to_string())
+    };
+    assert!(
+        receive(peer.path(), "home", new.clone(), apply)
+            .unwrap()
+            .contains("next")
+    );
+    let called = std::cell::Cell::new(false);
+    let denied = |_: &Path| {
+        called.set(true);
+        Ok(())
+    };
+    assert!(receive(peer.path(), "home", old.clone(), denied).is_err());
+    let mut forged = old.clone();
+    forged.sequence = new.sequence;
+    assert!(receive(peer.path(), "home", forged, denied).is_err());
+    assert!(!called.get());
+    assert!(receive(peer.path(), "home", new, apply).is_ok());
+    assert!(receive(peer.path(), "other", old, apply).is_ok());
+}

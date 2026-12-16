@@ -12,6 +12,7 @@ fn command(root: &Path, program: &str, args: &[&str]) -> Result<String, String> 
     let output = Command::new(program)
         .args(args)
         .current_dir(root)
+        .env("GIT_ALLOW_PROTOCOL", "https:ssh:file")
         .env("GIT_TERMINAL_PROMPT", "0")
         .output()
         .map_err(|e| e.to_string())?;
@@ -159,6 +160,29 @@ pub(super) fn propose(repo: &Path, revision: &str, inputs: &Files) -> Result<Str
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn follow_rejects_unapproved_transport_before_connecting() -> Result<(), String> {
+        let tree = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let root = tree.path();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let origin = format!("git://{}/home", listener.local_addr().unwrap());
+        command(root, "git", &["init", "-b", "main"])?;
+        command(root, "git", &["remote", "add", "origin", &origin])?;
+        let result = std::thread::scope(|scope| {
+            let task = scope.spawn(|| follow(root, true, |_| Ok(Value::Null)));
+            while !task.is_finished() {
+                if listener.accept().is_ok() {
+                    return false;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            task.join().unwrap().is_err()
+        });
+        assert!(result);
+        Ok(())
+    }
+
     #[test]
     fn proposal_uses_validated_bytes_and_excludes_other_edits() -> Result<(), String> {
         let tree = tempfile::tempdir().map_err(|e| e.to_string())?;

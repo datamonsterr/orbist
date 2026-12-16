@@ -614,6 +614,7 @@ pub fn view(home: &Coordinator, now: u64) -> Result<fleet::View, ReplicaError> {
     let mut result = fleet::View {
         learning: work::preference_learning(home)?,
         workers: workers(home, now)?,
+        attempts: attempts(home)?,
         authority: home.authority_generation(),
         ..fleet::View::default()
     };
@@ -668,6 +669,11 @@ pub fn view(home: &Coordinator, now: u64) -> Result<fleet::View, ReplicaError> {
             });
         }
     }
+    Ok(result)
+}
+
+fn attempts(home: &Coordinator) -> Result<Vec<fleet::Attempt>, ReplicaError> {
+    let mut attempts = Vec::new();
     for (id, assignment) in home.assignments() {
         let Some(execution) = assignment.execution.as_deref() else {
             continue;
@@ -689,7 +695,7 @@ pub fn view(home: &Coordinator, now: u64) -> Result<fleet::View, ReplicaError> {
                 .is_some_and(|number| number.to_string() == next.attempt_id.0)
         });
         let revoked = matches!(&assignment.state, AttemptState::Failed { reason } if reason == Coordinator::CALLER_REVOKED);
-        result.attempts.push(fleet::Attempt {
+        attempts.push(fleet::Attempt {
             id: id.clone(),
             worker: assignment.node.clone(),
             project: execution.order.profile.project,
@@ -719,7 +725,7 @@ pub fn view(home: &Coordinator, now: u64) -> Result<fleet::View, ReplicaError> {
             pending_children: pending,
         });
     }
-    Ok(result)
+    Ok(attempts)
 }
 
 fn wake_prefix(task: &str) -> String {
@@ -752,7 +758,7 @@ pub(super) fn reconcile(home: &mut Coordinator, now_ms: u64) -> Result<(), Repli
         match home.check_caller(task) {
             Err(Refusal::Revoked) => {
                 run.state = RunState::Failed;
-                run.detail = Coordinator::CALLER_REVOKED.to_owned();
+                Coordinator::CALLER_REVOKED.clone_into(&mut run.detail);
                 run.ended = now_ms / 1000;
                 let turn = Turn {
                     message: run.detail.clone(),

@@ -533,20 +533,16 @@ async fn cancellation_stops_running_attempt_without_affecting_newer_attempt() ->
         }),
         vec![first.clone()],
     )?;
-    let stale = DriveError::CutOff(CutOff {
+    let late_failure = DriveError::CutOff(CutOff {
         cause: Cause::Auth,
         pool: "claude".into(),
         resets_at: None,
     });
-    worker.settle_finished(&mut device, &first, false, Err(stale))?;
+    worker.settle_finished(&mut device, &first, false, Err(late_failure))?;
     assert_eq!(worker.runs[&second].lifecycle, super::Lifecycle::Running);
-    assert!(execution::available(
-        &worker.pools,
-        "system-claude",
-        "claude",
-        1
-    )?);
-    assert!(execution::held_assignments(&worker.pools)?.is_empty());
+    let pools = &worker.pools;
+    assert!(execution::available(pools, "system-claude", "claude", 1)?);
+    assert_eq!(execution::held_assignments(pools)?, [] as [String; 0]);
     let second_started = wait_for_event(&mut worker, &mut device, 1200)?;
     assert_eq!(second_started.report.status, Status::Started);
     ack(&mut worker, &mut device, &second, 1)?;
@@ -589,11 +585,11 @@ async fn worker_profile_uses_poll_time_across_skew_and_restart() -> TestResult {
         resets_at: Some(60),
     };
     execution::record_cut_off(&mut worker.pools, "run", 50, Some(&signal), |_| Ok(None))?;
-    assert!(worker.poll(&mut device, 59_999)?.profiles.is_empty());
+    assert_eq!(worker.poll(&mut device, 59_999)?.profiles, []);
     drop(worker);
     let mut worker = Worker::open(&state, &programs, &node)?;
     for at in [40_000, 50_000, 59_999] {
-        assert!(worker.poll(&mut device, at)?.profiles.is_empty());
+        assert_eq!(worker.poll(&mut device, at)?.profiles, []);
     }
     assert_eq!(worker.poll(&mut device, 60_000)?.profiles, [profile]);
     Ok(())
@@ -650,7 +646,7 @@ async fn auth_cutoff_blocks_profile_across_worker_restart() -> TestResult {
     assert_eq!(blocked.report.status, Status::Blocked);
     drop(worker);
     let mut worker = Worker::open(&state, &programs, &node)?;
-    assert!(worker.poll(&mut device, 1200)?.profiles.is_empty());
+    assert_eq!(worker.poll(&mut device, 1200)?.profiles, []);
     let held =
         orbist_engine::execution::assignment(&worker.pools, &serde_json::to_string(&run_ref)?)?
             .ok_or("missing hold")?;
@@ -992,7 +988,7 @@ async fn coordinator_dispatch_launches_once_reports_started_to_completed_and_sur
         }
     );
     assert_eq!(fs::read_to_string(&launches_file)?.lines().count(), 1);
-    assert!(worker.pools.records(Scope::Approvals)?.is_empty());
+    assert_eq!(worker.pools.records(Scope::Approvals)?, []);
     Ok(())
 }
 
@@ -1066,7 +1062,7 @@ async fn slow_preparation_gets_fresh_authority_before_launch() -> TestResult {
     fleet.coordinator.dispatch_order(order, &[])?;
     sync_once(&mut fleet, &mut device, &mut worker, 1010).await?;
     assert_eq!(device.executions(), 0);
-    assert!(worker.pools.records(Scope::Approvals)?.is_empty());
+    assert_eq!(worker.pools.records(Scope::Approvals)?, []);
     sync_once(&mut fleet, &mut device, &mut worker, 21_010).await?;
     assert_eq!(device.executions(), 1);
     assert_eq!(
@@ -1094,7 +1090,7 @@ async fn an_expired_launch_after_confirmation_is_settled_and_released() -> TestR
             .status,
         Status::PreparationFailed { can_retry: false }
     );
-    assert!(worker.pools.records(Scope::Approvals)?.is_empty());
+    assert_eq!(worker.pools.records(Scope::Approvals)?, []);
     receive_batch(&mut worker, &mut device, Some(order), Vec::new())?;
     assert_eq!(device.executions(), 0);
     assert!(!temp.path().join("launches").exists());
@@ -1183,7 +1179,7 @@ async fn revoking_a_running_worker_stops_it_once_despite_repeated_polls() -> Tes
     );
     sync_once(&mut fleet, &mut device, &mut worker, 1070).await?;
     assert!(worker.poll(&mut device, 1080)?.event.is_none());
-    assert!(worker.pools.records(Scope::Approvals)?.is_empty());
+    assert_eq!(worker.pools.records(Scope::Approvals)?, []);
     assert_eq!(device.executions(), 1);
     Ok(())
 }

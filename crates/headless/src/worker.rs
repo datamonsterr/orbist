@@ -294,7 +294,7 @@ impl Worker {
             .map_err(|error| io::Error::new(io::ErrorKind::PermissionDenied, error))?;
         match decision {
             AdmitDecision::Admitted => {
-                self.prepare_admitted(device, order, digest, stopped_in_batch)
+                self.prepare_admitted(device, &order, digest, stopped_in_batch)
             }
             AdmitDecision::Answer(TargetAnswer::Pending) => {
                 let Some(entry) = self.runs.get_mut(&order.attempt) else {
@@ -363,7 +363,7 @@ impl Worker {
     fn prepare_admitted(
         &mut self,
         device: &mut Device,
-        order: Order,
+        order: &Order,
         digest: [u8; 32],
         stopped_in_batch: bool,
     ) -> io::Result<()> {
@@ -373,7 +373,7 @@ impl Worker {
                 attempt: order.attempt.clone(),
                 origin: order.origin.clone(),
                 digest,
-                control: RunControl::new(scope_for(&order, &self.node)),
+                control: RunControl::new(scope_for(order, &self.node)),
                 started: None,
                 tokens: 0,
                 workspace: None,
@@ -427,7 +427,7 @@ impl Worker {
                 true,
             );
         }
-        let workspace = match self.prepare_workspace(&repository, &order) {
+        let workspace = match self.prepare_workspace(&repository, order) {
             Ok(path) => path,
             Err(error) => {
                 return self.fail_before_start(

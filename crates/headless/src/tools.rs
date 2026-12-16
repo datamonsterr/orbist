@@ -355,9 +355,8 @@ fn assign(home: &mut Coordinator, wanted: &Assign) -> Result<Value, String> {
         return Ok(
             json!({ "task": wanted.task, "worker": wanted.worker, "status": "pending approval" }),
         );
-    } else {
-        work::start_task(home, &task, &worker).map_err(text)?;
     }
+    work::start_task(home, &task, &worker).map_err(text)?;
     Ok(json!({ "task": wanted.task, "worker": wanted.worker }))
 }
 

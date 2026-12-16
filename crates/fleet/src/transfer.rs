@@ -44,6 +44,20 @@ fn denied<T>() -> Result<T, Refusal> {
     Err(Refusal::OutOfScope)
 }
 
+fn blocked_message(reason: &str, source: bool) -> &'static str {
+    orbist_trace::skip!("Maps untrusted refusal codes to fixed user-facing messages");
+    match reason {
+        "workspace_busy" => "The destination checkout is busy. Wait for the other run to finish.",
+        "submodule" => "Moves cannot transfer Git submodules or gitlinks.",
+        "unsupported_workspace" => "Select a supported Git worktree. Folder-only work stays local.",
+        "filtered_content" => "Moves cannot run Git filters, including Git LFS.",
+        "sensitive_path_blocked" => "Remove sensitive paths before moving this task.",
+        "no_common_ancestor" => "Fetch the shared project history on the destination first.",
+        _ if source => "Source export failed. Check the Git checkout and exclusions.",
+        _ => "Destination could not verify the import. Check its project, storage and permissions.",
+    }
+}
+
 impl Move {
     pub fn list(home: &Coordinator) -> Result<Vec<Self>, ReplicaError> {
         orbist_trace::skip!("Read-only move listing");
@@ -176,25 +190,7 @@ impl Move {
                 self.stage = Stage::Restored;
             }
             Transfer::Blocked { reason, .. } => {
-                let message = match reason.as_str() {
-                    "workspace_busy" => {
-                        "The destination checkout is busy. Wait for the other run to finish."
-                    }
-                    "submodule" => "Moves cannot transfer Git submodules or gitlinks.",
-                    "unsupported_workspace" => {
-                        "Select a supported Git worktree. Folder-only work stays local."
-                    }
-                    "filtered_content" => "Moves cannot run Git filters, including Git LFS.",
-                    "sensitive_path_blocked" => "Remove sensitive paths before moving this task.",
-                    "no_common_ancestor" => {
-                        "Fetch the shared project history on the destination first."
-                    }
-                    _ if source => "Source export failed. Check the Git checkout and exclusions.",
-                    _ => {
-                        "Destination could not verify the import. Check its project, storage and permissions."
-                    }
-                };
-                self.stage = Stage::Blocked(message.into());
+                self.stage = Stage::Blocked(blocked_message(reason, source).into());
             }
             _ => return denied(),
         }

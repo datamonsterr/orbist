@@ -1,4 +1,9 @@
-use super::*;
+use super::{
+    AttemptRef, Coordinator, NavigationTarget, NodeKey, ProjectId, ReplicaError, RunState, TaskId,
+    attempts, candidate, children, fleet, follow_ups, next_attempt, project_folder, task_order,
+    text, work, workers,
+};
+use crate::desktop::{login_mode, runs, task_of};
 use orbist_fleet::transfer::{Move, Stage};
 use orbist_remote::handoff::{generate_handoff_id, sha256_hex};
 
@@ -23,7 +28,7 @@ fn plan(
 ) -> Result<Move, String> {
     orbist_trace::skip!("Read-only move preflight. Move::save records the accepted proposal");
     home.check_caller(&source.task_id.0).map_err(text)?;
-    let task = super::super::task_of(home, &source.task_id.0)
+    let task = task_of(home, &source.task_id.0)
         .map_err(text)?
         .ok_or("Unknown task.")?;
     let NavigationTarget::Project(project) = task.target else {
@@ -40,7 +45,7 @@ fn plan(
         .find(|a| a.id == *source && a.movable && a.project == project.0 && a.worker != *target)
         .ok_or("Choose another worker after this turn and all child work have settled.")?;
     let family = children(home, &task.id.0).map_err(text)?;
-    if super::super::runs(home).map_err(text)?.iter().any(|run| {
+    if runs(home).map_err(text)?.iter().any(|run| {
         family.contains(&run.task) && !matches!(run.state, RunState::Done | RunState::Failed)
     }) {
         return Err("Wait for this task and its children to settle.".into());
@@ -64,7 +69,7 @@ fn plan(
     if original.order.profile.repository != repo {
         return Err("The source repository changed.".into());
     }
-    let mode = super::super::login_mode(home, &task.target.conversation().0).map_err(text)?;
+    let mode = login_mode(home, &task.target.conversation().0).map_err(text)?;
     let profile = candidate(home, &worker, project, &repo, &mode)
         .ok_or("Approve this Git project and provider on the destination first.")?;
     let next = next_attempt(home, &task.id).ok_or("No successor available.")?;
@@ -194,14 +199,14 @@ pub(super) fn proposals(
                 home,
                 &moving.source.task_id,
                 ProjectId(moving.successor.profile.project),
-            )? != moving.revision
+            )? == moving.revision
             {
-                Some("Instructions changed. Cancel and preview again.".into())
-            } else {
                 workers(home, now)?
                     .into_iter()
                     .find(|w| &w.id == worker)
                     .map_or_else(|| Some("Reconnect the destination.".into()), |w| w.reason)
+            } else {
+                Some("Instructions changed. Cancel and preview again.".into())
             }
         } else {
             None

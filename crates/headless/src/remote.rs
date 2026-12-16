@@ -337,6 +337,13 @@ async fn send<T: Serialize + Sync>(
 async fn receive<T: DeserializeOwned>(
     connection: &mut FramedConnection<impl AsyncRead + Unpin>,
 ) -> io::Result<T> {
+    orbist_trace::skip!("Deserialize only inside the authenticated desktop connection");
+    Ok(serde_json::from_slice(&receive_bytes(connection).await?)?)
+}
+
+async fn receive_bytes(
+    connection: &mut FramedConnection<impl AsyncRead + Unpin>,
+) -> io::Result<Vec<u8>> {
     orbist_trace::skip!("Raw frame read whose payload must stay out of the trace");
     let mut bytes = Vec::new();
     loop {
@@ -349,7 +356,7 @@ async fn receive<T: DeserializeOwned>(
             return Err(io::Error::other("the message is too large"));
         }
         if *more == 0 {
-            return Ok(serde_json::from_slice(&bytes)?);
+            return Ok(bytes);
         }
     }
 }
@@ -775,13 +782,6 @@ enum SnapshotRequest {
     Pull,
 }
 
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum DesktopMessage {
-    Local(Box<LocalRequest>),
-    Snapshot(SnapshotRequest),
-}
-
 async fn share_snapshot(
     connection: &mut FramedConnection<Stream>,
     roles: &Allowed,
@@ -828,9 +828,12 @@ async fn serve(
 ) {
     let fingerprint = connection.peer().node_key.0.clone();
     loop {
-        let request = match receive::<DesktopMessage>(&mut connection).await {
-            Ok(DesktopMessage::Local(request)) => *request,
-            Ok(DesktopMessage::Snapshot(SnapshotRequest::Pull)) => {
+        let Ok(payload) = receive_bytes(&mut connection).await else {
+            return;
+        };
+        let request = match serde_json::from_slice::<LocalRequest>(&payload) {
+            Ok(request) => request,
+            Err(_) if serde_json::from_slice::<SnapshotRequest>(&payload).is_ok() => {
                 let sent = tokio::time::timeout(
                     SNAPSHOT_TIMEOUT,
                     share_snapshot(&mut connection, &roles, directory, &fingerprint),
@@ -841,6 +844,7 @@ async fn serve(
             }
             Err(_) => return,
         };
+        drop(payload);
         let Some(role) = role_of(&roles, &fingerprint) else {
             return;
         };

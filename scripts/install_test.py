@@ -49,6 +49,7 @@ class Installer(unittest.TestCase):
         self.target = self.prefix / "bin" / NAME
         self.env = dict(os.environ, HOME=str(self.root), LOCALAPPDATA=str(self.root))
         self.env.pop("ORBIST_MANIFEST_URL", None)
+        self.env.pop("ORBIST_INSTALL_ARCH", None)
         if WINDOWS:
             # Let powershell.exe build its default module path even when launched from pwsh.
             self.env.pop("PSMODULEPATH", None)
@@ -163,8 +164,7 @@ class CleanHost(Installer):
 
     def test_missing_prerequisite(self):
         if WINDOWS:
-            self.env["PROCESSOR_ARCHITECTURE"] = "x86"
-            self.env.pop("PROCESSOR_ARCHITEW6432", None)
+            self.env["ORBIST_INSTALL_ARCH"] = "x86"
             expected = "Requires Windows"
         else:
             (self.root / "uname").symlink_to(shutil.which("uname"))

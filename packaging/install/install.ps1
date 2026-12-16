@@ -30,7 +30,8 @@ if ($Version) {
     if ($Version -cnotmatch $pattern) { throw 'Expected -Version vX.Y.Z' }
     $release = "download/$Version"
 }
-$cpu = $env:PROCESSOR_ARCHITEW6432
+$cpu = $env:ORBIST_INSTALL_ARCH
+if (!$cpu) { $cpu = $env:PROCESSOR_ARCHITEW6432 }
 if (!$cpu) { $cpu = $env:PROCESSOR_ARCHITECTURE }
 $arch = switch ($cpu) {
     'AMD64' { 'x86_64' }

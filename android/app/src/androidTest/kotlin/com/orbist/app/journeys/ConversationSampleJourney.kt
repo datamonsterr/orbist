@@ -172,7 +172,7 @@ class ConversationSampleJourney {
 
     /** Picks a project, or all projects, in the Filter sheet, which closes on the pick. */
     private fun choose(project: String) {
-        hideKeyboard()
+        putAway()
         compose.onNodeWithTag("project-filter").performClick()
         waitFor("the Filter sheet") { exists(hasTestTag("filter-sheet")) }
         compose.onNodeWithTag("filter-$project").performScrollTo().performClick()
@@ -184,32 +184,42 @@ class ConversationSampleJourney {
     /** Leaves a sample still open, once its keyboard and sheets are put away, and waits for the first screen. */
     private fun leaveSample() {
         if (!sampleOpen()) return
-        hideKeyboard()
-        closeSheets()
+        putAway()
         waitFor("Leave the sample") { exists(hasTestTag("leave-sample")) }
         compose.onNodeWithTag("leave-sample").performClick()
         waitFor("the first screen after leaving the sample") { exists(hasTestTag("open-sample")) && !sampleOpen() }
     }
 
     /**
-     * Closes open sheets with Back, one press at a time: a second press sent while a sheet still slides away would reach
-     * the workspace and could finish the Activity.
+     * Closes open sheets, then puts the keyboard away on bare Home. A sheet is a dialog that owns its keyboard, which the
+     * Activity's window cannot hide, so the sheets go first, by Back.
+     */
+    private fun putAway() {
+        closeSheets()
+        hideKeyboard()
+    }
+
+    /**
+     * Closes open sheets with Back, one press at a time and only while a sheet shows: a press with no sheet open, or a
+     * second one sent while a sheet still slides away, would reach the workspace and could finish the Activity. Each
+     * sheet may take two presses, the first putting its keyboard away.
      */
     private fun closeSheets() {
         val open = { SHEETS.any { exists(hasTestTag(it)) } }
-        repeat(SHEETS.size) {
-            if (!open()) return
+        repeat(2 * SHEETS.size) {
+            if (!open()) return@repeat
             instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
             try {
                 compose.waitUntil(SHEET_MS) { !open() }
             } catch (_: ComposeTimeoutException) {
-                // Still open, for example when the first Back only put a keyboard away: press again.
+                // Still open, for example when the first Back only put the sheet's keyboard away: press again.
             }
         }
         waitFor("every sheet to close") { !open() }
+        assertFalse("Back closed only sheets, never the workspace", compose.activity.isFinishing)
     }
 
-    /** Puts the soft keyboard away and waits until the window no longer makes room for it. */
+    /** Puts the Activity's soft keyboard away, with no sheet open, and waits until the window no longer makes room for it. */
     private fun hideKeyboard() {
         val window = compose.activity.window
         compose.runOnUiThread { WindowCompat.getInsetsController(window, window.decorView).hide(WindowInsetsCompat.Type.ime()) }

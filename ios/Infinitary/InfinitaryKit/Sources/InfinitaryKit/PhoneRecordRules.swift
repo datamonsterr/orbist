@@ -405,6 +405,7 @@ public enum PhoneRecord {
         let word = task.closedReason.map { closeWords[$0] ?? $0 }
             ?? (task.status == "done" ? PhoneMessages.phoneRecordClosedDone() : PhoneMessages.phoneRecordClosedDropped())
         let note = task.closing?.note.flatMap { $0.isEmpty ? nil : $0 }
+            ?? task.outcomeSummary.flatMap { $0.isEmpty ? nil : $0 }
         return ClosedLine(lead: .closed(word: word, note: note), at: at, change: nil)
     }
 
@@ -601,6 +602,332 @@ public enum PhoneRecord {
         let minutes = seconds / 60
         if minutes < 60 { return PhoneMessages.phoneRecordElapsedMinutes(minutes: String(minutes), seconds: String(format: "%02d", seconds % 60)) }
         return PhoneMessages.phoneRecordElapsedHours(hours: String(minutes / 60), minutes: String(format: "%02d", minutes % 60))
+    }
+
+    // MARK: Coordinator action rules
+
+    public struct ActionState: Equatable, Sendable {
+        public let enabled: Bool
+        public let reason: String?
+
+        public init(enabled: Bool, reason: String? = nil) {
+            self.enabled = enabled
+            self.reason = reason
+        }
+    }
+
+    public struct RecordActions: Equatable, Sendable {
+        public let bar: Bar?
+        public let end: ActionState
+        public let next: ActionState
+        public let steer: ActionState
+        public let stop: ActionState
+        public let allowsSteerMedia: Bool
+        public let showCardUsesRun: Bool
+    }
+
+    static func controlWord(_ key: String, fallback: String) -> String {
+        Bundle.module.localizedString(forKey: key, value: fallback, table: "TaskControls")
+    }
+
+    static func coordinatorIsAsking(_ task: PhoneTask) -> Bool {
+        task.waitingCardId != nil
+            || task.requiredAction != nil
+            || task.answerNoteId != nil
+            || task.flags?.needsYou == true
+    }
+
+    static func coordinatorIsRunning(_ task: PhoneTask) -> Bool {
+        task.status == "active"
+            && task.activity == "running"
+            && (task.startedAt ?? 0) > 0
+            && !coordinatorIsAsking(task)
+    }
+
+    public static func steerFits(_ text: String, coordinator: Bool) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        if coordinator {
+            return trimmed.utf8.count <= PhoneWorkspaceContract.maxAskBytes
+        }
+        return text.utf16.count <= PhoneLimits.steer
+    }
+
+    /// Action availability and user-facing disabled reasons for a task record.
+    /// Coordinator hosts (`orbist-workspace-v1` and not sample) allow text-only Steer and Stop only on active running
+    /// work (`startedAt > 0`), Continue only on eligible interrupted active work, and never Drop task or unsupported
+    /// `inf:task:run` moves.
+    public static func recordActions(
+        _ task: PhoneTask,
+        coordinator: Bool,
+        canChange: Bool,
+        removed: Bool = false
+    ) -> RecordActions {
+        let currentBar = bar(task)
+        let readOnlyReason = controlWord("taskControlReadOnly", fallback: "Changes are off on this connection.")
+        let removedReason = controlWord("taskControlTaskRemoved", fallback: "This task is no longer on the board.")
+        if !coordinator {
+            let allow = canChange && !removed
+            let disabledReason = removed ? removedReason : (canChange ? nil : readOnlyReason)
+            let endState = currentBar?.end != nil
+                ? ActionState(enabled: allow, reason: disabledReason)
+                : ActionState(enabled: false, reason: nil)
+            let nextState: ActionState
+            if let next = currentBar?.next {
+                let nextEnabled = (next == .showCard ? !removed : allow) && !(currentBar?.blocked ?? false)
+                nextState = ActionState(enabled: nextEnabled, reason: nextEnabled ? nil : disabledReason)
+            } else {
+                nextState = ActionState(enabled: false, reason: nil)
+            }
+            let open = task.status != "done" && task.status != "dropped"
+            return RecordActions(
+                bar: currentBar,
+                end: endState,
+                next: nextState,
+                steer: ActionState(enabled: allow && open, reason: disabledReason),
+                stop: ActionState(enabled: allow && open && task.activity != "stopping", reason: disabledReason),
+                allowsSteerMedia: true,
+                showCardUsesRun: true
+            )
+        }
+
+        let dropReason = controlWord("taskControlDropUnsupported", fallback: "This host doesn't support dropping tasks.")
+        let endState = currentBar?.end != nil
+            ? ActionState(enabled: false, reason: dropReason)
+            : ActionState(enabled: false, reason: nil)
+
+        let running = coordinatorIsRunning(task)
+        let steerState: ActionState
+        let stopState: ActionState
+        if removed {
+            steerState = ActionState(enabled: false, reason: removedReason)
+            stopState = ActionState(enabled: false, reason: removedReason)
+        } else if !canChange {
+            steerState = ActionState(enabled: false, reason: readOnlyReason)
+            stopState = ActionState(enabled: false, reason: readOnlyReason)
+        } else if !running {
+            steerState = ActionState(
+                enabled: false,
+                reason: controlWord("taskControlSteerRequiresWorking", fallback: "Steer is available only while the crewmate is working.")
+            )
+            stopState = ActionState(
+                enabled: false,
+                reason: controlWord("taskControlStopRequiresWorking", fallback: "Stop is available only while the crewmate is working.")
+            )
+        } else {
+            steerState = ActionState(enabled: true, reason: nil)
+            stopState = ActionState(enabled: task.activity != "stopping", reason: nil)
+        }
+
+        let nextState: ActionState
+        if let next = currentBar?.next {
+            switch next {
+            case .continue:
+                let eligible = task.status == "active"
+                    && task.activity == "interrupted"
+                    && task.moves?["continue-task"]?.ok == true
+                    && task.workPosture?.crashHeld != true
+                if removed {
+                    nextState = ActionState(enabled: false, reason: removedReason)
+                } else if !canChange {
+                    nextState = ActionState(enabled: false, reason: readOnlyReason)
+                } else if eligible {
+                    nextState = ActionState(enabled: true, reason: nil)
+                } else {
+                    let moveReason = task.moves?["continue-task"]?.text
+                    nextState = ActionState(
+                        enabled: false,
+                        reason: (moveReason?.isEmpty == false ? moveReason : nil)
+                            ?? controlWord("taskControlContinueUnavailable", fallback: "This task cannot continue right now.")
+                    )
+                }
+            case .showCard:
+                let eligible = !removed && task.waitingCardId != nil
+                let showReason = removed ? removedReason : (task.waitingCardId == nil ? controlWord("taskControlShowCardUnavailable", fallback: "Show this card from Home.") : nil)
+                nextState = ActionState(enabled: eligible, reason: showReason)
+            case .startAgain:
+                let failed = task.status == "dropped" && task.closedReason == "failed"
+                let moveAllowed = task.moves?["start-again"]?.ok == true
+                let eligible = failed && moveAllowed && !removed && canChange
+                let moveReason = task.moves?["start-again"]?.text
+                let fallbackReason = (moveReason?.isEmpty == false ? moveReason : nil)
+                    ?? controlWord("taskControlContinueUnavailable", fallback: "This task cannot continue right now.")
+                nextState = ActionState(
+                    enabled: eligible,
+                    reason: eligible ? nil : (removed ? removedReason : !canChange ? readOnlyReason : fallbackReason)
+                )
+            case .start, .tryAgain, .starting, .answerDone:
+                nextState = ActionState(
+                    enabled: false,
+                    reason: task.moves?["start-task"]?.text
+                        ?? controlWord("taskControlMoveUnsupported", fallback: "This host doesn't support moving tasks.")
+                )
+            }
+        } else {
+            nextState = ActionState(enabled: false, reason: nil)
+        }
+
+        return RecordActions(
+            bar: currentBar,
+            end: endState,
+            next: nextState,
+            steer: steerState,
+            stop: stopState,
+            allowsSteerMedia: false,
+            showCardUsesRun: false
+        )
+    }
+
+    public struct CrewmateFooterPolicy: Equatable, Sendable {
+        public let showsCrewStatus: Bool
+        public let showsCompactRow: Bool
+        public let showsCompactStop: Bool
+        public let showsContinue: Bool
+    }
+
+    public static func crewmateFooterPolicy(
+        _ task: PhoneTask,
+        live: PhoneCrewLive?,
+        actions: RecordActions,
+        compactIME: Bool
+    ) -> CrewmateFooterPolicy {
+        let state = crewState(task, live: live)
+        let closed = state == .closed
+        let working = state == .working
+        let canContinue = !closed && actions.bar?.next == .continue && actions.next.enabled
+        return CrewmateFooterPolicy(
+            showsCrewStatus: !compactIME && !closed,
+            showsCompactRow: compactIME && !closed,
+            showsCompactStop: compactIME && !closed && working,
+            showsContinue: canContinue
+        )
+    }
+
+    public struct ResolvedTask: Sendable {
+        public let task: PhoneTask
+        public let removed: Bool
+    }
+
+    private static func boardSecurityDiffers(_ board: PhoneTask, _ detail: PhoneTask) -> Bool {
+        if board.startedAt != detail.startedAt
+            || board.waitingCardId != detail.waitingCardId
+            || board.waitingCardMerges != detail.waitingCardMerges
+            || board.answerNoteId != detail.answerNoteId
+            || board.closedReason != detail.closedReason
+            || board.workPosture?.crashHeld != detail.workPosture?.crashHeld
+            || board.blockedBy != detail.blockedBy
+            || board.flags?.blocked != detail.flags?.blocked
+            || board.flags?.held != detail.flags?.held
+            || board.flags?.needsYou != detail.flags?.needsYou
+            || board.requiredAction?.state != detail.requiredAction?.state
+            || board.requiredAction?.result != detail.requiredAction?.result {
+            return true
+        }
+        let bMoves = board.moves ?? [:]
+        let dMoves = detail.moves ?? [:]
+        if bMoves.count != dMoves.count { return true }
+        for (key, bMove) in bMoves {
+            guard let dMove = dMoves[key], dMove.ok == bMove.ok, dMove.text == bMove.text else { return true }
+        }
+        return false
+    }
+
+    public static func resolveTask(
+        initial: PhoneTask,
+        detail: PhoneTask?,
+        boardTask: PhoneTask?,
+        boardLoaded: Bool,
+        wasOnBoard: Bool,
+        detailFailedMissing: Bool,
+        coordinator: Bool = false
+    ) -> ResolvedTask {
+        let removed = detailFailedMissing || (boardLoaded && wasOnBoard && boardTask == nil)
+        let resolved: PhoneTask
+        if let detail, let boardTask {
+            let boardNewer = (boardTask.updatedAt ?? 0) > (detail.updatedAt ?? 0)
+                || boardTask.status != detail.status
+                || boardTask.activity != detail.activity
+                || (coordinator && boardSecurityDiffers(boardTask, detail))
+            resolved = boardNewer ? boardTask : detail
+        } else {
+            resolved = detail ?? boardTask ?? initial
+        }
+        return ResolvedTask(task: resolved, removed: removed)
+    }
+
+    public enum CoordinatorActionRequest: Equatable, Sendable {
+        case steer
+        case stop
+        case run(String)
+        case showCard
+    }
+
+    public static func authorizeAction(
+        _ request: CoordinatorActionRequest,
+        boardTask: PhoneTask?,
+        boardLoaded: Bool,
+        wasOnBoard: Bool,
+        detail: PhoneTask?,
+        detailFailedMissing: Bool,
+        initial: PhoneTask,
+        coordinator: Bool,
+        canChange: Bool,
+        validWaitingCardIDs: Set<String>? = nil
+    ) -> ActionState {
+        let resolved = resolveTask(
+            initial: initial,
+            detail: detail,
+            boardTask: boardTask,
+            boardLoaded: boardLoaded,
+            wasOnBoard: wasOnBoard,
+            detailFailedMissing: detailFailedMissing,
+            coordinator: coordinator
+        )
+        let actions = recordActions(resolved.task, coordinator: coordinator, canChange: canChange, removed: resolved.removed)
+        if coordinator && !boardLoaded {
+            let reason = canChange
+                ? controlWord("taskControlTaskRemoved", fallback: "This task is no longer on the board.")
+                : controlWord("taskControlReadOnly", fallback: "Changes are off on this connection.")
+            return ActionState(enabled: false, reason: reason)
+        }
+        if resolved.removed {
+            return ActionState(
+                enabled: false,
+                reason: controlWord("taskControlTaskRemoved", fallback: "This task is no longer on the board.")
+            )
+        }
+        switch request {
+        case .steer:
+            return actions.steer
+        case .stop:
+            return actions.stop
+        case .run(let op):
+            if coordinator {
+                guard PhoneRowMoves.allowsCoordinatorRun(op),
+                      actions.bar?.next?.move == op else {
+                    return ActionState(
+                        enabled: false,
+                        reason: actions.next.reason
+                            ?? controlWord("taskControlMoveUnsupported", fallback: "This host doesn't support moving tasks.")
+                    )
+                }
+            }
+            return actions.next
+        case .showCard:
+            if coordinator {
+                guard actions.bar?.next == .showCard,
+                      actions.next.enabled,
+                      let cardID = resolved.task.waitingCardId,
+                      validWaitingCardIDs?.contains(cardID) ?? true else {
+                    return ActionState(
+                        enabled: false,
+                        reason: controlWord("taskControlShowCardUnavailable", fallback: "Show this card from Home.")
+                    )
+                }
+                return ActionState(enabled: true, reason: nil)
+            }
+            return actions.next
+        }
     }
 }
 

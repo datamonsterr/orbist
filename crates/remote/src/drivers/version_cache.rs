@@ -18,6 +18,9 @@ pub struct Executable {
 impl Executable {
     #[must_use]
     pub fn read(path: &Path) -> Option<Self> {
+        orbist_trace::skip!(
+            "Executable::read is an internal helper of the driver runtime stamp with no externally visible transition of its own"
+        );
         if !path.is_absolute() {
             return None;
         }
@@ -71,6 +74,9 @@ pub struct VersionCache<T>(Mutex<VecDeque<Entry<T>>>);
 impl<T: Clone> VersionCache<T> {
     #[must_use]
     pub const fn empty() -> Self {
+        orbist_trace::skip!(
+            "VersionCache < T >::empty is an internal helper of the driver runtime stamp with no externally visible transition of its own"
+        );
         Self(Mutex::new(VecDeque::new()))
     }
 
@@ -81,6 +87,9 @@ impl<T: Clone> VersionCache<T> {
         changed: E,
         probe: impl Future<Output = Result<T, E>>,
     ) -> Result<T, E> {
+        orbist_trace::skip!(
+            "VersionCache < T >::probe is an internal helper of the driver runtime stamp with no externally visible transition of its own"
+        );
         static SALT: LazyLock<RandomState> = LazyLock::new(RandomState::new);
         let context = SALT.hash_one(context);
         let fingerprint = || resolve().as_deref().and_then(Executable::read);
@@ -138,6 +147,9 @@ struct SyncSlot<T> {
 
 impl<T> SyncSlot<T> {
     fn new() -> Self {
+        orbist_trace::skip!(
+            "SyncSlot < T >::new only constructs a driver runtime stamp value with no transition to record"
+        );
         Self {
             state: Mutex::new(SyncState::Empty),
             ready: Condvar::new(),
@@ -152,6 +164,9 @@ struct RunningGuard<'a, T> {
 
 impl<T> Drop for RunningGuard<'_, T> {
     fn drop(&mut self) {
+        orbist_trace::skip!(
+            "<RunningGuard < '_ , T > as Drop>::drop is a drop guard whose release is already covered by the traced owner that created it"
+        );
         if self.active {
             let mut state = self
                 .slot
@@ -177,6 +192,9 @@ pub struct SyncVersionCache<T>(Mutex<VecDeque<SyncEntry<T>>>);
 impl<T: Clone> SyncVersionCache<T> {
     #[must_use]
     pub const fn empty() -> Self {
+        orbist_trace::skip!(
+            "SyncVersionCache < T >::empty is an internal helper of the driver runtime stamp with no externally visible transition of its own"
+        );
         Self(Mutex::new(VecDeque::new()))
     }
 
@@ -187,6 +205,9 @@ impl<T: Clone> SyncVersionCache<T> {
         changed: E,
         probe: impl FnOnce() -> Result<T, E>,
     ) -> Result<T, E> {
+        orbist_trace::skip!(
+            "SyncVersionCache < T >::probe is an internal helper of the driver runtime stamp with no externally visible transition of its own"
+        );
         static SALT: LazyLock<RandomState> = LazyLock::new(RandomState::new);
         let context = SALT.hash_one(context);
         let fingerprint = || resolve().as_deref().and_then(Executable::read);

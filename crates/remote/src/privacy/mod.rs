@@ -12,6 +12,9 @@ pub struct ToolRedaction {
 impl ToolRedaction {
     #[must_use]
     pub fn new(bearer_token: &str, home: Option<&Path>) -> Self {
+        orbist_trace::skip!(
+            "ToolRedaction::new handles key, proof or sensitive-path material so recording it could leak secrets; it is deterministic with no transition"
+        );
         let mut home_paths = Vec::new();
         if let Some(home) = home {
             let canonical = std::fs::canonicalize(home).ok();
@@ -27,6 +30,9 @@ impl ToolRedaction {
 
     #[must_use]
     pub fn from_paths(bearer_token: &str, home_paths: &[String]) -> Self {
+        orbist_trace::skip!(
+            "ToolRedaction::from_paths handles key, proof or sensitive-path material so recording it could leak secrets; it is deterministic with no transition"
+        );
         let mut needles: Vec<(String, &'static str)> = Vec::new();
         if !bearer_token.is_empty() {
             needles.push((bearer_token.to_owned(), REDACTED_CREDENTIAL));
@@ -40,6 +46,9 @@ impl ToolRedaction {
 
     #[must_use]
     pub fn with_extra_secrets<'a>(mut self, secrets: impl IntoIterator<Item = &'a str>) -> Self {
+        orbist_trace::skip!(
+            "ToolRedaction::with_extra_secrets handles key, proof or sensitive-path material so recording it could leak secrets; it is deterministic with no transition"
+        );
         for secret in secrets {
             if !secret.is_empty() {
                 self.needles.push((secret.to_owned(), REDACTED_CREDENTIAL));
@@ -50,12 +59,18 @@ impl ToolRedaction {
     }
 
     fn sort_and_dedup(needles: &mut Vec<(String, &'static str)>) {
+        orbist_trace::skip!(
+            "ToolRedaction::sort_and_dedup handles key, proof or sensitive-path material so recording it could leak secrets; it is deterministic with no transition"
+        );
         needles.sort_by(|(a, _), (b, _)| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
         needles.dedup_by(|a, b| a.0 == b.0);
     }
 
     #[must_use]
     pub fn replace_all(&self, text: &str) -> String {
+        orbist_trace::skip!(
+            "ToolRedaction::replace_all handles key, proof or sensitive-path material so recording it could leak secrets; it is deterministic with no transition"
+        );
         if self.needles.is_empty() || text.is_empty() {
             return text.to_owned();
         }
@@ -77,6 +92,9 @@ impl ToolRedaction {
 
     #[must_use]
     pub fn scrub_text(&self, text: &str) -> String {
+        orbist_trace::skip!(
+            "ToolRedaction::scrub_text handles key, proof or sensitive-path material so recording it could leak secrets; it is deterministic with no transition"
+        );
         let exact = self.replace_all(text);
         let mut out = String::with_capacity(exact.len());
         for line in exact.split_inclusive(['\r', '\n']) {
@@ -97,14 +115,23 @@ impl ToolRedaction {
     }
 
     pub fn scrub_value(&self, value: &mut Value) -> bool {
+        orbist_trace::skip!(
+            "ToolRedaction::scrub_value handles key, proof or sensitive-path material so recording it could leak secrets; it is deterministic with no transition"
+        );
         self.scrub(value, false)
     }
 
     pub fn scrub_target(&self, input: &mut Value) {
+        orbist_trace::skip!(
+            "ToolRedaction::scrub_target handles key, proof or sensitive-path material so recording it could leak secrets; it is deterministic with no transition"
+        );
         self.scrub(input, true);
     }
 
     fn scrub(&self, value: &mut Value, target: bool) -> bool {
+        orbist_trace::skip!(
+            "ToolRedaction::scrub handles key, proof or sensitive-path material so recording it could leak secrets; it is deterministic with no transition"
+        );
         let mut budget = 64 * 1024;
         match self.walk(value, 32, &mut budget, target) {
             Some(changed) if !target || value.is_object() || !changed => changed,
@@ -122,6 +149,9 @@ impl ToolRedaction {
         budget: &mut usize,
         target: bool,
     ) -> Option<bool> {
+        orbist_trace::skip!(
+            "ToolRedaction::walk handles key, proof or sensitive-path material so recording it could leak secrets; it is deterministic with no transition"
+        );
         let depth = depth.checked_sub(1)?;
         *budget = budget.checked_sub(1)?;
         let mut changed = false;
@@ -172,6 +202,9 @@ impl ToolRedaction {
 }
 
 fn is_secret_name(key: &str) -> bool {
+    orbist_trace::skip!(
+        "is_secret_name is a read-only or arithmetic helper for the tool redaction; its caller records any transition"
+    );
     let name = key.to_ascii_lowercase().replace(['-', '_'], "");
     name == "auth"
         || [
@@ -196,6 +229,9 @@ fn is_secret_name(key: &str) -> bool {
 }
 
 fn insert_apart(map: &mut Map<String, Value>, key: &str, value: Value) {
+    orbist_trace::skip!(
+        "insert_apart is a deterministic or low-level step of the tool redaction and its owning caller records the resulting state change"
+    );
     let mut n = 2;
     let mut candidate = key.to_owned();
     while map.contains_key(&candidate) {

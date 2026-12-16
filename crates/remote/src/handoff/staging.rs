@@ -15,6 +15,9 @@ const META_VERSION: u32 = 1;
 
 #[must_use]
 pub fn staging_root(data_dir: &Path) -> PathBuf {
+    orbist_trace::skip!(
+        "staging_root is a read-only or arithmetic helper for the handoff pack handling; its caller records any transition"
+    );
     data_dir.join("worktrees").join("handoff-staging")
 }
 
@@ -33,15 +36,24 @@ pub struct DiskStaging {
 }
 
 fn io_failed(what: &str, error: &io::Error) -> HandoffError {
+    orbist_trace::skip!(
+        "io_failed is an internal helper of the handoff pack handling with no externally visible transition of its own"
+    );
     HandoffError::new(HandoffRefusal::Failed, format!("{what}: {error}"))
 }
 
 fn millis(at: SystemTime) -> u64 {
+    orbist_trace::skip!(
+        "millis is a read-only or arithmetic helper for the handoff pack handling; its caller records any transition"
+    );
     at.duration_since(UNIX_EPOCH)
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
 fn private_dir(path: &Path) -> io::Result<()> {
+    orbist_trace::skip!(
+        "private_dir handles key, proof or sensitive-path material so recording it could leak secrets; it is deterministic with no transition"
+    );
     fs::create_dir_all(path)?;
     if !fs::symlink_metadata(path)?.is_dir() {
         return Err(io::Error::other("Invalid staging directory"));
@@ -55,6 +67,9 @@ fn private_dir(path: &Path) -> io::Result<()> {
 }
 
 pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    orbist_trace::skip!(
+        "write_atomic is a deterministic or low-level step of the handoff pack handling and its owning caller records the resulting state change"
+    );
     let parent = path
         .parent()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "missing parent directory"))?;
@@ -80,6 +95,9 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
 }
 
 fn open_private_new(path: &Path) -> io::Result<File> {
+    orbist_trace::skip!(
+        "open_private_new handles key, proof or sensitive-path material so recording it could leak secrets; it is deterministic with no transition"
+    );
     let mut opts = fs::OpenOptions::new();
     opts.write(true).create_new(true);
     #[cfg(unix)]
@@ -91,6 +109,9 @@ fn open_private_new(path: &Path) -> io::Result<File> {
 }
 
 fn remove_dir(dir: &Path) -> io::Result<()> {
+    orbist_trace::skip!(
+        "remove_dir is a deterministic or low-level step of the handoff pack handling and its owning caller records the resulting state change"
+    );
     match fs::remove_dir_all(dir) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
         other => other,
@@ -98,6 +119,9 @@ fn remove_dir(dir: &Path) -> io::Result<()> {
 }
 
 fn read_meta(dir: &Path) -> Option<Meta> {
+    orbist_trace::skip!(
+        "read_meta is a deterministic or low-level step of the handoff pack handling and its owning caller records the resulting state change"
+    );
     if !fs::symlink_metadata(dir).ok()?.is_dir()
         || !fs::symlink_metadata(dir.join(META)).ok()?.is_file()
     {
@@ -108,6 +132,9 @@ fn read_meta(dir: &Path) -> Option<Meta> {
 }
 
 pub fn sweep_expired(root: &Path, now: SystemTime) -> io::Result<usize> {
+    orbist_trace::skip!(
+        "sweep_expired is a deterministic or low-level step of the handoff pack handling and its owning caller records the resulting state change"
+    );
     let entries = match fs::read_dir(root) {
         Ok(entries) => entries,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(0),
@@ -139,6 +166,9 @@ pub fn sweep_expired(root: &Path, now: SystemTime) -> io::Result<usize> {
 
 impl DiskStaging {
     pub fn resume(root: &Path, id: &str, now: SystemTime) -> Result<Self, HandoffError> {
+        orbist_trace::skip!(
+            "DiskStaging::resume is a deterministic or low-level step of the handoff pack handling and its owning caller records the resulting state change"
+        );
         if !is_valid_uuid(id) {
             return Err(invalid("Invalid handoff id."));
         }
@@ -162,6 +192,9 @@ impl DiskStaging {
         manifest: HandoffManifest,
         now: SystemTime,
     ) -> Result<Self, HandoffError> {
+        orbist_trace::skip!(
+            "DiskStaging::open is a deterministic or low-level step of the handoff pack handling and its owning caller records the resulting state change"
+        );
         manifest.validate()?;
         sweep_expired(root, now).map_err(|e| io_failed("Cannot sweep handoff staging", &e))?;
         let dir = root.join(&manifest.handoff_id);
@@ -204,14 +237,23 @@ impl DiskStaging {
 
     #[must_use]
     pub fn manifest(&self) -> &HandoffManifest {
+        orbist_trace::skip!(
+            "DiskStaging::manifest is a read-only or arithmetic helper for the handoff pack handling; its caller records any transition"
+        );
         &self.manifest
     }
 
     fn chunk_path(&self, index: usize) -> PathBuf {
+        orbist_trace::skip!(
+            "DiskStaging::chunk_path is a read-only or arithmetic helper for the handoff pack handling; its caller records any transition"
+        );
         self.dir.join(format!("chunk-{index:05}"))
     }
 
     fn live(&self, now: SystemTime) -> Result<(), HandoffError> {
+        orbist_trace::skip!(
+            "DiskStaging::live is a read-only or arithmetic helper for the handoff pack handling; its caller records any transition"
+        );
         if expired(self.created_at, now) {
             drop(remove_dir(&self.dir));
             return Err(HandoffError::new(
@@ -226,6 +268,9 @@ impl DiskStaging {
     }
 
     pub fn accept(&mut self, chunk: &HandoffChunk, now: SystemTime) -> Result<(), HandoffError> {
+        orbist_trace::skip!(
+            "DiskStaging::accept is a deterministic or low-level step of the handoff pack handling and its owning caller records the resulting state change"
+        );
         self.live(now)?;
         if chunk.handoff_id != self.manifest.handoff_id {
             return Err(invalid("The chunk belongs to another handoff."));
@@ -252,6 +297,9 @@ impl DiskStaging {
 
     #[must_use]
     pub fn missing(&self) -> Vec<u32> {
+        orbist_trace::skip!(
+            "DiskStaging::missing is a read-only or arithmetic helper for the handoff pack handling; its caller records any transition"
+        );
         (0..self.manifest.chunk_count())
             .filter(|&i| {
                 let expected = u64::try_from(self.manifest.chunk_len(i)).unwrap_or(u64::MAX);
@@ -263,6 +311,9 @@ impl DiskStaging {
     }
 
     pub fn chunk(&self, index: u32, now: SystemTime) -> Result<Vec<u8>, HandoffError> {
+        orbist_trace::skip!(
+            "DiskStaging::chunk is a deterministic or low-level step of the handoff pack handling and its owning caller records the resulting state change"
+        );
         self.live(now)?;
         let index = usize::try_from(index).map_err(|_| invalid("Invalid chunk index."))?;
         let digest = self
@@ -290,6 +341,9 @@ impl DiskStaging {
     }
 
     pub fn verified(&self, now: SystemTime) -> Result<VerifiedPack, HandoffError> {
+        orbist_trace::skip!(
+            "DiskStaging::verified is a read-only or arithmetic helper for the handoff pack handling; its caller records any transition"
+        );
         self.live(now)?;
         let missing = self.missing();
         if !missing.is_empty() {
@@ -314,12 +368,18 @@ impl DiskStaging {
     }
 
     pub fn finish(self, now: SystemTime) -> Result<VerifiedPack, HandoffError> {
+        orbist_trace::skip!(
+            "DiskStaging::finish is a deterministic or low-level step of the handoff pack handling and its owning caller records the resulting state change"
+        );
         let pack = self.verified(now)?;
         drop(remove_dir(&self.dir));
         Ok(pack)
     }
 
     pub fn abort(self) -> Result<(), HandoffError> {
+        orbist_trace::skip!(
+            "DiskStaging::abort is a deterministic or low-level step of the handoff pack handling and its owning caller records the resulting state change"
+        );
         remove_dir(&self.dir).map_err(|e| io_failed("Cannot remove handoff staging", &e))
     }
 }

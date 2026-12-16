@@ -23,6 +23,9 @@ pub const ESTABLISHED_RECONNECT_MAX: Duration = Duration::from_millis(2_500);
 
 #[must_use]
 pub fn established_reconnect_delay(random: f64) -> Duration {
+    orbist_trace::skip!(
+        "established_reconnect_delay is a deterministic or low-level step of the path scheduling and its owning caller records the resulting state change"
+    );
     let r = if random.is_nan() {
         0.0
     } else {
@@ -38,6 +41,9 @@ pub fn established_reconnect_delay(random: f64) -> Duration {
 
 #[must_use]
 pub fn retry_delay(failures: f64, random: f64, established: bool) -> Duration {
+    orbist_trace::skip!(
+        "retry_delay is a deterministic or low-level step of the path scheduling and its owning caller records the resulting state change"
+    );
     let step = if failures.is_nan() || failures <= 0.0 {
         0
     } else if failures >= 9.0 {
@@ -72,6 +78,9 @@ pub const DEFAULT_FALLBACK_HEAD_START_MS: u64 = 250;
 
 #[must_use]
 pub fn shared_direct_candidate(raw: &str) -> Option<SocketAddr> {
+    orbist_trace::skip!(
+        "shared_direct_candidate is a deterministic or low-level step of the path scheduling and its owning caller records the resulting state change"
+    );
     let addr: SocketAddr = raw.parse().ok()?;
     let private = match addr.ip() {
         std::net::IpAddr::V4(ip) => ip.is_private() || matches!(ip.octets(), [100, 64..=127, _, _]),
@@ -81,6 +90,9 @@ pub fn shared_direct_candidate(raw: &str) -> Option<SocketAddr> {
 }
 
 fn relay_key(raw: &str) -> Option<String> {
+    orbist_trace::skip!(
+        "relay_key is a deterministic or low-level step of the path scheduling and its owning caller records the resulting state change"
+    );
     let raw = raw
         .strip_prefix("https://")
         .or_else(|| raw.strip_prefix("wss://"))?;
@@ -121,6 +133,9 @@ pub fn plan_candidates(
     relays: &[String],
     fallback: &[String],
 ) -> Vec<RaceCandidate> {
+    orbist_trace::skip!(
+        "plan_candidates is a deterministic or low-level step of the path scheduling and its owning caller records the resulting state change"
+    );
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     for u in direct {
@@ -174,6 +189,9 @@ pub fn compute_schedule(
     relay_count: usize,
     has_fallback: bool,
 ) -> RaceSchedule {
+    orbist_trace::skip!(
+        "compute_schedule is a deterministic or low-level step of the path scheduling and its owning caller records the resulting state change"
+    );
     let head_start = if has_direct && !relay_won_last {
         DEFAULT_DIRECT_HEAD_START_MS
     } else {
@@ -237,6 +255,9 @@ pub enum RaceOutcome {
 
 #[must_use]
 pub fn is_node_refusal_code(code: u16, is_bad_message2: bool) -> bool {
+    orbist_trace::skip!(
+        "is_node_refusal_code is a read-only or arithmetic helper for the path scheduling; its caller records any transition"
+    );
     !is_bad_message2 && (code == 4401 || code == 4400)
 }
 
@@ -245,6 +266,9 @@ pub fn evaluate_race_events(
     initial_relay_won_last: bool,
     events: &[RaceEvent],
 ) -> (RaceOutcome, bool, bool) {
+    orbist_trace::skip!(
+        "evaluate_race_events is a deterministic or low-level step of the path scheduling and its owning caller records the resulting state change"
+    );
     let mut relay_won_last = initial_relay_won_last;
     let mut outcome = RaceOutcome::Continue;
     let mut aborted = false;
@@ -306,14 +330,23 @@ pub struct Attempt {
 impl Attempt {
     #[must_use]
     pub fn candidate(&self) -> &RaceCandidate {
+        orbist_trace::skip!(
+            "Attempt::candidate is a read-only or arithmetic helper for the path scheduling; its caller records any transition"
+        );
         &self.candidate
     }
     #[must_use]
     pub fn after(&self) -> Option<Cursor> {
+        orbist_trace::skip!(
+            "Attempt::after is a read-only or arithmetic helper for the path scheduling; its caller records any transition"
+        );
         self.after
     }
     #[must_use]
     pub fn window(&self) -> (Duration, Duration) {
+        orbist_trace::skip!(
+            "Attempt::window is a read-only or arithmetic helper for the path scheduling; its caller records any transition"
+        );
         (self.start, self.deadline)
     }
 }
@@ -329,6 +362,9 @@ pub struct Link {
 impl Link {
     #[must_use]
     pub fn new(peer: [u8; 32]) -> Self {
+        orbist_trace::skip!(
+            "Link::new only constructs a path scheduling value with no transition to record"
+        );
         Self {
             peer,
             active: None,
@@ -340,10 +376,16 @@ impl Link {
 
     #[must_use]
     pub fn active(&self) -> Option<&RaceCandidate> {
+        orbist_trace::skip!(
+            "Link::active is a read-only or arithmetic helper for the path scheduling; its caller records any transition"
+        );
         self.active.as_ref()
     }
     #[must_use]
     pub fn resume_from(&self) -> Option<Cursor> {
+        orbist_trace::skip!(
+            "Link::resume_from is a deterministic or low-level step of the path scheduling and its owning caller records the resulting state change"
+        );
         self.confirmed
     }
 
@@ -353,6 +395,9 @@ impl Link {
         relays: &[String],
         fallback: &[String],
     ) -> Vec<Attempt> {
+        orbist_trace::skip!(
+            "Link::race is a deterministic or low-level step of the path scheduling and its owning caller records the resulting state change"
+        );
         self.cancel();
         let upgrading = self.active.is_some();
         if upgrading
@@ -435,6 +480,7 @@ impl Link {
         {
             return false;
         }
+        orbist_trace::event!("remote.path.direct_commit", "elapsed_ms": elapsed.as_secs_f64() * 1000.0);
         self.cancel();
         self.relay_won_last = attempt.candidate.kind != CandidateKind::Direct;
         self.active = Some(attempt.candidate);
@@ -442,6 +488,9 @@ impl Link {
     }
 
     pub fn caught_up(&mut self, cursor: Cursor) -> bool {
+        orbist_trace::skip!(
+            "Link::caught_up is a deterministic or low-level step of the path scheduling and its owning caller records the resulting state change"
+        );
         if self.active.is_none()
             || self
                 .confirmed
@@ -454,15 +503,22 @@ impl Link {
     }
 
     pub fn cancel(&mut self) {
+        orbist_trace::event!("remote.path.race_cancelled");
         self.race = Arc::new(());
     }
 
     pub fn disconnected(&mut self) {
+        orbist_trace::skip!(
+            "Link::disconnected is a deterministic or low-level step of the path scheduling and its owning caller records the resulting state change"
+        );
         self.cancel();
         self.active = None;
     }
 
     pub fn begin_replay(&mut self) {
+        orbist_trace::skip!(
+            "Link::begin_replay is a deterministic or low-level step of the path scheduling and its owning caller records the resulting state change"
+        );
         self.cancel();
         self.confirmed = None;
     }
@@ -479,6 +535,9 @@ pub enum AddressClass {
 
 #[must_use]
 pub fn classify_direct_address(addr: SocketAddr) -> AddressClass {
+    orbist_trace::skip!(
+        "classify_direct_address is a deterministic or low-level step of the path scheduling and its owning caller records the resulting state change"
+    );
     match addr.ip() {
         IpAddr::V4(ip) if matches!(ip.octets(), [100, 64..=127, _, _]) => AddressClass::Tailnet,
         IpAddr::V4(ip) if ip.is_private() => AddressClass::Lan,
@@ -491,6 +550,9 @@ pub fn classify_direct_address(addr: SocketAddr) -> AddressClass {
 
 #[must_use]
 pub fn order_direct_addresses(addresses: &[SocketAddr]) -> Vec<SocketAddr> {
+    orbist_trace::skip!(
+        "order_direct_addresses is a deterministic or low-level step of the path scheduling and its owning caller records the resulting state change"
+    );
     let mut seen = HashSet::new();
     let mut indexed: Vec<(AddressClass, usize, SocketAddr)> = Vec::new();
     for (index, &addr) in addresses.iter().enumerate() {
@@ -516,6 +578,9 @@ pub enum RouteClass {
 impl RouteClass {
     #[must_use]
     pub const fn is_relayed(self) -> bool {
+        orbist_trace::skip!(
+            "RouteClass::is_relayed is a read-only or arithmetic helper for the path scheduling; its caller records any transition"
+        );
         matches!(
             self,
             Self::PrimaryRelay | Self::SecondaryRelay | Self::FallbackRelay
@@ -524,6 +589,9 @@ impl RouteClass {
 
     #[must_use]
     pub const fn is_direct(self) -> bool {
+        orbist_trace::skip!(
+            "RouteClass::is_direct is a read-only or arithmetic helper for the path scheduling; its caller records any transition"
+        );
         matches!(self, Self::DirectLan | Self::Tailscale)
     }
 }
@@ -567,6 +635,9 @@ pub struct SessionHealth {
 impl SessionHealth {
     #[must_use]
     pub fn disconnected(config_ready: bool, failure_reason: Option<String>) -> Self {
+        orbist_trace::skip!(
+            "SessionHealth::disconnected is a deterministic or low-level step of the path scheduling and its owning caller records the resulting state change"
+        );
         Self {
             connection: ConnectionState::Disconnected,
             authentication: AuthState::Unverified,
@@ -581,6 +652,9 @@ impl SessionHealth {
 
     #[must_use]
     pub fn is_stale_at(&self, now_ms: u64, freshness_window_ms: u64) -> bool {
+        orbist_trace::skip!(
+            "SessionHealth::is_stale_at is a read-only or arithmetic helper for the path scheduling; its caller records any transition"
+        );
         match self.last_contact_ms {
             Some(last) => now_ms.saturating_sub(last) > freshness_window_ms,
             None => true,
@@ -588,6 +662,9 @@ impl SessionHealth {
     }
 
     pub fn refresh_staleness(&mut self, now_ms: u64, freshness_window_ms: u64) {
+        orbist_trace::skip!(
+            "SessionHealth::refresh_staleness is an internal helper of the path scheduling with no externally visible transition of its own"
+        );
         self.stale = self.is_stale_at(now_ms, freshness_window_ms);
     }
 }
@@ -604,6 +681,9 @@ pub const DIAL_HOLD: Duration = Duration::from_secs(5);
 
 #[must_use]
 pub fn slots_for_mesh_size(peers: usize) -> usize {
+    orbist_trace::skip!(
+        "slots_for_mesh_size is a deterministic or low-level step of the path scheduling and its owning caller records the resulting state change"
+    );
     if peers <= 32 {
         DIAL_SLOTS
     } else {

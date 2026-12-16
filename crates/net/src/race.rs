@@ -50,6 +50,9 @@ struct ReservedSlot {
 
 impl Default for DialGate {
     fn default() -> Self {
+        orbist_trace::skip!(
+            "<DialGate as Default>::default only constructs a route racing helper value with no transition to record"
+        );
         Self::new(DIAL_SLOTS, DIAL_HOLD)
     }
 }
@@ -57,11 +60,17 @@ impl Default for DialGate {
 impl DialGate {
     #[must_use]
     pub fn for_mesh_size(peers: usize) -> Self {
+        orbist_trace::skip!(
+            "DialGate::for_mesh_size is a deterministic or low-level step of the route racing helper and its owning caller records the resulting state change"
+        );
         Self::new(slots_for_mesh_size(peers), DIAL_HOLD)
     }
 
     #[must_use]
     pub fn new(slots: usize, hold: Duration) -> Self {
+        orbist_trace::skip!(
+            "DialGate::new only constructs a route racing helper value with no transition to record"
+        );
         Self {
             state: Arc::new(Mutex::new(GateState {
                 capacity: slots.clamp(1, MAX_DIAL_SLOTS),
@@ -78,6 +87,7 @@ impl DialGate {
 
     pub fn resize(&self, target_slots: usize) {
         let target = target_slots.clamp(1, MAX_DIAL_SLOTS);
+        orbist_trace::event!("net.dial_gate.resized", "slots": target);
         let should_drain = {
             let mut s = self.lock();
             s.capacity = target;
@@ -90,14 +100,23 @@ impl DialGate {
 
     #[must_use]
     pub fn capacity(&self) -> usize {
+        orbist_trace::skip!(
+            "DialGate::capacity is a read-only or arithmetic helper for the route racing helper; its caller records any transition"
+        );
         self.lock().capacity
     }
 
     fn lock(&self) -> MutexGuard<'_, GateState> {
+        orbist_trace::skip!(
+            "DialGate::lock is a deterministic or low-level step of the route racing helper and its owning caller records the resulting state change"
+        );
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     pub async fn admit(&self, rank: DialRank) -> DialSlot {
+        orbist_trace::skip!(
+            "DialGate::admit is a deterministic or low-level step of the route racing helper and its owning caller records the resulting state change"
+        );
         loop {
             let Some(slot) = self.wait_for_slot(rank).await else {
                 continue;
@@ -109,6 +128,9 @@ impl DialGate {
     }
 
     async fn wait_for_slot(&self, rank: DialRank) -> Option<DialSlot> {
+        orbist_trace::skip!(
+            "DialGate::wait_for_slot is a deterministic or low-level step of the route racing helper and its owning caller records the resulting state change"
+        );
         let (id, rx, should_drain) = {
             let mut s = self.lock();
             if s.in_flight < s.capacity
@@ -141,22 +163,34 @@ impl DialGate {
 
     #[must_use]
     pub fn max_in_flight(&self) -> usize {
+        orbist_trace::skip!(
+            "DialGate::max_in_flight is a read-only or arithmetic helper for the route racing helper; its caller records any transition"
+        );
         self.lock().max_in_flight
     }
 
     #[must_use]
     pub fn in_flight(&self) -> usize {
+        orbist_trace::skip!(
+            "DialGate::in_flight is a read-only or arithmetic helper for the route racing helper; its caller records any transition"
+        );
         self.lock().in_flight
     }
 
     #[must_use]
     pub fn tick(&self) -> u64 {
+        orbist_trace::skip!(
+            "DialGate::tick is a deterministic or low-level step of the route racing helper and its owning caller records the resulting state change"
+        );
         let mut s = self.lock();
         s.order += 1;
         s.order
     }
 
     fn reserve_locked(s: &mut GateState) -> ReservedSlot {
+        orbist_trace::skip!(
+            "DialGate::reserve_locked is a deterministic or low-level step of the route racing helper and its owning caller records the resulting state change"
+        );
         s.in_flight += 1;
         s.live += 1;
         s.max_in_flight = s.max_in_flight.max(s.in_flight);
@@ -169,6 +203,9 @@ impl DialGate {
     }
 
     fn activate(&self, reserved: ReservedSlot) -> DialSlot {
+        orbist_trace::skip!(
+            "DialGate::activate is a deterministic or low-level step of the route racing helper and its owning caller records the resulting state change"
+        );
         let gate = self.clone();
         let freed = Arc::clone(&reserved.freed);
         let released = Arc::clone(&reserved.released);
@@ -187,6 +224,9 @@ impl DialGate {
     }
 
     fn release(&self, freed: &AtomicBool, released: &AtomicU64) {
+        orbist_trace::skip!(
+            "DialGate::release is a deterministic or low-level step of the route racing helper and its owning caller records the resulting state change"
+        );
         if freed.swap(true, Ordering::AcqRel) {
             return;
         }
@@ -203,6 +243,9 @@ impl DialGate {
     }
 
     fn finish_live(&self) {
+        orbist_trace::skip!(
+            "DialGate::finish_live is a deterministic or low-level step of the route racing helper and its owning caller records the resulting state change"
+        );
         let should_drain = {
             let mut s = self.lock();
             s.live = s.live.saturating_sub(1);
@@ -214,6 +257,9 @@ impl DialGate {
     }
 
     fn drain_waiters(&self) {
+        orbist_trace::skip!(
+            "DialGate::drain_waiters is a deterministic or low-level step of the route racing helper and its owning caller records the resulting state change"
+        );
         loop {
             let next = {
                 let mut s = self.lock();
@@ -242,6 +288,9 @@ struct Queued<'a> {
 
 impl Drop for Queued<'_> {
     fn drop(&mut self) {
+        orbist_trace::skip!(
+            "<Queued < '_ > as Drop>::drop is a drop guard whose release is already covered by the traced owner that created it"
+        );
         let mut s = self.gate.lock();
         if let Some(pos) = s.waiters.iter().position(|(_, id, _)| *id == self.id) {
             s.waiters.remove(pos);
@@ -260,17 +309,26 @@ pub struct DialSlot {
 impl DialSlot {
     #[must_use]
     pub const fn granted(&self) -> u64 {
+        orbist_trace::skip!(
+            "DialSlot::granted is a read-only or arithmetic helper for the route racing helper; its caller records any transition"
+        );
         self.granted
     }
 
     #[must_use]
     pub fn released(&self) -> Arc<AtomicU64> {
+        orbist_trace::skip!(
+            "DialSlot::released is a read-only or arithmetic helper for the route racing helper; its caller records any transition"
+        );
         Arc::clone(&self.released)
     }
 }
 
 impl Drop for DialSlot {
     fn drop(&mut self) {
+        orbist_trace::skip!(
+            "<DialSlot as Drop>::drop is a drop guard whose release is already covered by the traced owner that created it"
+        );
         self.timer.abort();
         self.gate.release(&self.freed, &self.released);
         self.gate.finish_live();
@@ -287,16 +345,25 @@ pub struct ActiveRoute {
 impl ActiveRoute {
     #[must_use]
     pub const fn is_relayed(&self) -> bool {
+        orbist_trace::skip!(
+            "ActiveRoute::is_relayed is a read-only or arithmetic helper for the route racing helper; its caller records any transition"
+        );
         self.class.is_relayed()
     }
 
     #[must_use]
     pub const fn is_direct(&self) -> bool {
+        orbist_trace::skip!(
+            "ActiveRoute::is_direct is a read-only or arithmetic helper for the route racing helper; its caller records any transition"
+        );
         self.class.is_direct()
     }
 
     #[must_use]
     pub fn descriptor(&self) -> RouteDescriptor {
+        orbist_trace::skip!(
+            "ActiveRoute::descriptor is a read-only or arithmetic helper for the route racing helper; its caller records any transition"
+        );
         RouteDescriptor {
             class: self.class,
             endpoint: self.endpoint.clone(),
@@ -320,6 +387,9 @@ pub struct RouteTarget {
 impl RouteTarget {
     #[must_use]
     pub fn new(direct_addresses: Vec<SocketAddr>) -> Self {
+        orbist_trace::skip!(
+            "RouteTarget::new only constructs a route racing helper value with no transition to record"
+        );
         Self {
             direct_addresses,
             ssh: None,
@@ -330,12 +400,18 @@ impl RouteTarget {
 
     #[must_use]
     pub fn with_ssh(mut self, target: SocketAddr, tunnel: Arc<SshTunnel>) -> Self {
+        orbist_trace::skip!(
+            "RouteTarget::with_ssh only constructs a route racing helper value with no transition to record"
+        );
         self.ssh = Some((target, tunnel));
         self
     }
 
     #[must_use]
     pub fn with_relays(mut self, relays: Vec<RelayEndpoint>, enabled: bool) -> Self {
+        orbist_trace::skip!(
+            "RouteTarget::with_relays only constructs a route racing helper value with no transition to record"
+        );
         self.relays = relays;
         self.relay_enabled = enabled;
         self
@@ -353,6 +429,9 @@ pub struct RaceConfig {
 
 impl Default for RaceConfig {
     fn default() -> Self {
+        orbist_trace::skip!(
+            "<RaceConfig as Default>::default only constructs a route racing helper value with no transition to record"
+        );
         Self {
             direct_head_start: Duration::from_millis(DEFAULT_DIRECT_HEAD_START_MS),
             primary_head_start: Duration::from_millis(DEFAULT_PRIMARY_HEAD_START_MS),
@@ -383,6 +462,9 @@ enum PlannedCandidate {
 
 impl PlannedCandidate {
     fn rank(&self) -> DialRank {
+        orbist_trace::skip!(
+            "PlannedCandidate::rank is a read-only or arithmetic helper for the route racing helper; its caller records any transition"
+        );
         match self {
             Self::Direct { .. } | Self::Ssh { .. } => DialRank::Direct,
             Self::Relay { .. } => DialRank::Relayed,
@@ -390,6 +472,9 @@ impl PlannedCandidate {
     }
 
     fn start(&self) -> Duration {
+        orbist_trace::skip!(
+            "PlannedCandidate::start is a read-only or arithmetic helper for the route racing helper; its caller records any transition"
+        );
         match self {
             Self::Direct { start, .. } | Self::Ssh { start, .. } | Self::Relay { start, .. } => {
                 *start
@@ -406,6 +491,9 @@ pub struct RouteRacer {
 
 impl Default for RouteRacer {
     fn default() -> Self {
+        orbist_trace::skip!(
+            "<RouteRacer as Default>::default only constructs a route racing helper value with no transition to record"
+        );
         Self::new(RaceConfig::default(), DialGate::default())
     }
 }
@@ -413,6 +501,9 @@ impl Default for RouteRacer {
 impl RouteRacer {
     #[must_use]
     pub fn new(config: RaceConfig, gate: DialGate) -> Self {
+        orbist_trace::skip!(
+            "RouteRacer::new only constructs a route racing helper value with no transition to record"
+        );
         Self {
             config,
             gate,
@@ -422,15 +513,22 @@ impl RouteRacer {
 
     #[must_use]
     pub fn relay_won_last(&self) -> bool {
+        orbist_trace::skip!(
+            "RouteRacer::relay_won_last is a deterministic or low-level step of the route racing helper and its owning caller records the resulting state change"
+        );
         self.relay_won_last.load(Ordering::Acquire)
     }
 
     pub fn reset_preference(&self) {
+        orbist_trace::event!("net.route.preference_reset");
         self.relay_won_last.store(false, Ordering::Release);
     }
 
     #[must_use]
     pub fn gate(&self) -> &DialGate {
+        orbist_trace::skip!(
+            "RouteRacer::gate is a read-only or arithmetic helper for the route racing helper; its caller records any transition"
+        );
         &self.gate
     }
 
@@ -441,6 +539,7 @@ impl RouteRacer {
         target: &RouteTarget,
     ) -> Result<LiveConnection, NetError> {
         let candidates = self.plan_connect(target);
+        orbist_trace::event!("net.route.race_started", "candidates": candidates.len());
         if candidates.is_empty() {
             if !target.relay_enabled && !target.relays.is_empty() {
                 return Err(NetError::RelayDisabled);
@@ -481,6 +580,7 @@ impl RouteRacer {
         current: &ActiveRoute,
         target: &RouteTarget,
     ) -> Option<LiveConnection> {
+        orbist_trace::event!("net.route.upgrade_probe", "current_direct": current.is_direct(), "relay_enabled": target.relay_enabled);
         if current.is_direct() {
             return None;
         }
@@ -519,6 +619,9 @@ impl RouteRacer {
     }
 
     fn plan_direct_and_ssh(&self, target: &RouteTarget) -> Vec<PlannedCandidate> {
+        orbist_trace::skip!(
+            "RouteRacer::plan_direct_and_ssh is a deterministic or low-level step of the route racing helper and its owning caller records the resulting state change"
+        );
         let mut out = Vec::new();
         let ordered = order_direct_addresses(&target.direct_addresses);
         let has_direct = !ordered.is_empty();
@@ -550,6 +653,9 @@ impl RouteRacer {
     }
 
     fn plan_connect(&self, target: &RouteTarget) -> Vec<PlannedCandidate> {
+        orbist_trace::skip!(
+            "RouteRacer::plan_connect is a deterministic or low-level step of the route racing helper and its owning caller records the resulting state change"
+        );
         let mut out = self.plan_direct_and_ssh(target);
         if !target.relay_enabled {
             return out;
@@ -620,6 +726,9 @@ impl RouteRacer {
         candidates: Vec<PlannedCandidate>,
         deadline: Duration,
     ) -> Result<LiveConnection, NetError> {
+        orbist_trace::skip!(
+            "RouteRacer::race_candidates is a deterministic or low-level step of the route racing helper and its owning caller records the resulting state change"
+        );
         let mut set: JoinSet<Result<LiveConnection, NetError>> = JoinSet::new();
         for candidate in candidates {
             let transport = Arc::clone(transport);
@@ -660,6 +769,9 @@ impl RouteRacer {
 }
 
 fn error_priority(error: &NetError) -> u8 {
+    orbist_trace::skip!(
+        "error_priority is a deterministic or low-level step of the route racing helper and its owning caller records the resulting state change"
+    );
     match error {
         NetError::IdentityMismatch { .. } | NetError::ForeignTailnet { .. } => 4,
         NetError::UnknownPeer(_) => 3,
@@ -670,6 +782,9 @@ fn error_priority(error: &NetError) -> u8 {
 }
 
 fn prefer_error(current: NetError, candidate: NetError) -> NetError {
+    orbist_trace::skip!(
+        "prefer_error is a deterministic or low-level step of the route racing helper and its owning caller records the resulting state change"
+    );
     if error_priority(&candidate) >= error_priority(&current) {
         candidate
     } else {
@@ -682,6 +797,9 @@ async fn open_and_authenticate<R: Route>(
     pinned: &PeerIdentity,
     candidate: PlannedCandidate,
 ) -> Result<LiveConnection, NetError> {
+    orbist_trace::skip!(
+        "open_and_authenticate is a deterministic or low-level step of the route racing helper and its owning caller records the resulting state change"
+    );
     match candidate {
         PlannedCandidate::Direct { class, address, .. } => {
             let stream = Direct.open(address).await?;

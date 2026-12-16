@@ -133,6 +133,9 @@ impl<S> FramedConnection<S> {
     where
         S: AsyncRead + AsyncWrite,
     {
+        orbist_trace::skip!(
+            "FramedConnection < S >::into_split is a deterministic or low-level step of the framed tailscale connection and its owning caller records the resulting state change"
+        );
         let (reader, writer) = tokio::io::split(self.stream);
         (
             FramedConnection::new(self.peer.clone(), reader),
@@ -143,6 +146,9 @@ impl<S> FramedConnection<S> {
 
 impl<S: AsyncWrite + Unpin> FramedConnection<S> {
     pub async fn send_frame(&mut self, frame: &[u8]) -> Result<(), NetError> {
+        orbist_trace::skip!(
+            "FramedConnection < S >::send_frame is a deterministic or low-level step of the framed tailscale connection and its owning caller records the resulting state change"
+        );
         let length = u32::try_from(frame.len())
             .ok()
             .filter(|_| frame.len() <= MAX_FRAME_BYTES)
@@ -155,6 +161,9 @@ impl<S: AsyncWrite + Unpin> FramedConnection<S> {
 
 impl<S: AsyncRead + Unpin> FramedConnection<S> {
     pub async fn receive_frame(&mut self) -> Result<Vec<u8>, NetError> {
+        orbist_trace::skip!(
+            "FramedConnection < S >::receive_frame is a deterministic or low-level step of the framed tailscale connection and its owning caller records the resulting state change"
+        );
         let length = self.stream.read_u32().await.map_err(closed)?;
         let length = usize::try_from(length).unwrap_or(usize::MAX);
         if length > MAX_FRAME_BYTES {
@@ -172,10 +181,16 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection for FramedConnection<S
     }
 
     async fn send(&mut self, frame: Vec<u8>) -> Result<(), NetError> {
+        orbist_trace::skip!(
+            "<FramedConnection < S > as Connection>::send is a deterministic or low-level step of the framed tailscale connection and its owning caller records the resulting state change"
+        );
         self.send_frame(&frame).await
     }
 
     async fn receive(&mut self) -> Result<Vec<u8>, NetError> {
+        orbist_trace::skip!(
+            "<FramedConnection < S > as Connection>::receive is a deterministic or low-level step of the framed tailscale connection and its owning caller records the resulting state change"
+        );
         self.receive_frame().await
     }
 }

@@ -54,6 +54,9 @@ pub struct SensitivePathPolicy {
 impl SensitivePathPolicy {
     #[must_use]
     pub fn blocks(&self, path: &str) -> bool {
+        orbist_trace::skip!(
+            "SensitivePathPolicy::blocks handles key, proof or sensitive-path material so recording it could leak secrets; it is deterministic with no transition"
+        );
         let raw: Vec<&str> = path.split(['/', '\\']).filter(|s| !s.is_empty()).collect();
         let stripped: Vec<String> = raw.iter().map(|s| normalize_segment(s)).collect();
         let whole: Vec<String> = raw
@@ -64,6 +67,9 @@ impl SensitivePathPolicy {
     }
 
     fn blocks_parts(parts: &[String]) -> bool {
+        orbist_trace::skip!(
+            "SensitivePathPolicy::blocks_parts handles key, proof or sensitive-path material so recording it could leak secrets; it is deterministic with no transition"
+        );
         let credential = CREDENTIAL_SUFFIXES.iter().any(|suffix| {
             parts.len() >= suffix.len()
                 && parts[parts.len() - suffix.len()..]
@@ -100,11 +106,17 @@ impl SensitivePathPolicy {
 }
 
 fn normalize_segment(raw: &str) -> String {
+    orbist_trace::skip!(
+        "normalize_segment is a deterministic or low-level step of the handoff pack handling and its owning caller records the resulting state change"
+    );
     let without_stream = raw.split(':').next().unwrap_or("");
     without_stream.trim_end_matches(['.', ' ']).to_lowercase()
 }
 
 fn fold(raw: &str) -> String {
+    orbist_trace::skip!(
+        "fold is a deterministic or low-level step of the handoff pack handling and its owning caller records the resulting state change"
+    );
     let segment = normalize_segment(raw);
     let short_name = segment
         .split_once('~')
@@ -123,6 +135,9 @@ pub struct LinkPaths {
 
 impl LinkPaths {
     pub fn new<'a>(paths: impl IntoIterator<Item = &'a str>) -> Self {
+        orbist_trace::skip!(
+            "LinkPaths::new only constructs a handoff pack handling value with no transition to record"
+        );
         let mut exact = HashSet::new();
         let mut aliased = Vec::new();
         for path in paths {
@@ -137,6 +152,9 @@ impl LinkPaths {
     }
 
     fn contains(&self, at: &[String]) -> bool {
+        orbist_trace::skip!(
+            "LinkPaths::contains is a read-only or arithmetic helper for the handoff pack handling; its caller records any transition"
+        );
         self.exact.contains(at)
             || self.aliased.iter().any(|link| {
                 link.len() == at.len()
@@ -153,6 +171,9 @@ impl LinkPaths {
 }
 
 pub fn escapes(links: &LinkPaths, link: &str, target: &[u8]) -> bool {
+    orbist_trace::skip!(
+        "escapes is a deterministic or low-level step of the handoff pack handling and its owning caller records the resulting state change"
+    );
     let Ok(target) = std::str::from_utf8(target) else {
         return true;
     };
@@ -191,6 +212,9 @@ pub fn escapes(links: &LinkPaths, link: &str, target: &[u8]) -> bool {
 }
 
 fn device_name(part: &str) -> bool {
+    orbist_trace::skip!(
+        "device_name is a deterministic or low-level step of the handoff pack handling and its owning caller records the resulting state change"
+    );
     let name = part
         .split_once('.')
         .map_or(part, |(stem, _)| stem)
@@ -211,6 +235,9 @@ fn device_name(part: &str) -> bool {
 }
 
 pub fn safe_path(path: &str) -> bool {
+    orbist_trace::skip!(
+        "safe_path handles key, proof or sensitive-path material so recording it could leak secrets; it is deterministic with no transition"
+    );
     !path.contains(['\\', ':', '<', '>', '"', '|', '?', '*'])
         && !path.chars().any(char::is_control)
         && path

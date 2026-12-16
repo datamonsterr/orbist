@@ -301,11 +301,17 @@ impl<R: Route> KeyedTransport<R> {
 
     #[must_use]
     pub fn roster(&self) -> &Roster {
+        orbist_trace::skip!(
+            "KeyedTransport < R >::roster is a read-only or arithmetic helper for the keyed transport wrapper; its caller records any transition"
+        );
         &self.roster
     }
 
     #[must_use]
     pub fn patience(&self) -> Duration {
+        orbist_trace::skip!(
+            "KeyedTransport < R >::patience is a read-only or arithmetic helper for the keyed transport wrapper; its caller records any transition"
+        );
         self.patience
     }
 
@@ -314,6 +320,9 @@ impl<R: Route> KeyedTransport<R> {
         stream: Stream,
         address: SocketAddr,
     ) -> Result<FramedConnection<Stream>, NetError> {
+        orbist_trace::skip!(
+            "KeyedTransport < R >::dial_stream is a deterministic or low-level step of the keyed transport wrapper and its owning caller records the resulting state change"
+        );
         let handshake = async {
             let name = ServerName::try_from(NAME).map_err(unusable)?;
             let stream = self.connector.connect(name, stream).await?;
@@ -333,6 +342,9 @@ impl<R: Route> KeyedTransport<R> {
         address: SocketAddr,
         pinned: &PeerIdentity,
     ) -> Result<FramedConnection<Stream>, NetError> {
+        orbist_trace::skip!(
+            "KeyedTransport < R >::connect_stream is a deterministic or low-level step of the keyed transport wrapper and its owning caller records the resulting state change"
+        );
         let connection = self.dial_stream(stream, address).await?;
         verify_pinned(connection.peer(), pinned)?;
         Ok(connection)
@@ -343,6 +355,9 @@ impl<R: Route> KeyedTransport<R> {
         stream: Stream,
         address: SocketAddr,
     ) -> Result<FramedConnection<Stream>, NetError> {
+        orbist_trace::skip!(
+            "KeyedTransport < R >::accept_stream is a deterministic or low-level step of the keyed transport wrapper and its owning caller records the resulting state change"
+        );
         let handshake = async {
             let stream = self.acceptor.accept(stream).await?;
             let peer = self
@@ -356,6 +371,9 @@ impl<R: Route> KeyedTransport<R> {
     }
 
     pub async fn accept_unverified(&self) -> Result<FramedConnection<Stream>, NetError> {
+        orbist_trace::skip!(
+            "KeyedTransport < R >::accept_unverified is a deterministic or low-level step of the keyed transport wrapper and its owning caller records the resulting state change"
+        );
         let (stream, address) = self.listener.accept().await?;
         let handshake = async {
             let stream = self.acceptor.accept(Box::new(stream) as Stream).await?;
@@ -391,6 +409,9 @@ impl<R: Route> Transport for KeyedTransport<R> {
     }
 
     async fn dial_unverified(&self, address: SocketAddr) -> Result<Self::Connection, NetError> {
+        orbist_trace::skip!(
+            "<KeyedTransport < R > as Transport>::dial_unverified is a deterministic or low-level step of the keyed transport wrapper and its owning caller records the resulting state change"
+        );
         let handshake = async {
             let stream = self.route.open(address).await?;
             self.dial_stream(stream, address).await
@@ -401,6 +422,9 @@ impl<R: Route> Transport for KeyedTransport<R> {
     }
 
     async fn accept(&self) -> Result<Self::Connection, NetError> {
+        orbist_trace::skip!(
+            "<KeyedTransport < R > as Transport>::accept is a deterministic or low-level step of the keyed transport wrapper and its owning caller records the resulting state change"
+        );
         let (stream, address) = self.listener.accept().await?;
         self.accept_stream(Box::new(stream), address).await
     }

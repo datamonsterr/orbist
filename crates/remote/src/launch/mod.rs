@@ -68,6 +68,9 @@ pub struct RecordedAttempt {
 impl RecordedAttempt {
     #[must_use]
     pub fn new(dispatch: Dispatch) -> Self {
+        orbist_trace::skip!(
+            "RecordedAttempt::new only constructs a launch admission record value with no transition to record"
+        );
         Self {
             dispatch,
             outcome: None,
@@ -75,6 +78,9 @@ impl RecordedAttempt {
     }
 
     pub fn settle(&mut self, sent: &Dispatch, answer: TargetAnswer) -> bool {
+        orbist_trace::skip!(
+            "RecordedAttempt::settle is an internal helper of the launch admission record with no externally visible transition of its own"
+        );
         if self.outcome.is_some() || sent != &self.dispatch {
             return false;
         }
@@ -97,6 +103,9 @@ pub enum RecoverStep<'a> {
 
 #[must_use]
 pub fn recover(latest: Option<&RecordedAttempt>) -> RecoverStep<'_> {
+    orbist_trace::skip!(
+        "recover is a deterministic or low-level step of the launch admission record and its owning caller records the resulting state change"
+    );
     let Some(a) = latest else {
         return RecoverStep::NotSent;
     };
@@ -124,6 +133,9 @@ pub struct Decision {
 impl Decision {
     #[must_use]
     pub fn answer(&self, digest: &[u8; 32]) -> TargetAnswer {
+        orbist_trace::skip!(
+            "Decision::answer is an internal helper of the launch admission record with no externally visible transition of its own"
+        );
         if self.digest != *digest {
             return TargetAnswer::Conflicting;
         }
@@ -133,6 +145,9 @@ impl Decision {
     }
 
     pub fn finish(&mut self, digest: &[u8; 32], outcome: Outcome) -> bool {
+        orbist_trace::skip!(
+            "Decision::finish is a deterministic or low-level step of the launch admission record and its owning caller records the resulting state change"
+        );
         if self.outcome.is_some() || self.digest != *digest {
             return false;
         }
@@ -141,6 +156,9 @@ impl Decision {
     }
 
     fn new(digest: [u8; 32], pending: usize, ctx: &AdmitContext) -> Self {
+        orbist_trace::skip!(
+            "Decision::new only constructs a launch admission record value with no transition to record"
+        );
         let full = match ctx.max_threads {
             None => pending >= DEFAULT_PENDING_LIMIT,
             Some(max) => pending.saturating_add(ctx.live) >= max as usize,
@@ -190,6 +208,9 @@ pub struct Worker {
 impl Worker {
     #[must_use]
     pub fn new(target: String, coordinator: String, term: u64) -> Self {
+        orbist_trace::skip!(
+            "Worker::new only constructs a launch admission record value with no transition to record"
+        );
         Self {
             target,
             coordinator,
@@ -200,6 +221,7 @@ impl Worker {
     }
 
     pub fn handoff(&mut self, coordinator: String, term: u64) -> bool {
+        orbist_trace::event!("remote.launch.coordinator_handoff", "term": term);
         if term <= self.term {
             return false;
         }
@@ -209,6 +231,9 @@ impl Worker {
     }
 
     pub fn prune(&mut self, through_ms: u64) {
+        orbist_trace::skip!(
+            "Worker::prune is a deterministic or low-level step of the launch admission record and its owning caller records the resulting state change"
+        );
         self.watermark_ms = self.watermark_ms.max(through_ms);
         self.rows.retain(|row| {
             row.decision.outcome.is_none() || row.key.issued_at_ms > self.watermark_ms
@@ -216,6 +241,7 @@ impl Worker {
     }
 
     pub fn authorize(&self, placer: &str, term: u64, target: &str) -> Result<(), AdmitRefusal> {
+        orbist_trace::event!("remote.launch.authorize", "term": term);
         if term != self.term || placer != self.coordinator {
             return Err(AdmitRefusal::StaleCoordinator);
         }
@@ -234,6 +260,9 @@ impl Worker {
         existing: Option<&Decision>,
         load: impl FnOnce() -> (usize, AdmitContext),
     ) -> Result<Decision, TargetAnswer> {
+        orbist_trace::skip!(
+            "Worker::reserve is a deterministic or low-level step of the launch admission record and its owning caller records the resulting state change"
+        );
         self.authorize(placer, term, target)
             .map_err(TargetAnswer::Refused)?;
         if let Some(row) = existing {
@@ -250,6 +279,7 @@ impl Worker {
         send: &Dispatch,
         ctx: &AdmitContext,
     ) -> AdmitDecision {
+        orbist_trace::event!("remote.launch.admit", "term": term);
         use AdmitDecision::{Admitted, Answer};
         if let Err(reason) = self.authorize(placer, term, &send.target) {
             return Answer(TargetAnswer::Refused(reason));
@@ -292,6 +322,9 @@ impl Worker {
     }
 
     pub fn finish(&mut self, send: &Dispatch, outcome: Outcome) -> bool {
+        orbist_trace::skip!(
+            "Worker::finish is a deterministic or low-level step of the launch admission record and its owning caller records the resulting state change"
+        );
         let Some(row) = self.rows.iter_mut().find(|r| r.key == send.key) else {
             return false;
         };
@@ -300,6 +333,9 @@ impl Worker {
 }
 
 fn dispatch_digest(send: &Dispatch) -> [u8; 32] {
+    orbist_trace::skip!(
+        "dispatch_digest handles key, proof or sensitive-path material so recording it could leak secrets; it is deterministic with no transition"
+    );
     let mut hash = [0; 32];
     hash.copy_from_slice(digest(&SHA256, send.payload_json.as_bytes()).as_ref());
     hash

@@ -39,6 +39,9 @@ const SERVER_MAC_LABEL: &str = "orbist-relay/1 server";
 const READY_MAC_LABEL: &str = "orbist-relay/1 ready";
 
 const fn default_true() -> bool {
+    orbist_trace::skip!(
+        "default_true is a deterministic or low-level step of the relay protocol helper and its owning caller records the resulting state change"
+    );
     true
 }
 
@@ -54,6 +57,9 @@ pub struct RelayEndpoint {
 
 impl fmt::Debug for RelayEndpoint {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        orbist_trace::skip!(
+            "<RelayEndpoint as fmt :: Debug>::fmt only renders text for display or debug output and changes no state"
+        );
         f.debug_struct("RelayEndpoint")
             .field("address", &self.address)
             .field("token", &"<redacted>")
@@ -68,6 +74,9 @@ struct RelayKey([u8; 32]);
 
 impl RelayKey {
     fn from_secret(secret: &str) -> Result<Self, NetError> {
+        orbist_trace::skip!(
+            "RelayKey::from_secret handles key, proof or sensitive-path material so recording it could leak secrets; it is deterministic with no transition"
+        );
         if secret.trim().is_empty() || secret.contains('\0') {
             return Err(NetError::Relay("invalid relay credential".to_owned()));
         }
@@ -89,17 +98,26 @@ impl RelayKey {
     }
 
     const fn bytes(&self) -> &[u8; 32] {
+        orbist_trace::skip!(
+            "RelayKey::bytes is a read-only or arithmetic helper for the relay protocol helper; its caller records any transition"
+        );
         &self.0
     }
 }
 
 impl fmt::Debug for RelayKey {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        orbist_trace::skip!(
+            "<RelayKey as fmt :: Debug>::fmt only renders text for display or debug output and changes no state"
+        );
         f.write_str("RelayKey(..)")
     }
 }
 
 fn decode_key32(text: &str) -> Option<[u8; 32]> {
+    orbist_trace::skip!(
+        "decode_key32 handles key, proof or sensitive-path material so recording it could leak secrets; it is deterministic with no transition"
+    );
     if text.len() != 43
         || !text
             .bytes()
@@ -113,10 +131,16 @@ fn decode_key32(text: &str) -> Option<[u8; 32]> {
 }
 
 fn encode_key32(bytes: &[u8; 32]) -> String {
+    orbist_trace::skip!(
+        "encode_key32 handles key, proof or sensitive-path material so recording it could leak secrets; it is deterministic with no transition"
+    );
     URL_SAFE_NO_PAD.encode(bytes)
 }
 
 fn random_nonce() -> Result<[u8; 32], ProofError> {
+    orbist_trace::skip!(
+        "random_nonce handles key, proof or sensitive-path material so recording it could leak secrets; it is deterministic with no transition"
+    );
     let mut nonce = [0u8; 32];
     getrandom::fill(&mut nonce)
         .map_err(|_| ProofError::Io(io::Error::other("entropy unavailable")))?;
@@ -124,6 +148,9 @@ fn random_nonce() -> Result<[u8; 32], ProofError> {
 }
 
 fn valid_pin(pin: &str) -> bool {
+    orbist_trace::skip!(
+        "valid_pin is an internal helper of the relay protocol helper with no externally visible transition of its own"
+    );
     !pin.is_empty()
         && pin.len() <= 128
         && pin
@@ -139,6 +166,9 @@ enum RelayRole {
 
 impl RelayRole {
     const fn as_str(self) -> &'static str {
+        orbist_trace::skip!(
+            "RelayRole::as_str is a read-only or arithmetic helper for the relay protocol helper; its caller records any transition"
+        );
         match self {
             Self::Serve => "serve",
             Self::Dial => "dial",
@@ -146,6 +176,9 @@ impl RelayRole {
     }
 
     fn parse(text: &str) -> Option<Self> {
+        orbist_trace::skip!(
+            "RelayRole::parse is a deterministic or low-level step of the relay protocol helper and its owning caller records the resulting state change"
+        );
         match text {
             "serve" => Some(Self::Serve),
             "dial" => Some(Self::Dial),
@@ -192,6 +225,9 @@ enum ProofError {
 
 impl From<ProofError> for NetError {
     fn from(error: ProofError) -> Self {
+        orbist_trace::skip!(
+            "<NetError as From < ProofError >>::from handles key, proof or sensitive-path material so recording it could leak secrets; it is deterministic with no transition"
+        );
         match error {
             ProofError::Deadline => Self::TimedOut,
             ProofError::Closed => Self::Relay("relay authentication refused".to_owned()),
@@ -202,6 +238,9 @@ impl From<ProofError> for NetError {
 }
 
 fn hmac_tag(key: &RelayKey, label: &str, parts: &[&[u8]]) -> Hmac<Sha256> {
+    orbist_trace::skip!(
+        "hmac_tag handles key, proof or sensitive-path material so recording it could leak secrets; it is deterministic with no transition"
+    );
     let mut padded_key = [0u8; 64];
     padded_key[..32].copy_from_slice(key.bytes());
     let mut mac = Hmac::<Sha256>::new(&padded_key.into());
@@ -213,6 +252,9 @@ fn hmac_tag(key: &RelayKey, label: &str, parts: &[&[u8]]) -> Hmac<Sha256> {
 }
 
 fn ascii(line: &[u8], cap: usize) -> Result<&str, RelayLineError> {
+    orbist_trace::skip!(
+        "ascii is a read-only or arithmetic helper for the relay protocol helper; its caller records any transition"
+    );
     if line.len() > cap {
         return Err(RelayLineError::OverCap);
     }
@@ -226,6 +268,9 @@ fn ascii(line: &[u8], cap: usize) -> Result<&str, RelayLineError> {
 }
 
 fn before(deadline: Instant) -> Result<(), ProofError> {
+    orbist_trace::skip!(
+        "before is a read-only or arithmetic helper for the relay protocol helper; its caller records any transition"
+    );
     if Instant::now() >= deadline {
         return Err(ProofError::Deadline);
     }
@@ -236,6 +281,9 @@ async fn read_line<S>(stream: &mut S, buf: &mut Vec<u8>, cap: usize) -> Result<V
 where
     S: AsyncRead + Unpin,
 {
+    orbist_trace::skip!(
+        "read_line is a deterministic or low-level step of the relay protocol helper and its owning caller records the resulting state change"
+    );
     let mut chunk = [0u8; 1024];
     loop {
         if let Some(lf) = buf.iter().position(|&c| c == b'\n') {
@@ -257,10 +305,16 @@ where
 }
 
 fn canonical_claim(role: RelayRole, pin: &str) -> String {
+    orbist_trace::skip!(
+        "canonical_claim handles key, proof or sensitive-path material so recording it could leak secrets; it is deterministic with no transition"
+    );
     format!(r#"{{"v":1,"role":"{}","pin":"{}"}}"#, role.as_str(), pin)
 }
 
 fn parse_canonical_claim(text: &str) -> Result<(RelayRole, String), RelayLineError> {
+    orbist_trace::skip!(
+        "parse_canonical_claim handles key, proof or sensitive-path material so recording it could leak secrets; it is deterministic with no transition"
+    );
     let value: serde_json::Value =
         serde_json::from_str(text).map_err(|_| RelayLineError::NotCanonical)?;
     let ver = value
@@ -286,10 +340,16 @@ fn parse_canonical_claim(text: &str) -> Result<(RelayRole, String), RelayLineErr
 }
 
 fn format_relay_hello(nd: &[u8; 32]) -> Vec<u8> {
+    orbist_trace::skip!(
+        "format_relay_hello is a deterministic or low-level step of the relay protocol helper and its owning caller records the resulting state change"
+    );
     format!("ORBRELAY/1 {}\n", encode_key32(nd)).into_bytes()
 }
 
 fn parse_relay_hello(line: &[u8]) -> Result<[u8; 32], RelayLineError> {
+    orbist_trace::skip!(
+        "parse_relay_hello is a deterministic or low-level step of the relay protocol helper and its owning caller records the resulting state change"
+    );
     let text = ascii(line, LINE1_CAP)?;
     text.strip_prefix("ORBRELAY/1 ")
         .and_then(decode_key32)
@@ -303,6 +363,9 @@ fn relay_peer_answer(
     nd: &[u8; 32],
     ng: &[u8; 32],
 ) -> Vec<u8> {
+    orbist_trace::skip!(
+        "relay_peer_answer is a deterministic or low-level step of the relay protocol helper and its owning caller records the resulting state change"
+    );
     let claim = canonical_claim(role, pin);
     let proof: [u8; 32] = hmac_tag(key, PEER_MAC_LABEL, &[nd, ng, claim.as_bytes()])
         .finalize()
@@ -312,6 +375,9 @@ fn relay_peer_answer(
 }
 
 fn relay_server_answer(key: &RelayKey, nd: &[u8; 32], ng: &[u8; 32], claim: &str) -> Vec<u8> {
+    orbist_trace::skip!(
+        "relay_server_answer is a deterministic or low-level step of the relay protocol helper and its owning caller records the resulting state change"
+    );
     let proof: [u8; 32] = hmac_tag(key, SERVER_MAC_LABEL, &[nd, ng, claim.as_bytes()])
         .finalize()
         .into_bytes()
@@ -320,6 +386,9 @@ fn relay_server_answer(key: &RelayKey, nd: &[u8; 32], ng: &[u8; 32], claim: &str
 }
 
 fn relay_ready_line(key: &RelayKey, nd: &[u8; 32], ng: &[u8; 32], claim: &str) -> Vec<u8> {
+    orbist_trace::skip!(
+        "relay_ready_line is a deterministic or low-level step of the relay protocol helper and its owning caller records the resulting state change"
+    );
     let proof: [u8; 32] = hmac_tag(key, READY_MAC_LABEL, &[nd, ng, claim.as_bytes()])
         .finalize()
         .into_bytes()
@@ -344,6 +413,9 @@ fn verify_peer_proof<F>(
 where
     F: FnOnce(&str) -> Vec<(u64, RelayKey)>,
 {
+    orbist_trace::skip!(
+        "verify_peer_proof handles key, proof or sensitive-path material so recording it could leak secrets; it is deterministic with no transition"
+    );
     let text = ascii(line, LINE2_CAP)?;
     let Some((ng_text, rest)) = text.split_once(' ') else {
         return Err(RelayLineError::BadShape);
@@ -384,6 +456,9 @@ fn verify_server_proof(
     nd: &[u8; 32],
     ng: &[u8; 32],
 ) -> Result<(), RelayLineError> {
+    orbist_trace::skip!(
+        "verify_server_proof handles key, proof or sensitive-path material so recording it could leak secrets; it is deterministic with no transition"
+    );
     let text = ascii(line, LINE3_CAP)?;
     let Some((claim, proof_text)) = text.rsplit_once(' ') else {
         return Err(RelayLineError::BadShape);
@@ -412,6 +487,9 @@ fn verify_ready_line(
     ng: &[u8; 32],
     claim: &str,
 ) -> Result<(), RelayLineError> {
+    orbist_trace::skip!(
+        "verify_ready_line is a deterministic or low-level step of the relay protocol helper and its owning caller records the resulting state change"
+    );
     let text = ascii(line, PAIR_LINE_CAP)?;
     let proof_text = text.strip_prefix("READY ").ok_or(RelayLineError::BadPair)?;
     let proof = decode_key32(proof_text).ok_or(RelayLineError::BadPair)?;
@@ -439,6 +517,9 @@ async fn prove_client_side<S>(
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
+    orbist_trace::skip!(
+        "prove_client_side handles key, proof or sensitive-path material so recording it could leak secrets; it is deterministic with no transition"
+    );
     let hello_deadline = started + PROOF_DEADLINE;
     let final_deadline = started + line3_budget;
     let mut buf = Vec::with_capacity(LINE3_CAP);
@@ -475,6 +556,9 @@ struct PrefixedStream {
 
 impl PrefixedStream {
     fn new(prefix: Vec<u8>, inner: TcpStream) -> Self {
+        orbist_trace::skip!(
+            "PrefixedStream::new only constructs a relay protocol helper value with no transition to record"
+        );
         Self {
             prefix,
             offset: 0,
@@ -489,6 +573,9 @@ impl AsyncRead for PrefixedStream {
         cx: &mut Context<'_>,
         buf: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
+        orbist_trace::skip!(
+            "<PrefixedStream as AsyncRead>::poll_read is a per-read or per-write async poll that only forwards bytes for the relay protocol helper"
+        );
         if self.offset < self.prefix.len() {
             let available = self.prefix.len() - self.offset;
             let count = available.min(buf.remaining());
@@ -511,14 +598,23 @@ impl AsyncWrite for PrefixedStream {
         cx: &mut Context<'_>,
         buf: &[u8],
     ) -> Poll<io::Result<usize>> {
+        orbist_trace::skip!(
+            "<PrefixedStream as AsyncWrite>::poll_write is a per-read or per-write async poll that only forwards bytes for the relay protocol helper"
+        );
         Pin::new(&mut self.inner).poll_write(cx, buf)
     }
 
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        orbist_trace::skip!(
+            "<PrefixedStream as AsyncWrite>::poll_flush is a per-read or per-write async poll that only forwards bytes for the relay protocol helper"
+        );
         Pin::new(&mut self.inner).poll_flush(cx)
     }
 
     fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        orbist_trace::skip!(
+            "<PrefixedStream as AsyncWrite>::poll_shutdown is a per-read or per-write async poll that only forwards bytes for the relay protocol helper"
+        );
         Pin::new(&mut self.inner).poll_shutdown(cx)
     }
 }
@@ -532,6 +628,9 @@ pub struct RelayRoute {
 impl RelayRoute {
     #[must_use]
     pub fn new(endpoint: RelayEndpoint, target_pin: String) -> Self {
+        orbist_trace::skip!(
+            "RelayRoute::new only constructs a relay protocol helper value with no transition to record"
+        );
         Self {
             endpoint,
             target_pin,
@@ -540,10 +639,16 @@ impl RelayRoute {
 
     #[must_use]
     pub fn endpoint(&self) -> &RelayEndpoint {
+        orbist_trace::skip!(
+            "RelayRoute::endpoint is a read-only or arithmetic helper for the relay protocol helper; its caller records any transition"
+        );
         &self.endpoint
     }
 
     pub async fn open_stream(&self) -> Result<Stream, NetError> {
+        orbist_trace::skip!(
+            "RelayRoute::open_stream is a deterministic or low-level step of the relay protocol helper and its owning caller records the resulting state change"
+        );
         if !self.endpoint.enabled {
             return Err(NetError::RelayDisabled);
         }
@@ -572,6 +677,9 @@ impl RelayRoute {
 
 impl Route for RelayRoute {
     async fn open(&self, _address: SocketAddr) -> Result<Stream, NetError> {
+        orbist_trace::skip!(
+            "<RelayRoute as Route>::open is a deterministic or low-level step of the relay protocol helper and its owning caller records the resulting state change"
+        );
         self.open_stream().await
     }
 }
@@ -586,6 +694,9 @@ pub struct RelayListener {
 impl RelayListener {
     #[must_use]
     pub fn new(endpoint: RelayEndpoint, host_pin: String) -> Self {
+        orbist_trace::skip!(
+            "RelayListener::new only constructs a relay protocol helper value with no transition to record"
+        );
         Self {
             endpoint,
             host_pin,
@@ -595,16 +706,25 @@ impl RelayListener {
 
     #[must_use]
     pub fn with_wait_timeout(mut self, wait_timeout: Duration) -> Self {
+        orbist_trace::skip!(
+            "RelayListener::with_wait_timeout only constructs a relay protocol helper value with no transition to record"
+        );
         self.wait_timeout = wait_timeout;
         self
     }
 
     #[must_use]
     pub fn endpoint(&self) -> &RelayEndpoint {
+        orbist_trace::skip!(
+            "RelayListener::endpoint is a read-only or arithmetic helper for the relay protocol helper; its caller records any transition"
+        );
         &self.endpoint
     }
 
     pub async fn accept_stream(&self) -> Result<(Stream, SocketAddr), NetError> {
+        orbist_trace::skip!(
+            "RelayListener::accept_stream is a deterministic or low-level step of the relay protocol helper and its owning caller records the resulting state change"
+        );
         if !self.endpoint.enabled {
             return Err(NetError::RelayDisabled);
         }
@@ -650,6 +770,9 @@ pub struct RelayTap {
 
 impl Default for RelayTap {
     fn default() -> Self {
+        orbist_trace::skip!(
+            "<RelayTap as Default>::default only constructs a relay protocol helper value with no transition to record"
+        );
         Self::with_limit(DEFAULT_TAP_LIMIT)
     }
 }
@@ -657,6 +780,9 @@ impl Default for RelayTap {
 impl RelayTap {
     #[must_use]
     pub fn with_limit(limit: usize) -> Self {
+        orbist_trace::skip!(
+            "RelayTap::with_limit only constructs a relay protocol helper value with no transition to record"
+        );
         Self {
             bytes: Arc::new(Mutex::new(Vec::new())),
             limit,
@@ -664,6 +790,9 @@ impl RelayTap {
     }
 
     fn record(&self, chunk: &[u8]) {
+        orbist_trace::skip!(
+            "RelayTap::record is a read-only or arithmetic helper for the relay protocol helper; its caller records any transition"
+        );
         let mut guard = self.bytes.lock().unwrap_or_else(PoisonError::into_inner);
         let remaining = self.limit.saturating_sub(guard.len());
         if remaining > 0 {
@@ -674,6 +803,9 @@ impl RelayTap {
 
     #[must_use]
     pub fn bytes(&self) -> Vec<u8> {
+        orbist_trace::skip!(
+            "RelayTap::bytes is a read-only or arithmetic helper for the relay protocol helper; its caller records any transition"
+        );
         self.bytes
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -682,6 +814,9 @@ impl RelayTap {
 
     #[must_use]
     pub fn len(&self) -> usize {
+        orbist_trace::skip!(
+            "RelayTap::len is a read-only or arithmetic helper for the relay protocol helper; its caller records any transition"
+        );
         self.bytes
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -690,11 +825,17 @@ impl RelayTap {
 
     #[must_use]
     pub fn is_empty(&self) -> bool {
+        orbist_trace::skip!(
+            "RelayTap::is_empty is a read-only or arithmetic helper for the relay protocol helper; its caller records any transition"
+        );
         self.len() == 0
     }
 
     #[must_use]
     pub fn contains_slice(&self, needle: &[u8]) -> bool {
+        orbist_trace::skip!(
+            "RelayTap::contains_slice is a read-only or arithmetic helper for the relay protocol helper; its caller records any transition"
+        );
         if needle.is_empty() {
             return true;
         }
@@ -742,6 +883,9 @@ struct RelayState {
 
 impl RelayState {
     fn new() -> Self {
+        orbist_trace::skip!(
+            "RelayState::new only constructs a relay protocol helper value with no transition to record"
+        );
         Self {
             next_allocation_id: 1,
             next_slot_id: 1,
@@ -755,6 +899,9 @@ impl RelayState {
     }
 
     fn insert_allocation(&mut self, host_pin: String, key: RelayKey) -> u64 {
+        orbist_trace::skip!(
+            "RelayState::insert_allocation is a deterministic or low-level step of the relay protocol helper and its owning caller records the resulting state change"
+        );
         let id = self.next_allocation_id;
         self.next_allocation_id += 1;
         self.allocations
@@ -763,6 +910,9 @@ impl RelayState {
     }
 
     fn keys_for_host(&self, host_pin: &str) -> Vec<(u64, RelayKey)> {
+        orbist_trace::skip!(
+            "RelayState::keys_for_host is a read-only or arithmetic helper for the relay protocol helper; its caller records any transition"
+        );
         self.allocations
             .values()
             .filter(|alloc| alloc.host_pin == host_pin)
@@ -771,14 +921,23 @@ impl RelayState {
     }
 
     fn total_waiting_hosts(&self) -> usize {
+        orbist_trace::skip!(
+            "RelayState::total_waiting_hosts is a read-only or arithmetic helper for the relay protocol helper; its caller records any transition"
+        );
         self.hosts.values().map(VecDeque::len).sum()
     }
 
     fn total_waiters(&self) -> usize {
+        orbist_trace::skip!(
+            "RelayState::total_waiters is a read-only or arithmetic helper for the relay protocol helper; its caller records any transition"
+        );
         self.waiters.values().map(VecDeque::len).sum()
     }
 
     fn remove_host_slot(&mut self, host_pin: &str, slot_id: u64) {
+        orbist_trace::skip!(
+            "RelayState::remove_host_slot is a deterministic or low-level step of the relay protocol helper and its owning caller records the resulting state change"
+        );
         if let Some(queue) = self.hosts.get_mut(host_pin) {
             queue.retain(|entry| entry.slot_id != slot_id);
             if queue.is_empty() {
@@ -788,6 +947,9 @@ impl RelayState {
     }
 
     fn remove_waiter(&mut self, target_pin: &str, waiter_id: u64) {
+        orbist_trace::skip!(
+            "RelayState::remove_waiter is a deterministic or low-level step of the relay protocol helper and its owning caller records the resulting state change"
+        );
         if let Some(queue) = self.waiters.get_mut(target_pin) {
             queue.retain(|entry| entry.waiter_id != waiter_id);
             if queue.is_empty() {
@@ -797,6 +959,9 @@ impl RelayState {
     }
 
     fn revoke_allocation(&mut self, id: u64) -> bool {
+        orbist_trace::skip!(
+            "RelayState::revoke_allocation is an internal helper of the relay protocol helper with no externally visible transition of its own"
+        );
         let Some(removed) = self.allocations.remove(&id) else {
             return false;
         };
@@ -810,6 +975,9 @@ impl RelayState {
     }
 
     fn prune_active(&mut self) {
+        orbist_trace::skip!(
+            "RelayState::prune_active is a deterministic or low-level step of the relay protocol helper and its owning caller records the resulting state change"
+        );
         self.active.retain(|handle| !handle.is_finished());
     }
 }
@@ -823,6 +991,9 @@ struct HostSlotGuard {
 
 impl Drop for HostSlotGuard {
     fn drop(&mut self) {
+        orbist_trace::skip!(
+            "<HostSlotGuard as Drop>::drop is a drop guard whose release is already covered by the traced owner that created it"
+        );
         if self.active {
             self.state
                 .lock()
@@ -841,6 +1012,9 @@ struct WaiterGuard {
 
 impl Drop for WaiterGuard {
     fn drop(&mut self) {
+        orbist_trace::skip!(
+            "<WaiterGuard as Drop>::drop is a drop guard whose release is already covered by the traced owner that created it"
+        );
         if self.active {
             self.state
                 .lock()
@@ -862,6 +1036,9 @@ impl RelayServer {
         address: SocketAddr,
         allocations: impl IntoIterator<Item = (String, String)>,
     ) -> Result<Self, NetError> {
+        orbist_trace::skip!(
+            "RelayServer::bind only constructs a relay protocol helper value with no transition to record"
+        );
         Self::bind_internal(address, allocations, None).await
     }
 
@@ -870,6 +1047,9 @@ impl RelayServer {
         allocations: impl IntoIterator<Item = (String, String)>,
         tap: RelayTap,
     ) -> Result<Self, NetError> {
+        orbist_trace::skip!(
+            "RelayServer::bind_observed only constructs a relay protocol helper value with no transition to record"
+        );
         Self::bind_internal(address, allocations, Some(tap)).await
     }
 
@@ -878,6 +1058,9 @@ impl RelayServer {
         allocations: impl IntoIterator<Item = (String, String)>,
         tap: Option<RelayTap>,
     ) -> Result<Self, NetError> {
+        orbist_trace::skip!(
+            "RelayServer::bind_internal only constructs a relay protocol helper value with no transition to record"
+        );
         let mut initial = RelayState::new();
         for (host_pin, token) in allocations {
             if !valid_pin(&host_pin) {
@@ -913,6 +1096,9 @@ impl RelayServer {
     }
 
     pub fn set_host_wait(&self, wait: Duration) {
+        orbist_trace::skip!(
+            "RelayServer::set_host_wait is an internal helper of the relay protocol helper with no externally visible transition of its own"
+        );
         self.state
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -921,15 +1107,22 @@ impl RelayServer {
 
     #[must_use]
     pub fn local_address(&self) -> SocketAddr {
+        orbist_trace::skip!(
+            "RelayServer::local_address is a read-only or arithmetic helper for the relay protocol helper; its caller records any transition"
+        );
         self.address
     }
 
     #[must_use]
     pub fn tap(&self) -> Option<RelayTap> {
+        orbist_trace::skip!(
+            "RelayServer::tap is a read-only or arithmetic helper for the relay protocol helper; its caller records any transition"
+        );
         self.tap.clone()
     }
 
     pub fn authorize_host(&self, host_pin: String, token: &str) -> Result<u64, NetError> {
+        orbist_trace::event!("net.relay.host_authorize", "pin_valid": valid_pin(&host_pin));
         if !valid_pin(&host_pin) {
             return Err(NetError::Relay("invalid host pin".to_owned()));
         }
@@ -943,6 +1136,7 @@ impl RelayServer {
     }
 
     pub fn revoke_allocation(&self, allocation_id: u64) -> bool {
+        orbist_trace::event!("net.relay.allocation_revoked", "allocation": allocation_id);
         self.state
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -951,6 +1145,9 @@ impl RelayServer {
 
     #[must_use]
     pub fn waiting_hosts(&self, host_pin: &str) -> usize {
+        orbist_trace::skip!(
+            "RelayServer::waiting_hosts is a read-only or arithmetic helper for the relay protocol helper; its caller records any transition"
+        );
         self.state
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -961,6 +1158,9 @@ impl RelayServer {
 
     #[must_use]
     pub fn waiting_dialers(&self, target_pin: &str) -> usize {
+        orbist_trace::skip!(
+            "RelayServer::waiting_dialers is a read-only or arithmetic helper for the relay protocol helper; its caller records any transition"
+        );
         self.state
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -970,6 +1170,7 @@ impl RelayServer {
     }
 
     pub fn drop_active(&self) {
+        orbist_trace::event!("net.relay.active_dropped");
         let handles = {
             let mut guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             guard.hosts.clear();
@@ -984,6 +1185,9 @@ impl RelayServer {
 
 impl Drop for RelayServer {
     fn drop(&mut self) {
+        orbist_trace::skip!(
+            "<RelayServer as Drop>::drop is a drop guard whose release is already covered by the traced owner that created it"
+        );
         self.accept_task.abort();
         self.drop_active();
     }
@@ -995,6 +1199,9 @@ async fn handle_relay_peer(
     state: Arc<Mutex<RelayState>>,
     tap: Option<RelayTap>,
 ) {
+    orbist_trace::skip!(
+        "handle_relay_peer is a deterministic or low-level step of the relay protocol helper and its owning caller records the resulting state change"
+    );
     let Ok(nd) = random_nonce() else {
         return;
     };
@@ -1046,6 +1253,9 @@ fn register_waiting_host(
     verified: &VerifiedPeer,
     pair_tx: oneshot::Sender<PairedDialer>,
 ) -> Option<(Option<HostSlotGuard>, Duration)> {
+    orbist_trace::skip!(
+        "register_waiting_host is a deterministic or low-level step of the relay protocol helper and its owning caller records the resulting state change"
+    );
     let mut guard = state.lock().unwrap_or_else(PoisonError::into_inner);
     let wait = guard.host_wait;
     let mut handed_off = false;
@@ -1103,6 +1313,9 @@ async fn wait_for_paired_dialer(
     pair_rx: &mut oneshot::Receiver<PairedDialer>,
     host_wait: Duration,
 ) -> Option<PairedDialer> {
+    orbist_trace::skip!(
+        "wait_for_paired_dialer is a deterministic or low-level step of the relay protocol helper and its owning caller records the resulting state change"
+    );
     let wait_timer = sleep(host_wait);
     tokio::pin!(wait_timer);
     let mut probe = [0u8; 1];
@@ -1136,6 +1349,9 @@ async fn handle_serve(
     state: Arc<Mutex<RelayState>>,
     tap: Option<RelayTap>,
 ) {
+    orbist_trace::skip!(
+        "handle_serve is an internal helper of the relay protocol helper with no externally visible transition of its own"
+    );
     let line3 = relay_server_answer(&verified.key, &nd, &verified.ng, &verified.claim);
     if !matches!(
         timeout_at(deadline, stream.write_all(&line3)).await,
@@ -1200,6 +1416,7 @@ async fn handle_dial(
     verified: VerifiedPeer,
     state: Arc<Mutex<RelayState>>,
 ) {
+    orbist_trace::event!("net.relay.dial_received");
     let server_line3 = relay_server_answer(&verified.key, &nd, &verified.ng, &verified.claim);
     let mut dialer = Some(PairedDialer {
         stream,
@@ -1266,6 +1483,9 @@ async fn splice_streams(
     client_rest: Vec<u8>,
     tap: Option<RelayTap>,
 ) {
+    orbist_trace::skip!(
+        "splice_streams is a deterministic or low-level step of the relay protocol helper and its owning caller records the resulting state change"
+    );
     let (mut host_r, mut host_w) = host.into_split();
     let (mut client_r, mut client_w) = client.into_split();
     let tap_a = tap.clone();

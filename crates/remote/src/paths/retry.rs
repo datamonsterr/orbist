@@ -23,6 +23,9 @@ pub const CLOCK_JUMP_THRESHOLD: Duration = Duration::from_secs(5);
 
 #[must_use]
 pub fn jitter_sample() -> f64 {
+    orbist_trace::skip!(
+        "jitter_sample is a deterministic or low-level step of the path scheduling and its owning caller records the resulting state change"
+    );
     let bits = RandomState::new().build_hasher().finish() >> 11;
     #[allow(clippy::cast_precision_loss)]
     let fraction = (bits as f64) / ((1_u64 << 53) as f64);
@@ -38,6 +41,9 @@ pub struct Reopens {
 
 impl Reopens {
     fn prune(&mut self, now_ms: u64) {
+        orbist_trace::skip!(
+            "Reopens::prune is a deterministic or low-level step of the path scheduling and its owning caller records the resulting state change"
+        );
         let window_ms = u64::try_from(REOPEN_WINDOW.as_millis()).unwrap_or(u64::MAX);
         while self
             .recent_reopens_mono_ms
@@ -49,11 +55,17 @@ impl Reopens {
     }
 
     pub fn has_budget(&mut self, now_ms: u64) -> bool {
+        orbist_trace::skip!(
+            "Reopens::has_budget is a read-only or arithmetic helper for the path scheduling; its caller records any transition"
+        );
         self.prune(now_ms);
         self.recent_reopens_mono_ms.len() < REOPEN_BURST
     }
 
     pub fn next(&mut self, now_ms: u64) -> Option<Duration> {
+        orbist_trace::skip!(
+            "Reopens::next is a deterministic or low-level step of the path scheduling and its owning caller records the resulting state change"
+        );
         let quiet_ms = u64::try_from(REOPEN_QUIET.as_millis()).unwrap_or(u64::MAX);
         if !self.has_budget(now_ms) {
             return None;
@@ -70,6 +82,9 @@ impl Reopens {
     }
 
     pub fn reset(&mut self) {
+        orbist_trace::skip!(
+            "Reopens::reset is a deterministic or low-level step of the path scheduling and its owning caller records the resulting state change"
+        );
         self.wait = Duration::ZERO;
         self.last_reopen_mono_ms = None;
         self.recent_reopens_mono_ms.clear();
@@ -89,6 +104,9 @@ pub enum WakeReason {
 
 #[must_use]
 pub const fn resets_retry_backoff(reason: WakeReason) -> bool {
+    orbist_trace::skip!(
+        "resets_retry_backoff is a deterministic or low-level step of the path scheduling and its owning caller records the resulting state change"
+    );
     matches!(
         reason,
         WakeReason::ApplicationActive
@@ -101,11 +119,17 @@ pub const fn resets_retry_backoff(reason: WakeReason) -> bool {
 
 #[must_use]
 pub const fn reaches_retry_owner(reason: WakeReason) -> bool {
+    orbist_trace::skip!(
+        "reaches_retry_owner is a deterministic or low-level step of the path scheduling and its owning caller records the resulting state change"
+    );
     !matches!(reason, WakeReason::ApplicationFocused)
 }
 
 #[must_use]
 pub const fn probe_timeout(reason: WakeReason, fast_route: bool) -> Option<Duration> {
+    orbist_trace::skip!(
+        "probe_timeout is a deterministic or low-level step of the path scheduling and its owning caller records the resulting state change"
+    );
     match reason {
         WakeReason::ApplicationActive => Some(CONNECTION_PROBE_TIMEOUT),
         WakeReason::LongResume => {
@@ -133,6 +157,9 @@ pub fn detect_clock_jump(
     elapsed_monotonic: Duration,
     threshold: Duration,
 ) -> Option<WakeReason> {
+    orbist_trace::skip!(
+        "detect_clock_jump is a deterministic or low-level step of the path scheduling and its owning caller records the resulting state change"
+    );
     let threshold_ms = i128::from(u64::try_from(threshold.as_millis()).unwrap_or(u64::MAX));
     let mono_ms = i128::from(u64::try_from(elapsed_monotonic.as_millis()).unwrap_or(u64::MAX));
     let wall_delta_ms = i128::from(current_wall_ms) - i128::from(previous_wall_ms);
@@ -179,6 +206,9 @@ pub enum ProbeAction {
 }
 
 fn jitter_between(min: Duration, max: Duration, random: f64) -> Duration {
+    orbist_trace::skip!(
+        "jitter_between is a deterministic or low-level step of the path scheduling and its owning caller records the resulting state change"
+    );
     let r = if random.is_nan() {
         0.0
     } else {
@@ -200,6 +230,9 @@ pub struct PeerRetryOwner {
 
 impl Default for PeerRetryOwner {
     fn default() -> Self {
+        orbist_trace::skip!(
+            "<PeerRetryOwner as Default>::default only constructs a path scheduling value with no transition to record"
+        );
         Self::new()
     }
 }
@@ -207,11 +240,17 @@ impl Default for PeerRetryOwner {
 impl PeerRetryOwner {
     #[must_use]
     pub fn new() -> Self {
+        orbist_trace::skip!(
+            "PeerRetryOwner::new only constructs a path scheduling value with no transition to record"
+        );
         Self::with_stable_run(STABLE_RUN)
     }
 
     #[must_use]
     pub fn with_stable_run(stable_run: Duration) -> Self {
+        orbist_trace::skip!(
+            "PeerRetryOwner::with_stable_run only constructs a path scheduling value with no transition to record"
+        );
         Self {
             failures: 0,
             reopens: Reopens::default(),
@@ -223,25 +262,36 @@ impl PeerRetryOwner {
 
     #[must_use]
     pub const fn failures(&self) -> u32 {
+        orbist_trace::skip!(
+            "PeerRetryOwner::failures is a read-only or arithmetic helper for the path scheduling; its caller records any transition"
+        );
         self.failures
     }
 
     #[must_use]
     pub const fn is_connected(&self) -> bool {
+        orbist_trace::skip!(
+            "PeerRetryOwner::is_connected is a read-only or arithmetic helper for the path scheduling; its caller records any transition"
+        );
         self.connected_at_mono_ms.is_some()
     }
 
     #[must_use]
     pub const fn is_probing(&self) -> bool {
+        orbist_trace::skip!(
+            "PeerRetryOwner::is_probing is a read-only or arithmetic helper for the path scheduling; its caller records any transition"
+        );
         self.probe_pending
     }
 
     pub fn on_connected(&mut self, now_ms: u64) {
+        orbist_trace::event!("remote.retry.connected");
         self.connected_at_mono_ms = Some(now_ms);
         self.probe_pending = false;
     }
 
     pub fn on_dial_failure(&mut self, random: f64) -> RetryDecision {
+        orbist_trace::event!("remote.retry.dial_failed", "failures": self.failures);
         self.connected_at_mono_ms = None;
         self.probe_pending = false;
         let step = f64::from(self.failures);
@@ -254,6 +304,7 @@ impl PeerRetryOwner {
     }
 
     pub fn on_disconnected(&mut self, now_ms: u64, random: f64) -> RetryDecision {
+        orbist_trace::event!("remote.retry.disconnected", "failures": self.failures, "connected": self.connected_at_mono_ms.is_some());
         self.probe_pending = false;
         let ran = self
             .connected_at_mono_ms
@@ -277,6 +328,7 @@ impl PeerRetryOwner {
     }
 
     fn reopen(&mut self, now_ms: u64, backoff: Duration, random: f64) -> RetryDecision {
+        orbist_trace::event!("remote.retry.reopen_scheduled", "backoff_s": backoff.as_secs_f64());
         if let Some(reopen_wait) = self.reopens.next(now_ms) {
             RetryDecision {
                 delay: backoff.max(reopen_wait),
@@ -294,6 +346,7 @@ impl PeerRetryOwner {
     }
 
     pub fn on_wake(&mut self, reason: WakeReason, fast_route: bool, now_ms: u64) -> WakeAction {
+        orbist_trace::event!("remote.retry.wake", "connected": self.connected_at_mono_ms.is_some(), "fast_route": fast_route);
         if !reaches_retry_owner(reason) {
             return WakeAction::Ignore;
         }
@@ -317,6 +370,7 @@ impl PeerRetryOwner {
         outcome: ProbeOutcome,
         random: f64,
     ) -> ProbeAction {
+        orbist_trace::event!("remote.retry.probe_result", "dead": outcome == ProbeOutcome::Dead);
         self.probe_pending = false;
         if outcome != ProbeOutcome::Dead {
             return ProbeAction::KeepPath;

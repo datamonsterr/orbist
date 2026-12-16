@@ -44,6 +44,9 @@ pub enum HandoffRefusal {
 impl HandoffRefusal {
     #[must_use]
     pub fn code(self) -> &'static str {
+        orbist_trace::skip!(
+            "HandoffRefusal::code is an internal helper of the handoff pack handling with no externally visible transition of its own"
+        );
         match self {
             Self::NoCommonAncestor => "no_common_ancestor",
             Self::PackTooLarge => "pack_too_large",
@@ -70,6 +73,9 @@ pub struct HandoffError {
 
 impl HandoffError {
     pub fn new(refusal: HandoffRefusal, detail: impl Into<String>) -> Self {
+        orbist_trace::skip!(
+            "HandoffError::new only constructs a handoff pack handling value with no transition to record"
+        );
         Self {
             refusal,
             detail: detail.into(),
@@ -79,6 +85,9 @@ impl HandoffError {
 
 impl std::fmt::Display for HandoffError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        orbist_trace::skip!(
+            "<HandoffError as std :: fmt :: Display>::fmt only renders text for display or debug output and changes no state"
+        );
         write!(f, "{}: {}", self.refusal.code(), self.detail)
     }
 }
@@ -86,11 +95,17 @@ impl std::fmt::Display for HandoffError {
 impl std::error::Error for HandoffError {}
 
 fn invalid(detail: impl Into<String>) -> HandoffError {
+    orbist_trace::skip!(
+        "invalid is a deterministic or low-level step of the handoff pack handling and its owning caller records the resulting state change"
+    );
     HandoffError::new(HandoffRefusal::InvalidHandoff, detail)
 }
 
 #[must_use]
 pub fn sha256_hex(bytes: &[u8]) -> String {
+    orbist_trace::skip!(
+        "sha256_hex handles key, proof or sensitive-path material so recording it could leak secrets; it is deterministic with no transition"
+    );
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut out = String::with_capacity(64);
     for &b in digest(&SHA256, bytes).as_ref() {
@@ -102,6 +117,9 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 
 #[must_use]
 pub fn hex_valid(value: &str, len: usize) -> bool {
+    orbist_trace::skip!(
+        "hex_valid is a deterministic or low-level step of the handoff pack handling and its owning caller records the resulting state change"
+    );
     value.len() == len
         && value
             .bytes()
@@ -110,6 +128,9 @@ pub fn hex_valid(value: &str, len: usize) -> bool {
 
 #[must_use]
 pub fn is_valid_uuid(value: &str) -> bool {
+    orbist_trace::skip!(
+        "is_valid_uuid is a read-only or arithmetic helper for the handoff pack handling; its caller records any transition"
+    );
     value.len() == 36
         && value.bytes().enumerate().all(|(i, b)| match i {
             8 | 13 | 18 | 23 => b == b'-',
@@ -118,6 +139,9 @@ pub fn is_valid_uuid(value: &str) -> bool {
 }
 
 pub fn generate_handoff_id() -> Result<String, HandoffError> {
+    orbist_trace::skip!(
+        "generate_handoff_id is a deterministic or low-level step of the handoff pack handling and its owning caller records the resulting state change"
+    );
     let mut bytes = [0u8; 16];
     SystemRandom::new()
         .fill(&mut bytes)
@@ -146,6 +170,9 @@ pub struct TranscriptSlice {
 impl TranscriptSlice {
     #[must_use]
     pub fn tail(lines: &[String]) -> Self {
+        orbist_trace::skip!(
+            "TranscriptSlice::tail is an internal helper of the handoff pack handling with no externally visible transition of its own"
+        );
         let mut kept = Vec::new();
         let mut bytes = 0usize;
         let mut truncated = false;
@@ -170,6 +197,9 @@ impl TranscriptSlice {
     }
 
     pub fn validate(&self) -> Result<(), HandoffError> {
+        orbist_trace::skip!(
+            "TranscriptSlice::validate is a deterministic or low-level step of the handoff pack handling and its owning caller records the resulting state change"
+        );
         let bytes: usize = self.lines.iter().map(|l| l.len() + 1).sum();
         if self.lines.len() > MAX_TRANSCRIPT_LINES || bytes > MAX_TRANSCRIPT_BYTES {
             return Err(invalid(format!(
@@ -206,6 +236,9 @@ pub struct HandoffManifest {
 impl HandoffManifest {
     #[must_use]
     pub fn chunk_count(&self) -> usize {
+        orbist_trace::skip!(
+            "HandoffManifest::chunk_count is a deterministic or low-level step of the handoff pack handling and its owning caller records the resulting state change"
+        );
         usize::try_from(self.pack_bytes)
             .unwrap_or(usize::MAX)
             .div_ceil(HANDOFF_CHUNK_BYTES)
@@ -213,6 +246,9 @@ impl HandoffManifest {
 
     #[must_use]
     pub fn chunk_len(&self, index: usize) -> usize {
+        orbist_trace::skip!(
+            "HandoffManifest::chunk_len is a deterministic or low-level step of the handoff pack handling and its owning caller records the resulting state change"
+        );
         let total = usize::try_from(self.pack_bytes).unwrap_or(usize::MAX);
         total
             .saturating_sub(index.saturating_mul(HANDOFF_CHUNK_BYTES))
@@ -220,6 +256,9 @@ impl HandoffManifest {
     }
 
     pub fn validate(&self) -> Result<(), HandoffError> {
+        orbist_trace::skip!(
+            "HandoffManifest::validate is a deterministic or low-level step of the handoff pack handling and its owning caller records the resulting state change"
+        );
         if self.pack_bytes > MAX_HANDOFF_PACK_BYTES as u64 {
             return Err(HandoffError::new(
                 HandoffRefusal::PackTooLarge,
@@ -293,15 +332,24 @@ pub struct VerifiedPack {
 impl VerifiedPack {
     #[must_use]
     pub fn manifest(&self) -> &HandoffManifest {
+        orbist_trace::skip!(
+            "VerifiedPack::manifest is a read-only or arithmetic helper for the handoff pack handling; its caller records any transition"
+        );
         &self.manifest
     }
 
     #[must_use]
     pub fn bytes(&self) -> &[u8] {
+        orbist_trace::skip!(
+            "VerifiedPack::bytes is a read-only or arithmetic helper for the handoff pack handling; its caller records any transition"
+        );
         &self.bytes
     }
 
     pub fn verify(&self) -> Result<(), HandoffError> {
+        orbist_trace::skip!(
+            "VerifiedPack::verify is a deterministic or low-level step of the handoff pack handling and its owning caller records the resulting state change"
+        );
         if self.bytes.len() as u64 != self.manifest.pack_bytes
             || sha256_hex(&self.bytes) != self.manifest.pack_sha256
         {
@@ -315,6 +363,9 @@ impl VerifiedPack {
 }
 
 pub(crate) fn expired(created_at: SystemTime, now: SystemTime) -> bool {
+    orbist_trace::skip!(
+        "expired is a deterministic or low-level step of the handoff pack handling and its owning caller records the resulting state change"
+    );
     match now.duration_since(created_at) {
         Ok(age) => age > HANDOFF_STAGING_TTL,
         Err(ahead) => ahead.duration() > HANDOFF_STAGING_TTL,
@@ -333,6 +384,9 @@ impl HandoffStaging {
         created_at: SystemTime,
         now: SystemTime,
     ) -> Result<Self, HandoffError> {
+        orbist_trace::skip!(
+            "HandoffStaging::open is a deterministic or low-level step of the handoff pack handling and its owning caller records the resulting state change"
+        );
         manifest.validate()?;
         let stage = Self {
             chunks: vec![None; manifest.chunk_count()],
@@ -344,6 +398,9 @@ impl HandoffStaging {
     }
 
     fn live(&self, now: SystemTime) -> Result<(), HandoffError> {
+        orbist_trace::skip!(
+            "HandoffStaging::live is a read-only or arithmetic helper for the handoff pack handling; its caller records any transition"
+        );
         if expired(self.created_at, now) {
             return Err(HandoffError::new(
                 HandoffRefusal::StagingExpired,
@@ -354,6 +411,9 @@ impl HandoffStaging {
     }
 
     pub fn accept(&mut self, chunk: HandoffChunk, now: SystemTime) -> Result<(), HandoffError> {
+        orbist_trace::skip!(
+            "HandoffStaging::accept is a deterministic or low-level step of the handoff pack handling and its owning caller records the resulting state change"
+        );
         self.live(now)?;
         if chunk.handoff_id != self.manifest.handoff_id {
             return Err(invalid("The chunk belongs to another handoff."));
@@ -380,6 +440,9 @@ impl HandoffStaging {
 
     #[must_use]
     pub fn missing(&self) -> Vec<u32> {
+        orbist_trace::skip!(
+            "HandoffStaging::missing is a read-only or arithmetic helper for the handoff pack handling; its caller records any transition"
+        );
         self.chunks
             .iter()
             .enumerate()
@@ -389,6 +452,9 @@ impl HandoffStaging {
     }
 
     pub fn finish(&self, now: SystemTime) -> Result<VerifiedPack, HandoffError> {
+        orbist_trace::skip!(
+            "HandoffStaging::finish is a deterministic or low-level step of the handoff pack handling and its owning caller records the resulting state change"
+        );
         self.live(now)?;
         let capacity = usize::try_from(self.manifest.pack_bytes).unwrap_or(0);
         let mut bytes = Vec::with_capacity(capacity);

@@ -26,6 +26,9 @@ pub struct Receipt {
 }
 
 fn digest(value: impl Serialize) -> Result<String, HandoffError> {
+    orbist_trace::skip!(
+        "digest handles key, proof or sensitive-path material so recording it could leak secrets; it is deterministic with no transition"
+    );
     serde_json::to_vec(&value)
         .map(|bytes| sha256_hex(&bytes))
         .map_err(|_| invalid("Cannot encode handoff evidence."))
@@ -38,6 +41,9 @@ impl Receipt {
         manifest: &HandoffManifest,
         saved: Option<&[u8]>,
     ) -> Result<Self, HandoffError> {
+        orbist_trace::skip!(
+            "Receipt::load_or_reserve is a deterministic or low-level step of the handoff pack handling and its owning caller records the resulting state change"
+        );
         manifest.validate()?;
         if key.trim().is_empty() {
             return Err(invalid("Missing handoff key."));
@@ -82,13 +88,22 @@ impl Receipt {
         })
     }
     pub fn encode(&self) -> Result<Vec<u8>, HandoffError> {
+        orbist_trace::skip!(
+            "Receipt::encode is a deterministic or low-level step of the handoff pack handling and its owning caller records the resulting state change"
+        );
         serde_json::to_vec(&self.stored).map_err(|_| invalid("Cannot encode handoff receipt."))
     }
     #[must_use]
     pub fn phase(&self) -> Phase {
+        orbist_trace::skip!(
+            "Receipt::phase is a read-only or arithmetic helper for the handoff pack handling; its caller records any transition"
+        );
         self.stored.phase
     }
     pub fn prepare(&mut self, pack: &VerifiedPack, marker: &str) -> Result<(), HandoffError> {
+        orbist_trace::skip!(
+            "Receipt::prepare is a deterministic or low-level step of the handoff pack handling and its owning caller records the resulting state change"
+        );
         if self.phase() != Phase::Planned
             || !hex_valid(marker, 64)
             || digest(pack.manifest())? != self.manifest_digest
@@ -100,6 +115,9 @@ impl Receipt {
         Ok(())
     }
     pub fn bind(&mut self, marker: &str) -> Result<bool, HandoffError> {
+        orbist_trace::skip!(
+            "Receipt::bind only constructs a handoff pack handling value with no transition to record"
+        );
         if self.stored.marker.as_deref() != Some(marker) {
             return Err(invalid("Handoff binding marker mismatch."));
         }

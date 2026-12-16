@@ -25,6 +25,9 @@ pub struct CodexUsage {
 
 impl From<CodexUsage> for TokenCounts {
     fn from(delta: CodexUsage) -> Self {
+        orbist_trace::skip!(
+            "<TokenCounts as From < CodexUsage >>::from only constructs a usage accounting value with no transition to record"
+        );
         let cache_read_tokens = delta.cached_input_tokens;
         let cache_write_tokens = delta.cache_write_input_tokens;
         let input_tokens = delta
@@ -65,6 +68,9 @@ impl TokenCounts {
         output_tokens: u64,
         reasoning_tokens: u64,
     ) -> Option<Self> {
+        orbist_trace::skip!(
+            "TokenCounts::claude is an internal helper of the usage accounting with no externally visible transition of its own"
+        );
         let cache_write_tokens = match (
             cache_creation_input_tokens,
             short_ttl_cache_tokens,
@@ -85,6 +91,9 @@ impl TokenCounts {
 
     #[must_use]
     pub fn is_zero(&self) -> bool {
+        orbist_trace::skip!(
+            "TokenCounts::is_zero is a read-only or arithmetic helper for the usage accounting; its caller records any transition"
+        );
         self.input_tokens == 0
             && self.cache_read_tokens == 0
             && self.cache_write_tokens == 0
@@ -94,6 +103,9 @@ impl TokenCounts {
 
     #[must_use]
     pub fn total_input_tokens(&self) -> u64 {
+        orbist_trace::skip!(
+            "TokenCounts::total_input_tokens is a read-only or arithmetic helper for the usage accounting; its caller records any transition"
+        );
         self.input_tokens
             .saturating_add(self.cache_read_tokens)
             .saturating_add(self.cache_write_tokens)
@@ -101,17 +113,26 @@ impl TokenCounts {
 
     #[must_use]
     pub fn total_output_tokens(&self) -> u64 {
+        orbist_trace::skip!(
+            "TokenCounts::total_output_tokens is a read-only or arithmetic helper for the usage accounting; its caller records any transition"
+        );
         self.output_tokens.saturating_add(self.reasoning_tokens)
     }
 
     #[must_use]
     pub fn total_tokens(&self) -> u64 {
+        orbist_trace::skip!(
+            "TokenCounts::total_tokens is a read-only or arithmetic helper for the usage accounting; its caller records any transition"
+        );
         self.total_input_tokens()
             .saturating_add(self.total_output_tokens())
     }
 
     #[must_use]
     pub fn cache_hit_rate(&self) -> f64 {
+        orbist_trace::skip!(
+            "TokenCounts::cache_hit_rate is a read-only or arithmetic helper for the usage accounting; its caller records any transition"
+        );
         let total_input = self.total_input_tokens();
         if total_input == 0 {
             return 0.0;
@@ -125,6 +146,9 @@ impl TokenCounts {
     }
 
     pub fn add_assign(&mut self, other: &Self) {
+        orbist_trace::skip!(
+            "TokenCounts::add_assign is a read-only or arithmetic helper for the usage accounting; its caller records any transition"
+        );
         self.input_tokens = self.input_tokens.saturating_add(other.input_tokens);
         self.cache_read_tokens = self
             .cache_read_tokens
@@ -137,6 +161,9 @@ impl TokenCounts {
     }
 
     pub fn merge_max(&mut self, other: &Self) {
+        orbist_trace::skip!(
+            "TokenCounts::merge_max is a read-only or arithmetic helper for the usage accounting; its caller records any transition"
+        );
         self.input_tokens = self.input_tokens.max(other.input_tokens);
         self.cache_read_tokens = self.cache_read_tokens.max(other.cache_read_tokens);
         self.cache_write_tokens = self.cache_write_tokens.max(other.cache_write_tokens);
@@ -158,6 +185,9 @@ impl CodexSnapshotTracker {
         total_usage: Option<CodexUsage>,
         last_usage: Option<CodexUsage>,
     ) -> Option<TokenCounts> {
+        orbist_trace::skip!(
+            "CodexSnapshotTracker::record_snapshot is an internal helper of the usage accounting with no externally visible transition of its own"
+        );
         let delta = if let Some(total) = total_usage {
             let computed = match self.last_totals {
                 Some(prev) if prev == total => return None,
@@ -205,6 +235,9 @@ pub struct UsageEvent {
 
 impl UsageEvent {
     pub fn merge_duplicate(&mut self, other: &Self) {
+        orbist_trace::skip!(
+            "UsageEvent::merge_duplicate is a read-only or arithmetic helper for the usage accounting; its caller records any transition"
+        );
         match (&mut self.tokens, other.tokens) {
             (Some(current), Some(next)) => current.merge_max(&next),
             (None, Some(next)) => self.tokens = Some(next),
@@ -231,6 +264,9 @@ pub struct SnapshotEvent {
 
 #[must_use]
 pub fn deduplicate_events(events: &[SnapshotEvent]) -> Vec<UsageEvent> {
+    orbist_trace::skip!(
+        "deduplicate_events is an internal helper of the usage accounting with no externally visible transition of its own"
+    );
     let mut out: Vec<UsageEvent> = Vec::with_capacity(events.len());
     let mut seen: HashMap<(&str, &str), usize> = HashMap::new();
     for item in events {
@@ -262,6 +298,9 @@ pub struct UsageAggregate {
 impl UsageAggregate {
     #[must_use]
     pub fn effective_cost_pico(&self) -> Option<u64> {
+        orbist_trace::skip!(
+            "UsageAggregate::effective_cost_pico is a read-only or arithmetic helper for the usage accounting; its caller records any transition"
+        );
         if self.unpriced_event_count > 0 {
             return None;
         }
@@ -273,6 +312,9 @@ impl UsageAggregate {
 
     #[must_use]
     pub fn billed_cost_pico(&self) -> Option<u64> {
+        orbist_trace::skip!(
+            "UsageAggregate::billed_cost_pico is a read-only or arithmetic helper for the usage accounting; its caller records any transition"
+        );
         if self.unpriced_event_count > 0 || self.estimated_cost_pico.is_some() {
             return None;
         }
@@ -282,6 +324,9 @@ impl UsageAggregate {
 
 #[must_use]
 pub fn aggregate(events: &[UsageEvent]) -> UsageAggregate {
+    orbist_trace::skip!(
+        "aggregate is a read-only or arithmetic helper for the usage accounting; its caller records any transition"
+    );
     let mut totals = UsageAggregate {
         tokens: (!events.is_empty()).then(TokenCounts::default),
         ..Default::default()

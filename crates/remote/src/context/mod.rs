@@ -17,6 +17,9 @@ pub fn build_context(
     sections: &[Section<'_>],
     max_chars: usize,
 ) -> Result<String, MandatoryOverflow> {
+    orbist_trace::skip!(
+        "build_context is a deterministic or low-level step of the context schema builder and its owning caller records the resulting state change"
+    );
     let mut required_chars = 0;
     for section in sections {
         if let Section::Mandatory(text) = section
@@ -54,6 +57,9 @@ pub fn build_context(
 }
 
 fn heading_level_and_title(line: &str) -> Option<(usize, &str)> {
+    orbist_trace::skip!(
+        "heading_level_and_title is a deterministic or low-level step of the context schema builder and its owning caller records the resulting state change"
+    );
     let trimmed = line.trim_start();
     let hashes = trimmed.bytes().take_while(|&b| b == b'#').count();
     if hashes == 0 || hashes > 6 {
@@ -67,6 +73,9 @@ fn heading_level_and_title(line: &str) -> Option<(usize, &str)> {
 }
 
 fn is_history_heading(line: &str) -> bool {
+    orbist_trace::skip!(
+        "is_history_heading is a read-only or arithmetic helper for the context schema builder; its caller records any transition"
+    );
     let Some((level, title)) = heading_level_and_title(line) else {
         return false;
     };
@@ -81,6 +90,9 @@ fn is_history_heading(line: &str) -> bool {
 }
 
 fn truncate_slot_lines(text: &str, chars_budget: usize) -> String {
+    orbist_trace::skip!(
+        "truncate_slot_lines is a deterministic or low-level step of the context schema builder and its owning caller records the resulting state change"
+    );
     let full_text = text.replace('<', "&lt;");
     if full_text.chars().count() <= chars_budget {
         return full_text;
@@ -198,6 +210,9 @@ pub enum SchemaError {
 
 impl fmt::Display for SchemaError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        orbist_trace::skip!(
+            "<SchemaError as fmt :: Display>::fmt only renders text for display or debug output and changes no state"
+        );
         match self {
             Self::InvalidRoot => write!(f, "schema root must be a JSON object"),
             Self::ExternalRef(value) => {
@@ -226,6 +241,9 @@ struct SchemaBudget {
 
 impl SchemaBudget {
     fn new(max_bytes: usize) -> Self {
+        orbist_trace::skip!(
+            "SchemaBudget::new only constructs a context schema builder value with no transition to record"
+        );
         Self {
             max_bytes,
             nodes: 0,
@@ -234,6 +252,9 @@ impl SchemaBudget {
     }
 
     fn check_depth(depth: usize) -> Result<(), SchemaError> {
+        orbist_trace::skip!(
+            "SchemaBudget::check_depth is a deterministic or low-level step of the context schema builder and its owning caller records the resulting state change"
+        );
         if depth > MAX_SCHEMA_DEPTH {
             return Err(SchemaError::DepthLimit);
         }
@@ -241,6 +262,9 @@ impl SchemaBudget {
     }
 
     fn charge_node(&mut self, extra_bytes: usize) -> Result<(), SchemaError> {
+        orbist_trace::skip!(
+            "SchemaBudget::charge_node is a deterministic or low-level step of the context schema builder and its owning caller records the resulting state change"
+        );
         self.nodes = self.nodes.saturating_add(1);
         if self.nodes > MAX_SCHEMA_NODES {
             return Err(SchemaError::NodeBudget);
@@ -249,6 +273,9 @@ impl SchemaBudget {
     }
 
     fn charge_bytes(&mut self, extra_bytes: usize) -> Result<(), SchemaError> {
+        orbist_trace::skip!(
+            "SchemaBudget::charge_bytes is a deterministic or low-level step of the context schema builder and its owning caller records the resulting state change"
+        );
         self.bytes = self.bytes.saturating_add(extra_bytes);
         if self.bytes > self.max_bytes {
             return Err(SchemaError::ByteBudget {
@@ -259,10 +286,16 @@ impl SchemaBudget {
     }
 
     fn charge_key(&mut self, key: &str) -> Result<(), SchemaError> {
+        orbist_trace::skip!(
+            "SchemaBudget::charge_key is a deterministic or low-level step of the context schema builder and its owning caller records the resulting state change"
+        );
         self.charge_bytes(key.len().saturating_add(4))
     }
 
     fn charge_data(&mut self, value: &Value, depth: usize) -> Result<(), SchemaError> {
+        orbist_trace::skip!(
+            "SchemaBudget::charge_data is a deterministic or low-level step of the context schema builder and its owning caller records the resulting state change"
+        );
         Self::check_depth(depth)?;
         match value {
             Value::Null => self.charge_bytes(4),
@@ -289,6 +322,9 @@ impl SchemaBudget {
 }
 
 fn contains_unsafe_ref_pattern(raw: &str) -> bool {
+    orbist_trace::skip!(
+        "contains_unsafe_ref_pattern is a read-only or arithmetic helper for the context schema builder; its caller records any transition"
+    );
     let lower = raw.trim().to_ascii_lowercase();
     lower.contains("file://")
         || lower.contains("http://")
@@ -301,6 +337,9 @@ fn contains_unsafe_ref_pattern(raw: &str) -> bool {
 }
 
 fn validate_local_ref(value: &Value) -> Result<(), SchemaError> {
+    orbist_trace::skip!(
+        "validate_local_ref is a deterministic or low-level step of the context schema builder and its owning caller records the resulting state change"
+    );
     let Some(raw) = value.as_str() else {
         return Err(SchemaError::ExternalRef(value.to_string()));
     };
@@ -315,6 +354,9 @@ fn validate_local_ref(value: &Value) -> Result<(), SchemaError> {
 }
 
 fn validate_meta_schema(value: &Value) -> Result<(), SchemaError> {
+    orbist_trace::skip!(
+        "validate_meta_schema is a deterministic or low-level step of the context schema builder and its owning caller records the resulting state change"
+    );
     let Some(raw) = value.as_str() else {
         return Err(SchemaError::ExternalRef(value.to_string()));
     };
@@ -325,6 +367,9 @@ fn validate_meta_schema(value: &Value) -> Result<(), SchemaError> {
 }
 
 fn sort_json_keys(value: &Value, depth: usize) -> Value {
+    orbist_trace::skip!(
+        "sort_json_keys is a deterministic or low-level step of the context schema builder and its owning caller records the resulting state change"
+    );
     if depth > MAX_SCHEMA_DEPTH {
         return value.clone();
     }
@@ -353,6 +398,9 @@ fn sanitize_unknown_value(
     depth: usize,
     budget: &mut SchemaBudget,
 ) -> Result<Value, SchemaError> {
+    orbist_trace::skip!(
+        "sanitize_unknown_value is a deterministic or low-level step of the context schema builder and its owning caller records the resulting state change"
+    );
     SchemaBudget::check_depth(depth)?;
     match value {
         Value::Object(map) => {
@@ -394,6 +442,9 @@ fn sanitize_schema_node(
     depth: usize,
     budget: &mut SchemaBudget,
 ) -> Result<Value, SchemaError> {
+    orbist_trace::skip!(
+        "sanitize_schema_node is a deterministic or low-level step of the context schema builder and its owning caller records the resulting state change"
+    );
     SchemaBudget::check_depth(depth)?;
     let Some(obj) = node.as_object() else {
         return sanitize_unknown_value(node, depth, budget);
@@ -473,6 +524,9 @@ fn sanitize_schema_node(
 }
 
 pub fn sanitize_schema(schema: &Value, max_bytes: usize) -> Result<Value, SchemaError> {
+    orbist_trace::skip!(
+        "sanitize_schema is a deterministic or low-level step of the context schema builder and its owning caller records the resulting state change"
+    );
     if !schema.is_object() {
         return Err(SchemaError::InvalidRoot);
     }
@@ -496,6 +550,9 @@ pub struct CatalogEntry {
 impl CatalogEntry {
     #[must_use]
     pub fn as_tool(&self) -> Tool<'_> {
+        orbist_trace::skip!(
+            "CatalogEntry::as_tool is a read-only or arithmetic helper for the context schema builder; its caller records any transition"
+        );
         Tool {
             info: ToolSummary {
                 path: &self.path,
@@ -506,6 +563,9 @@ impl CatalogEntry {
     }
 }
 fn parse_query_tokens(query: &str) -> Vec<String> {
+    orbist_trace::skip!(
+        "parse_query_tokens is a deterministic or low-level step of the context schema builder and its owning caller records the resulting state change"
+    );
     let mut raw_tokens = Vec::new();
     for chunk in query.split_whitespace() {
         let trimmed = chunk.trim_matches(|c: char| !c.is_alphanumeric());
@@ -553,6 +613,9 @@ pub struct Catalog<'a> {
 
 impl<'a> Catalog<'a> {
     fn visible(&self) -> impl Iterator<Item = &Tool<'a>> {
+        orbist_trace::skip!(
+            "Catalog < 'a >::visible is a read-only or arithmetic helper for the context schema builder; its caller records any transition"
+        );
         self.tools.iter().filter(|tool| {
             let path = tool.info.path;
             !path.trim().is_empty() && path != "code.run" && (self.authorized)(path)
@@ -560,6 +623,9 @@ impl<'a> Catalog<'a> {
     }
 
     fn discover_matches(&self, query: &str) -> Vec<ToolSummary<'a>> {
+        orbist_trace::skip!(
+            "Catalog < 'a >::discover_matches is a deterministic or low-level step of the context schema builder and its owning caller records the resulting state change"
+        );
         let bounded_query: String = query.trim().chars().take(MAX_QUERY_CHARS).collect();
         let query = bounded_query.as_str();
         let tokens = parse_query_tokens(query);
@@ -579,6 +645,9 @@ impl<'a> Catalog<'a> {
 
     #[must_use]
     pub fn discover(&self, query: &str, limit: usize) -> Vec<ToolSummary<'a>> {
+        orbist_trace::skip!(
+            "Catalog < 'a >::discover is a deterministic or low-level step of the context schema builder and its owning caller records the resulting state change"
+        );
         self.discover_matches(query)
             .into_iter()
             .take(limit.min(MAX_DISCOVER_LIMIT))
@@ -592,6 +661,9 @@ impl<'a> Catalog<'a> {
         limit: usize,
         max_bytes: usize,
     ) -> (Vec<ToolSummary<'a>>, bool) {
+        orbist_trace::skip!(
+            "Catalog < 'a >::discover_bounded is a deterministic or low-level step of the context schema builder and its owning caller records the resulting state change"
+        );
         let capped_limit = limit.min(MAX_DISCOVER_LIMIT);
         let all = self.discover_matches(query);
         let cap = max_bytes.min(MAX_DISCOVER_BYTES);
@@ -622,6 +694,9 @@ impl<'a> Catalog<'a> {
 
     #[must_use]
     pub fn schema(&self, path: &str) -> Option<&'a Value> {
+        orbist_trace::skip!(
+            "Catalog < 'a >::schema is a deterministic or low-level step of the context schema builder and its owning caller records the resulting state change"
+        );
         self.visible()
             .find(|tool| tool.info.path == path)
             .map(|tool| tool.input_schema)
@@ -632,6 +707,9 @@ impl<'a> Catalog<'a> {
         path: &str,
         max_bytes: usize,
     ) -> Result<Option<Value>, SchemaError> {
+        orbist_trace::skip!(
+            "Catalog < 'a >::bounded_schema is a deterministic or low-level step of the context schema builder and its owning caller records the resulting state change"
+        );
         self.schema(path)
             .map(|schema| sanitize_schema(schema, max_bytes))
             .transpose()

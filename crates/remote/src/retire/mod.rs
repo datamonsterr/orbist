@@ -5,10 +5,16 @@ pub const DEFAULT_RETIRE_WAIT_SECS: u64 = 3600;
 pub const MAX_RETIRE_WAIT_SECS: u64 = 86_400;
 
 fn default_wait_timeout_secs() -> u64 {
+    orbist_trace::skip!(
+        "default_wait_timeout_secs is a deterministic or low-level step of the retirement record and its owning caller records the resulting state change"
+    );
     DEFAULT_RETIRE_WAIT_SECS
 }
 
 fn default_true() -> bool {
+    orbist_trace::skip!(
+        "default_true is a deterministic or low-level step of the retirement record and its owning caller records the resulting state change"
+    );
     true
 }
 
@@ -20,6 +26,9 @@ pub struct Refusal {
 
 impl Refusal {
     fn new(reason: &'static str, message: impl Into<String>) -> Self {
+        orbist_trace::skip!(
+            "Refusal::new only constructs a retirement record value with no transition to record"
+        );
         Self {
             reason,
             message: message.into(),
@@ -29,6 +38,9 @@ impl Refusal {
 
 impl std::fmt::Display for Refusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        orbist_trace::skip!(
+            "<Refusal as std :: fmt :: Display>::fmt only renders text for display or debug output and changes no state"
+        );
         write!(f, "{}: {}", self.reason, self.message)
     }
 }
@@ -59,6 +71,9 @@ pub struct RetirementOptions {
 
 impl Default for RetirementOptions {
     fn default() -> Self {
+        orbist_trace::skip!(
+            "<RetirementOptions as Default>::default only constructs a retirement record value with no transition to record"
+        );
         Self {
             mode: RetirementMode::default(),
             wait_timeout_secs: DEFAULT_RETIRE_WAIT_SECS,
@@ -89,6 +104,9 @@ impl RetirementStage {
 
     #[must_use]
     pub fn as_str(self) -> &'static str {
+        orbist_trace::skip!(
+            "RetirementStage::as_str is a read-only or arithmetic helper for the retirement record; its caller records any transition"
+        );
         match self {
             Self::Drain => "drain",
             Self::WaitRuns => "wait_runs",
@@ -143,6 +161,9 @@ pub enum RetirementState {
 impl RetirementState {
     #[must_use]
     pub fn is_settled(self) -> bool {
+        orbist_trace::skip!(
+            "RetirementState::is_settled is a read-only or arithmetic helper for the retirement record; its caller records any transition"
+        );
         matches!(
             self,
             Self::Planned | Self::Done | Self::Failed | Self::Aborted
@@ -189,6 +210,9 @@ pub struct RetirementPreview {
 impl RetirementPreview {
     #[must_use]
     pub fn blockers(&self) -> Vec<RetirementBlocker> {
+        orbist_trace::skip!(
+            "RetirementPreview::blockers is a read-only or arithmetic helper for the retirement record; its caller records any transition"
+        );
         let items = [
             (BlockerKind::ActiveRuns, self.active_runs, "active run"),
             (
@@ -221,6 +245,9 @@ impl RetirementPreview {
 
     #[must_use]
     pub fn has_blockers(&self) -> bool {
+        orbist_trace::skip!(
+            "RetirementPreview::has_blockers is a read-only or arithmetic helper for the retirement record; its caller records any transition"
+        );
         self.active_runs > 0
             || self.undelivered_reports > 0
             || self.unique_edits > 0
@@ -254,11 +281,17 @@ pub struct RetirementRecord {
 impl RetirementRecord {
     #[must_use]
     pub fn stage(&self, stage: RetirementStage) -> Option<&StageReceipt> {
+        orbist_trace::skip!(
+            "RetirementRecord::stage is a read-only or arithmetic helper for the retirement record; its caller records any transition"
+        );
         self.stages.iter().find(|s| s.stage == stage)
     }
 
     #[must_use]
     pub fn blockers(&self) -> Vec<RetirementBlocker> {
+        orbist_trace::skip!(
+            "RetirementRecord::blockers is a read-only or arithmetic helper for the retirement record; its caller records any transition"
+        );
         self.preview.blockers()
     }
 }
@@ -273,6 +306,9 @@ pub struct EmergencyRevocationReceipt {
 }
 
 pub fn validate_options(o: &RetirementOptions) -> Result<(), Refusal> {
+    orbist_trace::skip!(
+        "validate_options is a deterministic or low-level step of the retirement record and its owning caller records the resulting state change"
+    );
     if o.wait_timeout_secs > MAX_RETIRE_WAIT_SECS {
         return Err(Refusal::new(
             "invalid_options",
@@ -283,6 +319,9 @@ pub fn validate_options(o: &RetirementOptions) -> Result<(), Refusal> {
 }
 
 fn receipt(stage: RetirementStage, status: StageStatus) -> StageReceipt {
+    orbist_trace::skip!(
+        "receipt is a deterministic or low-level step of the retirement record and its owning caller records the resulting state change"
+    );
     StageReceipt {
         stage,
         status,
@@ -297,6 +336,9 @@ fn receipt(stage: RetirementStage, status: StageStatus) -> StageReceipt {
 
 #[must_use]
 pub fn stage_enabled(o: &RetirementOptions, stage: RetirementStage) -> bool {
+    orbist_trace::skip!(
+        "stage_enabled is a deterministic or low-level step of the retirement record and its owning caller records the resulting state change"
+    );
     match stage {
         RetirementStage::Drain
         | RetirementStage::WaitRuns
@@ -315,6 +357,9 @@ pub fn new_record(
     dry_run: bool,
     now_ms: u64,
 ) -> RetirementRecord {
+    orbist_trace::skip!(
+        "new_record is a deterministic or low-level step of the retirement record and its owning caller records the resulting state change"
+    );
     let stages = RetirementStage::ALL
         .iter()
         .map(|&stage| {
@@ -353,6 +398,9 @@ pub fn new_record(
 
 #[must_use]
 pub fn next_stage(r: &RetirementRecord) -> Option<RetirementStage> {
+    orbist_trace::skip!(
+        "next_stage is a deterministic or low-level step of the retirement record and its owning caller records the resulting state change"
+    );
     r.stages
         .iter()
         .find(|s| !matches!(s.status, StageStatus::Done | StageStatus::Skipped))
@@ -361,6 +409,9 @@ pub fn next_stage(r: &RetirementRecord) -> Option<RetirementStage> {
 
 #[must_use]
 pub fn derive_state(r: &RetirementRecord) -> RetirementState {
+    orbist_trace::skip!(
+        "derive_state is a deterministic or low-level step of the retirement record and its owning caller records the resulting state change"
+    );
     if r.dry_run {
         return RetirementState::Planned;
     }
@@ -389,6 +440,9 @@ pub struct StageUpdate {
 impl StageUpdate {
     #[must_use]
     pub fn detail(detail: impl Into<String>) -> Self {
+        orbist_trace::skip!(
+            "StageUpdate::detail is a read-only or arithmetic helper for the retirement record; its caller records any transition"
+        );
         Self {
             detail: Some(detail.into()),
             ..Self::default()
@@ -397,12 +451,18 @@ impl StageUpdate {
 
     #[must_use]
     pub fn with_reason(mut self, reason: impl Into<String>) -> Self {
+        orbist_trace::skip!(
+            "StageUpdate::with_reason only constructs a retirement record value with no transition to record"
+        );
         self.reason = Some(reason.into());
         self
     }
 
     #[must_use]
     pub fn with_data(mut self, data: Value) -> Self {
+        orbist_trace::skip!(
+            "StageUpdate::with_data only constructs a retirement record value with no transition to record"
+        );
         self.data = Some(data);
         self
     }
@@ -415,6 +475,7 @@ pub fn set_stage(
     update: StageUpdate,
     now_ms: u64,
 ) {
+    orbist_trace::event!("remote.retire.stage_set", "running": status == StageStatus::Running);
     if let Some(s) = r.stages.iter_mut().find(|s| s.stage == stage) {
         if status == StageStatus::Running && s.status != StageStatus::Running {
             s.attempts = s.attempts.saturating_add(1);
@@ -439,12 +500,18 @@ pub fn set_stage(
 }
 
 pub fn update_preview(r: &mut RetirementRecord, preview: RetirementPreview, now_ms: u64) {
+    orbist_trace::skip!(
+        "update_preview is a deterministic or low-level step of the retirement record and its owning caller records the resulting state change"
+    );
     r.active_runs = Some(preview.active_runs);
     r.preview = preview;
     r.updated_at_ms = now_ms;
 }
 
 pub fn wait_runs(r: &mut RetirementRecord, now_ms: u64) {
+    orbist_trace::skip!(
+        "wait_runs is a deterministic or low-level step of the retirement record and its owning caller records the resulting state change"
+    );
     let runs = r.preview.active_runs;
     let (status, update) = if runs == 0 {
         (
@@ -470,6 +537,9 @@ pub fn wait_runs(r: &mut RetirementRecord, now_ms: u64) {
 }
 
 pub fn check_removal_ready(r: &RetirementRecord) -> Result<(), Refusal> {
+    orbist_trace::skip!(
+        "check_removal_ready is a deterministic or low-level step of the retirement record and its owning caller records the resulting state change"
+    );
     let blockers = r.preview.blockers();
     if blockers.is_empty() {
         return Ok(());
@@ -487,6 +557,7 @@ pub fn resume(
     options: &RetirementOptions,
     now_ms: u64,
 ) -> Result<(), Refusal> {
+    orbist_trace::event!("remote.retire.resume", "options_changed": &r.options != options);
     if &r.options != options {
         return Err(Refusal::new(
             "options_changed",
@@ -513,6 +584,7 @@ pub fn resume(
 }
 
 pub fn abort(r: &mut RetirementRecord, now_ms: u64) -> Result<Option<RetirementStage>, Refusal> {
+    orbist_trace::event!("remote.retire.abort", "already_done": r.state == RetirementState::Done);
     if r.state == RetirementState::Done {
         return Err(Refusal::new(
             "already_done",
@@ -543,6 +615,7 @@ pub fn emergency_revoke(
     reason: impl Into<String>,
     now_ms: u64,
 ) -> EmergencyRevocationReceipt {
+    orbist_trace::event!("remote.retire.emergency_revoke", "node": node_id);
     EmergencyRevocationReceipt {
         node_id: node_id.to_owned(),
         reason: reason.into(),

@@ -6285,6 +6285,7 @@ dependencies = [
  "orbist-fleet",
  "orbist-protocol",
  "orbist-remote",
+ "orbist-trace",
  "rand 0.10.5",
  "rcgen",
  "russh",
@@ -6327,6 +6328,7 @@ dependencies = [
 name = "orbist-remote"
 version = "0.1.0"
 dependencies = [
+ "orbist-trace",
  "ring",
  "serde",
  "serde_json",

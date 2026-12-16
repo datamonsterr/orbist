@@ -100,9 +100,14 @@ public struct PhoneOutboxGrant: Codable, Equatable, Sendable {
         self.contactAtMs = contactAtMs
     }
 
+    public var normalizedPairingID: String? {
+        let trimmed = pairingID.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
     public var supportsOfflineQueue: Bool {
         fullAccess
-            && !pairingID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && normalizedPairingID != nil
             && capabilities.contains(Self.workspaceCapability)
             && capabilities.contains(Self.keyedAsksCapability)
     }
@@ -261,6 +266,7 @@ public actor PhoneOutbox {
     private let store: any PhoneOutboxBackingStore
     private var loadState: LoadState = .unloaded
     private var activeDispatch: ActiveDispatch?
+    private var securityLockout = false
 
     public init(store: any PhoneOutboxBackingStore) {
         self.store = store
@@ -268,6 +274,9 @@ public actor PhoneOutbox {
 
     /// Loads persisted state from the backing store and completes any interrupted purge.
     public func restore() throws -> PhoneOutboxSnapshot {
+        if securityLockout {
+            throw PhoneOutboxError.writeFailed
+        }
         let raw: Data?
         do {
             raw = try store.load()
@@ -322,8 +331,8 @@ public actor PhoneOutbox {
         makeSnapshot(try requireLoaded())
     }
 
-    /// Records a verified session grant from D2. Purges old data if the pairing ID changed,
-    /// and marks queued/uncertain asks `homeChanged` if the host/phone identity changed.
+    /// Records a verified session grant from D2. Marks queued/uncertain asks `homeChanged`
+    /// if the host/phone identity or nonempty pairing ID unexpectedly changed without `rePair`.
     public func recordVerifiedSession(_ grant: PhoneOutboxGrant) throws -> PhoneOutboxSnapshot {
         var record = try requireLoaded()
 
@@ -332,18 +341,26 @@ public actor PhoneOutbox {
             throw PhoneOutboxError.identityMismatch
         }
 
-        if let existingPairing = record.pairingID, existingPairing != grant.pairingID {
-            record = try applyRePair(grant: grant, previousEpoch: record.epoch)
-            return makeSnapshot(record)
+        let incomingPairing = grant.normalizedPairingID
+        if let existingPairing = record.pairingID,
+           let incomingPairing,
+           existingPairing != incomingPairing {
+            try applyIdentityChanged(&record)
+            throw PhoneOutboxError.identityMismatch
         }
 
+        let wasQueueable = record.canQueueOffline
         record.identity = grant.identity
-        record.pairingID = grant.pairingID
+        record.pairingID = incomingPairing
         record.canQueueOffline = grant.supportsOfflineQueue
         record.identityBlocked = false
         record.lastContactAtMs = grant.contactAtMs
         record.projects = grant.projects
-        try persist(record)
+        if wasQueueable && !record.canQueueOffline {
+            try persistSecurityUpdate(record)
+        } else {
+            try persist(record)
+        }
         return makeSnapshot(record)
     }
 
@@ -402,20 +419,8 @@ public actor PhoneOutbox {
     /// Begins the next FIFO `.queued` send against a fresh verified grant, durably marking it `.uncertain` first.
     public func beginNextSend(verified: PhoneOutboxGrant, nowMs: Int64) throws -> PhoneOutboxDispatch? {
         var record = try requireLoaded()
-        guard let identity = record.identity else { throw PhoneOutboxError.notPaired }
-        guard activeDispatch == nil else { throw PhoneOutboxError.dispatchInProgress }
+        try validateDispatchGrant(verified, against: &record)
 
-        if identity != verified.identity {
-            try applyIdentityChanged(&record)
-            throw PhoneOutboxError.identityMismatch
-        }
-        guard verified.supportsOfflineQueue, verified.pairingID == record.pairingID else {
-            throw PhoneOutboxError.offlineQueueUnsupported
-        }
-
-        if record.identityBlocked {
-            record.identityBlocked = false
-        }
         record.lastContactAtMs = verified.contactAtMs
         record.projects = verified.projects
 
@@ -455,16 +460,7 @@ public actor PhoneOutbox {
     /// Explicitly retries an `.uncertain` ask with its exact original key, scope, and text.
     public func retryUncertain(askID: String, verified: PhoneOutboxGrant, nowMs: Int64) throws -> PhoneOutboxDispatch {
         var record = try requireLoaded()
-        guard let identity = record.identity else { throw PhoneOutboxError.notPaired }
-        guard activeDispatch == nil else { throw PhoneOutboxError.dispatchInProgress }
-
-        if identity != verified.identity {
-            try applyIdentityChanged(&record)
-            throw PhoneOutboxError.identityMismatch
-        }
-        guard verified.supportsOfflineQueue, verified.pairingID == record.pairingID else {
-            throw PhoneOutboxError.offlineQueueUnsupported
-        }
+        try validateDispatchGrant(verified, against: &record)
 
         guard let idx = record.pending.firstIndex(where: { $0.id == askID }) else {
             throw PhoneOutboxError.askNotFound
@@ -606,7 +602,7 @@ public actor PhoneOutbox {
         activeDispatch = nil
         var tombstone = Record.empty(epoch: nextEpoch)
         tombstone.pendingPurge = true
-        try persist(tombstone)
+        try persistSecurityUpdate(tombstone)
 
         do {
             try store.erase()
@@ -652,6 +648,45 @@ public actor PhoneOutbox {
         loadState = .loaded(record)
     }
 
+    private func persistSecurityUpdate(_ record: Record) throws {
+        do {
+            try persist(record)
+        } catch {
+            activeDispatch = nil
+            securityLockout = true
+            loadState = .failed(.writeFailed)
+            throw error
+        }
+    }
+
+    private func validateDispatchGrant(_ verified: PhoneOutboxGrant, against record: inout Record) throws {
+        guard let identity = record.identity else { throw PhoneOutboxError.notPaired }
+        guard activeDispatch == nil else { throw PhoneOutboxError.dispatchInProgress }
+
+        if identity != verified.identity {
+            try applyIdentityChanged(&record)
+            throw PhoneOutboxError.identityMismatch
+        }
+
+        let incomingPairing = verified.normalizedPairingID
+        if let existingPairing = record.pairingID,
+           let incomingPairing,
+           existingPairing != incomingPairing {
+            try applyIdentityChanged(&record)
+            throw PhoneOutboxError.identityMismatch
+        }
+
+        guard !record.identityBlocked else {
+            throw PhoneOutboxError.identityBlocked
+        }
+        guard verified.supportsOfflineQueue,
+              let existingPairing = record.pairingID,
+              incomingPairing == existingPairing
+        else {
+            throw PhoneOutboxError.offlineQueueUnsupported
+        }
+    }
+
     private func applyIdentityChanged(_ record: inout Record) throws {
         activeDispatch = nil
         record.epoch &+= 1
@@ -664,18 +699,18 @@ public actor PhoneOutbox {
                 break
             }
         }
-        try persist(record)
+        try persistSecurityUpdate(record)
     }
 
     private func applyRePair(grant: PhoneOutboxGrant, previousEpoch: UInt64) throws -> Record {
         activeDispatch = nil
         var fresh = Record.empty(epoch: previousEpoch &+ 1)
         fresh.identity = grant.identity
-        fresh.pairingID = grant.pairingID
+        fresh.pairingID = grant.normalizedPairingID
         fresh.canQueueOffline = grant.supportsOfflineQueue
         fresh.lastContactAtMs = grant.contactAtMs
         fresh.projects = grant.projects
-        try persist(fresh)
+        try persistSecurityUpdate(fresh)
         return fresh
     }
 

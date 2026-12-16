@@ -39,6 +39,41 @@ private final class MemoryOutboxStore: PhoneOutboxBackingStore, @unchecked Senda
     }
 }
 
+private final class MockOutboxSealer: PhoneOutboxSealer, @unchecked Sendable {
+    private let lock = NSLock()
+    var hasKey = false
+    var createKeyCalls = 0
+    var deleteKeyCalls = 0
+
+    func seal(_ plaintext: Data) throws -> Data {
+        lock.withLock {
+            if !hasKey {
+                hasKey = true
+                createKeyCalls += 1
+            }
+            return Data("SEALED:".utf8) + plaintext
+        }
+    }
+
+    func open(_ ciphertext: Data) throws -> Data {
+        try lock.withLock {
+            guard hasKey else { throw PhoneOutboxError.storageUnavailable }
+            let prefix = Data("SEALED:".utf8)
+            guard ciphertext.starts(with: prefix) else {
+                throw PhoneOutboxError.storageUnavailable
+            }
+            return Data(ciphertext.dropFirst(prefix.count))
+        }
+    }
+
+    func deleteKey() throws {
+        lock.withLock {
+            hasKey = false
+            deleteKeyCalls += 1
+        }
+    }
+}
+
 private enum SimulatedStoreError: Error {
     case locked
     case writeDenied
@@ -401,13 +436,280 @@ struct PhoneOutboxTests {
         #expect(cachedP1.first?.id == "p-\(PhoneOutboxLimits.maxCachedRoundsPerScope + 9)")
     }
 
+    @Test func rejectsSilentReapprovalOnChangedPairingIDInRecordAndSendAndBlocksForwardingABA() async throws {
+        let store = MemoryOutboxStore()
+        let outbox = PhoneOutbox(store: store)
+        _ = try await outbox.restore()
+
+        let grantA1 = makeGrant(identity: identityA, pairingID: "pair-a1", projects: [project1])
+        _ = try await outbox.recordVerifiedSession(grantA1)
+        let q1 = try await outbox.enqueue(text: "Queued for A1", scope: .project(id: "project/1"), nowMs: 10_000)
+        let q2 = try await outbox.enqueue(text: "Inflight for A1", scope: .global, nowMs: 10_010)
+        _ = try await outbox.beginNextSend(verified: grantA1, nowMs: 10_020) // q1 -> uncertain
+        try await outbox.cacheRounds([
+            PhoneOutboxCachedRound(id: "r-a1", atMs: 10_000, you: "hi a1", reply: "ok a1")!,
+        ], for: .global)
+
+        // Same computer/device (identityA) presents an unexpected different nonempty pairingID ("pair-a2")
+        // in recordVerifiedSession: must NOT silently rePair/purge or overwrite projects/history!
+        let grantA2 = makeGrant(identity: identityA, pairingID: "pair-a2", projects: [project2])
+        await #expect(throws: PhoneOutboxError.identityMismatch) {
+            _ = try await outbox.recordVerifiedSession(grantA2)
+        }
+
+        let blocked = try await outbox.snapshot()
+        #expect(blocked.identityBlocked)
+        #expect(blocked.pairingID == "pair-a1")
+        #expect(blocked.projects == [project1])
+        #expect(blocked.pending.first { $0.id == q1.id }?.status == .refused(.homeChanged))
+        #expect(blocked.pending.first { $0.id == q2.id }?.status == .refused(.homeChanged))
+        #expect(try await outbox.cachedRounds(for: .global).map(\.id) == ["r-a1"])
+
+        // A -> B -> A: even after original grantA1 reconnects, homeChanged entries are NEVER forwarded.
+        let unblocked = try await outbox.recordVerifiedSession(grantA1)
+        #expect(!unblocked.identityBlocked)
+        #expect(try await outbox.beginNextSend(verified: grantA1, nowMs: 10_030) == nil)
+
+        // Also test beginNextSend and retryUncertain rejecting unexpected different nonempty pairingID!
+        let q3 = try await outbox.enqueue(text: "New queued", scope: .global, nowMs: 10_040)
+        let d3 = try await outbox.beginNextSend(verified: grantA1, nowMs: 10_050)!
+        try await outbox.markTransportLost(dispatch: d3)
+        let q4 = try await outbox.enqueue(text: "Waiting queued", scope: .global, nowMs: 10_060)
+
+        await #expect(throws: PhoneOutboxError.identityMismatch) {
+            _ = try await outbox.retryUncertain(askID: q3.id, verified: grantA2, nowMs: 10_070)
+        }
+        let afterRetryMismatch = try await outbox.snapshot()
+        #expect(afterRetryMismatch.identityBlocked)
+        #expect(afterRetryMismatch.pending.first { $0.id == q3.id }?.status == .refused(.homeChanged))
+        #expect(afterRetryMismatch.pending.first { $0.id == q4.id }?.status == .refused(.homeChanged))
+
+        // Unblock with A1, enqueue q5, then test beginNextSend with A2.
+        _ = try await outbox.recordVerifiedSession(grantA1)
+        let q5 = try await outbox.enqueue(text: "Send mismatch", scope: .global, nowMs: 10_080)
+        await #expect(throws: PhoneOutboxError.identityMismatch) {
+            _ = try await outbox.beginNextSend(verified: grantA2, nowMs: 10_090)
+        }
+        let afterBeginMismatch = try await outbox.snapshot()
+        #expect(afterBeginMismatch.identityBlocked)
+        #expect(afterBeginMismatch.pending.first { $0.id == q5.id }?.status == .refused(.homeChanged))
+        #expect(afterBeginMismatch.projects == [project1])
+
+        // Explicit rePair purges old content and authorizes new pairing.
+        let repaired = try await outbox.rePair(with: grantA2)
+        #expect(!repaired.identityBlocked)
+        #expect(repaired.pairingID == "pair-a2")
+        #expect(repaired.projects == [project2])
+        #expect(repaired.pending.isEmpty)
+        #expect(try await outbox.cachedRounds(for: .global).isEmpty)
+    }
+
+    @Test func legacyPeerStaysReadableWithoutQueueOrInheritedGrantAndDistinguishesMissingVsRevokedGrant() async throws {
+        let store = MemoryOutboxStore()
+        let outbox = PhoneOutbox(store: store)
+        _ = try await outbox.restore()
+
+        // Legacy peer: no capabilities, empty/missing grant.
+        let legacyGrant = makeGrant(pairingID: "   ", fullAccess: true, capabilities: [])
+        let legacySnap = try await outbox.recordVerifiedSession(legacyGrant)
+        #expect(legacySnap.pairingID == nil)
+        #expect(!legacySnap.canQueueOffline)
+
+        // Legacy peer stays readable (history caching works), but cannot queue or auto-deliver.
+        try await outbox.cacheRounds([
+            PhoneOutboxCachedRound(id: "leg-1", atMs: 11_000, you: "hi", reply: "hello")!,
+        ], for: .global)
+        #expect(try await outbox.cachedRounds(for: .global).map(\.id) == ["leg-1"])
+        await #expect(throws: PhoneOutboxError.offlineQueueUnsupported) {
+            _ = try await outbox.enqueue(text: "Should not queue", scope: .global, nowMs: 11_010)
+        }
+        await #expect(throws: PhoneOutboxError.offlineQueueUnsupported) {
+            _ = try await outbox.beginNextSend(verified: legacyGrant, nowMs: 11_020)
+        }
+
+        // Now pair with a full grant, queue an ask, then reconnect as legacy (missing grant):
+        // must NOT inherit the old grant, must NOT purge, and must NOT deliver.
+        let fullGrant = makeGrant(pairingID: "pair-full", projects: [project1])
+        _ = try await outbox.rePair(with: fullGrant)
+        let queued = try await outbox.enqueue(text: "Queued before downgrade", scope: .global, nowMs: 11_030)
+
+        let downgradedSnap = try await outbox.recordVerifiedSession(legacyGrant)
+        #expect(!downgradedSnap.canQueueOffline)
+        #expect(downgradedSnap.pairingID == nil) // missing grant is nil, not inherited "pair-full"
+        #expect(downgradedSnap.pending.map(\.id) == [queued.id])
+        await #expect(throws: PhoneOutboxError.offlineQueueUnsupported) {
+            _ = try await outbox.beginNextSend(verified: legacyGrant, nowMs: 11_040)
+        }
+
+        // Revoked grant (nonempty pairingID with fullAccess: false) keeps pairingID distinct from nil missing grant.
+        let revokedGrant = makeGrant(pairingID: "pair-full", fullAccess: false)
+        _ = try await outbox.rePair(with: fullGrant)
+        let revokedSnap = try await outbox.recordVerifiedSession(revokedGrant)
+        #expect(revokedSnap.pairingID == "pair-full")
+        #expect(!revokedSnap.canQueueOffline)
+    }
+
+    @Test func failedSecurityUpdateLocksDownPriorStateAndCannotBeResurrectedByReadOrFailedPurge() async throws {
+        let store = MemoryOutboxStore()
+        let outbox = PhoneOutbox(store: store)
+        _ = try await outbox.restore()
+        let grantA = makeGrant(identity: identityA, pairingID: "pair-a")
+        _ = try await outbox.recordVerifiedSession(grantA)
+        _ = try await outbox.enqueue(text: "Must not send after failed security update", scope: .global, nowMs: 12_000)
+
+        // Inject write failure during identity mismatch security update.
+        store.saveError = SimulatedStoreError.writeDenied
+        let grantB = makeGrant(identity: identityB, pairingID: "pair-b")
+        await #expect(throws: PhoneOutboxError.writeFailed) {
+            _ = try await outbox.recordVerifiedSession(grantB)
+        }
+
+        // Prior loaded state must NEVER remain sendable or readable, even after clearing saveError,
+        // and restore() on the locked-down instance must NOT resurrect the stale unblocked disk state.
+        store.saveError = nil
+        await #expect(throws: PhoneOutboxError.self) {
+            _ = try await outbox.snapshot()
+        }
+        await #expect(throws: PhoneOutboxError.self) {
+            _ = try await outbox.beginNextSend(verified: grantA, nowMs: 12_010)
+        }
+        await #expect(throws: PhoneOutboxError.self) {
+            _ = try await outbox.restore()
+        }
+
+        // Failed purge (tombstone save error) must throw and lock down prior loaded state.
+        let store2 = MemoryOutboxStore()
+        let outbox2 = PhoneOutbox(store: store2)
+        _ = try await outbox2.restore()
+        _ = try await outbox2.recordVerifiedSession(grantA)
+        _ = try await outbox2.enqueue(text: "Sensitive ask", scope: .global, nowMs: 12_100)
+        store2.saveError = SimulatedStoreError.writeDenied
+        await #expect(throws: PhoneOutboxError.writeFailed) {
+            try await outbox2.purge()
+        }
+        store2.saveError = nil
+        await #expect(throws: PhoneOutboxError.self) {
+            _ = try await outbox2.beginNextSend(verified: grantA, nowMs: 12_110)
+        }
+        await #expect(throws: PhoneOutboxError.self) {
+            _ = try await outbox2.restore()
+        }
+    }
+
+    @Test func staleCallbackAfterTransportLossRetryOrDiscardIsIgnoredAndFailedFenceWritePreservesState() async throws {
+        let store = MemoryOutboxStore()
+        let outbox = PhoneOutbox(store: store)
+        _ = try await outbox.restore()
+        let grant = makeGrant()
+        _ = try await outbox.recordVerifiedSession(grant)
+
+        let ask = try await outbox.enqueue(text: "Retryable", scope: .global, nowMs: 13_000)
+        let d1 = try await outbox.beginNextSend(verified: grant, nowMs: 13_010)!
+        try await outbox.markTransportLost(dispatch: d1)
+
+        // Failed fence write during retryUncertain must leave ask uncertain with no active dispatch.
+        store.saveError = SimulatedStoreError.writeDenied
+        await #expect(throws: PhoneOutboxError.writeFailed) {
+            _ = try await outbox.retryUncertain(askID: ask.id, verified: grant, nowMs: 13_020)
+        }
+        #expect(try await outbox.snapshot().hasActiveDispatch == false)
+        #expect(try await outbox.snapshot().pending.first?.status == .uncertain)
+
+        // Succeed retryUncertain with a new dispatch d2, then deliver stale callback for d1.
+        store.saveError = nil
+        let d2 = try await outbox.retryUncertain(askID: ask.id, verified: grant, nowMs: 13_030)
+        try await outbox.confirmSent(dispatch: d1)
+        try await outbox.failSend(dispatch: d1, reason: .expired)
+        let snapAfterStale = try await outbox.snapshot()
+        #expect(snapAfterStale.hasActiveDispatch)
+        #expect(snapAfterStale.pending.first?.status == .uncertain)
+
+        // Confirm d2 removes ask, and stale failSend for d2 after discard/confirm is ignored.
+        try await outbox.confirmSent(dispatch: d2)
+        try await outbox.failSend(dispatch: d2, reason: .invalid)
+        #expect(try await outbox.snapshot().pending.isEmpty)
+    }
+
+    @Test func perHomeStagingDirectoryDoesNotDeleteOtherHomeStagedFiles() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("outbox-staging-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let layoutA = PhoneOutboxStoreLayout.forPairing(folder: dir, identity: identityA, installID: "install-1")
+        let layoutB = PhoneOutboxStoreLayout.forPairing(folder: dir, identity: identityB, installID: "install-1")
+
+        #expect(layoutA.fileURL != layoutB.fileURL)
+        #expect(layoutA.stagingURL != layoutB.stagingURL)
+        #expect(layoutA.keyAccount != layoutB.keyAccount)
+
+        // Simulate an in-flight staged file in home B's staging directory.
+        try FileManager.default.createDirectory(at: layoutB.stagingURL, withIntermediateDirectories: true)
+        let bStaged = layoutB.stagingURL.appendingPathComponent("inflight.sealed")
+        try Data("home-b-staged".utf8).write(to: bStaged)
+
+        let sealerA = MockOutboxSealer()
+        let storeA = PhoneOutboxRawStore(layout: layoutA, sealer: sealerA)
+        try storeA.save(Data("home-a-payload".utf8))
+
+        // Saving home A must NOT delete home B's staged file!
+        #expect(FileManager.default.fileExists(atPath: bStaged.path))
+
+        // Erasing home A must NOT delete home B's staged file!
+        try storeA.erase()
+        #expect(FileManager.default.fileExists(atPath: bStaged.path))
+    }
+
+    @Test func perInstallStoreIsolatesKeysAcrossInstallsAndLoadNeverCreatesKeyOnLockedOrCorruptData() throws {
+        let dir1 = FileManager.default.temporaryDirectory.appendingPathComponent("outbox-install1-\(UUID().uuidString)")
+        let dir2 = FileManager.default.temporaryDirectory.appendingPathComponent("outbox-install2-\(UUID().uuidString)")
+        defer {
+            try? FileManager.default.removeItem(at: dir1)
+            try? FileManager.default.removeItem(at: dir2)
+        }
+
+        let install1 = try PhoneOutboxStoreLayout.loadOrCreateInstallID(in: dir1)
+        let install1Again = try PhoneOutboxStoreLayout.loadOrCreateInstallID(in: dir1)
+        let install2 = try PhoneOutboxStoreLayout.loadOrCreateInstallID(in: dir2)
+        #expect(install1 == install1Again)
+        #expect(install1 != install2)
+
+        let layout1 = PhoneOutboxStoreLayout.forPairing(folder: dir1, identity: identityA, installID: install1)
+        let layout2 = PhoneOutboxStoreLayout.forPairing(folder: dir2, identity: identityA, installID: install2)
+        #expect(layout1.keyAccount != layout2.keyAccount)
+
+        // Load on missing file must NOT create a key.
+        let sealer = MockOutboxSealer()
+        let store = PhoneOutboxRawStore(layout: layout1, sealer: sealer)
+        #expect(try store.load() == nil)
+        #expect(sealer.createKeyCalls == 0)
+
+        // Corrupt existing file must fail closed and NEVER create a key.
+        try FileManager.default.createDirectory(at: dir1, withIntermediateDirectories: true)
+        try Data("corrupt-envelope".utf8).write(to: layout1.fileURL)
+        #expect(throws: PhoneOutboxError.storageCorrupt) {
+            _ = try store.load()
+        }
+        #expect(sealer.createKeyCalls == 0)
+
+        // Valid envelope on disk when key is missing/locked must fail closed and NEVER create a key.
+        try store.save(Data("secret".utf8))
+        #expect(sealer.createKeyCalls == 1)
+        sealer.hasKey = false
+        #expect(throws: PhoneOutboxError.storageUnavailable) {
+            _ = try store.load()
+        }
+        #expect(sealer.createKeyCalls == 1)
+    }
+
     #if canImport(CryptoKit) && canImport(Security)
     @Test func encryptedStoreRoundTripTamperAndErase() async throws {
         final class MemoryKeyProvider: PhoneOutboxKeyProvider, @unchecked Sendable {
             var key: SymmetricKey? = SymmetricKey(size: .bits256)
+            func loadKey() throws -> SymmetricKey? { key }
             func loadOrCreateKey() throws -> SymmetricKey {
-                guard let key else { throw PhoneOutboxError.storageUnavailable }
-                return key
+                if let key { return key }
+                let created = SymmetricKey(size: .bits256)
+                key = created
+                return created
             }
             func deleteKey() throws { key = nil }
         }

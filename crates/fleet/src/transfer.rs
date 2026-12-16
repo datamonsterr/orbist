@@ -203,6 +203,19 @@ impl Move {
     }
 }
 
+#[must_use]
+pub fn reply_id(message: &Transfer) -> Option<&str> {
+    match message {
+        Transfer::Manifest { manifest, .. } => Some(&manifest.handoff_id),
+        Transfer::Chunk { id, .. }
+        | Transfer::Fetch { id, .. }
+        | Transfer::Have { id, .. }
+        | Transfer::Restored { id, .. }
+        | Transfer::Blocked { id, .. } => Some(id),
+        _ => None,
+    }
+}
+
 pub(crate) fn exchange(
     home: &mut Coordinator,
     peer: &NodeKey,
@@ -210,25 +223,17 @@ pub(crate) fn exchange(
 ) -> Result<Option<Transfer>, Refusal> {
     let mut moves = Move::list(home).map_err(|_| Refusal::StorageUnavailable)?;
     if let Some(message) = incoming {
-        let id = match message {
-            Transfer::Manifest { manifest, .. } => &manifest.handoff_id,
-            Transfer::Chunk { id, .. }
-            | Transfer::Fetch { id, .. }
-            | Transfer::Have { id, .. }
-            | Transfer::Restored { id, .. }
-            | Transfer::Blocked { id, .. } => id,
-            _ => return denied(),
-        };
+        let id = reply_id(message).ok_or(Refusal::OutOfScope)?;
         let active = moves
             .iter_mut()
-            .find(|m| &m.id == id)
+            .find(|m| m.id == id)
             .ok_or(Refusal::OutOfScope)?;
         let before = active.stage.clone();
         active.accept(peer, message)?;
         if active.stage != before {
             active.save(home)?;
         }
-        return Ok(Some(Transfer::Confirmed { id: id.clone() }));
+        return Ok(Some(Transfer::Confirmed { id: id.to_owned() }));
     }
     Ok(moves.iter().find_map(|m| m.outbound(peer)))
 }

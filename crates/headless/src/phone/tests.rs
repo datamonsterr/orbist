@@ -663,6 +663,10 @@ async fn re_pairing_the_same_phone_stops_the_running_turn_once() -> anyhow::Resu
     );
     let mut paired = handset.joined(&home).await;
     assert_eq!(
+        paired.ask(message("run", "run once", vec![])).await,
+        PhoneReply::Done
+    );
+    assert_eq!(
         status(&paired.view().await, &task),
         Some(CrewStatus::Failed)
     );
@@ -717,6 +721,25 @@ async fn phone_answers_preserve_ownership_and_desktop_resumes_clear_it() {
     assert!(binding().is_none());
     block("desktop-task");
     assert_eq!(other.ask(answer("desktop-task")).await, PhoneReply::Done);
+    assert!(binding().is_none());
+    assert_eq!(
+        other
+            .ask(PhoneRequest::Continue {
+                key: "retry-from-phone".into(),
+                task: task.clone(),
+            })
+            .await,
+        PhoneReply::Done
+    );
+    assert_eq!(binding().unwrap().value["pin"], other.pin);
+    other
+        .until(|view| status(view, &task) == Some(CrewStatus::Failed))
+        .await;
+    assert_eq!(
+        home.local(LocalRequest::Retry { task }.keyed("desktop-retry".into()))
+            .await,
+        LocalReply::Done
+    );
     assert!(binding().is_none());
 }
 

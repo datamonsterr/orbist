@@ -253,9 +253,13 @@ impl Worker {
         if dirty {
             self.save()?;
         }
-        match batch.transfer.as_ref() {
-            Some(Transfer::Confirmed { .. }) => self.transfer_reply = None,
-            Some(request) if self.transfer_reply.is_none() => {
+        match (&self.transfer_reply, batch.transfer.as_ref()) {
+            (Some(reply), Some(Transfer::Confirmed { id }))
+                if orbist_fleet::transfer::reply_id(reply) == Some(id.as_str()) =>
+            {
+                self.transfer_reply = None;
+            }
+            (None, Some(request)) => {
                 self.transfer_reply = crate::transfer::handle(
                     &self.directory,
                     request,

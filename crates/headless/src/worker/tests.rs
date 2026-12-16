@@ -1078,6 +1078,29 @@ async fn slow_preparation_gets_fresh_authority_before_launch() -> TestResult {
     Ok(())
 }
 
+#[tokio::test]
+async fn an_expired_launch_after_confirmation_is_settled_and_released() -> TestResult {
+    static NOW: AtomicU64 = AtomicU64::new(1);
+    let temp = tempfile::tempdir()?;
+    let (mut fleet, mut device, mut worker, order) = offered_order(temp.path()).await?;
+    worker.launch_time = || Ok(NOW.fetch_add(20_000, Ordering::Relaxed));
+    fleet.coordinator.dispatch_order(order.clone(), &[])?;
+    for at in [1010, 1020] {
+        sync_once(&mut fleet, &mut device, &mut worker, at).await?;
+    }
+    assert_eq!(
+        wait_for_event(&mut worker, &mut device, 1030)?
+            .report
+            .status,
+        Status::PreparationFailed { can_retry: false }
+    );
+    assert!(worker.pools.records(Scope::Approvals)?.is_empty());
+    receive_batch(&mut worker, &mut device, Some(order), Vec::new())?;
+    assert_eq!(device.executions(), 0);
+    assert!(!temp.path().join("launches").exists());
+    Ok(())
+}
+
 fn revoke_phone(home: &mut Coordinator) -> TestResult {
     home.commit_with(
         None,
@@ -1180,23 +1203,50 @@ async fn revoked_child_settles_once_without_a_parent_message_or_wake() -> TestRe
         Status::Completed
     );
     sync_once(&mut fleet, &mut device, &mut worker, 1050).await?;
+    revoke_phone(&mut fleet.coordinator)?;
+    assert_revoked_child(&mut fleet.coordinator, &order.attempt, &worker, temp.path())
+}
+
+#[tokio::test]
+async fn an_unoffered_revoked_child_settles_without_a_worker_event() -> TestResult {
+    let temp = tempfile::tempdir()?;
+    let (mut fleet, device, worker, order) = offered_order(temp.path()).await?;
     let home = &mut fleet.coordinator;
-    revoke_phone(home)?;
+    home.dispatch_order(order.clone(), &[])?;
+    crate::phone::remove(home, "abc")?;
+    assert_eq!(device.executions(), 0);
+    assert_revoked_child(home, &order.attempt, &worker, temp.path())
+}
+
+fn assert_revoked_child(
+    home: &mut Coordinator,
+    attempt: &AttemptRef,
+    worker: &Worker,
+    data: &Path,
+) -> TestResult {
     for _ in 0..2 {
         assert!(
             desktop::prepare_runs(
                 home,
                 Setup {
-                    data: temp.path(),
+                    data,
                     programs: &worker.programs
                 }
             )?
             .is_empty()
         );
     }
+    let assignment = home.assignment(attempt).ok_or("missing assignment")?;
+    assert_eq!(
+        assignment.state,
+        AttemptState::Failed {
+            reason: "caller revoked".into()
+        }
+    );
     assert!(
-        home.assignment(&order.attempt)
-            .and_then(|a| a.execution.as_ref())
+        assignment
+            .execution
+            .as_ref()
             .is_some_and(|exec| exec.parent_notified)
     );
     let runs = desktop::runs(home)?;
@@ -1230,34 +1280,79 @@ async fn withheld_transfer_reply_survives_until_confirmation() -> TestResult {
         revision: String::new(),
     };
     movement.save(&mut fleet.coordinator)?;
-    let reply = Transfer::Have {
-        id,
-        commits: vec![],
-    };
-    worker.transfer_reply = Some(reply.clone());
+    sync_once(&mut fleet, &mut device, &mut worker, 1005).await?;
     let mut stale = worker.poll(&mut device, 1010)?;
+    let reply = stale.transfer.clone();
+    let Some(Transfer::Have {
+        id: reply_id,
+        commits,
+    }) = &reply
+    else {
+        return Err("missing response to the coordinator's probe".into());
+    };
+    assert_eq!(reply_id, &id);
     stale.generation += 1;
     sync_poll(&mut fleet, &mut device, &mut worker, stale).await?;
-    assert_eq!(worker.poll(&mut device, 1020)?.transfer, Some(reply));
+    assert_eq!(worker.poll(&mut device, 1020)?.transfer, reply);
+    let generation = device
+        .authenticated_generation()
+        .ok_or("not authenticated")?;
+    worker.receive(
+        &mut device,
+        Batch {
+            generation,
+            receipt: None,
+            order: None,
+            stops: vec![],
+            transfer: Some(Transfer::Confirmed {
+                id: "12345678-1234-4234-8234-123456789def".into(),
+            }),
+        },
+    )?;
+    assert_eq!(worker.poll(&mut device, 1025)?.transfer, reply);
     sync_once(&mut fleet, &mut device, &mut worker, 1030).await?;
     assert!(worker.poll(&mut device, 1040)?.transfer.is_none());
     assert_eq!(
         orbist_fleet::transfer::Move::list(&fleet.coordinator)?[0].stage,
-        orbist_fleet::transfer::Stage::Export(vec![])
+        orbist_fleet::transfer::Stage::Export(commits.clone())
     );
     Ok(())
 }
 
 #[tokio::test]
-async fn unreadable_caller_holds_a_successful_report_until_the_binding_recovers() -> TestResult {
+async fn transient_authority_errors_hold_a_successful_report_until_recovery() -> TestResult {
     use crate::service::{Report, Service};
     use orbist_domain::projects::NavigationTarget;
-    use orbist_protocol::{Capture, RequestId};
+    use orbist_fleet::{Durable, ReplicaError};
+    use orbist_protocol::{Capture, Refusal, RequestId};
+    use std::sync::{Arc, atomic::AtomicBool};
+
+    struct Journal(Store, Arc<AtomicBool>);
+    impl Durable for Journal {
+        fn records(&self, scope: Scope) -> Result<Vec<Record>, ReplicaError> {
+            Ok(self.0.records(scope)?)
+        }
+
+        fn lookup(&self, scope: Scope, key: &str) -> Result<Option<Record>, ReplicaError> {
+            Ok(self.0.lookup(scope, key)?)
+        }
+
+        fn record(&mut self, changes: &[Change]) -> Result<(), ReplicaError> {
+            Ok(self.0.apply(changes)?)
+        }
+
+        fn authority(&self) -> Option<u64> {
+            self.1.load(Ordering::Relaxed).then_some(1)
+        }
+    }
 
     let root = tempfile::tempdir()?;
     let bin = root.path().join("bin");
     write_executable(&bin, "codex", fake_codex_script())?;
-    let mut home = TestFleet::new(root.path())?.coordinator;
+    let leader = Arc::new(AtomicBool::new(true));
+    let store = Store::open(&root.path().join("home.redb"))?;
+    let mut home =
+        Coordinator::restore(identity("home"), address(1), Journal(store, leader.clone()))?;
     let (mut service, mut reports) = Service::start(
         &mut home,
         root.path().to_owned(),
@@ -1290,6 +1385,11 @@ async fn unreadable_caller_holds_a_successful_report_until_the_binding_recovers(
         service.take(&mut home, report);
     };
     assert!(matches!(report, Report::Done(_, _, Ok(_), _)));
+    leader.store(false, Ordering::Relaxed);
+    assert_eq!(home.check_caller(&task), Err(Refusal::StaleGeneration));
+    service.take(&mut home, report);
+    assert_eq!(desktop::runs(&home)?[0].state, RunState::Working);
+    leader.store(true, Ordering::Relaxed);
     let key = Coordinator::caller_key(&task);
     home.commit_with(
         None,
@@ -1300,7 +1400,8 @@ async fn unreadable_caller_holds_a_successful_report_until_the_binding_recovers(
             value: serde_json::Value::Null,
         })],
     )?;
-    service.take(&mut home, report);
+    assert_eq!(home.check_caller(&task), Err(Refusal::StorageUnavailable));
+    service.advance(&mut home);
     assert_eq!(desktop::runs(&home)?[0].state, RunState::Working);
     home.commit_with(
         None,

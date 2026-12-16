@@ -447,6 +447,98 @@ fn a_restarted_old_coordinator_rejoins_as_a_follower() {
     fs::remove_dir_all(&dir).ok();
 }
 
+#[cfg(unix)]
+fn signal(running: &Running, signal: rustix::process::Signal) {
+    let pid = rustix::process::Pid::from_raw(i32::try_from(running.child.id()).unwrap()).unwrap();
+    rustix::process::kill_process(pid, signal).unwrap();
+}
+
+#[cfg(unix)]
+fn silent(running: &Running, prefix: &str, window: Duration) {
+    let deadline = Instant::now() + window;
+    while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
+        match running.lines.recv_timeout(remaining) {
+            Ok(line) => assert!(!line.starts_with(prefix), "unexpected {line:?}"),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => return,
+            Err(error) => panic!("the process stopped: {error}"),
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_suspended_home_wakes_as_a_follower_and_never_takes_authority_back() {
+    use orbist_protocol::{LocalReply, LocalRequest};
+    use rustix::process::Signal;
+    use support::Client;
+
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = scratch.path();
+    let [desk, spare, judge] = [free_address(), free_address(), free_address()];
+    let port = |address: &str| address.rsplit(':').next().unwrap().to_owned();
+    let flags = |home: String, peer: String| ["--home".to_owned(), home, "--peer".to_owned(), peer];
+    let standby = member(
+        "standby",
+        &dir.join("spare"),
+        "spare",
+        &port(&spare),
+        &flags(format!("desk={desk}"), format!("judge={judge}")),
+    );
+    let witness = member(
+        "witness",
+        &dir.join("judge"),
+        "judge",
+        &port(&judge),
+        &flags(format!("desk={desk}"), format!("spare={spare}")),
+    );
+    standby.line_starting("listening ");
+    witness.line_starting("listening ");
+    let home = member(
+        "coordinator",
+        &dir.join("desk"),
+        "desk",
+        &port(&desk),
+        &[
+            "--standby".to_owned(),
+            format!("spare={spare}"),
+            "--witness".to_owned(),
+            format!("judge={judge}"),
+        ],
+    );
+    home.line_starting("replicated");
+    home.line_starting("listening ");
+
+    signal(&home, Signal::STOP);
+    let taken = generation(&standby, "leading");
+    assert!(taken > 1);
+    standby.line_starting("listening ");
+    signal(&home, Signal::CONT);
+
+    let followed = generation(&home, "following");
+    assert!(followed >= taken, "{followed} < {taken}");
+    home.line_starting("listening ");
+    let refused_on_return = |client: &mut Client| {
+        let reply = client.call(&LocalRequest::View);
+        assert!(
+            matches!(&reply, LocalReply::Refused { reason } if reason.contains("spare")),
+            "{reply:?}"
+        );
+    };
+    let mut returned = Client::connect(&dir.join("desk"));
+    refused_on_return(&mut returned);
+    silent(&home, "leading generation ", Duration::from_secs(5));
+    silent(&standby, "following generation ", Duration::from_secs(1));
+    refused_on_return(&mut Client::connect(&dir.join("desk")));
+    let mut leader = Client::connect(&dir.join("spare"));
+    leader.view_after(&LocalRequest::View);
+    drop((home, standby, witness));
+}
+
+#[cfg(not(unix))]
+#[test]
+#[ignore = "pausing a process needs SIGSTOP and SIGCONT, which Windows lacks; the restart rejoin test covers the returning home"]
+fn a_suspended_home_wakes_as_a_follower_and_never_takes_authority_back() {}
+
 #[test]
 fn a_reserved_port_is_never_handed_out_again_while_members_start() {
     let mut seen = BTreeSet::new();

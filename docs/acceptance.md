@@ -36,6 +36,16 @@ On macOS the [Swift coordinator test](../ios/Infinitary/InfinitaryKit/Tests/Infi
 
 Offline decision replies and schedule changes remain open on both native clients. They require versioned operations, current grants, expiry and supersession checks, and receipts that survive a change of authority. Test these separately from a text ask replayed on the same coordinator. Verify removal of local content after revocation.
 
+#### Integration review (plan step F)
+
+Evidence recorded on 2026-12-17 for the integrated branch:
+
+- Rust: `heavy cargo --locked xtask trace-coverage` with `CHECK_BASE=origin/main`, `cargo test -p orbist-store -p orbist-fleet`, `cargo test -p orbist-engine --lib` and `cargo test -p orbist-headless --lib staged` pass for the [key-prefix conversation reads](../crates/store/src/lib.rs) and their [staged overlay](../crates/headless/src/staged.rs).
+- Android: the landscape keyboard now hides the bar on every tab, covered by [CoordinatorTasksTest](../android/app/src/test/kotlin/com/orbist/app/CoordinatorTasksTest.kt) (compile and run pending in CI), and [Retry and reconnect cancellation](../android/kit/src/test/kotlin/com/orbist/kit/PhoneOutboxRetryCancellationTest.kt) finish their dispatch.
+- iOS: [dispatch races](../ios/Infinitary/InfinitaryKit/Tests/InfinitaryKitTests/PhoneOutboxDispatchRaceTests.swift) and [leftover pairings](../ios/Infinitary/InfinitaryKit/Tests/InfinitaryKitTests/PhoneOutboxLeftoverPairingTests.swift) have tests, but Swift is unavailable on the integration host, so macOS CI is the only evidence so far.
+
+Still outstanding: the [lifecycle tests](../ios/Infinitary/InfinitaryTests/PhoneOutboxLifecycleTests.swift) on an iOS simulator, a slow-link socket round on a real Android device (the OkHttp ping-timer change was dropped), the Compose key fix for the row long-press menu and the device journeys in [Real-device rounds](#real-device-rounds).
+
 ### Release and platform evidence
 
 For [N08](product.md#n08), [Linux release smoke tests](../.github/workflows/release.yml) run [display-free `orbist --version`](../crates/desktop/tests/headless_flag.rs) for desktop and [`orbist --headless --help`](../crates/headless/src/lib.rs) for headless on Debian 11 (glibc 2.31), Debian 12 and Ubuntu 22.04 for x86_64 and arm64.

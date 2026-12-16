@@ -61,3 +61,31 @@ fn stop_returns_in_bounded_time_against_a_silent_service() {
     assert!(started.elapsed() < Duration::from_secs(20));
     release.send(()).ok();
 }
+
+#[test]
+fn a_service_that_never_reads_times_out_without_parking_the_pipe() {
+    let directory = tempfile::tempdir().unwrap();
+    let name = format!(r"\\.\pipe\orbist-test-idle-{}", std::process::id());
+    let listener = PipeListenerOptions::new()
+        .path(name.as_str())
+        .create_duplex::<Bytes>()
+        .unwrap();
+    fs::write(directory.path().join(SOCKET), &name).unwrap();
+    let (release, released) = channel::<()>();
+    thread::spawn(move || {
+        let held = listener.accept().unwrap();
+        released.recv().ok();
+        drop(held);
+    });
+    let started = Instant::now();
+    let error = exchange(
+        &directory.path().join(SOCKET),
+        &LocalRequest::Shutdown,
+        SHORT,
+    )
+    .err()
+    .unwrap();
+    assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+    assert!(started.elapsed() < CEILING);
+    release.send(()).ok();
+}

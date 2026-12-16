@@ -281,7 +281,7 @@ fn exchange(socket: &Path, request: &LocalRequest, patience: Duration) -> io::Re
         let mut length = [0; 4];
         stream.read_exact(&mut length).await?;
         let mut body = Vec::new();
-        (&mut stream)
+        (&mut *stream)
             .take(u64::from(u32::from_be_bytes(length)))
             .read_to_end(&mut body)
             .await?;
@@ -290,11 +290,43 @@ fn exchange(socket: &Path, request: &LocalRequest, patience: Duration) -> io::Re
 }
 
 #[cfg(windows)]
-async fn open(socket: &Path, patience: Duration) -> io::Result<AsyncStream> {
+struct Settled(AsyncStream);
+
+#[cfg(windows)]
+impl std::ops::Deref for Settled {
+    type Target = AsyncStream;
+
+    fn deref(&self) -> &AsyncStream {
+        orbist_trace::skip!("accessor with no failure path");
+        &self.0
+    }
+}
+
+#[cfg(windows)]
+impl std::ops::DerefMut for Settled {
+    fn deref_mut(&mut self) -> &mut AsyncStream {
+        orbist_trace::skip!("accessor with no failure path");
+        &mut self.0
+    }
+}
+
+#[cfg(windows)]
+impl Drop for Settled {
+    fn drop(&mut self) {
+        orbist_trace::skip!(
+            "abandoned calls are reported by their callers; unflushed bytes are discarded so the pipe handle is not parked in the linger pool"
+        );
+        self.0.assume_flushed();
+    }
+}
+
+#[cfg(windows)]
+async fn open(socket: &Path, patience: Duration) -> io::Result<Settled> {
     orbist_trace::skip!("callers propagate connect errors to Worker::request and Worker::step");
     let name = std::fs::read_to_string(socket)?;
     AsyncStream::connect_by_path_with_wait_mode(name.trim(), ConnectWaitMode::Timeout(patience))
         .await
+        .map(Settled)
 }
 
 #[cfg(windows)]

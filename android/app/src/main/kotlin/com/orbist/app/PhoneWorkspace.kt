@@ -51,6 +51,8 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.retain.retain
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
@@ -200,7 +202,8 @@ fun PhoneWorkspace(
     // Filter opened from the keys starts on its checked row, for the arrows to move from; opened by a tap it does not.
     var filterFromKeys by remember { mutableStateOf(false) }
     fun openFilter(fromKeys: Boolean) { filterFromKeys = fromKeys; sheet = PhoneSheet.Filter }
-    val draft = rememberMessageDraft()
+    val draftStore = remember(home, session) { home.draftStore(session) }
+    val workspaceScope = rememberCoroutineScope()
     val pagerKeys = remember { PagerKeys() }
     // A press of the find key asks the list to open its search and take focus, even when Tasks is already shown; the list
     // answers the ask once, so Tasks shown again later does not open a search closed since.
@@ -210,6 +213,7 @@ fun PhoneWorkspace(
     val panes = rememberSaveableStateHolder()
     val focus = rememberProjectFocus(session)
     val mac by session.mac.collectAsState()
+    val draft = draftStore.forScope(if (session.isSample) "sample" else mac.pin, focus.focus)
     val worksOwnThemes by session.homeWorksOwnThemes.collectAsState()
     // The person's own themes, worked out on the computer, are read each time it comes into reach, as the iPhone does.
     LaunchedEffect(reach, worksOwnThemes, mac.pin) {
@@ -400,7 +404,9 @@ fun PhoneWorkspace(
             Spacer(Modifier.height(if (barAside) 0.dp else TOP_BAR))
             Column(Modifier.fillMaxWidth().stepAside(barAside).onSizeChanged { underBar = with(density) { it.height.toDp() } }) {
                 // The sample says so on the same line, with Leave the sample beside it.
-                if (session.isSample) SampleLine(home::leaveSample) else ReachLine(session, reach) { sheet = PhoneSheet.Computer }
+                if (session.isSample) SampleLine(home::leaveSample)
+                else if (reach == PhoneReach.InReach) ScopeStatusLine(session, focus) { sheet = PhoneSheet.Computer }
+                else ReachLine(session, reach) { sheet = PhoneSheet.Computer }
                 FocusRow(session, focus) { openFilter(fromKeys = false) }
             }
             if (wide) {
@@ -429,10 +435,10 @@ fun PhoneWorkspace(
                         }
                         side(rail, Modifier.weight(1f).fillMaxWidth())
                     }
-                    HomeColumn(session, panels, draft, homeStage, past?.id, { pastId = null }, bodies, keeper, scene, focus.focus, { recordTask }, haze, frosted, over("message-box", 24.dp), pagerKeys, { sheet = PhoneSheet.Conversation }, ::openFromScene, typing, onItsSide, Modifier.weight(1f))
+                    HomeColumn(session, panels, draft, homeStage, past?.id, { pastId = null }, bodies, keeper, scene, focus.focus, { recordTask }, haze, frosted, over("message-box", 24.dp), pagerKeys, { sheet = PhoneSheet.Conversation }, ::openFromScene, typing, onItsSide, workspaceScope, Modifier.weight(1f))
                 }
             } else when (shown) {
-                PhoneTab.Home -> HomeColumn(session, panels, draft, homeStage, past?.id, { pastId = null }, bodies, keeper, scene, focus.focus, { recordTask }, haze, frosted, over("message-box", 24.dp), pagerKeys, { sheet = PhoneSheet.Conversation }, ::openFromScene, typing, onItsSide, Modifier.weight(1f))
+                PhoneTab.Home -> HomeColumn(session, panels, draft, homeStage, past?.id, { pastId = null }, bodies, keeper, scene, focus.focus, { recordTask }, haze, frosted, over("message-box", 24.dp), pagerKeys, { sheet = PhoneSheet.Conversation }, ::openFromScene, typing, onItsSide, workspaceScope, Modifier.weight(1f))
                 else -> side(shown, Modifier.weight(1f).fillMaxWidth())
             }
         }
@@ -576,6 +582,7 @@ private fun HomeColumn(
     openTask: (String) -> Unit,
     typing: CardTyping,
     onItsSide: Boolean,
+    sendScope: kotlinx.coroutines.CoroutineScope,
     modifier: Modifier,
 ) {
     var inView by remember { mutableStateOf<com.orbist.kit.PhoneCard?>(null) }
@@ -584,7 +591,7 @@ private fun HomeColumn(
     Column(modifier.fillMaxHeight().imePadding()) {
         HomeStage(session, stage, bodies, scene, focus, Modifier.weight(1f), panels, pagerKeys, frosted, openTask, keeper, onHidePast, typing, pagerAside = cardTyping || (keyboardUp && onItsSide), snug = keyboardUp && onItsSide) { inView = it }
         Box(Modifier.stepAside(cardTyping)) {
-            MessageBox(session, draft, focus, { PhoneMessageHint.fields(inView, recordTask()) }, haze, frosted, over, openConversation, pastCard = past, short = keyboardUp && onItsSide, aside = cardTyping)
+            MessageBox(session, draft, focus, { PhoneMessageHint.fields(inView, recordTask()) }, haze, frosted, over, openConversation, pastCard = past, short = keyboardUp && onItsSide, aside = cardTyping, sendScope = sendScope)
         }
     }
 }

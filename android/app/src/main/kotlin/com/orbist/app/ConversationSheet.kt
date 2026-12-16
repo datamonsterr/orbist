@@ -6,13 +6,17 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 
@@ -22,9 +26,16 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
@@ -41,8 +52,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -78,24 +93,45 @@ private const val PAGE = 30
  * they answered. A card's tile brings it forward on Home. A computer from before the Conversation answers no read: the
  * last turn stands in, said so.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun ConversationSheet(session: PhoneSession, focus: ProjectFocus, frosted: Boolean, onClose: () -> Unit) {
+fun ConversationSheet(
+    session: PhoneSession,
+    focus: ProjectFocus,
+    frosted: Boolean,
+    onClose: () -> Unit,
+    imeUp: Boolean = WindowInsets.isImeVisible,
+) {
     val palette = LocalPalette.current
     val scope = rememberCoroutineScope()
     val lastTurnJson by session.lastTurn.collectAsState()
     val busy by session.firstmateBusy.collectAsState()
     val reach by session.reach.collectAsState()
     val cards by session.cards.collectAsState()
+    val mac by session.mac.collectAsState()
     val turn = remember(lastTurnJson) { lastTurnJson?.let { runCatching { PhoneLastTurn.read(it) }.getOrNull() } }
 
     var cardsShown by rememberSaveable { mutableStateOf(false) }
-    var rounds by remember { mutableStateOf<List<PhoneConversationRound>>(emptyList()) }
-    var more by remember { mutableStateOf(false) }
-    var read by remember { mutableStateOf(false) }
-    var partial by remember { mutableStateOf(false) }
-    var readAt by remember { mutableStateOf<PhoneLastTurn?>(null) }
-    var readFor by remember { mutableStateOf<String?>(null) }
-    var readingEarlier by remember { mutableStateOf(false) }
+    val searchState = rememberTextFieldState()
+    var lastSearchScope by rememberSaveable { mutableStateOf<String?>(null) }
+    val currentSearchScope = "${mac.pin}\u0000${focus.focus ?: "__all__"}"
+    LaunchedEffect(currentSearchScope) {
+        if (lastSearchScope != null && lastSearchScope != currentSearchScope) {
+            searchState.clearText()
+        }
+        lastSearchScope = currentSearchScope
+    }
+    val shortWindow = LocalConfiguration.current.screenHeightDp < PhoneLayout.REGULAR_HEIGHT
+    val compactSearch = !cardsShown && imeUp && shortWindow
+
+    val cached = remember(focus.focus, mac.pin) { session.cachedConversation(focus.focus) }
+    var rounds by remember(focus.focus, mac.pin) { mutableStateOf(cached?.rounds ?: emptyList()) }
+    var more by remember(focus.focus, mac.pin) { mutableStateOf(cached?.more ?: false) }
+    var read by remember(focus.focus, mac.pin) { mutableStateOf(cached?.read ?: false) }
+    var partial by remember(focus.focus, mac.pin) { mutableStateOf(cached?.partial ?: false) }
+    var readAt by remember(focus.focus, mac.pin) { mutableStateOf(cached?.readAt) }
+    var readFor by remember(focus.focus, mac.pin) { mutableStateOf(focus.focus.takeIf { cached != null }) }
+    var readingEarlier by remember(focus.focus, mac.pin) { mutableStateOf(false) }
 
     suspend fun page(before: PhoneConversationRound?, project: String?): PhoneConversationPage {
         val query = buildMap<String, JsonElement> {
@@ -107,71 +143,102 @@ fun ConversationSheet(session: PhoneSession, focus: ProjectFocus, frosted: Boole
     }
 
     // Read on opening, again whenever the last turn moved or the focus did, and once the computer is back in reach.
-    LaunchedEffect(lastTurnJson, focus.focus, reach) {
+    LaunchedEffect(lastTurnJson, focus.focus, reach, mac.pin) {
         if (reach != PhoneReach.InReach) return@LaunchedEffect
+        val requestPin = mac.pin
         val project = focus.focus
         val asked = turn
         try {
             val newest = page(null, project)
+            if (session.mac.value.pin != requestPin || focus.focus != project) return@LaunchedEffect
             // A page read across a message sent meanwhile cannot say which messages it holds; the turn's move reads again.
             if (PhoneConversation.sentSince(asked, turn) != 0) return@LaunchedEffect
             readAt = turn
             val kept = read && !partial && readFor == project
             val deeper = kept && rounds.size > newest.rounds.size
-            rounds = if (kept) PhoneConversation.merged(rounds, newest.rounds) else newest.rounds
-            if (!deeper) more = newest.more
+            val nextRounds = if (kept) PhoneConversation.merged(rounds, newest.rounds) else newest.rounds
+            val nextMore = if (!deeper) newest.more else more
+            rounds = nextRounds
+            more = nextMore
             read = true; partial = false; readFor = project
+            session.cacheConversation(project, PhoneSession.CachedConversation(nextRounds, nextMore, read = true, partial = false, readAt = turn))
         } catch (refused: PhoneError.Refused) {
-            if (!read || partial) { read = true; partial = true; rounds = emptyList(); more = false }
+            if (session.mac.value.pin == requestPin && focus.focus == project && (!read || partial)) {
+                read = true; partial = true; rounds = emptyList(); more = false
+            }
         } catch (invalid: PhoneError.InvalidReply) {
-            if (!read || partial) { read = true; partial = true; rounds = emptyList(); more = false }
+            if (session.mac.value.pin == requestPin && focus.focus == project && (!read || partial)) {
+                read = true; partial = true; rounds = emptyList(); more = false
+            }
         } catch (error: kotlinx.coroutines.CancellationException) { throw error } catch (_: Exception) {}
     }
 
     fun readEarlier() {
         val oldest = rounds.lastOrNull() ?: return
         if (!read || partial || !more || readingEarlier) return
+        val requestPin = mac.pin
         val project = readFor
         readingEarlier = true
         scope.launch {
             attempt { page(oldest, project) }.onSuccess { earlier ->
-                if (readFor == project) { rounds = PhoneConversation.merged(rounds, earlier.rounds); more = earlier.more }
+                if (session.mac.value.pin == requestPin && focus.focus == project && readFor == project) {
+                    val nextRounds = PhoneConversation.merged(rounds, earlier.rounds)
+                    rounds = nextRounds
+                    more = earlier.more
+                    session.cacheConversation(project, PhoneSession.CachedConversation(nextRounds, earlier.more, read = true, partial = false, readAt = readAt))
+                }
             }
             readingEarlier = false
         }
     }
 
     val shown = PhoneConversation.strip(turn, if (read && !partial) rounds else null, readAt, count = Int.MAX_VALUE)
-    val openCard: (String) -> Unit = { id -> focus.letThrough(id); session.show(id); onClose() }
+    val openCard: (String) -> Unit = { id ->
+        val liveOrPast = cards.any { it.id == id } || session.pastCards.value.any { it.id == id }
+        if (liveOrPast) {
+            focus.letThrough(id)
+            session.show(id)
+            onClose()
+        } else {
+            onClose()
+        }
+    }
 
-    PhoneSheet(frosted, onClose, tall = true) {
-        Column(Modifier.fillMaxWidth().fillMaxHeight(0.92f).testTag("conversation-sheet")) {
-            Text(
-                PhoneMessages.`shellConversationHeading`(), style = PhoneFonts.title, color = palette.text,
-                modifier = Modifier.padding(horizontal = PhoneTheme.space5).semantics { heading() },
-            )
-            SingleChoiceSegmentedButtonRow(
-                Modifier.fillMaxWidth().padding(horizontal = PhoneTheme.space4, vertical = PhoneTheme.space2).testTag("conversation-show"),
-            ) {
-                val choices = listOf(false to PhoneMessages.`shellConversationEverything`(), true to PhoneMessages.`shellConversationCards`())
-                choices.forEachIndexed { index, (cardsChoice, label) ->
-                    SegmentedButton(
-                        selected = cardsShown == cardsChoice, onClick = { cardsShown = cardsChoice },
-                        shape = SegmentedButtonDefaults.itemShape(index, choices.size),
-                        colors = SegmentedButtonDefaults.colors(
-                            activeContainerColor = palette.accentDim, activeContentColor = palette.text,
-                            inactiveContainerColor = palette.panel, inactiveContentColor = palette.secondary,
-                            activeBorderColor = palette.line, inactiveBorderColor = palette.line,
-                        ),
-                        icon = {},
-                        modifier = Modifier.testTag(if (cardsChoice) "conversation-show-cards" else "conversation-show-everything"),
-                    ) { Text(label, style = PhoneFonts.subheadline) }
+    PhoneSheet(frosted, onClose, tall = true, showDragHandle = !compactSearch) {
+        Column(
+            Modifier.fillMaxWidth()
+                .fillMaxHeight(if (compactSearch) 1f else 0.92f)
+                .then(if (compactSearch) Modifier.displayCutoutPadding() else Modifier)
+                .testTag("conversation-sheet"),
+        ) {
+            if (!compactSearch) {
+                Text(
+                    PhoneMessages.`shellConversationHeading`(), style = PhoneFonts.title, color = palette.text,
+                    modifier = Modifier.padding(horizontal = PhoneTheme.space5).semantics { heading() },
+                )
+                SingleChoiceSegmentedButtonRow(
+                    Modifier.fillMaxWidth().padding(horizontal = PhoneTheme.space4, vertical = PhoneTheme.space2).testTag("conversation-show"),
+                ) {
+                    val choices = listOf(false to PhoneMessages.`shellConversationEverything`(), true to PhoneMessages.`shellConversationCards`())
+                    choices.forEachIndexed { index, (cardsChoice, label) ->
+                        SegmentedButton(
+                            selected = cardsShown == cardsChoice, onClick = { cardsShown = cardsChoice },
+                            shape = SegmentedButtonDefaults.itemShape(index, choices.size),
+                            colors = SegmentedButtonDefaults.colors(
+                                activeContainerColor = palette.accentDim, activeContentColor = palette.text,
+                                inactiveContainerColor = palette.panel, inactiveContentColor = palette.secondary,
+                                activeBorderColor = palette.line, inactiveBorderColor = palette.line,
+                            ),
+                            icon = {},
+                            modifier = Modifier.testTag(if (cardsChoice) "conversation-show-cards" else "conversation-show-everything"),
+                        ) { Text(label, style = PhoneFonts.subheadline) }
+                    }
                 }
             }
             if (cardsShown) {
                 CardsView(cards, focus, shown, openCard)
             } else {
-                Everything(session, shown, partial, more, read || turn == null, busy, ::readEarlier, openCard)
+                Everything(session, shown, searchState, partial, more, readingEarlier, read || turn == null, busy, compactSearch, ::readEarlier, openCard)
             }
         }
     }
@@ -181,40 +248,122 @@ fun ConversationSheet(session: PhoneSession, focus: ProjectFocus, frosted: Boole
 private fun Everything(
     session: PhoneSession,
     rounds: List<PhoneConversationRound>,
+    searchState: androidx.compose.foundation.text.input.TextFieldState,
     partial: Boolean,
     more: Boolean,
+    readingEarlier: Boolean,
     read: Boolean,
     busy: Boolean,
+    compactSearch: Boolean,
     readEarlier: () -> Unit,
     openCard: (String) -> Unit,
 ) {
     val palette = LocalPalette.current
+    val query = searchState.text.toString()
+    val filtered = remember(rounds, query) { PhoneConversation.search(rounds, query) }
     // Oldest at the top: the newest round sits at the foot, nearest the message box.
-    val oldestFirst = rounds.asReversed()
+    val oldestFirst = filtered.asReversed()
     val newestMessage = rounds.firstOrNull { it.sentAsMessage }?.id
     val state = rememberLazyListState()
-    val extra = (if (partial) 1 else 0) + (if (more) 1 else 0)
-    LaunchedEffect(oldestFirst.lastOrNull()?.id) { if (oldestFirst.isNotEmpty()) state.scrollToItem(oldestFirst.lastIndex + extra) }
-    LazyColumn(
-        Modifier.fillMaxWidth().testTag("conversation-scroll"), state = state,
-        contentPadding = PaddingValues(horizontal = PhoneTheme.space5, vertical = PhoneTheme.space4),
-        verticalArrangement = Arrangement.spacedBy(PhoneTheme.space4),
-    ) {
-        if (partial) item {
-            Text(PhoneMessages.`shellConversationPartial`(), style = PhoneFonts.caption, color = palette.muted, textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth().testTag("conversation-partial"))
+    val extra = (if (partial) 1 else 0) + (if (more && !partial) 1 else 0)
+    LaunchedEffect(oldestFirst.lastOrNull()?.id, query.isBlank()) {
+        if (query.isBlank() && oldestFirst.isNotEmpty()) state.scrollToItem(oldestFirst.lastIndex + extra)
+    }
+    Column(Modifier.fillMaxWidth()) {
+        Column(
+            Modifier.fillMaxWidth().padding(
+                horizontal = PhoneTheme.space4,
+                vertical = if (compactSearch) 4.dp else PhoneTheme.space2,
+            ),
+            verticalArrangement = Arrangement.spacedBy(if (compactSearch) 4.dp else PhoneTheme.space2),
+        ) {
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    .background(palette.panel, RoundedCornerShape(PhoneTheme.controlRadius))
+                    .border(1.dp, palette.line, RoundedCornerShape(PhoneTheme.controlRadius))
+                    .padding(start = PhoneTheme.space3, end = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(PhoneTheme.space2),
+            ) {
+                Icon(PhoneIcons.search, contentDescription = null, tint = palette.muted, modifier = Modifier.size(18.dp))
+                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                    if (query.isEmpty()) {
+                        Text(stringResource(R.string.conversation_search_hint), style = PhoneFonts.callout, color = palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    BasicTextField(
+                        state = searchState,
+                        textStyle = PhoneFonts.callout.copy(color = palette.text),
+                        cursorBrush = SolidColor(palette.accent),
+                        lineLimits = TextFieldLineLimits.SingleLine,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("conversation-search"),
+                        decorator = { inner -> Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) { inner() } },
+                    )
+                }
+                if (query.isNotEmpty()) {
+                    val clearLabel = stringResource(R.string.conversation_clear_search)
+                    IconButton(
+                        onClick = { searchState.clearText() },
+                        modifier = Modifier.size(48.dp).testTag("conversation-clear-search")
+                            .semantics { contentDescription = clearLabel },
+                    ) {
+                        Icon(PhoneIcons.close, contentDescription = null, tint = palette.secondary, modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
+            if (query.isNotBlank()) {
+                Text(
+                    pluralStringResource(R.plurals.conversation_match_count, filtered.size, filtered.size, rounds.size),
+                    style = PhoneFonts.caption,
+                    color = palette.secondary,
+                )
+            }
         }
-        if (more) item {
-            LaunchedEffect(Unit) { readEarlier() }
-            Text(PhoneMessages.`shellConversationReadingEarlier`(), style = PhoneFonts.caption, color = palette.muted, textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth())
-        }
-        if (rounds.isEmpty() && read) item {
-            Text(PhoneMessages.`shellConversationEmpty`(), style = PhoneFonts.callout, color = palette.muted, textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth().padding(top = PhoneTheme.space5).testTag("conversation-empty"))
-        }
-        itemsIndexed(oldestFirst, key = { _, round -> round.id }) { index, round ->
-            RoundView(session, round, oldestFirst.getOrNull(index - 1), working = busy && round.id == newestMessage, openCard)
+        LazyColumn(
+            Modifier.weight(1f, fill = false).fillMaxWidth().testTag("conversation-scroll"), state = state,
+            contentPadding = PaddingValues(
+                horizontal = PhoneTheme.space5,
+                vertical = if (compactSearch) PhoneTheme.space2 else PhoneTheme.space4,
+            ),
+            verticalArrangement = Arrangement.spacedBy(PhoneTheme.space4),
+        ) {
+            if (partial) item {
+                Text(PhoneMessages.`shellConversationPartial`(), style = PhoneFonts.caption, color = palette.muted, textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().testTag("conversation-partial"))
+            }
+            if (more && !partial) item {
+                val shape = RoundedCornerShape(PhoneTheme.controlRadius)
+                Box(
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(shape)
+                        .border(1.dp, palette.line, shape)
+                        .clickable(enabled = !readingEarlier, role = Role.Button, onClick = readEarlier)
+                        .padding(horizontal = PhoneTheme.space3, vertical = PhoneTheme.space2)
+                        .testTag("conversation-load-earlier"),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        if (readingEarlier) PhoneMessages.`shellConversationReadingEarlier`() else stringResource(R.string.conversation_load_earlier),
+                        style = PhoneFonts.caption,
+                        color = palette.secondary,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            }
+            if (query.isNotBlank() && filtered.isEmpty() && read) item {
+                Column(
+                    Modifier.fillMaxWidth().padding(top = if (compactSearch) PhoneTheme.space2 else PhoneTheme.space5).testTag("conversation-no-matches"),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(PhoneTheme.space2),
+                ) {
+                    Text(stringResource(R.string.conversation_no_matches_title), style = PhoneFonts.callout, color = palette.text, textAlign = TextAlign.Center)
+                    Text(stringResource(R.string.conversation_no_matches_body, rounds.size), style = PhoneFonts.caption, color = palette.muted, textAlign = TextAlign.Center)
+                }
+            } else if (query.isBlank() && rounds.isEmpty() && read) item {
+                Text(PhoneMessages.`shellConversationEmpty`(), style = PhoneFonts.callout, color = palette.muted, textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().padding(top = PhoneTheme.space5).testTag("conversation-empty"))
+            }
+            itemsIndexed(oldestFirst, key = { _, round -> round.id }) { index, round ->
+                RoundView(session, round, oldestFirst.getOrNull(index - 1), working = busy && round.id == newestMessage, openCard)
+            }
         }
     }
 }

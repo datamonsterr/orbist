@@ -23,6 +23,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -81,17 +82,25 @@ fun rememberProjectFocus(session: PhoneSession): ProjectFocus {
     val saved: PhoneSaved = remember { PreferencesSaved(context) }
     val board by session.taskBoard.collectAsState()
     val mac by session.mac.collectAsState()
-    var picked by remember(mac.pin) { mutableStateOf(PhoneProjectFocus.saved(mac.pin, saved)) }
-    var through by remember(mac.pin) { mutableStateOf(PhoneProjectFocus.LetThrough()) }
-    val pills = remember(board) { board?.let(PhoneProjectFocus::pills) ?: PhoneProjectFocus.Pills.none }
-    val focus = PhoneProjectFocus.held(picked, board)
+    val workspaceV1 by session.homeHasWorkspaceV1.collectAsState()
+    var picked by rememberSaveable(session.isSample, mac.pin) {
+        mutableStateOf(if (session.isSample) null else PhoneProjectFocus.saved(mac.pin, saved))
+    }
+    var through by remember(session.isSample, mac.pin) { mutableStateOf(PhoneProjectFocus.LetThrough()) }
+    val pills = remember(board, workspaceV1) {
+        board?.let { PhoneProjectFocus.pills(it, acceptEmptyProjects = workspaceV1) } ?: PhoneProjectFocus.Pills.none
+    }
+    val focus = PhoneProjectFocus.held(picked, board, acceptEmptyProjects = workspaceV1)
+    LaunchedEffect(focus, workspaceV1) {
+        session.setProjectFocus(focus)
+    }
     return ProjectFocus(
         board, pills, focus, through,
         pick = { project ->
             // As on the iPhone, a card pointed at stays only until the focus changes, so All projects and back holds it again.
             if (project != picked) through = PhoneProjectFocus.LetThrough()
             picked = project
-            PhoneProjectFocus.save(project, mac.pin, saved)
+            if (!session.isSample) PhoneProjectFocus.save(project, mac.pin, saved)
         },
         point = { card -> through = through.point(card, focus) },
     )

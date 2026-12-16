@@ -79,7 +79,10 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.Role
@@ -136,10 +139,14 @@ fun MessageBox(
     pastCard: String? = null,
     short: Boolean = false,
     aside: Boolean = false,
+    sendScope: kotlinx.coroutines.CoroutineScope = rememberCoroutineScope(),
 ) {
     val palette = LocalPalette.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
+    val currentDraftState by rememberUpdatedState(draft)
     val lastTurn by session.lastTurn.collectAsState()
     val busy by session.firstmateBusy.collectAsState()
     val sets by session.homeTakesPictureSets.collectAsState()
@@ -152,43 +159,58 @@ fun MessageBox(
     val text = field.text.toString()
     var replacing by draft.replacing
     val photos = draft.photos
-    var problem by remember { mutableStateOf<String?>(null) }
+    var problem by draft.problem
     // Photos still being read, from the picker and pastes alike: Send waits for every one of them.
-    var adding by remember { mutableIntStateOf(0) }
+    var adding by draft.adding
     val loading = adding > 0
-    var sending by remember { mutableStateOf<String?>(null) }
+    var sending by draft.sending
 
     val turn = remember(lastTurn) { lastTurn?.let { runCatching { PhoneLastTurn.read(it) }.getOrNull() } }
     // The sent words stand as the newest round until the computer's own last turn moves past the mark taken at the tap.
     // A message whose answer was lost stands, marked sending, until the snapshot after reconnecting settles it: the
     // session's ledger lets it go, and a message taken back is back in the box (INF-2553).
-    var sentFrom by remember { mutableStateOf<TurnMark?>(null) }
-    var lost by remember { mutableStateOf(false) }
-    LaunchedEffect(lastTurn) { if (sending != null && TurnMark.of(lastTurn) != sentFrom) sending = null }
-    LaunchedEffect(intents, lost) { if (lost && intents.none { it.kind is PhoneIntent.Kind.Send }) { lost = false; sending = null } }
+    var sentFrom by draft.sentFrom
+    var lost by draft.lost
+    LaunchedEffect(lastTurn, draft) { if (draft.sending.value != null && TurnMark.of(lastTurn) != draft.sentFrom.value) draft.sending.value = null }
+    LaunchedEffect(intents, lost, draft, focus) {
+        if (draft.lost.value && intents.none { (it.kind as? PhoneIntent.Kind.Send)?.scope == focus }) {
+            draft.lost.value = false
+            draft.sending.value = null
+        }
+    }
 
     /**
      * Reads the photos into the box. A picture a keyboard hands over can be read only until the InputContentInfo inside
      * `grant` is collected, so the read holds `grant` until it ends.
      */
-    fun addPhotos(picked: List<Uri>, grant: Any? = null) {
+    fun addPhotos(picked: List<Uri>, grant: Any? = null, targetDraft: MessageDraft = draft) {
         scope.launch {
-            adding++
+            targetDraft.adding.value++
             try {
-                problem = addPickedPhotos(context.contentResolver, picked, { photos }, { photos.add(it) }, sets, PhoneMessages.`phoneComposerPhotoFailed`())
+                targetDraft.problem.value = addPickedPhotos(
+                    context.contentResolver,
+                    picked,
+                    { targetDraft.photos },
+                    { targetDraft.photos.add(it) },
+                    sets,
+                    PhoneMessages.`phoneComposerPhotoFailed`(),
+                )
             } finally {
-                adding--
+                targetDraft.adding.value--
                 Reference.reachabilityFence(grant)
             }
         }
     }
 
+    var pickerTargetDraft by remember { mutableStateOf<MessageDraft?>(null) }
     val picker = rememberLauncherForActivityResult(
         // The picker takes no fewer than two; one more than the room left is weighed and refused like any other.
         PhonePictureBudget.selectionLimit(photos.map { it.data.size }, sets)
             ?.let { ActivityResultContracts.PickMultipleVisualMedia(maxOf(2, it)) } ?: ActivityResultContracts.PickMultipleVisualMedia(),
     ) { picked ->
-        if (picked.isNotEmpty()) addPhotos(picked)
+        val target = pickerTargetDraft ?: draft
+        pickerTargetDraft = null
+        if (picked.isNotEmpty()) addPhotos(picked, targetDraft = target)
     }
 
     /**
@@ -275,24 +297,31 @@ fun MessageBox(
             }),
         )
         val mark = TurnMark.of(lastTurn)
-        field.clearText(); photos.clear(); problem = null; replacing = null
-        sending = words.trim().ifEmpty { PhoneMessages.`phoneComposerPictureOnly`() }
-        sentFrom = mark
-        lost = false
-        scope.launch {
+        val targetDraft = draft
+        val targetFocus = focus
+        targetDraft.text.clearText(); targetDraft.photos.clear(); targetDraft.problem.value = null; targetDraft.replacing.value = null
+        targetDraft.sending.value = words.trim().ifEmpty { PhoneMessages.`phoneComposerPictureOnly`() }
+        targetDraft.sentFrom.value = mark
+        targetDraft.lost.value = false
+        sendScope.launch {
             try {
-                val intent = PhoneIntent.Kind.Send(words.trim(), mark)
+                val intent = PhoneIntent.Kind.Send(words.trim(), mark, targetFocus)
                 val restore: () -> Unit = {
-                    field.setTextAndPlaceCursorAtEnd(if (field.text.isEmpty()) words else words + "\n" + field.text)
-                    val kept = PhonePictureBudget.kept(pictures + photos, sets) { it.data.size }
-                    photos.clear(); photos.addAll(kept)
+                    targetDraft.text.setTextAndPlaceCursorAtEnd(if (targetDraft.text.text.isEmpty()) words else words + "\n" + targetDraft.text.text)
+                    val kept = PhonePictureBudget.kept(pictures + targetDraft.photos, sets) { it.data.size }
+                    targetDraft.photos.clear(); targetDraft.photos.addAll(kept)
+                    if (replaced != null && targetDraft.replacing.value == null) targetDraft.replacing.value = replaced
                 }
                 if (replaced != null) session.replace(replaced, intent, args, restore)
                 else session.change(intent, PhoneRequest.`converse`, args, restore = restore)
+                if (currentDraftState === targetDraft && targetDraft.text.text.isEmpty() && targetDraft.photos.isEmpty()) {
+                    keyboardController?.hide()
+                    focusManager.clearFocus()
+                }
             } catch (error: kotlinx.coroutines.CancellationException) { throw error } catch (error: Exception) {
                 // A lost answer leaves the message standing until the session settles it. Any other failure is a
                 // refusal: the session already said why in the change notice and the restore above put the message back.
-                if (error is PhoneError.Unconfirmed) lost = true else sending = null
+                if (error is PhoneError.Unconfirmed) targetDraft.lost.value = true else targetDraft.sending.value = null
             }
         }
     }
@@ -331,9 +360,18 @@ fun MessageBox(
                 Spacer(Modifier.size(PhoneTheme.space2))
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
+                val openConversationLabel = stringResource(R.string.open_conversation)
+                IconButton(
+                    onClick = openConversation,
+                    modifier = Modifier.size(48.dp).testTag("open-conversation")
+                        .semantics { contentDescription = openConversationLabel },
+                ) { Icon(PhoneIcons.messageSquare, contentDescription = null, tint = palette.secondary, modifier = Modifier.size(20.dp)) }
                 if (canChange) {
                     IconButton(
-                        onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                        onClick = {
+                            pickerTargetDraft = draft
+                            picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        },
                         enabled = !loading && PhonePictureBudget.hasRoom(photos.map { it.data.size }, sets),
                         modifier = Modifier.size(48.dp).testTag("photos-button")
                             .semantics { contentDescription = PhoneMessages.`phoneComposerPhotos`() },
@@ -533,7 +571,25 @@ private fun TakeBackMenu(open: Boolean, close: () -> Unit, moves: TakeBackMoves)
  * message they replace, go in the activity's saved state; a photo can pass the size Android lets that state hold, so the
  * photos are retained in memory instead and go with the process.
  */
-class MessageDraft(val text: TextFieldState, val replacing: MutableState<String?>, val photos: SnapshotStateList<PhonePhoto>)
+class MessageDraft(
+    val text: TextFieldState = TextFieldState(),
+    val replacing: MutableState<String?> = mutableStateOf(null),
+    val photos: SnapshotStateList<PhonePhoto> = mutableStateListOf(),
+    val problem: MutableState<String?> = mutableStateOf(null),
+    val sending: MutableState<String?> = mutableStateOf(null),
+    val sentFrom: MutableState<TurnMark?> = mutableStateOf(null),
+    val lost: MutableState<Boolean> = mutableStateOf(false),
+    val adding: MutableState<Int> = mutableIntStateOf(0),
+)
+
+class MessageDraftStore {
+    private val drafts = HashMap<String, MessageDraft>()
+
+    fun forScope(homeKey: String, focus: String?): MessageDraft {
+        val key = "$homeKey\u0000${focus ?: "__all__"}"
+        return drafts.getOrPut(key) { MessageDraft() }
+    }
+}
 
 @Composable
 fun rememberMessageDraft(): MessageDraft {

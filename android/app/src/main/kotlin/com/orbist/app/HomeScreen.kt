@@ -81,6 +81,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
@@ -212,6 +213,32 @@ internal fun rememberFrost(): Boolean {
  * The line under the bar: nothing in reach, the catching-up words while what was missed is read, Reaching while the phone
  * reaches, and Out of reach with its dot and since time. A press while out of reach opens Your computer.
  */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun ScopeStatusLine(session: PhoneSession, focus: ProjectFocus, onPress: () -> Unit) {
+    val palette = LocalPalette.current
+    val context = LocalContext.current
+    val mac by session.mac.collectAsState()
+    val heardAt by session.heardAt.collectAsState()
+    val scopeName = focus.pill?.name ?: PhoneMessages.`shellProjectAll`()
+    val status = heardAt?.let {
+        stringResource(R.string.scope_connected_at, since(context, it))
+    } ?: stringResource(R.string.scope_connected)
+    FlowRow(
+        Modifier.fillMaxWidth().heightIn(min = 28.dp).semantics(mergeDescendants = true) {}
+            .padding(horizontal = PhoneTheme.space4, vertical = 2.dp).testTag("scope-line"),
+        horizontalArrangement = Arrangement.spacedBy(PhoneTheme.space3, Alignment.CenterHorizontally),
+        verticalArrangement = Arrangement.Center,
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Box(Modifier.size(7.dp).background(palette.accent, CircleShape))
+            Text("${mac.name} · $scopeName", style = PhoneFonts.micro, color = palette.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Text(status, style = PhoneFonts.micro, color = palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
 @Composable
 internal fun ReachLine(session: PhoneSession, reach: PhoneReach, onPress: () -> Unit) {
     val palette = LocalPalette.current

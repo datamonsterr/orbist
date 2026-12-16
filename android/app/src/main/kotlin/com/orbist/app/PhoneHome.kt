@@ -130,6 +130,10 @@ class PhoneHome(
     /** Why the last join or link failed, in the words the joining screen shows. */
     val problem: StateFlow<String?> = _problem.asStateFlow()
     private val sessions = mutableMapOf<String, PhoneSession>()
+    private val draftStores = java.util.IdentityHashMap<PhoneSession, MessageDraftStore>()
+
+    fun draftStore(session: PhoneSession): MessageDraftStore =
+        draftStores.getOrPut(session) { MessageDraftStore() }
     private val secrets = mutableMapOf<PhoneSession, PhoneSecrets>()
     /** One ask on a computer that keeps a copy of the record, pinned to that computer's own key. */
     val standbyLink = StandbyLink(PinnedStandbyDialer(keys))
@@ -309,6 +313,7 @@ class PhoneHome(
     private fun removed(session: PhoneSession) {
         val mac = session.mac.value
         session.stop()
+        draftStores.remove(session)
         sessions.remove(mac.pin)?.let(secrets::remove)
         if (google?.first === session) closeGoogle()
         alerts?.setLive(mac.pin, false)
@@ -415,6 +420,7 @@ class PhoneHome(
     fun leaveSample() {
         val session = (_screen.value as? Screen.Joined)?.session?.takeIf { it.isSample } ?: return
         session.stop()
+        draftStores.remove(session)
         _screen.value = Screen.Join
     }
 
@@ -504,7 +510,7 @@ class PhoneHome(
                 withContext(Dispatchers.IO) { store.write(next) }
                 _kept.value = next
                 // A computer joined again starts a new session on its new record.
-                sessions.remove(mac.pin)?.let { it.stop(); secrets.remove(it) }
+                sessions.remove(mac.pin)?.let { it.stop(); secrets.remove(it); draftStores.remove(it) }
                 nearby.stop()
                 // The first character a person sees after joining greets them, as on the iPhone.
                 CharacterReactions.greetOnNextSight()
@@ -551,7 +557,7 @@ class PhoneHome(
         val next = _kept.value.forget(pin)
         runCatching { store.write(next) }
         _kept.value = next
-        sessions.remove(pin)?.let { it.stop(); secrets.remove(it) }
+        sessions.remove(pin)?.let { it.stop(); secrets.remove(it); draftStores.remove(it) }
         if (google?.first?.mac?.value?.pin == pin) closeGoogle()
         val shown = (_screen.value as? Screen.Joined)?.session
         if (shown == null || shown.isSample || shown.mac.value.pin == pin) {

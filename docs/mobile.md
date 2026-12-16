@@ -30,7 +30,7 @@ For a terminal without QR display, append `--link-file PATH` to the startup comm
 
 ## Pick up work on your phone
 
-Use **Filter** to choose a project on the coordinator. **All projects** combines conversations. Sending from there starts a Global ask. To give work to one project, pick it before you write. Switching projects or tabs keeps text and photos with the original draft. Closing the app can clear unsent drafts.
+Use **Filter** to choose a paired computer and a project. **All projects** combines conversations on the selected computer. Sending from there starts a Global ask. To give work to one project, pick it before you write. Switching computers, projects or tabs keeps text and photos with the original draft. Closing the app can clear unsent drafts.
 
 Open **Conversation** beside the message box, even before the first send. **Everything** searches the rounds loaded on the phone. Choose **Load earlier** to include older rounds, then clear the search to see them all. In **Cards**, pick a waiting question to open it on Home. Recording an answer never grants permission to run a command.
 
@@ -79,7 +79,7 @@ Connected alert tests cover [Swift](../ios/Infinitary/InfinitaryKit/Tests/Infini
 
 The [Android](../android/app/src/androidTest/kotlin/com/orbist/app/journeys/ConversationSampleJourney.kt) and [iOS](../ios/Infinitary/InfinitaryUITests/ConversationSampleTests.swift) sample scenarios use the app's own data. They open Conversation before the first send, follow a waiting question back to Home, filter the loaded rounds and restore separate project drafts. Neither needs `PHONE_TEST_HOME`. On Android enable the software keyboard to exercise sending while the keyboard is up.
 
-On macOS, run [`scripts/test-ios-workspace`](../scripts/test-ios-workspace) with Xcode 27.1 and a fresh iPhone simulator. Set `SIMULATOR_UDID` to pick one explicitly. The runner checks for all three passing tests. The iOS pull request workflow runs the same command after its host tests.
+On macOS, run [`scripts/test-ios-workspace`](../scripts/test-ios-workspace) with Xcode 27.1 and a fresh iPhone simulator. Set `SIMULATOR_UDID` to pick one explicitly. The runner requires all four tests to pass, including project search in landscape at the largest standard text size. The iOS pull request workflow runs the same command after its host tests.
 
 To check the Swift client against the coordinator on macOS, build `cargo build --locked -p orbist-headless` and run [`scripts/test-ios-coordinator`](../scripts/test-ios-coordinator). Set `ORBIST_HEADLESS` if the binary is outside the debug target directory. The runner pairs a temporary phone on loopback and requires [the workspace test](../ios/Infinitary/InfinitaryKit/Tests/InfinitaryKitTests/OrbistWorkspaceHostTests.swift) to pass. A plain `swift test` skips this case without the runner’s private invitation.
 
@@ -100,15 +100,19 @@ The [live Android journey](../scripts/test-android-workspace) starts a private c
 
 The journey steers, stops and continues a confined test program. It then queues another ask, closes the app and revokes the phone. The phone must return to Join. Even after a fresh pairing to the same computer, the revoked ask must never arrive. A final online revocation checks that an open session also loses access. The journey opens invitation links directly, so camera scanning needs a separate check.
 
-For the two project edge cases, keep the same disposable emulator and installed APK. **Each command clears Orbist’s app data** and starts its own coordinator.
+For the project and pairing edge cases, keep the same disposable emulator and installed APK. **Each command clears Orbist’s app data** and starts private coordinators on loopback.
 
 ```bash
 scripts/test-android-workspace --serial "${ANDROID_SERIAL:?}" --disposable-phone --scenario paging
 scripts/test-android-workspace --serial "${ANDROID_SERIAL:?}" --disposable-phone --scenario removed-project
+scripts/test-android-workspace --serial "${ANDROID_SERIAL:?}" --disposable-phone --scenario paired-homes
+scripts/test-android-workspace --serial "${ANDROID_SERIAL:?}" --disposable-phone --scenario identity-change
 ```
 
 - **Paging** starts with 32 asks in one project and a similar search result in a second. The first page should show the most recent asks. A search for the oldest ask must keep its query through **Load earlier**, find just that ask and return to the newest messages on Clear. Sending from **All projects** must reach only Global.
 - **Removed project** deletes a queued ask’s project while the app is closed. Reopening must connect, show the refusal under **All projects** and offer no Retry. **Copy to draft** must append the words to the existing draft without sending. Confirming **Discard** must leave that draft intact. A fresh ask to the remaining project must still arrive exactly once.
+- **Paired homes** gives two computers matching project names and IDs. Only the selected computer’s messages and draft should appear, even after an update from the other computer. Switching back restores its draft.
+- **Identity change** starts a different coordinator at the original address while an ask is pending. The phone must pause sending and offer local recovery. Reconnecting to the original computer allows new asks. The old one must never arrive at either computer.
 
 ## Open journeys
 

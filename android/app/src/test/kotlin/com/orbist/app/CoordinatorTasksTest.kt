@@ -1,6 +1,7 @@
 package com.orbist.app
 
 import android.app.Application
+import android.view.View
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
@@ -10,11 +11,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -29,6 +33,9 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.withKeyDown
 import androidx.compose.ui.unit.dp
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ApplicationProvider
 import com.orbist.kit.JoinedMac
 import com.orbist.kit.PhoneReach
@@ -114,10 +121,15 @@ class CoordinatorTasksTest {
         "moves" to emptyMap<String, Any>(),
     ))
 
-    private fun startCoordinator(served: MutableMap<String, JsonElement>, access: String = "full"): Pair<StandInComputer, PhoneSession> {
+    private fun startCoordinator(
+        served: MutableMap<String, JsonElement>,
+        access: String = "full",
+        onHostView: (View) -> Unit = {},
+    ): Pair<StandInComputer, PhoneSession> {
         val computer = StandInComputer(served)
         val session = PhoneSession(mac, { computer }, scope, "1.0.0", decoding = Dispatchers.Default)
         val content = @Composable {
+            onHostView(LocalView.current)
             PhoneLook(dark = false) {
                 PhoneWorkspace(PhoneHome(context, scope, "1.0.0"), session, null)
             }
@@ -653,5 +665,97 @@ class CoordinatorTasksTest {
 
         // t2's draft must remain untouched.
         compose.onNodeWithTag("steer-box").assertTextEquals("Draft on t2")
+    }
+
+    private fun dispatchIme(hostView: View, imeBottomPx: Int) {
+        val insets = WindowInsetsCompat.Builder()
+            .setInsets(
+                WindowInsetsCompat.Type.ime(),
+                if (imeBottomPx > 0) Insets.of(0, 0, 0, imeBottomPx) else Insets.NONE,
+            )
+            .setVisible(WindowInsetsCompat.Type.ime(), imeBottomPx > 0)
+            .build()
+        compose.runOnUiThread {
+            val target = (hostView.parent as? View) ?: hostView
+            ViewCompat.dispatchApplyWindowInsets(target, insets)
+        }
+        compose.waitForIdle()
+    }
+
+    @Test @Config(qualifiers = "w640dp-h360dp-land-xxhdpi", fontScale = 1.35f)
+    fun coordinatorCompactLandscapeWorkspaceRecordImeKeepsSteerAndStopAboveIme() {
+        val working = taskJson(id = "t1", status = "active", activity = "running")
+        val served = mutableMapOf(
+            PhoneRequest.`board`.raw to boardJson(listOf(working)),
+            PhoneRequest.`detail`.raw to StandInComputer.json(working),
+        )
+        var hostView: View? = null
+        val (computer, _) = startCoordinator(served) { hostView = it }
+
+        compose.onNodeWithTag("tab-tasks").performClick()
+        compose.onNodeWithTag("task-t1").performClick()
+        compose.onNodeWithTag("record-tab-crewmate").performScrollTo().assertIsDisplayed().performClick()
+        until { computer.answer(); compose.onAllNodesWithTag("steer-box").fetchSemanticsNodes().isNotEmpty() }
+
+        compose.onNodeWithTag("steer-box").performClick()
+        compose.onNodeWithTag("steer-box").performTextInput("Keep caption short")
+
+        val view = checkNotNull(hostView)
+        val imePx = with(compose.density) { 202.dp.roundToPx() }
+        dispatchIme(view, imePx)
+
+        val visibleBottom = view.rootView.height.toFloat() - imePx
+        assertEquals(0, compose.onAllNodesWithTag("settings-button").fetchSemanticsNodes().size)
+        assertEquals(0, compose.onAllNodesWithTag("phone-tabs").fetchSemanticsNodes().size)
+
+        compose.onNodeWithTag("record-back").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+        compose.onNodeWithTag("steer-box").assertIsDisplayed().assertIsFocused().assertTextContains("Keep caption short")
+        compose.onNodeWithTag("steer-task").assertIsDisplayed().assertIsEnabled().assertHeightIsAtLeast(48.dp)
+        compose.onNodeWithTag("crew-stop").assertIsDisplayed().assertIsEnabled().assertHeightIsAtLeast(48.dp)
+
+        val backBounds = compose.onNodeWithTag("record-back").fetchSemanticsNode().boundsInRoot
+        val footBounds = compose.onNodeWithTag("record-foot").fetchSemanticsNode().boundsInRoot
+        val steerBounds = compose.onNodeWithTag("steer-task").fetchSemanticsNode().boundsInRoot
+        val stopBounds = compose.onNodeWithTag("crew-stop").fetchSemanticsNode().boundsInRoot
+        assertTrue("record-back ($backBounds) must not overlap record-foot ($footBounds)", backBounds.bottom <= footBounds.top)
+        assertTrue("steer-task ($steerBounds) must stay above IME ($visibleBottom)", steerBounds.bottom <= visibleBottom)
+        assertTrue("crew-stop ($stopBounds) must stay above IME ($visibleBottom)", stopBounds.bottom <= visibleBottom)
+
+        // Dismiss IME: global chrome returns, draft stays, back closes record.
+        dispatchIme(view, 0)
+        compose.onNodeWithTag("settings-button").assertIsDisplayed()
+        compose.onNodeWithTag("phone-tabs").assertIsDisplayed()
+        compose.onNodeWithTag("steer-box").assertTextContains("Keep caption short")
+        compose.onNodeWithTag("record-back").performClick()
+        compose.onNodeWithTag("tasks-pane").assertIsDisplayed()
+    }
+
+    @Test @Config(qualifiers = "w640dp-h360dp-land-xxhdpi", fontScale = 1.35f)
+    fun coordinatorCompactLandscapeWorkspaceTasksSearchImeKeepsSearchAndRowsVisible() {
+        val working = taskJson(id = "t1", status = "active", activity = "running")
+        val served = mutableMapOf(PhoneRequest.`board`.raw to boardJson(listOf(working)))
+        var hostView: View? = null
+        startCoordinator(served) { hostView = it }
+
+        compose.onNodeWithTag("tab-tasks").performClick()
+        compose.onNodeWithTag("tasks-search-open").performClick()
+        compose.onNodeWithTag("tasks-search").performTextInput("Garden")
+
+        val view = checkNotNull(hostView)
+        val imePx = with(compose.density) { 202.dp.roundToPx() }
+        dispatchIme(view, imePx)
+
+        val visibleBottom = view.rootView.height.toFloat() - imePx
+        assertEquals(0, compose.onAllNodesWithTag("settings-button").fetchSemanticsNodes().size)
+        assertEquals(0, compose.onAllNodesWithTag("phone-tabs").fetchSemanticsNodes().size)
+        compose.onNodeWithTag("tasks-search").assertIsDisplayed()
+        compose.onNodeWithTag("tasks-search-close").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+        compose.onNodeWithTag("task-t1").assertIsDisplayed()
+        val searchBounds = compose.onNodeWithTag("tasks-search").fetchSemanticsNode().boundsInRoot
+        assertTrue("tasks-search ($searchBounds) must stay above IME ($visibleBottom)", searchBounds.bottom <= visibleBottom)
+
+        dispatchIme(view, 0)
+        compose.onNodeWithTag("settings-button").assertIsDisplayed()
+        compose.onNodeWithTag("phone-tabs").assertIsDisplayed()
     }
 }

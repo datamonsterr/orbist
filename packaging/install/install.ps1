@@ -3,6 +3,9 @@ param(
     [ValidateSet('stable', 'alpha')][string]$Channel = 'stable',
     [string]$Version,
     [switch]$Headless,
+    [string]$TrustedHome,
+    [string]$EnrollHome,
+    [string]$Pin,
     [string]$Prefix = "$env:LOCALAPPDATA\Orbist",
     [string]$BaseUrl = 'https://github.com/datamonsterr/orbist/releases',
     [switch]$DryRun,
@@ -10,10 +13,13 @@ param(
     [switch]$Help
 )
 $ErrorActionPreference = 'Stop'
+if ([bool]$EnrollHome -xor [bool]$Pin) { throw 'Supply -EnrollHome and -Pin together' }
 if ($Help) {
     Write-Output @'
 Usage: install.ps1 [-Channel stable|alpha] [-Version vX.Y.Z] [-Headless]
                    [-Prefix DIR] [-BaseUrl URL] [-DryRun] [-Yes] [-Help]
+                   [-TrustedHome REPO] [-EnrollHome ADDRESS -Pin FINGERPRINT]
+-TrustedHome authorizes account inheritance, executable hooks and coding tool installs.
 Installs DIR\bin\orbist.exe under %LOCALAPPDATA%\Orbist by default.
 Alpha requires -Version vX.Y.Z or vX.Y.Z-alpha.N. -Yes skips confirmation. Use a releases base URL
 or set ORBIST_MANIFEST_URL to a trusted manifest.
@@ -133,7 +139,14 @@ try {
     }
     Write-Output "Installed $target"
     Write-Output "Add $($dir.FullName) to PATH to run orbist from your shell."
-    if ($Headless) { $quoted = $target.Replace("'", "''"); Write-Output "Start the coordinator with & '$quoted' --headless coordinator" "Start a worker with & '$quoted' --headless worker --join-file <PAIRING_TOKEN_FILE>" "Pair separately after startup." }
+    if ($TrustedHome) {
+        & $target --headless config apply --repo $TrustedHome --trust --inherit --install-tools
+        if ($LASTEXITCODE) { throw 'Orbist home setup failed' }
+    }
+    if ($EnrollHome) {
+        & $target --headless enroll --home $EnrollHome --pin $Pin
+        if ($LASTEXITCODE) { throw 'Enrollment failed' }
+    } elseif ($Headless) { $quoted = $target.Replace("'", "''"); Write-Output "Start the coordinator with & '$quoted' --headless coordinator" "Start a worker with & '$quoted' --headless worker --join-file <PAIRING_TOKEN_FILE>" "Pair separately after startup." }
 } finally {
     [Net.ServicePointManager]::SecurityProtocol = $protocol
     if ($stage) { [IO.File]::Delete($stage) }

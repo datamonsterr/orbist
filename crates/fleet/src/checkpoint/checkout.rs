@@ -281,13 +281,16 @@ fn scan(root: &Path) -> io::Result<Vec<Lease>> {
 #[must_use]
 pub struct Reservation {
     id: u64,
-    _owner: Option<File>,
+    owner: Option<File>,
     degraded: Option<String>,
 }
 
 impl Drop for Reservation {
     fn drop(&mut self) {
         orbist_trace::event!("checkout.released");
+        if let Some(owner) = self.owner.take() {
+            drop(owner.unlock());
+        }
         memory().retain(|(id, _)| *id != self.id);
     }
 }
@@ -391,7 +394,7 @@ fn acquire(
                 });
             let reservation = Reservation {
                 id,
-                _owner: owner,
+                owner,
                 degraded: degraded.map(|reason| {
                     format!(
                         "Checkout leases are unavailable ({reason}). Only this process is guarded."
@@ -528,8 +531,12 @@ mod tests {
         let live = scan(&leases).unwrap();
         assert_eq!(live.len(), 1);
         assert_eq!(live[0].path, work);
+        #[cfg(unix)]
+        let inherited_by_child = held.owner.as_ref().unwrap().try_clone().unwrap();
         drop(held);
         assert!(scan(&leases).unwrap().is_empty());
+        #[cfg(unix)]
+        drop(inherited_by_child);
         assert_eq!(
             fs::read_dir(&leases).unwrap().flatten().count(),
             1,

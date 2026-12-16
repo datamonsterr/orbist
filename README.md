@@ -131,6 +131,10 @@ Try the isolated local sample without credentials or live agent work (see [`docs
   ```
 - **Preview the GPUI interactive design**: open [`design/gpui-redesign/orbist.html`](./design/gpui-redesign/orbist.html) in a browser.
 
+### Configure accounts and machines
+
+[Orbist home](docs/orbist-home.md) lets managed accounts inherit a reviewed Git configuration. Start with `orbist --headless config diff --repo PATH`. Use `config migrate` to preview an existing agent-home checkout or local machine before importing it. Review local files for secrets before sharing.
+
 ### Debug a run
 
 Start `orbist --debug` for the desktop or `orbist --headless --debug coordinator` for a coordinator (`orbist-headless --debug coordinator` when built from source). Set `TRACE_ID` to the 32-character ID printed to stderr:

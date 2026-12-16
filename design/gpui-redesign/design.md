@@ -160,6 +160,8 @@ On a running task show provider start, progress and attempt history. Keep Stop r
 
 Separate what a machine may access from how much work it accepts. Show Dedicated, Balanced, Background and Paused with the recommended preset first. Keep build and agent concurrency, resource limits, power rules and operating hours under advanced controls.
 For each setting, show the effective tool, skill, environment reference or MCP revision, its source and where it runs. Mark pending changes while offline. Resolve conflicts with a comparison before applying either version.
+On the local coordinator, open **Health and history → Configuration** to compare desired and applied revisions per managed account for the selected project. Show drift and interrupted deployments separately. Offer Repair for missing managed files, Apply for a pending revision and Roll back when a previous snapshot exists. Leave edited files for review. Recheck after each action. Never show local recovery actions on a remote device.
+
 In the device detail show the active coordinator, standby readiness, last confirmed checkpoint and any voting-only witness. If no current standby can safely take over, show what is waiting and how to restore authority. Successful failover is quiet.
 
 ## Stage views and functions

@@ -130,6 +130,21 @@ class Installer(unittest.TestCase):
 
 
 class CleanHost(Installer):
+    @unittest.skipIf(WINDOWS, "Unix executable fixture")
+    def test_trusted_home_and_enrollment(self):
+        body = b'#!/bin/sh\nprintf "%s\\n" "$@" >> "$HOME/calls"\n'
+        manifest = self.manifest(self.release(body))
+        args = ("--yes", "--trusted-home", "a path", "--enroll-home", "127.0.0.1:1201")
+        self.assertNotEqual(self.install(*args, manifest=manifest).returncode, 0)
+        self.assertFalse(self.target.exists())
+        self.installed(self.install(*args, "--pin", "fingerprint", manifest=manifest), body)
+        self.assertEqual((self.root / "calls").read_text().splitlines(), [
+            "--headless", "config", "apply", "--repo", "a path", "--trust", "--inherit",
+            "--install-tools", "--headless", "enroll", "--home", "127.0.0.1:1201",
+            "--pin", "fingerprint",
+        ])
+
+
     def test_consent(self):
         manifest = self.manifest(self.release())
         dry = self.install("--dry-run", "--headless", manifest=manifest)

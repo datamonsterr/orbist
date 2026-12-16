@@ -2,6 +2,7 @@ use super::{deployment, home};
 use std::{collections::BTreeMap, fs, path::Path};
 
 const APPROVED: &str = "approved-home";
+const ANCESTORS: &str = ".orbist/approved-ancestors.json";
 const RECIPIENTS: &str = ".orbist/authorized-recipients.json";
 
 pub fn approve(
@@ -11,7 +12,29 @@ pub fn approve(
     recipients: &[String],
 ) -> Result<serde_json::Value, String> {
     orbist_trace::event!("home.approve");
+    let _lock = deployment::approval_lock(&data.join("deployments")).map_err(|e| e.to_string())?;
+    let mut ancestors = Vec::new();
+    if let Some(mut previous) = approved(data, None)? {
+        ancestors = take_ancestors(&mut previous)?;
+        let parent = deployment::input_revision(&previous)?;
+        if previous != *files {
+            ancestors.push(parent);
+            let next = deployment::input_revision(files)?;
+            if let Some(index) = ancestors.iter().position(|id| id == &next) {
+                ancestors.truncate(index);
+            }
+        }
+    }
     let mut snapshot = files.clone();
+    if snapshot
+        .insert(
+            ANCESTORS.into(),
+            serde_json::to_vec(&ancestors).map_err(|e| e.to_string())?,
+        )
+        .is_some()
+    {
+        return Err("reserved home path".into());
+    }
     if snapshot
         .insert(
             RECIPIENTS.into(),
@@ -61,6 +84,20 @@ pub fn shared(data: &Path, fingerprint: &str) -> Result<BTreeMap<String, String>
         .collect()
 }
 
+fn take_ancestors(files: &mut home::Files) -> Result<Vec<String>, String> {
+    orbist_trace::skip!("Legacy snapshots have no approval history");
+    match files.remove(ANCESTORS) {
+        Some(bytes) => serde_json::from_slice(&bytes).map_err(|_| "invalid home history".into()),
+        None => Ok(Vec::new()),
+    }
+}
+
+pub fn unpack(mut files: home::Files) -> Result<(tempfile::TempDir, Vec<String>), String> {
+    orbist_trace::skip!("Extract approval history before materializing private inputs");
+    let ancestors = take_ancestors(&mut files)?;
+    Ok((materialize(files)?, ancestors))
+}
+
 pub fn materialize(inputs: home::Files) -> Result<tempfile::TempDir, String> {
     orbist_trace::skip!("Temporary private inputs are validated again by the home loader");
     let root = tempfile::tempdir().map_err(|e| e.to_string())?;
@@ -82,9 +119,10 @@ pub fn inspect(
     action: &str,
 ) -> Result<Option<serde_json::Value>, String> {
     orbist_trace::skip!("Only configured homes generate a deployment event");
-    let Some(inputs) = approved(data, None)? else {
+    let Some(mut inputs) = approved(data, None)? else {
         return Ok(None);
     };
+    inputs.remove(ANCESTORS);
     let root = materialize(inputs)?;
     let plan = home::load(root.path(), target)?;
     let files = home::render(&plan, harness)?;

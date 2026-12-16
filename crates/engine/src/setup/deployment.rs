@@ -197,6 +197,77 @@ pub(super) fn current(store: &Path, home: &Path) -> io::Result<Option<BTreeMap<S
     Ok(Some(files))
 }
 
+pub(super) fn approval_lock(store: &Path) -> io::Result<fs::File> {
+    orbist_trace::skip!("Serializes reading and extending the approved home history");
+    storage::lock(&directory(&store.join("approval"), true)?)
+}
+
+pub(super) fn input_revision(files: &super::home::Files) -> Result<String, String> {
+    orbist_trace::skip!("Hash all approved inputs independently of the receiving account");
+    let hashes: BTreeMap<_, _> = files
+        .iter()
+        .map(|(name, bytes)| (name, digest(bytes)))
+        .collect();
+    serde_json::to_vec(&hashes)
+        .map(|bytes| digest(&bytes))
+        .map_err(|e| e.to_string())
+}
+
+pub struct SyncGuard {
+    _lock: fs::File,
+    path: std::path::PathBuf,
+    revision: String,
+}
+
+impl SyncGuard {
+    pub fn check(
+        store: &Path,
+        mut lineage: Vec<String>,
+        files: &super::home::Files,
+        allow_rollback: bool,
+    ) -> io::Result<Self> {
+        orbist_trace::skip!("Hold the sync lock through provisioning and approval");
+        let folder = directory(&store.join("sync"), true)?;
+        let lock = storage::lock(&folder)?;
+        let path = folder.join("applied.json");
+        lineage.push(input_revision(files).map_err(io::Error::other)?);
+        if lineage.iter().collect::<BTreeSet<_>>().len() != lineage.len() {
+            return Err(io::Error::other("repeated revision in home history"));
+        }
+        let last: Option<String> = if regular(&path)? && !allow_rollback {
+            Some(serde_json::from_slice(&fs::read(&path)?)?)
+        } else {
+            None
+        };
+        let mut revision = String::new();
+        let mut accepted = last.is_none();
+        for id in lineage {
+            if id.len() != 64 || !id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+                return Err(io::Error::other("invalid home ancestor"));
+            }
+            revision.push_str(&id);
+            revision = digest(revision.as_bytes());
+            accepted |= last.as_ref() == Some(&revision);
+        }
+        if !accepted {
+            return Err(io::Error::other(
+                "refusing older or unrelated home revision; use config sync --once --allow-rollback to accept it",
+            ));
+        }
+        Ok(Self {
+            _lock: lock,
+            path,
+            revision,
+        })
+    }
+
+    pub fn applied(&self) -> Result<(), String> {
+        orbist_trace::skip!("Persist the accepted home revision after deployment");
+        let bytes = serde_json::to_vec(&self.revision).map_err(|e| e.to_string())?;
+        storage::write(&self.path, &bytes, false).map_err(|e| e.to_string())
+    }
+}
+
 fn run(
     action: &str,
     store: &Path,

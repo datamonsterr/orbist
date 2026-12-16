@@ -99,6 +99,11 @@ pub(crate) struct Options {
     publish: bool,
     #[arg(help = "Check the approved branch once and exit", long)]
     once: bool,
+    #[arg(
+        help = "Allow an incoming rollback or fork during config sync --once",
+        long
+    )]
+    allow_rollback: bool,
     #[arg(help = "Emit compact JSON", long)]
     json: bool,
 }
@@ -122,6 +127,9 @@ pub(crate) async fn run(options: Options) -> io::Result<()> {
 impl Options {
     async fn execute(&self) -> Result<Value, String> {
         orbist_trace::skip!("The CLI records configuration requests without paths or content");
+        if self.allow_rollback && (self.action != Action::Sync || !self.once) {
+            return Err("--allow-rollback requires config sync --once".into());
+        }
         if self.action == Action::Migrate {
             if self.local {
                 eprintln!(
@@ -155,15 +163,7 @@ impl Options {
                 let result = crate::remote::pull_home(&data)
                     .await
                     .map_err(|e| e.to_string())
-                    .and_then(|files| {
-                        inherited::materialize(
-                            files
-                                .into_iter()
-                                .map(|(name, text)| (name, text.into_bytes()))
-                                .collect(),
-                        )
-                    })
-                    .and_then(|root| self.reconcile(root.path()));
+                    .and_then(|files| self.sync(files));
                 if self.once {
                     return result;
                 }
@@ -178,12 +178,25 @@ impl Options {
             if !self.trust {
                 return Err("follow requires --trust for future merged revisions".into());
             }
-            return git::follow(&self.repo, self.once, |root| self.reconcile(root));
+            return git::follow(&self.repo, self.once, |root| self.reconcile(root, None));
         }
-        self.reconcile(&self.repo)
+        self.reconcile(&self.repo, None)
     }
 
-    fn reconcile(&self, repo: &Path) -> Result<Value, String> {
+    fn sync(&self, files: std::collections::BTreeMap<String, String>) -> Result<Value, String> {
+        orbist_trace::skip!(
+            "The receiver checks history against captured inputs before provisioning"
+        );
+        let (root, ancestors) = inherited::unpack(
+            files
+                .into_iter()
+                .map(|(name, text)| (name, text.into_bytes()))
+                .collect(),
+        )?;
+        self.reconcile(root.path(), Some(ancestors))
+    }
+
+    fn reconcile(&self, repo: &Path, ancestors: Option<Vec<String>>) -> Result<Value, String> {
         orbist_trace::skip!("Validation and deployment record their own decisions");
         let target = home::Target {
             platform: std::env::consts::OS.into(),
@@ -226,6 +239,12 @@ impl Options {
             return Err("review diff and authorize the repository with --trust".into());
         }
         let (store, account) = paths()?;
+        let sync = ancestors
+            .map(|history| {
+                deployment::SyncGuard::check(&store, history, &inputs, self.allow_rollback)
+            })
+            .transpose()
+            .map_err(|e| e.to_string())?;
         let tools = if effective.tools.is_empty() {
             Value::Null
         } else {
@@ -255,6 +274,11 @@ impl Options {
                 &self.recipient,
             )?;
         }
+        if let Some(sync) = sync
+            && report["deployment"]["status"] == "applied"
+        {
+            sync.applied()?;
+        }
         if self.action == Action::Propose && self.publish {
             if !self.trust {
                 return Err("publishing from a checkout requires --trust".into());
@@ -262,5 +286,86 @@ impl Options {
             report["pr"] = git::propose(repo, &effective.revision, &inputs)?.into();
         }
         Ok(report)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::args::{Cli, Command};
+    use clap::Parser;
+
+    #[test]
+    fn sync_requires_a_descendant_after_the_first_legacy_snapshot() -> Result<(), String> {
+        let root = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let source = root.path().join("source");
+        let store = root.path().join("receiver");
+        let approve = |data: &Path, model: &str| {
+            let files = home::Files::from([(
+                ".orbist/config.toml".into(),
+                format!("version=1\n[defaults.settings]\nmodel='{model}'\n").into_bytes(),
+            )]);
+            inherited::approve(data, model, &files, &["peer".into()])?;
+            inherited::shared(data, "peer")
+        };
+        let options = |extra: &[&str]| {
+            let cli = Cli::try_parse_from(
+                ["orbist", "config", "sync", "--once", "--trust"]
+                    .iter()
+                    .chain(extra),
+            )
+            .map_err(|e| e.to_string())?;
+            let Command::Config(mut options) = cli.command else {
+                return Err("expected config".to_owned());
+            };
+            options.store = Some(store.clone());
+            Ok(options)
+        };
+        let sync = options(&[])?;
+        let mut first = approve(&source, "first")?;
+        first.retain(|path, _| path == ".orbist/config.toml");
+        sync.sync(first.clone())?;
+        sync.sync(first.clone())?;
+        approve(&source, "second")?;
+        let third = approve(&source, "third")?;
+        let config = store.join("logins/default/config.toml");
+        let original = std::fs::read(&config).map_err(|e| e.to_string())?;
+        std::fs::write(&config, "local edits").map_err(|e| e.to_string())?;
+        assert!(sync.sync(third.clone()).is_err());
+        std::fs::write(&config, original).map_err(|e| e.to_string())?;
+        sync.sync(first.clone())?;
+        sync.sync(third.clone())?;
+        let fork = root.path().join("fork");
+        approve(&fork, "first")?;
+        let other = approve(&fork, "other")?;
+        for rejected in [first.clone(), other] {
+            assert!(
+                sync.sync(rejected)
+                    .is_err_and(|error| error.contains("--allow-rollback"))
+            );
+        }
+        assert!(
+            std::fs::read_to_string(&config)
+                .map_err(|e| e.to_string())?
+                .contains("third")
+        );
+        let mut replay = approve(&source, "fourth")?;
+        replay.insert(
+            ".orbist/config.toml".into(),
+            first[".orbist/config.toml"].clone(),
+        );
+        assert!(
+            sync.sync(replay)
+                .is_err_and(|error| error.contains("repeated revision"))
+        );
+        options(&["--allow-rollback"])?.sync(first.clone())?;
+        sync.sync(first)?;
+        assert!(
+            std::fs::read_to_string(config)
+                .map_err(|e| e.to_string())?
+                .contains("first")
+        );
+        sync.sync(third)?;
+        Ok(())
     }
 }

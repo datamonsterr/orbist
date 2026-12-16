@@ -227,11 +227,16 @@ class OfflineQueueAndConversationTest {
         val coordinator = PhoneOutboxCoordinator(outbox, scope)
         runBlocking {
             outbox.recordVerifiedSession(auth())
+            outbox.enqueue("Uncertain ask", OutboxScope.Global)
+            outbox.enqueue("Refused ask", OutboxScope.Project("project/1"))
             outbox.enqueue("Waiting ask", OutboxScope.Project("project/1"))
-            val u = (outbox.enqueue("Uncertain ask", OutboxScope.Global) as EnqueueResult.Queued).entry
-            val d = outbox.beginNextSend(auth())
-            if (d is com.orbist.kit.BeginSendResult.Ready) {
-                // Waiting ask became Uncertain; let's verify we have 1 Uncertain + 1 Queued.
+            val d1 = outbox.beginNextSend(auth())
+            if (d1 is com.orbist.kit.BeginSendResult.Ready) {
+                outbox.finishDispatch(d1.dispatch.token, com.orbist.kit.DispatchOutcome.TransportLost)
+            }
+            val d2 = outbox.beginNextSend(auth())
+            if (d2 is com.orbist.kit.BeginSendResult.Ready) {
+                outbox.finishDispatch(d2.dispatch.token, com.orbist.kit.DispatchOutcome.Refused(com.orbist.kit.OutboxRefusalReason.Expired))
             }
             coordinator.refreshState()
         }
@@ -273,18 +278,19 @@ class OfflineQueueAndConversationTest {
         compose.waitForIdle()
         assertEquals(0, compose.onAllNodesWithTag("pending-asks").fetchSemanticsNodes().size)
 
-        // Back to Everything: test Copy and Discard confirmation.
+        // Back to Everything: Copy is offered ONLY for terminal Refused entries (never Queued/Uncertain).
         compose.onNodeWithTag("conversation-show-everything").performClick()
         compose.waitForIdle()
+        assertEquals(1, compose.onAllNodesWithTag("copy-ask").fetchSemanticsNodes().size)
         compose.onAllNodesWithTag("copy-ask")[0].performClick()
         until { copied != null }
-        assertEquals("Waiting ask", copied?.text)
+        assertEquals("Refused ask", copied?.text)
         assertEquals(OutboxScope.Project("project/1"), copied?.scope)
 
         // Discard opens confirmation warning before removing.
         compose.onAllNodesWithTag("discard-ask")[0].performClick()
         compose.onNodeWithTag("discard-ask-confirm").assertIsDisplayed().performClick()
-        until { coordinator.state.value.pending.size == 1 }
+        until { coordinator.state.value.pending.size == 2 }
     }
 
     @Test fun offlineRestartRehydratesProjectFilterAndCachedHistory() {
@@ -411,5 +417,117 @@ class OfflineQueueAndConversationTest {
         assertEquals("Existing all text\nMoonrise orphan", allDraft.text.text.toString())
         assertEquals(1, allDraft.photos.size)
         assertEquals("Harbor draft", harborDraft.text.text.toString())
+
+        // Repeated Copy tap does not append duplicate text.
+        applyRecoveredDraft(
+            draftStore = store,
+            homeKey = homeKey,
+            availableProjectIds = setOf("global", proj2.id),
+            recovered = RecoveredDraft("Moonrise orphan", OutboxScope.Project(proj1.id)),
+        )
+        assertEquals("Existing all text\nMoonrise orphan", allDraft.text.text.toString())
+    }
+
+    @Test
+    fun applyRecoveredDraftPreservesGlobalVsAllAndOfflineMissingBoard() {
+        val store = MessageDraftStore()
+        val homeKey = hostPin
+
+        // Global stays "global" even if availableProjectIds doesn't list "global".
+        val globalTarget = applyRecoveredDraft(
+            draftStore = store,
+            homeKey = homeKey,
+            availableProjectIds = setOf(proj1.id),
+            recovered = RecoveredDraft("Global ask", OutboxScope.Global),
+        )
+        assertEquals("global", globalTarget)
+        assertEquals("Global ask", store.forScope(homeKey, "global").text.text.toString())
+        assertEquals("", store.forScope(homeKey, null).text.text.toString())
+
+        // Temporary missing board offline (null availableProjectIds) does not treat project as removed.
+        val offlineTarget = applyRecoveredDraft(
+            draftStore = store,
+            homeKey = homeKey,
+            availableProjectIds = null,
+            recovered = RecoveredDraft("Project ask", OutboxScope.Project(proj1.id)),
+        )
+        assertEquals(proj1.id, offlineTarget)
+        assertEquals("Project ask", store.forScope(homeKey, proj1.id).text.text.toString())
+    }
+
+    @Test
+    fun pendingScopeCountAndConversationListAreScopedToProjectAndAllAggregates() {
+        val storage = FakeStorage()
+        val outbox = PhoneOutbox(hostPin, phonePin, storage)
+        val coordinator = PhoneOutboxCoordinator(outbox, scope)
+        runBlocking {
+            outbox.recordVerifiedSession(auth(projects = listOf(proj1, proj2)))
+            outbox.enqueue("Moonrise ask", OutboxScope.Project(proj1.id))
+            outbox.enqueue("Harbor ask", OutboxScope.Project(proj2.id))
+            outbox.enqueue("Global ask", OutboxScope.Global)
+            coordinator.refreshState()
+        }
+        val state = coordinator.state.value
+        assertEquals(1, state.pendingCountFor(OutboxScope.Project(proj1.id)))
+        assertEquals(1, state.pendingCountFor(OutboxScope.Project(proj2.id)))
+        assertEquals(1, state.pendingCountFor(OutboxScope.Global))
+        assertEquals(3, state.pendingCountFor(OutboxScope.All))
+
+        val session = PhoneSession(mac, { throw PhoneSocketEnded(null) }, scope, "1.0.0")
+        compose.setContent {
+            PhoneLook {
+                val baseFocus = rememberProjectFocus(session, state)
+                ConversationSheet(
+                    session = session,
+                    focus = ProjectFocus(baseFocus.board, baseFocus.pills, proj1.id, com.orbist.kit.PhoneProjectFocus.LetThrough(), {}, {}),
+                    frosted = false,
+                    onClose = {},
+                    outbox = coordinator,
+                )
+            }
+        }
+
+        compose.onNodeWithText("Moonrise ask").assertIsDisplayed()
+        compose.onNodeWithText("Harbor ask").assertDoesNotExist()
+        compose.onNodeWithText("Global ask").assertDoesNotExist()
+    }
+
+    @Test
+    fun refusedItemNamesCopyDestinationAndRemovedProjectNamesAllProjectsAndGlobalWarning() {
+        val storage = FakeStorage()
+        val outbox = PhoneOutbox(hostPin, phonePin, storage)
+        val coordinator = PhoneOutboxCoordinator(outbox, scope)
+        runBlocking {
+            outbox.recordVerifiedSession(auth(projects = listOf(proj1, proj2)))
+            outbox.enqueue("Moonrise orphan", OutboxScope.Project(proj1.id))
+            outbox.enqueue("Harbor expired", OutboxScope.Project(proj2.id))
+            val withoutProj1 = auth(projects = listOf(proj2))
+            outbox.recordVerifiedSession(withoutProj1)
+            val d1 = outbox.beginNextSend(withoutProj1)
+            if (d1 is com.orbist.kit.BeginSendResult.Ready) {
+                outbox.finishDispatch(d1.dispatch.token, com.orbist.kit.DispatchOutcome.Refused(com.orbist.kit.OutboxRefusalReason.Expired))
+            }
+            coordinator.refreshState()
+        }
+
+        val session = PhoneSession(mac, { throw PhoneSocketEnded(null) }, scope, "1.0.0")
+        compose.setContent {
+            PhoneLook {
+                val outboxState = coordinator.state.value
+                val focus = rememberProjectFocus(session, outboxState)
+                ConversationSheet(
+                    session = session,
+                    focus = focus,
+                    frosted = false,
+                    onClose = {},
+                    outbox = coordinator,
+                )
+            }
+        }
+
+        compose.onNodeWithTag("pending-asks").assertIsDisplayed()
+        compose.onAllNodesWithTag("pending-ask-reason")[0].assertTextContains("All projects draft", substring = true)
+        compose.onAllNodesWithTag("pending-ask-reason")[0].assertTextContains("Global", substring = true)
+        compose.onAllNodesWithTag("pending-ask-reason")[1].assertTextContains("${proj2.name} draft", substring = true)
     }
 }

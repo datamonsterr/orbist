@@ -54,6 +54,8 @@
     <string name="pending_reason_rejected">%1$s could not accept this request.</string>
     <string name="pending_retry">Retry</string>
     <string name="pending_copy_to_draft">Copy to draft</string>
+    <string name="pending_copy_destination_normal">Copy to draft adds these words to your %1$s draft.</string>
+    <string name="pending_copy_destination_removed">%1$s was removed. Copy to draft adds these words to your All projects draft. Nothing is sent. Once you can send again, messages from there go to Global.</string>
     <string name="pending_discard">Discard</string>
     <string name="pending_discard_confirm">Discard this entry locally? Work may already have started on %1$s.</string>
     <string name="pending_discard_keep">Keep</string>

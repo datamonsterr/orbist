@@ -88,4 +88,51 @@ class PhoneHomeOutboxPinTest {
         assertNotNull(home.outbox(session))
         assertEquals(2, calls.get())
     }
+
+    @Test fun delayedPhonePinDerivationDoesNotRestoreOutboxAfterForget() {
+        val started = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val home = PhoneHome(context, scope, "1.0.0") {
+            started.countDown()
+            release.await(5, TimeUnit.SECONDS)
+            "p".repeat(43)
+        }
+        val mac = JoinedMac(listOf("127.0.0.1:47623"), "h".repeat(43), "phone-1", "Studio")
+        home.openPairedForTest(mac)
+        drainMain()
+        assertTrue(started.await(2, TimeUnit.SECONDS))
+        val oldSession = (home.screen.value as PhoneHome.Screen.Joined).session
+
+        home.forget(mac.pin)
+        drainMain()
+        release.countDown()
+        drainMain()
+
+        assertNull(home.outbox(oldSession))
+        assertEquals(PhoneHome.Screen.Join, home.screen.value)
+    }
+
+    @Test fun delayedOldSessionRemovalDoesNotEvictNewSessionOnSamePin() {
+        val home = PhoneHome(context, scope, "1.0.0") { "p".repeat(43) }
+        val mac = JoinedMac(listOf("127.0.0.1:47623"), "h".repeat(43), "phone-1", "Studio")
+        home.openPairedForTest(mac)
+        drainMain()
+        val oldSession = (home.screen.value as PhoneHome.Screen.Joined).session
+        drainMain { home.outbox(oldSession) != null }
+
+        home.forget(mac.pin)
+        drainMain()
+        home.openPairedForTest(mac)
+        drainMain()
+        val newSession = (home.screen.value as PhoneHome.Screen.Joined).session
+        drainMain { home.outbox(newSession) != null }
+
+        // Delayed removal callback from the superseded session must be ignored.
+        oldSession.onRemoved?.invoke()
+        drainMain()
+
+        assertTrue(home.screen.value is PhoneHome.Screen.Joined)
+        assertEquals(newSession, (home.screen.value as PhoneHome.Screen.Joined).session)
+        assertNotNull(home.outbox(newSession))
+    }
 }

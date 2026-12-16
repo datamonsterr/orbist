@@ -7,6 +7,7 @@ import com.orbist.kit.OutboxSnapshot
 import com.orbist.kit.OutboxStorage
 import com.orbist.kit.PhoneJson
 import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
@@ -170,7 +171,11 @@ class PhoneOutboxStore(
             throw IOException("The outbox record could not be saved")
         }
         try {
-            staged.writeBytes(sealed)
+            FileOutputStream(staged).use { out ->
+                out.write(sealed)
+                out.flush()
+                out.fd.sync()
+            }
         } catch (_: Exception) {
             staged.delete()
             throw IOException("The outbox record could not be saved")
@@ -196,7 +201,11 @@ class PhoneOutboxStore(
 
         // Record revocation/purge before deleting data so an interrupted wipe completes on next read.
         try {
-            purging.writeText("1")
+            FileOutputStream(purging).use { out ->
+                out.write("1".toByteArray())
+                out.flush()
+                out.fd.sync()
+            }
         } catch (_: Exception) {
             throw IOException("Outbox purge failed")
         }

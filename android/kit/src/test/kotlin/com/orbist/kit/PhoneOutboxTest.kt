@@ -215,9 +215,9 @@ class PhoneOutboxTest {
         outbox.enqueue("in flight", OutboxScope.Global)
         val d1 = (outbox.beginNextSend(auth) as BeginSendResult.Ready).dispatch
 
-        // Purge happens while dispatch is in flight
+        // Purge happens while dispatch is in flight; explicit rePair starts a fresh session.
         outbox.purge()
-        outbox.recordVerifiedSession(authority(pairing = newPairingId))
+        outbox.rePair(authority(pairing = newPairingId))
         val e2 = (outbox.enqueue("new ask", OutboxScope.Global) as EnqueueResult.Queued).entry
 
         // Late finish from old dispatch must be ignored
@@ -609,5 +609,153 @@ class PhoneOutboxTest {
         assertFalse(outbox.state().offlineQueueAllowed)
         val enq = outbox.enqueue("Should be rejected", OutboxScope.Global)
         assertTrue(enq is EnqueueResult.Rejected)
+    }
+
+    @Test fun purgeClosesInstanceSoDelayedMutationsCannotResurrectData() = runTest {
+        val storage = FakeOutboxStorage()
+        val io = StandardTestDispatcher(testScheduler)
+        val outbox = PhoneOutbox(hostPin, phonePin, storage, ioDispatcher = io)
+        outbox.recordVerifiedSession(authority())
+        val queued = (outbox.enqueue("Keep secret", OutboxScope.Global) as EnqueueResult.Queued).entry
+        outbox.cacheRounds(OutboxScope.Global, listOf(CachedConversationRound("r1", 10L, "u", "r")))
+
+        val purged = outbox.purge()
+        assertFalse(purged.lockedOrCorrupt)
+        assertTrue(purged.pending.isEmpty())
+        // Idempotent purge.
+        val purgedAgain = outbox.purge()
+        assertFalse(purgedAgain.lockedOrCorrupt)
+
+        // Delayed callbacks on the purged instance must fail closed and never write to disk.
+        val lateAuth = outbox.recordVerifiedSession(authority())
+        assertNull(lateAuth.pairingId)
+        assertFalse(lateAuth.offlineQueueAllowed)
+        assertTrue(outbox.cacheRounds(OutboxScope.Global, listOf(CachedConversationRound("r2", 20L, "late", "late"))).isEmpty())
+        assertTrue(outbox.enqueue("late ask", OutboxScope.Global) is EnqueueResult.Rejected)
+        assertTrue(outbox.beginNextSend(authority()) is BeginSendResult.NotAllowed)
+        assertNull(outbox.copyToDraft(queued.id))
+        assertFalse(outbox.discard(queued.id))
+        assertEquals(OutboxReadResult.Missing, storage.read(hostPin, phonePin))
+    }
+
+    @Test fun purgePreventsResurrectionEvenWhenDeleteFailsAndOldInstanceCannotCorruptFreshInstall() = runTest {
+        val storage = FakeOutboxStorage()
+        val io = StandardTestDispatcher(testScheduler)
+        val oldOutbox = PhoneOutbox(hostPin, phonePin, storage, ioDispatcher = io)
+        oldOutbox.recordVerifiedSession(authority())
+        oldOutbox.enqueue("Old ask", OutboxScope.Global)
+
+        // Simulate delete failure during purge.
+        val failingStorage = object : OutboxStorage by storage {
+            var failDelete = true
+            override suspend fun delete(hostPin: String, phonePin: String) {
+                if (failDelete) throw java.io.IOException("disk busy")
+                storage.delete(hostPin, phonePin)
+            }
+        }
+        val lockedOutbox = PhoneOutbox(hostPin, phonePin, failingStorage, ioDispatcher = io)
+        lockedOutbox.recordVerifiedSession(authority())
+        val purged = lockedOutbox.purge()
+        assertTrue(purged.lockedOrCorrupt)
+        failingStorage.failDelete = false
+
+        // Even after delete would succeed, the closed instance cannot be resurrected by delayed callbacks.
+        lockedOutbox.recordVerifiedSession(authority())
+        assertTrue(lockedOutbox.cacheRounds(OutboxScope.Global, listOf(CachedConversationRound("r1", 1L, "u", "r"))).isEmpty())
+        assertTrue(lockedOutbox.enqueue("Should fail", OutboxScope.Global) is EnqueueResult.Rejected)
+
+        // Fresh install / new instance on same storage; stale oldOutbox callbacks must not touch it.
+        oldOutbox.purge()
+        val freshOutbox = PhoneOutbox(hostPin, phonePin, storage, ioDispatcher = io)
+        freshOutbox.recordVerifiedSession(authority(pairing = newPairingId))
+        val freshEntry = (freshOutbox.enqueue("Fresh ask", OutboxScope.Global) as EnqueueResult.Queued).entry
+
+        oldOutbox.recordVerifiedSession(authority(pairing = pairingId))
+        oldOutbox.cacheRounds(OutboxScope.Global, listOf(CachedConversationRound("stale", 2L, "stale", "stale")))
+        assertEquals(listOf(freshEntry), freshOutbox.pending())
+        assertTrue(freshOutbox.cachedRounds(OutboxScope.Global).isEmpty())
+    }
+
+    @Test fun cacheRoundsRequiresBoundPairingAndUnblockedIdentity() = runTest {
+        val storage = FakeOutboxStorage()
+        val outbox = PhoneOutbox(hostPin, phonePin, storage, ioDispatcher = StandardTestDispatcher(testScheduler))
+
+        // Unbound instance must not cache rounds.
+        assertTrue(outbox.cacheRounds(OutboxScope.Global, listOf(CachedConversationRound("r1", 1L, "u", "r"))).isEmpty())
+        assertEquals(OutboxReadResult.Missing, storage.read(hostPin, phonePin))
+
+        // Identity-blocked instance must not cache rounds.
+        outbox.recordVerifiedSession(authority())
+        outbox.onIdentityChanged()
+        assertTrue(outbox.cacheRounds(OutboxScope.Global, listOf(CachedConversationRound("r2", 2L, "u", "r"))).isEmpty())
+        assertTrue(outbox.cachedRounds(OutboxScope.Global).isEmpty())
+    }
+
+    @Test fun verifiedReadOnlyDowngradeTurnsQueuedAndUncertainIntoTerminalRevokedAcrossRestart() = runTest {
+        val storage = FakeOutboxStorage()
+        val io = StandardTestDispatcher(testScheduler)
+        val outbox = PhoneOutbox(hostPin, phonePin, storage, ioDispatcher = io)
+        val full = authority(fullAccess = true)
+        outbox.recordVerifiedSession(full)
+        val e1 = (outbox.enqueue("First ask", OutboxScope.Global) as EnqueueResult.Queued).entry
+        val e2 = (outbox.enqueue("Second ask", OutboxScope.Global) as EnqueueResult.Queued).entry
+
+        val d1 = (outbox.beginNextSend(full) as BeginSendResult.Ready).dispatch
+        outbox.finishDispatch(d1.token, DispatchOutcome.TransportLost)
+
+        // Verified welcome downgrades access to read-only.
+        val readOnly = authority(fullAccess = false)
+        val downgraded = outbox.recordVerifiedSession(readOnly)
+        assertFalse(downgraded.offlineQueueAllowed)
+        assertEquals(OutboxEntryStatus.Refused(OutboxRefusalReason.Revoked), downgraded.pending[0].status)
+        assertEquals(OutboxEntryStatus.Refused(OutboxRefusalReason.Revoked), downgraded.pending[1].status)
+
+        // Restart and regain full access: revoked entries never auto-forward or retry, only Copy to draft.
+        val restarted = PhoneOutbox(hostPin, phonePin, storage, ioDispatcher = io)
+        val restoredFull = restarted.recordVerifiedSession(full)
+        assertTrue(restoredFull.offlineQueueAllowed)
+        assertTrue(restarted.beginNextSend(full) is BeginSendResult.None)
+        assertTrue(restarted.beginRetry(e1.id, full) is BeginSendResult.NotAllowed)
+        assertEquals("First ask", restarted.copyToDraft(e1.id)?.text)
+        assertEquals("Second ask", restarted.copyToDraft(e2.id)?.text)
+    }
+
+    @Test fun missingCapabilitiesHoldQueuedAsksWithoutRevoking() = runTest {
+        val storage = FakeOutboxStorage()
+        val io = StandardTestDispatcher(testScheduler)
+        val outbox = PhoneOutbox(hostPin, phonePin, storage, ioDispatcher = io)
+        val full = authority(fullAccess = true)
+        outbox.recordVerifiedSession(full)
+        val e1 = (outbox.enqueue("Hold while unsupported", OutboxScope.Global) as EnqueueResult.Queued).entry
+
+        // Full access, but capabilities rolled back / missing.
+        val unsupported = authority(fullAccess = true, capabilities = emptySet())
+        val held = outbox.recordVerifiedSession(unsupported)
+        assertFalse(held.offlineQueueAllowed)
+        assertEquals(OutboxEntryStatus.Queued, held.pending.single().status)
+
+        // When capabilities return, it drains normally.
+        outbox.recordVerifiedSession(full)
+        val ready = outbox.beginNextSend(full) as BeginSendResult.Ready
+        assertEquals(e1.id, ready.dispatch.entry.id)
+    }
+
+    @Test fun copyToDraftOnlyAllowedForRefusedEntries() = runTest {
+        val storage = FakeOutboxStorage()
+        val outbox = PhoneOutbox(hostPin, phonePin, storage, ioDispatcher = StandardTestDispatcher(testScheduler))
+        val full = authority()
+        outbox.recordVerifiedSession(full)
+        val e1 = (outbox.enqueue("Will be uncertain", OutboxScope.Global) as EnqueueResult.Queued).entry
+        val e2 = (outbox.enqueue("Will be refused", OutboxScope.Global) as EnqueueResult.Queued).entry
+        val e3 = (outbox.enqueue("Still queued", OutboxScope.Global) as EnqueueResult.Queued).entry
+
+        val d1 = (outbox.beginNextSend(full) as BeginSendResult.Ready).dispatch
+        outbox.finishDispatch(d1.token, DispatchOutcome.TransportLost)
+        val d2 = (outbox.beginNextSend(full) as BeginSendResult.Ready).dispatch
+        outbox.finishDispatch(d2.token, DispatchOutcome.Refused(OutboxRefusalReason.Expired))
+
+        assertNull(outbox.copyToDraft(e1.id))
+        assertEquals(RecoveredDraft("Will be refused", OutboxScope.Global), outbox.copyToDraft(e2.id))
+        assertNull(outbox.copyToDraft(e3.id))
     }
 }

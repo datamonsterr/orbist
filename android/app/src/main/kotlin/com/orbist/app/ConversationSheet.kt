@@ -289,6 +289,7 @@ fun ConversationSheet(
                     busy = busy,
                     compactSearch = compactSearch,
                     outboxState = outboxState,
+                    boardFresh = boardFresh,
                     canRetry = reach == PhoneReach.InReach && boardFresh && outboxState?.identityBlocked != true,
                     onRetry = { id -> outbox?.let { scope.launch { it.retry(id, session) } } },
                     onCopy = { id ->
@@ -323,6 +324,7 @@ private fun Everything(
     busy: Boolean,
     compactSearch: Boolean,
     outboxState: OutboxState?,
+    boardFresh: Boolean,
     canRetry: Boolean,
     onRetry: (String) -> Unit,
     onCopy: (String) -> Unit,
@@ -398,7 +400,7 @@ private fun Everything(
             ),
             verticalArrangement = Arrangement.spacedBy(PhoneTheme.space4),
         ) {
-            val pending = outboxState?.pending.orEmpty()
+            val pending = outboxState?.pendingFor(OutboxScope.fromProjectId(focus.focus)).orEmpty()
             if (pending.isNotEmpty() && query.isBlank()) {
                 item(key = "pending-asks") {
                     PendingAsksSection(
@@ -406,6 +408,7 @@ private fun Everything(
                         pending = pending,
                         focus = focus,
                         outboxState = outboxState,
+                        boardFresh = boardFresh,
                         canRetry = canRetry,
                         onRetry = onRetry,
                         onCopy = onCopy,
@@ -635,6 +638,7 @@ private fun PendingAsksSection(
     pending: List<OutboxEntry>,
     focus: ProjectFocus,
     outboxState: OutboxState?,
+    boardFresh: Boolean,
     canRetry: Boolean,
     onRetry: (String) -> Unit,
     onCopy: (String) -> Unit,
@@ -664,6 +668,11 @@ private fun PendingAsksSection(
                 modifier = Modifier.testTag("pending-asks-count"),
             )
         }
+        val verifiedProjectIds = when {
+            boardFresh && focus.board != null -> focus.board.projects.mapTo(HashSet()) { it.id }
+            outboxState != null && outboxState.lastContactAtMs != null -> outboxState.projects.mapTo(HashSet()) { it.id }
+            else -> null
+        }
         for (entry in pending) {
             val scopeName = when (val s = entry.scope) {
                 OutboxScope.All -> PhoneMessages.`shellProjectAll`()
@@ -673,6 +682,12 @@ private fun PendingAsksSection(
                         ?: outboxState?.projects?.firstOrNull { it.id == s.projectId }?.name
                         ?: s.projectId
             }
+            val entryStatus = entry.status
+            val entryScope = entry.scope
+            val projectRemoved = entryStatus is OutboxEntryStatus.Refused && (
+                entryStatus.reason == OutboxRefusalReason.ProjectMissing ||
+                    (entryScope is OutboxScope.Project && verifiedProjectIds != null && entryScope.projectId !in verifiedProjectIds)
+                )
             val isDanger = entry.status is OutboxEntryStatus.Refused
             val statusLabel = when (val st = entry.status) {
                 OutboxEntryStatus.Queued -> stringResource(R.string.pending_status_queued)
@@ -686,14 +701,19 @@ private fun PendingAsksSection(
             val reasonText = when (val st = entry.status) {
                 OutboxEntryStatus.Queued -> stringResource(R.string.pending_reason_queued, hostName)
                 OutboxEntryStatus.Uncertain -> stringResource(R.string.pending_reason_uncertain)
-                is OutboxEntryStatus.Refused -> when (st.reason) {
-                    OutboxRefusalReason.Expired -> stringResource(R.string.pending_reason_expired, hostName)
-                    OutboxRefusalReason.Revoked -> stringResource(R.string.pending_reason_revoked)
-                    OutboxRefusalReason.HomeChanged -> stringResource(R.string.pending_reason_home_changed, hostName)
-                    OutboxRefusalReason.Superseded -> stringResource(R.string.pending_reason_superseded)
-                    OutboxRefusalReason.Invalid -> stringResource(R.string.pending_reason_invalid)
-                    OutboxRefusalReason.ProjectMissing -> stringResource(R.string.pending_reason_project_missing, hostName)
-                    OutboxRefusalReason.Rejected -> stringResource(R.string.pending_reason_rejected, hostName)
+                is OutboxEntryStatus.Refused -> if (projectRemoved) {
+                    stringResource(R.string.pending_copy_destination_removed, scopeName)
+                } else {
+                    val base = when (st.reason) {
+                        OutboxRefusalReason.Expired -> stringResource(R.string.pending_reason_expired, hostName)
+                        OutboxRefusalReason.Revoked -> stringResource(R.string.pending_reason_revoked)
+                        OutboxRefusalReason.HomeChanged -> stringResource(R.string.pending_reason_home_changed, hostName)
+                        OutboxRefusalReason.Superseded -> stringResource(R.string.pending_reason_superseded)
+                        OutboxRefusalReason.Invalid -> stringResource(R.string.pending_reason_invalid)
+                        OutboxRefusalReason.ProjectMissing -> stringResource(R.string.pending_reason_project_missing, hostName)
+                        OutboxRefusalReason.Rejected -> stringResource(R.string.pending_reason_rejected, hostName)
+                    }
+                    "$base ${stringResource(R.string.pending_copy_destination_normal, scopeName)}"
                 }
             }
             val shape = RoundedCornerShape(PhoneTheme.controlRadius)
@@ -793,18 +813,20 @@ private fun PendingAsksSection(
                                 Text(retryLabel, style = PhoneFonts.caption, color = palette.onAccent)
                             }
                         }
-                        val copyLabel = stringResource(R.string.pending_copy_to_draft)
-                        Box(
-                            Modifier.heightIn(min = 48.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .border(1.dp, palette.line, RoundedCornerShape(8.dp))
-                                .clickable(role = Role.Button) { onCopy(entry.id) }
-                                .padding(horizontal = 12.dp)
-                                .testTag("copy-ask")
-                                .semantics { contentDescription = copyLabel },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(copyLabel, style = PhoneFonts.caption, color = palette.text)
+                        if (entry.status is OutboxEntryStatus.Refused) {
+                            val copyLabel = stringResource(R.string.pending_copy_to_draft)
+                            Box(
+                                Modifier.heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .border(1.dp, palette.line, RoundedCornerShape(8.dp))
+                                    .clickable(role = Role.Button) { onCopy(entry.id) }
+                                    .padding(horizontal = 12.dp)
+                                    .testTag("copy-ask")
+                                    .semantics { contentDescription = copyLabel },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(copyLabel, style = PhoneFonts.caption, color = palette.text)
+                            }
                         }
                         val discardLabel = stringResource(R.string.pending_discard)
                         Box(

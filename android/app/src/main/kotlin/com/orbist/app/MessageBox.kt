@@ -450,7 +450,7 @@ fun MessageBox(
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 val openConversationLabel = stringResource(R.string.open_conversation)
-                val pendingCount = outboxState?.pendingActionCount ?: 0
+                val pendingCount = outboxState?.pendingCountFor(OutboxScope.fromProjectId(focus)) ?: 0
                 val openConversationDescription = if (pendingCount > 0) {
                     "$openConversationLabel, ${androidx.compose.ui.res.pluralStringResource(R.plurals.pending_asks_badge, pendingCount, pendingCount)}"
                 } else {

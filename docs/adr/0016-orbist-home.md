@@ -19,3 +19,5 @@ A second writable sync store needs cross-store conflict resolution and weakens r
 ## Consequences
 
 Offline operation requires retained snapshots and separate release and application records. Rollback restores local managed files and leaves Git history intact. A permanent reversal uses a reviewed revert. A changed user file blocks replacement. Imported scripts remain inert until separately authorized.
+
+Trusting a home (`--trusted-home`, `--trust`) is one grant. It covers hooks, MCP entries, tool installs, inheritance and every later `follow` or `sync` revision. Anyone who can push to the home's `main` therefore controls the executables that run for every managed account, and hook and MCP executables resolve through `PATH`. Sync refuses an older or forged snapshot through a per-peer sequence, so a stale paired home cannot reintroduce an earlier revision.

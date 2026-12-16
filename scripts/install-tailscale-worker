@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# Fresh, dedicated Linux hosts only. Configure docs/tailscale-worker.md first.
+set +ax
+set -euo pipefail
+export LC_ALL=C
+
+die() { echo "Worker setup failed. $*" >&2; exit 1; }
+
+(( $# == 0 )) || die "Use no arguments. Supply the auth key at the prompt or on stdin."
+[[ $(id -u) == 0 ]] || die "Run as root."
+for cmd in getent jq systemctl timeout useradd; do
+    command -v "$cmd" >/dev/null || die "Install $cmd first."
+done
+
+require_absent() {
+    local rc=0
+    getent "$1" coder >/dev/null || rc=$?
+    (( rc == 2 )) || die "Cannot confirm coder is absent from $1. Use a fresh worker."
+}
+require_absent passwd
+require_absent group
+[[ ! -e /home/coder && ! -L /home/coder ]] || die "Refusing existing /home/coder."
+
+if ! command -v tailscale >/dev/null; then
+    command -v tailscaled >/dev/null && die "Found tailscaled without its CLI. Inspect installation."
+    installer=$(mktemp)
+    trap 'rm -f "$installer"' EXIT
+    curl -qfsSL --proto "=https" --max-time 60 https://tailscale.com/install.sh -o "$installer" ||
+        die "Check curl, CA certificates and network access."
+    timeout 600 sh "$installer" </dev/null || die "Inspect Tailscale installation."
+    rm -f "$installer"
+    trap - EXIT
+fi
+
+ts() { timeout -k 5 75 tailscale "$@"; }
+timeout 60 systemctl enable --now tailscaled </dev/null || die "Check systemctl status tailscaled."
+ts status --json | jq -se 'length == 1 and (.[0] |
+    .BackendState == "NeedsLogin" and .CurrentTailnet == null and (.Self.ID // "") == "")' >/dev/null ||
+    die "Expected a fresh daemon. Inspect tailscale status."
+ts switch --list --json | jq -se '. == [[]]' >/dev/null ||
+    die "Cannot confirm empty profile list. Inspect tailscale switch --list and CLI version."
+
+unset worker_key
+echo "Confirm restrictive tailnet policy first. Enter one-off tag:worker auth key:" >&2
+IFS= read -rst 120 worker_key || [[ $? == 1 && -n ${worker_key:-} ]] || die "Missing key or input timeout."
+echo >&2
+[[ $worker_key =~ ^tskey-auth-[[:alnum:]_-]+$ ]] || die "Expected a Tailscale auth key."
+
+# Suppress CLI diagnostics during authentication, including on invalid input.
+if ! printf '%s\n' "$worker_key" | ts up --auth-key=file:/dev/stdin --ssh=false --timeout=60s &>/dev/null; then
+    die "Enrollment failed or timed out. Check key, approval and network. Inspect Machines before retrying."
+fi
+unset worker_key
+address=$(ts status --json | jq -ser 'select(length == 1) | .[0] |
+    select(.BackendState == "Running" and .Self.Online == true and .Self.Tags == ["tag:worker"]) |
+    .Self.TailscaleIPs[0] | select(type == "string" and length > 0)') ||
+    die "Expected online node with only tag:worker. Remove unexpected device in Machines."
+
+useradd -m -U -d /home/coder -s /bin/bash coder || die "Inspect coder account and home."
+[[ $(id -u coder) =~ ^[1-9][0-9]*$ && $(id -Gn coder) == coder ]] || die "Inspect coder privileges."
+if command -v sudo >/dev/null; then
+    rc=0
+    rights=$(sudo -n -l -U coder 2>&1) || rc=$?
+    if (( rc > 1 )) || [[ ! $rights =~ ^"User coder is not allowed to run sudo on "[[:alnum:]_.-]+\.$ ]]; then
+        die "Cannot confirm coder lacks sudo privileges. Inspect sudoers."
+    fi
+fi
+ts set --ssh || die "Check tailscale status and SSH policy. Verify SSH state on worker."
+echo "From the authorized controller run ssh coder@$address"

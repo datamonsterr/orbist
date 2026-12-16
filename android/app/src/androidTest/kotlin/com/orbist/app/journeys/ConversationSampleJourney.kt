@@ -1,5 +1,6 @@
 package com.orbist.app.journeys
 
+import android.graphics.Rect
 import android.view.KeyEvent
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -19,6 +20,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.UiDevice
 import com.orbist.app.JoinedStore
 import com.orbist.app.MainActivity
 import com.orbist.app.PhoneKeys
@@ -45,6 +47,11 @@ import java.security.KeyStore
  * Run: `adb shell am instrument -w -e class com.orbist.app.journeys.ConversationSampleJourney
  * dev.orbist.android.test/androidx.test.runner.AndroidJUnitRunner` on an emulator with the app's data cleared.
  *
+ * The landscape case, `searchStaysAboveTheKeyboardOnItsSide`, turns the phone itself and turns it upright again in a
+ * `finally`, so it runs with the others. To run it alone, at the compact 640 by 360 dp landscape window and at both text
+ * sizes, set `adb shell settings put system font_scale 1.0` (then `1.35`) and add
+ * `-e method searchStaysAboveTheKeyboardOnItsSide` to the command above; put `font_scale` back to 1.0 afterwards.
+ *
  * Each case stands alone. The sample outlives the Activity the rule recreates for every case, so a case starts by
  * leaving any sample still open, with its keyboard and sheets put away, and opening a new one; and it ends by leaving
  * it again. A joined computer stops every case before the sample opens, so no case can reach a real home.
@@ -54,6 +61,7 @@ class ConversationSampleJourney {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
 
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val device = UiDevice.getInstance(instrumentation)
     private val photo = hasTestTag("card-sample-photo")
 
     @Before fun openSample() {
@@ -158,6 +166,111 @@ class ConversationSampleJourney {
         waitFor("the answered question to leave") { !exists(photo) }
     }
 
+    /**
+     * On its side the keyboard leaves a short room above it. While typing a search there, the field and its clear button
+     * show whole, inside the sheet and above the keyboard's own window, at a full tap size, and the result shows below
+     * them; real taps on the screen focus the field and clear it. Bounds are the screen's, read through accessibility from
+     * the sheet's window and the input method's window, so the sheet's own window offset, a cutout or the density
+     * cannot fake a pass.
+     */
+    @Test fun searchStaysAboveTheKeyboardOnItsSide() {
+        try {
+            device.setOrientationLeft()
+            waitFor("the window on its side") {
+                val decor = compose.activity.window.decorView
+                device.displayWidth > device.displayHeight && compose.runOnUiThread { decor.width > decor.height }
+            }
+            waitFor("the sample on its side") { exists(hasTestTag("open-conversation")) }
+            compose.onNodeWithTag("open-conversation").performClick()
+            waitFor("Conversation on its side") { exists(hasTestTag("conversation-sheet")) }
+
+            // The field shows before the keyboard does; a finger on its middle brings the keyboard up.
+            val field = waitForShown("the search field before the keyboard") { shown("conversation-search") }
+            device.click(field.centerX(), field.centerY())
+            waitFor("the keyboard for the search") { CardNodes.keyboard(instrumentation)?.isEmpty == false }
+
+            instrumentation.sendStringSync("nova")
+            waitFor("the typed search") { fieldText("conversation-search") == "nova" }
+            // No sample round holds "nova", so the result is the no-matches line.
+            waitFor("the search's result") { exists(hasTestTag("conversation-no-matches")) }
+            val clear = roomAboveKeyboard()
+
+            // A finger on the clear button's middle empties the search, with the keyboard still up.
+            device.click(clear.centerX(), clear.centerY())
+            waitFor("Clear to empty the search") { fieldText("conversation-search") == "" }
+            waitFor("the result for nothing to go") { !exists(hasTestTag("conversation-no-matches")) }
+            assertFalse("Clear leaves with the words", exists(hasTestTag("conversation-clear-search")))
+        } finally {
+            runCatching { device.setOrientationNatural() }
+            runCatching { device.unfreezeRotation() }
+            runCatching { waitFor("the window upright again") { device.displayWidth < device.displayHeight } }
+        }
+    }
+
+    /**
+     * Waits until, with the keyboard up, the search field and its clear button show whole inside the sheet above the
+     * keyboard's window, the clear button is a full tap target, and the result's top shows above the keyboard, and all of
+     * it holds still between two reads; returns the clear button's place on the screen. On a timeout the failure names
+     * every part that missed.
+     */
+    private fun roomAboveKeyboard(): Rect {
+        val density = instrumentation.targetContext.resources.displayMetrics.density
+        val target = (TAP_DP * density).toInt()
+        var problems = listOf<String>()
+        var clear: Rect? = null
+        var before: List<Rect?> = emptyList()
+        try {
+            compose.waitUntil(WAIT_MS) {
+                val nodes = CardNodes.read(instrumentation)
+                val keyboard = CardNodes.keyboard(instrumentation)?.takeIf { !it.isEmpty }
+                val sheet = nodes.firstOrNull { it.id == "conversation-sheet" }?.bounds
+                val found = mutableListOf<String>()
+                if (keyboard == null) found += "the keyboard is down"
+                if (sheet == null) found += "the sheet is gone"
+                fun whole(tag: String, tap: Boolean): Rect? {
+                    val node = nodes.firstOrNull { it.id == tag }
+                    val size = runCatching { compose.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().size }.getOrNull()
+                    val shown = node?.bounds
+                    when {
+                        node == null || size == null || shown == null || !node.visible || shown.isEmpty -> found += "$tag does not show"
+                        shown.height() < size.height - 1 || shown.width() < size.width - 1 ->
+                            found += "$tag shows ${shown.height()} of ${size.height} px tall and ${shown.width()} of ${size.width} px wide"
+                        sheet != null && !sheet.contains(shown) -> found += "$tag at $shown leaves the sheet at $sheet"
+                        keyboard != null && shown.bottom > keyboard.top -> found += "$tag foot ${shown.bottom} is behind the keyboard's top ${keyboard.top}"
+                        tap && minOf(shown.width(), shown.height()) < target - 1 -> found += "$tag is ${shown.width()} by ${shown.height()} px, under $TAP_DP dp"
+                        else -> return shown
+                    }
+                    return null
+                }
+                val search = whole("conversation-search", tap = false)
+                clear = whole("conversation-clear-search", tap = true)
+                val result = nodes.firstOrNull { it.id == "conversation-no-matches" }?.bounds
+                // Two reads alike, so the keyboard's slide and the sheet's fit are over before a finger presses Clear.
+                val now = listOf(keyboard, sheet, search, clear, result)
+                if (now != before) found += "the sheet is still moving"
+                before = now
+                val room = if (result == null || keyboard == null || sheet == null) 0
+                    else minOf(result.bottom, keyboard.top) - maxOf(result.top, sheet.top)
+                if (room < minOf(target, result?.height() ?: target)) found += "the result shows ${maxOf(room, 0)} px above the keyboard"
+                problems = found
+                found.isEmpty()
+            }
+        } catch (error: ComposeTimeoutException) {
+            throw AssertionError("On its side with the keyboard up the search must stay usable: ${problems.joinToString("; ")}", error)
+        }
+        return clear ?: throw AssertionError("The clear button never showed")
+    }
+
+    /** A tagged node's place on the screen, from the accessibility tree, when it shows. */
+    private fun shown(tag: String): Rect? =
+        CardNodes.read(instrumentation).firstOrNull { it.id == tag && it.visible && !it.bounds.isEmpty }?.bounds
+
+    private fun waitForShown(what: String, place: () -> Rect?): Rect {
+        var found: Rect? = null
+        waitFor(what) { place()?.also { found = it } != null }
+        return found!!
+    }
+
     private fun send(words: String) {
         compose.onNodeWithTag("message-input").performTextInput(words)
         compose.onNodeWithTag("send-button").performClick()
@@ -256,6 +369,8 @@ class ConversationSampleJourney {
         const val WAIT_MS = 15_000L
         /** How long one Back waits for a sheet to slide away before the next press. */
         const val SHEET_MS = 3_000L
+        /** Android's least tap target (design/gpui-redesign/design.md, "Home and scope"). */
+        const val TAP_DP = 48
         val SHEETS = listOf("conversation-sheet", "filter-sheet", "settings-sheet")
         const val PHOTO_TITLE = "Pick the photo for the garden club’s home page"
         const val SAMPLE_REPLY = "This is a sample, so your message stayed on this phone."

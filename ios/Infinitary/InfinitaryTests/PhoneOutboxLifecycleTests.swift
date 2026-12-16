@@ -28,14 +28,17 @@ import XCTest
     override func setUpWithError() throws {
         #if !targetEnvironment(simulator)
         throw PhoneError.refused("Outbox lifecycle tests require a disposable simulator.")
-        #else
-        addTeardownBlock { @MainActor in
-            self.model = nil
-            for store in self.seeded { try? store.erase() }
-            self.seeded = []
-            try? PhoneKeptMacsFiles(folder: self.appSupport).save(PhoneKeptMacs())
-        }
         #endif
+    }
+
+    override func tearDown() async throws {
+        #if targetEnvironment(simulator)
+        model = nil
+        for store in seeded { try? store.erase() }
+        seeded = []
+        try? PhoneKeptMacsFiles(folder: appSupport).save(PhoneKeptMacs())
+        #endif
+        try await super.tearDown()
     }
 
     // MARK: - Helpers

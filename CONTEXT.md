@@ -81,4 +81,6 @@ Terms and decisions settled during implementation. The [product spec](docs/produ
 - [Credentials](docs/adr/0013-credential-custody.md) prefer the OS keyring with sealed-file fallback. Run at the OAuth holder instead of transferring credentials.
 - [Optional behavior](docs/adr/0014-optional-context.md) keeps less reliable alternatives opt-in. Personal learning costs tokens, defaults off and uses bounded, deduplicated context when enabled. Living specification upkeep has its own project toggle. Optional System 1 optimization requires a vault token supplied to `system1-token` on stdin.
 
+- [Recovery and liveness](docs/adr/0015-recovery-and-liveness.md) caps automatic recovery at three, resumes pinned turns once at pool reset, keeps one retry owner per peer with on-demand wake pings, and returns a former home as a follower.
+
 [GOAT 2 adoption](docs/goat-adoption.md) records the source of each port and which Orbist mechanisms it extends.

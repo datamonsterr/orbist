@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::NodeKey;
 
 pub const EXECUTION: &str = "provider-work-v1";
+pub const BUSY_CHECKOUT: &str = "busy-checkout";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -103,6 +104,8 @@ pub enum Transfer {
     Blocked {
         id: String,
         reason: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        busy: Vec<String>,
     },
 }
 
@@ -125,4 +128,17 @@ pub struct Batch {
     pub order: Option<Order>,
     pub stops: Vec<AttemptRef>,
     pub transfer: Option<Transfer>,
+}
+
+impl Transfer {
+    #[must_use]
+    pub fn for_peer(mut self, names_busy_runs: bool) -> Self {
+        orbist_trace::skip!("Pure wire adaptation; the device records the exchange");
+        if let Self::Blocked { busy, .. } = &mut self
+            && !names_busy_runs
+        {
+            busy.clear();
+        }
+        self
+    }
 }

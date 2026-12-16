@@ -165,3 +165,67 @@ fn a_configured_tailnet_node_is_preferred_to_loopback() {
     assert_eq!(service::nodes(false, true)[0], ["--node", "system"]);
     assert_eq!(service::nodes(false, false)[0][1], "loopback");
 }
+
+#[test]
+fn debug_window_collects_an_existing_services_turn() -> anyhow::Result<()> {
+    const CHILD: &str = "ORBIST_TEST_TRACE_SERVICE";
+    if let Some(directory) = std::env::var_os(CHILD) {
+        let _guard = orbist_trace::start("desktop")?;
+        let directory = Path::new(&directory);
+        let home = Home::connect(directory, directory)?;
+        home.settle();
+        let workspace = LiveWorkspace::new(Rc::clone(&home));
+        assert!(workspace.ask("global", "test from the window"));
+        let asked = until(&home, |workspace| {
+            workspace
+                .deck("global")
+                .iter()
+                .any(|card| card.chip == Chip::RequiredAction)
+        });
+        asked
+            .decide(&asked.deck("global")[0], "Allow once", false)
+            .map_err(anyhow::Error::msg)?;
+        until(&home, |workspace| {
+            workspace.first_mates()[0].crew[0].state == CrewState::Landed
+        });
+        return Ok(());
+    }
+
+    let folder = tempfile::tempdir()?;
+    let data = folder.path().join("data");
+    let bin = agent(folder.path());
+    fs::write(bin.join("finish"), "")?;
+    let service = start(&data, &bin).expect("a new service");
+    let traces = folder.path().join("traces");
+    let status = Command::new(std::env::current_exe()?)
+        .args(["--exact", "debug_window_collects_an_existing_services_turn"])
+        .env(CHILD, &data)
+        .env("ORBIST_TRACE_DIR", &traces)
+        .status()?;
+    assert!(status.success());
+    let files = traces.read_dir()?.collect::<Result<Vec<_>, _>>()?;
+    assert_eq!(files.len(), 1);
+    let log = fs::read_to_string(files[0].path())?;
+    let rows = log
+        .lines()
+        .map(serde_json::from_str)
+        .collect::<Result<Vec<serde_json::Value>, _>>()?;
+    assert!(
+        rows.iter()
+            .any(|row| row["event"] == "chat.user"
+                && row["fields"]["text"] == "test from the window")
+    );
+    assert!(rows.iter().any(|row| row["event"] == "chat.assistant"
+        && row["fields"]["text"] == "published"
+        && row["fields"]["coordinator_pid"] == service.0));
+    let desktop = rows
+        .iter()
+        .find(|row| row["event"] == "desktop.ask")
+        .expect("ask");
+    assert!(rows.iter().any(|row| row["event"] == "service.request"
+        && row["fields"]["request"].is_string()
+        && row["fields"]["request"] == desktop["fields"]["request"]));
+    assert!(rows.iter().any(|row| row["event"] == "machine.snapshot"));
+    assert_eq!(rows.last().expect("trace closed")["event"], "process.exit");
+    Ok(())
+}

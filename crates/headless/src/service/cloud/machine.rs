@@ -101,6 +101,7 @@ fn boot() -> u64 {
 
 pub(super) fn ingest(home: &mut Coordinator, source: &dyn HostSource) -> Result<()> {
     static SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    orbist_trace::skip!("trace_health deduplicates repeated machine readings");
     let local = home.identity().node_key.clone();
     let device = health::Device::authorized(&local, std::slice::from_ref(&local)).ok_or(UNKNOWN)?;
     let at = now();
@@ -109,6 +110,9 @@ pub(super) fn ingest(home: &mut Coordinator, source: &dyn HostSource) -> Result<
     };
     let cores =
         std::thread::available_parallelism().map_or(1, |n| u32::try_from(n.get()).unwrap_or(1));
+    if orbist_trace::enabled() {
+        trace_health(source, reading, cores);
+    }
     let sample = health::Sample {
         boot: boot(),
         sequence: SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
@@ -121,6 +125,21 @@ pub(super) fn ingest(home: &mut Coordinator, source: &dyn HostSource) -> Result<
         .receive(&mut Journal(home), sample, at)
         .map(|_| ())
         .map_err(|_| UNKNOWN)
+}
+
+fn trace_health(source: &dyn HostSource, reading: health::host::Reading, cores: u32) {
+    type Snapshot = (health::host::Reading, u32, Option<f64>);
+    thread_local! {
+        static LAST: std::cell::Cell<Option<Snapshot>> = const { std::cell::Cell::new(None) };
+    }
+    let load = source
+        .file("/proc/loadavg")
+        .and_then(|value| value.split_whitespace().next()?.parse::<f64>().ok());
+    let snapshot = Some((reading, cores, load));
+    if LAST.replace(snapshot) != snapshot {
+        orbist_trace::event!("machine.health", "free_mib": reading.free_mib, "battery_percent": reading.battery_percent,
+            "celsius": (reading.celsius != 0).then_some(reading.celsius), "cores": cores, "load_1m": load);
+    }
 }
 
 fn host_os() -> TargetOs {

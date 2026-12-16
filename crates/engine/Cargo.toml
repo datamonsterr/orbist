@@ -19,6 +19,7 @@ jiff = "0.2"
 keyring = "4"
 minisign-verify = "0.3"
 orbist-domain = { path = "../domain" }
+orbist-trace = { path = "../trace" }
 orbist-fleet = { path = "../fleet" }
 orbist-policy = { path = "../policy" }
 orbist-protocol = { path = "../protocol" }

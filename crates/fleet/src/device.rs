@@ -165,10 +165,19 @@ impl Device {
     }
 
     fn note(&self, key: &str, entry: &LedgerEntry) -> Result<(), ReplicaError> {
-        match &self.ledger {
-            Some(ledger) => Ok(ledger.apply(&[put(Scope::Ledger, key, entry, 0)?])?),
-            None => Ok(()),
+        if let Some(ledger) = &self.ledger {
+            ledger.apply(&[put(Scope::Ledger, key, entry, 0)?])?;
         }
+        if let LedgerEntry::Attempt { attempt, state, .. } = entry {
+            orbist_trace::event!("worker.attempt", "task": attempt.task_id.0,
+            "attempt": attempt.attempt_id.0, "state": match state {
+                AttemptState::Pending => "pending",
+                AttemptState::Running => "running",
+                AttemptState::Completed { .. } => "completed",
+                AttemptState::Failed { .. } => "failed",
+            });
+        }
+        Ok(())
     }
 
     pub async fn sync<T: Transport>(&mut self, transport: &T) -> Result<(), SessionError> {
@@ -184,6 +193,7 @@ impl Device {
             match self.sync_with(transport, &standby).await {
                 Ok(()) => {
                     self.standbys.retain(|pin| *pin != standby);
+                    orbist_trace::event!("worker.failover", "generation": self.generation);
                     self.standbys.push(home);
                     self.home = Some(standby);
                     return Ok(self.remember_homes()?);

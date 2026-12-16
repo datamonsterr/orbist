@@ -253,10 +253,20 @@ fn refuse_unavailable_tuple() {
     };
     let both = [station("left"), station("right")];
     assert_eq!(attempt(&mut journal, &both).unwrap().machine, "left");
+    let mut events = orbist_trace::subscribe();
     assert!(matches!(
         attempt(&mut journal, &[station("right")]),
         Err(Blocked::MachineGone)
     ));
+    let mut trace = std::iter::from_fn(|| events.try_recv().ok())
+        .filter(|event| event["fields"]["task"] == "t");
+    let pin = trace
+        .find(|event| event["event"] == "machine.pinned")
+        .unwrap();
+    assert_eq!(pin["fields"]["machine"], "left");
+    assert_eq!(pin["fields"]["model"], "large");
+    assert!(trace.any(|event| event["event"] == "machine.blocked"
+        && event["fields"]["reason"] == "machine unavailable"));
     refresh_models(&mut journal, Harness::Claude, &[]).unwrap();
     assert!(matches!(
         attempt(&mut journal, &both),

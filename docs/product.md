@@ -123,6 +123,8 @@ Retain documented diagnostics, opt-in sharing, developer/alpha Observe, freeze r
 Compare representative output from scrubbed fixtures and verify normal runs keep development-only controls hidden.
 Use developer tooling to verify behavior with reproducible inputs.
 
+Start the desktop or a headless node with `--debug` to record a private local timeline. Each launch prints a random trace ID. Correlate desktop interactions and local service events with accepted chats, tasks, agent sessions, model choices, approvals, interruptions, recovery and machine health. Use [debug-trace](../scripts/debug-trace) to inspect events and gaps by ID, including after an abrupt stop. Keep tracing off by default. Exclude credentials, unsent drafts, raw tool payloads and environment dumps. Traces stay outside saved application state and diagnostic uploads. Require a trace event or an explicit reason for skipping each new or changed runtime Rust function.
+
 ## New Orbist behavior
 
 <a id="n01"></a>

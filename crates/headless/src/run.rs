@@ -226,6 +226,7 @@ pub(crate) async fn run(
         | Command::RemoteRoutes { .. }
         | Command::RemoteLeave { .. }
         | Command::Remote { .. }) => return desktop(command).await,
+        Command::Status { state, json } => return crate::status::show(state, json).await,
         Command::WorkerConfigure {
             state,
             folder,
@@ -1023,6 +1024,7 @@ async fn open_phones(
     Ok((gate, phones))
 }
 
+#[allow(clippy::too_many_lines)]
 async fn coordinate<T: Transport>(
     transport: &T,
     home: Home<'_>,
@@ -1066,6 +1068,7 @@ async fn coordinate<T: Transport>(
     let mut accepting = std::pin::pin!(transport.accept());
     let mut beat = tokio::time::interval(HEARTBEAT_INTERVAL);
     let mut workers = Workers::default();
+    let mut contacts = crate::status::Contacts::default();
     loop {
         let mut heartbeat = false;
         tokio::select! {
@@ -1073,7 +1076,7 @@ async fn coordinate<T: Transport>(
                 accepting.set(transport.accept());
                 match accepted {
                     Ok(connection) => {
-                        session(&mut coordinator, connection, replica).await?;
+                        session(&mut coordinator, &mut contacts, connection, replica).await?;
                         if let Err(error) = execution::record_reported(&mut coordinator) {
                             eprintln!("cannot record what a device found: {error}");
                         }
@@ -1092,6 +1095,11 @@ async fn coordinate<T: Transport>(
                 if request == LocalRequest::Shutdown {
                     reply.send(LocalReply::Done).ok();
                     return Ok(());
+                }
+                if request == LocalRequest::Status {
+                    let view = contacts.view(&coordinator, now().0, HEARTBEAT_INTERVAL);
+                    reply.send(LocalReply::Status(view)).ok();
+                    continue;
                 }
                 if let Some(gate) = &gate && phones.is_none() {
                     phones = gate.open_on_request(directory, &mut service, &request).await;
@@ -1131,10 +1139,12 @@ async fn coordinate<T: Transport>(
 
 async fn session<C: Connection>(
     coordinator: &mut Coordinator,
+    contacts: &mut crate::status::Contacts,
     connection: C,
     replica: Option<Replicating<'_>>,
 ) -> Result<(), RunError> {
     let name = connection.peer().device_name.clone();
+    let node = connection.peer().node_key.clone();
     let exchange = async {
         match replica {
             None => serve(coordinator, &mut { connection }, now()).await,
@@ -1151,10 +1161,12 @@ async fn session<C: Connection>(
         Ok(Err(error)) => {
             orbist_trace::event!("fleet.session_error", "refused": matches!(error, SessionError::Refused(_)));
             println!("session {name}: {error}");
+            contacts.failed(&node, now().0, error.to_string());
         }
         Err(_) => {
             orbist_trace::event!("fleet.session_timeout");
             println!("session {name}: {}", NetError::TimedOut);
+            contacts.failed(&node, now().0, NetError::TimedOut.to_string());
         }
     }
     Ok(())
@@ -1258,7 +1270,7 @@ async fn work<T: Transport>(
                 eprintln!("{error}");
             }
         }
-        tokio::time::sleep(HEARTBEAT_INTERVAL).await;
+        tokio::time::sleep(crate::status::beat_interval(HEARTBEAT_INTERVAL)).await;
     }
 }
 

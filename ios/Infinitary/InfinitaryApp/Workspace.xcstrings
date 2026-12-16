@@ -1,0 +1,106 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "conversationCardUnavailable": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "That card is no longer available."
+          }
+        }
+      }
+    },
+    "conversationClearSearch": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clear"
+          }
+        }
+      }
+    },
+    "conversationLoadEarlier": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Load earlier"
+          }
+        }
+      }
+    },
+    "conversationLoadedRound": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 loaded round"
+          }
+        }
+      }
+    },
+    "conversationLoadedRounds": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld loaded rounds"
+          }
+        }
+      }
+    },
+    "conversationMatchCount": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ in %2$@"
+          }
+        }
+      }
+    },
+    "conversationMatchRound": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 matching round"
+          }
+        }
+      }
+    },
+    "conversationMatchRounds": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld matching rounds"
+          }
+        }
+      }
+    },
+    "conversationNoMatches": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No matching rounds"
+          }
+        }
+      }
+    },
+    "conversationSearchPlaceholder": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search loaded rounds"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

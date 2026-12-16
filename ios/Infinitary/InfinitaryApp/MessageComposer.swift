@@ -3,14 +3,16 @@ import InfinitaryKit
 import PhotosUI
 import SwiftUI
 
+@MainActor @Observable
+private final class MessageComposerDraftOwner {
+    var store = PhoneComposerDrafts<PhonePhoto>()
+}
+
 struct MessageComposer: View {
     let session: ReadOnlySession
     @Environment(PhoneMessageContext.self) private var messageContext
-    @State private var text = ""
-    @State private var photos: [Photo] = []
+    @State private var draftOwner = MessageComposerDraftOwner()
     @State private var selection: [PhotosPickerItem] = []
-    @State private var loading = false
-    @State private var problem: String?
     @State private var sent = 0
     @FocusState private var focused: Bool
     @Environment(\.verticalSizeClass) private var verticalSize
@@ -26,13 +28,35 @@ struct MessageComposer: View {
     @State private var fadeKey: String?
     @State private var remaining = Self.readingTime
     @State private var faded = false
-    /// INF-6763's plan, part 3: the message an Edit put back in the box, which the next send replaces; and a tick that
-    /// draws the strip again when the newest message leaves the minute. The window rule reads the clock itself.
-    @State private var replacing: String?
     @State private var now = Date()
 
     /// The Mac's `READING_MS` (src/renderer/src/app/lastTurnFade.ts): the captain's choice.
     private static let readingTime = Duration.seconds(15)
+
+    private var homeId: String { "\(session.mac.pin)::\(session.orbistPairingId ?? "")" }
+    private var draftKey: PhoneComposerDraftKey { PhoneComposerDraftKey(homeId: homeId, projectId: session.projectFocus) }
+    private var currentDraft: PhoneComposerDraft<PhonePhoto> { draftOwner.store.draft(for: draftKey) }
+    private var text: String { currentDraft.text }
+    private var photos: [PhonePhoto] { currentDraft.photos }
+    private var loading: Bool { currentDraft.isLoading }
+    private var problem: String? { currentDraft.problem }
+    private var replacing: String? { currentDraft.replacing }
+
+    private var textBinding: Binding<String> {
+        let key = draftKey
+        return Binding(
+            get: { draftOwner.store.draft(for: key).text },
+            set: { draftOwner.store.setText($0, for: key) }
+        )
+    }
+
+    private var photosBinding: Binding<[PhonePhoto]> {
+        let key = draftKey
+        return Binding(
+            get: { draftOwner.store.draft(for: key).photos },
+            set: { draftOwner.store.setPhotos($0, for: key) }
+        )
+    }
 
     private var compact: Bool { verticalSize == .compact }
     private var draftLayout: AnyLayout {
@@ -85,7 +109,7 @@ struct MessageComposer: View {
                     Text(PhoneMessages.composerReplacesLast()).foregroundStyle(PhoneTheme.secondary)
                         .accessibilityIdentifier("replacing-mark")
                     Spacer(minLength: 0)
-                    Button { self.replacing = nil } label: {
+                    Button { draftOwner.store.setReplacing(nil, for: draftKey) } label: {
                         Image(systemName: "xmark").font(.system(size: 12, weight: .semibold)).foregroundStyle(PhoneTheme.secondary)
                             .frame(width: 44, height: 44).contentShape(Rectangle())
                     }.buttonStyle(.plain).accessibilityLabel(PhoneMessages.phoneComposerSendAsNew())
@@ -95,20 +119,19 @@ struct MessageComposer: View {
             // AnyLayout moves the same controls; neither rotation nor a tab creates a second draft.
             draftLayout {
                 if !photos.isEmpty {
-                    PhonePhotoChips(photos: $photos, identifier: "photo-chip").frame(maxWidth: compact ? 96 : .infinity)
+                    PhonePhotoChips(photos: photosBinding, identifier: "photo-chip").frame(maxWidth: compact ? 96 : .infinity)
                 }
                 // INF-1517, the captain's pick from ChatGPT's input: 48 points tall, the photo glyph 16 points in,
                 // the words 52 points in, and send a 32-point circle 8 points from the end, each in a 44-point touch area.
                 HStack(alignment: .bottom, spacing: 0) {
-                    if compact && !session.stripRounds.isEmpty {
-                        Button {
-                            conversation = PhoneConversationModel()
-                            conversationOpen = ConversationOpening(landing: nil)
-                        } label: {
-                            Label(PhoneMessages.shellConversationHeading(), systemImage: "bubble.left.and.bubble.right")
-                                .labelStyle(.iconOnly).frame(width: 44, height: 48).contentShape(Rectangle())
-                        }.accessibilityIdentifier("open-conversation")
-                    }
+                    Button {
+                        conversation.syncScope(session)
+                        conversation.history.searchQuery = ""
+                        conversationOpen = ConversationOpening(landing: nil)
+                    } label: {
+                        Label(PhoneMessages.shellConversationHeading(), systemImage: "bubble.left.and.bubble.right")
+                            .labelStyle(.iconOnly).frame(width: 44, height: 48).contentShape(Rectangle())
+                    }.accessibilityIdentifier("open-conversation")
                     PhotosPicker(selection: $selection, maxSelectionCount: PhonePictureBudget.selectionLimit(held: photoSizes, sets: session.homeTakesPictureSets), matching: .images) {
                         // The glyph is about 22 points wide, centered in its 44: 5 + 11 puts it 16 in. The inset stays
                         // inside the button, so its frame starts where the box does, on the reading column.
@@ -119,7 +142,7 @@ struct MessageComposer: View {
                         // photo glyph dims itself: only words can go until Orbist is updated.
                         .opacity(session.messagesWhileReading ? 0.35 : 1)
                         .accessibilityIdentifier("add-photos")
-                    TextField(PhoneMessages.phoneComposerPlaceholder(), text: $text, axis: .vertical)
+                    TextField(PhoneMessages.phoneComposerPlaceholder(), text: textBinding, axis: .vertical)
                         // With a Pencil in hand the box reserves four lines, as Apple's own handwriting fields do.
                         .lineLimit(messageContext.pencilRoom ? 4...4 : 1...(compact ? 2 : 4)).focused($focused)
                         .padding(.vertical, PhoneTheme.space3).frame(minHeight: 48)
@@ -172,14 +195,19 @@ struct MessageComposer: View {
                 if focused { messageContext.replyTucked = false }
             }
             .onChange(of: turnReading) { messageContext.replyTucked = false }
-            // An emptied box replaces nothing: the next words are a new message, as on the Mac.
-            .onChange(of: text) { _, text in if text.isEmpty && photos.isEmpty { replacing = nil } }
+            .onChange(of: homeId) { oldHome, _ in
+                draftOwner.store.purgeHome(oldHome)
+                selection = []
+                conversationOpen = nil
+            }
             .onDisappear { if focused { messageContext.composerFocused = false } }
             // INF-1524: a card's draft button puts its words at the start of the box, unsent, for the captain to finish.
             .onChange(of: messageContext.draft, initial: true) { _, draft in
                 guard let draft else { return }
                 messageContext.draft = nil
-                text = text.isEmpty ? draft : "\(draft) \(text)"
+                let key = draftKey
+                let current = draftOwner.store.draft(for: key).text
+                draftOwner.store.setText(current.isEmpty ? draft : "\(draft) \(current)", for: key)
                 focused = true
             }
             // INF-7417: the widget's message box opens Home ready to type.
@@ -247,7 +275,8 @@ struct MessageComposer: View {
         // A press opens the Conversation afresh (docs/composer.md, "The conversation"): only the return after a tile's
         // card keeps the reading. A round the phone made itself is on no page, so the Conversation lands on the newest.
         let open = {
-            conversation = PhoneConversationModel()
+            conversation.syncScope(session)
+            conversation.history.searchQuery = ""
             conversationOpen = ConversationOpening(landing: PhoneConversation.heldOnPhone(round) ? nil : round.id)
         }
         return VStack(alignment: .leading, spacing: 4) {
@@ -364,11 +393,13 @@ struct MessageComposer: View {
     /// A card from a Conversation tile, shown on Home: one on the stage comes forward, one put aside comes
     /// back first, and an ended one opens as a past card. The Conversation steps away while it shows.
     private func openCard(_ id: String) {
-        messageContext.openCard(id, in: session) {
+        messageContext.openCard(id, in: session, beforeShow: {
             guard conversationOpen != nil else { return }
             conversation.opened = .init(id: id, shown: messageContext.card == .current(id) || messageContext.card == .past(id))
             conversationOpen = nil
-        }
+        }, onMissing: {
+            conversation.unavailableCard = String(localized: "conversationCardUnavailable", table: "Workspace")
+        })
     }
 
     /// A new newest round starts a fresh 15 seconds; leaving Home, the background, a turn on its side or work in flight
@@ -386,8 +417,10 @@ struct MessageComposer: View {
 
     /// Edit on the newest message: its words come back to the box, in front of anything typed, marked as replacing it.
     private func edit(_ round: PhoneConversationRound, ask: String) {
-        text = text.isEmpty ? round.shown : round.shown + "\n" + text
-        replacing = ask
+        let key = draftKey
+        let current = draftOwner.store.draft(for: key).text
+        draftOwner.store.setText(current.isEmpty ? round.shown : round.shown + "\n" + current, for: key)
+        draftOwner.store.setReplacing(ask, for: key)
         messageContext.replyTucked = false
         focused = true
     }
@@ -399,30 +432,38 @@ struct MessageComposer: View {
         // through the button's shortcut, which SwiftUI turns off only once it draws the emptied box, so a second press
         // delivered before that draw, such as a key repeat, still arrives here with the box empty.
         guard canSend else { return }
+        let key = draftKey
         // Reading only, words alone go, as one plain string: no photos and no hints (`messages-while-reading`).
         let plain = !session.canChange
-        guard text.utf16.count <= PhoneLimits.text else { problem = PhoneMessages.phoneComposerTooLong(); return }
-        let words = text, pictures = photos
-        var payload: [String: Any] = ["text": words, "images": pictures.map(\.wire)]
-        for (key, value) in messageContext.fields { payload[key] = value }
-        let replaces = self.replaces
-        if let replaces { payload["replaces"] = replaces }
-        let args: [Any] = plain ? [words] : [payload]
-        replacing = nil
+        guard text.utf16.count <= PhoneLimits.text else {
+            draftOwner.store.setProblem(PhoneMessages.phoneComposerTooLong(), for: key)
+            return
+        }
+        guard let pending = draftOwner.store.beginSend(for: key) else { return }
+        let payload = PhoneComposerDrafts<PhonePhoto>.conversePayload(
+            text: pending.text,
+            images: pending.photos.map(\.wire),
+            focusedProjectId: key.projectId,
+            replaces: plain ? nil : pending.replacing,
+            extraFields: messageContext.fields
+        )
+        let args: [Any] = plain ? [pending.text] : [payload]
         focused = false
-        problem = nil
-        text = ""; photos = []
         // The computer keeps the words trimmed, and its turn for them follows the last turn shown now.
-        let intent = PhoneIntent.Kind.send(text: words.trimmingCharacters(in: .whitespacesAndNewlines), before: PhoneTurnMark(session.lastTurn))
+        let intent = PhoneIntent.Kind.send(text: pending.text.trimmingCharacters(in: .whitespacesAndNewlines), before: PhoneTurnMark(session.lastTurn))
         Task {
             do {
-                let box = $text, shelf = $photos, sets = session.homeTakesPictureSets
+                let sets = session.homeTakesPictureSets
                 let restore: @MainActor () -> Void = { @MainActor in
-                    box.wrappedValue = box.wrappedValue.isEmpty ? words : words + "\n" + box.wrappedValue
-                    shelf.wrappedValue = PhonePictureBudget.kept(pictures + shelf.wrappedValue, sets: sets) { $0.data.count }
+                    draftOwner.store.restoreSend(pending) { restored, existing in
+                        PhonePictureBudget.kept(restored + existing, sets: sets) { $0.data.count }
+                    }
                 }
-                if let replaces { try await session.replace(replaces, with: intent, args: args, restore: restore) }
-                else { try await session.change(intent, .converse, args: args, restore: restore) }
+                if let replaces = pending.replacing, !plain {
+                    try await session.replace(replaces, with: intent, args: args, restore: restore)
+                } else {
+                    try await session.change(intent, .converse, args: args, restore: restore)
+                }
                 sent += 1
             } catch {}
         }
@@ -430,16 +471,27 @@ struct MessageComposer: View {
 
     private func loadPhotos() async {
         guard !selection.isEmpty else { return }
-        loading = true; problem = nil
-        defer { loading = false; selection = [] }
-        if let words = await addPickedPhotos(selection, to: $photos, sets: session.homeTakesPictureSets,
-                                             failed: PhoneMessages.phoneComposerPhotoFailed()) { problem = words }
+        let items = selection
+        selection = []
+        let ticket = draftOwner.store.beginPhotoLoad(for: draftKey)
+        let ticketPhotos = Binding<[PhonePhoto]>(
+            get: { draftOwner.store.photos(for: ticket) },
+            set: { draftOwner.store.updatePhotos(for: ticket, $0) }
+        )
+        let words = await addPickedPhotos(items, to: ticketPhotos, sets: session.homeTakesPictureSets,
+                                          failed: PhoneMessages.phoneComposerPhotoFailed())
+        draftOwner.store.finishPhotoLoad(ticket, problem: words)
     }
 
     private func pastePhotos(_ pictures: [Data]) async {
-        problem = nil
-        if let words = await addPastedPhotos(pictures, to: $photos, sets: session.homeTakesPictureSets,
-                                             failed: PhoneMessages.phoneComposerPhotoFailed()) { problem = words }
+        let ticket = draftOwner.store.beginPhotoLoad(for: draftKey)
+        let ticketPhotos = Binding<[PhonePhoto]>(
+            get: { draftOwner.store.photos(for: ticket) },
+            set: { draftOwner.store.updatePhotos(for: ticket, $0) }
+        )
+        let words = await addPastedPhotos(pictures, to: ticketPhotos, sets: session.homeTakesPictureSets,
+                                          failed: PhoneMessages.phoneComposerPhotoFailed())
+        draftOwner.store.finishPhotoLoad(ticket, problem: words)
     }
 }
 

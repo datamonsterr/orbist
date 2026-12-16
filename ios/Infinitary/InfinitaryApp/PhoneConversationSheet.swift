@@ -16,67 +16,101 @@ import SwiftUI
     /// The round at the top of the reading when the sheet went away.
     var place: String?
     var opened: Opened?
-    /// Newest first: every page read so far.
-    private(set) var rounds: [PhoneConversationRound] = []
-    private(set) var more = false
-    /// The first page was read.
-    private(set) var read = false
-    /// The computer refused the read, as one from before the Conversation does: the last turn stands in, said so.
-    private(set) var partial = false
-    private(set) var readingEarlier = false
-    /// The last turn as the newest page was read (`PhoneConversation.sentSince`).
-    private(set) var readAt: PhoneLastTurn?
-    /// The project the rounds were read for (`ReadOnlySession.conversationFocus`).
-    private var readFor: String?
+    var unavailableCard: String?
+    var history = PhoneConversationHistory()
+
+    var rounds: [PhoneConversationRound] { history.rounds }
+    var more: Bool { history.more }
+    var read: Bool { history.read }
+    var partial: Bool { history.partial }
+    var readingEarlier: Bool { history.readingEarlier }
+    var isSearching: Bool { history.isSearching }
+    var canLoadEarlier: Bool { history.canLoadEarlier }
+
+    private func homeKey(for session: ReadOnlySession) -> String {
+        "\(session.mac.pin)::\(session.orbistPairingId ?? "")"
+    }
+
+    func syncScope(_ session: ReadOnlySession) {
+        let focus = session.conversationFocus
+        let home = homeKey(for: session)
+        let changed = history.homeKey != home || history.readFor != focus
+        history.activateScope(homeKey: home, focus: focus, cached: session.cachedConversation(for: focus))
+        if changed { unavailableCard = nil }
+    }
 
     /// What Everything draws, newest first: the pages read, with the last turn's live reply and a message sent since
     /// the newest page was read; the last turn alone until the first page arrives or when the computer cannot read it.
     func shown(_ turn: PhoneLastTurn?) -> [PhoneConversationRound] {
-        PhoneConversation.strip(turn: turn, page: read && !partial ? rounds : nil, readAt: readAt, count: .max)
+        history.shown(turn)
+    }
+
+    func filteredRounds(_ turn: PhoneLastTurn?) -> [PhoneConversationRound] {
+        history.filteredRounds(turn)
     }
 
     /// The newest page again; rounds read earlier for the same focus stay, and how many remain keeps the deepest
     /// page's word.
     func readNewest(_ session: ReadOnlySession) async {
+        syncScope(session)
         let turn = session.lastTurn
         let focus = session.conversationFocus
+        let home = homeKey(for: session)
         do {
             let page = try await session.readConversation(limit: Self.pageSize, projectId: focus)
-            // A page read across a message sent meanwhile cannot say which messages it holds; the strip's next read
-            // moves `conversationRevision`, which reads it again. A focus moved meanwhile reads again by itself.
-            guard PhoneConversation.sentSince(turn, session.lastTurn) == 0, focus == session.conversationFocus else { return }
-            readAt = session.lastTurn
-            let kept = read && !partial && readFor == focus
-            let deeper = kept && rounds.count > page.rounds.count
-            rounds = kept ? PhoneConversation.merged(rounds, page.rounds) : page.rounds
-            if !deeper { more = page.more }
-            read = true; partial = false; readFor = focus
+            if let entry = history.applyReadNewest(
+                page: page,
+                turnBefore: turn,
+                currentTurn: session.lastTurn,
+                focusAtStart: focus,
+                currentFocus: session.conversationFocus,
+                homeAtStart: home,
+                currentHome: homeKey(for: session)
+            ) {
+                session.cacheConversation(entry, for: focus)
+            }
         } catch PhoneError.refused, PhoneError.invalidReply {
-            // Only a computer that never answered is one from before the Conversation; a later refusal keeps what was read.
-            guard !read || partial else { return }
-            read = true; partial = true; rounds = []; more = false
+            if let entry = history.applyReadNewestFailure(
+                partialError: true,
+                focusAtStart: focus,
+                currentFocus: session.conversationFocus,
+                homeAtStart: home,
+                currentHome: homeKey(for: session)
+            ) {
+                session.cacheConversation(entry, for: focus)
+            }
         } catch {}
     }
 
     /// The page before the oldest round read.
     func readEarlier(_ session: ReadOnlySession) async {
-        guard read, !partial, more, !readingEarlier, let oldest = rounds.last else { return }
-        let focus = readFor
-        readingEarlier = true
-        defer { readingEarlier = false }
-        guard let page = try? await session.readConversation(before: oldest, limit: Self.pageSize, projectId: focus),
-              readFor == focus else { return }
-        rounds = PhoneConversation.merged(rounds, page.rounds)
-        more = page.more
+        guard history.read, !history.partial, history.more, !history.readingEarlier,
+              let oldest = history.rounds.last else { return }
+        let focus = session.conversationFocus
+        let home = homeKey(for: session)
+        history.readingEarlier = true
+        defer { history.readingEarlier = false }
+        guard let page = try? await session.readConversation(before: oldest, limit: Self.pageSize, projectId: focus) else {
+            return
+        }
+        if let entry = history.applyReadEarlier(
+            page: page,
+            focusAtStart: focus,
+            currentFocus: session.conversationFocus,
+            homeAtStart: home,
+            currentHome: homeKey(for: session)
+        ) {
+            session.cacheConversation(entry, for: focus)
+        }
     }
 
     /// Reads back until `id` is among the rounds, for a strip round older than the first page; `id` is one a page gave,
     /// never one the phone holds (`PhoneConversation.heldOnPhone`), which no page reaches.
     func reach(_ id: String, _ session: ReadOnlySession) async {
-        while read, !partial, more, !rounds.contains(where: { $0.id == id }) {
-            let before = rounds.count
+        while history.read, !history.partial, history.more, !history.rounds.contains(where: { $0.id == id }) {
+            let before = history.rounds.count
             await readEarlier(session)
-            if rounds.count == before { return }
+            if history.rounds.count == before { return }
         }
     }
 }
@@ -103,12 +137,16 @@ struct PhoneConversationSheet: View {
                 }.pickerStyle(.segmented).labelsHidden()
                     .padding(.horizontal, PhoneTheme.space4).padding(.bottom, PhoneTheme.space2)
                     .accessibilityIdentifier("conversation-show")
+                if model.show == .everything {
+                    searchBar
+                }
                 switch model.show {
-                case .everything: everything
-                case .cards: cards
+                case .everything: everything.frame(maxHeight: .infinity)
+                case .cards: cards.frame(maxHeight: .infinity)
                 }
             }
             .phoneTitle(PhoneMessages.shellConversationHeading())
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) {
                 Button(PhoneMessages.phoneCommonDone()) { dismiss() }.accessibilityIdentifier("close-conversation")
             } }
@@ -119,15 +157,19 @@ struct PhoneConversationSheet: View {
         .presentationSizing(.page)
         .phoneSheetSurface()
         .onAppear {
+            model.syncScope(session)
             pending = landing
             position = landing ?? model.place ?? model.shown(session.lastTurn).first?.id
         }
+        .onChange(of: session.conversationFocus) { _, _ in model.syncScope(session) }
+        .onChange(of: session.orbistPairingId) { _, _ in model.syncScope(session) }
         .onDisappear { model.place = position }
         // Read on opening, again whenever the newest rounds changed or the project focus moved, once the computer is
         // back in reach after a read that could not finish, and for a reading the composer started afresh while the
         // sheet stayed up.
         .task(id: ReadKey(revision: session.conversationRevision, focus: session.conversationFocus,
-                          inReach: session.contact == "in-reach", model: ObjectIdentifier(model))) {
+                          inReach: session.contact == "in-reach", pairingId: session.orbistPairingId,
+                          model: ObjectIdentifier(model))) {
             await model.readNewest(session)
             if let pending { await model.reach(pending, session) }
         }
@@ -137,11 +179,63 @@ struct PhoneConversationSheet: View {
         let revision: Int
         let focus: String?
         let inReach: Bool
+        let pairingId: String?
         let model: ObjectIdentifier
     }
 
+    private var searchBar: some View {
+        let loaded = model.shown(session.lastTurn)
+        let matched = model.filteredRounds(session.lastTurn)
+        return VStack(alignment: .leading, spacing: PhoneTheme.space1) {
+            HStack(spacing: PhoneTheme.space2) {
+                TextField(String(localized: "conversationSearchPlaceholder", table: "Workspace"),
+                          text: $model.history.searchQuery)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .submitLabel(.search)
+                    .padding(.horizontal, PhoneTheme.space3)
+                    .frame(minHeight: 44)
+                    .background(PhoneTheme.surface, in: RoundedRectangle(cornerRadius: PhoneTheme.controlRadius, style: .continuous))
+                    .overlay { RoundedRectangle(cornerRadius: PhoneTheme.controlRadius, style: .continuous).strokeBorder(PhoneTheme.line) }
+                    .accessibilityIdentifier("conversation-search")
+                Button {
+                    model.history.searchQuery = ""
+                } label: {
+                    Text(String(localized: "conversationClearSearch", table: "Workspace"))
+                        .font(PhoneFont.callout)
+                        .padding(.horizontal, PhoneTheme.space2)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(model.history.searchQuery.isEmpty ? PhoneTheme.muted : PhoneTheme.accent)
+                .disabled(model.history.searchQuery.isEmpty)
+                .accessibilityIdentifier("conversation-clear-search")
+            }
+            if model.isSearching {
+                Text(matchCountText(matched: matched.count, loaded: loaded.count))
+                    .font(PhoneFont.caption)
+                    .foregroundStyle(PhoneTheme.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+            }
+        }
+        .padding(.horizontal, PhoneTheme.space4)
+        .padding(.bottom, PhoneTheme.space2)
+    }
+
+    private func matchCountText(matched: Int, loaded: Int) -> String {
+        let matchedPart = matched == 1
+            ? String(localized: "conversationMatchRound", table: "Workspace")
+            : String(localized: "conversationMatchRounds \(matched)", table: "Workspace")
+        let loadedPart = loaded == 1
+            ? String(localized: "conversationLoadedRound", table: "Workspace")
+            : String(localized: "conversationLoadedRounds \(loaded)", table: "Workspace")
+        return String(localized: "conversationMatchCount \(matchedPart) \(loadedPart)", table: "Workspace")
+    }
+
     private var everything: some View {
-        let rounds = model.shown(session.lastTurn)
+        let rounds = model.filteredRounds(session.lastTurn)
         let newestMessage = rounds.first(where: \.sentAsMessage)?.id
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: PhoneTheme.space4) {
@@ -149,12 +243,30 @@ struct PhoneConversationSheet: View {
                     Text(PhoneMessages.shellConversationPartial()).font(PhoneFont.caption).foregroundStyle(PhoneTheme.muted)
                         .frame(maxWidth: .infinity).multilineTextAlignment(.center).accessibilityIdentifier("conversation-partial")
                 }
-                if model.more {
-                    Text(PhoneMessages.shellConversationReadingEarlier()).font(PhoneFont.caption).foregroundStyle(PhoneTheme.muted)
-                        .frame(maxWidth: .infinity)
-                        .onAppear { Task { await model.readEarlier(session) } }
+                if model.canLoadEarlier {
+                    if model.readingEarlier {
+                        Text(PhoneMessages.shellConversationReadingEarlier()).font(PhoneFont.caption).foregroundStyle(PhoneTheme.muted)
+                            .frame(maxWidth: .infinity).frame(minHeight: 44)
+                    } else {
+                        Button {
+                            Task { await model.readEarlier(session) }
+                        } label: {
+                            Text(String(localized: "conversationLoadEarlier", table: "Workspace"))
+                                .font(PhoneFont.callout)
+                                .foregroundStyle(PhoneTheme.accent)
+                                .frame(maxWidth: .infinity, minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("conversation-load-earlier")
+                    }
                 }
-                if rounds.isEmpty && (model.read || session.lastTurn == nil) {
+                if model.isSearching && rounds.isEmpty {
+                    Text(String(localized: "conversationNoMatches", table: "Workspace"))
+                        .font(PhoneFont.callout).foregroundStyle(PhoneTheme.muted)
+                        .frame(maxWidth: .infinity).multilineTextAlignment(.center).padding(.top, PhoneTheme.space5)
+                        .accessibilityIdentifier("conversation-no-matches")
+                } else if rounds.isEmpty && (model.read || session.lastTurn == nil) {
                     Text(PhoneMessages.shellConversationEmpty()).font(PhoneFont.callout).foregroundStyle(PhoneTheme.muted)
                         .frame(maxWidth: .infinity).multilineTextAlignment(.center).padding(.top, PhoneTheme.space5)
                         .accessibilityIdentifier("conversation-empty")
@@ -182,10 +294,14 @@ struct PhoneConversationSheet: View {
     }
 
     private var cards: some View {
-        let waiting = PhoneConversation.waiting(session.cards, focus: session.projectFocus, board: session.board)
+        let waiting = PhoneConversation.prioritizedWaiting(session.cards, focus: session.projectFocus, board: session.board)
         let answered = PhoneConversation.answered(model.shown(session.lastTurn), waiting: Set(waiting.map(\.id)))
         return ScrollView {
             VStack(alignment: .leading, spacing: PhoneTheme.space5) {
+                if let unavailable = model.unavailableCard {
+                    Text(unavailable).font(PhoneFont.caption).foregroundStyle(PhoneTheme.warning)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
                 if waiting.isEmpty && answered.isEmpty {
                     Text(PhoneMessages.shellConversationNoCards()).font(PhoneFont.callout).foregroundStyle(PhoneTheme.muted)
                         .frame(maxWidth: .infinity).padding(.top, PhoneTheme.space5).accessibilityIdentifier("conversation-no-cards")

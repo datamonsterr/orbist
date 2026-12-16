@@ -651,6 +651,7 @@ async fn offline_phone_cannot_replay_after_revocation() -> Result<(), Box<dyn st
     Ok(())
 }
 
+#[allow(clippy::too_many_lines)]
 #[tokio::test]
 async fn re_pairing_the_same_phone_stops_the_running_turn_once() -> anyhow::Result<()> {
     let home = Home::start(Some("read line\necho $$ >> launches\nexec /bin/sleep 120"));
@@ -1964,6 +1965,7 @@ async fn closing_code(ws: &mut Socket, wait: Duration) -> anyhow::Result<Option<
     }
 }
 
+#[allow(clippy::too_many_lines)]
 #[tokio::test]
 async fn a_closed_job_queue_never_unpairs_an_open_phone_socket() -> anyhow::Result<()> {
     let home = Home::start(None);

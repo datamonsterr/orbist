@@ -339,7 +339,7 @@ mod tests {
         )
         .unwrap();
 
-        assert!(turns_for_targets(&home, &[]).unwrap().is_empty());
+        assert_eq!(turns_for_targets(&home, &[]).unwrap(), Vec::new());
         assert_eq!(turns_for_targets(&home, &[p1]).unwrap(), vec![turn_1]);
         assert!(turns_for_targets(&home, &[p2]).is_err());
         assert!(turns_for_targets(&home, &[p1, p2]).is_err());

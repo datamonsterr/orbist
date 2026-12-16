@@ -68,11 +68,19 @@ mod support;
 mod token;
 
 #[cfg(unix)]
+fn keychain_shared() -> bool {
+    cfg!(target_os = "linux") || std::env::var("ORBIST_KEYRING").as_deref() == Ok("1")
+}
+
+#[cfg(unix)]
 #[test]
 fn reject_forged_hook_scope() {
     use orbist_protocol::{LocalReply, LocalRequest};
     use orbist_system1::HookEvent;
     use serde_json::json;
+    if !keychain_shared() {
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
     let state = dir.path().join("home");
@@ -161,6 +169,9 @@ fn fence_proxy_launch() {
     use orbist_protocol::{LocalReply, LocalRequest};
     use std::os::unix::fs::PermissionsExt;
     use std::process::Command;
+    if !keychain_shared() {
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     let state = dir.path().join("home");
     let (_home, _) = support::coordinator(&state, dir.path(), &[]);

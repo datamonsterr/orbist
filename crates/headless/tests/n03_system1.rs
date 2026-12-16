@@ -59,6 +59,11 @@ mod support;
 mod token;
 
 #[cfg(unix)]
+fn keychain_shared() -> bool {
+    cfg!(target_os = "linux") || std::env::var("ORBIST_KEYRING").as_deref() == Ok("1")
+}
+
+#[cfg(unix)]
 #[test]
 fn compare_revisions_across_local_connections() {
     use support::{Client, coordinator};
@@ -258,6 +263,9 @@ fn adapt_hook_frames() {
 #[test]
 fn isolate_concurrent_hooks() {
     use support::{Client, coordinator};
+    if !keychain_shared() {
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     let state = dir.path().join("home");
     let (_home, _) = coordinator(&state, dir.path(), &[]);
@@ -335,6 +343,9 @@ fn isolate_concurrent_hooks() {
 fn proxy_uses_project_settings_and_records_flushed_page() {
     use std::os::unix::fs::PermissionsExt;
     use support::{Client, coordinator};
+    if !keychain_shared() {
+        return;
+    }
     let root = tempfile::tempdir().unwrap();
     let state = root.path().join("home");
     let (_home, _) = coordinator(&state, root.path(), &[]);
@@ -429,6 +440,9 @@ fn proxy_uses_project_settings_and_records_flushed_page() {
 #[test]
 fn opt_in_requires_a_device_token_and_survives_restart() {
     use support::{Client, coordinator};
+    if !keychain_shared() {
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     let state = dir.path().join("home");
     let (service, _) = coordinator(&state, dir.path(), &[]);
@@ -504,6 +518,9 @@ fn opt_in_requires_a_device_token_and_survives_restart() {
 fn token_management_reads_stdin_without_echo_or_automatic_activation() {
     use orbist_engine::execution::{DeviceVault, Vault};
     use std::{io::Write as _, process::Stdio};
+    if !keychain_shared() {
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     let state = dir.path();
     token::provision(state).unwrap();

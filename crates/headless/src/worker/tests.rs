@@ -1,3 +1,5 @@
+mod moves;
+
 use std::{
     error::Error,
     fs, io,
@@ -5,8 +7,8 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
     sync::{
-        Mutex,
-        atomic::{AtomicU64, Ordering},
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     thread,
     time::{Duration, Instant},
@@ -19,7 +21,7 @@ use orbist_engine::{
     work::repository_identity,
 };
 use orbist_fleet::checkpoint::{CheckpointError, checkout::Reservation};
-use orbist_fleet::{Coordinator, Device, exchange};
+use orbist_fleet::{Coordinator, Device, Durable, ReplicaError, exchange};
 use orbist_net::{MemoryNetwork, MemoryTransport};
 use orbist_protocol::{
     AttemptState, DeviceKey, NodeKey, PeerIdentity, Role, TailnetId, Timestamp,
@@ -122,6 +124,7 @@ while read -r _block; do :; done\n"
 }
 
 struct TestFleet {
+    network: MemoryNetwork,
     coordinator: Coordinator,
     home: MemoryTransport,
     transport: MemoryTransport,
@@ -144,6 +147,7 @@ impl TestFleet {
         )?;
         let offer = coordinator.issue_offer("box", Role::Worker, Timestamp(1000))?;
         Ok(Self {
+            network,
             coordinator,
             home,
             transport,
@@ -1321,32 +1325,30 @@ async fn withheld_transfer_reply_survives_until_confirmation() -> TestResult {
     Ok(())
 }
 
+struct Journal(Store, Arc<AtomicBool>);
+impl Durable for Journal {
+    fn records(&self, scope: Scope) -> Result<Vec<Record>, ReplicaError> {
+        Ok(self.0.records(scope)?)
+    }
+
+    fn lookup(&self, scope: Scope, key: &str) -> Result<Option<Record>, ReplicaError> {
+        Ok(self.0.lookup(scope, key)?)
+    }
+
+    fn record(&mut self, changes: &[Change]) -> Result<(), ReplicaError> {
+        Ok(self.0.apply(changes)?)
+    }
+
+    fn authority(&self) -> Option<u64> {
+        self.1.load(Ordering::Relaxed).then_some(1)
+    }
+}
+
 #[tokio::test]
 async fn transient_authority_errors_hold_a_successful_report_until_recovery() -> TestResult {
     use crate::service::{Report, Service};
     use orbist_domain::projects::NavigationTarget;
-    use orbist_fleet::{Durable, ReplicaError};
     use orbist_protocol::{Capture, Refusal, RequestId};
-    use std::sync::{Arc, atomic::AtomicBool};
-
-    struct Journal(Store, Arc<AtomicBool>);
-    impl Durable for Journal {
-        fn records(&self, scope: Scope) -> Result<Vec<Record>, ReplicaError> {
-            Ok(self.0.records(scope)?)
-        }
-
-        fn lookup(&self, scope: Scope, key: &str) -> Result<Option<Record>, ReplicaError> {
-            Ok(self.0.lookup(scope, key)?)
-        }
-
-        fn record(&mut self, changes: &[Change]) -> Result<(), ReplicaError> {
-            Ok(self.0.apply(changes)?)
-        }
-
-        fn authority(&self) -> Option<u64> {
-            self.1.load(Ordering::Relaxed).then_some(1)
-        }
-    }
 
     let root = tempfile::tempdir()?;
     let bin = root.path().join("bin");

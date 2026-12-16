@@ -1,3 +1,5 @@
+mod moves;
+
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::PathBuf,
@@ -636,11 +638,21 @@ pub fn apply(home: &mut Coordinator, action: &fleet::Action, now_ms: u64) -> Res
             Ok(())
         }
         fleet::Action::Cancel { id } => {
+            if let Some(mut moving) = orbist_fleet::transfer::Move::list(home)
+                .map_err(text)?
+                .into_iter()
+                .find(|m| m.id == *id && m.open())
+            {
+                moving.stage = orbist_fleet::transfer::Stage::Cancelled;
+                return moving.save(home).map_err(text);
+            }
             commit(home, journal::delete(retire_preview_key(id))).map_err(text)
         }
-        fleet::Action::PreviewMove { .. }
-        | fleet::Action::ConfirmMove { .. }
-        | fleet::Action::ReviewHost { .. } => Err("Action not supported on this host.".into()),
+        fleet::Action::PreviewMove { attempt, worker } => {
+            moves::preview(home, attempt, worker, now_ms)
+        }
+        fleet::Action::ConfirmMove { id } => moves::confirm(home, id, now_ms),
+        fleet::Action::ReviewHost { .. } => Err("Action not supported on this host.".into()),
     }
 }
 
@@ -650,6 +662,7 @@ pub fn view(home: &Coordinator, now: u64) -> Result<fleet::View, ReplicaError> {
         learning: work::preference_learning(home)?,
         workers: workers(home, now)?,
         attempts: attempts(home)?,
+        proposals: moves::proposals(home, now)?,
         authority: home.authority_generation(),
         ..fleet::View::default()
     };
@@ -781,6 +794,7 @@ fn turn_key(task: &str, id: &AttemptRef) -> String {
 
 pub(super) fn reconcile(home: &mut Coordinator, now_ms: u64) -> Result<(), ReplicaError> {
     orbist_trace::event!("fleet.reconciled", "now_ms": now_ms);
+    moves::activate(home, now_ms)?;
     let ended: Vec<_> = home
         .assignments()
         .filter(|(_, a)| {

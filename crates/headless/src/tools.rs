@@ -332,6 +332,7 @@ fn create(home: &mut Coordinator, agent: &str, wanted: Create) -> Result<Value, 
 }
 
 fn assign(home: &mut Coordinator, wanted: &Assign) -> Result<Value, String> {
+    orbist_trace::event!("tool.assignment_requested");
     known(home, &wanted.task)?;
     let task = TaskId(wanted.task.clone());
     let worker = NodeKey(wanted.worker.clone());
@@ -339,7 +340,21 @@ fn assign(home: &mut Coordinator, wanted: &Assign) -> Result<Value, String> {
         .assignments()
         .any(|(attempt, _)| attempt.task_id == task)
     {
-        work::move_task(home, &task, &worker).map_err(text)?;
+        let attempt = desktop::fleet::view(home, home.now().0)
+            .map_err(text)?
+            .attempts
+            .into_iter()
+            .find(|a| a.id.task_id == task && a.movable)
+            .ok_or("Wait for the task and its children to settle before proposing a move.")?
+            .id;
+        desktop::fleet::apply(
+            home,
+            &orbist_protocol::fleet::Action::PreviewMove { attempt, worker },
+            home.now().0,
+        )?;
+        return Ok(
+            json!({ "task": wanted.task, "worker": wanted.worker, "status": "pending approval" }),
+        );
     } else {
         work::start_task(home, &task, &worker).map_err(text)?;
     }

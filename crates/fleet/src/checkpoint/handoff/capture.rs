@@ -113,9 +113,10 @@ fn verify_tree_entries(git: &GitRunner, root: &Path, tree: &str) -> Result<(), H
             .split_once('\t')
             .ok_or_else(|| invalid("Invalid tree entry."))?;
         if meta.starts_with("160000 ") {
-            return Err(unsupported(format!(
-                "Gitlinks or submodules cannot be transferred: {path}."
-            )));
+            return Err(HandoffError::new(
+                HandoffRefusal::Submodule,
+                format!("Gitlinks or submodules cannot be transferred: {path}."),
+            ));
         }
         if !meta.starts_with("100644 blob ")
             && !meta.starts_with("100755 blob ")
@@ -175,6 +176,9 @@ fn ensure_supported_worktree(
     let top = single_line(git, source, &["rev-parse", "--show-toplevel"])?;
     let root = fs::canonicalize(&top)
         .map_err(|e| invalid(format!("Cannot resolve repository root: {e}")))?;
+    if fs::canonicalize(source).map_err(|e| invalid(e.to_string()))? != root {
+        return Err(unsupported("Select the root of a Git worktree."));
+    }
     let head_out = git.run(
         &root,
         &["rev-parse", "--verify", "HEAD^{commit}"],
@@ -233,7 +237,10 @@ fn ensure_supported_worktree(
             .split_once('\t')
             .ok_or_else(|| invalid("Invalid index entry."))?;
         if path.is_empty() || meta.starts_with("160000 ") {
-            return Err(unsupported("Gitlinks or submodules cannot be transferred."));
+            return Err(HandoffError::new(
+                HandoffRefusal::Submodule,
+                "Gitlinks or submodules cannot be transferred.",
+            ));
         }
     }
     Ok((root, head, common))

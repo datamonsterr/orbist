@@ -175,8 +175,26 @@ impl Move {
                 }
                 self.stage = Stage::Restored;
             }
-            Transfer::Blocked { .. } => {
-                self.stage=Stage::Blocked(if source {"Source export failed. Check the Git checkout and exclusions."} else {"Destination could not verify the import. Check its project, storage and permissions."}.into());
+            Transfer::Blocked { reason, .. } => {
+                let message = match reason.as_str() {
+                    "workspace_busy" => {
+                        "The destination checkout is busy. Wait for the other run to finish."
+                    }
+                    "submodule" => "Moves cannot transfer Git submodules or gitlinks.",
+                    "unsupported_workspace" => {
+                        "Select a supported Git worktree. Folder-only work stays local."
+                    }
+                    "filtered_content" => "Moves cannot run Git filters, including Git LFS.",
+                    "sensitive_path_blocked" => "Remove sensitive paths before moving this task.",
+                    "no_common_ancestor" => {
+                        "Fetch the shared project history on the destination first."
+                    }
+                    _ if source => "Source export failed. Check the Git checkout and exclusions.",
+                    _ => {
+                        "Destination could not verify the import. Check its project, storage and permissions."
+                    }
+                };
+                self.stage = Stage::Blocked(message.into());
             }
             _ => return denied(),
         }

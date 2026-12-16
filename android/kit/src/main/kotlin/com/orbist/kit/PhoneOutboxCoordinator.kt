@@ -57,6 +57,7 @@ class PhoneOutboxCoordinator(
 
     private val sendMutex = Mutex()
     private val boundSessions = HashMap<PhoneSession, BoundSession>()
+    @Volatile private var purged = false
 
     init {
         scope.launch { refreshState() }
@@ -69,7 +70,7 @@ class PhoneOutboxCoordinator(
     }
 
     fun bind(session: PhoneSession) {
-        if (session.isSample) return
+        if (session.isSample || purged) return
         if (boundSessions.containsKey(session)) return
 
         val previousIdentity = session.onIdentityChanged
@@ -132,6 +133,19 @@ class PhoneOutboxCoordinator(
         return result
     }
 
+    /**
+     * Runs [enqueue] on the coordinator's own [scope] so a UI disposal (sheet close, tab switch, rotation)
+     * cannot cancel an in-flight durable write or leave the draft unlocked.
+     */
+    fun launchEnqueue(
+        text: String,
+        targetScope: OutboxScope,
+        onComplete: suspend (EnqueueResult) -> Unit,
+    ): Job = scope.launch {
+        val result = enqueue(text, targetScope)
+        onComplete(result)
+    }
+
     suspend fun retry(entryId: String, session: PhoneSession): BeginSendResult {
         return sendMutex.withLock {
             val conn = currentVerifiedConnection(session)
@@ -160,6 +174,7 @@ class PhoneOutboxCoordinator(
     }
 
     suspend fun purge(): OutboxState {
+        purged = true
         for (session in boundSessions.keys.toList()) {
             unbind(session)
         }
@@ -170,6 +185,7 @@ class PhoneOutboxCoordinator(
 
     suspend fun rePair(authority: VerifiedAuthority): OutboxState {
         val updated = outbox.rePair(authority)
+        purged = updated.lockedOrCorrupt
         _state.value = updated
         return updated
     }
@@ -178,7 +194,7 @@ class PhoneOutboxCoordinator(
         scope: OutboxScope,
         rounds: List<CachedConversationRound>,
         replace: Boolean = false,
-    ): List<CachedConversationRound> = outbox.cacheRounds(scope, rounds, replace)
+    ): List<CachedConversationRound> = if (purged) emptyList() else outbox.cacheRounds(scope, rounds, replace)
 
     suspend fun cachedRounds(scope: OutboxScope): List<CachedConversationRound> = outbox.cachedRounds(scope)
 
@@ -285,6 +301,7 @@ class PhoneOutboxCoordinator(
         scope: OutboxScope,
         expected: VerifiedAuthority,
     ): Boolean {
+        if (purged || _state.value.identityBlocked) return false
         if (session.mac.value.pin != outbox.hostPin) return false
         if (session.orbistPairingId.value.orEmpty() != expected.pairingId) return false
         if (session.access.value != "full") return false

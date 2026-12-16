@@ -528,9 +528,13 @@ fun PhoneWorkspace(
             outbox = outbox,
             onCopyToDraft = { recovered ->
                 val homeKey = if (session.isSample) "sample" else mac.pin
-                val available = focus.pills.projects.mapTo(HashSet()) { it.id }
-                val targetFocus = applyRecoveredDraft(draftStore, homeKey, available, recovered)
-                if (targetFocus == null || targetFocus in available) {
+                val verifiedProjects = when {
+                    session.boardFresh.value && focus.board != null -> focus.board.projects.mapTo(HashSet()) { it.id }
+                    outboxState != null && outboxState.lastContactAtMs != null -> outboxState.projects.mapTo(HashSet()) { it.id }
+                    else -> null
+                }
+                val targetFocus = applyRecoveredDraft(draftStore, homeKey, verifiedProjects, recovered)
+                if (targetFocus == null || verifiedProjects == null || targetFocus in verifiedProjects) {
                     focus.choose(targetFocus)
                 }
                 tab = PhoneTab.Home
@@ -544,18 +548,20 @@ fun PhoneWorkspace(
 internal fun applyRecoveredDraft(
     draftStore: MessageDraftStore,
     homeKey: String,
-    availableProjectIds: Set<String>,
+    availableProjectIds: Set<String>?,
     recovered: RecoveredDraft,
 ): String? {
     val targetFocus = when (val s = recovered.scope) {
-        is OutboxScope.Project -> if (s.projectId in availableProjectIds) s.projectId else null
-        OutboxScope.Global -> if ("global" in availableProjectIds) "global" else null
+        is OutboxScope.Project -> if (availableProjectIds == null || s.projectId in availableProjectIds) s.projectId else null
+        OutboxScope.Global -> "global"
         OutboxScope.All -> null
     }
     val targetDraft = draftStore.forScope(homeKey, targetFocus)
     val existing = targetDraft.text.text.toString()
-    val combined = if (existing.isEmpty()) recovered.text else "$existing\n${recovered.text}"
-    targetDraft.text.setTextAndPlaceCursorAtEnd(combined)
+    if (existing != recovered.text && !existing.endsWith("\n${recovered.text}")) {
+        val combined = if (existing.isEmpty()) recovered.text else "$existing\n${recovered.text}"
+        targetDraft.text.setTextAndPlaceCursorAtEnd(combined)
+    }
     return targetFocus
 }
 

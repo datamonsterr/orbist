@@ -142,6 +142,7 @@ class PhoneHome(
     private val draftStores = java.util.IdentityHashMap<PhoneSession, MessageDraftStore>()
     private val outboxStore = PhoneOutboxStore(File(context.noBackupFilesDir, "outbox"))
     private val phonePinMutex = Mutex()
+    private val outboxMutex = Mutex()
     @Volatile private var cachedPhonePin: String? = null
     private val outboxes = MutableStateFlow<Map<String, PhoneOutboxCoordinator>>(emptyMap())
 
@@ -167,6 +168,7 @@ class PhoneHome(
 
     private fun ensureOutbox(mac: JoinedMac, session: PhoneSession) {
         if (session.isSample) return
+        if (sessions[mac.pin] !== session) return
         val existing = outboxes.value[mac.pin]
         if (existing != null) {
             existing.bind(session)
@@ -174,27 +176,32 @@ class PhoneHome(
         }
         scope.launch {
             val phonePin = derivePhonePinOrNull() ?: return@launch
-            val current = outboxes.value[mac.pin]
-            val coordinator = current ?: PhoneOutboxCoordinator(
-                PhoneOutbox(mac.pin, phonePin, outboxStore),
-                scope,
-            ).also { created ->
-                outboxes.value = outboxes.value + (mac.pin to created)
+            outboxMutex.withLock {
+                if (sessions[mac.pin] !== session) return@withLock
+                val current = outboxes.value[mac.pin]
+                val coordinator = current ?: PhoneOutboxCoordinator(
+                    PhoneOutbox(mac.pin, phonePin, outboxStore),
+                    scope,
+                ).also { created ->
+                    outboxes.value = outboxes.value + (mac.pin to created)
+                }
+                coordinator.bind(session)
             }
-            coordinator.bind(session)
         }
     }
 
     private suspend fun purgeOutbox(pin: String) {
-        val coordinator = outboxes.value[pin]
-        if (coordinator != null) {
-            outboxes.value = outboxes.value - pin
-            coordinator.purge()
-        } else {
-            val outboxDir = File(context.noBackupFilesDir, "outbox")
-            if (!outboxDir.exists()) return
-            val phonePin = derivePhonePinOrNull() ?: return
-            runCatching { outboxStore.delete(pin, phonePin) }
+        outboxMutex.withLock {
+            val coordinator = outboxes.value[pin]
+            if (coordinator != null) {
+                outboxes.value = outboxes.value - pin
+                coordinator.purge()
+            } else {
+                val outboxDir = File(context.noBackupFilesDir, "outbox")
+                if (!outboxDir.exists() || outboxDir.list().isNullOrEmpty()) return@withLock
+                val phonePin = derivePhonePinOrNull() ?: return@withLock
+                runCatching { outboxStore.delete(pin, phonePin) }
+            }
         }
     }
 
@@ -347,7 +354,6 @@ class PhoneHome(
         val phoneSecrets = PhoneSecrets(session.secretsHome, deviceName(), approvals, scope)
         secrets[session] = phoneSecrets
         session.onSecretsChanged = { phoneSecrets.changed() }
-        ensureOutbox(mac, session)
         return session
     }
 
@@ -382,6 +388,7 @@ class PhoneHome(
      */
     private fun removed(session: PhoneSession) {
         val mac = session.mac.value
+        if (sessions[mac.pin] !== session) return
         session.stop()
         session.clearConversationCache()
         draftStores.remove(session)

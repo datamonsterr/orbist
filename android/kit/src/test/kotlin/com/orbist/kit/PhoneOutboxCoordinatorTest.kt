@@ -450,4 +450,23 @@ class PhoneOutboxCoordinatorTest {
 
         assertTrue("Expected NotAllowed after disconnect, got $retryResult", retryResult is BeginSendResult.NotAllowed)
     }
+
+    @Test fun purgeCancelsSessionJobsAndRejectsSubsequentBindAndCacheRounds() = runTest {
+        val storage = MemoryStorage()
+        val h = Harness(this, storage)
+        val c1 = h.computer()
+        h.session.start()
+        runCurrent()
+        h.connectFull(c1)
+        h.coordinator.cacheRounds(OutboxScope.Global, listOf(CachedConversationRound("r1", 10L, "u", "r")))
+        assertEquals(1, h.coordinator.cachedRounds(OutboxScope.Global).size)
+
+        h.coordinator.purge()
+        runCurrent()
+
+        // Re-binding or calling cacheRounds after purge must fail closed.
+        h.coordinator.bind(h.session)
+        assertTrue(h.coordinator.cacheRounds(OutboxScope.Global, listOf(CachedConversationRound("r2", 20L, "late", "late"))).isEmpty())
+        assertEquals(OutboxReadResult.Missing, storage.read(hostPin, phonePin))
+    }
 }

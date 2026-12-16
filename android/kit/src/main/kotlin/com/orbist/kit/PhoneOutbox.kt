@@ -160,6 +160,14 @@ data class OutboxState(
 ) {
     val pendingActionCount: Int
         get() = pending.count { it.status == OutboxEntryStatus.Queued || it.status == OutboxEntryStatus.Uncertain }
+
+    fun pendingFor(scope: OutboxScope): List<OutboxEntry> = when (scope) {
+        OutboxScope.All -> pending
+        is OutboxScope.Global, is OutboxScope.Project -> pending.filter { it.scope == scope }
+    }
+
+    fun pendingCountFor(scope: OutboxScope): Int =
+        pendingFor(scope).count { it.status == OutboxEntryStatus.Queued || it.status == OutboxEntryStatus.Uncertain }
 }
 
 enum class EnqueueRejectReason {
@@ -234,6 +242,7 @@ class PhoneOutbox(
 
     private val mutex = Mutex()
     private var loaded = false
+    private var purged = false
     private var lockedOrCorrupt = false
     private var snapshot = OutboxSnapshot(hostPin = hostPin, phonePin = phonePin)
     private var generation = 0L
@@ -246,17 +255,31 @@ class PhoneOutbox(
 
     suspend fun pending(): List<OutboxEntry> = mutex.withLock {
         ensureLoaded()
-        if (lockedOrCorrupt) emptyList() else snapshot.pending
+        if (purged || lockedOrCorrupt) emptyList() else snapshot.pending
     }
 
     suspend fun recordVerifiedSession(authority: VerifiedAuthority): OutboxState = mutex.withLock {
         require(authority.hostPin == hostPin && authority.phonePin == phonePin) { "Authority pin mismatch" }
         ensureLoaded()
-        if (lockedOrCorrupt) return@withLock snapshot.toState()
+        if (purged || lockedOrCorrupt) return@withLock snapshot.toState()
 
         val pairingMatches = snapshot.pairingId == null || snapshot.pairingId == authority.pairingId
         if (!pairingMatches) {
             return@withLock applyIdentityChangeFence()
+        }
+
+        val updatedPending = if (!authority.fullAccess) {
+            generation += 1
+            activeDispatch = null
+            snapshot.pending.map { entry ->
+                when (entry.status) {
+                    OutboxEntryStatus.Queued, OutboxEntryStatus.Uncertain ->
+                        entry.copy(status = OutboxEntryStatus.Refused(OutboxRefusalReason.Revoked))
+                    is OutboxEntryStatus.Refused -> entry
+                }
+            }
+        } else {
+            snapshot.pending
         }
 
         val next = snapshot.copy(
@@ -265,8 +288,9 @@ class PhoneOutbox(
             lastContactAtMs = authority.contactAtMs,
             projects = sanitizeProjects(authority.projects),
             identityBlocked = false,
+            pending = updatedPending,
         )
-        if (commit(next) != null && !authority.supportsKeyedAsks) {
+        if (commit(next) != null && (!authority.supportsKeyedAsks || !authority.fullAccess)) {
             // Fail closed on auth downgrade even if disk write fails.
             snapshot = next
         }
@@ -275,7 +299,7 @@ class PhoneOutbox(
 
     suspend fun enqueue(text: String, scope: OutboxScope): EnqueueResult = mutex.withLock {
         ensureLoaded()
-        if (lockedOrCorrupt) return@withLock EnqueueResult.Rejected(EnqueueRejectReason.LockedOrCorrupt)
+        if (purged || lockedOrCorrupt) return@withLock EnqueueResult.Rejected(EnqueueRejectReason.LockedOrCorrupt)
         if (snapshot.identityBlocked) return@withLock EnqueueResult.Rejected(EnqueueRejectReason.IdentityBlocked)
         if (!snapshot.offlineQueueAllowed || snapshot.pairingId.isNullOrBlank()) {
             return@withLock EnqueueResult.Rejected(EnqueueRejectReason.UnsupportedOrReadOnly)
@@ -380,6 +404,7 @@ class PhoneOutbox(
 
     suspend fun finishDispatch(token: String, outcome: DispatchOutcome): FinishResult = mutex.withLock {
         ensureLoaded()
+        if (purged) return@withLock FinishResult.StaleIgnored
         val current = activeDispatch
         if (current == null || current.token != token || current.generation != generation) {
             return@withLock FinishResult.StaleIgnored
@@ -405,14 +430,15 @@ class PhoneOutbox(
 
     suspend fun copyToDraft(entryId: String): RecoveredDraft? = mutex.withLock {
         ensureLoaded()
-        if (lockedOrCorrupt) return@withLock null
+        if (purged || lockedOrCorrupt) return@withLock null
         val entry = snapshot.pending.firstOrNull { it.id == entryId } ?: return@withLock null
+        if (entry.status !is OutboxEntryStatus.Refused) return@withLock null
         RecoveredDraft(text = entry.text, scope = entry.scope)
     }
 
     suspend fun discard(entryId: String): Boolean = mutex.withLock {
         ensureLoaded()
-        if (lockedOrCorrupt) return@withLock false
+        if (purged || lockedOrCorrupt) return@withLock false
         if (snapshot.pending.none { it.id == entryId }) return@withLock false
         if (activeDispatch?.entryId == entryId) {
             activeDispatch = null
@@ -424,7 +450,7 @@ class PhoneOutbox(
 
     suspend fun onIdentityChanged(): OutboxState = mutex.withLock {
         ensureLoaded()
-        if (lockedOrCorrupt) {
+        if (purged || lockedOrCorrupt) {
             generation += 1
             activeDispatch = null
             return@withLock snapshot.toState()
@@ -457,6 +483,7 @@ class PhoneOutbox(
     }
 
     suspend fun purge(): OutboxState = mutex.withLock {
+        purged = true
         generation += 1
         activeDispatch = null
         snapshot = OutboxSnapshot(hostPin = hostPin, phonePin = phonePin)
@@ -472,9 +499,11 @@ class PhoneOutbox(
         snapshot = OutboxSnapshot(hostPin = hostPin, phonePin = phonePin)
         loaded = true
         if (!deletePersistedRecord()) {
+            purged = true
             lockedOrCorrupt = true
             return@withLock snapshot.toState()
         }
+        purged = false
         val fresh = OutboxSnapshot(
             hostPin = hostPin,
             phonePin = phonePin,
@@ -502,7 +531,9 @@ class PhoneOutbox(
         replace: Boolean = false,
     ): List<CachedConversationRound> = mutex.withLock {
         ensureLoaded()
-        if (lockedOrCorrupt) return@withLock emptyList()
+        if (purged || lockedOrCorrupt || snapshot.identityBlocked || snapshot.pairingId.isNullOrBlank()) {
+            return@withLock emptyList()
+        }
 
         val key = scope.storageKey()
         val sanitized = rounds.mapNotNull { round ->
@@ -533,7 +564,7 @@ class PhoneOutbox(
 
     suspend fun cachedRounds(scope: OutboxScope): List<CachedConversationRound> = mutex.withLock {
         ensureLoaded()
-        if (lockedOrCorrupt) return@withLock emptyList()
+        if (purged || lockedOrCorrupt) return@withLock emptyList()
         snapshot.cachedRounds[scope.storageKey()].orEmpty()
     }
 
@@ -571,6 +602,7 @@ class PhoneOutbox(
     }
 
     private fun validateAuthorityForSend(authority: VerifiedAuthority): BeginSendResult? {
+        if (purged) return BeginSendResult.NotAllowed("purged")
         if (lockedOrCorrupt) return BeginSendResult.NotAllowed("locked_or_corrupt")
         if (snapshot.identityBlocked) return BeginSendResult.NotAllowed("identity_blocked")
         if (authority.hostPin != hostPin || authority.phonePin != phonePin) {

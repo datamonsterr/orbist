@@ -243,4 +243,31 @@ struct PhoneWorkspaceTests {
         #expect(PhoneWorkspaceEventPolicy.firstmateState(focus: "project/1", eventProjectId: nil, busy: false) == .ignore)
         #expect(PhoneWorkspaceEventPolicy.firstmateState(focus: "project/1", eventProjectId: "project/1", busy: false) == .apply(busy: false, supersedePending: true))
     }
+
+    @Test func preBoardAskDoesNotSilentlyWidenWhenFocusSaved() {
+        #expect(PhoneWorkspaceEventPolicy.shouldDeferPreBoardAsk(
+            homeSupportsWorkspace: true, boardLoaded: false, savedProjectFocus: "project/1",
+            channel: PhoneRequest.converse.rawValue, focusedOrProjectId: nil
+        ))
+        #expect(PhoneWorkspaceEventPolicy.shouldDeferPreBoardAsk(
+            homeSupportsWorkspace: true, boardLoaded: false, savedProjectFocus: "project/1",
+            channel: PhoneRequest.conversation.rawValue, focusedOrProjectId: nil
+        ))
+        #expect(!PhoneWorkspaceEventPolicy.shouldDeferPreBoardAsk(
+            homeSupportsWorkspace: true, boardLoaded: false, savedProjectFocus: "project/1",
+            channel: PhoneRequest.converse.rawValue, focusedOrProjectId: "project/1"
+        ))
+        #expect(!PhoneWorkspaceEventPolicy.shouldDeferPreBoardAsk(
+            homeSupportsWorkspace: true, boardLoaded: true, savedProjectFocus: "project/1",
+            channel: PhoneRequest.converse.rawValue, focusedOrProjectId: nil
+        ))
+        #expect(!PhoneWorkspaceEventPolicy.shouldDeferPreBoardAsk(
+            homeSupportsWorkspace: true, boardLoaded: false, savedProjectFocus: nil,
+            channel: PhoneRequest.converse.rawValue, focusedOrProjectId: nil
+        ))
+        #expect(!PhoneWorkspaceEventPolicy.shouldDeferPreBoardAsk(
+            homeSupportsWorkspace: false, boardLoaded: false, savedProjectFocus: "project/1",
+            channel: PhoneRequest.converse.rawValue, focusedOrProjectId: nil
+        ))
+    }
 }

@@ -84,6 +84,22 @@ public enum PhoneWorkspaceEventPolicy {
         return channel == PhoneRequest.lastTurn.rawValue || channel == PhoneRequest.conversationState.rawValue
     }
 
+    /// Prevents pre-board conversation/converse asks from silently widening to aggregate/Global while a project focus is saved.
+    public static func shouldDeferPreBoardAsk(
+        homeSupportsWorkspace: Bool,
+        boardLoaded: Bool,
+        savedProjectFocus: String?,
+        channel: String,
+        focusedOrProjectId: String?
+    ) -> Bool {
+        guard homeSupportsWorkspace, !boardLoaded, savedProjectFocus != nil else { return false }
+        guard focusedOrProjectId == nil else { return false }
+        return channel == PhoneRequest.converse.rawValue
+            || channel == PhoneRequest.conversation.rawValue
+            || channel == PhoneRequest.lastTurn.rawValue
+            || channel == PhoneRequest.conversationState.rawValue
+    }
+
     /// All projects (`focus == nil`) refreshes on any `user_turn` / `firstmate_reply`; focused views ignore other scopes.
     public static func shouldRefreshOnConversationEvent(focus: String?, eventProjectId: String?) -> Bool {
         guard let focus else { return true }

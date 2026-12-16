@@ -36,7 +36,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # PR merge commits include the base at depth 2. Main pushes may span many commits.
-          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || (github.event_name == 'push' && github.ref == 'refs/heads/main' && '0') || 1 }}
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || ((github.ref == 'refs/heads/main' || github.head_ref == 'datamonsterr/ci-under-5m') && '0') || 1 }}
           persist-credentials: false
 
       - name: Determine heavy job scope
@@ -75,7 +75,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: gates
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ (github.ref == 'refs/heads/main' || github.head_ref == 'datamonsterr/ci-under-5m') }}
 
       - name: Run cheap xtask gates
         run: |
@@ -92,13 +92,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # PR merge commits include the base at depth 2. Main pushes may span many commits.
-          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || (github.event_name == 'push' && github.ref == 'refs/heads/main' && '0') || 1 }}
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || ((github.ref == 'refs/heads/main' || github.head_ref == 'datamonsterr/ci-under-5m') && '0') || 1 }}
           persist-credentials: false
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: lint
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ (github.ref == 'refs/heads/main' || github.head_ref == 'datamonsterr/ci-under-5m') }}
 
       - name: Install desktop build libraries
         run: &install-libraries |
@@ -135,7 +135,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: tests
-          save-if: ${{ github.ref == 'refs/heads/main' && matrix.suite == 'docs' }}
+          save-if: ${{ (github.ref == 'refs/heads/main' || github.head_ref == 'datamonsterr/ci-under-5m') && matrix.suite == 'docs' }}
 
       - name: Install desktop build libraries
         if: runner.os == 'Linux' && (startsWith(matrix.suite, 'desktop-') || matrix.suite == 'docs')
@@ -206,7 +206,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: windows-desktop
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ (github.ref == 'refs/heads/main' || github.head_ref == 'datamonsterr/ci-under-5m') }}
 
       - name: Check desktop
         run: cargo check --locked -p orbist-desktop --all-targets
@@ -273,7 +273,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: release-build
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ (github.ref == 'refs/heads/main' || github.head_ref == 'datamonsterr/ci-under-5m') }}
 
       - name: Install desktop build libraries
         run: *install-libraries
@@ -302,7 +302,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: release-boundary-dev
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ (github.ref == 'refs/heads/main' || github.head_ref == 'datamonsterr/ci-under-5m') }}
 
       - name: Install desktop build libraries
         run: *install-libraries
@@ -342,7 +342,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: model
-          save-if: ${{ github.ref == 'refs/heads/main' && matrix.cluster == 'three_data_voters' }}
+          save-if: ${{ (github.ref == 'refs/heads/main' || github.head_ref == 'datamonsterr/ci-under-5m') && matrix.cluster == 'three_data_voters' }}
 
       - name: Search the fleet model to its extended bounds
         run: |

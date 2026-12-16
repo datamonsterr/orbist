@@ -58,7 +58,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           cache-bin: false
-          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          save-if: ${{ (github.ref == 'refs/heads/main' || github.head_ref == 'datamonsterr/ci-under-5m') }}
       - name: Build phone host with the repository Rust toolchain
         run: cargo build --locked -p orbist-mobile --target-dir target
       - name: Test InfinitaryKit on macOS
@@ -66,11 +66,11 @@ jobs:
           ORBIST_PHONE_HOST: ${{ github.workspace }}/target/debug/orbist-mobile
         run: scripts/test-ios-phone --all
       - name: Exclude local products from swiftpm dependency cache
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.swiftpm.outputs.cache-hit != 'true'
+        if: (github.ref == 'refs/heads/main' || github.head_ref == 'datamonsterr/ci-under-5m') && steps.swiftpm.outputs.cache-hit != 'true'
         working-directory: ios/Infinitary/InfinitaryKit/.build/debug
         run: rm -rf Infinitary* Phone* Modules/Infinitary* Modules/Phone* index
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.swiftpm.outputs.cache-hit != 'true'
+        if: (github.ref == 'refs/heads/main' || github.head_ref == 'datamonsterr/ci-under-5m') && steps.swiftpm.outputs.cache-hit != 'true'
         with:
           path: ios/Infinitary/InfinitaryKit/.build
           key: ${{ steps.swiftpm.outputs.cache-primary-key }}
@@ -103,7 +103,7 @@ jobs:
           fi
           scripts/build-phone-tailscale.sh --target ios --out "$RUNNER_TEMP/libtailscale"
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.tailscale.outputs.cache-hit != 'true'
+        if: (github.ref == 'refs/heads/main' || github.head_ref == 'datamonsterr/ci-under-5m') && steps.tailscale.outputs.cache-hit != 'true'
         with:
           path: ${{ runner.temp }}/libtailscale
           key: ${{ steps.tailscale.outputs.cache-primary-key }}
@@ -135,13 +135,13 @@ jobs:
             LIBRARY_SEARCH_PATHS="\$(inherited) \"$lib\"" \
             OTHER_LDFLAGS="\$(inherited) -ltailscale_ios -lresolv"
       - name: Exclude local products from derived dependency cache
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.derived.outputs.cache-hit != 'true'
+        if: (github.ref == 'refs/heads/main' || github.head_ref == 'datamonsterr/ci-under-5m') && steps.derived.outputs.cache-hit != 'true'
         working-directory: ${{ runner.temp }}/DerivedData/Build
         run: |
           rm -rf Intermediates.noindex/Infinitary*.build Products/Release-iphoneos/Infinitary* \
             Products/Release-iphoneos/PackageFrameworks/Infinitary*
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.derived.outputs.cache-hit != 'true'
+        if: (github.ref == 'refs/heads/main' || github.head_ref == 'datamonsterr/ci-under-5m') && steps.derived.outputs.cache-hit != 'true'
         with:
           path: ${{ runner.temp }}/DerivedData
           key: ${{ steps.derived.outputs.cache-primary-key }}

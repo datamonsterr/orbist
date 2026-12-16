@@ -58,4 +58,11 @@
     <string name="pending_discard_confirm">Discard this entry locally? Work may already have started on %1$s.</string>
     <string name="pending_discard_keep">Keep</string>
     <string name="pending_discard_remove">Remove from list</string>
+    <string name="filter_paired_home">Paired home</string>
+    <string name="filter_all_asks_global">asks go to Global</string>
+    <string name="filter_home_cap_tasks_and_queued">Tasks and queued asks</string>
+    <string name="filter_home_cap_tasks_live_only">Tasks and live send (queued asks unsupported)</string>
+    <string name="filter_home_cap_read_only">Read-only access</string>
+    <string name="filter_home_cap_legacy">Read tasks and live send (task actions and queued asks unsupported)</string>
+    <string name="filter_done">Done</string>
 </resources>

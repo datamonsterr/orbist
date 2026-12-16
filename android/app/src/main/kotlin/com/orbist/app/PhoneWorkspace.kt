@@ -218,6 +218,8 @@ fun PhoneWorkspace(
     val outboxState = outbox?.state?.collectAsState()?.value
     val focus = rememberProjectFocus(session, outboxState)
     val mac by session.mac.collectAsState()
+    val kept by home.kept.collectAsState()
+    val filterOffered = focus.offered || (!session.isSample && kept.others.any { it.pin != mac.pin })
     val draft = draftStore.forScope(if (session.isSample) "sample" else mac.pin, focus.focus)
     val worksOwnThemes by session.homeWorksOwnThemes.collectAsState()
     // The person's own themes, worked out on the computer, are read each time it comes into reach, as the iPhone does.
@@ -330,7 +332,7 @@ fun PhoneWorkspace(
                 // Ctrl+Shift+C browses the crew while the stage shows it, as Shift-Command-C does on the iPhone.
                 command && event.isShiftPressed && event.key == Key.C && sceneRecord == null -> scene.browse()
                 command && event.isShiftPressed && event.key == Key.F -> { find(); true }
-                command && event.isShiftPressed && event.key == Key.P && focus.offered -> { openFilter(fromKeys = true); true }
+                command && event.isShiftPressed && event.key == Key.P && filterOffered -> { openFilter(fromKeys = true); true }
                 // Ctrl+Shift+] and [ show the next and previous card on Home's stage, as the desktop's ⇧⌘] and ⇧⌘[ do; like
                 // theirs, a held chord turns one card. A sheet keeps them from the stage behind it, as on the iPhone.
                 command && event.isShiftPressed && (event.key == Key.RightBracket || event.key == Key.LeftBracket) &&
@@ -473,7 +475,7 @@ fun PhoneWorkspace(
                     sceneRecord = null
                 }
             }
-            if (focus.offered) {
+            if (filterOffered) {
                 IconButton(
                     onClick = { openFilter(fromKeys = false) },
                     modifier = Modifier.size(48.dp).floating(haze, CircleShape, palette, frosted, over("project-filter", 24.dp)).testTag("project-filter")
@@ -517,7 +519,7 @@ fun PhoneWorkspace(
         PhoneSheet.None -> {}
         PhoneSheet.Settings -> SettingsSheet(home, session, appearance, google, frosted, opening = settingsAt, onClose = { sheet = PhoneSheet.None; settingsAt = null })
         PhoneSheet.Computer -> ComputerSheet(home, session, frosted, onClose = { sheet = PhoneSheet.None })
-        PhoneSheet.Filter -> FilterSheet(session, focus, frosted, filterFromKeys, onClose = { sheet = PhoneSheet.None })
+        PhoneSheet.Filter -> FilterSheet(session, focus, frosted, filterFromKeys, onClose = { sheet = PhoneSheet.None }, home = home)
         PhoneSheet.Conversation -> ConversationSheet(
             session = session,
             focus = focus,

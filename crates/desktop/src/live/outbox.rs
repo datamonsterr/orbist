@@ -129,6 +129,9 @@ impl Outbox {
     }
 
     fn save(&self) {
+        orbist_trace::skip!(
+            "outbox mutations are recorded by callers via desktop.outbox_resend and desktop.outbox_discard, and save logs write failures to stderr"
+        );
         if self.closed {
             return;
         }

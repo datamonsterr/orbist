@@ -40,6 +40,7 @@ const PREFS: &str = "desktop";
 
 #[must_use]
 pub fn answers(directory: &Path) -> bool {
+    orbist_trace::skip!("forwards liveness probe to link::answers without mutating state");
     link::answers(directory)
 }
 

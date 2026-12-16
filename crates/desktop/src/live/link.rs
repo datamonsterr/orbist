@@ -33,23 +33,31 @@ type Stream = interprocess::os::windows::named_pipe::DuplexPipeStream<
 
 #[cfg(unix)]
 fn connect(socket: &Path) -> io::Result<Stream> {
+    orbist_trace::skip!(
+        "callers record desktop.request_failed, desktop.sync_failed, or desktop.service_restarting without exposing the local socket path"
+    );
     Stream::connect(socket)
 }
 
 #[cfg(windows)]
 fn connect(socket: &Path) -> io::Result<Stream> {
+    orbist_trace::skip!(
+        "callers record desktop.request_failed, desktop.sync_failed, or desktop.service_restarting without exposing the local pipe path"
+    );
     let name = std::fs::read_to_string(socket)?;
     Stream::connect_by_path(name.trim())
 }
 
 #[cfg(unix)]
 fn set_timeouts(stream: &Stream, timeout: Duration) -> io::Result<()> {
+    orbist_trace::skip!("call propagates timeout errors to Worker::request and Worker::step");
     stream.set_read_timeout(Some(timeout))?;
     stream.set_write_timeout(Some(timeout))
 }
 
 #[cfg(windows)]
 fn set_timeouts(_stream: &Stream, _timeout: Duration) -> io::Result<()> {
+    orbist_trace::skip!("Windows named pipes do not configure per-stream timeouts here");
     Ok(())
 }
 const PATIENCE: Duration = Duration::from_secs(35);
@@ -133,6 +141,9 @@ fn receive(stream: &mut Stream) -> io::Result<LocalReply> {
 }
 
 fn call(socket: &Path, request: &LocalRequest) -> io::Result<LocalReply> {
+    orbist_trace::skip!(
+        "Worker::request records desktop.request_failed and Worker::step records desktop.sync_failed"
+    );
     let mut stream = connect(socket)?;
     set_timeouts(&stream, PATIENCE)?;
     send(&mut stream, request)?;
@@ -140,6 +151,9 @@ fn call(socket: &Path, request: &LocalRequest) -> io::Result<LocalReply> {
 }
 
 pub(super) fn stop(socket: &Path) {
+    orbist_trace::skip!(
+        "Worker::restart and service shutdown callers record the restart lifecycle event"
+    );
     let Ok(mut stream) = connect(socket) else {
         return;
     };
@@ -155,6 +169,9 @@ pub(super) fn stop(socket: &Path) {
 }
 
 pub(super) fn answers(directory: &Path) -> bool {
+    orbist_trace::skip!(
+        "liveness probe whose failure is recorded by Worker::step as desktop.connect_failed"
+    );
     connect(&directory.join(SOCKET)).is_ok()
 }
 
@@ -486,6 +503,9 @@ impl Worker {
     }
 
     fn watch(&self, socket: PathBuf) {
+        orbist_trace::skip!(
+            "watch notifications wake Worker::step, which records desktop.connection_changed and desktop.sync_failed"
+        );
         let sender = self.sender.clone();
         thread::spawn(move || {
             let watched = connect(&socket).and_then(|mut stream| {

@@ -319,3 +319,66 @@ fn a_witness_appointed_later_can_break_the_tie() {
     a.sever();
     b.lock().campaign(&mut links(&[a, &w])).unwrap();
 }
+
+struct Unreachable {
+    id: &'static str,
+    calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl orbist_fleet::Follower for Unreachable {
+    fn id(&self) -> &str {
+        self.id
+    }
+
+    fn call(&self, _request: orbist_fleet::Request) -> Option<orbist_fleet::Reply> {
+        self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        None
+    }
+}
+
+#[test]
+fn partitioned_home_answers_publication_checks_without_waiting_on_voters() {
+    use orbist_fleet::{Durable, Tick, Watchdog};
+    use std::{
+        sync::{Arc, atomic::AtomicUsize, atomic::Ordering},
+        time::{Duration, Instant},
+    };
+
+    let voters = fleet(&["a", "b"], Some("w"));
+    let [a, b, w] = [&voters[0], &voters[1], &voters[2]];
+    assert_eq!(a.lock().authority(), Some(1));
+    assert!(a.confirm(&links(&[b, w])));
+    let calls = Arc::new(AtomicUsize::new(0));
+    let unreachable = || {
+        ["b", "w"].map(|id| Unreachable {
+            id,
+            calls: Arc::clone(&calls),
+        })
+    };
+    let home = Replicated::new(a.clone(), unreachable().into());
+
+    let started = Instant::now();
+    for _ in 0..50 {
+        assert!(home.confirms_authority(1));
+    }
+    assert!(started.elapsed() < Duration::from_millis(200));
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+
+    let beating = {
+        let a = a.clone();
+        let mut peers = unreachable();
+        std::thread::spawn(move || Watchdog::default().tick(&a, &mut peers, Duration::from_secs(5)))
+    };
+    while calls.load(Ordering::SeqCst) < 3 {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let checked = Instant::now();
+    home.confirms_authority(1);
+    assert!(checked.elapsed() < Duration::from_millis(200));
+    assert_eq!(beating.join().unwrap().unwrap(), Tick::Leading);
+    assert!(!home.confirms_authority(1));
+    assert!(!a.confirm(&[] as &[Link]));
+    assert!(a.confirm(&links(&[b, w])));
+    assert!(home.confirms_authority(1));
+}

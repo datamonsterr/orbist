@@ -96,6 +96,26 @@ pub(crate) fn listen(
     Ok((sender, received))
 }
 
+pub(crate) async fn confirm_output(
+    calls: &mpsc::Sender<Call>,
+    term: Option<u64>,
+    caller: Caller,
+) -> io::Result<()> {
+    orbist_trace::skip!("Revalidate queued views and cached replies through the live coordinator");
+    if term.is_none() {
+        return Err(io::Error::from(io::ErrorKind::PermissionDenied));
+    }
+    if term == Some(0) {
+        return Ok(());
+    }
+    let (reply, answered) = oneshot::channel();
+    let call = (LocalRequest::Watch, reply, caller);
+    match dispatch(calls, call, answered).await {
+        Some(LocalReply::View(view)) if view.fleet.authority == term => Ok(()),
+        _ => Err(io::Error::from(io::ErrorKind::PermissionDenied)),
+    }
+}
+
 pub(crate) async fn dispatch(
     calls: &mpsc::Sender<Call>,
     call: Call,
@@ -135,6 +155,12 @@ async fn serve(
         {
             loop {
                 let view = views.borrow_and_update().clone();
+                if confirm_output(&calls, view.fleet.authority, Caller::owner())
+                    .await
+                    .is_err()
+                {
+                    return;
+                }
                 let sent = write(&mut stream, &LocalReply::View(Box::new(view))).await;
                 if sent.is_err() || views.changed().await.is_err() {
                     return;

@@ -720,11 +720,16 @@ impl WatchPing {
     }
 }
 
-fn watch_view(views: &mut watch::Receiver<LocalView>) -> LocalReply {
+async fn watch_view(
+    views: &mut watch::Receiver<LocalView>,
+    calls: &mpsc::Sender<Call>,
+    caller: &Caller,
+) -> io::Result<LocalReply> {
     orbist_trace::skip!("Builds one watch view for the stream on every update");
     let mut snapshot = views.borrow_and_update().clone();
+    local::confirm_output(calls, snapshot.fleet.authority, caller.clone()).await?;
     snapshot.cloud = None;
-    LocalReply::View(Box::new(snapshot))
+    Ok(LocalReply::View(Box::new(snapshot)))
 }
 
 async fn serve_watch(
@@ -732,10 +737,12 @@ async fn serve_watch(
     roles: &Allowed,
     fingerprint: &str,
     mut views: watch::Receiver<LocalView>,
+    calls: &mpsc::Sender<Call>,
+    caller: &Caller,
 ) -> io::Result<()> {
     orbist_trace::skip!("Serves watch views per connection; each view is routine traffic");
     let (mut input, mut output) = connection.into_split();
-    send(&mut output, &watch_view(&mut views)).await?;
+    send(&mut output, &watch_view(&mut views, calls, caller).await?).await?;
     loop {
         let ping = receive::<WatchPing>(&mut input);
         tokio::pin!(ping);
@@ -747,7 +754,7 @@ async fn serve_watch(
                     if changed.is_err() {
                         return Ok(());
                     }
-                    watch_view(&mut views)
+                    watch_view(&mut views, calls, caller).await?
                 }
             };
             if role_of(roles, fingerprint).is_none() {
@@ -858,8 +865,9 @@ async fn serve(
             }
             continue;
         }
+        let caller = Caller::remote(&fingerprint, role);
         if request == LocalRequest::Watch {
-            serve_watch(connection, &roles, &fingerprint, views)
+            serve_watch(connection, &roles, &fingerprint, views, &calls, &caller)
                 .await
                 .ok();
             return;
@@ -874,6 +882,10 @@ async fn serve(
                 .unwrap_or_else(PoisonError::into_inner)
                 .get(&fingerprint, key);
             if let Some(reply) = cached {
+                let term = views.borrow().fleet.authority;
+                if local::confirm_output(&calls, term, caller).await.is_err() {
+                    return;
+                }
                 if send(&mut connection, &reply).await.is_err() {
                     return;
                 }
@@ -881,7 +893,7 @@ async fn serve(
             }
         }
         let (reply, answered) = oneshot::channel();
-        let call = (request, reply, Caller::remote(&fingerprint, role));
+        let call = (request, reply, caller);
         let Some(mut reply) = local::dispatch(&calls, call, answered).await else {
             return;
         };
@@ -1847,7 +1859,10 @@ mod tests {
 
     fn test_view(marker: &str) -> LocalView {
         LocalView {
-            fleet: FleetView::default(),
+            fleet: FleetView {
+                authority: Some(0),
+                ..FleetView::default()
+            },
             cloud: None,
             selected: NavigationTarget::Global,
             mates: Vec::new(),
@@ -3014,6 +3029,96 @@ mod tests {
 
         drop(RouteRacer::default());
         drop(harness);
+        Ok(())
+    }
+
+    fn observed_run_view() -> LocalView {
+        let mut view = test_view("worker-b");
+        view.runs.push(orbist_protocol::RunView {
+            task: "ORB-52".to_owned(),
+            status: orbist_protocol::CrewStatus::Working,
+            detail: "Provider started · worker-b  running tests".to_owned(),
+            account: "acct-***1".to_owned(),
+            provider: "claude".to_owned(),
+            started: 6,
+            ended: 0,
+            tools: 0,
+            tool_limit: 0,
+            tools_held: false,
+            recovery: None,
+        });
+        view
+    }
+
+    #[tokio::test]
+    async fn view_only_peer_observes_remote_run_but_every_control_is_refused() -> TestResult {
+        let harness = setup_relay_harness().await?;
+        let pins: Vec<String> = harness
+            .roles
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .keys()
+            .cloned()
+            .collect();
+        for pin in pins {
+            harness
+                .roles
+                .write()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(pin, Role::Phone);
+        }
+        harness.views_tx.send_replace(observed_run_view());
+        let client = direct_client(&harness);
+
+        let LocalReply::View(view) = client.ask(LocalRequest::View).await? else {
+            return Err("view-only peer could not read the task view".into());
+        };
+        let run = view.runs.first().ok_or("missing observed run")?;
+        assert_eq!(run.status, orbist_protocol::CrewStatus::Working);
+        assert_eq!(run.provider, "claude");
+        assert_eq!(run.account, "acct-***1");
+        assert!(run.detail.contains("worker-b"));
+        assert!(view.cloud.is_none());
+
+        let mut watching = client.subscribe().await?;
+        let watched = tokio::time::timeout(Duration::from_secs(3), watching.next_view()).await??;
+        assert_eq!(watched.runs, view.runs);
+
+        let controls = [
+            LocalRequest::Stop {
+                task: "ORB-52".to_owned(),
+            },
+            LocalRequest::Steer {
+                task: "ORB-52".to_owned(),
+                message: "keep going".to_owned(),
+            },
+            LocalRequest::Retry {
+                task: "ORB-52".to_owned(),
+            },
+            LocalRequest::Approve {
+                approval: "approval-1".to_owned(),
+                allow: true,
+            },
+            LocalRequest::Fleet(orbist_protocol::fleet::Action::StopTree {
+                attempt: orbist_domain::tasks::AttemptRef {
+                    task_id: orbist_domain::tasks::TaskId("ORB-52".to_owned()),
+                    attempt_id: orbist_domain::tasks::AttemptId("1".to_owned()),
+                },
+            }),
+            LocalRequest::AddProject {
+                folder: "/tmp/observer".to_owned(),
+                goal: "take over".to_owned(),
+            }
+            .keyed("observer-1".to_owned()),
+        ];
+        for request in controls {
+            let reply = client.ask(request.clone()).await?;
+            assert!(
+                matches!(reply, LocalReply::Refused { .. }),
+                "{request:?} was not refused: {reply:?}"
+            );
+        }
+        assert_eq!(harness.executed.load(Ordering::SeqCst), 0);
         Ok(())
     }
 }

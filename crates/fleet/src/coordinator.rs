@@ -362,6 +362,25 @@ impl Coordinator {
         self.put_assignments(changed, records)
     }
 
+    #[must_use]
+    pub fn copy_status(&self) -> (Option<u64>, bool) {
+        orbist_trace::skip!("Read-only replica status for the fleet view");
+        self.store
+            .as_ref()
+            .map_or((None, false), |store| store.copy_status())
+    }
+
+    #[must_use]
+    pub fn may_publish(&self, term: Option<u64>) -> bool {
+        orbist_trace::skip!(
+            "Frequent check of the heartbeat's authority confirmation before releasing output"
+        );
+        let Some(term) = term else { return false };
+        self.store
+            .as_ref()
+            .map_or(term == 0, |store| store.confirms_authority(term))
+    }
+
     pub fn lookup(&self, scope: Scope, key: &str) -> Result<Option<Record>, ReplicaError> {
         orbist_trace::skip!("Read-only store lookup");
         self.store

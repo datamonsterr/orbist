@@ -72,7 +72,7 @@ pub(super) fn parse_diff(bytes: &[u8]) -> Result<Vec<DiffEntry>, HandoffError> {
         }
         if parts[1] == "160000" || parts[0] == "160000" {
             return Err(HandoffError::new(
-                HandoffRefusal::UnsupportedWorkspace,
+                HandoffRefusal::Submodule,
                 format!("Unsupported gitlink or submodule entry at {path}."),
             ));
         }

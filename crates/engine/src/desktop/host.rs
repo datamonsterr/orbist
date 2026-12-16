@@ -567,7 +567,7 @@ pub fn task_of(home: &Coordinator, id: &str) -> Result<Option<work::Task>, Repli
     Ok(None)
 }
 
-fn refuse(home: &mut Coordinator, run: Run, reason: &str) -> Result<(), ReplicaError> {
+pub(super) fn refuse(home: &mut Coordinator, run: Run, reason: &str) -> Result<(), ReplicaError> {
     let detail = scrubbed(reason);
     let ended = now();
     let failed = Run {

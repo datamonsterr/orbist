@@ -232,3 +232,51 @@ fn stored_decisions_are_checked_after_authority_and_before_load()
     assert_eq!(reads, 0);
     Ok(())
 }
+
+#[test]
+fn lost_refusal_requires_confirmation_before_reassignment_and_fences_late_duplicates()
+-> serde_json::Result<()> {
+    let send = first_send();
+    let mut first = worker();
+    let mut recorded = RecordedAttempt::new(send.clone());
+    let refusal = first.admit(
+        "node-a",
+        1,
+        &send,
+        &AdmitContext {
+            cordoned: true,
+            ..ctx()
+        },
+    );
+    assert!(matches!(
+        refusal,
+        Answer(Settled(Outcome::NotStarted {
+            refused: Some(FencedRefusal::Cordoned),
+            ..
+        }))
+    ));
+    assert!(!recorded.settle(&send, TargetAnswer::NoAnswer));
+    recorded = serde_json::from_slice(&serde_json::to_vec(&recorded)?)?;
+    first = serde_json::from_slice(&serde_json::to_vec(&first)?)?;
+    assert_eq!(recover(Some(&recorded)), RecoverStep::Send(&send));
+    let replay = first.admit("node-a", 1, &send, &ctx());
+    assert_eq!(replay, refusal);
+    let Answer(answer) = replay else {
+        unreachable!()
+    };
+    assert!(recorded.settle(&send, answer));
+    assert!(matches!(
+        recover(Some(&recorded)),
+        RecoverStep::Done(Outcome::NotStarted { .. })
+    ));
+
+    let mut next = send.clone();
+    next.target = "second".into();
+    next.key.attempt += 1;
+    let mut second = Worker::new(next.target.clone(), "node-a".into(), 1);
+    assert_eq!(second.admit("node-a", 1, &next, &ctx()), Admitted);
+    assert!(second.finish(&next, started()));
+    assert_eq!(first.admit("node-a", 1, &send, &ctx()), refusal);
+    assert!(!first.finish(&send, started()));
+    Ok(())
+}

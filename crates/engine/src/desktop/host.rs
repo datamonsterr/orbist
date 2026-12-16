@@ -655,11 +655,22 @@ struct LocalStamp<'a> {
     started: u64,
 }
 
-fn record_local_stamp(
+fn record_local_attempt(
     home: &mut Coordinator,
     setup: Setup<'_>,
     info: LocalStamp<'_>,
 ) -> Result<(), ReplicaError> {
+    let run = info.run;
+    execution::bind_pool(
+        &mut Journal(home),
+        &run.task,
+        &run.account,
+        &run.provider,
+        &info.mode,
+    )?;
+    if execution::tracked_attempt(&Journal(home), &run.task)?.is_none() {
+        execution::start_attempt(&mut Journal(home), &run.task)?;
+    }
     let stamp = execution::capture_attempt_stamp(
         setup.programs,
         execution::AttemptStampRequest {
@@ -760,10 +771,40 @@ fn task_prompt(home: &Coordinator, task: &work::Task) -> Result<String, ReplicaE
     }
 }
 
-fn active_resume(home: &mut Coordinator, run: &Run) -> Result<Option<String>, ReplicaError> {
-    Ok(execution::agent_session(&Journal(home), &run.task)?
-        .filter(|held| held.account == run.account)
-        .and_then(|held| held.confirmed.filter(|known| *known == held.session)))
+fn session_target(
+    home: &mut Coordinator,
+    run: &Run,
+) -> Result<(bool, Option<String>), ReplicaError> {
+    let held = execution::agent_session(&Journal(home), &run.task)?;
+    let switched = held
+        .as_ref()
+        .is_some_and(|session| session.account != run.account)
+        || execution::assignment(&Journal(home), &run.task)?
+            .is_some_and(|prior| !prior.pool.is_empty() && prior.pool != run.provider);
+    let resume = held
+        .filter(|_| !switched)
+        .and_then(|held| held.confirmed.filter(|known| *known == held.session));
+    Ok((switched, resume))
+}
+
+fn switched_prompt(
+    home: &mut Coordinator,
+    run: &Run,
+    original: String,
+    messages: &[(String, String)],
+) -> Result<String, ReplicaError> {
+    let mut history = checkpoints::evidence(home, run)?;
+    history.objective = original;
+    let mut pending: Vec<String> =
+        journal::get(home, &super::fleet::pending_prompt(&run.task))?.unwrap_or_default();
+    pending.extend(messages.iter().map(|(_, body)| body.clone()));
+    let new_prompt = if pending.is_empty() {
+        CONTINUE.to_owned()
+    } else {
+        pending.join("\n\n")
+    };
+    // Native launches currently expose no target model window.
+    Ok(crate::context::handoff(&history, &new_prompt, None).prompt)
 }
 
 fn launch_login(
@@ -823,8 +864,7 @@ fn prepare(
         return Ok(None);
     }
     let prompt = task_prompt(home, &task)?;
-    let mate = task.target.conversation().0;
-    let mode = login_mode(home, &mate)?;
+    let mode = login_mode(home, &task.target.conversation().0)?;
     let Some(chosen) = launch_login(home, &run.task, &mode)? else {
         return refuse(home, run, "Account exhausted. No eligible sibling.").map(|()| None);
     };
@@ -858,7 +898,7 @@ fn prepare(
     let delivery = snapshot
         .as_ref()
         .and_then(|s| append_context(home, setup, &task, &run, s, &mut instructions));
-    let resume = active_resume(home, &run)?;
+    let (switched, resume) = session_target(home, &run)?;
     apply_native_env(
         &mut native,
         setup,
@@ -868,20 +908,14 @@ fn prepare(
         resume.as_deref(),
         system1.compress,
     );
-    let resumed = resume.is_some();
     let messages = super::fleet::follow_ups(home, &run.task)?;
+    let prompt = if switched {
+        switched_prompt(home, &run, prompt, &messages)?
+    } else {
+        compose_prompt(prompt, resume.is_some(), &messages)
+    };
     let started = now();
-    execution::bind_pool(
-        &mut Journal(home),
-        &run.task,
-        &run.account,
-        &run.provider,
-        &mode,
-    )?;
-    if execution::tracked_attempt(&Journal(home), &run.task)?.is_none() {
-        execution::start_attempt(&mut Journal(home), &run.task)?;
-    }
-    record_local_stamp(
+    record_local_attempt(
         home,
         setup,
         LocalStamp {
@@ -899,7 +933,6 @@ fn prepare(
         started,
         ..run
     };
-    let prompt = compose_prompt(prompt, resumed, &messages);
     save_started(home, &working, messages)?;
     Ok(Some(Order {
         task: task.id.0,
@@ -1044,6 +1077,7 @@ pub fn settle_run(
     };
     let mut changes = vec![
         super::records::turn_change(home, task, &observed)?,
+        journal::delete(super::fleet::pending_prompt(task)),
         journal::put(format!("{RUNS}{task}"), &done)?,
     ];
     changes.extend(execution::finish_change(&Journal(home), task)?);

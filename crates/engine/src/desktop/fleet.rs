@@ -792,12 +792,23 @@ pub(super) fn follow_ups(
     Ok(messages)
 }
 
+pub(super) fn pending_prompt(task: &str) -> String {
+    format!("desktop/pending-prompt/{task}")
+}
+
 pub(super) fn begin(
     home: &mut Coordinator,
     run: &Run,
     messages: Vec<(String, String)>,
 ) -> Result<(), ReplicaError> {
     let mut changes = vec![journal::put(format!("{}{}", host::RUNS, run.task), run)?];
-    changes.extend(messages.into_iter().map(|(key, _)| journal::delete(key)));
+    // Wake messages are consumed at launch but still belong to an interrupted turn.
+    let key = pending_prompt(&run.task);
+    let mut pending: Vec<String> = journal::get(home, &key)?.unwrap_or_default();
+    for (message, body) in messages {
+        changes.push(journal::delete(message));
+        pending.push(body);
+    }
+    changes.push(journal::put(key, &pending)?);
     records::commit(home, &changes)
 }

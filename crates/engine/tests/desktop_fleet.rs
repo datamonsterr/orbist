@@ -18,6 +18,11 @@ use orbist_protocol::{
     workload::{Batch, Event, Order, Poll, Profile, Started},
 };
 use orbist_remote::control::{Report, RunScope, Status};
+use orbist_remote::launch::{
+    AdmitDecision::{Admitted, Answer},
+    FencedRefusal, Outcome,
+    TargetAnswer::Settled,
+};
 use orbist_store::{Scope, Store};
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -922,5 +927,199 @@ async fn subtree_stop_survives_offline_worker_and_restart_and_cancels_pending_de
     assert!(run_detail(&coord, &running)?.1.contains("Stopped"));
     assert!(!coord.assignments().any(|(a, _)| a.task_id == pending));
     assert_eq!(run_detail(&coord, &pending)?.0, RunState::Failed);
+    Ok(())
+}
+
+#[tokio::test]
+async fn attempt_placement_and_start_stamp_survive_worker_upgrade_and_restart() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("orbist.redb");
+    let repo_dir = dir.path().join("git-proj");
+    let network = MemoryNetwork::new();
+    let home = network.bind(identity("home"), address(1));
+    let worker = network.bind(identity("worker-b"), address(2));
+    let target = worker.local_identity().node_key.clone();
+    let restore = || Coordinator::restore(identity("home"), address(1), Store::open(&db)?);
+    let mut coord = restore()?;
+    let (project, repo) = register_git_project(&mut coord, &repo_dir)?;
+    let mut device = Device::new(DeviceKey::generate()?, Role::Worker);
+    device.accept_offer(coord.issue_offer("worker-b", Role::Worker, LATER)?);
+    let mut profile = profile_for(project.0, &repo);
+    let mut stamp = started_stamp(&repo_dir);
+    stamp.options = vec!["effort=high".into()];
+    let task = submit_task(&mut coord, project, "req", "build")?;
+    let programs = Programs::none();
+    let mut expected = Vec::new();
+    for number in 1..=2 {
+        let now = number * 6_000;
+        if number == 2 {
+            profile.driver = "codex".into();
+            profile.account = "acct-2".into();
+            profile.revision = 2;
+            stamp.machine = "renamed".into();
+            stamp.driver.clone_from(&profile.driver);
+            stamp.version = Some("2.0.0".into());
+            stamp.masked_account = "acct-***2".into();
+            stamp.revision = 2;
+            stamp.at_ms = now;
+        }
+        let mut poll = async |coord: &mut Coordinator, at, event| {
+            let request = poll_with(vec![profile.clone()], 2, at, event);
+            poll(&mut coord, at, Some(event)).await?;
+        };
+        poll(&mut coord, now, None).await?;
+        let id = AttemptRef {
+            task_id: task.clone(),
+            attempt_id: AttemptId(number.to_string()),
+        };
+        desktop::fleet::set_placement(
+            &mut coord,
+            project,
+            &Placement::Worker(target.clone()),
+            now,
+        )?;
+        desktop::queue_run(&mut coord, &task.0)?;
+        assert!(desktop::prepare_runs(&mut coord, setup_empty(dir.path(), &programs))?.is_empty());
+        let order = poll(&mut coord, now + 1, None)
+            .await?
+            .order
+            .ok_or("missing order")?;
+        assert_eq!(order.attempt, id);
+        assert_eq!(order.worker, target);
+        let start = make_event(
+            &order,
+            1,
+            Status::Started,
+            "started",
+            Some(stamp.clone()),
+            0,
+        );
+        let done = make_event(&order, 2, Status::Completed, "done", None, 10);
+        for event in [start, done] {
+            let at = now + 1 + event.report.sequence;
+            poll_worker(
+                &mut coord,
+                &home,
+                &mut device,
+                &worker,
+                &poll(at, Some(event)),
+                at,
+            )
+            .await?;
+        }
+        assert!(desktop::prepare_runs(&mut coord, setup_empty(dir.path(), &programs))?.is_empty());
+        expected.push((id, stamp.clone()));
+    }
+    desktop::fleet::set_placement(&mut coord, project, &Placement::Here, 13_000)?;
+    drop(coord);
+    let coord = restore()?;
+    let view = desktop::fleet::view(&coord, 13_000)?;
+    assert_eq!(view.attempts.len(), 2);
+    for (id, original) in expected {
+        let row = view
+            .attempts
+            .iter()
+            .find(|a| a.id == id)
+            .ok_or("missing history")?;
+        assert_eq!(row.worker, target);
+        assert_eq!(row.project, project.0);
+        assert_eq!(row.started.as_ref(), Some(&original));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn lost_refusal_blocks_reassignment_until_replay_and_fences_the_delayed_order() -> TestResult
+{
+    let dir = tempfile::tempdir()?;
+    let network = MemoryNetwork::new();
+    let home = network.bind(identity("home"), address(1));
+    let first = network.bind(identity("worker-b"), address(2));
+    let second = network.bind(identity("worker-c"), address(3));
+    let mut coord = Coordinator::restore(
+        identity("home"),
+        address(1),
+        Store::open(&dir.path().join("home"))?,
+    )?;
+    let (project, repo) = register_git_project(&mut coord, &dir.path().join("git-proj"))?;
+    let profile = profile_for(project.0, &repo);
+    let offer = coord.issue_offer("worker-b", Role::Worker, LATER)?;
+    let reopen = || -> Result<Device, Box<dyn Error>> {
+        let mut device = Device::persistent(
+            DeviceKey::from_secret(&[7; 32]),
+            Role::Worker,
+            Store::open(&dir.path().join("worker"))?,
+        )?;
+        device.accept_offer(offer.clone());
+        Ok(device)
+    };
+    let mut b = reopen()?;
+    let mut c = Device::new(DeviceKey::generate()?, Role::Worker);
+    c.accept_offer(coord.issue_offer("worker-c", Role::Worker, LATER)?);
+    let poll = async |coord: &mut Coordinator,
+                      device: &mut Device,
+                      worker: &MemoryTransport,
+                      now,
+                      event| {
+        let request = poll_with(vec![profile.clone()], 1, now, event);
+        poll_worker(coord, &home, device, worker, &request, now).await
+    };
+    poll(&mut coord, &mut b, &first, 1000, None).await?;
+    poll(&mut coord, &mut c, &second, 1100, None).await?;
+    let task = submit_task(&mut coord, project, "req", "build")?;
+    let programs = Programs::none();
+    let prepare =
+        |coord: &mut Coordinator| desktop::prepare_runs(coord, setup_empty(dir.path(), &programs));
+    let queue = |coord: &mut Coordinator, worker: &MemoryTransport| -> TestResult {
+        let pin = Placement::Worker(worker.local_identity().node_key.clone());
+        let now = coord.now().0;
+        desktop::fleet::set_placement(coord, project, &pin, now)?;
+        desktop::queue_run(coord, &task.0)?;
+        assert!(prepare(coord)?.is_empty());
+        Ok(())
+    };
+    queue(&mut coord, &first)?;
+    let order = poll(&mut coord, &mut b, &first, 1200, None)
+        .await?
+        .order
+        .ok_or("missing first order")?;
+    b.set_draining(true)?;
+    let admit = |b: &mut Device| b.admit_order(&order.attempt, &order.worker, [1; 32]);
+    let refusal = admit(&mut b)?;
+    drop(b);
+    queue(&mut coord, &second)?;
+    let early = poll(&mut coord, &mut c, &second, 1300, None).await?;
+    assert!(early.order.is_none());
+    let mut b = reopen()?;
+    b.set_draining(false)?;
+    let retry = poll(&mut coord, &mut b, &first, 1400, None).await?;
+    assert_eq!(retry.order.as_ref(), Some(&order));
+    assert_eq!(admit(&mut b)?, refusal);
+    let Answer(Settled(Outcome::NotStarted {
+        ref reason,
+        refused: Some(FencedRefusal::Cordoned),
+    })) = refusal
+    else {
+        return Err("expected durable drain refusal".into());
+    };
+    let status = Status::PreparationFailed { can_retry: true };
+    let event = make_event(&order, 1, status, reason, None, 0);
+    poll(&mut coord, &mut b, &first, 1500, Some(event)).await?;
+    assert!(prepare(&mut coord)?.is_empty());
+    queue(&mut coord, &second)?;
+    let next = poll(&mut coord, &mut c, &second, 1600, None)
+        .await?
+        .order
+        .ok_or("missing reassignment")?;
+    assert_eq!(next.attempt.task_id, task);
+    assert_ne!(next.attempt, order.attempt);
+    assert_eq!(
+        c.admit_order(&next.attempt, &next.worker, [2; 32])?,
+        Admitted
+    );
+    assert!(c.mark_started(&next.attempt, [2; 32], "thread".into(), "run".into())?);
+    assert_eq!(admit(&mut b)?, refusal);
+    assert_eq!(b.executions(), 0);
+    assert_eq!(c.executions(), 1);
     Ok(())
 }

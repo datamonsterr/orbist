@@ -501,3 +501,62 @@ async fn withdrawal_keeps_the_slot_until_the_provider_confirms_termination()
     );
     Ok(())
 }
+
+#[test]
+fn independent_placers_race_for_the_last_durable_slot() {
+    let ledger = scratch("race").join("ledger.redb");
+    let place = |order: &AttemptRef| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let store = loop {
+            match Store::open(&ledger) {
+                Err(orbist_store::StoreError::Locked) if std::time::Instant::now() < deadline => {
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+                result => break result.unwrap(),
+            }
+        };
+        let mut device =
+            Device::persistent(DeviceKey::from_secret(&[7; 32]), Role::Worker, store).unwrap();
+        let network = MemoryNetwork::new();
+        let home = network.bind(identity("home"), address(1));
+        let transport = network.bind(identity("box"), address(2));
+        let mut coordinator = Coordinator::new(identity("home"), address(1));
+        device.accept_offer(
+            coordinator
+                .issue_offer("box", Role::Worker, Timestamp(1000))
+                .unwrap(),
+        );
+        tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap()
+            .block_on(sync(&mut coordinator, &home, &mut device, &transport))
+            .unwrap();
+        device
+            .admit_order(order, &identity("box").node_key, [1; 32])
+            .unwrap()
+    };
+    let start = std::sync::Barrier::new(2);
+    let race = |order| {
+        start.wait();
+        let decision = place(&order);
+        (order, decision)
+    };
+    let mut results = std::thread::scope(|scope| {
+        let first = scope.spawn(|| race(another("one")));
+        let second = scope.spawn(|| race(another("two")));
+        [first.join().unwrap(), second.join().unwrap()]
+    });
+    results.sort_by_key(|(_, decision)| *decision != Admitted);
+    let [(winner, admitted), (loser, refusal)] = results;
+    assert_eq!(admitted, Admitted);
+    assert!(matches!(
+        refusal,
+        Answer(Settled(Outcome::NotStarted {
+            refused: Some(FencedRefusal::Full),
+            ..
+        }))
+    ));
+    assert_eq!(place(&winner), Answer(Pending));
+    assert_eq!(place(&loser), refusal);
+}

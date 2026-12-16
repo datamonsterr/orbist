@@ -814,9 +814,7 @@ class Journey:
 
         step("clear the search: back to the newest Moonrise rounds at the bottom")
         self.tap("conversation-clear-search")
-        self.see("the newest Moonrise asks with the search cleared",
-                 lambda s: (field := s.by_id("conversation-search")) and w["token"] not in field.text
-                 and newest_at_bottom(s, w["fillers"][-3:]))
+        self.cleared("the newest Moonrise asks with the search cleared", w["token"], w["fillers"][-3:])
         self.close_conversation()
 
         step("Harbor: only its own ask")
@@ -840,13 +838,24 @@ class Journey:
                  lambda s: (field := s.by_id("conversation-search")) and w["absent"] in field.text
                  and s.by_id("conversation-no-matches") and s.by_id("conversation-load-earlier"))
         self.tap("conversation-clear-search")
-        self.see("All projects back on its newest asks", lambda s: (field := s.by_id("conversation-search"))
-                 and w["absent"] not in field.text and newest_at_bottom(s, newest))
+        self.cleared("All projects back on its newest asks", w["absent"], newest)
         self.close_conversation()
         self.write("message-input", w["global"])
         self.tap("send-button")
         until("the message to reach Global", lambda: host.histories().get("Global") == [w["global"]], self.timeout)
         self.steady(lambda: self.kept(w))
+
+    def cleared(self, what: str, query: str, newest: list[str]) -> None:
+        """After Clear: the field empty and the newest round shown, then, once the keyboard that the search left open
+        is down (it leaves room for one round and a third), the newest rounds in order at the bottom."""
+        def empty(snap: Snapshot) -> bool:
+            field = snap.by_id("conversation-search")
+            return bool(field) and query not in field.text
+
+        self.see(f"{what}: the field clear and the newest round shown",
+                 lambda s: empty(s) and innermost(s, newest[-1], exact=True))
+        self.hide_keyboard()
+        self.see(what, lambda s: empty(s) and newest_at_bottom(s, newest))
 
     def kept(self, w: dict) -> None:
         seen = self.host.histories()

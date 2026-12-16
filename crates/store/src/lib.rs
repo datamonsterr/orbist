@@ -93,6 +93,9 @@ impl Store {
     }
 
     pub fn lookup(&self, scope: Scope, key: &str) -> Result<Option<Record>, StoreError> {
+        orbist_trace::skip!(
+            "Store::lookup is a storage helper and its caller records the resulting transition"
+        );
         let transaction = self.database.begin_read().map_err(StoreError::database)?;
         records::lookup(&transaction, scope, key)
     }

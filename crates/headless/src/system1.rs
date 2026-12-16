@@ -14,6 +14,7 @@ fn refused() -> LocalReply {
 
 #[must_use]
 pub fn settings(home: &mut Coordinator, data: &Path, request: &LocalRequest) -> LocalReply {
+    orbist_trace::skip!("Reads system1 settings that can hold credentials");
     let (LocalRequest::ReadSystem1 { scope } | LocalRequest::EditSystem1 { scope, .. }) = request
     else {
         return refused();
@@ -190,6 +191,7 @@ fn standalone(
     harness: &str,
     directory: &Path,
 ) -> Option<Bound> {
+    orbist_trace::skip!("Builds standalone system1 configuration that can hold credentials");
     if !matches!(harness, "claude" | "codex" | "opencode" | "mcp")
         || [session, operation]
             .iter()
@@ -245,6 +247,7 @@ fn standalone(
 }
 
 fn binding(home: &mut Coordinator, data: &Path, event: &HookEvent) -> Option<Bound> {
+    orbist_trace::skip!("Reads the system1 binding that can hold credentials");
     let cwd = Path::new(&event.cwd);
     let payload = event.payload.as_object()?;
     if payload.keys().any(|k| {
@@ -427,6 +430,7 @@ pub(crate) fn compact_text(
     text: &str,
     base: &execution::Operation,
 ) -> Option<String> {
+    orbist_trace::skip!("compact_text is a pure read over its arguments and records nothing");
     let b = standalone(home, data, session, operation, "mcp", directory)?;
     let config = &b.snapshot.effective;
     if !config.compress || text.len() <= config.limits.output_bytes as usize {
@@ -505,6 +509,9 @@ impl Deliveries {
         data: &Path,
         event: &HookEvent,
     ) -> Option<LocalReply> {
+        orbist_trace::skip!(
+            "Processes system1 deliveries that carry prompts and tool output, so none of it is recorded"
+        );
         let now = view::millis();
         self.0
             .retain(|_, (op, _)| now.saturating_sub(op.timestamp) < 5000);
@@ -584,6 +591,9 @@ fn read_page(
     offset: u64,
     limit: u32,
 ) -> Option<Page> {
+    orbist_trace::skip!(
+        "read_page is a storage helper and its caller records the resulting transition"
+    );
     let root = data.join("system1-spills");
     let now = view::millis();
     let key = spill::device_key(&DeviceVault::new(data), false).ok()?;

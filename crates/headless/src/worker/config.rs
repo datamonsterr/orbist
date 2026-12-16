@@ -28,6 +28,9 @@ struct ProfileStore {
 }
 
 pub(super) fn harness_for_driver(driver: &str) -> Option<Harness> {
+    orbist_trace::skip!(
+        "harness_for_driver is a pure decision or conversion and the caller records the outcome"
+    );
     match driver {
         "codex" => Some(Harness::Codex),
         "claude" => Some(Harness::Claude),
@@ -37,14 +40,23 @@ pub(super) fn harness_for_driver(driver: &str) -> Option<Harness> {
 }
 
 pub(super) fn expected_account(driver: &str) -> String {
+    orbist_trace::skip!(
+        "expected_account is a pure decision or conversion and the caller records the outcome"
+    );
     format!("system-{driver}")
 }
 
 fn valid_grant(grant: &str) -> bool {
+    orbist_trace::skip!(
+        "valid_grant is a pure decision or conversion and the caller records the outcome"
+    );
     !grant.is_empty() && grant.len() <= MAX_GRANT_LEN && !grant.chars().any(char::is_control)
 }
 
 fn validate_grants(grants: &[String]) -> io::Result<()> {
+    orbist_trace::skip!(
+        "validate_grants is a pure decision or conversion and the caller records the outcome"
+    );
     if grants.len() > MAX_GRANTS || grants.iter().any(|grant| !valid_grant(grant)) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -55,6 +67,9 @@ fn validate_grants(grants: &[String]) -> io::Result<()> {
 }
 
 fn validate_driver_and_account(profile: &Profile) -> io::Result<Harness> {
+    orbist_trace::skip!(
+        "validate_driver_and_account is a pure decision or conversion and the caller records the outcome"
+    );
     let harness = harness_for_driver(&profile.driver).ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -72,6 +87,9 @@ fn validate_driver_and_account(profile: &Profile) -> io::Result<Harness> {
 }
 
 pub(crate) fn configure(directory: &Path, folder: &Path, profile: &Profile) -> io::Result<()> {
+    orbist_trace::skip!(
+        "Writes worker configuration that can hold account details, so nothing is recorded"
+    );
     validate_driver_and_account(profile)?;
     let canonical = fs::canonicalize(folder)?;
     if !canonical.is_dir() {
@@ -112,6 +130,9 @@ pub(crate) fn configure(directory: &Path, folder: &Path, profile: &Profile) -> i
 }
 
 pub(super) fn load_profiles(directory: &Path) -> io::Result<Vec<ConfiguredProfile>> {
+    orbist_trace::skip!(
+        "load_profiles is a storage helper and its caller records the resulting transition"
+    );
     let path = directory.join(PROFILES_FILE);
     Ok(read_json::<ProfileStore>(&path)?.map_or_default(|store| store.profiles))
 }
@@ -120,6 +141,9 @@ pub(super) fn authorize_profile(
     directory: &Path,
     profile: &Profile,
 ) -> io::Result<(PathBuf, Harness)> {
+    orbist_trace::skip!(
+        "authorize_profile is a pure decision or conversion and the caller records the outcome"
+    );
     let harness = validate_driver_and_account(profile)?;
     let configured = load_profiles(directory)?;
     let local = configured
@@ -173,10 +197,14 @@ pub(super) fn authorize_profile(
 }
 
 pub(super) fn driver_available(programs: &Programs, harness: Harness) -> bool {
+    orbist_trace::skip!(
+        "driver_available is a pure decision or conversion and the caller records the outcome"
+    );
     driver_command(harness).is_some_and(|(program, _)| programs.resolve(program).is_some())
 }
 
 pub(super) fn active_profiles(directory: &Path, programs: &Programs) -> io::Result<Vec<Profile>> {
+    orbist_trace::skip!("Reads profile names for the current config");
     let mut ready = Vec::new();
     for entry in load_profiles(directory)? {
         let Ok(harness) = validate_driver_and_account(&entry.profile) else {
@@ -201,6 +229,7 @@ pub(super) fn active_profiles(directory: &Path, programs: &Programs) -> io::Resu
 }
 
 pub(super) fn mask_account(account: &str) -> String {
+    orbist_trace::skip!("mask_account is a pure read over its arguments and records nothing");
     if let Some((local, domain)) = account.split_once('@') {
         let prefix: String = local.chars().take(1).collect();
         return format!("{prefix}***@{domain}");
@@ -218,6 +247,7 @@ pub(super) fn mask_account(account: &str) -> String {
 }
 
 pub(super) fn permission_summary(grants: &[String]) -> String {
+    orbist_trace::skip!("permission_summary is a pure read over its arguments and records nothing");
     if grants.is_empty() {
         return "restricted".to_owned();
     }
@@ -228,6 +258,9 @@ pub(super) fn permission_summary(grants: &[String]) -> String {
 }
 
 pub(super) fn ensure_private_dir(directory: &Path) -> io::Result<()> {
+    orbist_trace::skip!(
+        "ensure_private_dir is a storage helper and its caller records the resulting transition"
+    );
     let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
@@ -235,6 +268,9 @@ pub(super) fn ensure_private_dir(directory: &Path) -> io::Result<()> {
 }
 
 pub(super) fn read_json<T: DeserializeOwned>(path: &Path) -> io::Result<Option<T>> {
+    orbist_trace::skip!(
+        "read_json is a storage helper and its caller records the resulting transition"
+    );
     match fs::read(path) {
         Ok(bytes) => serde_json::from_slice(&bytes)
             .map(Some)
@@ -249,6 +285,9 @@ pub(super) fn write_json<T: Serialize>(
     target: &Path,
     value: &T,
 ) -> io::Result<()> {
+    orbist_trace::skip!(
+        "write_json is a storage helper and its caller records the resulting transition"
+    );
     ensure_private_dir(directory)?;
     let encoded = serde_json::to_vec_pretty(value)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;

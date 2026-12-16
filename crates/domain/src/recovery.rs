@@ -12,6 +12,9 @@ pub enum RecoveryState {
 
 #[must_use]
 pub const fn may_auto_recover(state: RecoveryState, consecutive: u8) -> bool {
+    orbist_trace::skip!(
+        "may_auto_recover is a pure decision or conversion and the caller records the outcome"
+    );
     matches!(state, RecoveryState::Interrupted) && consecutive < MAX_AUTO_RECOVERIES
 }
 

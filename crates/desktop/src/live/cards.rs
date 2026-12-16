@@ -22,6 +22,9 @@ pub struct CardProjection {
 
 impl CardProjection {
     pub fn new() -> anyhow::Result<Self> {
+        orbist_trace::skip!(
+            "CardProjection::new only builds an in-memory value and no transition happens"
+        );
         let projection =
             MachineCards::new().map_err(|_| anyhow!("cannot initialize card projection"))?;
         Ok(Self {
@@ -33,6 +36,9 @@ impl CardProjection {
 
     #[must_use]
     pub fn cursor(&self) -> CardCursor {
+        orbist_trace::skip!(
+            "CardProjection::cursor is a pure read over its arguments and records nothing"
+        );
         CardCursor {
             generation: *self.projection.generation(),
             seq: self.projection.seq(),
@@ -41,6 +47,9 @@ impl CardProjection {
 
     #[must_use]
     pub fn resume_from(&self) -> Option<SourceCursor> {
+        orbist_trace::skip!(
+            "CardProjection::resume_from is a pure read over its arguments and records nothing"
+        );
         self.projection
             .resume_from()
             .map(|(epoch, seq)| SourceCursor { epoch, seq })
@@ -48,11 +57,17 @@ impl CardProjection {
 
     #[must_use]
     pub fn needs_replay(&self) -> bool {
+        orbist_trace::skip!(
+            "CardProjection::needs_replay is a pure read over its arguments and records nothing"
+        );
         self.projection.needs_replay()
     }
 
     #[must_use]
     pub fn cards(&self) -> Vec<(u64, CardView)> {
+        orbist_trace::skip!(
+            "CardProjection::cards is a pure read over its arguments and records nothing"
+        );
         self.projection
             .ordered_cards()
             .into_iter()
@@ -61,14 +76,19 @@ impl CardProjection {
     }
 
     pub fn catch_up(&self, cursor: &CardCursor) -> Result<Vec<CardChange<CardView>>, Unservable> {
+        orbist_trace::skip!("Per-event catch-up step in the projection that runs on every sync");
         self.projection.catch_up(&cursor.generation, cursor.seq)
     }
 
     pub fn disconnected(&mut self) {
+        orbist_trace::skip!(
+            "Flags the projection as disconnected; the link traces the loss that triggers it"
+        );
         self.projection.disconnected();
     }
 
     pub fn reconnect(&mut self) {
+        orbist_trace::event!("desktop.cards_reconnect");
         self.connection_epoch = self.connection_epoch.saturating_add(1);
         self.source_seq = 0;
         self.projection.disconnected();
@@ -78,6 +98,7 @@ impl CardProjection {
         &mut self,
         cards: &[CardView],
     ) -> Result<Vec<CardChange<CardView>>, Unservable> {
+        orbist_trace::skip!("Per-view sync into the projection that runs on every refresh");
         let next_seq = self.source_seq.saturating_add(1);
         let epoch = format!("connection-{}", self.connection_epoch);
         let changes = self.projection.snapshot(
@@ -94,6 +115,7 @@ impl CardProjection {
         cursor: SourceCursor,
         cards: impl IntoIterator<Item = CardView>,
     ) -> Result<Vec<CardChange<CardView>>, Unservable> {
+        orbist_trace::skip!("Per-snapshot merge into the local projection that runs on every sync");
         self.projection.snapshot(
             cursor.epoch,
             cursor.seq,
@@ -102,22 +124,35 @@ impl CardProjection {
     }
 
     pub fn begin_replay(&mut self) {
+        orbist_trace::skip!(
+            "Marks the projection for replay; the link traces the reconnect that causes it"
+        );
         self.projection.begin_replay();
     }
 
     pub fn reset(&mut self, epoch: String) {
+        orbist_trace::skip!(
+            "Epoch reset of the local projection; the reconnect event covers its cause"
+        );
         self.projection.reset(epoch);
     }
 
     pub fn changed(&mut self, seq: u64, card: CardView) -> Vec<CardChange<CardView>> {
+        orbist_trace::skip!("Per-card change applied to the projection on every sync");
         self.projection.changed(card.id.clone(), seq, card)
     }
 
     pub fn removed(&mut self, id: String, seq: u64) -> Vec<CardChange<CardView>> {
+        orbist_trace::skip!(
+            "CardProjection::removed is a storage helper and its caller records the resulting transition"
+        );
         self.projection.removed(id, seq)
     }
 
     pub fn caught_up(&mut self, cursor: SourceCursor) -> Vec<CardChange<CardView>> {
+        orbist_trace::skip!(
+            "CardProjection::caught_up is a pure read over its arguments and records nothing"
+        );
         self.projection.caught_up(cursor.epoch, cursor.seq)
     }
 }

@@ -370,6 +370,9 @@ impl Runtime {
         data: &Path,
         caller: &Caller,
     ) -> Result<Reply> {
+        orbist_trace::skip!(
+            "Per-request cloud dispatch; the relay and provider handlers trace their transitions"
+        );
         let records = home
             .records(Scope::Engine)
             .map_err(|_| "Cannot read workspace")?;
@@ -456,6 +459,9 @@ impl Runtime {
         request: &Request,
         data: &Path,
     ) -> Result<Reply> {
+        orbist_trace::skip!(
+            "Applies a cloud mutation whose specific transitions are traced by their handlers"
+        );
         match request {
             Request::SignIn(_) | Request::SetSync(_) | Request::RetrySync(_) => {
                 self.configure(view, request)

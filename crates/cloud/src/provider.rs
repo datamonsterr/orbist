@@ -122,13 +122,18 @@ impl Routes {
         offer
     }
     pub fn set_relay(&mut self, destination: Destination) {
+        orbist_trace::event!("cloud.relay_route_set");
         self.overrides.insert(Capability::Relay, destination);
     }
     pub fn clear_relay(&mut self) {
+        orbist_trace::event!("cloud.relay_route_cleared");
         self.overrides.remove(&Capability::Relay);
     }
     #[must_use]
     pub fn relay_destination(&self) -> Destination {
+        orbist_trace::skip!(
+            "Reads the configured relay destination, defaulting when no override exists"
+        );
         self.overrides
             .get(&Capability::Relay)
             .copied()
@@ -139,6 +144,9 @@ impl Routes {
         enabled: bool,
         providers: &[&dyn Provider],
     ) -> Result<Destination, Reason> {
+        orbist_trace::skip!(
+            "Derives availability from the route table and consumer policy without changing state"
+        );
         if !enabled {
             return Err(Reason::Denied);
         }

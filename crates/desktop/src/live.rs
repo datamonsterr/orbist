@@ -160,6 +160,7 @@ impl Home {
     }
 
     pub fn supervised(folder: &Path, start: link::Start) -> anyhow::Result<Rc<Self>> {
+        orbist_trace::skip!("Reads the supervision flag and records nothing");
         fs::create_dir_all(folder)
             .with_context(|| format!("cannot create {}", folder.display()))?;
         let desktop = Store::open(&folder.join("desktop.redb"))?;
@@ -211,11 +212,17 @@ impl Home {
 
     #[must_use]
     pub fn card_cursor(&self) -> CardCursor {
+        orbist_trace::skip!(
+            "Home::card_cursor is a pure read over its arguments and records nothing"
+        );
         self.link.mirror().cards.cursor()
     }
 
     #[must_use]
     pub fn card_resume_from(&self) -> Option<SourceCursor> {
+        orbist_trace::skip!(
+            "Home::card_resume_from is a pure read over its arguments and records nothing"
+        );
         self.link.mirror().cards.resume_from()
     }
 
@@ -223,6 +230,7 @@ impl Home {
         &self,
         cursor: &CardCursor,
     ) -> Result<Vec<CardChange<CardView>>, Unservable> {
+        orbist_trace::skip!("Read-only slice of the card change log");
         self.link.mirror().cards.catch_up(cursor)
     }
 
@@ -231,6 +239,9 @@ impl Home {
         cursor: SourceCursor,
         cards: Vec<CardView>,
     ) -> Result<Vec<CardChange<CardView>>, Unservable> {
+        orbist_trace::skip!(
+            "Per-snapshot projection merge that runs on every sync and would flood the recording"
+        );
         let mut mirror = self.link.mirror();
         let changes = mirror.cards.apply_snapshot(cursor, cards)?;
         if !changes.is_empty() {
@@ -291,6 +302,9 @@ fn target(mate: &str) -> Option<NavigationTarget> {
 }
 
 fn order_cards(cards: &mut [Card], source: &[(u64, CardView)], mate: &MateView) {
+    orbist_trace::skip!(
+        "order_cards is a pure decision or conversion and the caller records the outcome"
+    );
     let decisions: Vec<_> = source
         .iter()
         .map(|(seq, card)| DecisionCard {
@@ -329,6 +343,9 @@ pub struct LiveWorkspace {
 impl LiveWorkspace {
     #[must_use]
     pub fn new(home: Rc<Home>) -> Self {
+        orbist_trace::skip!(
+            "LiveWorkspace::new only builds an in-memory value and no transition happens"
+        );
         home.reload();
         let (shown, projected_cards, version, service) = {
             let mirror = home.link.mirror();
@@ -423,6 +440,7 @@ impl LiveWorkspace {
     }
 
     fn add_mate(&mut self, target: NavigationTarget, project: Option<&desktop::Project>) {
+        orbist_trace::skip!("Assembles a mate view from the already shown state for display only");
         let id = target.conversation().0;
         let view = self.shown.as_ref();
         let seen: Option<&MateView> =

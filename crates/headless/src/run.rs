@@ -112,6 +112,7 @@ fn print_unit(platform: ServicePlatform, arguments: &[String]) -> Result<(), Run
 }
 
 fn store_system1_token(state: Option<PathBuf>, name: &str, remove: bool) -> Result<(), RunError> {
+    orbist_trace::skip!("Stores a system1 credential, so nothing about it may be recorded");
     use std::io::{IsTerminal, Read};
     let directory = state::directory(state, "coordinator")?;
     let token = if remove {
@@ -143,6 +144,7 @@ pub(crate) async fn run(
     restart: Restart,
     open_cloud: crate::OpenCloud,
 ) -> Result<(), RunError> {
+    orbist_trace::skip!("CLI dispatch that hands off to the traced command handlers");
     let (node, task) = match cli.command {
         Command::System1Token {
             state,
@@ -785,6 +787,9 @@ struct Agents {
 }
 
 fn relay_endpoints(relays: Vec<RelayArg>) -> Vec<RelayEndpoint> {
+    orbist_trace::skip!(
+        "relay_endpoints is a pure decision or conversion and the caller records the outcome"
+    );
     relays
         .into_iter()
         .enumerate()
@@ -801,6 +806,9 @@ struct Home<'a> {
 }
 
 async fn desktop(command: Command) -> Result<(), RunError> {
+    orbist_trace::skip!(
+        "Desktop entry point that wires services together; services trace their own transitions"
+    );
     match command {
         Command::RequestDesktop {
             state,
@@ -896,6 +904,7 @@ async fn coordinate_heartbeat<T: Transport>(
     standbys: &mut Vec<Peer>,
     pins: &mut Vec<HomePin>,
 ) {
+    orbist_trace::skip!("Frequent coordinator heartbeat tick");
     if let Err(error) = orbist_engine::desktop::resume_pools(coordinator, now().0 / 1000) {
         eprintln!("cannot resume held account turns: {error}");
     }
@@ -923,6 +932,9 @@ async fn open_phones(
     ),
     RunError,
 > {
+    orbist_trace::skip!(
+        "open_phones is a storage helper and its caller records the resulting transition"
+    );
     let gate = agents.whois.clone().map(|whois| Gate {
         listen: agents.phone,
         tailnet,
@@ -945,6 +957,9 @@ async fn coordinate<T: Transport>(
     offers: Vec<Offer>,
     replica: Option<Replicating<'_>>,
 ) -> Result<(), RunError> {
+    orbist_trace::skip!(
+        "Coordinator main loop; its transitions are traced in the handlers it calls"
+    );
     let (mut coordinator, mut standbys) = (home.coordinator, home.standbys);
     let (directory, agents) = (home.directory, home.agents);
     let mut pins = Vec::new();
@@ -1194,6 +1209,9 @@ async fn open_enrollment(
     directory: &Path,
     address: Option<SocketAddr>,
 ) -> Result<Option<tokio::sync::mpsc::Receiver<EnrollCall>>, RunError> {
+    orbist_trace::skip!(
+        "open_enrollment is a storage helper and its caller records the resulting transition"
+    );
     match address {
         Some(address) => Ok(Some(listen_enrollment(directory, address).await?)),
         None => Ok(None),
@@ -1204,6 +1222,9 @@ async fn listen_enrollment(
     directory: &Path,
     address: SocketAddr,
 ) -> Result<tokio::sync::mpsc::Receiver<EnrollCall>, RunError> {
+    orbist_trace::skip!(
+        "Enrollment listener loop; accepted enrollments are traced in finish_enroll"
+    );
     let key = remote::device_key(directory)?;
     let pin = key.fingerprint()?;
     let identity = remote::keyed(&pin, "home");
@@ -1250,6 +1271,7 @@ async fn listen_enrollment(
 async fn next_enrollment(
     receiver: &mut Option<tokio::sync::mpsc::Receiver<EnrollCall>>,
 ) -> Option<EnrollCall> {
+    orbist_trace::skip!("Waits for the next enrollment request in a loop");
     match receiver {
         Some(receiver) => receiver.recv().await,
         None => std::future::pending().await,
@@ -1263,6 +1285,7 @@ async fn finish_enroll<C: Connection>(
     claim: bool,
     status: bool,
 ) -> Result<(), RunError> {
+    orbist_trace::event!("enroll.finished");
     match prepared {
         enroll::PreparedEnrollment::Created { state, request } => {
             let response = enroll::exchange_wire_request(
@@ -1326,6 +1349,7 @@ async fn finish_enroll<C: Connection>(
 }
 
 async fn run_enroll(args: EnrollArgs) -> Result<(), RunError> {
+    orbist_trace::skip!("CLI wrapper whose enrollment completion is traced in finish_enroll");
     let EnrollArgs {
         state,
         home,
@@ -1383,6 +1407,9 @@ async fn run_enroll(args: EnrollArgs) -> Result<(), RunError> {
 }
 
 fn open_coordinator_store(state: Option<PathBuf>) -> Result<Coordinator, RunError> {
+    orbist_trace::skip!(
+        "open_coordinator_store is a storage helper and its caller records the resulting transition"
+    );
     let directory = state::directory(state, "coordinator")?;
     let pin = remote::fingerprint(&directory)?;
     let store = Store::open(&directory.join("orbist.redb"))?;
@@ -1395,6 +1422,7 @@ fn open_coordinator_store(state: Option<PathBuf>) -> Result<Coordinator, RunErro
 }
 
 fn run_retire(action: RetireAction) -> Result<(), RunError> {
+    orbist_trace::event!("retire.command");
     let output = match action {
         RetireAction::Preview { state, node } => {
             let home = open_coordinator_store(state)?;

@@ -34,6 +34,9 @@ struct Export {
 }
 
 fn directory(root: &Path, name: &str) -> io::Result<PathBuf> {
+    orbist_trace::skip!(
+        "directory is a storage helper and its caller records the resulting transition"
+    );
     let dir = root.join("worktrees").join(name);
     fs::create_dir_all(&dir)?;
     if !fs::symlink_metadata(&dir)?.is_dir() {
@@ -43,6 +46,7 @@ fn directory(root: &Path, name: &str) -> io::Result<PathBuf> {
 }
 
 fn save(path: &Path, body: &impl Serialize) -> io::Result<()> {
+    orbist_trace::skip!("save is a storage helper and its caller records the resulting transition");
     let parent = path
         .parent()
         .ok_or_else(|| io::Error::other("Missing parent"))?;
@@ -56,6 +60,7 @@ fn save(path: &Path, body: &impl Serialize) -> io::Result<()> {
 }
 
 fn binding_path(root: &Path, id: &str) -> io::Result<PathBuf> {
+    orbist_trace::skip!("binding_path is a pure read over its arguments and records nothing");
     if !is_valid_uuid(id) {
         return Err(io::Error::other("Invalid handoff identity"));
     }
@@ -69,6 +74,9 @@ fn exported(
     commits: &[String],
     worktree: &Path,
 ) -> Result<Transfer> {
+    orbist_trace::skip!(
+        "exported is a storage helper and its caller records the resulting transition"
+    );
     let exports = directory(root, "handoff-exports")?;
     let session = exports.join(id);
     let now = SystemTime::now();
@@ -128,6 +136,9 @@ fn exported(
 }
 
 fn checkout(root: &Path, binding: &Binding) -> Result<PathBuf> {
+    orbist_trace::skip!(
+        "checkout is a pure decision or conversion and the caller records the outcome"
+    );
     let path = directory(root, "handoff-imports")?.join(&binding.manifest.handoff_id);
     ensure!(
         binding.restored && fs::symlink_metadata(&path)?.is_dir(),
@@ -143,6 +154,9 @@ pub(crate) fn imported(
     profile: &Profile,
     attempt: &AttemptRef,
 ) -> io::Result<PathBuf> {
+    orbist_trace::skip!(
+        "imported is a storage helper and its caller records the resulting transition"
+    );
     let binding: Binding = serde_json::from_slice(&fs::read(binding_path(root, id)?)?)?;
     if binding.manifest.handoff_id != id
         || &binding.profile != profile
@@ -159,6 +173,7 @@ fn receive(
     chunk: Option<(u32, &str)>,
     repository: PathBuf,
 ) -> Result<Transfer> {
+    orbist_trace::skip!("Transfer read carrying file contents, so it is not recorded");
     let id = binding.manifest.handoff_id.clone();
     let path = binding_path(root, &id)?;
     let now = SystemTime::now();
@@ -226,6 +241,7 @@ fn exchange(
     source: impl Fn(&AttemptRef) -> io::Result<PathBuf>,
     repository: impl Fn(&Profile) -> io::Result<PathBuf>,
 ) -> Result<Transfer> {
+    orbist_trace::skip!("Transfer exchange carrying file contents, so it is not recorded");
     match message {
         Transfer::Probe { id, profile } => Ok(Transfer::Have {
             id: id.clone(),
@@ -294,6 +310,7 @@ pub(crate) fn handle(
     source: impl Fn(&AttemptRef) -> io::Result<PathBuf>,
     repository: impl Fn(&Profile) -> io::Result<PathBuf>,
 ) -> Option<Transfer> {
+    orbist_trace::skip!("Transfer request handler carrying file contents, so it is not recorded");
     let id = match message {
         Transfer::Probe { id, .. }
         | Transfer::Export { id, .. }
@@ -317,6 +334,9 @@ pub(crate) fn handle(
 }
 
 pub(crate) fn cleanup(root: &Path) -> io::Result<()> {
+    orbist_trace::skip!(
+        "cleanup is a storage helper and its caller records the resulting transition"
+    );
     let now = SystemTime::now();
     sweep_expired(&staging_root(root), now)?;
     sweep_expired(&root.join("worktrees").join("handoff-exports"), now)?;

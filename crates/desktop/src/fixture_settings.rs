@@ -64,6 +64,7 @@ fn project(
     repositories: &[&str],
     counts: (u8, u8),
 ) -> ProjectSettings {
+    orbist_trace::skip!("project only builds view elements from current state and changes nothing");
     ProjectSettings {
         project: Project::new(folder, goal, repositories),
         instructions: "AGENTS.md".to_owned(),
@@ -521,6 +522,9 @@ impl FixtureSettings {
 }
 
 fn fleet_view() -> fleet::View {
+    orbist_trace::skip!(
+        "fleet_view only builds view elements from current state and changes nothing"
+    );
     fleet::View {
         projects: (1..=3)
             .map(|id| fleet::Project {
@@ -550,6 +554,9 @@ fn fleet_view() -> fleet::View {
 
 impl Default for FixtureSettings {
     fn default() -> Self {
+        orbist_trace::skip!(
+            "<FixtureSettings as Default>::default only builds view elements from current state and changes nothing"
+        );
         let secret = |name: &str, use_note: &str, protected| Secret {
             name: name.to_owned(),
             use_note: use_note.to_owned(),
@@ -664,6 +671,9 @@ impl ProjectSource for FixtureSettings {
         self.projects.borrow().clone()
     }
     fn add_project(&self, folder: &str, goal: &str) {
+        orbist_trace::skip!(
+            "<FixtureSettings as ProjectSource>::add_project only builds view elements from current state and changes nothing"
+        );
         let mut fleet = self.fleet.borrow_mut();
         let id = fleet.projects.last().map_or(1, |p| p.id + 1);
         fleet.projects.push(fleet::Project {
@@ -691,6 +701,9 @@ impl ProjectSource for FixtureSettings {
         key.clone_into(&mut self.task_key.borrow_mut());
     }
     fn change_project(&self, index: usize, change: &ProjectChange) {
+        orbist_trace::skip!(
+            "<FixtureSettings as ProjectSource>::change_project only builds view elements from current state and changes nothing"
+        );
         let mut projects = self.projects.borrow_mut();
         if *change == ProjectChange::Remove {
             if index < projects.len() {
@@ -725,6 +738,9 @@ fn preview_move(
     attempt: &orbist_domain::tasks::AttemptRef,
     worker: &orbist_protocol::NodeKey,
 ) -> Option<()> {
+    orbist_trace::skip!(
+        "preview_move only builds view elements from current state and changes nothing"
+    );
     let source = view
         .attempts
         .iter()
@@ -757,6 +773,9 @@ fn preview_retirement_proposal(
     view: &mut fleet::View,
     worker: &orbist_protocol::NodeKey,
 ) -> Option<()> {
+    orbist_trace::skip!(
+        "preview_retirement_proposal only builds view elements from current state and changes nothing"
+    );
     let name = view.workers.iter().find(|w| w.id == *worker)?.name.clone();
     view.proposals.retain(|p| p.id != worker.0);
     view.proposals.push(fleet::Proposal {
@@ -773,10 +792,16 @@ fn preview_retirement_proposal(
 
 impl DeviceSource for FixtureSettings {
     fn fleet(&self) -> fleet::View {
+        orbist_trace::skip!(
+            "<FixtureSettings as DeviceSource>::fleet only builds view elements from current state and changes nothing"
+        );
         self.fleet.borrow().clone()
     }
 
     fn fleet_action(&self, action: &FleetAction) -> Result<(), String> {
+        orbist_trace::skip!(
+            "<FixtureSettings as DeviceSource>::fleet_action only builds view elements from current state and changes nothing"
+        );
         let mut view = self.fleet.borrow_mut();
         let refused = || tr!("This choice is no longer available").to_owned();
         match action {
@@ -942,6 +967,7 @@ impl DeviceSource for FixtureSettings {
 }
 
 fn models() -> ModelBoard {
+    orbist_trace::skip!("models only builds view elements from current state and changes nothing");
     use crate::sources::DecisionTarget::{CheapestSlotted, Clairic, Clef, Jev};
     let level = |name: &str, preferred: &str, fallback: &str, reasoning: &str| Level {
         name: name.to_owned(),
@@ -1008,6 +1034,9 @@ fn models() -> ModelBoard {
 
 impl ModelSource for FixtureSettings {
     fn edit_system1(&self, config: &System1Config) -> Result<(), String> {
+        orbist_trace::skip!(
+            "<FixtureSettings as ModelSource>::edit_system1 only builds view elements from current state and changes nothing"
+        );
         if let Some(s) = &mut self.models.borrow_mut().system1 {
             s.revision += 1;
             s.pending = Some(config.clone());

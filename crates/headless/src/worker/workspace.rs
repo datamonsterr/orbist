@@ -12,6 +12,7 @@ use super::config::ensure_private_dir;
 const WORKTREES_DIR: &str = "worktrees";
 
 fn git_command(directory: &Path) -> Command {
+    orbist_trace::skip!("Builds a git command value with no execution");
     let mut command = Command::new("git");
     command
         .current_dir(directory)
@@ -26,6 +27,7 @@ fn git_command(directory: &Path) -> Command {
 }
 
 fn run_git(directory: &Path, arguments: &[&str]) -> io::Result<String> {
+    orbist_trace::skip!("Runs git and returns its output, which can hold file contents");
     let output = git_command(directory).args(arguments).output()?;
     if output.status.success() {
         Ok(String::from_utf8_lossy(&output.stdout).into_owned())
@@ -40,6 +42,7 @@ fn run_git(directory: &Path, arguments: &[&str]) -> io::Result<String> {
 }
 
 fn worktree_name(attempt: &AttemptRef) -> String {
+    orbist_trace::skip!("worktree_name is a pure read over its arguments and records nothing");
     let mut hasher = Sha256::new();
     hasher.update(attempt.task_id.0.as_bytes());
     hasher.update([0]);
@@ -49,6 +52,7 @@ fn worktree_name(attempt: &AttemptRef) -> String {
 }
 
 pub(super) fn worktrees_root(directory: &Path) -> PathBuf {
+    orbist_trace::skip!("worktrees_root is a pure read over its arguments and records nothing");
     directory.join(WORKTREES_DIR)
 }
 
@@ -57,6 +61,9 @@ pub(super) fn prepare_worktree(
     repository: &Path,
     attempt: &AttemptRef,
 ) -> io::Result<PathBuf> {
+    orbist_trace::skip!(
+        "Git worktree preparation; paths and git output stay out of the trace and failures surface through fail_before_start"
+    );
     let root = worktrees_root(directory);
     ensure_private_dir(&root)?;
     let target = root.join(worktree_name(attempt));
@@ -100,6 +107,9 @@ pub(super) fn prepare_worktree(
 }
 
 pub(super) fn validate_handoff_id(id: &str) -> io::Result<()> {
+    orbist_trace::skip!(
+        "validate_handoff_id is a pure decision or conversion and the caller records the outcome"
+    );
     if id.is_empty()
         || id.len() > 128
         || id.contains('/')
@@ -116,6 +126,7 @@ pub(super) fn validate_handoff_id(id: &str) -> io::Result<()> {
 }
 
 pub(super) fn confirm_existing_workspace(path: &Path) -> io::Result<PathBuf> {
+    orbist_trace::skip!("Checks an existing workspace on disk and returns the verdict");
     let canonical = fs::canonicalize(path)?;
     if !canonical.is_dir() {
         return Err(io::Error::new(

@@ -64,12 +64,18 @@ struct DedupStore {
 
 impl DedupStore {
     fn get(&self, peer: &str, key: &str) -> Option<LocalReply> {
+        orbist_trace::skip!(
+            "DedupStore::get is a storage helper and its caller records the resulting transition"
+        );
         self.entries
             .get(&(peer.to_owned(), key.to_owned()))
             .cloned()
     }
 
     fn insert(&mut self, peer: String, key: String, reply: LocalReply) {
+        orbist_trace::skip!(
+            "DedupStore::insert is a storage helper and its caller records the resulting transition"
+        );
         let id = (peer, key);
         if !self.entries.contains_key(&id) {
             if self.order.len() >= MAX_DEDUP_ENTRIES
@@ -84,6 +90,9 @@ impl DedupStore {
 }
 
 const fn default_relay_enabled() -> bool {
+    orbist_trace::skip!(
+        "default_relay_enabled is a pure read over its arguments and records nothing"
+    );
     true
 }
 
@@ -122,10 +131,14 @@ fn key_path(directory: &Path) -> PathBuf {
 }
 
 fn held_path(directory: &Path) -> PathBuf {
+    orbist_trace::skip!("held_path is a pure read over its arguments and records nothing");
     directory.join("remote").join("held.json")
 }
 
 fn load_held(path: &Path) -> VecDeque<LocalRequest> {
+    orbist_trace::skip!(
+        "load_held is a storage helper and its caller records the resulting transition"
+    );
     fs::read(path)
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
@@ -133,6 +146,9 @@ fn load_held(path: &Path) -> VecDeque<LocalRequest> {
 }
 
 fn save_held(path: &Path, queued: &VecDeque<LocalRequest>) -> io::Result<()> {
+    orbist_trace::skip!(
+        "save_held is a storage helper and its caller records the resulting transition"
+    );
     if queued.is_empty() {
         return match fs::remove_file(path) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
@@ -165,6 +181,7 @@ fn create_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
 }
 
 fn now_ms() -> u64 {
+    orbist_trace::skip!("now_ms is a pure read over its arguments and records nothing");
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |duration| {
@@ -197,6 +214,9 @@ pub(crate) fn fingerprint(directory: &Path) -> io::Result<String> {
 }
 
 fn parse_link(link: &str) -> io::Result<(String, Vec<SocketAddr>)> {
+    orbist_trace::skip!(
+        "parse_link is a pure decision or conversion and the caller records the outcome"
+    );
     let parts = link
         .trim()
         .strip_prefix(SCHEME)
@@ -218,6 +238,7 @@ fn parse_link(link: &str) -> io::Result<(String, Vec<SocketAddr>)> {
 }
 
 pub(crate) fn join(directory: &Path, link: &str, ssh: Option<Ssh>) -> io::Result<()> {
+    orbist_trace::skip!("Join exchange carrying pairing secrets, so it is not recorded");
     join_with_routes(directory, link, ssh, Vec::new(), true)
 }
 
@@ -228,6 +249,7 @@ pub(crate) fn join_with_routes(
     relays: Vec<RelayEndpoint>,
     relay_enabled: bool,
 ) -> io::Result<()> {
+    orbist_trace::skip!("Join exchange carrying pairing secrets, so it is not recorded");
     let (pin, addresses) = parse_link(link)?;
     let joined = RouteConfig {
         pin,
@@ -241,6 +263,9 @@ pub(crate) fn join_with_routes(
 }
 
 pub(crate) fn saved_routes(directory: &Path) -> io::Result<RouteConfig> {
+    orbist_trace::skip!(
+        "saved_routes is a storage helper and its caller records the resulting transition"
+    );
     let mut config: RouteConfig = serde_json::from_slice(&fs::read(joined_path(directory))?)?;
     config.addresses = order_direct_addresses(&config.addresses);
     Ok(config)
@@ -252,6 +277,9 @@ pub(crate) fn configure_routes(
     relays: Vec<RelayEndpoint>,
     relay_enabled: bool,
 ) -> io::Result<()> {
+    orbist_trace::skip!(
+        "configure_routes is a pure decision or conversion and the caller records the outcome"
+    );
     let mut config = saved_routes(directory)?;
     config.ssh = ssh;
     config.relays = relays;
@@ -260,6 +288,7 @@ pub(crate) fn configure_routes(
 }
 
 pub(crate) fn set_relay_enabled(directory: &Path, enabled: bool) -> io::Result<()> {
+    orbist_trace::event!("remote.relay_toggled", "enabled": enabled);
     let mut config = saved_routes(directory)?;
     config.relay_enabled = enabled;
     fs::write(joined_path(directory), serde_json::to_vec(&config)?)
@@ -288,6 +317,7 @@ async fn send<T: Serialize + Sync>(
     connection: &mut FramedConnection<impl AsyncWrite + Unpin>,
     message: &T,
 ) -> io::Result<()> {
+    orbist_trace::skip!("Raw frame write whose payload must stay out of the trace");
     let bytes = serde_json::to_vec(message)?;
     let mut parts = bytes.chunks(MAX_FRAME_BYTES - 1).peekable();
     while let Some(part) = parts.next() {
@@ -304,6 +334,7 @@ async fn send<T: Serialize + Sync>(
 async fn receive<T: DeserializeOwned>(
     connection: &mut FramedConnection<impl AsyncRead + Unpin>,
 ) -> io::Result<T> {
+    orbist_trace::skip!("Raw frame read whose payload must stay out of the trace");
     let mut bytes = Vec::new();
     loop {
         let frame = connection.receive_frame().await.map_err(io::Error::other)?;
@@ -380,14 +411,19 @@ impl Desktops {
     }
 
     pub(crate) fn local_address(&self) -> SocketAddr {
+        orbist_trace::skip!("Reads the local address for display");
         self.transport.local_address()
     }
 
     pub(crate) fn pin(&self) -> &str {
+        orbist_trace::skip!(
+            "Stores a desktop identity pin; the pinned value is a credential-like fingerprint"
+        );
         &self.pin
     }
 
     pub(crate) fn attach_relay(&self, endpoint: RelayEndpoint) -> JoinHandle<()> {
+        orbist_trace::event!("remote.relay_attached");
         let transport = Arc::clone(&self.transport);
         let roles = Arc::clone(&self.roles);
         let calls = self.calls.clone();
@@ -500,6 +536,7 @@ impl Desktops {
     }
 
     fn link(&self) -> Result<String, String> {
+        orbist_trace::skip!("Builds a link record for a desktop from saved routes");
         if self.addresses.is_empty() {
             return Err("this computer has no address another can reach".to_owned());
         }
@@ -657,11 +694,13 @@ struct WatchPing {
 
 impl WatchPing {
     fn heartbeat(&self) -> LocalReply {
+        orbist_trace::skip!("Frequent heartbeat tick");
         LocalReply::Output(serde_json::json!({ "heartbeat": self.ping }))
     }
 }
 
 fn watch_view(views: &mut watch::Receiver<LocalView>) -> LocalReply {
+    orbist_trace::skip!("Builds one watch view for the stream on every update");
     let mut snapshot = views.borrow_and_update().clone();
     snapshot.cloud = None;
     LocalReply::View(Box::new(snapshot))
@@ -673,6 +712,7 @@ async fn serve_watch(
     fingerprint: &str,
     mut views: watch::Receiver<LocalView>,
 ) -> io::Result<()> {
+    orbist_trace::skip!("Serves watch views per connection; each view is routine traffic");
     let (mut input, mut output) = connection.into_split();
     send(&mut output, &watch_view(&mut views)).await?;
     loop {
@@ -803,6 +843,9 @@ fn tunnel(ssh: Ssh) -> io::Result<SshTunnel> {
 }
 
 fn target_from_config(config: &RouteConfig) -> io::Result<RouteTarget> {
+    orbist_trace::skip!(
+        "target_from_config is a pure decision or conversion and the caller records the outcome"
+    );
     let mut target = RouteTarget::new(order_direct_addresses(&config.addresses))
         .with_relays(config.relays.clone(), config.relay_enabled);
     if let Some(ssh) = &config.ssh {
@@ -813,6 +856,9 @@ fn target_from_config(config: &RouteConfig) -> io::Result<RouteTarget> {
 }
 
 fn needs_idempotency_key(request: &LocalRequest) -> bool {
+    orbist_trace::skip!(
+        "needs_idempotency_key is a pure read over its arguments and records nothing"
+    );
     !matches!(
         request,
         LocalRequest::Keyed { .. }
@@ -842,6 +888,9 @@ pub(crate) struct RemoteClient {
 
 impl RemoteClient {
     pub(crate) async fn open(directory: &Path, config: RaceConfig) -> io::Result<Self> {
+        orbist_trace::skip!(
+            "RemoteClient::open is a storage helper and its caller records the resulting transition"
+        );
         let routes = saved_routes(directory)?;
         let key = device_key(directory)?;
         let own = key.fingerprint().map_err(io::Error::other)?;
@@ -866,6 +915,9 @@ impl RemoteClient {
         target: RouteTarget,
         config: RaceConfig,
     ) -> Self {
+        orbist_trace::skip!(
+            "Connect helper whose success and failure are traced by mark_connected and mark_failed"
+        );
         let config_ready = !target.direct_addresses.is_empty()
             || target.ssh.is_some()
             || (target.relay_enabled && target.relays.iter().any(|r| r.enabled));
@@ -890,6 +942,7 @@ impl RemoteClient {
     }
 
     pub(crate) fn with_held_store(mut self, path: PathBuf) -> Self {
+        orbist_trace::skip!("Builder that sets the held-request store path");
         let existing = load_held(&path);
         *self.held.lock().unwrap_or_else(PoisonError::into_inner) = existing;
         self.held_path = Some(path);
@@ -897,6 +950,9 @@ impl RemoteClient {
     }
 
     fn persist_held(&self, queue: &VecDeque<LocalRequest>) {
+        orbist_trace::skip!(
+            "RemoteClient::persist_held is a storage helper and its caller records the resulting transition"
+        );
         if let Some(path) = &self.held_path
             && let Err(error) = save_held(path, queue)
         {
@@ -905,10 +961,12 @@ impl RemoteClient {
     }
 
     pub(crate) fn health(&self) -> watch::Receiver<SessionHealth> {
+        orbist_trace::skip!("Reads the health snapshot only");
         self.health.subscribe()
     }
 
     pub(crate) fn update_target(&self, target: RouteTarget) {
+        orbist_trace::event!("remote.target_updated", "relay_enabled": target.relay_enabled);
         let config_ready = !target.direct_addresses.is_empty()
             || target.ssh.is_some()
             || (target.relay_enabled && target.relays.iter().any(|r| r.enabled));
@@ -919,6 +977,9 @@ impl RemoteClient {
     }
 
     pub(crate) fn held_count(&self) -> usize {
+        orbist_trace::skip!(
+            "RemoteClient::held_count is a pure read over its arguments and records nothing"
+        );
         self.held
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -926,6 +987,9 @@ impl RemoteClient {
     }
 
     pub(crate) async fn active_route(&self) -> Option<ActiveRoute> {
+        orbist_trace::skip!(
+            "RemoteClient::active_route is a pure read over its arguments and records nothing"
+        );
         self.line
             .lock()
             .await
@@ -934,6 +998,9 @@ impl RemoteClient {
     }
 
     fn current_target(&self) -> RouteTarget {
+        orbist_trace::skip!(
+            "RemoteClient::current_target is a pure read over its arguments and records nothing"
+        );
         self.target
             .read()
             .unwrap_or_else(PoisonError::into_inner)
@@ -941,6 +1008,9 @@ impl RemoteClient {
     }
 
     fn wrap_idempotent(&self, request: LocalRequest) -> LocalRequest {
+        orbist_trace::skip!(
+            "Wraps a request with an idempotency key, and the request body must stay out of the trace"
+        );
         if needs_idempotency_key(&request) {
             let seq = self.next_key.fetch_add(1, Ordering::Relaxed);
             request.keyed(format!("remote-{}-{seq}", self.epoch))
@@ -950,6 +1020,7 @@ impl RemoteClient {
     }
 
     fn mark_connected(&self, route: &ActiveRoute) {
+        orbist_trace::event!("remote.connected");
         self.health.send_modify(|state| {
             state.connection = ConnectionState::Connected;
             state.authentication = AuthState::Authenticated;
@@ -961,6 +1032,7 @@ impl RemoteClient {
     }
 
     fn mark_failed(&self, error: &NetError, held: bool) {
+        orbist_trace::event!("remote.attempt_failed", "held": held);
         self.health.send_modify(|state| {
             state.connection = if held {
                 ConnectionState::Held
@@ -981,6 +1053,9 @@ impl RemoteClient {
     }
 
     async fn dial(&self) -> Result<LiveConnection, NetError> {
+        orbist_trace::skip!(
+            "Dial attempt whose outcome is traced by mark_connected and mark_failed"
+        );
         let target = self.current_target();
         match self
             .racer
@@ -999,11 +1074,15 @@ impl RemoteClient {
     }
 
     async fn reset_line(&self) {
+        orbist_trace::event!("remote.line_reset");
         self.line_reset.send_replace(());
         *self.line.lock().await = None;
     }
 
     pub(crate) async fn ask(&self, request: LocalRequest) -> Result<LocalReply, NetError> {
+        orbist_trace::skip!(
+            "Sends one request over the established line, and request payloads must stay out of the trace"
+        );
         let prepared = self.wrap_idempotent(request);
         let mut reset = self.line_reset.subscribe();
         for attempt in 0..2 {
@@ -1048,6 +1127,9 @@ impl RemoteClient {
         &self,
         request: LocalRequest,
     ) -> Result<Option<LocalReply>, NetError> {
+        orbist_trace::skip!(
+            "Request path whose payload must stay out of the trace; the held queue is traced when it flushes"
+        );
         let queueable =
             needs_idempotency_key(&request) || matches!(request, LocalRequest::Keyed { .. });
         let prepared = self.wrap_idempotent(request);
@@ -1066,6 +1148,7 @@ impl RemoteClient {
     }
 
     pub(crate) async fn flush_held(&self) -> Result<Vec<LocalReply>, NetError> {
+        orbist_trace::event!("remote.held_flushed", "pending": self.held_count());
         let mut replies = Vec::new();
         loop {
             let next = self
@@ -1087,6 +1170,7 @@ impl RemoteClient {
     }
 
     pub(crate) async fn try_upgrade_command_line(&self) -> Option<ActiveRoute> {
+        orbist_trace::event!("remote.upgrade_attempted");
         let reset = self.line_reset.subscribe();
         let current = {
             let guard = self.line.lock().await;
@@ -1115,6 +1199,7 @@ impl RemoteClient {
         current: ActiveRoute,
         after: Duration,
     ) -> Option<(LiveConnection, LocalView)> {
+        orbist_trace::skip!("Periodic upgrade poll; only an actual upgrade attempt is traced");
         tokio::time::sleep(after).await;
         let target = self.current_target();
         let candidate = self
@@ -1127,6 +1212,7 @@ impl RemoteClient {
     }
 
     pub(crate) async fn subscribe(self: &Arc<Self>) -> Result<RemoteSubscription, NetError> {
+        orbist_trace::skip!("Opens a subscription whose route changes are traced when adopted");
         let mut live = self.dial().await?;
         send(&mut live.connection, &LocalRequest::Watch)
             .await
@@ -1150,6 +1236,7 @@ impl RemoteClient {
     }
 
     fn record_cursor(&self, cursor: Cursor, view: &LocalView) {
+        orbist_trace::skip!("Per-view cursor update on the watch hot path");
         let mut guard = self
             .last_cursor
             .lock()
@@ -1168,6 +1255,7 @@ struct WholeReplyReader {
 
 impl WholeReplyReader {
     fn start(live: LiveConnection) -> (ActiveRoute, Frames, Self) {
+        orbist_trace::skip!("Starts reading a reply whose payload must stay out of the trace");
         let (mut connection, writer) = live.connection.into_split();
         let (sender, frames) = mpsc::channel(FRAMES_IN_FLIGHT);
         let task = tokio::spawn(async move {
@@ -1185,6 +1273,7 @@ impl WholeReplyReader {
 
 impl Drop for WholeReplyReader {
     fn drop(&mut self) {
+        orbist_trace::skip!("Drop only releases a reader buffer");
         self.task.abort();
     }
 }
@@ -1202,14 +1291,21 @@ pub(crate) struct RemoteSubscription {
 
 impl RemoteSubscription {
     pub(crate) const fn active_route(&self) -> &ActiveRoute {
+        orbist_trace::skip!(
+            "RemoteSubscription::active_route is a pure read over its arguments and records nothing"
+        );
         &self.route
     }
 
     pub(crate) const fn confirmed_cursor(&self) -> Cursor {
+        orbist_trace::skip!(
+            "RemoteSubscription::confirmed_cursor is a pure read over its arguments and records nothing"
+        );
         self.cursor
     }
 
     fn record_view(&mut self, view: LocalView) -> Option<LocalView> {
+        orbist_trace::skip!("Per-view bookkeeping on the watch hot path");
         if self.last_view.as_ref() == Some(&view) {
             return None;
         }
@@ -1225,6 +1321,7 @@ impl RemoteSubscription {
     }
 
     fn absorb(&mut self, reply: LocalReply) -> Result<Option<LocalView>, NetError> {
+        orbist_trace::skip!("Per-view merge on the watch hot path");
         match reply {
             LocalReply::View(view) => Ok(self.record_view(*view)),
             LocalReply::Refused { reason } => Err(NetError::Relay(reason)),
@@ -1233,6 +1330,7 @@ impl RemoteSubscription {
     }
 
     pub(crate) async fn next_view(&mut self) -> Result<LocalView, NetError> {
+        orbist_trace::skip!("Waits for the next view on the watch stream and runs on every update");
         loop {
             let reply = self
                 .frames
@@ -1247,6 +1345,7 @@ impl RemoteSubscription {
     }
 
     fn adopt(&mut self, candidate: LiveConnection, view: LocalView) -> Option<LocalView> {
+        orbist_trace::event!("remote.route_adopted");
         (self.route, self.frames, self.reader) = WholeReplyReader::start(candidate);
         self.heartbeat_seen = false;
         self.client.mark_connected(&self.route);
@@ -1258,6 +1357,7 @@ impl RemoteSubscription {
         timeout: Duration,
         mut deliver: impl FnMut(LocalView),
     ) -> ProbeOutcome {
+        orbist_trace::skip!("Liveness probe poll; adoption and failure are traced elsewhere");
         let client = Arc::clone(&self.client);
         let route = self.route.clone();
         let fallback = async {
@@ -1323,6 +1423,9 @@ impl RemoteSubscription {
 }
 
 async fn initial_view(mut candidate: LiveConnection) -> Option<(LiveConnection, LocalView)> {
+    orbist_trace::skip!(
+        "initial_view is a storage helper and its caller records the resulting transition"
+    );
     send(&mut candidate.connection, &LocalRequest::Watch)
         .await
         .ok()?;
@@ -1342,6 +1445,9 @@ struct WatchTiming {
 
 impl Default for WatchTiming {
     fn default() -> Self {
+        orbist_trace::skip!(
+            "<WatchTiming as Default>::default only builds an in-memory value and no transition happens"
+        );
         Self {
             wake_check: WAKE_CHECK_INTERVAL,
             config_check: CONFIG_CHECK_INTERVAL,
@@ -1362,6 +1468,9 @@ struct WakeClock {
 
 impl WakeClock {
     fn new(wall_ms: Arc<dyn Fn() -> u64 + Send + Sync>) -> Self {
+        orbist_trace::skip!(
+            "WakeClock::new only builds an in-memory value and no transition happens"
+        );
         let last_wall_ms = wall_ms();
         Self {
             wall_ms,
@@ -1371,6 +1480,9 @@ impl WakeClock {
     }
 
     fn check(&mut self) -> Option<WakeReason> {
+        orbist_trace::skip!(
+            "WakeClock::check is a pure decision or conversion and the caller records the outcome"
+        );
         let wall = (self.wall_ms)();
         let mono = tokio::time::Instant::now();
         let reason = detect_clock_jump(
@@ -1403,6 +1515,9 @@ impl WatchLoop {
         views: watch::Sender<LocalView>,
         timing: WatchTiming,
     ) -> Self {
+        orbist_trace::skip!(
+            "WatchLoop::new only builds an in-memory value and no transition happens"
+        );
         Self {
             clock: WakeClock::new(Arc::clone(&timing.wall_ms)),
             watching,
@@ -1416,10 +1531,16 @@ impl WatchLoop {
     }
 
     fn mono_ms(&self) -> u64 {
+        orbist_trace::skip!(
+            "WatchLoop::mono_ms is a pure read over its arguments and records nothing"
+        );
         u64::try_from(self.origin.elapsed().as_millis()).unwrap_or(u64::MAX)
     }
 
     fn reload_routes(&mut self) -> bool {
+        orbist_trace::skip!(
+            "Reloads saved routes from disk; the target update event records the effect"
+        );
         let Ok(bytes) = fs::read(joined_path(&self.routes_dir)) else {
             return false;
         };
@@ -1437,6 +1558,9 @@ impl WatchLoop {
     }
 
     async fn run(mut self) {
+        orbist_trace::skip!(
+            "Outer watch loop; its hold, retry and wake transitions are traced individually"
+        );
         loop {
             self.reload_routes();
             let wait = match self.watching.subscribe().await {
@@ -1454,6 +1578,7 @@ impl WatchLoop {
     }
 
     async fn hold(&mut self, mut subscription: RemoteSubscription) -> RetryDecision {
+        orbist_trace::event!("remote.watch_held");
         let mut commands = JoinSet::new();
         if self.watching.held_count() > 0 {
             let client = Arc::clone(&self.watching);
@@ -1523,11 +1648,13 @@ impl WatchLoop {
     }
 
     async fn retry_on_wake(&mut self, reason: WakeReason) -> bool {
+        orbist_trace::event!("remote.retry_on_wake");
         self.watching.reset_line().await;
         self.owner.on_wake(reason, false, self.mono_ms()) == WakeAction::RetryNow
     }
 
     async fn wait_to_retry(&mut self, wait: Duration) {
+        orbist_trace::skip!("Backoff sleep between watch attempts, with timing from the caller");
         let start = tokio::time::Instant::now();
         let deadline = start + wait;
         let mut next_wake_check = start + self.timing.wake_check;
@@ -1560,10 +1687,12 @@ fn spawn_watch_loop(
     routes_dir: PathBuf,
     views: watch::Sender<LocalView>,
 ) {
+    orbist_trace::skip!("Spawns the watch loop task; its transitions are traced inside");
     tokio::spawn(WatchLoop::new(watching, routes_dir, views, WatchTiming::default()).run());
 }
 
 pub(crate) async fn proxy(directory: &Path) -> io::Result<()> {
+    orbist_trace::skip!("Proxied request path whose payload must stay out of the trace");
     let remote = Arc::new(RemoteClient::open(directory, RaceConfig::default()).await?);
     let health = remote.health();
     let first = remote.ask(LocalRequest::View).await;

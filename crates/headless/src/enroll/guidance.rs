@@ -60,6 +60,9 @@ pub enum RouteGuidanceError {
 
 #[must_use]
 pub fn classify_ip(ip: IpAddr) -> NetworkScope {
+    orbist_trace::skip!(
+        "classify_ip is a pure decision or conversion and the caller records the outcome"
+    );
     match ip {
         IpAddr::V4(v4) => classify_v4(v4),
         IpAddr::V6(v6) => classify_v6(v6),
@@ -67,6 +70,9 @@ pub fn classify_ip(ip: IpAddr) -> NetworkScope {
 }
 
 fn classify_v4(ip: Ipv4Addr) -> NetworkScope {
+    orbist_trace::skip!(
+        "classify_v4 is a pure decision or conversion and the caller records the outcome"
+    );
     if ip.is_unspecified() || ip.is_link_local() || ip.is_multicast() || ip.is_broadcast() {
         return NetworkScope::Unusable;
     }
@@ -83,6 +89,9 @@ fn classify_v4(ip: Ipv4Addr) -> NetworkScope {
 }
 
 fn classify_v6(ip: Ipv6Addr) -> NetworkScope {
+    orbist_trace::skip!(
+        "classify_v6 is a pure decision or conversion and the caller records the outcome"
+    );
     if ip.is_unspecified() || ip.is_multicast() || ip.is_unicast_link_local() {
         return NetworkScope::Unusable;
     }
@@ -100,6 +109,9 @@ fn classify_v6(ip: Ipv6Addr) -> NetworkScope {
 }
 
 fn valid_relay_url(raw: &str) -> bool {
+    orbist_trace::skip!(
+        "valid_relay_url is a pure decision or conversion and the caller records the outcome"
+    );
     let trimmed = raw.trim();
     let Some(rest) = trimmed
         .strip_prefix("https://")
@@ -129,12 +141,18 @@ fn valid_relay_url(raw: &str) -> bool {
 
 #[must_use]
 pub fn valid_home_pin(pin: &str) -> bool {
+    orbist_trace::skip!(
+        "valid_home_pin is a pure decision or conversion and the caller records the outcome"
+    );
     URL_SAFE_NO_PAD
         .decode(pin.trim())
         .is_ok_and(|bytes| bytes.len() == 32)
 }
 
 fn assess_direct(address: SocketAddr) -> RouteAssessment {
+    orbist_trace::skip!(
+        "assess_direct is a pure decision or conversion and the caller records the outcome"
+    );
     let scope = classify_ip(address.ip());
     if address.port() == 0 || scope == NetworkScope::Unusable {
         return RouteAssessment {
@@ -179,6 +197,9 @@ fn assess_direct(address: SocketAddr) -> RouteAssessment {
 }
 
 fn assess_ssh(server: SocketAddr, host_key: &str) -> RouteAssessment {
+    orbist_trace::skip!(
+        "assess_ssh is a pure decision or conversion and the caller records the outcome"
+    );
     let scope = classify_ip(server.ip());
     if server.port() == 0 || scope == NetworkScope::Unusable {
         return RouteAssessment {
@@ -211,6 +232,9 @@ fn assess_ssh(server: SocketAddr, host_key: &str) -> RouteAssessment {
 
 #[must_use]
 pub fn assess_route(candidate: &RouteCandidate) -> RouteAssessment {
+    orbist_trace::skip!(
+        "assess_route is a pure decision or conversion and the caller records the outcome"
+    );
     match candidate {
         RouteCandidate::Direct { address } => assess_direct(*address),
         RouteCandidate::Tailscale { address } => {
@@ -262,6 +286,9 @@ pub fn plan_enrollment_routes(
     home_pin: &str,
     candidates: &[RouteCandidate],
 ) -> Result<Vec<RouteAssessment>, RouteGuidanceError> {
+    orbist_trace::skip!(
+        "plan_enrollment_routes is a pure decision or conversion and the caller records the outcome"
+    );
     if !valid_home_pin(home_pin) {
         return Err(RouteGuidanceError::InvalidHomePin);
     }

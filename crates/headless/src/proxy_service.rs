@@ -32,6 +32,9 @@ fn launch(
     actions: &ToolServer,
     event: &HookEvent,
 ) -> Option<Session> {
+    orbist_trace::skip!(
+        "Starts the proxy listener; the proxy request handler owns later decisions"
+    );
     let machine = home.identity().device_name.clone();
     let cwd = Path::new(&event.cwd);
     let managed = event.payload.get("argv").is_some();
@@ -141,6 +144,7 @@ impl Proxies {
         actions_data: &Path,
         event: &HookEvent,
     ) -> Option<LocalReply> {
+        orbist_trace::skip!("Routes a proxy request whose payload must stay out of the trace");
         let now = crate::view::millis();
         if event.event == "launch" {
             self.0

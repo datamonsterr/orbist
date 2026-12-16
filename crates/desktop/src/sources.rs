@@ -771,6 +771,9 @@ pub(crate) fn move_panel(panels: &mut Vec<PanelEntry>, name: &str, right: bool, 
 }
 
 pub(crate) fn worker_exclusions(worker: &orbist_protocol::fleet::Worker, now_ms: u64) -> Vec<&str> {
+    orbist_trace::skip!(
+        "worker_exclusions is a pure decision or conversion and the caller records the outcome"
+    );
     let mut reasons = Vec::new();
     if let Some(reason) = &worker.reason {
         reasons.push(reason.as_str());
@@ -791,5 +794,8 @@ pub(crate) fn worker_exclusions(worker: &orbist_protocol::fleet::Worker, now_ms:
 }
 
 pub(crate) fn fleet_time() -> u64 {
+    orbist_trace::skip!(
+        "fleet_time is a pure decision or conversion and the caller records the outcome"
+    );
     jiff::Timestamp::now().as_millisecond().unsigned_abs()
 }

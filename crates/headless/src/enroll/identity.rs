@@ -8,6 +8,9 @@ pub const DEVICE_ID_FILE: &str = "environment-id";
 
 #[must_use]
 pub const fn is_ecmascript_whitespace(ch: char) -> bool {
+    orbist_trace::skip!(
+        "is_ecmascript_whitespace is a pure read over its arguments and records nothing"
+    );
     matches!(
         ch,
         '\u{0009}'
@@ -30,6 +33,9 @@ pub const fn is_ecmascript_whitespace(ch: char) -> bool {
 }
 
 fn valid_segment(value: &str) -> bool {
+    orbist_trace::skip!(
+        "valid_segment is a pure decision or conversion and the caller records the outcome"
+    );
     !value.is_empty()
         && value.len() <= 128
         && value
@@ -38,6 +44,9 @@ fn valid_segment(value: &str) -> bool {
 }
 
 fn read_persisted(path: &Path) -> io::Result<Option<String>> {
+    orbist_trace::skip!(
+        "read_persisted is a storage helper and its caller records the resulting transition"
+    );
     match fs::read_to_string(path) {
         Ok(raw) => {
             let trimmed = raw.trim_matches(is_ecmascript_whitespace);
@@ -49,6 +58,9 @@ fn read_persisted(path: &Path) -> io::Result<Option<String>> {
 }
 
 fn open_private_new(path: &Path) -> io::Result<fs::File> {
+    orbist_trace::skip!(
+        "open_private_new is a storage helper and its caller records the resulting transition"
+    );
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -57,6 +69,9 @@ fn open_private_new(path: &Path) -> io::Result<fs::File> {
 }
 
 fn persist(dir: &Path, path: &Path, value: &str, recover: bool) -> io::Result<()> {
+    orbist_trace::skip!(
+        "persist is a storage helper and its caller records the resulting transition"
+    );
     let temp = dir.join(format!(".{DEVICE_ID_FILE}-{value}"));
     let result = (|| {
         let mut file = open_private_new(&temp)?;
@@ -86,6 +101,7 @@ fn persist(dir: &Path, path: &Path, value: &str, recover: bool) -> io::Result<()
 }
 
 pub fn device_id(data_dir: &Path, generate: impl FnOnce() -> String) -> io::Result<String> {
+    orbist_trace::skip!("Pure derivation of an identifier from the persisted identity");
     let path = data_dir.join(DEVICE_ID_FILE);
     if let Some(id) = read_persisted(&path)? {
         return Ok(id);

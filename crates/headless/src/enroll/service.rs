@@ -54,6 +54,9 @@ pub enum EnrollErrorCode {
 
 impl From<&EnrollmentError> for EnrollErrorCode {
     fn from(error: &EnrollmentError) -> Self {
+        orbist_trace::skip!(
+            "<EnrollErrorCode as From < & EnrollmentError >>::from only builds an in-memory value and no transition happens"
+        );
         match error {
             EnrollmentError::InvalidRequest(_) => Self::InvalidRequest,
             EnrollmentError::InvalidSignature => Self::InvalidSignature,
@@ -148,6 +151,7 @@ impl PrepareConfig {
         home_fingerprint: String,
         home_addresses: Vec<SocketAddr>,
     ) -> Self {
+        orbist_trace::skip!("Builds default enrollment settings only");
         Self {
             device_name,
             home_fingerprint,
@@ -165,6 +169,9 @@ pub fn handle_wire_request(
     request: EnrollWireRequest,
     now: Timestamp,
 ) -> EnrollWireReply {
+    orbist_trace::skip!(
+        "Handles an enrollment wire request that carries secrets, so nothing is recorded here"
+    );
     let outcome = match request {
         EnrollWireRequest::Submit(request) => coordinator.submit_enrollment(&request, now),
         EnrollWireRequest::Retrieve(retrieval) => coordinator.retrieve_enrollment(&retrieval, now),
@@ -182,6 +189,7 @@ pub async fn send_enroll_frame<T: Serialize + Sync>(
     connection: &mut impl Connection,
     message: &T,
 ) -> io::Result<()> {
+    orbist_trace::skip!("Raw enrollment frame write carrying secrets, so it is not traced");
     let bytes = serde_json::to_vec(message)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
     if bytes.len() > MAX_ENROLL_MESSAGE_BYTES {
@@ -202,6 +210,7 @@ pub async fn send_enroll_frame<T: Serialize + Sync>(
 pub async fn recv_enroll_frame<T: DeserializeOwned>(
     connection: &mut impl Connection,
 ) -> io::Result<T> {
+    orbist_trace::skip!("Raw enrollment frame read carrying secrets, so it is not traced");
     let mut bytes = Vec::new();
     loop {
         let frame = connection.receive().await.map_err(io::Error::other)?;
@@ -243,6 +252,9 @@ pub async fn exchange_wire_request(
     connection: &mut impl Connection,
     request: &EnrollWireRequest,
 ) -> Result<EnrollmentResponse, EnrollFlowError> {
+    orbist_trace::skip!(
+        "Wire exchange carrying enrollment secrets, so its payloads must not be recorded"
+    );
     send_enroll_frame(connection, request).await?;
     match recv_enroll_frame::<EnrollWireReply>(connection).await? {
         EnrollWireReply::Ok(response) => Ok(response),
@@ -257,6 +269,7 @@ pub fn prepare_or_resume(
     config: &PrepareConfig,
     now: Timestamp,
 ) -> Result<PreparedEnrollment, EnrollFlowError> {
+    orbist_trace::skip!("Chooses between a fresh and a resumed enrollment from stored state");
     std::fs::create_dir_all(state_dir)?;
     let environment_id = identity::device_id(state_dir, || {
         generate_request_id().unwrap_or_else(|_| "env-fallback".to_owned())
@@ -322,6 +335,7 @@ pub fn build_retrieval(
     tailnet_id: &str,
     now: Timestamp,
 ) -> Result<EnrollmentRetrieval, EnrollFlowError> {
+    orbist_trace::skip!("Builds a retrieval request value from enrollment state");
     let signing_key = device_state::device_key(state_dir)
         .map_err(|error| EnrollFlowError::DeviceState(error.to_string()))?;
     let worker = PeerIdentity {
@@ -345,6 +359,9 @@ pub fn apply_status_update(
     pending: &mut PendingEnrollment,
     response: &EnrollmentResponse,
 ) -> Result<(), EnrollFlowError> {
+    orbist_trace::skip!(
+        "Applies a status update to in-memory enrollment state; the finish and refuse paths are traced elsewhere"
+    );
     if let EnrollmentResponse::Status {
         status,
         approved_role,

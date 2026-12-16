@@ -13,6 +13,9 @@ pub fn decision_order<'a>(
     cards: &[DecisionCard<'a>],
     authorized_and_visible: impl Fn(&str) -> bool,
 ) -> Vec<&'a str> {
+    orbist_trace::skip!(
+        "decision_order is a pure decision or conversion and the caller records the outcome"
+    );
     let mut pending: Vec<_> = cards
         .iter()
         .filter(|card| card.pending && card.actionable && authorized_and_visible(card.task_id))
@@ -34,6 +37,9 @@ pub fn select<'a>(
     current: Option<&str>,
     navigation: Navigation,
 ) -> Option<&'a str> {
+    orbist_trace::skip!(
+        "select is a pure decision or conversion and the caller records the outcome"
+    );
     let index = order.iter().position(|&id| Some(id) == current);
     match (navigation, index) {
         (Navigation::Next, Some(i)) => order.get(i + 1).or_else(|| order.first()),

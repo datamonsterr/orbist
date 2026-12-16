@@ -396,6 +396,7 @@ impl Service {
         reply: oneshot::Sender<LocalReply>,
         caller: &cloud::Caller,
     ) {
+        orbist_trace::skip!("Per-request dispatch on the service hot path");
         if request.is_cloud()
             || matches!(&request,LocalRequest::Keyed{request,..} if request.is_cloud())
         {
@@ -505,6 +506,7 @@ impl Service {
         request: LocalRequest,
         caller: Option<&phone::Phone>,
     ) -> LocalReply {
+        orbist_trace::skip!("Single service pass that delegates to traced handlers");
         if matches!(
             request,
             LocalRequest::Keyed { .. }
@@ -561,6 +563,7 @@ impl Service {
         request: LocalRequest,
         caller: Option<&phone::Phone>,
     ) -> (LocalReply, Vec<Change>) {
+        orbist_trace::skip!("Carries staged answer text, which must stay out of the trace");
         let resumed = match &request {
             LocalRequest::Retry { task } => Some(task.clone()),
             LocalRequest::Answer { task, .. } if caller.is_none() => Some(task.clone()),
@@ -597,6 +600,7 @@ impl Service {
     }
 
     fn answer(&mut self, home: &mut Coordinator, request: LocalRequest) -> LocalReply {
+        orbist_trace::skip!("Carries the user's answer text, which must stay out of the trace");
         match request {
             LocalRequest::Tools { agent } => {
                 tools::offered(home, &agent).map_or_else(|error| refused(&error), LocalReply::Tools)
@@ -705,6 +709,7 @@ impl Service {
     }
 
     fn approve(&mut self, home: &mut Coordinator, id: &str, allow: bool) -> LocalReply {
+        orbist_trace::event!("approval.local_decision", "approval_id": id, "allow": allow);
         let found = desktop::pending_approvals(home)
             .map(|pending| pending.into_iter().find(|approval| approval.id == id));
         let approval = match found {

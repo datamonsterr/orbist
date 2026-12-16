@@ -81,6 +81,9 @@ pub struct Deck {
 }
 
 fn decision(card: &Card) -> bool {
+    orbist_trace::skip!(
+        "decision is a pure decision or conversion and the caller records the outcome"
+    );
     matches!(card.chip, Chip::Decision | Chip::RequiredAction)
 }
 
@@ -95,6 +98,7 @@ impl Deck {
 
     #[must_use]
     pub fn position(&self, cards: &[Card]) -> usize {
+        orbist_trace::skip!("Deck::position is a pure read over its arguments and records nothing");
         let visible = self.visible(cards);
         let current = self.selected.as_deref();
         let position = visible
@@ -134,6 +138,9 @@ impl Deck {
     }
 
     pub fn select(&mut self, cards: &[Card], index: usize) {
+        orbist_trace::skip!(
+            "Deck::select is a pure decision or conversion and the caller records the outcome"
+        );
         let visible = self.visible(cards);
         let Some(card) = visible.get(index) else {
             return;
@@ -153,6 +160,7 @@ impl Deck {
     }
 
     pub fn turn(&mut self, cards: &[Card], delta: isize) {
+        orbist_trace::skip!("Moves the selection cursor in memory only");
         let visible = self.visible(cards);
         let length = visible.len();
         if matches!(delta, -1 | 1) {
@@ -257,6 +265,9 @@ impl Deck {
     }
 
     pub fn restore(&mut self, id: &str) {
+        orbist_trace::skip!(
+            "Restores selection from the in-memory card list without any external transition"
+        );
         self.aside.remove(id);
         self.decisions.clear();
         self.selected = Some(id.to_owned());

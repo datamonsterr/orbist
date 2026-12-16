@@ -6257,6 +6257,7 @@ dependencies = [
  "futures-util",
  "hyper",
  "hyper-util",
+ "orbist-trace",
  "qrcodegen",
  "rcgen",
  "ring",

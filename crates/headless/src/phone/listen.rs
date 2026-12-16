@@ -1,8 +1,17 @@
-use std::{future::Future, io, net::SocketAddr, path::Path, pin::Pin, sync::Arc, time::Duration};
+use std::{
+    collections::{HashMap, VecDeque},
+    future::Future,
+    io,
+    net::SocketAddr,
+    path::Path,
+    pin::Pin,
+    sync::Arc,
+    time::Duration,
+};
 
 use aws_lc_rs::rand::SecureRandom as _;
 use orbist_mobile::Backend;
-use orbist_protocol::{LocalView, PhoneSystem, PhoneView};
+use orbist_protocol::{CrewStatus, LocalView, PhoneSystem, PhoneView};
 use serde_json::{Value, json};
 use tokio::{
     net::TcpListener,
@@ -95,15 +104,20 @@ async fn accept(listener: TcpListener, acceptor: TlsAcceptor, shared: Shared, pi
             {
                 return;
             }
+            let last_replies = reply_snapshot(&shared.views.borrow());
             let backend = Session {
                 grant: None,
+                phone_pin: None,
                 nonce: u128::from_be_bytes(session),
                 shared,
                 pin,
                 node,
                 _slot: Arc::new(slot),
                 seq: 0,
-                pending: false,
+                pending_cards: false,
+                pending_board: false,
+                pending_replies: VecDeque::new(),
+                last_replies,
             };
             orbist_trace::event!("phone.connected");
             orbist_mobile::serve_connection(stream, acceptor, backend).await;
@@ -133,8 +147,40 @@ struct Session {
     _slot: Arc<tokio::sync::OwnedSemaphorePermit>,
     nonce: u128,
     grant: Option<String>,
+    phone_pin: Option<String>,
     seq: u64,
-    pending: bool,
+    pending_cards: bool,
+    pending_board: bool,
+    pending_replies: VecDeque<(String, String)>,
+    last_replies: HashMap<String, String>,
+}
+
+fn reply_snapshot(view: &LocalView) -> HashMap<String, String> {
+    orbist_trace::skip!("Pure snapshot of landed crew replies for change detection");
+    view.mates
+        .iter()
+        .flat_map(|mate| mate.crew.iter())
+        .filter(|crew| crew.status == CrewStatus::Landed && !crew.note.is_empty())
+        .map(|crew| (crew.task.clone(), crew.note.clone()))
+        .collect()
+}
+
+fn changed_replies(view: &LocalView, previous: &HashMap<String, String>) -> Vec<(String, String)> {
+    orbist_trace::skip!(
+        "Pure diff of landed crew replies to avoid synthetic firstmate_reply events"
+    );
+    let mut replies = Vec::new();
+    for mate in &view.mates {
+        for crew in &mate.crew {
+            if crew.status == CrewStatus::Landed
+                && !crew.note.is_empty()
+                && previous.get(&crew.task).map(String::as_str) != Some(crew.note.as_str())
+            {
+                replies.push((mate.id.clone(), crew.note.clone()));
+            }
+        }
+    }
+    replies
 }
 
 fn authorized(
@@ -160,6 +206,8 @@ impl Backend for Session {
         "phone-push",
         "phone-push-withdraw",
         "phone-push-fcm",
+        "orbist-workspace-v1",
+        "orbist-keyed-asks-v1",
     ];
     const LIMIT: usize = 46 << 20;
 
@@ -169,6 +217,13 @@ impl Backend for Session {
 
     fn host_pin(&self) -> &str {
         &self.pin
+    }
+
+    fn pairing_id(&self) -> Option<String> {
+        orbist_trace::skip!("Pure domain-separated digest of authorized phone grant");
+        let phone_pin = self.phone_pin.as_deref()?;
+        let grant = self.grant.as_deref()?;
+        Some(super::pairing_id(phone_pin, grant))
     }
 
     async fn pair(&self, pin: String, body: Value) -> (u16, Value) {
@@ -208,6 +263,7 @@ impl Backend for Session {
     }
 
     async fn authorize(&mut self, pin: &str) -> Option<String> {
+        orbist_trace::skip!("Connection upgrade and frame checks validate phone grant");
         let pin = pin.to_owned();
         let node = self.node.clone();
         let grant = self.grant.clone();
@@ -217,6 +273,7 @@ impl Backend for Session {
         .await
         .ok()
         .flatten()?;
+        self.phone_pin = Some(known.pin);
         self.grant = Some(known.grant);
         Some(
             match known.system {
@@ -257,19 +314,50 @@ impl Backend for Session {
     }
 
     async fn change(&mut self, pin: String, changes: &mut Self::Changes) -> anyhow::Result<Value> {
-        let (channel, read) = if std::mem::take(&mut self.pending) {
-            ("inf:tasks", "inf:tasks:board")
-        } else {
+        orbist_trace::skip!("Forwards local view changes as phone push frames");
+        loop {
+            if self.pending_cards {
+                let payload = self
+                    .invoke(pin.clone(), 0, "inf:cards:list".to_owned(), vec![])
+                    .await?;
+                self.pending_cards = false;
+                self.seq += 1;
+                return Ok(
+                    json!({"t":"push","seq":self.seq,"channel":"inf:cards","payload":payload}),
+                );
+            }
+            if self.pending_board {
+                let payload = self
+                    .invoke(pin.clone(), 0, "inf:tasks:board".to_owned(), vec![])
+                    .await?;
+                self.pending_board = false;
+                self.seq += 1;
+                return Ok(
+                    json!({"t":"push","seq":self.seq,"channel":"inf:tasks","payload":payload}),
+                );
+            }
+            if let Some((project_id, text)) = self.pending_replies.pop_front() {
+                self.seq += 1;
+                return Ok(json!({
+                    "t": "push",
+                    "seq": self.seq,
+                    "channel": "inf:event",
+                    "payload": {"type": "firstmate_reply", "projectId": project_id, "text": text}
+                }));
+            }
             match tokio::time::timeout(REFRESH, changes.changed()).await {
                 Err(_) => return Ok(Value::Null),
                 Ok(update) => update?,
             }
-            self.pending = true;
-            ("inf:cards", "inf:cards:list")
-        };
-        let payload = self.invoke(pin, 0, read.to_owned(), vec![]).await?;
-        self.seq += 1;
-        Ok(json!({"t":"push","seq":self.seq,"channel":channel,"payload":payload}))
+            {
+                let view = changes.borrow_and_update();
+                self.pending_replies
+                    .extend(changed_replies(&view, &self.last_replies));
+                self.last_replies = reply_snapshot(&view);
+            }
+            self.pending_cards = true;
+            self.pending_board = true;
+        }
     }
 }
 
@@ -282,4 +370,183 @@ pub(crate) async fn current(
         Ok((phones, view))
     })
     .await?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use orbist_domain::projects::NavigationTarget;
+    use orbist_protocol::{CrewStatus, CrewView, MateView};
+
+    fn empty_view() -> LocalView {
+        LocalView {
+            cloud: None,
+            selected: NavigationTarget::Global,
+            mates: Vec::new(),
+            cards: Vec::new(),
+            notices: Vec::new(),
+            runs: Vec::new(),
+            approvals: Vec::new(),
+            turns: Vec::new(),
+            decisions: Vec::new(),
+            logins: Vec::new(),
+            machines: Vec::new(),
+        }
+    }
+
+    #[tokio::test]
+    async fn transient_notes_do_not_emit_firstmate_reply_and_coalesced_landed_emit_all() {
+        let mut view = empty_view();
+        view.mates.push(MateView {
+            id: "global".to_owned(),
+            name: "Global".to_owned(),
+            target: NavigationTarget::Global,
+            login_mode: String::default(),
+            draft: None,
+            history: vec![],
+            crew: vec![
+                CrewView {
+                    task: "t-work".to_owned(),
+                    title: "work".to_owned(),
+                    status: CrewStatus::Working,
+                    note: "running tool...".to_owned(),
+                },
+                CrewView {
+                    task: "t-ask".to_owned(),
+                    title: "ask".to_owned(),
+                    status: CrewStatus::Asking,
+                    note: "Approve?".to_owned(),
+                },
+                CrewView {
+                    task: "t-fail".to_owned(),
+                    title: "fail".to_owned(),
+                    status: CrewStatus::Failed,
+                    note: "crashed".to_owned(),
+                },
+            ],
+        });
+        assert!(
+            reply_snapshot(&view).is_empty(),
+            "transient Working/Asking/Failed notes must not be treated as replies"
+        );
+        assert_eq!(changed_replies(&view, &HashMap::new()), Vec::new());
+
+        view.mates[0].crew.push(CrewView {
+            task: "t-done-1".to_owned(),
+            title: "done 1".to_owned(),
+            status: CrewStatus::Landed,
+            note: "First landed".to_owned(),
+        });
+        view.mates[0].crew.push(CrewView {
+            task: "t-done-2".to_owned(),
+            title: "done 2".to_owned(),
+            status: CrewStatus::Landed,
+            note: "Second landed".to_owned(),
+        });
+        assert_eq!(
+            changed_replies(&view, &HashMap::new()),
+            vec![
+                ("global".to_owned(), "First landed".to_owned()),
+                ("global".to_owned(), "Second landed".to_owned()),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn change_preserves_pending_cards_and_board_across_cancellation() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut home, mut service) = crate::service::tests::open(dir.path());
+        service.open_door(super::super::Door {
+            address: "127.0.0.1:0".parse().unwrap(),
+            advertised: Vec::new(),
+            pin: "host-pin".to_owned(),
+            announced: None,
+        });
+        super::super::save(
+            &mut home,
+            &Phone {
+                pin: "p1".to_owned(),
+                grant: "g1".to_owned(),
+                name: "Pocket".to_owned(),
+                system: PhoneSystem::Ios,
+                node: None,
+                push: None,
+            },
+        )
+        .unwrap();
+
+        let (tx, mut rx) = watch::channel(empty_view());
+        let (jobs_tx, mut jobs_rx) = mpsc::channel::<Job>(8);
+        let shared = Shared {
+            jobs: jobs_tx,
+            views: rx.clone(),
+            whois: Arc::new(|_| Box::pin(async { None })),
+        };
+        let mut session = Session {
+            shared,
+            pin: "host-pin".to_owned(),
+            node: None,
+            _slot: Arc::new(
+                Arc::new(Semaphore::new(1))
+                    .try_acquire_owned()
+                    .expect("permit"),
+            ),
+            nonce: 1,
+            grant: Some("g1".to_owned()),
+            phone_pin: Some("p1".to_owned()),
+            seq: 0,
+            pending_cards: false,
+            pending_board: false,
+            pending_replies: VecDeque::new(),
+            last_replies: HashMap::new(),
+        };
+
+        tx.send(empty_view()).unwrap();
+
+        {
+            let mut change_fut = Box::pin(session.change("p1".to_owned(), &mut rx));
+            tokio::select! {
+                _ = &mut change_fut => panic!("change should await job"),
+                job = jobs_rx.recv() => {
+                    assert!(job.is_some());
+                }
+            }
+        }
+        assert_eq!(session.seq, 0);
+
+        let cards_frame = {
+            let mut change_fut = Box::pin(session.change("p1".to_owned(), &mut rx));
+            loop {
+                tokio::select! {
+                    res = &mut change_fut => break res.unwrap(),
+                    Some(job) = jobs_rx.recv() => job(&mut home, &mut service),
+                }
+            }
+        };
+        assert_eq!(cards_frame["channel"], "inf:cards");
+        assert_eq!(cards_frame["seq"], 1);
+
+        {
+            let mut change_fut = Box::pin(session.change("p1".to_owned(), &mut rx));
+            tokio::select! {
+                _ = &mut change_fut => panic!("change should await job"),
+                job = jobs_rx.recv() => {
+                    assert!(job.is_some());
+                }
+            }
+        }
+        assert_eq!(session.seq, 1);
+
+        let board_frame = {
+            let mut change_fut = Box::pin(session.change("p1".to_owned(), &mut rx));
+            loop {
+                tokio::select! {
+                    res = &mut change_fut => break res.unwrap(),
+                    Some(job) = jobs_rx.recv() => job(&mut home, &mut service),
+                }
+            }
+        };
+        assert_eq!(board_frame["channel"], "inf:tasks");
+        assert_eq!(board_frame["seq"], 2);
+    }
 }

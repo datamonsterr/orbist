@@ -185,6 +185,16 @@ fn hashed(text: &str) -> String {
     URL_SAFE_NO_PAD.encode(Sha256::digest(text.as_bytes()))
 }
 
+pub(super) fn pairing_id(pin: &str, grant: &str) -> String {
+    orbist_trace::skip!("Pure domain-separated digest for welcome.orbistPairingId");
+    let mut hasher = Sha256::new();
+    hasher.update(b"orbist-pairing-v1\0");
+    hasher.update(pin.as_bytes());
+    hasher.update(b"\0");
+    hasher.update(grant.as_bytes());
+    URL_SAFE_NO_PAD.encode(hasher.finalize())
+}
+
 fn put(key: String, value: &impl Serialize) -> Result<Change, String> {
     Ok(Change::Put(Record {
         scope: Scope::Engine,
@@ -425,7 +435,7 @@ fn write_photo(path: &Path, bytes: &[u8]) -> io::Result<()> {
 )]
 fn write_of(
     directory: &Path,
-    pin: &str,
+    scope: &str,
     request: PhoneRequest,
 ) -> Result<(String, LocalRequest), PhoneReply> {
     orbist_trace::skip!("serve traces validated writes through service.request");
@@ -467,7 +477,7 @@ fn write_of(
                 text = format!("{text}\n\nPhotos from the phone:\n{}", paths.join("\n"));
             }
             let command = Command::Ask {
-                request: RequestId(format!("phone-{pin}-{key}")),
+                request: RequestId(format!("phone-{scope}-{key}")),
                 target,
                 capture: Capture::Typed(text),
             };
@@ -528,7 +538,8 @@ pub(crate) fn serve(
         | PhoneRequest::Steer { .. }
         | PhoneRequest::Stop { .. }
         | PhoneRequest::Continue { .. }) => {
-            let (key, request) = match write_of(service.directory(), pin, request) {
+            let scope = pairing_id(pin, &known.grant);
+            let (key, request) = match write_of(service.directory(), &scope, request) {
                 Ok(write) => write,
                 Err(refused) => {
                     orbist_trace::event!("phone.write_refused", "stage": "prepare");
@@ -541,7 +552,7 @@ pub(crate) fn serve(
             }
             let (reply, mut answered) = oneshot::channel();
             let request = LocalRequest::Keyed {
-                key: format!("phone-{pin}-{key}"),
+                key: format!("phone-{scope}-{key}"),
                 request: Box::new(request),
             };
             let caller = Caller::remote(pin, Role::Phone);

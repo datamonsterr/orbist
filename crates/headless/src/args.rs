@@ -208,9 +208,16 @@ pub(crate) enum Command {
     Worker {
         #[command(flatten)]
         node: NodeArgs,
-        #[arg(help = "Pairing token from a coordinator offer")]
+        #[arg(
+            help = "Pairing token from a coordinator offer, or - to read it from stdin; prefer --join-file"
+        )]
         #[arg(long, value_name = "PAIRING_TOKEN")]
-        join: String,
+        join: Option<String>,
+        #[arg(
+            help = "Read the pairing token from a regular file only its owner can access (at most 4096 bytes); on Windows its access rights are not checked"
+        )]
+        #[arg(long, value_name = "PATH", conflicts_with = "join")]
+        join_file: Option<PathBuf>,
         #[arg(help = "Enroll and sync once, then exit")]
         #[arg(long)]
         once: bool,
@@ -401,18 +408,23 @@ pub(crate) struct Offer {
     pub name: String,
     pub role: Role,
     pub pin: Option<NodeKey>,
+    pub worker_flags: String,
 }
 
 impl FromStr for Offer {
     type Err = String;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
+        orbist_trace::skip!(
+            "Argument parsing precedes trace startup; node.start records the offers' node"
+        );
         let (name, role) = text.split_once('=').ok_or("expected NAME=ROLE")?;
         let role = self::role(role)?;
         Ok(Self {
             name: name.to_owned(),
             role,
             pin: None,
+            worker_flags: String::new(),
         })
     }
 }

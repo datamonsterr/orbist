@@ -102,7 +102,10 @@ pub(super) async fn bind(
 }
 
 fn required<'a>(pins: &BTreeMap<&str, &'a str>, name: &str) -> io::Result<&'a str> {
+    orbist_trace::skip!("The caller returns this error and headless.failed records it");
     pins.get(name)
         .copied()
-        .ok_or_else(|| io::Error::other(format!("missing --pin for {name}")))
+        .ok_or_else(|| io::Error::other(format!(
+            "missing --pin for {name}: on {name} run `orbist --headless remote-key --state DIR` with the --state {name} uses (default ~/.local/state/orbist/<role>), then add --pin {name}=FINGERPRINT here"
+        )))
 }

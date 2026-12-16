@@ -7,14 +7,15 @@ use std::fs;
 
 use orbist_engine::{
     health::{
-        self, Power,
+        self,
         host::{
-            Consent, DirCache, OsPower, PowerEffects, civil, local_hour, parse_available_mib,
-            parse_millidegrees, parse_pmset_battery, parse_vm_stat_mib, pressure, read_pressure,
+            DirCache, parse_available_mib, parse_millidegrees, parse_pmset_battery,
+            parse_vm_stat_mib, pressure, read_pressure,
         },
     },
     setup::TargetOs,
 };
+use orbist_routing::{Admission, Connection, Slots, Worker};
 use recorded::{Recorded, fixture};
 
 fn linux() -> Recorded {
@@ -85,63 +86,67 @@ fn a_reading_becomes_routing_pressure_with_safe_defaults() {
     assert_eq!(pressure(reading, 0, 0, 0).agent_limit, 1);
 }
 
-#[test]
-fn local_hour_comes_from_the_platform_clock() {
-    let source = Recorded::default()
-        .command("date", "07\n".into())
-        .command("powershell", "19\r\n".into());
-    assert_eq!(local_hour(TargetOs::Linux, &source), Some(7));
-    assert_eq!(local_hour(TargetOs::MacOs, &source), Some(7));
-    assert_eq!(local_hour(TargetOs::Windows, &source), Some(19));
-    let broken = Recorded::default().command("date", "99\n".into());
-    assert_eq!(local_hour(TargetOs::Linux, &broken), None);
+fn history(agents: u32, builds: u32) -> health::History {
+    let reading = read_pressure(TargetOs::Linux, &linux()).unwrap();
+    health::History {
+        samples: vec![health::Reading {
+            sample: health::Sample {
+                boot: 1,
+                sequence: 1,
+                observed: 10,
+                revision: 0,
+                session: None,
+                pressure: pressure(reading, 8, agents, builds),
+            },
+            received: 10,
+        }],
+        ..health::History::default()
+    }
+}
+
+fn constrained(history: &health::History, agents: u32, builds: u32) -> (u32, u32) {
+    let slots = |active| Slots {
+        active,
+        capacity: 8,
+        interactive_reserve: 0,
+    };
+    let mut worker = Worker {
+        permissions: &[],
+        config: None,
+        trusted: true,
+        connection: Connection::Local,
+        agent_slots: slots(agents),
+        build_slots: slots(builds),
+        admission: Admission::UNRESTRICTED,
+        quality: 0,
+    };
+    history.constrain(&mut worker);
+    (worker.agent_slots.active, worker.build_slots.active)
 }
 
 #[test]
-fn power_effects_refuse_without_consent_and_run_exact_commands_with_it() {
-    let dir = tempfile::tempdir().unwrap();
-    let source = Recorded::default()
-        .command("systemctl", String::new())
-        .command("rtcwake", String::new())
-        .command("pmset", String::new())
-        .command("rundll32.exe", String::new());
-
-    let mut denied = OsPower::new(&source, TargetOs::Linux, Consent::none(), dir.path().into());
-    assert!(!denied.supported());
-    assert!(denied.suspend().is_err());
-    assert!(denied.wake_at(1_800_000_000).is_err());
-    assert_eq!(source.reads(), 0);
-
-    let allowed = Consent::granted(Power {
-        wake: true,
-        sleep: true,
-        hours: None,
-    });
-    let mut linux = OsPower::new(&source, TargetOs::Linux, allowed, dir.path().into());
-    assert!(linux.supported());
-    linux.suspend().unwrap();
-    linux.wake_at(1_800_000_000).unwrap();
-    assert!(source.touched("run systemctl suspend"));
-    assert!(source.touched("run rtcwake -m no -t 1800000000"));
-
-    let mut mac = OsPower::new(&source, TargetOs::MacOs, allowed, dir.path().into());
-    mac.suspend().unwrap();
-    mac.wake_at(1_800_000_000).unwrap();
-    assert!(source.touched("run pmset sleepnow"));
-    assert!(source.touched("run pmset schedule wake 01/15/27 08:00:00"));
-
-    let mut windows = OsPower::new(&source, TargetOs::Windows, allowed, dir.path().into());
-    windows.suspend().unwrap();
-    assert!(source.touched("run rundll32.exe powrprof.dll,SetSuspendState 0,1,0"));
-    assert!(windows.wake_at(1_800_000_000).is_err());
-    assert!(windows.checkpoint());
+fn a_running_agent_makes_the_host_busy_and_raises_agent_slots() {
+    let idle = history(0, 0);
+    assert_eq!(idle.recommendation(), None);
+    assert_eq!(constrained(&idle, 0, 0), (0, 0));
+    let running = history(1, 0);
+    assert_eq!(running.recommendation(), Some(health::Reason::Busy));
+    assert_eq!(constrained(&running, 0, 0), (1, 0));
 }
 
 #[test]
-fn civil_time_matches_known_instants() {
-    assert_eq!(civil(0), (1970, 1, 1, 0, 0, 0));
-    assert_eq!(civil(1_800_000_000), (2027, 1, 15, 8, 0, 0));
-    assert_eq!(civil(951_782_400), (2000, 2, 29, 0, 0, 0));
+fn builds_are_counted_apart_from_agents() {
+    let building = history(0, 2);
+    assert_eq!(building.recommendation(), Some(health::Reason::Busy));
+    assert_eq!(constrained(&building, 0, 0), (0, 2));
+    assert_eq!(constrained(&history(3, 1), 0, 0), (3, 1));
+}
+
+#[test]
+fn live_counts_floor_the_routing_load_and_never_add_to_it() {
+    assert_eq!(constrained(&history(1, 1), 1, 1), (1, 1));
+    assert_eq!(constrained(&history(1, 0), 3, 2), (3, 2));
+    assert_eq!(constrained(&history(2, 0), 1, 0), (2, 0));
 }
 
 fn entry(root: &std::path::Path, name: &str, marks: &[&str]) {

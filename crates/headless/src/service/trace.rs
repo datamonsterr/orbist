@@ -22,7 +22,8 @@ pub(crate) struct Pending {
 
 macro_rules! operation_only {
     () => {
-        Request::PlanCloud(..)
+        Request::Fleet(..)
+            | Request::PlanCloud(..)
             | Request::ApplyCloud(..)
             | Request::ResumeMove(..)
             | Request::RollbackMove(..)
@@ -262,6 +263,20 @@ mod tests {
             let nested = request.keyed("first".into()).keyed("second".into());
             assert!(begin(&Caller::owner(), &nested).is_none());
         }
+    }
+
+    #[test]
+    fn fleet_trace_omits_the_action_payload() {
+        let mut events = orbist_trace::subscribe();
+        let request = Request::Fleet(orbist_protocol::fleet::Action::Cancel {
+            id: "private-move".into(),
+        });
+        let op = begin(&Caller::owner(), &request).unwrap();
+        let event = std::iter::from_fn(|| events.try_recv().ok())
+            .find(|event| event["fields"]["request_id"] == op.id)
+            .unwrap();
+        assert_eq!(event["fields"]["operation"], "fleet");
+        assert!(!event.to_string().contains("private-move"));
     }
 
     #[test]

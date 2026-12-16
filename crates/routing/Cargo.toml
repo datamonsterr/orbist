@@ -5,6 +5,7 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+orbist-trace = { path = "../trace" }
 serde = { version = "1", features = ["derive"] }
 
 [lints]

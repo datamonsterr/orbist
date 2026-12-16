@@ -9,6 +9,7 @@ pub enum PathKind {
     Lan,
     Ssh,
     Tailscale,
+    Relay,
 }
 
 #[derive(Debug)]

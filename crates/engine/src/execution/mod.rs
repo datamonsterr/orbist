@@ -43,6 +43,7 @@ mod vault;
 
 use orbist_protocol::Order;
 
+pub use crate::desktop::dispatch_recovery;
 pub use actions::{ACTIONS, ActionError, act};
 pub use adapters::{
     Authentication, Harness, Host, Method, Probe, SignIn, SignInError, connect, sign_ins,
@@ -64,8 +65,10 @@ pub use disclosure::{
     Surfaces, Withheld, deliver, prepare, preview, submit,
 };
 pub use drivers::{
-    DiscoveryError, Installed, discover, discovered, discoveries, driver_command, driver_name,
-    native_offer, record_discovery, record_reported, reports,
+    AttemptStampRequest, DiscoveryError, ExecutionLocation, Installed, RuntimeStamp, Workspace,
+    attempt_stamp, capture_attempt_stamp, discover, discovered, discoveries, driver_command,
+    driver_name, native_offer, probe_harness_version, record_attempt_stamp, record_discovery,
+    record_reported, reports,
 };
 pub use effects::{
     Admission, Committed, EffectError, EffectPhase, EffectRecord, ExternalService, awaits_outcome,
@@ -93,38 +96,45 @@ pub use lease::{
 };
 pub use models::{Model, SlotError, launch_model, refresh_models, select_model};
 pub use native::{
-    Ask, Client, DriveError, NativeLaunch, Opening, Process, SYSTEM1_SESSION_ENV, ToolServer, Turn,
-    Wire, claude_hooks_config, codex_hooks_config, converse, native_launch, opencode_bridge,
-    system1_context, write_opencode_bridge,
+    Ask, Cause, Client, CutOff, DriveError, NativeLaunch, Opening, Process, SYSTEM1_SESSION_ENV,
+    ToolServer, Turn, Wire, claude_hooks_config, codex_hooks_config, converse, native_launch,
+    opencode_bridge, system1_context, write_opencode_bridge,
 };
 pub use orbist_routing::{Priority, Resources, WorkKind, presets::Preset};
 pub use pi::{pi_launch, prepare_pi_home};
 pub use placement::{Machine, Need, Placed, Unplaced, place};
 pub use pools::{
-    Assignment, PoolAccount, Window, assignment, cut_off, held_assignments, next_turn,
-    pool_account, record_pushed_limit, record_window, select_account, set_account_metric,
+    Assignment, PoolAccount, Window, assignment, available, bind_pool, cut_off, held_assignments,
+    next_turn, pool_account, record_cut_off, record_pushed_limit, record_window, register_pool,
+    release_pool, resume_pools, select_account, set_account_metric,
 };
+pub(crate) use pools::{disarm_switched_pool, resume_pool};
 pub use profile::{Profile, payload};
 pub use programs::Programs;
 pub use provision::{Dependency, ProvisionError, provision, provisioned};
 pub(crate) use quota::Stamp;
 pub use quota::{
-    Allowance, CommandReader, QuotaError, QuotaReader, Reading, Sample, Standing, admit_shared_run,
-    allowance, charges, mark_stale, record_system1, record_usage, refresh_quota, report_quota,
-    reset_allowance, set_price, spend, spend_at, standing, take_reading, unresolved_usage,
+    Allowance, CommandReader, QuotaError, QuotaReader, Reading, Sample, Standing,
+    account_token_totals, admit_shared_run, allowance, charges, mark_stale, record_system1,
+    record_token_usage, record_usage, refresh_quota, report_quota, reset_allowance, set_price,
+    spend, spend_at, standing, take_reading, token_breakdown, unresolved_usage,
 };
 pub use recovery::{
-    Interrupted, attempts, dispatch_recovery, finish_attempt, interrupted, interrupted_point,
-    record_start, resumed, save_point, service_starts, start_attempt,
+    Interrupted, attempts, finish_attempt, interrupted, interrupted_point, record_start,
+    request_stop, resumed, save_point, service_starts, start_attempt,
+};
+pub(crate) use recovery::{
+    finish_change, recovery_change, reset_attempt, tracked as tracked_attempt,
 };
 pub(crate) use routing::check_destination;
 pub use routing::{
-    AGED_AFTER_SECS, Blocked, Capacity, Context, Demand, Doubt, Gauge, Launch, Routed, Selection,
-    Station, TELEMETRY_FRESH_SECS, TELEMETRY_PROTOCOL, Telemetry, TelemetryReport, Terms, Urgency,
-    Withdrawal, backlog, capacity, claim, context, demand, rebalance, release, report_shortfall,
-    report_telemetry, reservations, route, routed, selection, set_backlog, set_capacity,
-    set_context, set_demand, set_selection, set_terms, shortfall, telemetry, terms,
-    withdraw_account,
+    AGED_AFTER_SECS, Blocked, Capacity, Context, Demand, Doubt, Gauge, Launch, PlacementReview,
+    Routed, Selection, Station, TELEMETRY_FRESH_SECS, TELEMETRY_PROTOCOL, Telemetry,
+    TelemetryReport, Terms, Urgency, Withdrawal, WorkerObservation, WorkerPressure, admit, backlog,
+    capacity, claim, context, demand, observe_worker, rebalance, release, report_shortfall,
+    report_telemetry, report_worker, reservations, review_nodes, review_placement, route, routed,
+    selection, set_backlog, set_capacity, set_context, set_demand, set_explicit_only, set_long_job,
+    set_selection, set_terms, shortfall, telemetry, terms, withdraw_account,
 };
 pub use scope::{
     RoleBinding, account_models, bind_role, in_scope, list_account_models, role_binding,
@@ -154,7 +164,7 @@ pub use updates::{
     update_state, whats_new,
 };
 pub use usage::{
-    Operation, Reporter, Source, System1Receipt, System1Slice, System1Totals, Usage,
+    Operation, Reporter, Source, System1Receipt, System1Slice, System1Totals, TokenCounts, Usage,
     system1_breakdown, system1_receipts, system1_totals,
 };
 

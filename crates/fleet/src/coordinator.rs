@@ -19,12 +19,29 @@ use crate::{
     persisted::{self, Member, OfferRecord},
 };
 
+use orbist_protocol::workload::{Event, Order};
+
+mod dispatch;
+pub mod enrollment;
+
+use dispatch::WorkerProfile;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Execution {
+    pub order: Order,
+    pub events: Vec<Event>,
+    pub stop_requested: bool,
+    pub parent_notified: bool,
+}
+
 const MOVED: &str = "moved";
 
-const HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(15);
+pub(crate) const HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(15);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Assignment {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub execution: Option<Box<Execution>>,
     pub node: NodeKey,
     pub state: AttemptState,
     pub progress: Option<Progress>,
@@ -74,11 +91,13 @@ pub struct Coordinator {
     standbys: Vec<HomePin>,
     clock: Timestamp,
     drivers: BTreeMap<NodeKey, (PeerIdentity, Vec<DriverReport>)>,
+    profiles: BTreeMap<NodeKey, WorkerProfile>,
 }
 
 impl Coordinator {
     #[must_use]
     pub fn new(identity: PeerIdentity, address: SocketAddr) -> Self {
+        orbist_trace::skip!("Pure coordinator constructor");
         Self {
             identity,
             address,
@@ -89,6 +108,7 @@ impl Coordinator {
             standbys: Vec::new(),
             clock: Timestamp(0),
             drivers: BTreeMap::new(),
+            profiles: BTreeMap::new(),
         }
     }
 
@@ -201,6 +221,7 @@ impl Coordinator {
         message: Message,
         now: Timestamp,
     ) -> Result<Message, Refusal> {
+        orbist_trace::event!("coordinator.message_received", "node": session.peer.node_key.0.clone());
         self.generation()?;
         self.clock = self.clock.max(now);
         match message {
@@ -240,6 +261,8 @@ impl Coordinator {
                 self.drivers.insert(session.peer.node_key.clone(), reported);
                 Ok(self.next_for(session))
             }
+            Message::WorkPoll(poll) => self.work_poll(session, *poll, now),
+            Message::WorkBatch(_) => Err(Refusal::OutOfScope),
             Message::ProgressReport { .. }
             | Message::Control(_)
             | Message::Challenge { .. }
@@ -339,6 +362,13 @@ impl Coordinator {
         self.put_assignments(changed, records)
     }
 
+    pub fn lookup(&self, scope: Scope, key: &str) -> Result<Option<Record>, ReplicaError> {
+        orbist_trace::skip!("Read-only store lookup");
+        self.store
+            .as_ref()
+            .map_or(Ok(None), |store| store.lookup(scope, key))
+    }
+
     pub fn records(&self, scope: Scope) -> Result<Vec<Record>, ReplicaError> {
         self.store
             .as_ref()
@@ -396,6 +426,9 @@ impl Coordinator {
         node: &NodeKey,
         attempt: AttemptRef,
     ) -> Result<Vec<(AttemptRef, Assignment)>, Refusal> {
+        orbist_trace::skip!(
+            "Binding computation; acknowledge and dispatch_order record the transitions"
+        );
         self.generation()?;
         let member = self.members.get(node).ok_or(Refusal::NotEnrolled)?;
         if member.revoked {
@@ -410,6 +443,7 @@ impl Coordinator {
             None => Ok(vec![(
                 attempt,
                 Assignment {
+                    execution: None,
                     node: node.clone(),
                     state: AttemptState::Pending,
                     progress: None,
@@ -622,10 +656,12 @@ impl Coordinator {
     }
 
     fn admit(&self, session: &mut Session, advertisement: &Advertisement) {
+        orbist_trace::event!("coordinator.session_admitted", "node": session.peer.node_key.0.clone());
         session.authenticated = true;
         session.capabilities.clone_from(&advertisement.capabilities);
         session.reconcile = self
             .unfinished(&session.peer.node_key)
+            .filter(|(_, assignment)| assignment.execution.is_none())
             .map(|(attempt, _)| attempt.clone())
             .collect();
     }
@@ -663,7 +699,9 @@ impl Coordinator {
         let stopped: Vec<AttemptRef> = self
             .unfinished(node)
             .filter(|(attempt, assignment)| {
-                assignment.state == AttemptState::Running && !heartbeat.running.contains(attempt)
+                assignment.execution.is_none()
+                    && assignment.state == AttemptState::Running
+                    && !heartbeat.running.contains(attempt)
             })
             .map(|(attempt, _)| attempt.clone())
             .collect();
@@ -687,6 +725,14 @@ impl Coordinator {
         attempt: &AttemptRef,
         accepted: bool,
     ) -> Result<(), Refusal> {
+        orbist_trace::event!("coordinator.attempt_acknowledged", "node": node.0.clone(), "accepted": accepted);
+        if self
+            .assignments
+            .get(attempt)
+            .is_some_and(|assignment| assignment.execution.is_some())
+        {
+            return Err(Refusal::OutOfScope);
+        }
         let state = if accepted {
             AttemptState::Running
         } else {
@@ -701,6 +747,14 @@ impl Coordinator {
     }
 
     fn reconcile(&mut self, node: &NodeKey, reports: Vec<AttemptReport>) -> Result<(), Refusal> {
+        orbist_trace::event!("coordinator.reconciled", "node": node.0.clone(), "reports": reports.len());
+        if reports.iter().any(|report| {
+            self.assignments
+                .get(&report.attempt)
+                .is_some_and(|assignment| assignment.execution.is_some())
+        }) {
+            return Err(Refusal::OutOfScope);
+        }
         let changed = reports
             .into_iter()
             .filter_map(|report| {
@@ -718,8 +772,12 @@ impl Coordinator {
         attempt: &AttemptRef,
         state: AttemptState,
     ) -> Option<Assignment> {
+        orbist_trace::skip!("Pure assignment update computation");
         let current = self.assignments.get(attempt).filter(|assignment| {
-            assignment.node == *node && !assignment.state.is_final() && assignment.state != state
+            assignment.execution.is_none()
+                && assignment.node == *node
+                && !assignment.state.is_final()
+                && assignment.state != state
         })?;
         Some(Assignment {
             state,
@@ -802,6 +860,7 @@ impl Coordinator {
     }
 
     fn next_for(&mut self, session: &mut Session) -> Message {
+        orbist_trace::skip!("Frequent poll step that selects the next outgoing message");
         if !session.reconcile.is_empty() {
             return Message::ReconcileRequest {
                 attempts: std::mem::take(&mut session.reconcile).into_iter().collect(),
@@ -816,7 +875,9 @@ impl Coordinator {
             .unfinished(&session.peer.node_key)
             .filter(|_| matched)
             .find(|(attempt, assignment)| {
-                assignment.state == AttemptState::Pending && !session.offered.contains(attempt)
+                assignment.execution.is_none()
+                    && assignment.state == AttemptState::Pending
+                    && !session.offered.contains(attempt)
             })
             .map(|(attempt, _)| attempt.clone());
         match pending {

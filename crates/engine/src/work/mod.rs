@@ -90,16 +90,20 @@ pub use notifications::{
     publish, settle_notice,
 };
 pub use outside::{OutsideError, OutsideEvent, admit_rule, receive_event, set_intake_rule};
-pub use preferences::{Reach, approve_preference, preferences, undo_preference};
+pub use preferences::{
+    Reach, approve_preference, preference_learning, preference_prompt, preferences,
+    set_preference_learning, undo_preference,
+};
 pub use projects::{
     Brief, Dispatch, Dispatched, Hold, allows, assign_placed, brief, create_project, dispatch_task,
-    grant, grants, last_brief, move_task, remember_decision, restrict_project, retarget_project,
-    revoke_grants, start_task, task_summary,
+    grant, grants, last_brief, move_task, project_enabled, remember_decision, restrict_project,
+    retarget_project, revoke_grants, start_task, task_summary,
 };
 pub use questions::{ReplyError, block, blocked, reply, resumed};
+pub(crate) use registry::owns_folder;
 pub use registry::{
-    RegistryError, RemovalScope, cancel_setup, finish_setup, git_target, register, registered,
-    removal_scope, remove_project, run_git, select_repository,
+    RegistryError, RemovalScope, cancel_setup, finish_setup, git_target, local_folder, register,
+    registered, removal_scope, remove_project, repository_identity, run_git, select_repository,
 };
 pub use resources::{
     Entry, Kind, Recalled, Skill, Source, enable_collection, home_instructions, recall_entries,

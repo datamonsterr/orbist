@@ -17,7 +17,7 @@ use orbist_engine::{
     work,
 };
 use orbist_fleet::{Coordinator, ReplicaError};
-use orbist_protocol::{Command, LocalReply, LocalRequest, LocalView};
+use orbist_protocol::{Command, LocalReply, LocalRequest, LocalView, Refusal};
 use orbist_store::{Change, Record, Scope};
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot, watch};
@@ -35,11 +35,13 @@ pub mod cloud;
 pub(crate) mod trace;
 
 pub(crate) enum Report {
+    Authorize(String, Sender<Result<(), orbist_protocol::Refusal>>),
     Session(String, String),
     Ask(String, Ask, Sender<bool>),
     Done(
         String,
-        Result<Turn, String>,
+        Arc<AtomicBool>,
+        Result<Turn, execution::DriveError>,
         Option<Box<(execution::Operation, execution::System1Receipt)>>,
     ),
 }
@@ -88,6 +90,7 @@ pub(crate) struct Service {
     actions: ToolServer,
     batch: Batch,
     reports: mpsc::UnboundedSender<Report>,
+    deferred: Vec<Report>,
     waiting: HashMap<String, Vec<Waiter>>,
     deliveries: crate::system1::Deliveries,
     proxies: crate::proxy_service::Proxies,
@@ -131,7 +134,7 @@ impl Service {
         if let Err(error) = recovered {
             eprintln!("cannot recover the runs: {error}");
         } else {
-            cloud.sample_health(home);
+            cloud.sample_health(home, 0);
         }
         if let Err(error) = adopt_selection(home) {
             eprintln!("cannot carry the selected conversation over: {error}");
@@ -144,6 +147,7 @@ impl Service {
             actions,
             batch,
             reports,
+            deferred: Vec::new(),
             waiting: HashMap::new(),
             deliveries: crate::system1::Deliveries::default(),
             proxies: crate::proxy_service::Proxies::default(),
@@ -192,6 +196,19 @@ impl Service {
     }
 
     pub(crate) fn advance(&mut self, home: &mut Coordinator) {
+        for (task, stop) in &self.stops {
+            if !stop.load(Ordering::SeqCst) && home.check_caller(task) == Err(Refusal::Revoked) {
+                stop.store(true, Ordering::SeqCst);
+                let prefix = format!("{task}/");
+                self.waiting.retain(|id, _| !id.starts_with(&prefix));
+                if let Err(error) = execution::request_stop(&mut desktop::Journal(home), task) {
+                    eprintln!("cannot record revocation: {error}");
+                }
+            }
+        }
+        for report in std::mem::take(&mut self.deferred) {
+            self.take(home, report);
+        }
         let orders = desktop::prepare_runs(home, self.setup()).unwrap_or_else(|error| {
             orbist_trace::event!("service.prepare_error");
             eprintln!("cannot start the runs: {error}");
@@ -209,9 +226,23 @@ impl Service {
                 reports: self.reports.clone(),
             };
             thread::spawn(move || {
-                let outcome = desktop::drive(&order, &reporter).map_err(|error| error.to_string());
+                let outcome = desktop::drive_checked(&order, &reporter, || {
+                    let (answer, decision) = channel();
+                    let request = Report::Authorize(reporter.task.clone(), answer);
+                    let denied = || {
+                        std::io::Error::new(
+                            std::io::ErrorKind::PermissionDenied,
+                            orbist_protocol::Refusal::Revoked,
+                        )
+                    };
+                    reporter.reports.send(request).map_err(|_| denied())?;
+                    decision.recv().map_err(|_| denied())?.map_err(|reason| {
+                        std::io::Error::new(std::io::ErrorKind::PermissionDenied, reason)
+                    })
+                });
                 drop(reporter.reports.send(Report::Done(
                     reporter.task.clone(),
+                    order.stop_switch(),
                     outcome,
                     order.delivery,
                 )));
@@ -221,7 +252,7 @@ impl Service {
             self.capture(home);
         }
         if self.sampled.elapsed() >= SAMPLE_EVERY {
-            self.cloud.sample_health(home);
+            self.cloud.sample_health(home, self.stops.len());
             self.sampled = Instant::now();
         }
         if self.swept.elapsed() >= SWEEP_EVERY {
@@ -280,12 +311,30 @@ impl Service {
     }
 
     pub(crate) fn take(&mut self, home: &mut Coordinator, report: Report) {
+        let authority = match &report {
+            Report::Authorize(task, _) | Report::Ask(task, ..) | Report::Done(task, ..) => {
+                home.check_caller(task)
+            }
+            Report::Session(..) => Ok(()),
+        };
+        if !matches!(authority, Ok(()) | Err(Refusal::Revoked)) {
+            self.deferred.push(report);
+            return;
+        }
         let recorded = match report {
+            Report::Authorize(_, answer) => {
+                answer.send(authority).ok();
+                return;
+            }
             Report::Session(task, session) => {
                 self.recovery.invalidate_active();
                 desktop::note_session(home, &task, &session)
             }
             Report::Ask(task, ask, answer) => {
+                if authority.is_err() {
+                    answer.send(false).ok();
+                    return;
+                }
                 desktop::request_approval(home, &task, &ask).map(|ruled| match ruled {
                     Ruled::Waiting(approval) => {
                         self.waiting.entry(approval.id).or_default().push(Box::new(
@@ -299,7 +348,17 @@ impl Service {
                     }
                 })
             }
-            Report::Done(task, outcome, delivery) => {
+            Report::Done(task, stop, outcome, delivery) => {
+                if self
+                    .stops
+                    .get(&task)
+                    .is_none_or(|live| !Arc::ptr_eq(live, &stop))
+                {
+                    return;
+                }
+                let outcome = authority
+                    .map_err(|reason| execution::DriveError::Refused(reason.to_string()))
+                    .and(outcome);
                 if let (Ok(turn), Some(mut entry)) = (&outcome, delivery) {
                     entry.0.session.clone_from(&turn.session);
                     if execution::record_system1(&mut desktop::Journal(home), &entry.0, &entry.1)
@@ -337,6 +396,7 @@ impl Service {
         reply: oneshot::Sender<LocalReply>,
         caller: &cloud::Caller,
     ) {
+        orbist_trace::skip!("Per-request dispatch on the service hot path");
         if request.is_cloud()
             || matches!(&request,LocalRequest::Keyed{request,..} if request.is_cloud())
         {
@@ -372,7 +432,11 @@ impl Service {
                 agent,
                 name,
                 arguments,
-            } => match tools::offered(home, &agent) {
+            } => match home
+                .check_caller(&agent)
+                .map_err(|e| e.to_string())
+                .and_then(|()| tools::offered(home, &agent))
+            {
                 Ok(offered) if !offered.contains(&name) => {
                     refused(&format!("{name} is not offered to {agent}"))
                 }
@@ -386,6 +450,14 @@ impl Service {
                     .map_or_else(|error| refused(&error), LocalReply::Output),
                 Err(error) => refused(&error),
             },
+            request @ (LocalRequest::Answer { .. } | LocalRequest::Retry { .. }) => {
+                let (reply, changes) = self.staged_answer(home, request, None);
+                if reply == LocalReply::Done {
+                    done(home.commit_with(None, &changes))
+                } else {
+                    reply
+                }
+            }
             request => self.answer(home, request),
         };
         self.advance(home);
@@ -427,7 +499,14 @@ impl Service {
         }
     }
 
-    fn once(&mut self, home: &mut Coordinator, key: &str, request: LocalRequest) -> LocalReply {
+    pub(crate) fn once(
+        &mut self,
+        home: &mut Coordinator,
+        key: &str,
+        request: LocalRequest,
+        caller: Option<&phone::Phone>,
+    ) -> LocalReply {
+        orbist_trace::skip!("Single service pass that delegates to traced handlers");
         if matches!(
             request,
             LocalRequest::Keyed { .. }
@@ -450,10 +529,8 @@ impl Service {
         if applied.iter().any(|record| record.key == key) {
             return LocalReply::Done;
         }
-        self.batch.begin();
-        let reply = self.answer(home, request);
+        let (reply, mut changes) = self.staged_answer(home, request, caller);
         crash_point();
-        let mut changes = self.batch.take();
         if !matches!(reply, LocalReply::Refused { .. }) {
             applied.sort_by_key(|record| record.updated_at);
             let next = applied.last().map_or(0, |record| record.updated_at + 1);
@@ -480,14 +557,57 @@ impl Service {
         }
     }
 
+    fn staged_answer(
+        &mut self,
+        home: &mut Coordinator,
+        request: LocalRequest,
+        caller: Option<&phone::Phone>,
+    ) -> (LocalReply, Vec<Change>) {
+        orbist_trace::skip!("Carries staged answer text, which must stay out of the trace");
+        let resumed = match &request {
+            LocalRequest::Retry { task } => Some(task.clone()),
+            LocalRequest::Answer { task, .. } if caller.is_none() => Some(task.clone()),
+            _ => None,
+        };
+        self.batch.begin();
+        let reply = self.answer(home, request);
+        let mut changes = self.batch.take();
+        let task = match (&reply, resumed.as_ref()) {
+            (LocalReply::Accepted { task }, _) if caller.is_some() => task,
+            (LocalReply::Done, Some(task)) => task,
+            _ => return (reply, changes),
+        };
+        let key = Coordinator::caller_key(task);
+        if let Some(phone) = caller {
+            match home.lookup(Scope::Engine, &key) {
+                Ok(Some(_)) => return (reply, changes),
+                Err(error) => return (refused(&error), Vec::new()),
+                Ok(None) => {}
+            }
+            changes.push(Change::Put(Record {
+                scope: Scope::Engine,
+                key,
+                updated_at: 0,
+                value: json!({"pin":phone.pin, "grant":phone.grant, "node":phone.node}),
+            }));
+        } else {
+            changes.push(Change::Delete {
+                scope: Scope::Engine,
+                key,
+            });
+        }
+        (reply, changes)
+    }
+
     fn answer(&mut self, home: &mut Coordinator, request: LocalRequest) -> LocalReply {
+        orbist_trace::skip!("Carries the user's answer text, which must stay out of the trace");
         match request {
             LocalRequest::Tools { agent } => {
                 tools::offered(home, &agent).map_or_else(|error| refused(&error), LocalReply::Tools)
             }
             LocalRequest::Tool { name, .. } => refused(&format!("{name} was not routed")),
             LocalRequest::Submit(command) => submit(home, &command),
-            LocalRequest::Keyed { key, request } => self.once(home, &key, *request),
+            LocalRequest::Keyed { key, request } => self.once(home, &key, *request, None),
             LocalRequest::Select { target } => done(work::select(home, PRINCIPAL, target)),
             LocalRequest::Answer {
                 task,
@@ -545,7 +665,7 @@ impl Service {
                     |view| LocalReply::View(Box::new(view)),
                 )
             }
-            request => settings::answer(home, request),
+            request => settings::answer(home, &self.data, request),
         }
     }
 
@@ -566,21 +686,22 @@ impl Service {
         });
         orbist_trace::event!("run.stop_requested", "task": task, "state": held.as_ref().ok());
         match held {
-            Ok(Some(RunState::Working)) => {
-                self.interrupt_approvals(task);
-                match self.stops.get(task) {
-                    Some(stop) => {
-                        stop.store(true, Ordering::SeqCst);
-                        LocalReply::Done
+            Ok(Some(RunState::Working)) => match self.stops.get(task) {
+                Some(stop) => {
+                    if let Err(error) = execution::request_stop(&mut desktop::Journal(home), task) {
+                        return refused(&error);
                     }
-                    None => refused(&"nothing is running"),
+                    stop.store(true, Ordering::SeqCst);
+                    self.interrupt_approvals(task);
+                    LocalReply::Done
                 }
-            }
-            Ok(Some(RunState::Waiting)) => done(desktop::settle_run(
+                None => refused(&"nothing is running"),
+            },
+            Ok(Some(RunState::Waiting | RunState::WaitingOnUser)) => done(desktop::settle_run(
                 home,
                 self.setup(),
                 task,
-                Err(STOPPED.to_owned()),
+                Err(STOPPED.to_owned().into()),
             )),
             Ok(_) => refused(&"nothing is running"),
             Err(error) => refused(&error),
@@ -588,11 +709,17 @@ impl Service {
     }
 
     fn approve(&mut self, home: &mut Coordinator, id: &str, allow: bool) -> LocalReply {
+        orbist_trace::event!("approval.local_decision", "approval_id": id, "allow": allow);
         let found = desktop::pending_approvals(home)
             .map(|pending| pending.into_iter().find(|approval| approval.id == id));
         let approval = match found {
             Ok(Some(approval)) => approval,
             Ok(None) => return refused(&"nothing waits on this approval"),
+            Err(error) => return refused(&error),
+        };
+        let allow = match home.check_caller(&approval.task) {
+            Ok(()) => allow,
+            Err(Refusal::Revoked) => false,
             Err(error) => return refused(&error),
         };
         match self.waiting.remove(id) {

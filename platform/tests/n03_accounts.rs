@@ -23,6 +23,9 @@ fn live() -> Option<PathBuf> {
 }
 
 fn programs(root: &Path) -> Programs {
+    orbist_fleet::checkpoint::checkout::configure(
+        env::temp_dir().join(format!("orbist-account-leases-{}", std::process::id())),
+    );
     Programs::confined(root.join("bin"), root)
 }
 
@@ -98,7 +101,13 @@ fn concurrent(
                             launch = launch.resuming(harness, id);
                             opening.resume = Some(id);
                         }
-                        let mut process = Process::spawn(&launch, &programs(f), f)?;
+                        let mut process = Process::spawn(
+                            &launch,
+                            &programs(f),
+                            f,
+                            &format!("{provider}-{i}"),
+                            std::sync::Arc::default(),
+                        )?;
                         let turn = converse(harness, &mut process, &opening, "Reply with OK")?;
                         assert_ne!(turn.reply, "");
                         if harness != Harness::Antigravity
@@ -203,7 +212,13 @@ fn stock_acp_roles() -> Result {
             let steer = std::cell::Cell::new(Some("Continue and report the result".to_string()));
             let next = || steer.take();
             opening.steering = Some(&next);
-            let mut process = Process::spawn(&plan, &programs(&root), &root)?;
+            let mut process = Process::spawn(
+                &plan,
+                &programs(&root),
+                &root,
+                role,
+                std::sync::Arc::default(),
+            )?;
             let turn = converse(
                 Harness::Antigravity,
                 &mut process,
@@ -249,7 +264,13 @@ fn native_pi_matrix() -> Result {
         assert!(!format!("{plan:?}").contains(&key));
         if let Some(root) = live() {
             prepare_pi_home(provider, &env::var("ORBIST_PI_MODEL")?, &home)?;
-            let mut process = Process::spawn(&plan, &programs(&root), &root)?;
+            let mut process = Process::spawn(
+                &plan,
+                &programs(&root),
+                &root,
+                id,
+                std::sync::Arc::default(),
+            )?;
             let turn = converse(
                 Harness::Pi,
                 &mut process,

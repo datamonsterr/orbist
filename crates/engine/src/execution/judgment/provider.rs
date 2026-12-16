@@ -37,6 +37,104 @@ pub struct Binding {
     pub price_per_million: Option<u64>,
 }
 
+fn looks_like_jwt(value: &str) -> bool {
+    orbist_trace::skip!("Pure shape check on a credential candidate; the value is never traced");
+    if value.starts_with("eyJ") {
+        return true;
+    }
+    let mut parts = value.split('.');
+    matches!((parts.next(), parts.next(), parts.next(), parts.next()),
+        (Some(first), Some(second), Some(third), None)
+            if first.starts_with("ey") && first.len() >= 10 && second.len() >= 10 && third.len() >= 10)
+}
+
+fn valid_api_key(raw: &str) -> bool {
+    orbist_trace::skip!("Pure validation of a credential candidate; the value is never traced");
+    !raw.is_empty()
+        && raw.len() <= 4096
+        && raw
+            .bytes()
+            .all(|b| b.is_ascii_graphic() && !matches!(b, b';' | b':' | b'"' | b'\''))
+        && !looks_like_jwt(raw)
+        && !["sess-", "rt_", "1//", "ya29.", "aq.", "oauth", "at_"]
+            .iter()
+            .any(|prefix| {
+                raw.get(..prefix.len())
+                    .is_some_and(|start| start.eq_ignore_ascii_case(prefix))
+            })
+}
+
+impl Binding {
+    fn valid(&self) -> bool {
+        orbist_trace::skip!("Pure validation of a provider binding configuration");
+        self.destination
+            .parse::<ureq::http::Uri>()
+            .is_ok_and(|uri| uri.scheme_str() == Some("https") && uri.host().is_some())
+            && !self.destination.contains(['@', '#', '?'])
+            && [&self.key, &self.model, &self.slot.id]
+                .iter()
+                .all(|s| !s.trim().is_empty())
+    }
+
+    fn token(&self, vault: &dyn Vault) -> Result<SecretString, Failure> {
+        orbist_trace::skip!("Loads a credential from the vault; the credential is never traced");
+        let key = vault
+            .load(&self.key)
+            .ok()
+            .flatten()
+            .ok_or(Failure::MissingKey)?;
+        valid_api_key(key.expose_secret())
+            .then_some(key)
+            .ok_or(Failure::MissingKey)
+    }
+}
+
+pub fn store_token(
+    data: &std::path::Path,
+    name: &str,
+    input: Option<String>,
+) -> std::io::Result<()> {
+    orbist_trace::skip!(
+        "Stores a provider credential; nothing about the secret or its input may be traced"
+    );
+    let token = input.map(SecretString::from);
+    if !bindings(data)
+        .iter()
+        .any(|binding| binding.key == name && binding.valid())
+    {
+        return Err(std::io::Error::other(
+            "Configure the provider and its API key name in system1-providers.json first.",
+        ));
+    }
+    let vault = crate::execution::DeviceVault::new(data);
+    match token {
+        Some(value) if valid_api_key(value.expose_secret()) => vault.store(name, &value),
+        Some(_) => {
+            return Err(std::io::Error::other(
+                "Supply one provider API token, without a session or OAuth credential.",
+            ));
+        }
+        None => vault.remove(name),
+    }
+    .map_err(std::io::Error::other)
+}
+
+#[must_use]
+pub fn available(data: &std::path::Path, config: &Config) -> bool {
+    orbist_trace::skip!("Read-only availability poll of the provider chain");
+    if !config.enabled {
+        return false;
+    }
+    let vault = crate::execution::DeviceVault::new(data);
+    bindings(data).iter().any(|binding| {
+        config.chain.contains(&binding.target)
+            && (binding.target != Target::CheapestSlotted
+                || binding.slot.estimated_micros.is_some())
+            && binding.valid()
+            && binding.token(&vault).is_ok()
+    })
+}
+
 pub struct Context {
     pub peer: PeerIdentity,
     pub source: crate::execution::Source,
@@ -117,23 +215,13 @@ impl Context {
         binding: &Binding,
         body: &Scrubbed,
     ) -> Result<(String, Operation), Failure> {
-        let uri = binding
-            .destination
-            .parse::<ureq::http::Uri>()
-            .map_err(|_| Failure::Denied)?;
-        if uri.scheme_str() != Some("https")
-            || uri.host().is_none()
-            || binding.destination.contains(['@', '#', '?'])
-            || [
-                &binding.key,
-                &binding.model,
-                &binding.slot.id,
-                &self.project,
-                &self.session,
-                &self.operation,
-            ]
-            .iter()
-            .any(|s| s.trim().is_empty())
+        orbist_trace::skip!(
+            "Builds a provider request from scrubbed content; the payload is never traced"
+        );
+        if !binding.valid()
+            || [&self.project, &self.session, &self.operation]
+                .iter()
+                .any(|s| s.trim().is_empty())
         {
             return Err(Failure::Denied);
         }
@@ -353,7 +441,8 @@ impl<J: Durable, A: Authority> Judge for Chain<'_, J, A> {
     }
 
     fn tiers_enabled(&self) -> bool {
-        self.config.tiers
+        orbist_trace::skip!("Pure configuration flag read");
+        self.config.enabled && self.config.tiers
     }
 
     fn choose(&mut self, subject: &str, choices: &[&str]) -> Option<String> {
@@ -396,6 +485,9 @@ struct Ready<'a> {
 
 impl<'b, J: Durable, A: Authority> Round<'_, 'b, J, A> {
     fn prepare(&self, binding: &'b Binding, q: &Question) -> Result<Ready<'b>, Failure> {
+        orbist_trace::skip!(
+            "Prepares a provider request with credentials and scrubbed payload; neither may be traced"
+        );
         let chain = &self.chain;
         if (chain.remaining_ms)() == 0 {
             return Err(Failure::Exhausted);
@@ -410,13 +502,7 @@ impl<'b, J: Durable, A: Authority> Round<'_, 'b, J, A> {
         };
         check_disclosure(chain.journal, chain.home, &req, false).map_err(|e| refused(&e))?;
         (chain.authorize)(binding, &operation)?;
-        let key = chain
-            .vault
-            .load(&binding.key)
-            .ok()
-            .flatten()
-            .filter(|k| !k.expose_secret().trim().is_empty())
-            .ok_or(Failure::MissingKey)?;
+        let key = binding.token(chain.vault)?;
         if body.value().to_string().contains(key.expose_secret()) {
             return Err(Failure::Denied);
         }

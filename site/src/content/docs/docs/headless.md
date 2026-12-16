@@ -25,9 +25,25 @@ A headless machine runs without the desktop window. Run `orbist --headless <SUBC
 
 Put the active coordinator on an always-on Linux server or spare Mac. Keep files and required accounts available there or on reachable workers. Adding a worker alone leaves a laptop coordinator vulnerable to sleep.
 
+## Install on Unix
+
+The Unix installer requires `curl`, Python 3 and either `sha256sum` or `shasum`. If Python 3 is missing, run the command for your system.
+
+- Debian/Ubuntu — `sudo apt-get install -y python3`
+- Fedora/RHEL — `sudo dnf install -y python3`
+- Alpine — `sudo apk add python3`
+- Arch — `sudo pacman -S --needed python`
+- macOS — `brew install python`
+
+Once the [planned installer](../installation/#options) is published, install to `~/.local/bin/orbist` with
+
+```sh
+curl -fsSL https://datamonsterr.github.io/orbist/install.sh | sh -s -- --headless --yes
+```
+
 ## Start at boot
 
-The planned [installer](../installation/#options) takes `--headless --yes` and installs to `~/.local/bin/orbist`. Generate a service unit with `orbist --headless service-unit --platform <linux|macos|windows> <ARGUMENTS>...`, where `<ARGUMENTS>...` is the headless subcommand and its flags (for example `coordinator` or `worker --join PAIRING_TOKEN`). It prints the unit to stdout and the save and enable commands to stderr.
+Generate a service unit with `orbist --headless service-unit --platform <linux|macos|windows> <ARGUMENTS>...`, where `<ARGUMENTS>...` is the headless subcommand and its flags (for example `coordinator` or `worker --join PAIRING_TOKEN`). It prints the unit to stdout and the save and enable commands to stderr.
 
 On Linux, run the service under a dedicated user with systemd:
 

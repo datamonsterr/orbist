@@ -100,9 +100,9 @@ class TestStockContainers(unittest.TestCase):
             self.assertTrue(df.is_file(), f"Missing {df} for {node}")
             content = df.read_text(encoding="utf-8")
             self.assertIn(f"FROM {spec['base_image']}", content)
-            self.assertIn("curl", content)
-            self.assertIn("ca-certificates", content)
-            for forbidden in ("libxcb", "libxkb", "libX11", "libwayland", "tailscale", "python3"):
+            for package in ("curl", "ca-certificates", "python3"):
+                self.assertRegex(content, rf"(?m)^\s+{package}\s")
+            for forbidden in ("libxcb", "libxkb", "libX11", "libwayland", "tailscale"):
                 self.assertNotIn(forbidden, content)
 
 

@@ -93,13 +93,19 @@ import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.orbist.kit.EnqueueRejectReason
+import com.orbist.kit.EnqueueResult
+import com.orbist.kit.OutboxScope
 import com.orbist.kit.PhoneError
 import com.orbist.kit.PhoneIntent
 import com.orbist.kit.PhoneLastRound
 import com.orbist.kit.PhoneLastTurn
 import com.orbist.kit.PhoneLimits
 import com.orbist.kit.PhoneMessages
+import com.orbist.kit.PhoneOutbox
+import com.orbist.kit.PhoneOutboxCoordinator
 import com.orbist.kit.PhonePictureBudget
+import com.orbist.kit.PhoneReach
 import com.orbist.kit.PhoneRequest
 import com.orbist.kit.PhoneSession
 import com.orbist.kit.PhoneTakeBack
@@ -140,6 +146,7 @@ fun MessageBox(
     short: Boolean = false,
     aside: Boolean = false,
     sendScope: kotlinx.coroutines.CoroutineScope = rememberCoroutineScope(),
+    outbox: PhoneOutboxCoordinator? = null,
 ) {
     val palette = LocalPalette.current
     val context = LocalContext.current
@@ -155,6 +162,17 @@ fun MessageBox(
     val messageLine by session.messageLine.collectAsState()
     val intents by session.intents.collectAsState()
     val takesBack by session.homeTakesBack.collectAsState()
+    val reach by session.reach.collectAsState()
+    val mac by session.mac.collectAsState()
+    val outboxState = outbox?.state?.collectAsState()?.value
+    val offline = !session.isSample && reach != PhoneReach.InReach && reach != PhoneReach.Removed
+    val canShowQueue = offline &&
+        outboxState != null &&
+        !outboxState.lockedOrCorrupt &&
+        !outboxState.identityBlocked &&
+        outboxState.offlineQueueAllowed &&
+        !outboxState.pairingId.isNullOrBlank()
+    var queuing by remember { mutableStateOf(false) }
     val field = draft.text
     val text = field.text.toString()
     var replacing by draft.replacing
@@ -275,6 +293,55 @@ fun MessageBox(
     // A read-only computer that hears messages takes plain words alone, so photos held from before hold Send until they
     // are removed rather than being dropped unsent; one that does not hear messages takes nothing from this box.
     val canSend = canMessage && (canChange || photos.isEmpty()) && (text.isNotBlank() || photos.isNotEmpty()) && !loading && sending == null
+    val canQueue = canShowQueue && text.isNotBlank() && !loading && !queuing && replacing == null
+
+    fun queueAsk() {
+        val coordinator = outbox ?: return
+        if (!canQueue) return
+        val wordsSnapshot = text
+        val trimmed = wordsSnapshot.trim()
+        if (trimmed.isEmpty()) return
+        if (trimmed.toByteArray(Charsets.UTF_8).size > PhoneOutbox.MAX_ASK_UTF8_BYTES) {
+            problem = PhoneMessages.`phoneComposerTooLong`()
+            return
+        }
+        val targetDraft = draft
+        val targetScope = if (focus == null) OutboxScope.Global else OutboxScope.fromProjectId(focus)
+        queuing = true
+        sendScope.launch {
+            try {
+                when (val result = coordinator.enqueue(trimmed, targetScope)) {
+                    is EnqueueResult.Queued -> {
+                        // Persist before clearing text, and never clobber if the user typed more while persisting.
+                        if (targetDraft.text.text.toString() == wordsSnapshot) {
+                            targetDraft.text.clearText()
+                            targetDraft.problem.value = null
+                        }
+                        if (currentDraftState === targetDraft && targetDraft.text.text.isEmpty() && targetDraft.photos.isEmpty()) {
+                            keyboardController?.hide()
+                            focusManager.clearFocus()
+                        }
+                    }
+                    is EnqueueResult.Rejected -> {
+                        targetDraft.problem.value = when (result.reason) {
+                            EnqueueRejectReason.TextTooLarge -> PhoneMessages.`phoneComposerTooLong`()
+                            EnqueueRejectReason.IdentityBlocked -> context.getString(R.string.identity_changed_banner_body)
+                            EnqueueRejectReason.LockedOrCorrupt -> context.getString(R.string.offline_locked_banner_body)
+                            EnqueueRejectReason.UnsupportedOrReadOnly -> context.getString(R.string.offline_unsupported_banner_body, mac.name)
+                            EnqueueRejectReason.ProjectNotFound -> context.getString(R.string.pending_reason_project_missing, mac.name)
+                            EnqueueRejectReason.BlankText, EnqueueRejectReason.InvalidScope, EnqueueRejectReason.QueueFull ->
+                                context.getString(R.string.pending_reason_rejected, mac.name)
+                        }
+                    }
+                    is EnqueueResult.StorageError -> {
+                        targetDraft.problem.value = result.message
+                    }
+                }
+            } finally {
+                queuing = false
+            }
+        }
+    }
 
     fun send() {
         if (!canSend || sending != null) return
@@ -361,11 +428,38 @@ fun MessageBox(
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 val openConversationLabel = stringResource(R.string.open_conversation)
-                IconButton(
-                    onClick = openConversation,
-                    modifier = Modifier.size(48.dp).testTag("open-conversation")
-                        .semantics { contentDescription = openConversationLabel },
-                ) { Icon(PhoneIcons.messageSquare, contentDescription = null, tint = palette.secondary, modifier = Modifier.size(20.dp)) }
+                val pendingCount = outboxState?.pendingActionCount ?: 0
+                val openConversationDescription = if (pendingCount > 0) {
+                    "$openConversationLabel, ${androidx.compose.ui.res.pluralStringResource(R.plurals.pending_asks_badge, pendingCount, pendingCount)}"
+                } else {
+                    openConversationLabel
+                }
+                Box(contentAlignment = Alignment.TopEnd) {
+                    IconButton(
+                        onClick = openConversation,
+                        modifier = Modifier.size(48.dp).testTag("open-conversation")
+                            .semantics { contentDescription = openConversationDescription },
+                    ) {
+                        Icon(
+                            PhoneIcons.messageSquare,
+                            contentDescription = null,
+                            tint = if (pendingCount > 0) palette.warning else palette.secondary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    if (pendingCount > 0) {
+                        Text(
+                            pendingCount.toString(),
+                            style = PhoneFonts.micro,
+                            color = palette.onAccent,
+                            modifier = Modifier
+                                .padding(top = 4.dp, end = 4.dp)
+                                .background(palette.warning, CircleShape)
+                                .padding(horizontal = 5.dp, vertical = 1.dp)
+                                .testTag("pending-count-badge"),
+                        )
+                    }
+                }
                 if (canChange) {
                     IconButton(
                         onClick = {
@@ -398,17 +492,45 @@ fun MessageBox(
                             },
                     )
                 }
-                IconButton(
-                    onClick = ::send, enabled = canSend,
-                    modifier = Modifier.size(48.dp)
-                        .testTag("send-button").semantics { contentDescription = PhoneMessages.`phoneCommonSend`() },
-                ) { Icon(PhoneIcons.send, contentDescription = null, tint = if (canSend) palette.onAccent else palette.muted, modifier = Modifier.size(40.dp)
-                    .background(if (canSend) palette.accent else palette.raised, CircleShape).padding(10.dp)) }
+                if (canShowQueue) {
+                    val queueLabel = stringResource(R.string.queue_ask)
+                    val queueDesc = stringResource(R.string.queue_ask_accessibility)
+                    Box(
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .padding(end = 4.dp)
+                            .background(if (canQueue) palette.warning else palette.raised, RoundedCornerShape(999.dp))
+                            .clickable(enabled = canQueue, role = Role.Button, onClick = ::queueAsk)
+                            .padding(horizontal = 14.dp)
+                            .testTag("queue-ask")
+                            .semantics { contentDescription = queueDesc },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            queueLabel,
+                            style = PhoneFonts.subheadline,
+                            color = if (canQueue) palette.onAccent else palette.muted,
+                        )
+                    }
+                } else {
+                    IconButton(
+                        onClick = ::send, enabled = canSend,
+                        modifier = Modifier.size(48.dp)
+                            .testTag("send-button").semantics { contentDescription = PhoneMessages.`phoneCommonSend`() },
+                    ) { Icon(PhoneIcons.send, contentDescription = null, tint = if (canSend) palette.onAccent else palette.muted, modifier = Modifier.size(40.dp)
+                        .background(if (canSend) palette.accent else palette.raised, CircleShape).padding(10.dp)) }
+                }
             }
         }
         val line = when {
             loading -> PhoneMessages.`phoneComposerAddingPhotos`()
             problem != null -> problem
+            offline && canShowQueue && photos.isNotEmpty() -> stringResource(R.string.offline_queue_photos_hint)
+            offline && canShowQueue && replacing != null -> stringResource(R.string.offline_queue_edit_hint)
+            offline && outboxState?.identityBlocked == true -> stringResource(R.string.identity_changed_banner_body)
+            offline && outboxState?.lockedOrCorrupt == true -> stringResource(R.string.offline_locked_banner_body)
+            offline && !canShowQueue && outboxState != null && !outboxState.offlineQueueAllowed ->
+                stringResource(R.string.offline_unsupported_banner_body, mac.name)
             // Reading only, the first mate still hears plain words, and the line says so rather than that changes are off.
             else -> messageLine ?: changesOff
         }

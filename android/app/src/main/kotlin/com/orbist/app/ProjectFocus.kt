@@ -39,6 +39,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.orbist.kit.OutboxState
 import com.orbist.kit.PhoneBoard
 import com.orbist.kit.PhoneCard
 import com.orbist.kit.PhoneMessages
@@ -77,7 +78,7 @@ class ProjectFocus(
 }
 
 @Composable
-fun rememberProjectFocus(session: PhoneSession): ProjectFocus {
+fun rememberProjectFocus(session: PhoneSession, outboxState: OutboxState? = null): ProjectFocus {
     val context = LocalContext.current
     val saved: PhoneSaved = remember { PreferencesSaved(context) }
     val board by session.taskBoard.collectAsState()
@@ -87,10 +88,27 @@ fun rememberProjectFocus(session: PhoneSession): ProjectFocus {
         mutableStateOf(if (session.isSample) null else PhoneProjectFocus.saved(mac.pin, saved))
     }
     var through by remember(session.isSample, mac.pin) { mutableStateOf(PhoneProjectFocus.LetThrough()) }
-    val pills = remember(board, workspaceV1) {
-        board?.let { PhoneProjectFocus.pills(it, acceptEmptyProjects = workspaceV1) } ?: PhoneProjectFocus.Pills.none
+    val offlinePills = remember(board, outboxState, session.isSample) {
+        if (session.isSample || board != null || outboxState == null ||
+            outboxState.lockedOrCorrupt || outboxState.identityBlocked ||
+            outboxState.pairingId.isNullOrBlank() || outboxState.projects.isEmpty()
+        ) {
+            null
+        } else {
+            PhoneProjectFocus.Pills(
+                outboxState.projects.map { PhoneProjectFocus.Pill(it.id, it.key, it.name, 0, 0, 0) },
+                0, 0, 0,
+            )
+        }
     }
-    val focus = PhoneProjectFocus.held(picked, board, acceptEmptyProjects = workspaceV1)
+    val pills = remember(board, workspaceV1, offlinePills) {
+        board?.let { PhoneProjectFocus.pills(it, acceptEmptyProjects = workspaceV1) } ?: offlinePills ?: PhoneProjectFocus.Pills.none
+    }
+    val focus = if (board != null) {
+        PhoneProjectFocus.held(picked, board, acceptEmptyProjects = workspaceV1)
+    } else {
+        PhoneProjectFocus.held(picked, offlinePills)
+    }
     LaunchedEffect(focus, workspaceV1) {
         session.setProjectFocus(focus)
     }

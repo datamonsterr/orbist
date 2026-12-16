@@ -874,6 +874,276 @@ class PhoneSessionTest {
         job.cancel()
     }
 
+    @Test fun boardFreshIsFalseUntilBothWelcomeAndFreshBoardCompleteAndResetsOnDisconnect() = runTest {
+        val h = harness()
+        val computer = h.computer()
+        h.session.start()
+        runCurrent()
+        h.welcome(computer, seq = 0, catchUp = "reload")
+        assertFalse(h.session.boardFresh.value)
+
+        // Answer all initial reads EXCEPT board: reach becomes InReach, but boardFresh must stay false!
+        val boardInvoke = computer.invokes.first { it["channel"].text == PhoneRequest.`board`.raw }
+        for (inv in computer.invokes) {
+            if (inv["id"].whole == boardInvoke["id"].whole) continue
+            val value: JsonElement = when (inv["channel"].text) {
+                PhoneContract.cards -> home
+                PhoneContract.feed -> JsonArray(emptyList())
+                PhoneRequest.`firstRun`.raw -> PhoneJson.obj("done" to JsonPrimitive(true))
+                else -> JsonNull
+            }
+            computer.frame("t" to "result", "id" to inv["id"].whole, "ok" to true, "value" to value)
+        }
+        runCurrent()
+        assertEquals(PhoneReach.InReach, h.session.reach.value)
+        assertFalse("boardFresh must wait for fresh board", h.session.boardFresh.value)
+
+        // Now board arrives -> boardFresh becomes true.
+        computer.frame(
+            "t" to "result",
+            "id" to boardInvoke["id"].whole,
+            "ok" to true,
+            "value" to PhoneJson.obj("seq" to JsonPrimitive(1), "tasks" to JsonArray(emptyList()), "projects" to JsonArray(emptyList())),
+        )
+        runCurrent()
+        assertTrue(h.session.boardFresh.value)
+
+        // Disconnect resets boardFresh to false.
+        computer.cancel(1001)
+        runCurrent()
+        assertFalse(h.session.boardFresh.value)
+    }
+
+    @Test fun onIdentityChangedFiresOnWrongMacInDialOrWelcome() = runTest {
+        var identityChanges = 0
+        val h = harness()
+        h.session.onIdentityChanged = { identityChanges += 1 }
+        h.dials += { throw PhoneError.WrongMac }
+        val computer = h.computer()
+        h.session.start()
+        runCurrent()
+        assertEquals(1, identityChanges)
+
+        // Also fires when welcome rejects homeNumber / takeover.
+        advanceTimeBy(30_000)
+        runCurrent()
+        computer.frame("t" to "welcome", "epoch" to "e1", "seq" to 0, "catchUp" to "reload", "access" to "full", "homeNumber" to 2, "protocolVersion" to PhoneContract.version)
+        runCurrent()
+        h.answer(computer)
+        val computer2 = h.computer()
+        computer.cancel(1001)
+        runCurrent()
+        computer2.frame("t" to "welcome", "epoch" to "e1", "seq" to 0, "catchUp" to "reload", "access" to "full", "homeNumber" to 1, "protocolVersion" to PhoneContract.version)
+        runCurrent()
+        assertEquals(2, identityChanges)
+    }
+
+    @Test fun allProjectsNilFocusRefreshesLastTurnOnScopedUserTurnAndReply() = runTest {
+        val h = harness()
+        val board = PhoneJson.obj(
+            "seq" to JsonPrimitive(1),
+            "tasks" to JsonArray(emptyList()),
+            "projects" to JsonArray(listOf(
+                PhoneJson.obj("id" to JsonPrimitive("global"), "name" to JsonPrimitive("Global")),
+                PhoneJson.obj("id" to JsonPrimitive("project/1"), "name" to JsonPrimitive("Observatory")),
+            )),
+        )
+        val c = Computer(mapOf(PhoneRequest.`board`.raw to board))
+        h.computers += c; h.dials += { c }
+        h.session.start()
+        runCurrent()
+        c.welcome(0, "reload", changes = listOf(PhoneSession.WORKSPACE_V1_CHANGE, PhoneContract.sceneObservations))
+        runCurrent()
+        h.answer(c)
+        assertNull(h.session.projectFocus.value)
+        var offset = c.invokes.size
+
+        // Scoped user_turn while in All projects (nil focus) must refresh aggregate lastTurn.
+        c.frame("t" to "push", "seq" to 1, "channel" to "inf:event", "payload" to PhoneJson.obj(
+            "type" to JsonPrimitive("user_turn"),
+            "projectId" to JsonPrimitive("project/1"),
+        ))
+        runCurrent()
+        val turnReq1 = c.invokes.drop(offset).singleOrNull { it["channel"].text == PhoneRequest.`lastTurn`.raw }
+        assertTrue("All projects must refresh lastTurn on scoped user_turn", turnReq1 != null)
+        assertTrue(turnReq1!!["args"].list.isEmpty())
+        c.frame("t" to "result", "id" to turnReq1["id"].whole, "ok" to true, "value" to PhoneJson.obj(
+            "askId" to JsonPrimitive("a1"), "userText" to JsonPrimitive("Hello"), "projectId" to JsonPrimitive("project/1"),
+        ))
+        runCurrent()
+        offset = c.invokes.size
+
+        // Scoped firstmate_reply while in All projects (nil focus) must refresh aggregate lastTurn.
+        c.frame("t" to "push", "seq" to 2, "channel" to "inf:event", "payload" to PhoneJson.obj(
+            "type" to JsonPrimitive("firstmate_reply"),
+            "projectId" to JsonPrimitive("project/1"),
+        ))
+        runCurrent()
+        assertTrue(
+            "All projects must refresh lastTurn on scoped firstmate_reply",
+            c.invokes.drop(offset).any { it["channel"].text == PhoneRequest.`lastTurn`.raw },
+        )
+    }
+
+    @Test fun focusedProjectIgnoresOtherProjectReplyAndBusySupersede() = runTest {
+        val h = harness()
+        val board = PhoneJson.obj(
+            "seq" to JsonPrimitive(1),
+            "tasks" to JsonArray(emptyList()),
+            "projects" to JsonArray(listOf(
+                PhoneJson.obj("id" to JsonPrimitive("project/1"), "name" to JsonPrimitive("Observatory")),
+                PhoneJson.obj("id" to JsonPrimitive("project/2"), "name" to JsonPrimitive("Harbor")),
+            )),
+        )
+        val c = Computer(mapOf(PhoneRequest.`board`.raw to board))
+        h.computers += c; h.dials += { c }
+        h.session.start()
+        runCurrent()
+        c.welcome(0, "reload", changes = listOf(PhoneSession.WORKSPACE_V1_CHANGE, PhoneContract.sceneObservations))
+        runCurrent()
+        h.answer(c)
+
+        h.session.setProjectFocus("project/1")
+        runCurrent()
+        // Answer lastTurn for project/1, leave conversationState pending for project/1.
+        val p1Turn = c.invokes.last { it["channel"].text == PhoneRequest.`lastTurn`.raw }
+        val p1State = c.invokes.last { it["channel"].text == PhoneRequest.`conversationState`.raw }
+        c.frame("t" to "result", "id" to p1Turn["id"].whole, "ok" to true, "value" to PhoneJson.obj(
+            "askId" to JsonPrimitive("a1"), "userText" to JsonPrimitive("P1 ask"), "projectId" to JsonPrimitive("project/1"),
+        ))
+        runCurrent()
+        val offset = c.invokes.size
+
+        // Reply and busy event for project/2 must NOT refresh project/1 or supersede project/1's pending state read!
+        c.frame("t" to "push", "seq" to 1, "channel" to "inf:event", "payload" to PhoneJson.obj(
+            "type" to JsonPrimitive("firstmate_reply"),
+            "projectId" to JsonPrimitive("project/2"),
+        ))
+        c.frame("t" to "push", "seq" to 2, "channel" to "inf:event", "payload" to PhoneJson.obj(
+            "type" to JsonPrimitive("firstmate_state"),
+            "projectId" to JsonPrimitive("project/2"),
+            "busy" to JsonPrimitive(true),
+        ))
+        runCurrent()
+        assertTrue(c.invokes.drop(offset).none { it["channel"].text == PhoneRequest.`lastTurn`.raw })
+        assertFalse(h.session.firstmateBusy.value)
+
+        // Now project/1's outstanding conversationState read returns busy=true -> must still be applied (not superseded)!
+        c.frame("t" to "result", "id" to p1State["id"].whole, "ok" to true, "value" to PhoneJson.obj("busy" to JsonPrimitive(true)))
+        runCurrent()
+        assertTrue(h.session.firstmateBusy.value)
+    }
+
+    @Test fun aggregateBusyRereadsWhenOneProjectBecomesIdle() = runTest {
+        val h = harness()
+        val board = PhoneJson.obj(
+            "seq" to JsonPrimitive(1),
+            "tasks" to JsonArray(emptyList()),
+            "projects" to JsonArray(listOf(
+                PhoneJson.obj("id" to JsonPrimitive("project/1"), "name" to JsonPrimitive("Observatory")),
+                PhoneJson.obj("id" to JsonPrimitive("project/2"), "name" to JsonPrimitive("Harbor")),
+            )),
+        )
+        val c = Computer(mapOf(PhoneRequest.`board`.raw to board))
+        h.computers += c; h.dials += { c }
+        h.session.start()
+        runCurrent()
+        c.welcome(0, "reload", changes = listOf(PhoneSession.WORKSPACE_V1_CHANGE, PhoneContract.sceneObservations))
+        runCurrent()
+        h.answer(c)
+        val offset = c.invokes.size
+
+        // project/1 becomes busy -> aggregate is busy.
+        c.frame("t" to "push", "seq" to 1, "channel" to "inf:event", "payload" to PhoneJson.obj(
+            "type" to JsonPrimitive("firstmate_state"),
+            "projectId" to JsonPrimitive("project/1"),
+            "busy" to JsonPrimitive(true),
+        ))
+        runCurrent()
+        assertTrue(h.session.firstmateBusy.value)
+
+        // project/1 becomes idle while project/2 might still work -> must re-read aggregate conversationState, not blindly set false!
+        c.frame("t" to "push", "seq" to 2, "channel" to "inf:event", "payload" to PhoneJson.obj(
+            "type" to JsonPrimitive("firstmate_state"),
+            "projectId" to JsonPrimitive("project/1"),
+            "busy" to JsonPrimitive(false),
+        ))
+        runCurrent()
+        val stateReq = c.invokes.drop(offset).singleOrNull { it["channel"].text == PhoneRequest.`conversationState`.raw }
+        assertTrue("Expected aggregate conversationState re-read when scoped project becomes idle", stateReq != null)
+        assertTrue(stateReq!!["args"].list.isEmpty())
+        c.frame("t" to "result", "id" to stateReq["id"].whole, "ok" to true, "value" to PhoneJson.obj("busy" to JsonPrimitive(true)))
+        runCurrent()
+        assertTrue(h.session.firstmateBusy.value)
+    }
+
+    @Test fun meaningfulBoardPushRefreshesWithoutUserTurnAndAvoidsLoop() = runTest {
+        val h = harness()
+        val board1 = PhoneJson.obj(
+            "seq" to JsonPrimitive(1),
+            "tasks" to JsonArray(emptyList()),
+            "projects" to JsonArray(listOf(
+                PhoneJson.obj("id" to JsonPrimitive("project/1"), "name" to JsonPrimitive("Observatory")),
+            )),
+        )
+        val c = Computer(mapOf(PhoneRequest.`board`.raw to board1))
+        h.computers += c; h.dials += { c }
+        h.session.start()
+        runCurrent()
+        c.welcome(0, "reload", changes = listOf(PhoneSession.WORKSPACE_V1_CHANGE, PhoneContract.sceneObservations))
+        runCurrent()
+        h.answer(c)
+        var offset = c.invokes.size
+
+        // Board push adds a new task in project/1 without user_turn -> must refresh lastTurn and conversationState.
+        val taskJson = PhoneJson.obj(
+            "id" to JsonPrimitive("t-1"),
+            "key" to JsonPrimitive("OBS-1"),
+            "projectId" to JsonPrimitive("project/1"),
+            "parentId" to JsonNull,
+            "kind" to JsonPrimitive("work"),
+            "title" to JsonPrimitive("New task"),
+            "status" to JsonPrimitive("in_progress"),
+            "createdAt" to JsonPrimitive(1_793_000_000_000L),
+            "startPolicy" to JsonPrimitive("when-ready"),
+            "blockedBy" to JsonArray(emptyList()),
+            "waitingCardId" to JsonNull,
+        )
+        val board2 = PhoneJson.obj(
+            "seq" to JsonPrimitive(2),
+            "tasks" to JsonArray(listOf(taskJson)),
+            "projects" to JsonArray(listOf(
+                PhoneJson.obj("id" to JsonPrimitive("project/1"), "name" to JsonPrimitive("Observatory")),
+            )),
+        )
+        c.frame("t" to "push", "seq" to 1, "channel" to "inf:tasks", "payload" to board2)
+        runCurrent()
+        val afterBoard2 = c.invokes.drop(offset)
+        assertTrue(
+            "Expected lastTurn refresh on meaningful board task change",
+            afterBoard2.any { it["channel"].text == PhoneRequest.`lastTurn`.raw },
+        )
+        assertTrue(
+            "Expected conversationState refresh on meaningful board task change",
+            afterBoard2.any { it["channel"].text == PhoneRequest.`conversationState`.raw },
+        )
+        c.answer()
+        runCurrent()
+        offset = c.invokes.size
+
+        // Identical board push (only seq bumped, no task/project change) must NOT trigger a read/push loop.
+        val board3 = PhoneJson.obj(
+            "seq" to JsonPrimitive(3),
+            "tasks" to JsonArray(listOf(taskJson)),
+            "projects" to JsonArray(listOf(
+                PhoneJson.obj("id" to JsonPrimitive("project/1"), "name" to JsonPrimitive("Observatory")),
+            )),
+        )
+        c.frame("t" to "push", "seq" to 2, "channel" to "inf:tasks", "payload" to board3)
+        runCurrent()
+        assertTrue(c.invokes.drop(offset).isEmpty())
+    }
+
     private companion object {
         /** A card picture's minted name, as the computer's `cardPictures.ts` mints it. */
         const val PICTURE = "8e3f395c-0f9a1c2e4b6d8f00a1b2c3d4e5f60718.png"

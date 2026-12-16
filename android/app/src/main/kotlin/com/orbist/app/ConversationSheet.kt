@@ -11,7 +11,10 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.displayCutoutPadding
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -64,6 +67,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.orbist.kit.CachedConversationRound
+import com.orbist.kit.OutboxEntry
+import com.orbist.kit.OutboxEntryStatus
+import com.orbist.kit.OutboxRefusalReason
+import com.orbist.kit.OutboxScope
+import com.orbist.kit.OutboxState
 import com.orbist.kit.PhoneConversation
 import com.orbist.kit.PhoneConversationPage
 import com.orbist.kit.PhoneConversationRound
@@ -71,9 +80,11 @@ import com.orbist.kit.PhoneError
 import com.orbist.kit.PhoneFormats
 import com.orbist.kit.PhoneLastTurn
 import com.orbist.kit.PhoneMessages
+import com.orbist.kit.PhoneOutboxCoordinator
 import com.orbist.kit.PhoneReach
 import com.orbist.kit.PhoneRequest
 import com.orbist.kit.PhoneSession
+import com.orbist.kit.RecoveredDraft
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -101,6 +112,9 @@ fun ConversationSheet(
     frosted: Boolean,
     onClose: () -> Unit,
     imeUp: Boolean = WindowInsets.isImeVisible,
+    horizontalInsets: WindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal),
+    outbox: PhoneOutboxCoordinator? = null,
+    onCopyToDraft: ((RecoveredDraft) -> Unit)? = null,
 ) {
     val palette = LocalPalette.current
     val scope = rememberCoroutineScope()
@@ -109,6 +123,8 @@ fun ConversationSheet(
     val reach by session.reach.collectAsState()
     val cards by session.cards.collectAsState()
     val mac by session.mac.collectAsState()
+    val boardFresh by session.boardFresh.collectAsState()
+    val outboxState = outbox?.state?.collectAsState()?.value
     val turn = remember(lastTurnJson) { lastTurnJson?.let { runCatching { PhoneLastTurn.read(it) }.getOrNull() } }
 
     var cardsShown by rememberSaveable { mutableStateOf(false) }
@@ -132,6 +148,19 @@ fun ConversationSheet(
     var readAt by remember(focus.focus, mac.pin) { mutableStateOf(cached?.readAt) }
     var readFor by remember(focus.focus, mac.pin) { mutableStateOf(focus.focus.takeIf { cached != null }) }
     var readingEarlier by remember(focus.focus, mac.pin) { mutableStateOf(false) }
+
+    LaunchedEffect(focus.focus, mac.pin, outbox) {
+        if (cached != null || outbox == null) return@LaunchedEffect
+        val project = focus.focus
+        val restored = outbox.cachedRounds(OutboxScope.fromProjectId(project))
+        if (restored.isNotEmpty() && rounds.isEmpty() && focus.focus == project) {
+            rounds = restored.map { it.toConversationRound() }
+            more = false
+            read = true
+            partial = false
+            readFor = project
+        }
+    }
 
     suspend fun page(before: PhoneConversationRound?, project: String?): PhoneConversationPage {
         val query = buildMap<String, JsonElement> {
@@ -162,6 +191,11 @@ fun ConversationSheet(
             more = nextMore
             read = true; partial = false; readFor = project
             session.cacheConversation(project, PhoneSession.CachedConversation(nextRounds, nextMore, read = true, partial = false, readAt = turn))
+            outbox?.let { coordinator ->
+                scope.launch {
+                    coordinator.cacheRounds(OutboxScope.fromProjectId(project), nextRounds.map { it.toCachedRound() }, replace = !deeper)
+                }
+            }
         } catch (refused: PhoneError.Refused) {
             if (session.mac.value.pin == requestPin && focus.focus == project && (!read || partial)) {
                 read = true; partial = true; rounds = emptyList(); more = false
@@ -186,6 +220,11 @@ fun ConversationSheet(
                     rounds = nextRounds
                     more = earlier.more
                     session.cacheConversation(project, PhoneSession.CachedConversation(nextRounds, earlier.more, read = true, partial = false, readAt = readAt))
+                    outbox?.let { coordinator ->
+                        scope.launch {
+                            coordinator.cacheRounds(OutboxScope.fromProjectId(project), nextRounds.map { it.toCachedRound() }, replace = false)
+                        }
+                    }
                 }
             }
             readingEarlier = false
@@ -208,7 +247,7 @@ fun ConversationSheet(
         Column(
             Modifier.fillMaxWidth()
                 .fillMaxHeight(if (compactSearch) 1f else 0.92f)
-                .then(if (compactSearch) Modifier.displayCutoutPadding() else Modifier)
+                .windowInsetsPadding(horizontalInsets)
                 .testTag("conversation-sheet"),
         ) {
             if (!compactSearch) {
@@ -238,7 +277,34 @@ fun ConversationSheet(
             if (cardsShown) {
                 CardsView(cards, focus, shown, openCard)
             } else {
-                Everything(session, shown, searchState, partial, more, readingEarlier, read || turn == null, busy, compactSearch, ::readEarlier, openCard)
+                Everything(
+                    session = session,
+                    focus = focus,
+                    rounds = shown,
+                    searchState = searchState,
+                    partial = partial,
+                    more = more,
+                    readingEarlier = readingEarlier,
+                    read = read || turn == null,
+                    busy = busy,
+                    compactSearch = compactSearch,
+                    outboxState = outboxState,
+                    canRetry = reach == PhoneReach.InReach && boardFresh && outboxState?.identityBlocked != true,
+                    onRetry = { id -> outbox?.let { scope.launch { it.retry(id, session) } } },
+                    onCopy = { id ->
+                        outbox?.let { coordinator ->
+                            scope.launch {
+                                coordinator.copyToDraft(id)?.let { recovered ->
+                                    onCopyToDraft?.invoke(recovered)
+                                    onClose()
+                                }
+                            }
+                        }
+                    },
+                    onDiscard = { id -> outbox?.let { scope.launch { it.discard(id) } } },
+                    readEarlier = ::readEarlier,
+                    openCard = openCard,
+                )
             }
         }
     }
@@ -247,6 +313,7 @@ fun ConversationSheet(
 @Composable
 private fun Everything(
     session: PhoneSession,
+    focus: ProjectFocus,
     rounds: List<PhoneConversationRound>,
     searchState: androidx.compose.foundation.text.input.TextFieldState,
     partial: Boolean,
@@ -255,6 +322,11 @@ private fun Everything(
     read: Boolean,
     busy: Boolean,
     compactSearch: Boolean,
+    outboxState: OutboxState?,
+    canRetry: Boolean,
+    onRetry: (String) -> Unit,
+    onCopy: (String) -> Unit,
+    onDiscard: (String) -> Unit,
     readEarlier: () -> Unit,
     openCard: (String) -> Unit,
 ) {
@@ -326,6 +398,21 @@ private fun Everything(
             ),
             verticalArrangement = Arrangement.spacedBy(PhoneTheme.space4),
         ) {
+            val pending = outboxState?.pending.orEmpty()
+            if (pending.isNotEmpty() && query.isBlank()) {
+                item(key = "pending-asks") {
+                    PendingAsksSection(
+                        hostName = session.mac.value.name,
+                        pending = pending,
+                        focus = focus,
+                        outboxState = outboxState,
+                        canRetry = canRetry,
+                        onRetry = onRetry,
+                        onCopy = onCopy,
+                        onDiscard = onDiscard,
+                    )
+                }
+            }
             if (partial) item {
                 Text(PhoneMessages.`shellConversationPartial`(), style = PhoneFonts.caption, color = palette.muted, textAlign = TextAlign.Center,
                     modifier = Modifier.fillMaxWidth().testTag("conversation-partial"))
@@ -541,3 +628,226 @@ private fun Tile(id: String, title: String, presentation: String, taskKey: Strin
         Spacer(Modifier.size(0.dp))
     }
 }
+
+@Composable
+private fun PendingAsksSection(
+    hostName: String,
+    pending: List<OutboxEntry>,
+    focus: ProjectFocus,
+    outboxState: OutboxState?,
+    canRetry: Boolean,
+    onRetry: (String) -> Unit,
+    onCopy: (String) -> Unit,
+    onDiscard: (String) -> Unit,
+) {
+    val palette = LocalPalette.current
+    var confirmingDiscardId by remember { mutableStateOf<String?>(null) }
+    Column(
+        Modifier.fillMaxWidth().testTag("pending-asks"),
+        verticalArrangement = Arrangement.spacedBy(PhoneTheme.space2),
+    ) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                stringResource(R.string.pending_asks_title).uppercase(),
+                style = PhoneFonts.micro,
+                color = palette.muted,
+                modifier = Modifier.semantics { heading() },
+            )
+            Text(
+                pluralStringResource(R.plurals.pending_asks_badge, pending.size, pending.size),
+                style = PhoneFonts.micro,
+                color = palette.warning,
+                modifier = Modifier.testTag("pending-asks-count"),
+            )
+        }
+        for (entry in pending) {
+            val scopeName = when (val s = entry.scope) {
+                OutboxScope.All -> PhoneMessages.`shellProjectAll`()
+                OutboxScope.Global -> "Global"
+                is OutboxScope.Project ->
+                    focus.pills.projects.firstOrNull { it.id == s.projectId }?.name
+                        ?: outboxState?.projects?.firstOrNull { it.id == s.projectId }?.name
+                        ?: s.projectId
+            }
+            val isDanger = entry.status is OutboxEntryStatus.Refused
+            val statusLabel = when (val st = entry.status) {
+                OutboxEntryStatus.Queued -> stringResource(R.string.pending_status_queued)
+                OutboxEntryStatus.Uncertain -> stringResource(R.string.pending_status_uncertain)
+                is OutboxEntryStatus.Refused -> if (st.reason == OutboxRefusalReason.HomeChanged) {
+                    stringResource(R.string.pending_status_home_changed)
+                } else {
+                    stringResource(R.string.pending_status_refused)
+                }
+            }
+            val reasonText = when (val st = entry.status) {
+                OutboxEntryStatus.Queued -> stringResource(R.string.pending_reason_queued, hostName)
+                OutboxEntryStatus.Uncertain -> stringResource(R.string.pending_reason_uncertain)
+                is OutboxEntryStatus.Refused -> when (st.reason) {
+                    OutboxRefusalReason.Expired -> stringResource(R.string.pending_reason_expired, hostName)
+                    OutboxRefusalReason.Revoked -> stringResource(R.string.pending_reason_revoked)
+                    OutboxRefusalReason.HomeChanged -> stringResource(R.string.pending_reason_home_changed, hostName)
+                    OutboxRefusalReason.Superseded -> stringResource(R.string.pending_reason_superseded)
+                    OutboxRefusalReason.Invalid -> stringResource(R.string.pending_reason_invalid)
+                    OutboxRefusalReason.ProjectMissing -> stringResource(R.string.pending_reason_project_missing, hostName)
+                    OutboxRefusalReason.Rejected -> stringResource(R.string.pending_reason_rejected, hostName)
+                }
+            }
+            val shape = RoundedCornerShape(PhoneTheme.controlRadius)
+            val borderColor = if (isDanger) palette.danger else palette.warning
+            Column(
+                Modifier.fillMaxWidth()
+                    .background(palette.panel, shape)
+                    .border(1.dp, borderColor.copy(alpha = 0.6f), shape)
+                    .padding(PhoneTheme.space3)
+                    .testTag("pending-ask-${entry.id}"),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "$statusLabel · $scopeName",
+                        style = PhoneFonts.micro,
+                        color = borderColor,
+                    )
+                    if (entry.createdAtMs > 0L) {
+                        Text(
+                            PhoneFormats.time(entry.createdAtMs.toDouble()),
+                            style = PhoneFonts.micro,
+                            color = palette.muted,
+                        )
+                    }
+                }
+                Text(entry.text, style = PhoneFonts.callout, color = palette.text)
+                Text(reasonText, style = PhoneFonts.caption, color = palette.secondary, modifier = Modifier.testTag("pending-ask-reason"))
+                if (confirmingDiscardId == entry.id) {
+                    Column(
+                        Modifier.fillMaxWidth()
+                            .background(palette.danger.copy(alpha = 0.12f), RoundedCornerShape(8.dp))
+                            .border(1.dp, palette.danger.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
+                            .padding(PhoneTheme.space2),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            stringResource(R.string.pending_discard_confirm, hostName),
+                            style = PhoneFonts.caption,
+                            color = palette.text,
+                        )
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(PhoneTheme.space2, Alignment.End),
+                        ) {
+                            val keepLabel = stringResource(R.string.pending_discard_keep)
+                            Box(
+                                Modifier.heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .border(1.dp, palette.line, RoundedCornerShape(8.dp))
+                                    .clickable(role = Role.Button) { confirmingDiscardId = null }
+                                    .padding(horizontal = 12.dp)
+                                    .semantics { contentDescription = keepLabel },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(keepLabel, style = PhoneFonts.caption, color = palette.text)
+                            }
+                            val removeLabel = stringResource(R.string.pending_discard_remove)
+                            Box(
+                                Modifier.heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .border(1.dp, palette.danger, RoundedCornerShape(8.dp))
+                                    .clickable(role = Role.Button) {
+                                        confirmingDiscardId = null
+                                        onDiscard(entry.id)
+                                    }
+                                    .padding(horizontal = 12.dp)
+                                    .testTag("discard-ask-confirm")
+                                    .semantics { contentDescription = removeLabel },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(removeLabel, style = PhoneFonts.caption, color = palette.danger)
+                            }
+                        }
+                    }
+                } else {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(PhoneTheme.space2, Alignment.End),
+                    ) {
+                        if (entry.status == OutboxEntryStatus.Uncertain && canRetry) {
+                            val retryLabel = stringResource(R.string.pending_retry)
+                            Box(
+                                Modifier.heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(palette.accent)
+                                    .clickable(role = Role.Button) { onRetry(entry.id) }
+                                    .padding(horizontal = 14.dp)
+                                    .testTag("retry-ask")
+                                    .semantics { contentDescription = retryLabel },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(retryLabel, style = PhoneFonts.caption, color = palette.onAccent)
+                            }
+                        }
+                        val copyLabel = stringResource(R.string.pending_copy_to_draft)
+                        Box(
+                            Modifier.heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .border(1.dp, palette.line, RoundedCornerShape(8.dp))
+                                .clickable(role = Role.Button) { onCopy(entry.id) }
+                                .padding(horizontal = 12.dp)
+                                .testTag("copy-ask")
+                                .semantics { contentDescription = copyLabel },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(copyLabel, style = PhoneFonts.caption, color = palette.text)
+                        }
+                        val discardLabel = stringResource(R.string.pending_discard)
+                        Box(
+                            Modifier.heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .border(1.dp, palette.danger.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
+                                .clickable(role = Role.Button) { confirmingDiscardId = entry.id }
+                                .padding(horizontal = 12.dp)
+                                .testTag("discard-ask")
+                                .semantics { contentDescription = discardLabel },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(discardLabel, style = PhoneFonts.caption, color = palette.danger)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun CachedConversationRound.toConversationRound(): PhoneConversationRound = PhoneConversationRound(
+    id = id,
+    at = atMs.toDouble(),
+    kind = PhoneConversationRound.Kind.message,
+    you = userText,
+    card = null,
+    reply = replyText?.let { PhoneConversationRound.Reply(it, problem = null, eligibility = "completed", words = null, withdrawn = null) },
+    answer = null,
+    through = false,
+    typedAsMessage = false,
+    takenBack = false,
+    replaces = null,
+    askId = null,
+    sentAt = null,
+    sent = null,
+    files = emptyList(),
+    words = null,
+)
+
+private fun PhoneConversationRound.toCachedRound(): CachedConversationRound = CachedConversationRound(
+    id = id,
+    atMs = at.toLong().coerceAtLeast(0L),
+    userText = words ?: you,
+    replyText = reply?.whole ?: answer?.text,
+)

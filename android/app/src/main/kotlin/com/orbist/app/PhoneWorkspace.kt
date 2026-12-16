@@ -90,15 +90,18 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import com.orbist.kit.OutboxScope
 import com.orbist.kit.PhoneMessageHint
 import com.orbist.kit.PhoneCard
 import com.orbist.kit.PhoneMessages
 import com.orbist.kit.PhoneNotice
+import com.orbist.kit.PhoneOutboxCoordinator
 import com.orbist.kit.PhoneOwnThemes
 import com.orbist.kit.PhoneReach
 import com.orbist.kit.PhoneRequest
 import com.orbist.kit.PhoneSecrets
 import com.orbist.kit.PhoneSession
+import com.orbist.kit.RecoveredDraft
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.testTagsAsResourceId
@@ -211,7 +214,9 @@ fun PhoneWorkspace(
     // Tasks keeps its open groups, search, tag and place while a record or another tab takes its place, as the iPhone's
     // list does under its record: leaving the layout would otherwise drop what it remembers.
     val panes = rememberSaveableStateHolder()
-    val focus = rememberProjectFocus(session)
+    val outbox by remember(home, session) { home.outboxFlow(session) }.collectAsState(initial = home.outbox(session))
+    val outboxState = outbox?.state?.collectAsState()?.value
+    val focus = rememberProjectFocus(session, outboxState)
     val mac by session.mac.collectAsState()
     val draft = draftStore.forScope(if (session.isSample) "sample" else mac.pin, focus.focus)
     val worksOwnThemes by session.homeWorksOwnThemes.collectAsState()
@@ -435,10 +440,10 @@ fun PhoneWorkspace(
                         }
                         side(rail, Modifier.weight(1f).fillMaxWidth())
                     }
-                    HomeColumn(session, panels, draft, homeStage, past?.id, { pastId = null }, bodies, keeper, scene, focus.focus, { recordTask }, haze, frosted, over("message-box", 24.dp), pagerKeys, { sheet = PhoneSheet.Conversation }, ::openFromScene, typing, onItsSide, workspaceScope, Modifier.weight(1f))
+                    HomeColumn(session, panels, draft, homeStage, past?.id, { pastId = null }, bodies, keeper, scene, focus.focus, { recordTask }, haze, frosted, over("message-box", 24.dp), pagerKeys, { sheet = PhoneSheet.Conversation }, ::openFromScene, typing, onItsSide, workspaceScope, outbox, Modifier.weight(1f))
                 }
             } else when (shown) {
-                PhoneTab.Home -> HomeColumn(session, panels, draft, homeStage, past?.id, { pastId = null }, bodies, keeper, scene, focus.focus, { recordTask }, haze, frosted, over("message-box", 24.dp), pagerKeys, { sheet = PhoneSheet.Conversation }, ::openFromScene, typing, onItsSide, workspaceScope, Modifier.weight(1f))
+                PhoneTab.Home -> HomeColumn(session, panels, draft, homeStage, past?.id, { pastId = null }, bodies, keeper, scene, focus.focus, { recordTask }, haze, frosted, over("message-box", 24.dp), pagerKeys, { sheet = PhoneSheet.Conversation }, ::openFromScene, typing, onItsSide, workspaceScope, outbox, Modifier.weight(1f))
                 else -> side(shown, Modifier.weight(1f).fillMaxWidth())
             }
         }
@@ -513,8 +518,43 @@ fun PhoneWorkspace(
         PhoneSheet.Settings -> SettingsSheet(home, session, appearance, google, frosted, opening = settingsAt, onClose = { sheet = PhoneSheet.None; settingsAt = null })
         PhoneSheet.Computer -> ComputerSheet(home, session, frosted, onClose = { sheet = PhoneSheet.None })
         PhoneSheet.Filter -> FilterSheet(session, focus, frosted, filterFromKeys, onClose = { sheet = PhoneSheet.None })
-        PhoneSheet.Conversation -> ConversationSheet(session, focus, frosted, onClose = { sheet = PhoneSheet.None })
+        PhoneSheet.Conversation -> ConversationSheet(
+            session = session,
+            focus = focus,
+            frosted = frosted,
+            onClose = { sheet = PhoneSheet.None },
+            outbox = outbox,
+            onCopyToDraft = { recovered ->
+                val homeKey = if (session.isSample) "sample" else mac.pin
+                val available = focus.pills.projects.mapTo(HashSet()) { it.id }
+                val targetFocus = applyRecoveredDraft(draftStore, homeKey, available, recovered)
+                if (targetFocus == null || targetFocus in available) {
+                    focus.choose(targetFocus)
+                }
+                tab = PhoneTab.Home
+                record = null
+                sceneRecord = null
+            },
+        )
     }
+}
+
+internal fun applyRecoveredDraft(
+    draftStore: MessageDraftStore,
+    homeKey: String,
+    availableProjectIds: Set<String>,
+    recovered: RecoveredDraft,
+): String? {
+    val targetFocus = when (val s = recovered.scope) {
+        is OutboxScope.Project -> if (s.projectId in availableProjectIds) s.projectId else null
+        OutboxScope.Global -> if ("global" in availableProjectIds) "global" else null
+        OutboxScope.All -> null
+    }
+    val targetDraft = draftStore.forScope(homeKey, targetFocus)
+    val existing = targetDraft.text.text.toString()
+    val combined = if (existing.isEmpty()) recovered.text else "$existing\n${recovered.text}"
+    targetDraft.text.setTextAndPlaceCursorAtEnd(combined)
+    return targetFocus
 }
 
 /**
@@ -583,6 +623,7 @@ private fun HomeColumn(
     typing: CardTyping,
     onItsSide: Boolean,
     sendScope: kotlinx.coroutines.CoroutineScope,
+    outbox: PhoneOutboxCoordinator? = null,
     modifier: Modifier,
 ) {
     var inView by remember { mutableStateOf<com.orbist.kit.PhoneCard?>(null) }
@@ -591,7 +632,7 @@ private fun HomeColumn(
     Column(modifier.fillMaxHeight().imePadding()) {
         HomeStage(session, stage, bodies, scene, focus, Modifier.weight(1f), panels, pagerKeys, frosted, openTask, keeper, onHidePast, typing, pagerAside = cardTyping || (keyboardUp && onItsSide), snug = keyboardUp && onItsSide) { inView = it }
         Box(Modifier.stepAside(cardTyping)) {
-            MessageBox(session, draft, focus, { PhoneMessageHint.fields(inView, recordTask()) }, haze, frosted, over, openConversation, pastCard = past, short = keyboardUp && onItsSide, aside = cardTyping, sendScope = sendScope)
+            MessageBox(session, draft, focus, { PhoneMessageHint.fields(inView, recordTask()) }, haze, frosted, over, openConversation, pastCard = past, short = keyboardUp && onItsSide, aside = cardTyping, sendScope = sendScope, outbox = outbox)
         }
     }
 }

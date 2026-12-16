@@ -25,7 +25,15 @@ impl Release {
         orbist_trace::skip!("Vendor release checks precede any artifact request");
         if !self
             .url
-            .starts_with("https://storage.googleapis.com/antigravity-public/antigravity-cli/")
+            .strip_prefix("https://storage.googleapis.com/antigravity-public/antigravity-cli/")
+            .is_some_and(|path| {
+                path.split('/').all(|part| {
+                    !matches!(part, "" | "." | "..")
+                        && part
+                            .bytes()
+                            .all(|c| c.is_ascii_alphanumeric() || b"._+-".contains(&c))
+                })
+            })
             || semver::Version::parse(&self.version).is_err()
             || (pin != "latest" && pin != self.version)
         {

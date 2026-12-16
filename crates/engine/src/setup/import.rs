@@ -342,6 +342,8 @@ pub fn migrate(
             git.env("PATH", path);
         }
         let output = git
+            .env("GIT_ALLOW_PROTOCOL", "https:ssh:file")
+            .env("GIT_TERMINAL_PROMPT", "0")
             .arg("-C")
             .arg(&source)
             .args([

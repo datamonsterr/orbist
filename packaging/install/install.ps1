@@ -139,14 +139,15 @@ try {
     }
     Write-Output "Installed $target"
     Write-Output "Add $($dir.FullName) to PATH to run orbist from your shell."
+    if ($EnrollHome) {
+        & $target --headless enroll --home $EnrollHome "--pin=$Pin"
+        if ($LASTEXITCODE) { throw 'Enrollment failed' }
+    }
     if ($TrustedHome) {
         & $target --headless config apply --repo $TrustedHome --trust --inherit --install-tools
         if ($LASTEXITCODE) { throw 'Orbist home setup failed' }
     }
-    if ($EnrollHome) {
-        & $target --headless enroll --home $EnrollHome --pin $Pin
-        if ($LASTEXITCODE) { throw 'Enrollment failed' }
-    } elseif ($Headless) { $quoted = $target.Replace("'", "''"); Write-Output "Start the coordinator with & '$quoted' --headless coordinator" "Start a worker with & '$quoted' --headless worker --join-file <PAIRING_TOKEN_FILE>" "Pair separately after startup." }
+    if (!$EnrollHome -and $Headless) { $quoted = $target.Replace("'", "''"); Write-Output "Start the coordinator with & '$quoted' --headless coordinator" "Start a worker with & '$quoted' --headless worker --join-file <PAIRING_TOKEN_FILE>" "Pair separately after startup." }
 } finally {
     [Net.ServicePointManager]::SecurityProtocol = $protocol
     if ($stage) { [IO.File]::Delete($stage) }

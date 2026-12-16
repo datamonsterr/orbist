@@ -1452,8 +1452,6 @@ async fn run_enroll(args: EnrollArgs) -> Result<(), RunError> {
     let mut config =
         enroll::PrepareConfig::worker_default(device_name, home_pin.clone(), vec![home_addr]);
     config.requested_role = role;
-    let prepared =
-        enroll::prepare_or_resume(&directory, &config, now()).map_err(io::Error::other)?;
     let key = remote::device_key(&directory)?;
     let own_pin = key.fingerprint()?;
     let home_identity = remote::keyed(&home_pin, "home");
@@ -1467,7 +1465,14 @@ async fn run_enroll(args: EnrollArgs) -> Result<(), RunError> {
         SocketAddr::from(([127, 0, 0, 1], 0)),
     )
     .await?;
-    let mut connection = transport.connect(home_addr, &home_identity).await?;
+    let mut connection = match transport.connect(home_addr, &home_identity).await {
+        Err(NetError::UnknownPeer(_) | NetError::IdentityMismatch { .. }) => {
+            return Err(io::Error::other("home fingerprint mismatch; enrollment refused").into());
+        }
+        result => result?,
+    };
+    let prepared =
+        enroll::prepare_or_resume(&directory, &config, now()).map_err(io::Error::other)?;
     finish_enroll(&directory, &mut connection, prepared, claim, status).await
 }
 

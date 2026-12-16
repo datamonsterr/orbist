@@ -5,6 +5,8 @@ fn track(source: &std::path::Path) {
     for args in [vec!["init", "-q"], vec!["add", "."]] {
         assert!(
             Command::new("git")
+                .env("GIT_ALLOW_PROTOCOL", "https:ssh:file")
+                .env("GIT_TERMINAL_PROMPT", "0")
                 .args(args)
                 .current_dir(source)
                 .status()

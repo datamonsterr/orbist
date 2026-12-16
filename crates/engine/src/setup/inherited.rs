@@ -14,7 +14,7 @@ pub fn approve(
     orbist_trace::event!("home.approve");
     let _lock = deployment::approval_lock(&data.join("deployments")).map_err(|e| e.to_string())?;
     let mut ancestors = Vec::new();
-    if let Some(mut previous) = approved(data, None)? {
+    if let Some((_, mut previous)) = approved(data, None)? {
         ancestors = take_ancestors(&mut previous)?;
         let parent = deployment::input_revision(&previous)?;
         if previous != *files {
@@ -53,10 +53,11 @@ pub fn approve(
     )
 }
 
-fn approved(data: &Path, recipient: Option<&str>) -> Result<Option<home::Files>, String> {
+fn approved(data: &Path, recipient: Option<&str>) -> Result<Option<(u64, home::Files)>, String> {
     orbist_trace::skip!("Local deployment receipts contain private paths and device grants");
-    let Some(mut inputs) = deployment::current(&data.join("deployments"), &data.join(APPROVED))
-        .map_err(|e| e.to_string())?
+    let Some((sequence, mut inputs)) =
+        deployment::current(&data.join("deployments"), &data.join(APPROVED))
+            .map_err(|e| e.to_string())?
     else {
         return Ok(None);
     };
@@ -67,21 +68,46 @@ fn approved(data: &Path, recipient: Option<&str>) -> Result<Option<home::Files>,
             return Err("home access denied".into());
         }
     }
-    Ok(Some(inputs))
+    Ok(Some((sequence, inputs)))
 }
 
-pub fn shared(data: &Path, fingerprint: &str) -> Result<BTreeMap<String, String>, String> {
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Shared {
+    pub sequence: u64,
+    pub files: BTreeMap<String, String>,
+}
+
+pub fn shared(data: &Path, fingerprint: &str) -> Result<Shared, String> {
     orbist_trace::skip!("Never log approved configuration or recipient fingerprints");
-    approved(data, Some(fingerprint))?
-        .ok_or("no approved home")?
+    let (sequence, inputs) = approved(data, Some(fingerprint))?.ok_or("no approved home")?;
+    let files = inputs
         .into_iter()
         .map(|(path, bytes)| {
-            Ok((
-                path,
-                String::from_utf8(bytes).map_err(|_| "invalid asset encoding")?,
-            ))
+            String::from_utf8(bytes)
+                .map(|text| (path, text))
+                .map_err(|_| "invalid asset encoding")
         })
-        .collect()
+        .collect::<Result<_, _>>()?;
+    Ok(Shared { sequence, files })
+}
+
+pub fn receive<T>(
+    data: &Path,
+    peer: &str,
+    snapshot: Shared,
+    apply: impl FnOnce(&Path, Vec<String>) -> Result<T, String>,
+) -> Result<T, String> {
+    orbist_trace::skip!("Refuse replay before evaluating tools or changing managed accounts");
+    let _guard = deployment::accept(data, peer, &snapshot).map_err(|e| e.to_string())?;
+    let (root, ancestors) = unpack(
+        snapshot
+            .files
+            .into_iter()
+            .map(|(name, text)| (name, text.into_bytes()))
+            .collect(),
+    )?;
+    apply(root.path(), ancestors)
 }
 
 fn take_ancestors(files: &mut home::Files) -> Result<Vec<String>, String> {
@@ -119,7 +145,7 @@ pub fn inspect(
     action: &str,
 ) -> Result<Option<serde_json::Value>, String> {
     orbist_trace::skip!("Only configured homes generate a deployment event");
-    let Some(mut inputs) = approved(data, None)? else {
+    let Some((_, mut inputs)) = approved(data, None)? else {
         return Ok(None);
     };
     inputs.remove(ANCESTORS);
@@ -149,7 +175,7 @@ pub(crate) fn bank(data: &Path, account: &str) -> Option<orbist_system1::Bank> {
     if account.contains('/') || deployment::validate(account).is_err() {
         return None;
     }
-    let files = deployment::current(
+    let (_, files) = deployment::current(
         &data.join("deployments"),
         &data.join("logins").join(account),
     )

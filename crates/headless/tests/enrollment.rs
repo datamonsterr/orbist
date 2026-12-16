@@ -908,25 +908,26 @@ fn an_oversized_token_file_is_refused() -> anyhow::Result<()> {
 }
 
 #[test]
-fn enroll_command_refuses_a_home_that_does_not_match_the_pin() -> anyhow::Result<()> {
+fn installer_checks_the_home_tls_pin_before_saving_or_applying() -> anyhow::Result<()> {
     let dir = tempfile::tempdir()?;
     let state = dir.path().join("home");
+    let pin = orbist_headless::desktop_key(&state)?;
     let mut command = headless();
     command
         .args(["coordinator", "--node", "lan", "--name", "desk"])
         .args(["--bind", "127.0.0.1", "--port", "0", "--state"])
-        .arg(&state)
+        .arg(state)
         .arg("--confine-programs")
         .arg(dir.path())
         .args(["--enroll-listen", "127.0.0.1:0"]);
     let home = start(command);
-    let address = home.line_starting("enroll ");
-    let impostor = orbist_headless::desktop_key(&dir.path().join("impostor"))?;
-    let refused = headless()
-        .args(["enroll", "--home", &address, "--pin", &impostor, "--state"])
-        .arg(dir.path().join("worker"))
-        .output()?;
-    assert!(!refused.status.success(), "{refused:?}");
-    assert!(!String::from_utf8_lossy(&refused.stdout).contains("enrolled"));
+    let status = Command::new(if cfg!(windows) { "python" } else { "python3" })
+        .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+        .args(["-B", "scripts/install_test.py", "PinnedEnrollment"])
+        .env("ORBIST_TEST_BINARY", env!("CARGO_BIN_EXE_orbist-headless"))
+        .env("ORBIST_TEST_ADDRESS", home.line_starting("enroll "))
+        .env("ORBIST_TEST_PIN", pin)
+        .status()?;
+    assert!(status.success(), "installer TLS check failed with {status}");
     Ok(())
 }

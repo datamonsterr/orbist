@@ -163,7 +163,11 @@ impl Options {
                 let result = crate::remote::pull_home(&data)
                     .await
                     .map_err(|e| e.to_string())
-                    .and_then(|files| self.sync(files));
+                    .and_then(|(peer, snapshot)| {
+                        inherited::receive(&data, &peer, snapshot, |root, history| {
+                            self.reconcile(root, Some(history))
+                        })
+                    });
                 if self.once {
                     return result;
                 }
@@ -183,12 +187,14 @@ impl Options {
         self.reconcile(&self.repo, None)
     }
 
-    fn sync(&self, files: std::collections::BTreeMap<String, String>) -> Result<Value, String> {
+    #[cfg(test)]
+    fn sync(&self, shared: inherited::Shared) -> Result<Value, String> {
         orbist_trace::skip!(
             "The receiver checks history against captured inputs before provisioning"
         );
         let (root, ancestors) = inherited::unpack(
-            files
+            shared
+                .files
                 .into_iter()
                 .map(|(name, text)| (name, text.into_bytes()))
                 .collect(),
@@ -323,7 +329,7 @@ mod tests {
         };
         let sync = options(&[])?;
         let mut first = approve(&source, "first")?;
-        first.retain(|path, _| path == ".orbist/config.toml");
+        first.files.retain(|path, _| path == ".orbist/config.toml");
         sync.sync(first.clone())?;
         sync.sync(first.clone())?;
         approve(&source, "second")?;
@@ -350,9 +356,9 @@ mod tests {
                 .contains("third")
         );
         let mut replay = approve(&source, "fourth")?;
-        replay.insert(
+        replay.files.insert(
             ".orbist/config.toml".into(),
-            first[".orbist/config.toml"].clone(),
+            first.files[".orbist/config.toml"].clone(),
         );
         assert!(
             sync.sync(replay)

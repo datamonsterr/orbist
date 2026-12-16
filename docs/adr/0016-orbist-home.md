@@ -20,6 +20,8 @@ A second writable sync store needs cross-store conflict resolution and weakens r
 
 Offline operation requires retained snapshots and separate release and application records. Rollback restores local managed files and leaves Git history intact. A permanent reversal uses a reviewed revert. A changed user file blocks replacement. Imported scripts remain inert until separately authorized.
 
-## Trust scope
+Anyone who can push to the home's `main` controls the executables used by managed accounts following that branch. Hooks and MCP commands resolve through `PATH`. Review the effective configuration and assets before authorizing `follow` or `sync` with `--trust`. That authorization covers future revisions. The CLI uses separate `--inherit` and `--install-tools` flags. The installer's `--trusted-home` enables both.
 
-`--trusted-home` and `--trust` grant executables in one step. That covers hooks, MCP servers and tool installs resolved through `PATH`. The grant also covers every later follow or sync revision. Anyone who can push to the home's `main` controls hooks and MCP for every managed account, so protect that branch like a release branch. The agy SHA-512 comes from the same vendor manifest as the download. It detects corruption only and does not defend against a compromised vendor.
+The receiver records the highest sequence and content digest per authenticated home before provisioning. It rejects older sequences, different content at the same sequence and unsequenced replies. Identical retries allow recovery after a failed apply. Local rollback leaves this record intact. A compromised publisher can still assign a higher sequence to malicious content.
+
+Approved snapshots and receipts contain plaintext configuration. Unix uses private directories and files. Windows inherits the parent ACL, so use a private state directory. Keep credentials in the credential store. The Antigravity archive digest detects corruption. The vendor supplies both the URL and SHA-512 digest, so a compromised vendor could replace both.

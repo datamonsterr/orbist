@@ -22,6 +22,8 @@ struct Snapshot {
 
 #[derive(Default, Serialize, Deserialize)]
 struct History {
+    #[serde(default)]
+    sequence: u64,
     current: Snapshot,
     previous: Option<Snapshot>,
     paused: Option<String>,
@@ -154,6 +156,14 @@ fn commit(
     if history.current == *target && plan.changes.is_empty() && history.pending.is_none() {
         return Ok(());
     }
+    if history.current != *target {
+        let previous = history
+            .sequence
+            .max(u64::from(!history.current.revision.is_empty()));
+        history.sequence = previous
+            .checked_add(1)
+            .ok_or_else(|| io::Error::other("deployment sequence exhausted"))?;
+    }
     if history.pending.is_none() {
         history.pending = Some(target.clone());
         history.save(receipt)?;
@@ -176,7 +186,7 @@ fn commit(
     history.save(receipt)
 }
 
-pub(super) fn current(store: &Path, home: &Path) -> io::Result<Option<BTreeMap<String, Vec<u8>>>> {
+pub(super) fn current(store: &Path, home: &Path) -> io::Result<Option<(u64, super::home::Files)>> {
     orbist_trace::skip!("Verified snapshot read for managed account inheritance");
     let home = directory(home, false)?;
     let state = directory(&store.join("deploy"), false)?;
@@ -194,7 +204,42 @@ pub(super) fn current(store: &Path, home: &Path) -> io::Result<Option<BTreeMap<S
         validate(&name)?;
         files.insert(name, verified(&object(&objects, &hash)?, &hash)?);
     }
-    Ok(Some(files))
+    if history.pending.is_some() {
+        return Err(io::Error::other("home approval interrupted"));
+    }
+    Ok(Some((history.sequence.max(1), files)))
+}
+
+pub(super) fn accept(
+    data: &Path,
+    peer: &str,
+    snapshot: &super::inherited::Shared,
+) -> io::Result<fs::File> {
+    orbist_trace::skip!("Serializes one peer’s sequence check with the full apply operation");
+    if peer.is_empty() || snapshot.sequence == 0 {
+        return Err(io::Error::other("missing home identity or sequence"));
+    }
+    let folder = directory(
+        &data.join("deployments/sync").join(digest(peer.as_bytes())),
+        true,
+    )?;
+    let guard = storage::lock(&folder)?;
+    let path = folder.join("accepted.json");
+    let stamp = (
+        snapshot.sequence,
+        digest(&serde_json::to_vec(&snapshot.files)?),
+    );
+    if regular(&path)? {
+        let last: (u64, String) = serde_json::from_slice(&fs::read(&path)?)?;
+        if stamp == last {
+            return Ok(guard);
+        }
+        if stamp.0 <= last.0 {
+            return Err(io::Error::other("stale or conflicting home snapshot"));
+        }
+    }
+    storage::write(&path, &serde_json::to_vec(&stamp)?, false)?;
+    Ok(guard)
 }
 
 pub(super) fn approval_lock(store: &Path) -> io::Result<fs::File> {

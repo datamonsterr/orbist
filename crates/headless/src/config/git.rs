@@ -5,22 +5,15 @@ use std::{fs, path::Path, process::Command, thread, time::Duration};
 #[cfg(test)]
 const ENTRY: &str = ".orbist/config.toml";
 
-fn builder(root: &Path, program: &str, args: &[&str]) -> Command {
-    orbist_trace::skip!("Builds a process description and records nothing");
-    let mut process = Command::new(program);
-    process
-        .args(args)
-        .current_dir(root)
-        .env("GIT_ALLOW_PROTOCOL", "https:ssh:file")
-        .env("GIT_TERMINAL_PROMPT", "0");
-    process
-}
-
 fn command(root: &Path, program: &str, args: &[&str]) -> Result<String, String> {
     orbist_trace::skip!(
         "Git and GitHub arguments and output can include private repository details"
     );
-    let output = builder(root, program, args)
+    let output = Command::new(program)
+        .args(args)
+        .current_dir(root)
+        .env("GIT_ALLOW_PROTOCOL", "https:ssh:file")
+        .env("GIT_TERMINAL_PROMPT", "0")
         .output()
         .map_err(|e| e.to_string())?;
     if !output.status.success() {
@@ -169,28 +162,35 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_invocation_restricts_protocols_and_prompts() {
-        let process = builder(Path::new("."), "git", &["fetch"]);
-        let envs: Vec<_> = process.get_envs().collect();
-        for (key, value) in [
-            ("GIT_ALLOW_PROTOCOL", "https:ssh:file"),
-            ("GIT_TERMINAL_PROMPT", "0"),
-        ] {
-            assert!(
-                envs.iter()
-                    .any(|(k, v)| *k == key && *v == Some(std::ffi::OsStr::new(value))),
-                "{key}"
-            );
-        }
-    }
-
-    #[test]
     fn clone_from_a_disallowed_protocol_is_refused() -> Result<(), String> {
         let tree = tempfile::tempdir().map_err(|e| e.to_string())?;
         let marker = tree.path().join("ran");
         let url = format!("ext::sh -c touch% {}", marker.display());
         assert!(checkout(tree.path(), &url).is_err());
         assert!(!marker.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn follow_rejects_unapproved_transport_before_connecting() -> Result<(), String> {
+        let tree = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let root = tree.path();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let origin = format!("git://{}/home", listener.local_addr().unwrap());
+        command(root, "git", &["init", "-b", "main"])?;
+        command(root, "git", &["remote", "add", "origin", &origin])?;
+        let result = std::thread::scope(|scope| {
+            let task = scope.spawn(|| follow(root, true, |_| Ok(Value::Null)));
+            while !task.is_finished() {
+                if listener.accept().is_ok() {
+                    return false;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            task.join().unwrap().is_err()
+        });
+        assert!(result);
         Ok(())
     }
 

@@ -1,0 +1,29 @@
+{
+  "entries": [
+    {
+      "id": "mobile-project-conversation",
+      "kind": "feature",
+      "area": "mobile",
+      "title": "Pick up a project on your phone",
+      "body": "Filter the workspace by project. Your draft stays with that project while you switch. Search the conversation you’ve loaded, read earlier rounds and open waiting questions on Home.",
+      "docsPages": []
+    },
+    {
+      "id": "mobile-pending-asks",
+      "kind": "feature",
+      "area": "mobile",
+      "title": "Queue a request while offline",
+      "body": "On a supported coordinator, choose Queue to send text when your phone reconnects to the same computer. Photos stay in your draft. If delivery is uncertain, retry the same request from Conversation.",
+      "docsPages": []
+    },
+    {
+      "id": "mobile-task-progress",
+      "kind": "improvement",
+      "area": "mobile",
+      "title": "Follow work from the task record",
+      "body": "Search for a task and open its record. On a supported coordinator, steer or stop running work and continue an interrupted task.",
+      "docsPages": []
+    }
+  ],
+  "exclusions": []
+}

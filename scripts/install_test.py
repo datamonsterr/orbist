@@ -195,7 +195,7 @@ class CleanHost(Installer):
     def test_enrollment_refusal_fails_the_install(self):
         body = (
             b'#!/bin/sh\nprintf "%s\\n" "$@" >> "$HOME/calls"\n'
-            b'case "$*" in *"--pin wrong"*) echo "home identity pin mismatch" >&2; exit 1;; esac\n'
+            b'case "$*" in *"--pin=wrong"*) echo "home identity pin mismatch" >&2; exit 1;; esac\n'
         )
         manifest = self.manifest(self.release(body))
         args = ("--yes", "--enroll-home", "127.0.0.1:1201", "--pin", "wrong")
@@ -205,7 +205,7 @@ class CleanHost(Installer):
         for success in ("Enrolled", "enrolled", "Start the coordinator", "Start a worker"):
             self.assertNotIn(success, result.stdout)
         self.assertEqual((self.root / "calls").read_text().splitlines(), [
-            "--headless", "enroll", "--home", "127.0.0.1:1201", "--pin", "wrong",
+            "--headless", "enroll", "--home", "127.0.0.1:1201", "--pin=wrong",
         ])
 
     def test_consent(self):

@@ -908,7 +908,7 @@ struct PhoneActivity: View {
                 if let openTask, task(key) != nil {
                     Button(key) { openTask(key) }.buttonStyle(.plain)
                         .font(PhoneFont.micro).foregroundStyle(PhoneTheme.muted).underline()
-                        .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle()).fixedSize()
+                        .frame(minWidth: 44, minHeight: 44, alignment: .leading).contentShape(Rectangle()).fixedSize()
                         .accessibilityHint(PhoneMessages.phoneActivityOpenTaskHint()).accessibilityIdentifier("activity-key")
                 } else {
                     Text(key).font(PhoneFont.micro).foregroundStyle(PhoneTheme.muted).fixedSize()

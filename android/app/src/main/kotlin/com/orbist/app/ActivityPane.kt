@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -114,23 +113,12 @@ fun ActivityPane(session: PhoneSession, focus: ProjectFocus, frosted: Boolean, o
                     Box(Modifier.size(6.dp).background(tone(line.kind), CircleShape))
                     line.taskKey?.let { key ->
                         val opens = taskOf(key) != null || board?.closedLeftOut != null
-                        if (opens) {
-                            Box(
-                                Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                                    .testTag("activity-key")
-                                    .clickable(role = Role.Button) { openKey(key) }
-                                    .semantics { stateDescription = PhoneMessages.`phoneActivityOpenTaskHint`() },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    key,
-                                    style = PhoneFonts.micro.copy(textDecoration = TextDecoration.Underline),
-                                    color = palette.muted,
-                                )
-                            }
-                        } else {
-                            Text(key, style = PhoneFonts.micro, color = palette.muted)
-                        }
+                        Text(
+                            key, style = PhoneFonts.micro.copy(textDecoration = if (opens) TextDecoration.Underline else null),
+                            color = palette.muted,
+                            modifier = if (opens) Modifier.clickable(role = Role.Button) { openKey(key) }
+                                .semantics { stateDescription = PhoneMessages.`phoneActivityOpenTaskHint`() }.testTag("activity-key") else Modifier,
+                        )
                     }
                     Text(line.text, style = PhoneFonts.callout, color = palette.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f).testTag("activity-text"))

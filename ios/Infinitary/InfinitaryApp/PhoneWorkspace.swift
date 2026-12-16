@@ -907,7 +907,8 @@ struct PhoneActivity: View {
             if let key = line.taskKey {
                 if let openTask, task(key) != nil {
                     Button(key) { openTask(key) }.buttonStyle(.plain)
-                        .font(PhoneFont.micro).foregroundStyle(PhoneTheme.muted).underline().fixedSize()
+                        .font(PhoneFont.micro).foregroundStyle(PhoneTheme.muted).underline()
+                        .frame(minWidth: 44, minHeight: 44, alignment: .leading).contentShape(Rectangle()).fixedSize()
                         .accessibilityHint(PhoneMessages.phoneActivityOpenTaskHint()).accessibilityIdentifier("activity-key")
                 } else {
                     Text(key).font(PhoneFont.micro).foregroundStyle(PhoneTheme.muted).fixedSize()
@@ -919,7 +920,7 @@ struct PhoneActivity: View {
             Text(Self.age(line.at, now: now)).font(PhoneFont.micro).foregroundStyle(PhoneTheme.muted)
                 .fixedSize().accessibilityLabel(Self.exactTime(line.at))
         }
-        .padding(.vertical, 6)
+        .frame(minHeight: 44)
         .accessibilityElement(children: .contain)
     }
 

@@ -47,7 +47,7 @@ class RoundTests(unittest.TestCase):
         self.assertFalse(common([failed, {**failed, "steps": [first, first]}]))
 
 
-    def run_round(self, client, commands, *args):
+    def run_round(self, client, commands, *args, expected_exit=1):
         script = Path(__file__).resolve().parents[1] / "scripts" / "run-round"
         main = runpy.run_path(str(script))["main"]
         readiness = {
@@ -64,7 +64,7 @@ class RoundTests(unittest.TestCase):
             mock.patch("sys.stderr", new_callable=io.StringIO) as log,
             mock.patch("sys.stdout", new_callable=io.StringIO) as output,
         ):
-            self.assertEqual(main(["--branch", "test", "--source", tmp, "--tier", "containers", *args]), 1)
+            self.assertEqual(main(["--branch", "test", "--source", tmp, "--tier", "containers", *args]), expected_exit)
 
             result = json.loads(Path(json.loads(output.getvalue())["round_json"]).read_text())
             return result, log.getvalue()
@@ -430,10 +430,7 @@ class RoundTests(unittest.TestCase):
         self.assertEqual(j09_standby["ready_regex"], "listening ")
         self.assertEqual(j09_standby["expect"]["stdout_contains"], ["listening "])
 
-    def test_j01b_records_python3_product_candidate_without_blocking_other_journeys(self):
-        root = Path(__file__).resolve().parents[1]
-        sys.path.insert(0, str(root / "scripts"))
-        from lib.hosts_client import HostCommandError
+    def test_j01b_installs_local_release_without_python(self):
         commands = {
             "orbist": {"options": ["--snapshot", "--version"]},
             "{headless}": {"options": ["--version"]},
@@ -444,43 +441,19 @@ class RoundTests(unittest.TestCase):
         client.serve_release.return_value = {"manifest_url": "https://example/manifest.json"}
         client.collect_logs.return_value = {"exit_code": 0, "ok": True}
 
-        def install_side_effect(host, manifest_url, scp_dir=None):
-            if host in ("s1", "s2"):
-                message = (
-                    "Install Python 3 to read the manifest and archive. "
-                    "On Debian or Ubuntu, run: sudo apt-get install -y python3\n"
-                    "Then rerun the installer."
-                )
-                raise HostCommandError(
-                    message,
-                    exit_code=1,
-                    stderr=message,
-                    failure_class="product",
-                )
-            return {"installed": ["orbist"]}
-
-        client.install.side_effect = install_side_effect
+        client.install.return_value = {"installed": ["orbist"]}
         client.exec.return_value = {"exit_code": 0, "stdout": "orbist 0.1.0\n\tlibc.so.6 => /lib/libc.so.6\n", "stderr": ""}
 
-        result, _ = self.run_round(client, commands, "--only", "J01b,J01")
+        result, _ = self.run_round(client, commands, "--only", "J01b,J01", expected_exit=0)
         # J01 still ran and passed across all 3 rotations
         j01_runs = [j for j in result["journeys"] if j["id"] == "J01"]
         self.assertEqual(len(j01_runs), 3)
         self.assertTrue(all(j["status"] == "pass" for j in j01_runs))
         stock = next(j for j in result["journeys"] if j["id"] == "J01b")
-        stderr = stock["steps"][0]["stderr"]
-        self.assertIn("Install Python 3", stderr)
-        self.assertIn("apt-get install -y python3", stderr)
-        # Deduplicated product finding candidate recorded for J01b
-        cand, = result["finding_candidates"]
-        self.assertEqual(cand["failure_class"], "product")
-        self.assertEqual(cand["case"], "N08")
-        self.assertTrue(cand["needs_decision"])
-        self.assertEqual(
-            cand["title"],
-            "install.sh requires Python 3 to parse the manifest; minimal servers lack it",
-        )
-        self.assertEqual(cand["journey_id"], "J01b")
+        self.assertEqual(stock["status"], "pass", stock)
+        for host in ("s1", "s2"):
+            client.install.assert_any_call(host, "https://example/manifest.json", scp_dir=None)
+        self.assertFalse(result.get("finding_candidates"))
 
     def test_build_release_discovers_and_builds_headless_or_skips_with_note(self):
         script = Path(__file__).resolve().parents[1] / "scripts" / "run-round"

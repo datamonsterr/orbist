@@ -38,6 +38,11 @@ class ReleaseTest(unittest.TestCase):
         self.assertIn("contents: write", publish)
         self.assertIn("!inputs.dry_run && github.ref_type == 'tag'", publish)
         self.assertIn("--prerelease", publish)
+        manifests = "update-manifest.json update-manifest.txt"
+        self.assertIn("--out dist/update-manifest.json --sidecar-out dist/update-manifest.txt", before)
+        self.assertIn(f"sha256sum orbist-* {manifests} > SHA256SUMS", before)
+        self.assertIn(f"for file in ./*.tar.gz ./*.zip {manifests}; do", publish)
+        self.assertIn(f"SHA256SUMS {manifests}", publish[publish.index("gh release create"):])
         verify = publish[publish.index("current=$(gh api"):publish.index("gh release create")]
         for sha, succeeds in [("reviewed", True), ("moved", False)]:
             result = subprocess.run(["bash", "-e", "-c", 'gh() { echo "$TAG_SHA"; }\n' + verify],

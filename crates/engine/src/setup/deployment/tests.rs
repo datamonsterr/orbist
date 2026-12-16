@@ -110,7 +110,7 @@ fn independent_accounts_only_link_immutable_skills_and_detect_tampering() {
     let skill = "skills/review/SKILL.md";
     let object = fs::read_link(a.join(skill)).unwrap();
     assert_eq!(object, fs::read_link(b.join(skill)).unwrap());
-    assert!(object.starts_with(&store));
+    assert!(object.starts_with(store.canonicalize().unwrap()));
     fs::write(a.join("config.toml"), b"mine").unwrap();
     assert_eq!(fs::read(b.join("config.toml")).unwrap(), b"one");
     fs::remove_file(&object).unwrap();
@@ -167,7 +167,12 @@ fn interrupted_revision_can_return_to_last_applied_without_checkout() {
     let state = store.join("deploy");
     let receipt = state.join(format!(
         "{}.json",
-        digest(home.as_os_str().as_encoded_bytes())
+        digest(
+            directory(&home, false)
+                .unwrap()
+                .as_os_str()
+                .as_encoded_bytes()
+        )
     ));
     let mut history = History::read(&receipt).unwrap();
     let next = Snapshot {

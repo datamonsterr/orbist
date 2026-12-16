@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import base64
 import ipaddress
+import shlex
 from pathlib import Path
 import sys
 from typing import Any
@@ -177,6 +178,8 @@ def _apply_real_fault(host: str, action: str, value: str | None, ttl: int) -> di
         'if [ -n "$IFACE" ]; then tc qdisc del dev "$IFACE" root 2>/dev/null || true; fi'
     )
 
+    clear_quoted = shlex.quote(clear_inner)
+    delayed_quoted = shlex.quote(f"sleep {ttl}; {clear_inner}")
     script = f"""
 set -euo pipefail
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
@@ -222,13 +225,13 @@ else
 fi
 
 if command -v systemd-run >/dev/null 2>&1; then
-    systemd-run --unit="$UNIT" --on-active="{ttl}s" -- /bin/sh -c '{clear_inner}' >/dev/null
+    systemd-run --unit="$UNIT" --on-active="{ttl}s" -- /bin/sh -c {clear_quoted} >/dev/null
     ROLLBACK="systemd-run:${{UNIT}}:{ttl}s"
 elif command -v at >/dev/null 2>&1; then
-    printf '%s\n' '{clear_inner}' | at "now + $(( ( {ttl} + 59 ) / 60 )) minutes" >/dev/null 2>&1
+    printf '%s\n' {clear_quoted} | at "now + $(( ( {ttl} + 59 ) / 60 )) minutes" >/dev/null 2>&1
     ROLLBACK="at:{ttl}s"
 else
-    nohup /bin/sh -c "sleep {ttl}; {clear_inner}" >/dev/null 2>&1 &
+    nohup /bin/sh -c {delayed_quoted} >/dev/null 2>&1 &
     ROLLBACK="nohup-sleep:{ttl}s"
 fi
 echo "$ROLLBACK"

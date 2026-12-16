@@ -87,6 +87,16 @@ impl<S: Durable> Durable for Staged<S> {
         self.inner.record(changes)
     }
 
+    fn confirms_authority(&self, term: u64) -> bool {
+        orbist_trace::skip!("Staged writes cannot confer publication authority");
+        self.inner.confirms_authority(term)
+    }
+
+    fn copy_status(&self) -> (Option<u64>, bool) {
+        orbist_trace::skip!("Read-only replica status for the fleet view");
+        self.inner.copy_status()
+    }
+
     fn authority(&self) -> Option<u64> {
         self.inner.authority()
     }

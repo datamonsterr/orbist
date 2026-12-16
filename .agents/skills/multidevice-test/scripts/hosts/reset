@@ -55,6 +55,7 @@ if id -u "$USER_NAME" >/dev/null 2>&1; then
         pkill -9 -u "$USER_NAME" 2>/dev/null || true
         sleep 0.3
     done
+    find /tmp -maxdepth 1 -type d -name 'orbist-j[0-9]*' -user "$USER_NAME" -exec rm -rf {} + 2>/dev/null || true
     userdel -r -f "$USER_NAME" 2>/dev/null || true
     rm -rf "/home/$USER_NAME" "/run/user/$OLD_UID" "/var/lib/systemd/linger/$USER_NAME" 2>/dev/null || true
 fi
@@ -163,6 +164,14 @@ def reset_thinkbook() -> dict[str, Any]:
     if home.exists():
         shutil.rmtree(home)
     lib.ensure_thinkbook_home()
+    stale_journey_state = 0
+    for state in Path("/tmp").glob("orbist-j[0-9]*"):
+        try:
+            if state.is_dir() and not state.is_symlink() and state.stat().st_uid == os.getuid():
+                shutil.rmtree(state)
+                stale_journey_state += 1
+        except OSError:
+            continue
 
     # Verify no processes remain referencing thinkbook-home
     remaining = 0
@@ -189,6 +198,7 @@ def reset_thinkbook() -> dict[str, Any]:
         "timestamp": lib.utc_now(),
         "isolated_home": str(home),
         "killed_processes": killed,
+        "stale_journey_state_removed": stale_journey_state,
         "processes_count": remaining,
         "ports_count": 0,
         "nft_table_present": False,

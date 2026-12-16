@@ -26,10 +26,13 @@ impl Watchdog {
         peers: &mut [impl Follower],
         elapsed: Duration,
     ) -> Result<Tick, ReplicaError> {
-        let mut replica = replica.lock();
+        let link = replica;
+        let mut replica = link.lock();
         if replica.authority().is_some() {
             self.quiet = Duration::ZERO;
             replica.replicate(peers)?;
+            drop(replica);
+            link.confirm(peers);
             return Ok(Tick::Leading);
         }
         if replica.heard() != self.heard {

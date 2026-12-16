@@ -674,3 +674,253 @@ async fn retirement_preview_abort_and_emergency_revoke_via_fleet_actions() -> Te
     assert!(personal_cloud::emergency_revoke_receipt(&coord, &key_b)?.is_some());
     Ok(())
 }
+
+fn run_detail(coord: &Coordinator, task: &TaskId) -> Result<(RunState, String), Box<dyn Error>> {
+    let run = desktop::runs(coord)?
+        .into_iter()
+        .find(|r| r.task == task.0)
+        .ok_or("missing projected run")?;
+    Ok((run.state, run.detail))
+}
+
+fn store_lease(coord: &mut Coordinator, holder: &str, epoch: u64) -> TestResult {
+    orbist_engine::execution::store_lease(
+        &mut desktop::Journal(coord),
+        &orbist_engine::execution::Lease {
+            account: "acct-1".into(),
+            holder: holder.into(),
+            epoch,
+            bound: false,
+            refreshing: false,
+        },
+    )?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn child_order_inherits_narrowed_grants_and_requires_the_live_account_lease() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("orbist.redb");
+    let repo_dir = dir.path().join("git-proj");
+
+    let network = MemoryNetwork::new();
+    let home_net = network.bind(identity("home"), address(1));
+    let worker_net = network.bind(identity("worker-lease"), address(2));
+    let worker_key = worker_net.local_identity().node_key.clone();
+    let mut device = Device::new(DeviceKey::generate()?, Role::Worker);
+    let mut coord = Coordinator::restore(
+        home_net.local_identity().clone(),
+        home_net.local_address(),
+        Store::open(&db)?,
+    )?;
+
+    let (git_id, repo) = register_git_project(&mut coord, &repo_dir)?;
+    device.accept_offer(coord.issue_offer("worker-lease", Role::Worker, LATER)?);
+    let mut wide = profile_for(git_id.0, &repo);
+    wide.grants = vec!["read".into(), "write".into(), "admin".into()];
+    let prof = vec![wide];
+    let _ = poll_worker(
+        &mut coord,
+        &home_net,
+        &mut device,
+        &worker_net,
+        &poll_with(prof.clone(), 2, 5_000, None),
+        5_000,
+    )
+    .await?;
+
+    let conversation = NavigationTarget::Project(git_id).conversation().0;
+    work::grant(&mut coord, &conversation, "read")?;
+    work::grant(&mut coord, &conversation, "write")?;
+    let parent = submit_task(&mut coord, git_id, "req-parent", "plan")?;
+    let child = submit_task(&mut coord, git_id, "req-child", "split")?;
+    let grandchild = submit_task(&mut coord, git_id, "req-grandchild", "leaf")?;
+    desktop::fleet::delegate(&mut coord, &parent.0, &child.0)?;
+    desktop::fleet::delegate(&mut coord, &child.0, &grandchild.0)?;
+    work::grant(&mut coord, &conversation, "admin")?;
+
+    store_lease(&mut coord, "node-elsewhere", 3)?;
+    desktop::queue_run(&mut coord, &grandchild.0)?;
+    let programs = Programs::none();
+    let _ = desktop::prepare_runs(&mut coord, setup_empty(dir.path(), &programs))?;
+    assert!(coord.assignments().next().is_none());
+    let (state, detail) = run_detail(&coord, &grandchild)?;
+    assert_eq!(state, RunState::Waiting);
+    assert!(detail.contains("No eligible worker"), "{detail}");
+
+    desktop::fleet::set_placement(
+        &mut coord,
+        git_id,
+        &Placement::Worker(worker_key.clone()),
+        5_000,
+    )?;
+    let _ = desktop::prepare_runs(&mut coord, setup_empty(dir.path(), &programs))?;
+    assert!(coord.assignments().next().is_none());
+    let (_, detail) = run_detail(&coord, &grandchild)?;
+    assert!(detail.contains("account lease"), "{detail}");
+
+    store_lease(&mut coord, &worker_key.0, 4)?;
+    let _ = desktop::prepare_runs(&mut coord, setup_empty(dir.path(), &programs))?;
+    let batch = poll_worker(
+        &mut coord,
+        &home_net,
+        &mut device,
+        &worker_net,
+        &poll_with(prof, 2, 6_000, None),
+        6_000,
+    )
+    .await?;
+    let order = batch.order.ok_or("expected grandchild order")?;
+    assert_eq!(order.attempt.task_id, grandchild);
+    assert_eq!(order.origin, child.0);
+    assert_eq!(order.profile.grants, vec!["read".to_owned(), "write".to_owned()]);
+    assert_eq!(order.profile.account, "acct-1");
+    Ok(())
+}
+
+async fn start_delivered(
+    coord: &mut Coordinator,
+    nets: (&MemoryTransport, &MemoryTransport),
+    device: &mut Device,
+    prof: &[Profile],
+    repo_dir: &Path,
+    at_ms: u64,
+) -> Result<Order, Box<dyn Error>> {
+    let (home_net, worker_net) = nets;
+    let batch = poll_worker(
+        coord,
+        home_net,
+        device,
+        worker_net,
+        &poll_with(prof.to_vec(), 2, at_ms, None),
+        at_ms,
+    )
+    .await?;
+    let order = batch.order.ok_or("expected order")?;
+    let started = make_event(
+        &order,
+        1,
+        Status::Started,
+        "working",
+        Some(started_stamp(repo_dir)),
+        0,
+    );
+    let _ = poll_worker(
+        coord,
+        home_net,
+        device,
+        worker_net,
+        &poll_with(prof.to_vec(), 2, at_ms + 100, Some(started)),
+        at_ms + 100,
+    )
+    .await?;
+    Ok(order)
+}
+
+#[tokio::test]
+async fn subtree_stop_survives_offline_worker_and_restart_and_cancels_pending_descendants()
+-> TestResult {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("orbist.redb");
+    let repo_dir = dir.path().join("git-proj");
+
+    let network = MemoryNetwork::new();
+    let home_net = network.bind(identity("home"), address(1));
+    let worker_net = network.bind(identity("worker-tree"), address(2));
+    let mut device = Device::new(DeviceKey::generate()?, Role::Worker);
+    let mut coord = Coordinator::restore(
+        home_net.local_identity().clone(),
+        home_net.local_address(),
+        Store::open(&db)?,
+    )?;
+
+    let (git_id, repo) = register_git_project(&mut coord, &repo_dir)?;
+    device.accept_offer(coord.issue_offer("worker-tree", Role::Worker, LATER)?);
+    let prof = vec![profile_for(git_id.0, &repo)];
+    let _ = poll_worker(
+        &mut coord,
+        &home_net,
+        &mut device,
+        &worker_net,
+        &poll_with(prof.clone(), 2, 5_000, None),
+        5_000,
+    )
+    .await?;
+
+    let parent = submit_task(&mut coord, git_id, "req-root", "plan")?;
+    let running = submit_task(&mut coord, git_id, "req-running", "sub one")?;
+    let pending = submit_task(&mut coord, git_id, "req-pending", "sub two")?;
+    let unrelated = submit_task(&mut coord, git_id, "req-other", "other")?;
+    desktop::fleet::delegate(&mut coord, &parent.0, &running.0)?;
+    desktop::fleet::delegate(&mut coord, &running.0, &pending.0)?;
+
+    let programs = Programs::none();
+    desktop::queue_run(&mut coord, &parent.0)?;
+    let _ = desktop::prepare_runs(&mut coord, setup_empty(dir.path(), &programs))?;
+    let nets = (&home_net, &worker_net);
+    let root = start_delivered(&mut coord, nets, &mut device, &prof, &repo_dir, 6_000).await?;
+    desktop::queue_run(&mut coord, &running.0)?;
+    let _ = desktop::prepare_runs(&mut coord, setup_empty(dir.path(), &programs))?;
+    let child = start_delivered(&mut coord, nets, &mut device, &prof, &repo_dir, 6_500).await?;
+    assert_eq!(child.attempt.task_id, running);
+
+    desktop::queue_run(&mut coord, &pending.0)?;
+    desktop::queue_run(&mut coord, &unrelated.0)?;
+    let _ = desktop::prepare_runs(&mut coord, setup_empty(dir.path(), &programs))?;
+    assert_eq!(run_detail(&coord, &pending)?.0, RunState::Waiting);
+
+    desktop::fleet::apply(
+        &mut coord,
+        &Action::StopTree {
+            attempt: root.attempt.clone(),
+        },
+        7_000,
+    )?;
+    assert!(run_detail(&coord, &parent)?.1.contains("Stop requested"));
+    assert!(run_detail(&coord, &running)?.1.contains("Stop requested"));
+    let (state, detail) = run_detail(&coord, &pending)?;
+    assert_eq!(state, RunState::Failed);
+    assert!(detail.contains("Stopped with its parent"), "{detail}");
+    assert_eq!(run_detail(&coord, &unrelated)?.0, RunState::Waiting);
+
+    drop(coord);
+    let mut coord = Coordinator::restore(
+        home_net.local_identity().clone(),
+        home_net.local_address(),
+        Store::open(&db)?,
+    )?;
+    let batch = poll_worker(
+        &mut coord,
+        &home_net,
+        &mut device,
+        &worker_net,
+        &poll_with(prof.clone(), 0, 9_000, None),
+        9_000,
+    )
+    .await?;
+    let mut stops = batch.stops.clone();
+    stops.sort_by(|a, b| a.task_id.0.cmp(&b.task_id.0));
+    let mut expected = vec![root.attempt.clone(), child.attempt.clone()];
+    expected.sort_by(|a, b| a.task_id.0.cmp(&b.task_id.0));
+    assert_eq!(stops, expected);
+    assert!(batch.order.is_none());
+
+    for (at, order) in [(9_500, &root), (9_600, &child)] {
+        let cancelled = make_event(order, 2, Status::Cancelled, "stopped", None, 0);
+        let _ = poll_worker(
+            &mut coord,
+            &home_net,
+            &mut device,
+            &worker_net,
+            &poll_with(prof.clone(), 2, at, Some(cancelled)),
+            at,
+        )
+        .await?;
+    }
+    let _ = desktop::prepare_runs(&mut coord, setup_empty(dir.path(), &programs))?;
+    assert!(run_detail(&coord, &parent)?.1.contains("Stopped"));
+    assert!(run_detail(&coord, &running)?.1.contains("Stopped"));
+    assert!(!coord.assignments().any(|(a, _)| a.task_id == pending));
+    assert_eq!(run_detail(&coord, &pending)?.0, RunState::Failed);
+    Ok(())
+}

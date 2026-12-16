@@ -45,11 +45,11 @@ import com.orbist.kit.SshHostKey
 import com.orbist.kit.SshJoin
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -82,6 +82,7 @@ class PhoneHome(
     /** The system's question before a Secrets approval is signed or a computer that keeps a copy takes over. */
     val prompt: ApprovalPrompt = ApprovalPrompt(),
     private val approvals: ApprovalKeys = KeystoreApprovalKeys(context, prompt),
+    private val phonePinSource: (() -> String)? = null,
 ) {
     sealed interface Screen {
         /** The first screen; while a computer is kept it is the way to add another, and Cancel returns to that computer. */
@@ -140,10 +141,23 @@ class PhoneHome(
     private val sessions = mutableMapOf<String, PhoneSession>()
     private val draftStores = java.util.IdentityHashMap<PhoneSession, MessageDraftStore>()
     private val outboxStore = PhoneOutboxStore(File(context.noBackupFilesDir, "outbox"))
-    private val phonePinDeferred: Deferred<String?> = scope.async(Dispatchers.IO) {
-        runCatching { PhonePin.of(keys.certificate) }.getOrNull()
-    }
+    private val phonePinMutex = Mutex()
+    @Volatile private var cachedPhonePin: String? = null
     private val outboxes = MutableStateFlow<Map<String, PhoneOutboxCoordinator>>(emptyMap())
+
+    private suspend fun derivePhonePinOrNull(): String? {
+        cachedPhonePin?.let { return it }
+        return phonePinMutex.withLock {
+            cachedPhonePin?.let { return@withLock it }
+            val derived = withContext(Dispatchers.IO) {
+                runCatching { phonePinSource?.invoke() ?: PhonePin.of(keys.certificate) }.getOrNull()
+            }
+            if (!derived.isNullOrBlank()) {
+                cachedPhonePin = derived
+            }
+            derived
+        }
+    }
 
     fun outbox(session: PhoneSession): PhoneOutboxCoordinator? =
         if (session.isSample) null else outboxes.value[session.mac.value.pin]
@@ -159,7 +173,7 @@ class PhoneHome(
             return
         }
         scope.launch {
-            val phonePin = phonePinDeferred.await() ?: return@launch
+            val phonePin = derivePhonePinOrNull() ?: return@launch
             val current = outboxes.value[mac.pin]
             val coordinator = current ?: PhoneOutboxCoordinator(
                 PhoneOutbox(mac.pin, phonePin, outboxStore),
@@ -177,7 +191,9 @@ class PhoneHome(
             outboxes.value = outboxes.value - pin
             coordinator.purge()
         } else {
-            val phonePin = phonePinDeferred.await() ?: return
+            val outboxDir = File(context.noBackupFilesDir, "outbox")
+            if (!outboxDir.exists()) return
+            val phonePin = derivePhonePinOrNull() ?: return
             runCatching { outboxStore.delete(pin, phonePin) }
         }
     }
@@ -271,9 +287,12 @@ class PhoneHome(
      * Shows the kept computer's session, made the first time it shows, and lets go of the one shown before: its
      * connection closes, and its drafts and cards wait in its session for the next time it shows.
      */
+    internal fun openPairedForTest(mac: JoinedMac) = open(mac)
+
     private fun open(mac: JoinedMac) {
         (_screen.value as? Screen.Joined)?.session?.takeIf { it.mac.value.pin != mac.pin }?.let { it.stop(); alerts?.pushes?.left() }
         val session = sessions.getOrPut(mac.pin) { session(mac) }
+        ensureOutbox(mac, session)
         // A sign-in waiting on another computer ends with that computer's connection.
         if (google?.first !== session) closeGoogle()
         _screen.value = Screen.Joined(session)

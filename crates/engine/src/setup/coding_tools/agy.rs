@@ -26,6 +26,7 @@ impl Release {
         if !self
             .url
             .starts_with("https://storage.googleapis.com/antigravity-public/antigravity-cli/")
+            || self.url.split(['/', '\\']).any(|part| part == "..")
             || semver::Version::parse(&self.version).is_err()
             || (pin != "latest" && pin != self.version)
         {

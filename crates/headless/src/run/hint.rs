@@ -6,12 +6,12 @@ const DUPLICATE_ENROLLMENT: &str = ". To resume, restart the worker with the sam
 pub(super) fn session_hint(error: &SessionError) -> &'static str {
     orbist_trace::skip!("Pure text lookup for an error the caller already reports");
     match error {
-        SessionError::Refused(reason) => refusal_hint(reason).unwrap_or(""),
+        SessionError::Refused(reason) => refusal_hint(*reason).unwrap_or(""),
         _ => "",
     }
 }
 
-fn refusal_hint(reason: &Refusal) -> Option<&'static str> {
+fn refusal_hint(reason: Refusal) -> Option<&'static str> {
     orbist_trace::skip!("Pure text lookup for an error the caller already reports");
     match reason {
         Refusal::DuplicateEnrollment => Some(DUPLICATE_ENROLLMENT),

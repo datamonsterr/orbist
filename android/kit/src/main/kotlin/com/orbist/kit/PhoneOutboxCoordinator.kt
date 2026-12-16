@@ -132,6 +132,19 @@ class PhoneOutboxCoordinator(
         return result
     }
 
+    /**
+     * Runs [enqueue] on the coordinator's own [scope] so a UI disposal (sheet close, tab switch, rotation)
+     * cannot cancel an in-flight durable write or leave the draft unlocked.
+     */
+    fun launchEnqueue(
+        text: String,
+        targetScope: OutboxScope,
+        onComplete: suspend (EnqueueResult) -> Unit,
+    ): Job = scope.launch {
+        val result = enqueue(text, targetScope)
+        onComplete(result)
+    }
+
     suspend fun retry(entryId: String, session: PhoneSession): BeginSendResult {
         return sendMutex.withLock {
             val conn = currentVerifiedConnection(session)

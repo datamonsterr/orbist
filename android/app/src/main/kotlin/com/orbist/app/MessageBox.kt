@@ -111,9 +111,13 @@ import com.orbist.kit.PhoneSession
 import com.orbist.kit.PhoneTakeBack
 import com.orbist.kit.TurnMark
 import dev.chrisbanes.haze.HazeState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -172,7 +176,7 @@ fun MessageBox(
         !outboxState.identityBlocked &&
         outboxState.offlineQueueAllowed &&
         !outboxState.pairingId.isNullOrBlank()
-    var queuing by remember { mutableStateOf(false) }
+    var queuing by draft.queuing
     val field = draft.text
     val text = field.text.toString()
     var replacing by draft.replacing
@@ -292,7 +296,7 @@ fun MessageBox(
 
     // A read-only computer that hears messages takes plain words alone, so photos held from before hold Send until they
     // are removed rather than being dropped unsent; one that does not hear messages takes nothing from this box.
-    val canSend = canMessage && (canChange || photos.isEmpty()) && (text.isNotBlank() || photos.isNotEmpty()) && !loading && sending == null
+    val canSend = canMessage && (canChange || photos.isEmpty()) && (text.isNotBlank() || photos.isNotEmpty()) && !loading && sending == null && !queuing
     val canQueue = canShowQueue && text.isNotBlank() && !loading && !queuing && replacing == null
 
     fun queueAsk() {
@@ -307,38 +311,56 @@ fun MessageBox(
         }
         val targetDraft = draft
         val targetScope = if (focus == null) OutboxScope.Global else OutboxScope.fromProjectId(focus)
-        queuing = true
-        sendScope.launch {
-            try {
-                when (val result = coordinator.enqueue(trimmed, targetScope)) {
-                    is EnqueueResult.Queued -> {
-                        // Persist before clearing text, and never clobber if the user typed more while persisting.
-                        if (targetDraft.text.text.toString() == wordsSnapshot) {
-                            targetDraft.text.clearText()
-                            targetDraft.problem.value = null
+        targetDraft.queuing.value = true
+        val job = runCatching {
+            coordinator.launchEnqueue(trimmed, targetScope) { result ->
+                try {
+                    when (result) {
+                        is EnqueueResult.Queued -> {
+                            withContext(Dispatchers.Main.immediate) {
+                                // Persist before clearing text, and never clobber if the user typed more while persisting.
+                                if (targetDraft.text.text.toString() == wordsSnapshot) {
+                                    targetDraft.text.clearText()
+                                    targetDraft.problem.value = null
+                                }
+                                if (scope.isActive && currentDraftState === targetDraft && targetDraft.text.text.isEmpty() && targetDraft.photos.isEmpty()) {
+                                    keyboardController?.hide()
+                                    focusManager.clearFocus()
+                                }
+                            }
                         }
-                        if (currentDraftState === targetDraft && targetDraft.text.text.isEmpty() && targetDraft.photos.isEmpty()) {
-                            keyboardController?.hide()
-                            focusManager.clearFocus()
+                        is EnqueueResult.Rejected -> {
+                            val message = when (result.reason) {
+                                EnqueueRejectReason.TextTooLarge -> PhoneMessages.`phoneComposerTooLong`()
+                                EnqueueRejectReason.IdentityBlocked -> context.getString(R.string.identity_changed_banner_body)
+                                EnqueueRejectReason.LockedOrCorrupt -> context.getString(R.string.offline_locked_banner_body)
+                                EnqueueRejectReason.UnsupportedOrReadOnly -> context.getString(R.string.offline_unsupported_banner_body, mac.name)
+                                EnqueueRejectReason.ProjectNotFound -> context.getString(R.string.pending_reason_project_missing, mac.name)
+                                EnqueueRejectReason.BlankText, EnqueueRejectReason.InvalidScope, EnqueueRejectReason.QueueFull ->
+                                    context.getString(R.string.pending_reason_rejected, mac.name)
+                            }
+                            withContext(Dispatchers.Main.immediate) {
+                                targetDraft.problem.value = message
+                            }
+                        }
+                        is EnqueueResult.StorageError -> {
+                            withContext(Dispatchers.Main.immediate) {
+                                targetDraft.problem.value = result.message
+                            }
                         }
                     }
-                    is EnqueueResult.Rejected -> {
-                        targetDraft.problem.value = when (result.reason) {
-                            EnqueueRejectReason.TextTooLarge -> PhoneMessages.`phoneComposerTooLong`()
-                            EnqueueRejectReason.IdentityBlocked -> context.getString(R.string.identity_changed_banner_body)
-                            EnqueueRejectReason.LockedOrCorrupt -> context.getString(R.string.offline_locked_banner_body)
-                            EnqueueRejectReason.UnsupportedOrReadOnly -> context.getString(R.string.offline_unsupported_banner_body, mac.name)
-                            EnqueueRejectReason.ProjectNotFound -> context.getString(R.string.pending_reason_project_missing, mac.name)
-                            EnqueueRejectReason.BlankText, EnqueueRejectReason.InvalidScope, EnqueueRejectReason.QueueFull ->
-                                context.getString(R.string.pending_reason_rejected, mac.name)
-                        }
-                    }
-                    is EnqueueResult.StorageError -> {
-                        targetDraft.problem.value = result.message
+                } finally {
+                    withContext(NonCancellable + Dispatchers.Main.immediate) {
+                        targetDraft.queuing.value = false
                     }
                 }
-            } finally {
-                queuing = false
+            }
+        }.onFailure {
+            targetDraft.queuing.value = false
+        }.getOrNull()
+        job?.invokeOnCompletion { error ->
+            if (error != null) {
+                targetDraft.queuing.value = false
             }
         }
     }
@@ -702,6 +724,7 @@ class MessageDraft(
     val sentFrom: MutableState<TurnMark?> = mutableStateOf(null),
     val lost: MutableState<Boolean> = mutableStateOf(false),
     val adding: MutableState<Int> = mutableIntStateOf(0),
+    val queuing: MutableState<Boolean> = mutableStateOf(false),
 )
 
 class MessageDraftStore {

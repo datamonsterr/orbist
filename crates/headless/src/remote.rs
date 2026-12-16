@@ -408,7 +408,7 @@ impl Gate {
         let identity = keyed(&pin, "home");
         let transport = KeyedTransport::bind(Direct, identity, key, roster.clone(), listen)
             .await
-            .map_err(io::Error::other)?;
+            .map_err(|error| io::Error::other(crate::run::listening(error, "--remote-listen")))?;
         let desktops = Desktops {
             roster,
             roles: Allowed::default(),

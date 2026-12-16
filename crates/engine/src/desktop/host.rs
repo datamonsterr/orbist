@@ -90,6 +90,41 @@ impl Setup<'_> {
         }
     }
 
+    fn prepared_native(
+        &self,
+        home: &Coordinator,
+        task: &work::Task,
+        run: &Run,
+        harness: Harness,
+        installed: bool,
+    ) -> Result<NativeLaunch, String> {
+        orbist_trace::skip!("Preparation is recorded with the launch; account paths are private");
+        let launch = installed
+            .then(|| self.native(run, harness))
+            .flatten()
+            .ok_or_else(|| format!("{} is not installed on this computer", run.provider))?;
+        if run.account != format!("system-{}", run.provider) {
+            let target = crate::setup::home::Target {
+                platform: std::env::consts::OS.into(),
+                profile: if harness == Harness::Pi {
+                    "pi".into()
+                } else if run.provider == "antigravity" {
+                    "agy".into()
+                } else {
+                    run.provider.clone()
+                },
+                device: home.identity().device_name.clone(),
+                account: run.account.clone(),
+                project: match task.target {
+                    NavigationTarget::Project(id) => id.0.to_string(),
+                    NavigationTarget::Global => String::new(),
+                },
+            };
+            crate::setup::inherited::prepare(self.data, &target, &target.profile)?;
+        }
+        Ok(launch)
+    }
+
     fn installed(&self) -> Vec<Harness> {
         execution::discover(self.programs)
             .into_iter()
@@ -965,10 +1000,12 @@ fn prepare(
         ..run
     };
     let driver = installed.iter().find(|driver| driver.harness == harness);
-    let Some(mut native) = driver.and_then(|_| setup.native(&run, harness)) else {
-        release(home, setup, &run.task)?;
-        let reason = format!("{} is not installed on this computer", run.provider);
-        return refuse(home, run, &reason).map(|()| None);
+    let mut native = match setup.prepared_native(home, &task, &run, harness, driver.is_some()) {
+        Ok(native) => native,
+        Err(reason) => {
+            release(home, setup, &run.task)?;
+            return refuse(home, run, &reason).map(|()| None);
+        }
     };
     let mut instructions = launch.instructions;
     let scope = system1_scope(home, &task);

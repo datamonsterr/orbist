@@ -188,3 +188,16 @@ fn interrupted_revision_can_return_to_last_applied_without_checkout() {
         "applied"
     );
 }
+
+#[test]
+fn a_reverted_revision_stays_reverted_until_explicit_apply_or_a_new_revision() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = tmp.path().join("state");
+    let root = tmp.path().join("home");
+    let call = |op, rev| reconcile(op, &store, &root, rev, &files(rev)).unwrap();
+    call("apply", "good");
+    call("auto", "bad");
+    call("rollback", "");
+    assert_eq!(call("auto", "bad")["applied_revision"], "good");
+    assert_eq!(call("auto", "fixed")["applied_revision"], "fixed");
+}

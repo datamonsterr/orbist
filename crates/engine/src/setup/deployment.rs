@@ -24,6 +24,7 @@ struct Snapshot {
 struct History {
     current: Snapshot,
     previous: Option<Snapshot>,
+    paused: Option<String>,
     pending: Option<Snapshot>,
 }
 
@@ -175,6 +176,27 @@ fn commit(
     history.save(receipt)
 }
 
+pub(super) fn current(store: &Path, home: &Path) -> io::Result<Option<BTreeMap<String, Vec<u8>>>> {
+    orbist_trace::skip!("Verified snapshot read for managed account inheritance");
+    let home = directory(home, false)?;
+    let state = directory(&store.join("deploy"), false)?;
+    let receipt = state.join(format!(
+        "{}.json",
+        digest(home.as_os_str().as_encoded_bytes())
+    ));
+    let history = History::read(&receipt)?;
+    if history.current.revision.is_empty() {
+        return Ok(None);
+    }
+    let objects = directory(&state.join("objects"), false)?;
+    let mut files = BTreeMap::new();
+    for (name, hash) in history.current.files {
+        validate(&name)?;
+        files.insert(name, verified(&object(&objects, &hash)?, &hash)?);
+    }
+    Ok(Some(files))
+}
+
 fn run(
     action: &str,
     store: &Path,
@@ -184,7 +206,7 @@ fn run(
 ) -> io::Result<Value> {
     orbist_trace::skip!("The public deployment boundary reports the reconciliation outcome");
     let mutate = match action {
-        "apply" | "repair" | "rollback" => true,
+        "apply" | "auto" | "repair" | "rollback" => true,
         "diff" | "doctor" => false,
         _ => return Err(io::Error::other("unknown deployment action")),
     };
@@ -200,7 +222,9 @@ fn run(
         digest(home.as_os_str().as_encoded_bytes())
     ));
     let mut history = History::read(&receipt)?;
+    let held = action == "auto" && history.paused.as_deref() == Some(revision);
     let target = match action {
+        "auto" if held => history.current.clone(),
         "rollback" if history.pending.is_some() => history.current.clone(),
         "rollback" => history
             .previous
@@ -227,6 +251,22 @@ fn run(
     let plan = plan(&home, &objects, &history, &target)?;
     if mutate {
         cache(&objects, &target, files)?;
+        if action == "rollback" {
+            history.paused = Some(
+                history
+                    .pending
+                    .as_ref()
+                    .unwrap_or(&history.current)
+                    .revision
+                    .clone(),
+            );
+        } else if !held
+            && action != "repair"
+            && history.paused.take().is_some()
+            && history.current == target
+        {
+            history.save(&receipt)?;
+        }
         commit(&home, &objects, &receipt, &mut history, &target, &plan)?;
     }
     let drift = !mutate
@@ -238,6 +278,8 @@ fn run(
         "interrupted"
     } else if !plan.conflicts.is_empty() {
         "review"
+    } else if held {
+        "rolled_back"
     } else if drift {
         "pending"
     } else {
@@ -246,6 +288,7 @@ fn run(
     Ok(json!({
         "desired_revision":target.revision,
         "applied_revision":history.current.revision,
+        "can_rollback":history.pending.is_some() || history.previous.is_some(),
         "drift":drift,
         "status":status,
         "changes":plan.changes,

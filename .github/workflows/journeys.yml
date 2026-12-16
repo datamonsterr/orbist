@@ -28,10 +28,10 @@ jobs:
         with:
           key: journeys
 
-      - name: Install the SSH server
+      - name: Install the SSH server and desktop runtime libraries
         run: |
           sudo apt-get update
-          sudo apt-get install --yes openssh-server
+          sudo apt-get install --yes openssh-server libxcb1 libxcb-xkb1 libxkbcommon0 libxkbcommon-x11-0
 
       - name: Build release binaries against glibc 2.31
         run: |
@@ -47,6 +47,8 @@ jobs:
               cargo build --release --locked -p orbist-desktop -p orbist-headless
             '
           sudo chown -R "$(id -u):$(id -g)" target "$HOME/.cargo"
+          target/release/orbist --version
+          target/release/orbist-headless --headless --help >/dev/null
 
       - name: Use this runner as the container host
         run: .agents/skills/multidevice-test/scripts/ci-container-host

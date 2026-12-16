@@ -5,8 +5,9 @@ The journey pairs by a one-use link, focuses the empty Moonrise project, sends a
 Conversation, stops only its own coordinator, explicitly queues a second message in Moonrise while
 disconnected, keeps an ordinary unsent draft in Harbor, restarts the phone process and the coordinator
 with the same state, checks both asks reach Moonrise exactly once and the draft never leaves the phone,
-reconnects twice without repeats, checks the pending list clears, optionally stops and continues a
-crewmate, revokes the phone through the local API and expects the Join screen.
+reconnects twice without repeats, checks the pending list clears, finds a working task by search and
+steers, stops, continues and stops its crewmate, then revokes the phone through the local API, takes
+Join again and checks a reopened phone stays on Join.
 
 It never builds or installs anything. Install the APK first, then run:
 
@@ -40,7 +41,7 @@ from lib.config import ANDROID_ACTIVITY, ANDROID_PACKAGE, find_adb, redact  # no
 from lib.driver import Snapshot, SnapshotNode, escape_adb_text, parse_uiautomator_xml  # noqa: E402
 
 SERIAL = re.compile(r"emulator-\d+")
-JOIN_TAGS = ("join-paste-field", "join-nearby", "get-orbist", "join-by-address")
+JOIN_TAGS = ("open-sample", "join-paste-field", "join-nearby", "get-orbist", "join-by-address")
 SECRETS: list[str] = []
 
 
@@ -186,14 +187,33 @@ class Host:
             raise Failure(f"{op} was refused: {redact(str(reply.get('body')), SECRETS)}")
         return reply
 
-    def said(self, text: str, project: str | None = None) -> int:
-        # Each project has its own mate, so a mate's history is that project's asks.
-        mates = self.done("view")["body"]["mates"]
-        return sum(entry == text for m in mates if project in (None, m["name"]) for entry in m["history"])
+    def mates(self) -> list[dict]:
+        return self.done("view")["body"]["mates"]
 
-    def crew(self, title: str) -> str | None:
-        mates = self.done("view")["body"]["mates"]
-        return next((c["status"] for m in mates for c in m["crew"] if c["title"] == title), None)
+    def tally(self, texts: dict[str, str]) -> dict[str, tuple[int, int]]:
+        # One view per sample. Each project has its own mate, so a mate's history is that project's asks.
+        mates = self.mates()
+
+        def said(text: str, project: str | None) -> int:
+            return sum(entry == text for m in mates if project in (None, m["name"]) for entry in m["history"])
+
+        return {name: (said(text, None), said(text, "Moonrise")) for name, text in texts.items()}
+
+    def said(self, text: str) -> int:
+        return self.tally({"one": text})["one"][1]
+
+    def crew(self, title: str) -> tuple[str, str] | None:
+        return next(((c["task"], c["status"]) for m in self.mates() for c in m["crew"] if c["title"] == title), None)
+
+    def steered(self, text: str) -> dict[str, int]:
+        # Steering mail lands at mail/<task>/<sequence>; count matching words per task, never print the records.
+        counts: dict[str, int] = {}
+        for record in self.done("records", scope="engine")["body"]["records"]:
+            key, value = record["key"], record["value"]
+            if key.startswith("mail/") and isinstance(value, dict) and value.get("text") == text:
+                task = key.split("/")[1]
+                counts[task] = counts.get(task, 0) + 1
+        return counts
 
     def phones(self) -> list[str]:
         records = self.done("records", scope="engine")["body"]["records"]
@@ -268,9 +288,40 @@ class Journey:
         self.tap("open-conversation")
         return self.tag("conversation-sheet")
 
+    def back_until(self, what: str, check) -> None:
+        # The first Back may only dismiss the keyboard, so press again until the screen is gone.
+        for _ in range(3):
+            self.device.back()
+            try:
+                self.see(what, check, 5)
+                return
+            except Failure:
+                continue
+        self.see(what, check)
+
     def close_conversation(self) -> None:
-        self.device.back()
-        self.see("Conversation to close", lambda s: s.by_id("conversation-sheet") is None and s.by_id("message-input"))
+        self.back_until("Conversation to close",
+                        lambda s: s.by_id("conversation-sheet") is None and s.by_id("message-input"))
+
+    def hide_keyboard(self) -> None:
+        if "mInputShown=true" in self.device.shell("dumpsys", "input_method", check=False):
+            self.device.back()
+
+    def open_tab(self, tag: str) -> None:
+        # On a narrow screen the keyboard can cover the tab pill, or the pill can scroll: clear both, then tap.
+        self.hide_keyboard()
+
+        def reachable(snap: Snapshot):
+            tab = snap.by_id(tag)
+            if tab:
+                return tab
+            pill = snap.by_id("phone-tabs")
+            if pill:
+                (x, y), half = pill.bounds.center, pill.bounds.width // 3
+                self.device.shell("input", "swipe", str(x + half), str(y), str(x - half), str(y), "300")
+            return None
+
+        self.device.tap(self.see(f"tab {tag}", reachable))
 
     def shown_once(self, project: str, present: list[str], absent: list[str]) -> None:
         self.focus(project)
@@ -292,19 +343,31 @@ class Journey:
         self.tag("reach-line", self.timeout * 2)
 
     def counts(self, texts: dict[str, str], why: str) -> None:
-        seen = {name: (self.host.said(text), self.host.said(text, "Moonrise")) for name, text in texts.items()}
+        seen = self.host.tally(texts)
         wanted = {name: (0, 0) if name == "draft" else (1, 1) for name in texts}
         if seen != wanted:
             raise Failure(f"{why}: (anywhere, in Moonrise) counts are {seen}, expected {wanted}")
 
-    def steady(self, texts: dict[str, str], why: str) -> None:
-        # A negative check: keep reading for the settle window so a late repeat cannot slip through.
+    def steady(self, check) -> None:
+        # A negative check: keep checking through the settle window so a late repeat cannot slip through.
         deadline = time.monotonic() + self.settle
         while True:
-            self.counts(texts, why)
+            check()
             if time.monotonic() > deadline:
                 return
             time.sleep(1)
+
+    def reconnect(self, why: str, texts: dict[str, str]) -> None:
+        self.host.start(self.timeout)
+        self.in_reach()
+        until("the queued message to reach the coordinator", lambda: self.host.said(texts["queued"]) == 1,
+              self.timeout * 2)
+        self.steady(lambda: self.counts(texts, why))
+
+    def joined_out(self, snap: Snapshot):
+        if snap.by_id("message-input"):
+            raise Failure("a revoked phone shows a workspace message box")
+        return next((snap.by_id(t) for t in ("join-again", *JOIN_TAGS) if snap.by_id(t)), None)
 
     # The journey ----------------------------------------------------------------------------------------
 
@@ -341,7 +404,7 @@ class Journey:
         self.focus("Moonrise")
         self.write("message-input", fresh)
         self.tap("send-button")
-        until("the fresh message to reach the coordinator", lambda: host.said(fresh, "Moonrise") == 1, self.timeout)
+        until("the fresh message to reach the coordinator", lambda: host.said(fresh) == 1, self.timeout)
 
         step("search Conversation")
         self.open_conversation()
@@ -369,10 +432,7 @@ class Journey:
         self.check_pending(queued, pending=True)
 
         step("restart the computer with the same state")
-        host.start(self.timeout)
-        self.in_reach()
-        until("the queued message to reach the coordinator", lambda: host.said(queued, "Moonrise") == 1, self.timeout * 2)
-        self.steady(texts, "after the first reconnect")
+        self.reconnect("after the first reconnect", texts)
         self.shown_once("Moonrise", [fresh, queued], [draft])
         self.shown_once("Harbor", [], [fresh, queued])
 
@@ -380,9 +440,7 @@ class Journey:
             step(f"reconnect again ({turn} of 2) without repeats")
             host.stop()
             self.out_of_reach()
-            host.start(self.timeout)
-            self.in_reach()
-            self.steady(texts, f"after reconnect {turn}")
+            self.reconnect(f"after reconnect {turn}", texts)
         self.focus("Moonrise")
         self.check_pending(queued, pending=False)
         self.counts(texts, "after the pending list cleared")
@@ -390,17 +448,30 @@ class Journey:
         if crew:
             self.crewmate(nonce)
         else:
-            step("crewmate Stop and Continue: excluded by --no-crew")
+            step("crewmate steer, Stop and Continue: excluded by --no-crew")
 
         step("revoke the phone through the local API and return to Join")
         pins = host.phones()
+        SECRETS.extend(pins)
         if len(pins) != 1:
             raise Failure(f"expected one paired phone, found {len(pins)}")
-        SECRETS.extend(pins)
         host.done("remove_phone", device=pins[0])
-        self.see("the Join screen", lambda s: any(s.by_id(t) for t in JOIN_TAGS), self.timeout * 2)
         if host.phones():
             raise Failure("the coordinator still lists the revoked phone")
+        shown = self.see("the removed or Join screen", self.joined_out, self.timeout * 2)
+        if shown.short_id == "join-again":
+            device.tap(shown)
+        self.see("the Join screen", lambda s: self.joined_out(s) and any(s.by_id(t) for t in JOIN_TAGS))
+
+        step("reopen the phone process: still Join, no workspace")
+        device.restart_app()
+        self.see("Join after reopening", self.joined_out)
+        def still_join() -> None:
+            snap = self.look()
+            if snap.nodes and not self.joined_out(snap):
+                raise Failure("the reopened phone left the Join screen")
+
+        self.steady(still_join)
 
     def check_pending(self, text: str, pending: bool) -> None:
         self.open_conversation()
@@ -412,45 +483,50 @@ class Journey:
 
     def crewmate(self, nonce: str) -> None:
         host, device = self.host, self.device
-        title = f"crew check {nonce}"
-        step("find a working task and stop it from Crewmate")
+        title, steer = f"crew check {nonce}", f"keep it short {nonce}"
+
+        def status(want: str, what: str) -> str:
+            def reached():
+                shown = host.crew(title)
+                return shown and shown[1] == want and shown[0]
+            return until(what, reached, self.timeout)
+
+        step("find a working task by search and open its Crewmate tab")
         host.hold.touch()
         self.write("message-input", title)
         self.tap("send-button")
-        until("the crewmate to work", lambda: host.crew(title) == "working", self.timeout)
-        self.tap("tab-tasks")
+        task = status("working", "the crewmate to work")
+        self.open_tab("tab-tasks")
         self.tap("tasks-search-open")
         self.write("tasks-search", nonce)
         device.tap(self.see("the task found by search", lambda s: s.by_text(title)))
         self.tag("task-record")
         self.tap("record-tab-crewmate")
-        self.tap("crewmate-stop")
-        self.confirm()
-        until("the crewmate to stop", lambda: host.crew(title) == "failed", self.timeout)
 
-        step("continue the stopped task from Info")
-        self.tap("record-tab-info")
-        self.tap("record-continue")
-        self.confirm()
-        until("the crewmate to work again", lambda: host.crew(title) == "working", self.timeout)
-        self.tap("record-tab-crewmate")
-        self.tap("crewmate-stop")
-        self.confirm()
-        until("the crewmate to stop again", lambda: host.crew(title) == "failed", self.timeout)
-        host.hold.unlink()
-        device.back()
-        self.gone("task-record")
-        self.tap("tab-home")
+        step("steer the working crewmate with text")
+        self.write("steer-box", steer)
+        self.tap("steer-task")
+        until("the steer to reach the task's mail", lambda: host.steered(steer), self.timeout)
 
-    def confirm(self) -> None:
-        # A confirmation is optional: take it when it shows, without waiting a fixed time when it does not.
-        try:
-            self.tap_soon("row-ask-confirm")
-        except Failure:
-            pass
+        def once() -> None:
+            # The coordinator may consume the mail later, so a repeat or a stray task fails, a removal does not.
+            delivered = host.steered(steer)
+            if set(delivered) - {task} or any(n > 1 for n in delivered.values()):
+                raise Failure(f"expected one steer for the shown task, found {sum(delivered.values())} "
+                              f"across {len(delivered)} task(s), shown task included: {task in delivered}")
 
-    def tap_soon(self, tag: str) -> None:
-        self.device.tap(self.see(f"tag {tag}", lambda s: s.by_id(tag), 4))
+        once()
+        self.steady(once)
+
+        for turn, (control, want) in enumerate((("crew-stop", "failed"), ("continue-task", "working"),
+                                                ("crew-stop", "failed")), 1):
+            step(f"{control} ({turn} of 3)")
+            self.hide_keyboard()
+            self.tap(control)
+            status(want, f"the crewmate to be {want}")
+        host.hold.unlink(missing_ok=True)
+        self.back_until("the task record to close", lambda s: s.by_id("task-record") is None)
+        self.open_tab("tab-home")
 
 
 def step(text: str) -> None:
@@ -496,9 +572,15 @@ def main() -> int:
     parser.add_argument("--adb", help="adb binary (default: found on PATH or in the Android SDK)")
     parser.add_argument("--timeout", type=float, default=120, help="seconds for each wait (rejoin waits double)")
     parser.add_argument("--settle", type=float, default=8, help="seconds to watch for repeats after each reconnect")
-    parser.add_argument("--no-crew", action="store_true", help="exclude the crewmate Stop and Continue steps")
+    parser.add_argument("--no-crew", action="store_true", help="exclude the task search and crewmate steer, Stop and Continue steps")
     parser.add_argument("--artifacts", type=Path, help="folder for a redacted log, UI dump and screenshot on failure")
     args = parser.parse_args()
+
+    def interrupted(number, _frame):
+        raise KeyboardInterrupt(f"signal {number}")
+
+    for number in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(number, interrupted)
 
     try:
         device, binary = preflight(args)
@@ -527,12 +609,20 @@ def main() -> int:
         if args.artifacts:
             keep(args.artifacts, device, host)
         return 1
+    except KeyboardInterrupt as stop:
+        say(f"interrupted ({stop}); cleaning up")
+        return 130
     finally:
-        if host:
-            host.stop()
-        if reversed_port is not None:
-            device.run("reverse", "--remove", f"tcp:{reversed_port}", timeout=10, check=False)
-        shutil.rmtree(root, ignore_errors=True)
+        # Each cleanup runs even when an earlier one fails: our coordinator, our reverse, our folder.
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        for cleanup in (host and host.stop,
+                        reversed_port and (lambda: device.run("reverse", "--remove", f"tcp:{reversed_port}",
+                                                              timeout=10, check=False)),
+                        lambda: shutil.rmtree(root, ignore_errors=True)):
+            try:
+                cleanup and cleanup()
+            except Exception as error:  # noqa: BLE001 - report and keep cleaning
+                say(f"cleanup problem: {type(error).__name__}: {error}")
 
 
 def keep(folder: Path, device: Device, host: Host | None) -> None:

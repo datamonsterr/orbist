@@ -791,13 +791,13 @@ fn codex_message_reset(message: &str, now: jiff::Timestamp) -> Option<u64> {
         }
         _ => return None,
     };
-    let reset = zone
+    let resets_at = zone
         .to_ambiguous_timestamp(date.at(hour, minute, 0, 0))
         .later()
         .ok()?
         .as_second()
         .checked_add(60)?;
-    (reset > now.as_second()).then_some(reset.unsigned_abs())
+    (resets_at > now.as_second()).then_some(resets_at.unsigned_abs())
 }
 
 fn codex_cut_off(error: &Value, limits: &Value) -> Option<CutOff> {
@@ -840,11 +840,16 @@ fn failure(harness: Harness, error: &Value) -> DriveError {
     orbist_trace::skip!(
         "Pure classification of a provider error payload; the raw payload is not traced"
     );
-    if harness == Harness::Codex
-        && let Some(signal) = codex_cut_off(error, &Value::Null)
-    {
-        return DriveError::CutOff(signal);
+    match codex_cut_off(error, &Value::Null) {
+        Some(signal) if harness == Harness::Codex => DriveError::CutOff(signal),
+        _ => provider_failure(harness, error),
     }
+}
+
+fn provider_failure(harness: Harness, error: &Value) -> DriveError {
+    orbist_trace::skip!(
+        "Pure classification of a provider error payload; the raw payload is not traced"
+    );
     let mut signed_out = false;
     for value in [
         error,
@@ -1080,7 +1085,7 @@ fn codex(wire: &mut impl Wire, opening: &Opening<'_>, text: &str) -> Result<Turn
                     })
                 } else {
                     Err(codex_cut_off(&turn["error"], &limits).map_or_else(
-                        || failure(Harness::Codex, &turn["error"]),
+                        || provider_failure(Harness::Codex, &turn["error"]),
                         DriveError::CutOff,
                     ))
                 };

@@ -11,6 +11,7 @@ pub mod brand;
 pub mod card;
 pub mod cases;
 pub mod cloud;
+pub mod configuration;
 pub mod cues;
 pub mod deck;
 pub mod fixture;

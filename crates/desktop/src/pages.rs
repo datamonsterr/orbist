@@ -62,6 +62,7 @@ pub enum Flag {
 pub enum Intent {
     Open(SettingsTab),
     Cloud(crate::cloud::Action),
+    Configuration(String, crate::configuration::Operation),
     Theme(usize),
     CardSize(usize),
     NextFont(usize),
@@ -496,6 +497,7 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         | Intent::TurnOn(_)
         | Intent::CopySecret(_)
         | Intent::CopyInvite(_)
+        | Intent::Configuration(..)
         | Intent::SaveSecret => {}
     }
     Effect::None

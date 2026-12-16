@@ -433,6 +433,46 @@ impl Home {
 }
 
 impl DeviceSource for Home {
+    fn local_configuration(&self) -> Option<crate::configuration::Local> {
+        use orbist_system1::Scope as ScopeTarget;
+        orbist_trace::skip!("Local service paths and account identifiers remain private");
+        let mirror = self.link.mirror();
+        if mirror.remote || mirror.state != link::State::Connected || mirror.system1_scope.is_some()
+        {
+            return None;
+        }
+        let data = mirror.local_data.clone()?;
+        let view = mirror.view.as_ref()?;
+        let device = match &mirror.system1.as_ref()?.scope {
+            ScopeTarget::Computer { machine } | ScopeTarget::Project { machine, .. } => {
+                machine.clone()
+            }
+        };
+        let project = match view.selected {
+            NavigationTarget::Global => String::new(),
+            NavigationTarget::Project(id) => id.0.to_string(),
+        };
+        let logins = view
+            .logins
+            .iter()
+            .filter(|login| !login.system)
+            .map(|login| {
+                let profile = match login.harness.as_str() {
+                    "antigravity" => "agy",
+                    "codex" | "claude" => &login.harness,
+                    _ => "pi",
+                };
+                (login.account.clone(), profile.to_owned())
+            })
+            .collect();
+        Some(crate::configuration::Local {
+            data,
+            device,
+            project,
+            logins,
+        })
+    }
+
     fn fleet(&self) -> orbist_protocol::fleet::View {
         orbist_trace::skip!(
             "Reads fleet devices for the settings view; the listing can include identifiers not worth recording"

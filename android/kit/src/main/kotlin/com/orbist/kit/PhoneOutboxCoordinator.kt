@@ -12,6 +12,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import java.io.IOException
 
@@ -151,9 +152,10 @@ class PhoneOutboxCoordinator(
             val conn = currentVerifiedConnection(session)
                 ?: return@withLock BeginSendResult.NotAllowed("not_ready")
             val begin = outbox.beginRetry(entryId, conn.authority)
-            refreshState()
             if (begin is BeginSendResult.Ready) {
-                deliverAndFinish(session, begin.dispatch, conn)
+                deliverReadyDispatch(session, begin.dispatch, conn)
+            } else {
+                refreshState()
             }
             begin
         }
@@ -211,20 +213,25 @@ class PhoneOutboxCoordinator(
             while (true) {
                 val conn = currentVerifiedConnection(session) ?: break
                 val begin = outbox.beginNextSend(conn.authority)
-                refreshState()
-                if (begin !is BeginSendResult.Ready) break
-                val outcome = deliverAndFinish(session, begin.dispatch, conn)
+                if (begin !is BeginSendResult.Ready) {
+                    refreshState()
+                    break
+                }
+                val outcome = deliverReadyDispatch(session, begin.dispatch, conn)
                 if (outcome is DispatchOutcome.TransportLost) break
             }
         }
     }
 
-    private suspend fun deliverAndFinish(
+    private suspend fun deliverReadyDispatch(
         session: PhoneSession,
         dispatch: OutboxDispatch,
         conn: VerifiedConnection,
     ): DispatchOutcome {
-        val outcome = try {
+        var outcome: DispatchOutcome = DispatchOutcome.TransportLost
+        var finished = false
+        try {
+            refreshState()
             val payload = PhoneJson.obj(
                 "text" to JsonPrimitive(dispatch.entry.text),
                 "focusedProjectId" to (dispatch.entry.scope as? OutboxScope.Project)?.projectId?.let(::JsonPrimitive),
@@ -234,51 +241,66 @@ class PhoneOutboxCoordinator(
             val currentPairing = session.orbistPairingId.value.orEmpty()
             if (session.mac.value.pin != outbox.hostPin || currentPairing != conn.authority.pairingId) {
                 onIdentityChanged()
+                finished = true
                 return DispatchOutcome.Refused(OutboxRefusalReason.HomeChanged)
             }
             val scope = dispatch.entry.scope
-            if (scope is OutboxScope.Project && session.taskBoard.value?.projects?.none { it.id == scope.projectId } == true) {
-                outbox.finishDispatch(dispatch.token, DispatchOutcome.Refused(OutboxRefusalReason.ProjectMissing))
-                refreshState()
-                return DispatchOutcome.Refused(OutboxRefusalReason.ProjectMissing)
-            }
-            val result = session.sendGuarded(conn.socket, PhoneRequest.`converse`, listOf(payload)) {
-                isLiveAuthorityStillValid(session, dispatch.entry.scope, conn.authority)
-            }
-            if (result["ok"].flag) {
-                DispatchOutcome.Confirmed
+            outcome = if (scope is OutboxScope.Project && session.taskBoard.value?.projects?.none { it.id == scope.projectId } == true) {
+                DispatchOutcome.Refused(OutboxRefusalReason.ProjectMissing)
             } else {
-                DispatchOutcome.Refused(OutboxRefusalReason.Invalid)
+                sendForOutcome(session, dispatch, conn, payload)
             }
-        } catch (e: CancellationException) {
-            withContext(NonCancellable) {
-                outbox.finishDispatch(dispatch.token, DispatchOutcome.TransportLost)
+            val finishResult = withContext(NonCancellable) {
+                val result = outbox.finishDispatch(dispatch.token, outcome)
+                finished = true
                 refreshState()
+                result
             }
-            throw e
-        } catch (_: PhoneError.Unconfirmed) {
-            DispatchOutcome.TransportLost
-        } catch (_: PhoneError.Unavailable) {
-            DispatchOutcome.TransportLost
-        } catch (_: IOException) {
-            DispatchOutcome.TransportLost
-        } catch (_: PhoneError.InvalidReply) {
-            DispatchOutcome.Refused(OutboxRefusalReason.Invalid)
-        } catch (e: PhoneError.Refused) {
-            DispatchOutcome.Refused(classifyRefusal(e.message))
-        } catch (_: Exception) {
-            DispatchOutcome.TransportLost
+            if (outcome is DispatchOutcome.Confirmed && finishResult is FinishResult.Applied) {
+                if (session.activeVerifiedSocket() === conn.socket) {
+                    session.clearConversationCache()
+                    session.refreshWorkspace()
+                }
+            }
+            return outcome
+        } finally {
+            if (!finished) {
+                withContext(NonCancellable) {
+                    outbox.finishDispatch(dispatch.token, outcome)
+                    refreshState()
+                }
+            }
         }
+    }
 
-        val finishResult = outbox.finishDispatch(dispatch.token, outcome)
-        refreshState()
-        if (outcome is DispatchOutcome.Confirmed && finishResult is FinishResult.Applied) {
-            if (session.activeVerifiedSocket() === conn.socket) {
-                session.clearConversationCache()
-                session.refreshWorkspace()
-            }
+    private suspend fun sendForOutcome(
+        session: PhoneSession,
+        dispatch: OutboxDispatch,
+        conn: VerifiedConnection,
+        payload: JsonObject,
+    ): DispatchOutcome = try {
+        val result = session.sendGuarded(conn.socket, PhoneRequest.`converse`, listOf(payload)) {
+            isLiveAuthorityStillValid(session, dispatch.entry.scope, conn.authority)
         }
-        return outcome
+        if (result["ok"].flag) {
+            DispatchOutcome.Confirmed
+        } else {
+            DispatchOutcome.Refused(OutboxRefusalReason.Invalid)
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: PhoneError.Unconfirmed) {
+        DispatchOutcome.TransportLost
+    } catch (_: PhoneError.Unavailable) {
+        DispatchOutcome.TransportLost
+    } catch (_: IOException) {
+        DispatchOutcome.TransportLost
+    } catch (_: PhoneError.InvalidReply) {
+        DispatchOutcome.Refused(OutboxRefusalReason.Invalid)
+    } catch (e: PhoneError.Refused) {
+        DispatchOutcome.Refused(classifyRefusal(e.message))
+    } catch (_: Exception) {
+        DispatchOutcome.TransportLost
     }
 
     private fun currentVerifiedConnection(session: PhoneSession): VerifiedConnection? {

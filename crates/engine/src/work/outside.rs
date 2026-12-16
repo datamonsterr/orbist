@@ -61,9 +61,6 @@ pub fn receive_event(
     if let Some(outcome) = journal::get::<bool>(home, &seen)? {
         return Ok(outcome);
     }
-    if !journal::get::<bool>(home, &rule_key(event.target, event.kind))?.unwrap_or_default() {
-        return Ok(false);
-    }
     let tasks = journal::list::<intake::Task>(home, "task/")?;
     let legacy = format!("intake-event/{}", event.id);
     if let Some(outcome) = journal::get::<bool>(home, &legacy)?
@@ -72,6 +69,10 @@ pub fn receive_event(
             .any(|task| task.id.0 == event.id && task.target == event.target)
     {
         return Ok(outcome);
+    }
+    if !journal::get::<bool>(home, &rule_key(event.target, event.kind))?.unwrap_or_default() {
+        commit(home, &[journal::put(seen, &false)?])?;
+        return Ok(false);
     }
     let used: BTreeSet<_> = tasks.into_iter().map(|task| task.id.0).collect();
     let mut task = TaskId(event.id.to_owned());

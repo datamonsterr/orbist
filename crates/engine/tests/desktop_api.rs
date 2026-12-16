@@ -539,6 +539,36 @@ fn identity_proposals_and_turns_are_recorded_for_the_views() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn outside_intake_replays_refusal_after_rule_enabled() {
+    use orbist_domain::projects::NavigationTarget;
+
+    let path = scratch("intake-refusal");
+    let mut engine = home(&path);
+    enroll(&mut engine, "forge").await;
+    let source = identity("forge");
+    let target = NavigationTarget::Project(ProjectId(1));
+    let event = work::OutsideEvent {
+        id: "42",
+        kind: "issue",
+        target,
+        text: "original",
+    };
+    assert!(!work::receive_event(&mut engine, &source, &event).unwrap());
+    drop(engine);
+
+    let mut engine = home(&path);
+    work::set_intake_rule(&mut engine, target, event.kind).unwrap();
+    let replay = work::OutsideEvent {
+        text: "changed",
+        ..event
+    };
+    assert!(!work::receive_event(&mut engine, &source, &replay).unwrap());
+    assert!(work::tasks(&engine, target).unwrap().is_empty());
+    let fresh = work::OutsideEvent { id: "43", ..event };
+    assert!(work::receive_event(&mut engine, &source, &fresh).unwrap());
+}
+
+#[tokio::test(start_paused = true)]
 async fn outside_intake_retries_an_interrupted_commit() {
     use orbist_domain::projects::NavigationTarget;
     use orbist_fleet::{Coordinator, Durable, ReplicaError};
@@ -675,7 +705,9 @@ async fn outside_intake_replays_legacy_tasks_only_in_their_project() {
         .unwrap();
     for project in [1, 2] {
         let target = NavigationTarget::Project(ProjectId(project));
-        work::set_intake_rule(&mut engine, target, "issue").unwrap();
+        if project == 2 {
+            work::set_intake_rule(&mut engine, target, "issue").unwrap();
+        }
         let event = work::OutsideEvent {
             id: &task.0,
             kind: "issue",

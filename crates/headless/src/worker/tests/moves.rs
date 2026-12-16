@@ -419,7 +419,7 @@ async fn transfer_preview_without_manifest_shows_a_blocked_card() -> TestResult 
         card.blocked && card.detail.contains("preview again"),
         "{card:?}"
     );
-    assert!(!view.workers.is_empty());
+    assert_ne!(view.workers.len(), 0);
     assert!(fleet::apply(&mut j.fleet.coordinator, &card.action, j.now).is_err());
     j.unchanged()
 }

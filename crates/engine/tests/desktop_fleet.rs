@@ -962,6 +962,18 @@ async fn subtree_stop_survives_offline_worker_and_restart_and_cancels_pending_de
     Ok(())
 }
 
+fn upgrade(profile: &mut Profile, stamp: &mut Started, now: u64) {
+    profile.driver = "codex".into();
+    profile.account = "acct-2".into();
+    profile.revision = 2;
+    stamp.machine = "renamed".into();
+    stamp.driver.clone_from(&profile.driver);
+    stamp.version = Some("2.0.0".into());
+    stamp.masked_account = "acct-***2".into();
+    stamp.revision = 2;
+    stamp.at_ms = now;
+}
+
 #[tokio::test]
 async fn attempt_placement_and_start_stamp_survive_worker_upgrade_and_restart() -> TestResult {
     let dir = tempfile::tempdir()?;
@@ -985,15 +997,7 @@ async fn attempt_placement_and_start_stamp_survive_worker_upgrade_and_restart() 
     for number in 1..=2 {
         let now = number * 6_000;
         if number == 2 {
-            profile.driver = "codex".into();
-            profile.account = "acct-2".into();
-            profile.revision = 2;
-            stamp.machine = "renamed".into();
-            stamp.driver.clone_from(&profile.driver);
-            stamp.version = Some("2.0.0".into());
-            stamp.masked_account = "acct-***2".into();
-            stamp.revision = 2;
-            stamp.at_ms = now;
+            upgrade(&mut profile, &mut stamp, now);
         }
         let request = |at, event| poll_with(vec![profile.clone()], 2, at, event);
         poll_worker(

@@ -59,6 +59,8 @@ Connected alert tests cover [Swift](../ios/Infinitary/InfinitaryKit/Tests/Infini
 
 The [Android](../android/app/src/androidTest/kotlin/com/orbist/app/journeys/ConversationSampleJourney.kt) and [iOS](../ios/Infinitary/InfinitaryUITests/ConversationSampleTests.swift) sample scenarios use the app's own data. They open Conversation before the first send, follow a waiting question back to Home, filter the loaded rounds and restore separate project drafts. Neither needs `PHONE_TEST_HOME`. On Android enable the software keyboard to exercise sending while the keyboard is up.
 
+On macOS, run [`scripts/test-ios-workspace`](../scripts/test-ios-workspace) with Xcode 27.1 and a fresh iPhone simulator. Set `SIMULATOR_UDID` to pick one explicitly. The runner checks for all three passing tests. The iOS pull request workflow runs the same command after its host tests.
+
 For Android, use a fresh disposable emulator in English. Set `ANDROID_SERIAL` to its explicit `emulator-<number>` serial. The final command **clears Orbist's app data on that emulator**. Run these commands from the repository root, using the [local build limiter](development.md#development-setup) where installed.
 
 ```bash

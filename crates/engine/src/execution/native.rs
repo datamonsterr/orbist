@@ -840,8 +840,9 @@ fn failure(harness: Harness, error: &Value) -> DriveError {
     orbist_trace::skip!(
         "Pure classification of a provider error payload; the raw payload is not traced"
     );
-    match codex_cut_off(error, &Value::Null) {
-        Some(signal) if harness == Harness::Codex => DriveError::CutOff(signal),
+    match harness {
+        Harness::Codex => codex_cut_off(error, &Value::Null)
+            .map_or_else(|| provider_failure(harness, error), DriveError::CutOff),
         _ => provider_failure(harness, error),
     }
 }

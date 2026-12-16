@@ -334,7 +334,7 @@ pub(crate) fn handle(
                 reason: refused
                     .map_or("failed", |err| err.refusal.code())
                     .to_owned(),
-                busy: refused.map(|err| err.busy.clone()).unwrap_or_default(),
+                busy: refused.map_or_else(Vec::new, |err| err.busy.clone()),
             }
         }),
     )
@@ -453,6 +453,19 @@ mod tests {
         assert_eq!(request, send(&c, &transfer)?);
         let chunk = send(&b, &request)?;
         assert!(imported(&c, &id, &profile, &to).is_err());
+        let held = orbist_fleet::checkpoint::checkout::Reservation::turn(
+            &c.join("worktrees/handoff-imports").join(&id).join("nested"),
+            "task-42",
+        )?;
+        assert_eq!(
+            send(&c, &chunk)?,
+            Transfer::Blocked {
+                id: id.clone(),
+                reason: "workspace_busy".to_owned(),
+                busy: vec!["task-42".to_owned()],
+            }
+        );
+        drop(held);
         let response = send(&c, &chunk)?;
         assert!(
             matches!(response, Transfer::Restored { .. }),

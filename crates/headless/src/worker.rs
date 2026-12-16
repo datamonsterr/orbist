@@ -40,6 +40,7 @@ use workspace::{
 };
 
 const STATE_FILE: &str = "worker-state.json";
+const RESUME_WAIT_MS: u64 = 60_000;
 
 type HandoffResolver = fn(&Path, &str, &Profile, &AttemptRef) -> io::Result<PathBuf>;
 
@@ -63,9 +64,13 @@ struct RunEntry {
     session: Option<String>,
     lifecycle: Lifecycle,
     #[serde(default)]
-    order: Option<Order>,
+    profile: Option<Profile>,
+    #[serde(default)]
+    instructions: Vec<String>,
     #[serde(default)]
     recoveries: u8,
+    #[serde(skip)]
+    orphaned_at: Option<u64>,
     #[serde(skip)]
     prepared: Option<(PathBuf, Harness)>,
 }
@@ -371,8 +376,10 @@ impl Worker {
                             handoff: false,
                             session: None,
                             lifecycle: Lifecycle::Finished,
-                            order: None,
+                            profile: None,
+                            instructions: Vec::new(),
                             recoveries: 0,
+                            orphaned_at: None,
                             prepared: None,
                         },
                     );
@@ -406,8 +413,10 @@ impl Worker {
                 handoff: order.handoff.is_some(),
                 session: None,
                 lifecycle: Lifecycle::Pending,
-                order: Some(order.clone()),
+                profile: Some(order.profile.clone()),
+                instructions: order.instructions.clone(),
                 recoveries: 0,
+                orphaned_at: None,
                 prepared: None,
             },
         );
@@ -572,8 +581,7 @@ impl Worker {
             &self.programs,
             harness,
             order,
-            workspace,
-            resume,
+            (workspace, resume),
             self.updates_tx.clone(),
             || {
                 if device.authenticated_generation().is_none()
@@ -598,6 +606,14 @@ impl Worker {
         )
     }
 
+    fn awaiting_authority(&mut self, attempt: &AttemptRef) -> bool {
+        orbist_trace::skip!("Pure wait bookkeeping; reconcile_orphans records the outcome");
+        let now = self.last_now_ms;
+        self.runs.get_mut(attempt).is_some_and(|entry| {
+            now.saturating_sub(*entry.orphaned_at.get_or_insert(now)) < RESUME_WAIT_MS
+        })
+    }
+
     fn resume_orphan(
         &mut self,
         device: &Device,
@@ -607,15 +623,27 @@ impl Worker {
         let Some(entry) = self.runs.get_mut(attempt) else {
             return Ok(false);
         };
-        let Some(order) = entry.order.clone().filter(|_| entry.workspace.is_some()) else {
+        let (Some(profile), Some(session), Some(_)) = (
+            entry.profile.clone(),
+            entry.session.clone(),
+            entry.workspace.as_ref(),
+        ) else {
             return Ok(false);
         };
         if !may_auto_recover(RecoveryState::Interrupted, entry.recoveries) {
             return Ok(false);
         }
+        let order = Order {
+            attempt: attempt.clone(),
+            origin: entry.origin.clone(),
+            worker: self.node.clone(),
+            profile,
+            prompt: String::new(),
+            instructions: entry.instructions.clone(),
+            handoff: None,
+        };
         entry.recoveries += 1;
         let recovery = entry.recoveries;
-        let session = entry.session.clone();
         orbist_trace::event!("worker.attempt_resuming", "task": &attempt.task_id.0, "recovery": recovery);
         self.save()?;
         let Ok((repository, harness)) = config::authorize_profile(&self.directory, &order.profile)
@@ -629,13 +657,9 @@ impl Worker {
         {
             return Ok(false);
         }
-        let Ok((pid, active_run)) = self.launch(
-            device,
-            &order,
-            (harness, &repository),
-            &key,
-            session.as_deref(),
-        ) else {
+        let Ok((pid, active_run)) =
+            self.launch(device, &order, (harness, &repository), &key, Some(&session))
+        else {
             return Ok(false);
         };
         if let Some(entry) = self.runs.get_mut(attempt) {
@@ -748,13 +772,13 @@ impl Worker {
                     )?;
                 }
                 Lifecycle::Running => {
-                    if !stop_requested {
-                        if device.authenticated_generation().is_none() {
-                            continue;
-                        }
-                        if self.resume_orphan(device, &attempt, digest)? {
-                            continue;
-                        }
+                    let kept = !stop_requested
+                        && match device.authenticated_generation() {
+                            None => self.awaiting_authority(&attempt),
+                            Some(_) => self.resume_orphan(device, &attempt, digest)?,
+                        };
+                    if kept {
+                        continue;
                     }
                     let (attempt_state, status, summary) = if stop_requested {
                         (

@@ -88,8 +88,7 @@ pub(super) fn spawn_native(
     programs: &Programs,
     harness: Harness,
     order: &Order,
-    workspace: &Path,
-    resume: Option<&str>,
+    (workspace, resume): (&Path, Option<&str>),
     updates: Sender<RunUpdate>,
     check: impl FnOnce() -> io::Result<()>,
 ) -> io::Result<(u32, ActiveRun)> {

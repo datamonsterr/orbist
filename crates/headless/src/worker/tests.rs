@@ -688,12 +688,21 @@ struct CrashLoop {
 #[cfg(unix)]
 impl CrashLoop {
     async fn started() -> Result<Self, Box<dyn Error>> {
+        let (crash, mut worker, mut device) =
+            Self::launched_with(counting_blocking_claude_script).await?;
+        crash.await_session(&mut worker, &mut device)?;
+        Ok(crash)
+    }
+
+    async fn launched_with(
+        script: fn(&Path) -> String,
+    ) -> Result<(Self, Worker, Device), Box<dyn Error>> {
         let temp = tempfile::tempdir()?;
         let repo = temp.path().join("repo");
         let repo_id = init_git_repo(&repo)?;
         let launches = temp.path().join("launches.log");
         let bin = temp.path().join("bin");
-        write_executable(&bin, "claude", &counting_blocking_claude_script(&launches))?;
+        write_executable(&bin, "claude", &script(&launches))?;
         let programs = Programs::confined(bin.as_os_str(), temp.path());
         let state = temp.path().join("worker");
         let profile = Profile {
@@ -729,8 +738,7 @@ impl CrashLoop {
             launches,
             order,
         };
-        crash.await_session(&mut worker, &mut device)?;
-        Ok(crash)
+        Ok((crash, worker, device))
     }
 
     fn await_session(&self, worker: &mut Worker, device: &mut Device) -> TestResult {
@@ -761,6 +769,17 @@ impl CrashLoop {
         let launches = self.launches()?;
         assert_eq!(launches.len(), count, "{launches:?}");
         Ok(launches)
+    }
+
+    fn restart_offline(&self) -> Result<(Device, Worker), Box<dyn Error>> {
+        let mut device = Device::persistent(
+            DeviceKey::from_secret(&[7; 32]),
+            Role::Worker,
+            Store::open(&self.fleet.ledger)?,
+        )?;
+        device.accept_offer(self.fleet.offer.clone());
+        let worker = Worker::open(&self.state, &self.programs, &TestFleet::worker_node())?;
+        Ok((device, worker))
     }
 
     async fn restart(&mut self) -> Result<(Device, Worker), Box<dyn Error>> {
@@ -837,7 +856,7 @@ async fn a_worker_crash_loop_stops_resuming_after_three_recoveries() -> TestResu
         device.attempt(&crash.order.attempt),
         Some(AttemptState::Failed { .. })
     ));
-    assert!(worker.pools.records(Scope::Approvals)?.is_empty());
+    assert_eq!(worker.pools.records(Scope::Approvals)?.len(), 0);
     receive_batch(
         &mut worker,
         &mut device,
@@ -857,6 +876,85 @@ async fn a_worker_crash_loop_stops_resuming_after_three_recoveries() -> TestResu
         assert_eq!(device.executions(), 0);
     }
     crash.launched(4)?;
+    Ok(())
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_worker_restarted_offline_waits_for_authority_then_fails_its_run() -> TestResult {
+    let crash = CrashLoop::started().await?;
+    let (mut device, mut worker) = crash.restart_offline()?;
+    assert_eq!(device.authenticated_generation(), None);
+    for now in [2000, 30_000, 61_999] {
+        worker.poll(&mut device, now)?;
+        assert_eq!(
+            worker.runs[&crash.order.attempt].lifecycle,
+            Lifecycle::Running
+        );
+    }
+    worker.poll(&mut device, 62_000)?;
+    let run = &worker.runs[&crash.order.attempt];
+    assert_eq!(run.lifecycle, Lifecycle::Finished);
+    assert_eq!(run.recoveries, 0);
+    assert!(
+        run.control
+            .pending()
+            .iter()
+            .any(|report| report.status == Status::Failed)
+    );
+    crash.launched(1)?;
+    Ok(())
+}
+
+#[cfg(unix)]
+fn sessionless_claude_script(launches: &Path) -> String {
+    format!(
+        "#!/bin/sh\n\
+if [ \"$1\" = \"--version\" ]; then\n\
+  echo \"claude 1.2.3\"\n\
+  exit 0\n\
+fi\n\
+echo \"$*\" >> \"{}\"\n\
+while read -r _block; do :; done\n",
+        launches.display()
+    )
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_restarted_run_without_a_session_fails_instead_of_relaunching() -> TestResult {
+    let (mut crash, worker, device) = CrashLoop::launched_with(sessionless_claude_script).await?;
+    crash.launched(1)?;
+    drop((worker, device));
+    let (device, worker) = crash.restart().await?;
+    let run = &worker.runs[&crash.order.attempt];
+    assert_eq!(run.session, None);
+    assert_eq!(run.recoveries, 0);
+    assert_eq!(run.lifecycle, Lifecycle::Finished);
+    let summaries: Vec<(Status, String)> = run
+        .control
+        .pending()
+        .iter()
+        .map(|report| (report.status, report.summary.clone()))
+        .collect();
+    assert!(
+        summaries
+            .iter()
+            .any(|(status, summary)| *status == Status::Failed
+                && summary == "worker restarted before run completed"),
+        "{summaries:?}"
+    );
+    assert!(
+        !summaries
+            .iter()
+            .any(|(_, summary)| summary.starts_with("resumed")),
+        "{summaries:?}"
+    );
+    assert!(matches!(
+        device.attempt(&crash.order.attempt),
+        Some(AttemptState::Failed { .. })
+    ));
+    crash.launched(1)?;
     Ok(())
 }
 

@@ -580,7 +580,7 @@ fn native_job_object_stops_the_whole_tree_on_windows() -> Result<(), Box<dyn std
     use orbist_fleet::checkpoint::checkout;
     use std::{
         fs,
-        process::Command,
+        process::{Command, Stdio},
         thread,
         time::{Duration, Instant},
     };
@@ -594,11 +594,18 @@ fn native_job_object_stops_the_whole_tree_on_windows() -> Result<(), Box<dyn std
             return Ok(());
         }
         Ok("driver") => {
-            Command::new(std::env::current_exe()?)
-                .args(["--exact", NAME, "--nocapture"])
+            fs::write("driver", "")?;
+            let spawned = Command::new(std::env::current_exe()?)
+                .args(["--exact", NAME, "--quiet"])
                 .env("ORBIST_TEST_JOB_ROLE", "helper")
-                .spawn()?
-                .wait()?;
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn();
+            match spawned {
+                Ok(mut helper) => drop(helper.wait()),
+                Err(error) => fs::write("driver-error", error.to_string())?,
+            }
             return Ok(());
         }
         _ => {}
@@ -612,14 +619,20 @@ fn native_job_object_stops_the_whole_tree_on_windows() -> Result<(), Box<dyn std
     fs::copy(std::env::current_exe()?, temp.path().join("claude.exe"))?;
     let programs = Programs::confined(temp.path(), temp.path());
     let mut launch = native_launch(Harness::Claude, &work).ok_or("missing launch")?;
-    launch.arguments = vec!["--exact".into(), NAME.into(), "--nocapture".into()];
+    launch.arguments = vec!["--exact".into(), NAME.into(), "--quiet".into()];
     launch
         .environment
         .push(("ORBIST_TEST_JOB_ROLE", "driver".into()));
     let process = Process::spawn(&launch, &programs, &work, "job", std::sync::Arc::default())?;
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while !work.join("ready").exists() {
-        assert!(Instant::now() < deadline, "helper failed to start");
+        if Instant::now() > deadline {
+            let found: Vec<String> = fs::read_dir(&work)?
+                .filter_map(|entry| Some(entry.ok()?.file_name().to_string_lossy().into_owned()))
+                .collect();
+            let error = fs::read_to_string(work.join("driver-error")).unwrap_or_default();
+            return Err(format!("helper failed to start; found {found:?} {error}").into());
+        }
         thread::sleep(Duration::from_millis(10));
     }
     let helper = fs::File::open(work.join("helper"))?;
@@ -812,7 +825,7 @@ fn native_errors_are_classified_without_provider_details() {
     }
 }
 
-fn codex_failure(error: Value, limits: Option<Value>) -> DriveError {
+fn codex_failure(error: &Value, limits: Option<Value>) -> Result<DriveError, Turn> {
     let mut wire = Recorded::new(CODEX);
     wire.replies.pop_back();
     if let Some(limits) = limits {
@@ -822,8 +835,8 @@ fn codex_failure(error: Value, limits: Option<Value>) -> DriveError {
     }
     wire.replies.push_back(json!({"method":"turn/completed","params":{"threadId":"thread-recorded","turn":{"id":"turn-1","status":"failed","error":error}}}));
     match watched(Harness::Codex, &mut wire, &Watched::default()) {
-        Err(error) => error,
-        Ok(turn) => panic!("a failed turn finished: {turn:?}"),
+        Err(error) => Ok(error),
+        Ok(turn) => Err(turn),
     }
 }
 
@@ -831,8 +844,7 @@ fn local_reset(year: i16, month: i8, day: i8, hour: i8, minute: i8) -> u64 {
     jiff::tz::TimeZone::system()
         .to_ambiguous_timestamp(jiff::civil::date(year, month, day).at(hour, minute, 0, 0))
         .later()
-        .map(|at| at.as_second().unsigned_abs())
-        .unwrap_or_default()
+        .map_or(0, |at| at.as_second().unsigned_abs())
 }
 
 #[test]
@@ -903,7 +915,7 @@ fn codex_usage_and_rate_limits_are_cut_offs_with_their_reset() {
         ),
     ];
     for (error, limits, expected) in cases {
-        let found = codex_failure(error.clone(), limits);
+        let found = codex_failure(&error, limits).unwrap_or_else(|turn| panic!("{turn:?}"));
         match (expected, &found) {
             (Some((cause, resets_at)), DriveError::CutOff(signal)) => assert_eq!(
                 signal,
@@ -968,9 +980,9 @@ fn recorded_codex_cut_off_holds_its_pool_until_the_reported_reset()
     resume_pools(&mut store, 2_000_099_999)?;
     assert_eq!(held_assignments(&store)?, ["task"]);
     resume_pools(&mut store, 2_000_100_000)?;
-    assert!(held_assignments(&store)?.is_empty());
+    assert_eq!(held_assignments(&store)?, Vec::<String>::new());
     resume_pools(&mut store, 2_000_100_001)?;
-    assert!(held_assignments(&store)?.is_empty());
+    assert_eq!(held_assignments(&store)?, Vec::<String>::new());
     Ok(())
 }
 

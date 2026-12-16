@@ -62,6 +62,14 @@ pub enum NetError {
     Unauthorized(String),
     #[error("{0} is not a known node in this tailnet")]
     UnknownPeer(SocketAddr),
+    #[error(
+        "{address} presented a key that is not pinned{}; pin it with --pin NAME=FINGERPRINT (the device prints it with `orbist --headless remote-key --state DIR`)",
+        key.as_deref().map_or_default(|key| format!(" (starts {key})"))
+    )]
+    Unpinned {
+        address: SocketAddr,
+        key: Option<String>,
+    },
     #[error("built-in Tailscale failed: {0}")]
     Embedded(String),
     #[error("the {0:?} path is not allowed")]

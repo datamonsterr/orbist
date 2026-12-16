@@ -6,7 +6,7 @@ use orbist_net::{
     AddressBook, Connection, DeviceKey, Direct, KeyedTransport, NetError, PathKind, Roster, Route,
     SshTunnel, Transport,
 };
-use orbist_protocol::{NodeKey, PeerIdentity, TailnetId};
+use orbist_protocol::{Envelope, Message, NodeKey, PeerIdentity, Refusal, TailnetId};
 use russh::{
     keys::{Algorithm, HashAlg, PrivateKey, PublicKey},
     server,
@@ -127,7 +127,7 @@ async fn a_stranger_is_not_accepted_and_a_forgotten_device_loses_access() {
         let mut connection = worker.connect(address, &identity("home")).await.unwrap();
         connection.receive().await
     });
-    assert!(matches!(accepted, Err(NetError::UnknownPeer(_))));
+    assert!(matches!(accepted, Err(NetError::Unpinned { .. })));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -316,4 +316,53 @@ async fn a_local_sshd_carries_the_tunnel() {
     let worker = device(route, "worker", worker, worker_roster).await;
     round_trip(&worker, address).await;
     server.kill().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_stranger_is_told_why_before_the_connection_closes() {
+    let (home, worker, home_roster, worker_roster) = paired();
+    let fingerprint = worker.fingerprint().unwrap();
+    home_roster.forget(&fingerprint);
+    let home = device(Direct, "home", home, home_roster).await;
+    let address = home.local_address();
+    let worker = device(Direct, "worker", worker, worker_roster).await;
+    let (accepted, told) = tokio::join!(home.accept(), async {
+        let mut connection = worker.connect(address, &identity("home")).await.unwrap();
+        connection.receive().await.unwrap()
+    });
+    let Some(NetError::Unpinned { key: Some(key), .. }) = accepted.err() else {
+        panic!("the stranger was not refused as unpinned");
+    };
+    assert!(fingerprint.starts_with(&key));
+    assert_eq!(
+        Envelope::decode(&told).unwrap().message,
+        Message::Refused {
+            reason: Refusal::NotEnrolled
+        }
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_peer_that_sends_no_reason_still_reads_as_connection_closed() {
+    let (home, worker, home_roster, worker_roster) = paired();
+    let fingerprint = worker.fingerprint().unwrap();
+    home_roster.forget(&fingerprint);
+    let home = device(Direct, "home", home, home_roster).await;
+    let raw = TcpListener::bind(loopback()).await.unwrap();
+    let address = raw.local_addr().unwrap();
+    let worker = device(Direct, "worker", worker, worker_roster).await;
+    let (accepted, received) = tokio::join!(
+        async {
+            let (stream, peer) = raw.accept().await.unwrap();
+            home.accept_stream(Box::new(stream), peer).await
+        },
+        async {
+            let mut connection = worker.connect(address, &identity("home")).await.unwrap();
+            connection.receive().await
+        }
+    );
+    assert!(matches!(accepted, Err(NetError::Unpinned { .. })));
+    let error = received.unwrap_err();
+    assert!(matches!(error, NetError::Closed), "{error:?}");
+    assert_eq!(error.to_string(), "connection closed");
 }

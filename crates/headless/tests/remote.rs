@@ -175,3 +175,20 @@ fn only_the_current_desktop_request_can_be_granted() {
     let (_proxy, listening) = desk(&other);
     assert!(listening.is_none());
 }
+
+#[test]
+fn remote_without_a_saved_home_link_names_the_missing_file_and_the_fix() {
+    let state = tempfile::tempdir().unwrap();
+    let output = Command::new(HEADLESS)
+        .args(["remote", "--state"])
+        .arg(state.path())
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let said = String::from_utf8_lossy(&output.stderr);
+    let missing = state.path().join("remote.json");
+    assert!(said.contains(&missing.display().to_string()), "{said}");
+    assert!(said.contains("remote-join"), "{said}");
+    assert!(said.contains("--state"), "{said}");
+    assert!(!said.contains("os error"), "{said}");
+}

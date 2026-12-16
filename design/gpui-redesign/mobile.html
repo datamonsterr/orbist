@@ -195,7 +195,7 @@
   .queue-pill { min-height: 44px; padding: 0 14px; border-radius: 999px; background: var(--warn); color: #05070d; font: 600 12.5px var(--font); display: inline-flex; align-items: center; flex: 0 0 auto; }
 
   .sec-lbl { font: 500 10.5px var(--mono); letter-spacing: .09em; text-transform: uppercase; color: var(--muted); margin-top: 4px; }
-  .row-list { border: 1px solid var(--line); border-radius: 14px; background: var(--surface); overflow: hidden; }
+  .row-list { border: 1px solid var(--line); border-radius: 14px; background: var(--surface); overflow: hidden; flex: 0 0 auto; }
   .row-btn {
     width: 100%; min-height: 52px; padding: 10px 14px; display: flex; align-items: center;
     justify-content: space-between; gap: 10px; text-align: left;
@@ -225,7 +225,12 @@
   .search-box { min-height: 44px; padding: 0 4px 0 12px; border-radius: 10px; border: 1px solid var(--line-s); background: var(--surface); display: flex; align-items: center; gap: 8px; }
   .search-box input { flex: 1; min-width: 0; border: 0; background: none; outline: none; min-height: 44px; }
   .clear-btn { width: 44px; height: 44px; display: inline-flex; align-items: center; justify-content: center; color: var(--sec); font-size: 18px; }
-  .sheet-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 10px 16px 16px; display: flex; flex-direction: column; gap: 10px; }
+  .sheet-scroll { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 10px 16px 16px; display: flex; flex-direction: column; gap: 10px; }
+  .sheet-scroll > * { flex: 0 0 auto; }
+  .filter-grid { display: flex; flex-direction: column; gap: 10px; flex: 0 0 auto; }
+  .filter-col { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+  .untrusted-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
+  .untrusted-actions .btn { flex: 1 1 140px; }
 
   .bubble-row { display: flex; justify-content: flex-end; }
   .bubble { max-width: 86%; padding: 8px 12px; border-radius: 14px 14px 5px 14px; background: rgba(150, 180, 255, .14); }
@@ -242,7 +247,9 @@
   .tab { min-height: 44px; min-width: 44px; padding: 0 6px; display: inline-flex; align-items: center; justify-content: center; font-weight: 500; color: var(--sec); border-bottom: 2px solid transparent; white-space: nowrap; flex: 0 0 auto; }
   .tab[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--accent); }
 
-  .join-screen { flex: 1; padding: 20px; display: flex; flex-direction: column; justify-content: center; gap: 14px; overflow-y: auto; }
+  .join-screen { flex: 1; min-height: 0; padding: 20px; display: flex; flex-direction: column; gap: 14px; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+  .join-screen > :first-child { margin-top: auto; }
+  .join-screen > :last-child { margin-bottom: auto; }
   .soft-kb {
     flex: 0 0 auto; height: 102px; background: var(--panel); border-top: 1px solid var(--line-s);
     padding: 4px 8px; display: flex; flex-direction: column; gap: 4px; justify-content: center;
@@ -272,6 +279,7 @@
   .phone-frame.landscape .conv-controls .seg { margin: 0; flex: 0 0 176px; }
   .phone-frame.landscape .conv-controls .search-wrap { flex: 1; min-width: 0; padding: 0; border-bottom: 0; gap: 2px; }
   .phone-frame.landscape .sheet-scroll { padding: 8px 14px 12px; }
+  .phone-frame.landscape .filter-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: start; }
   .phone-frame.landscape #record-scrim .sheet-head { padding: 0 12px; min-height: 44px; }
   .phone-frame.landscape #record-scrim .sheet-scroll { padding: 6px 12px 8px; gap: 6px; }
   .phone-frame.landscape #record-scrim #record-foot { padding: 4px 12px 6px; gap: 4px; }
@@ -551,6 +559,19 @@
           steerReason: "Steer is unavailable while a task is stopped. Continue on Info to resume work.",
           stopSupported: false,
           continueSupported: true
+        },
+        {
+          id: "t3", key: "BCN-4", home: "beacon", project: null, state: "working", agent: "Claude",
+          title: "Verify local build script flags",
+          note: "Running on Beacon without phone task-action capabilities.",
+          checkpoint: "1 of 2",
+          files: [
+            "scripts/build.sh · Build flag check"
+          ],
+          timeline: [
+            "13:02 · Started build flag verification on Beacon"
+          ],
+          steerSupported: true, stopSupported: true, continueSupported: false
         }
       ],
       activity: [
@@ -808,9 +829,21 @@
 
     let html = "";
     if (state.conn === "offline") {
-      html += `<div class="banner"><strong>${esc(home.name)} is out of reach</strong><span class="sec">Cached history is readable. Text asks can be queued; decisions and photos stay unavailable until reconnect.</span></div>`;
+      const offlineDetail = canQueueOffline()
+        ? "Cached history is readable. Text asks can be queued; decisions and photos stay unavailable until reconnect."
+        : (state.sampleMode
+          ? "Cached history is readable. Offline queueing is unavailable in the local sample; decisions and photos stay unavailable until reconnect."
+          : `Cached history is readable. ${esc(home.name)} doesn’t support queued asks; decisions and photos stay unavailable until reconnect.`);
+      html += `<div class="banner"><strong>${esc(home.name)} is out of reach</strong><span class="sec">${offlineDetail}</span></div>`;
     } else if (state.conn === "untrusted") {
-      html += `<div class="banner danger"><strong>Coordinator identity changed</strong><span class="sec">Cannot verify ${esc(home.name)}. Pending asks will not be forwarded. On your computer, choose Add a phone. Scan the QR code or paste the new link.</span></div>`;
+      html += `<div class="banner danger">
+        <strong>${esc(home.name)}’s identity changed</strong>
+        <span class="sec">Cannot verify ${esc(home.name)}. Held asks will not be forwarded. On your computer, choose Add a phone to re-pair (or reconnect only if the original pinned identity verifies).</span>
+        <div class="untrusted-actions">
+          <button class="btn primary" id="untrusted-scan-qr" type="button">Scan QR code</button>
+          <button class="btn" id="untrusted-paste-link" type="button">Paste invite link</button>
+        </div>
+      </div>`;
     }
 
     if (card) {
@@ -874,6 +907,10 @@
     });
     const ltb = $("last-turn-btn");
     if (ltb) ltb.onclick = () => openConv("everything", ltb);
+    const uScan = $("untrusted-scan-qr");
+    if (uScan) uScan.onclick = pairFresh;
+    const uPaste = $("untrusted-paste-link");
+    if (uPaste) uPaste.onclick = pairFresh;
   }
 
   const canQueueOffline = () => {
@@ -977,20 +1014,26 @@
       { id: null, name: "All projects", meta: `${totalWait} waiting · ${totalWork} working · ${totalIdle} idle · sends to Global` },
       ...homeProjects.map(p => ({ id: p.id, name: p.name, meta: `${p.waiting} waiting · ${p.working} working · ${p.idle} idle` }))
     ];
-    body.innerHTML = `<div class="sec-lbl">Project</div>
-      <div class="row-list">${projRows.map(r => {
-        const d = state.drafts[`${state.homeId}:${r.id || "all"}`];
-        const hasDraft = d && (d.text || d.photos.length);
-        return `<button class="row-btn" type="button" data-pick-proj="${esc(r.id || "")}">
-          <div><strong>${esc(r.name)}</strong><small>${esc(r.meta)}${hasDraft ? " · draft saved" : ""}</small></div>
-          ${state.projectId === r.id ? `<span style="color:var(--accent);font-weight:600">✓</span>` : ""}
-        </button>`;
-      }).join("")}</div>
-      <div class="sec-lbl">Paired home</div>
-      <div class="row-list">${state.homes.map(h => `<button class="row-btn" type="button" data-pick-home="${esc(h.id)}">
-        <div><strong>${esc(h.name)}</strong><small>Last contact ${esc(h.lastContact)} · ${hasChange(h, "orbist-keyed-asks-v1") ? "Tasks &amp; queued asks" : "Live connection only (queued asks unsupported)"}</small></div>
-        ${state.homeId === h.id ? `<span style="color:var(--accent);font-weight:600">✓</span>` : ""}
-      </button>`).join("")}</div>`;
+    body.innerHTML = `<div class="filter-grid">
+      <div class="filter-col">
+        <div class="sec-lbl">Project</div>
+        <div class="row-list">${projRows.map(r => {
+          const d = state.drafts[`${state.homeId}:${r.id || "all"}`];
+          const hasDraft = d && (d.text || d.photos.length);
+          return `<button class="row-btn" type="button" data-pick-proj="${esc(r.id || "")}">
+            <div><strong>${esc(r.name)}</strong><small>${esc(r.meta)}${hasDraft ? " · draft saved" : ""}</small></div>
+            ${state.projectId === r.id ? `<span style="color:var(--accent);font-weight:600">✓</span>` : ""}
+          </button>`;
+        }).join("")}</div>
+      </div>
+      <div class="filter-col">
+        <div class="sec-lbl">Paired home</div>
+        <div class="row-list">${state.homes.map(h => `<button class="row-btn" type="button" data-pick-home="${esc(h.id)}">
+          <div><strong>${esc(h.name)}</strong><small>Last contact ${esc(h.lastContact)} · ${hasChange(h, "orbist-keyed-asks-v1") ? "Tasks &amp; queued asks" : "Live connection only (queued asks unsupported)"}</small></div>
+          ${state.homeId === h.id ? `<span style="color:var(--accent);font-weight:600">✓</span>` : ""}
+        </button>`).join("")}</div>
+      </div>
+    </div>`;
     body.querySelectorAll("[data-pick-proj]").forEach(b => b.onclick = () => {
       resetConversation();
       state.projectId = b.dataset.pickProj || null;
@@ -1189,7 +1232,9 @@
       </div>`).join("") || `<div class="row-btn"><span class="muted">No linked cards for ${esc(t.key)}.</span></div>`}</div>`;
     } else if (state.recordTab === "crewmate") {
       tabContent = `<div class="card"><span class="mono muted">CREWMATE · ${esc(t.agent)}</span><div>${t.state === "working" ? "Working on task" : "Stopped at checkpoint " + esc(t.checkpoint)}</div></div>`;
-      if (!t.steerSupported) {
+      if (!workspaceCaps) {
+        tabContent += `<div class="banner"><strong>Phone task actions unavailable</strong><span>${esc(home.name)} doesn’t support phone task actions.</span></div>`;
+      } else if (!t.steerSupported) {
         tabContent += `<div class="banner"><strong>Steer unavailable</strong><span>${esc(t.steerReason)}</span></div>`;
       }
     }
@@ -1238,11 +1283,11 @@
           <input class="comp-input" id="steer-input" type="text" placeholder="${!steerDisabled ? "Steer crewmate (text only)…" : "Steer unavailable"}" aria-label="Steer crewmate" ${steerDisabled ? "disabled" : ""}>
           <button class="comp-btn" id="rec-steer" type="submit" aria-label="Steer" ${steerDisabled ? "disabled" : ""}><span class="send-circle ${steerDisabled ? "" : "ready"}">↑</span></button>
         </form>
-        ${unavailable ? `<div class="mono muted">${state.conn === "untrusted" ? "Actions disabled · coordinator identity unverified." : "Actions unavailable while offline."}</div>` : (!workspaceCaps ? `<div class="mono muted">This computer doesn’t support phone steer.</div>` : (!t.steerSupported ? `<div class="mono muted">${esc(t.steerReason)}</div>` : `<div class="mono muted">Coordinator accepts text steers only.</div>`))}
+        ${!workspaceCaps ? `<div class="mono muted">This computer doesn’t support phone steer.</div>` : (unavailable ? `<div class="mono muted">${state.conn === "untrusted" ? "Actions disabled · coordinator identity unverified." : "Actions unavailable while offline."}</div>` : (!t.steerSupported ? `<div class="mono muted">${esc(t.steerReason)}</div>` : `<div class="mono muted">Coordinator accepts text steers only.</div>`))}
       `;
       const input = $("steer-input");
       input.value = t.steerDraft || "";
-      input.oninput = () => { t.steerDraft = input.value; };
+      input.oninput = () => { if (!steerDisabled) t.steerDraft = input.value; };
       const stopBtn = $("rec-stop");
       if (stopBtn) stopBtn.onclick = () => {
         if (actionUnavailable) return;
@@ -1327,16 +1372,14 @@
   $("kb-toggle").onclick = () => { state.kbOpen = !state.kbOpen; render(); };
   $("kb-hide-btn").onclick = () => { state.kbOpen = false; render(); };
 
-  $("scan-qr-btn").onclick = () => {
+  function pairFresh() {
     Object.assign(state, freshPairedData(), { conn: "online", paired: true, sampleMode: false, tab: "home", projectId: null });
     $("join-note").textContent = "";
+    closeAllSheets(false);
     render();
-  };
-  $("paste-link-btn").onclick = () => {
-    Object.assign(state, freshPairedData(), { conn: "online", paired: true, sampleMode: false, tab: "home", projectId: null });
-    $("join-note").textContent = "";
-    render();
-  };
+  }
+  $("scan-qr-btn").onclick = pairFresh;
+  $("paste-link-btn").onclick = pairFresh;
   $("local-sample-btn").onclick = () => {
     Object.assign(state, initialData(), { conn: "online", paired: false, sampleMode: true, tab: "home", projectId: null, pending: [] });
     $("join-note").textContent = "";

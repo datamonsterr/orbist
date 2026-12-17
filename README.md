@@ -186,12 +186,12 @@ See [`docs/development.md`](./docs/development.md) for the full workflow and [`d
 
 | Source | What to carry forward |
 | --- | --- |
-| [Infinitary](https://github.com/infinitary-labs/infinitary-apps) | Product behavior and wire contracts. See [original notices](./notices/). |
+| [Infinitary](https://github.com/infinitary-labs/infinitary-apps) | Product behavior and wire contracts (adopted fixtures and notices; see [original notices](./notices/)). |
 | [Orbist redesign](./design/gpui-redesign/canvas) | Preserved design canvas, visual tokens and brand. |
-| [Sorcar](https://github.com/datamonsterr/sorcar/tree/5c0aa87df5a0759a148f5e8ef49af0a89872bcbe) | Recorded examples and Rust replay; GPUI kit and supervisor client reference. |
-| [Orca](https://github.com/stablyai/orca/tree/c19ce4fcc3c412d771d19264180d0866e9598f4f/src/shared/agent-launch/permissions) | Workspace trust, permission scope, worktrees, instant account switching (`Auto`/`Pinned`/`system`), shared Codex session layout across `CODEX_HOME`, and `agy acp` steering (`session/prompt` with `session/cancel` fallback). |
-| [SO](https://github.com/datamonsterr/so/tree/446d988220f8554d493c6517c468e47d2efaf9cf/crates/so-router/src) | Reference only for separating eligibility from ranking and fencing single-holder login leases by epoch. Orbist owns its orchestrator and native drivers and runs without SO. |
-| [rust-anything](https://github.com/erkamyaman/rust-anything/tree/fab11cb103f811d3c2a2870866614c708a5a3df2) | Record deterministic TypeScript results when changing the baseline. |
+| [Sorcar](https://github.com/datamonsterr/sorcar/tree/5c0aa87df5a0759a148f5e8ef49af0a89872bcbe) | Reference only (no code adopted): GPUI kit, diff/terminal layout and supervisor client reference. |
+| [Orca](https://github.com/stablyai/orca/tree/c19ce4fcc3c412d771d19264180d0866e9598f4f/src/shared/agent-launch/permissions) | Reference only (no code adopted): workspace trust, permission scope, worktrees, instant account switching (`Auto`/`Pinned`/`system`), shared Codex session layout across `CODEX_HOME`, and `agy acp` steering (`session/prompt` with `session/cancel` fallback). |
+| [SO](https://github.com/datamonsterr/so/tree/446d988220f8554d493c6517c468e47d2efaf9cf/crates/so-router/src) | Reference only (no code adopted): separating eligibility from ranking and fencing single-holder login leases by epoch. Orbist owns its orchestrator and native drivers and runs without SO. |
+| [rust-anything](https://github.com/erkamyaman/rust-anything/tree/fab11cb103f811d3c2a2870866614c708a5a3df2) | Reference only (no code or fixtures adopted): methodology reference for recording deterministic TypeScript results when changing the baseline. |
 
 ## Delivery & Notices
 

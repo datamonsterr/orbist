@@ -200,3 +200,41 @@ fn verify_system1_provenance() {
         assert!(!passed && report.contains(reason), "{report}");
     }
 }
+
+#[test]
+fn require_readme_sources_recorded() {
+    let readme = "## Reference Revisions\n\n\
+                  | Source | What to carry forward |\n\
+                  | --- | --- |\n\
+                  | [Upstream](https://example.invalid/upstream.git) | Adopted code. |\n\
+                  | [Sorcar](https://github.com/datamonsterr/sorcar/tree/abc123) | Reference only. |\n";
+    let checkout = Checkout::new(&CLEAN, &accepted());
+    write(&checkout.directory.path().join("README.md"), readme);
+    let (passed, report) = checkout.check();
+    assert!(!passed, "{report}");
+    assert!(
+        report.contains("Sorcar: missing provenance or reference-only status"),
+        "{report}"
+    );
+
+    let with_reference = format!(
+        "{}\n[[reference]]\nname = \"sorcar\"\n\
+         origin = \"https://github.com/datamonsterr/sorcar.git\"\n\
+         revision = \"abc123\"\nlicense = \"MIT\"\nstatus = \"reference-only\"\n",
+        accepted(),
+    );
+    let checkout = Checkout::new(&CLEAN, &with_reference);
+    write(&checkout.directory.path().join("README.md"), readme);
+    let (passed, report) = checkout.check();
+    assert!(passed, "{report}");
+
+    let bad_status = with_reference.replace("reference-only", "unreviewed");
+    let checkout = Checkout::new(&CLEAN, &bad_status);
+    write(&checkout.directory.path().join("README.md"), readme);
+    let (passed, report) = checkout.check();
+    assert!(!passed, "{report}");
+    assert!(
+        report.contains("sorcar: expected reference-only status"),
+        "{report}"
+    );
+}

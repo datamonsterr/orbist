@@ -17,6 +17,8 @@ struct Inventory {
     fixture: Vec<Fixture>,
     #[serde(default)]
     dependency: Vec<Dependency>,
+    #[serde(default)]
+    reference: Vec<Reference>,
 }
 
 #[derive(Deserialize)]
@@ -45,6 +47,19 @@ struct Dependency {
     license: String,
     #[serde(default)]
     notice: String,
+}
+
+#[derive(Deserialize)]
+struct Reference {
+    name: String,
+    #[serde(default)]
+    origin: String,
+    #[serde(default)]
+    revision: String,
+    #[serde(default)]
+    license: String,
+    #[serde(default)]
+    status: String,
 }
 
 #[derive(Deserialize)]
@@ -78,6 +93,33 @@ pub(super) fn check(workspace: &Path, checkout: &Path) -> Result<bool, String> {
                 .into_iter()
                 .map(|reason| format!("{}: {reason}", dependency.name)),
         );
+    }
+    for reference in &inventory.reference {
+        findings.extend(
+            judge_reference(reference, &deny.licenses)
+                .into_iter()
+                .map(|reason| format!("{}: {reason}", reference.name)),
+        );
+    }
+    let readme_path = checkout.join(DOCUMENTATION);
+    if readme_path.is_file() {
+        let readme = super::read_text(&readme_path)?;
+        for (name, url) in readme_sources(&readme) {
+            let repo = normalize_repo(&url);
+            let tracked = inventory
+                .dependency
+                .iter()
+                .any(|dependency| normalize_repo(&dependency.origin) == repo)
+                || inventory
+                    .reference
+                    .iter()
+                    .any(|reference| normalize_repo(&reference.origin) == repo);
+            if !tracked {
+                findings.push(format!(
+                    "{name}: missing provenance or reference-only status"
+                ));
+            }
+        }
     }
     for path in evidence_files(&evidence)? {
         if !inventory
@@ -167,6 +209,76 @@ fn judge_dependency(
         reasons.push("missing notice");
     }
     reasons
+}
+
+fn judge_reference(reference: &Reference, licenses: &Licenses) -> Vec<&'static str> {
+    let mut reasons = judge_source(
+        &reference.origin,
+        &reference.revision,
+        &reference.license,
+        licenses,
+    );
+    if reference.status != "reference-only" {
+        reasons.push("expected reference-only status");
+    }
+    reasons
+}
+
+fn readme_sources(readme: &str) -> Vec<(String, String)> {
+    let mut in_section = false;
+    let mut sources = Vec::new();
+    for line in readme.lines() {
+        let trimmed = line.trim();
+        if trimmed == "## Reference Revisions" {
+            in_section = true;
+            continue;
+        }
+        if in_section && trimmed.starts_with("## ") {
+            break;
+        }
+        if !in_section || !trimmed.starts_with('|') {
+            continue;
+        }
+        let Some(cell) = trimmed.split('|').nth(1) else {
+            continue;
+        };
+        let Some(open) = cell.find('[') else {
+            continue;
+        };
+        let rest = &cell[open + 1..];
+        let Some(split) = rest.find("](") else {
+            continue;
+        };
+        let name = &rest[..split];
+        let target = &rest[split + 2..];
+        let Some(close) = target.find(')') else {
+            continue;
+        };
+        let url = &target[..close];
+        if url.starts_with("https://") {
+            sources.push((name.to_owned(), url.to_owned()));
+        }
+    }
+    sources
+}
+
+fn normalize_repo(url: &str) -> String {
+    let trimmed = url.trim().trim_end_matches('/');
+    if let Some(rest) = trimmed.strip_prefix("https://github.com/") {
+        let mut parts = rest.split('/');
+        if let (Some(owner), Some(repo)) = (parts.next(), parts.next()) {
+            let repo = repo.strip_suffix(".git").unwrap_or(repo);
+            return format!(
+                "https://github.com/{}/{}",
+                owner.to_ascii_lowercase(),
+                repo.to_ascii_lowercase()
+            );
+        }
+    }
+    trimmed
+        .strip_suffix(".git")
+        .unwrap_or(trimmed)
+        .to_ascii_lowercase()
 }
 
 fn carries_credential(content: &str) -> bool {

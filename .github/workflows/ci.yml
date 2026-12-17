@@ -103,7 +103,7 @@ jobs:
       - uses: ./.github/actions/ci-rust-cache
         with:
           family: lint
-          save-if: ${{ (github.ref == 'refs/heads/main' || github.head_ref == 'datamonsterr/ci-under-5m') }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install desktop build libraries
         run: &install-libraries |
@@ -140,7 +140,7 @@ jobs:
       - uses: ./.github/actions/ci-rust-cache
         with:
           family: tests-${{ matrix.suite }}
-          save-if: ${{ (github.ref == 'refs/heads/main' || github.head_ref == 'datamonsterr/ci-under-5m') }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install desktop build libraries
         if: runner.os == 'Linux' && matrix.suite == 'app'
@@ -208,7 +208,7 @@ jobs:
       - uses: ./.github/actions/ci-rust-cache
         with:
           family: windows-desktop
-          save-if: ${{ (github.ref == 'refs/heads/main' || github.head_ref == 'datamonsterr/ci-under-5m') }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
@@ -230,7 +230,7 @@ jobs:
       - uses: ./.github/actions/ci-rust-cache
         with:
           family: release-build
-          save-if: ${{ (github.ref == 'refs/heads/main' || github.head_ref == 'datamonsterr/ci-under-5m') }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install desktop build libraries
         run: *install-libraries
@@ -325,7 +325,7 @@ jobs:
       - uses: ./.github/actions/ci-rust-cache
         with:
           family: model
-          save-if: ${{ (github.ref == 'refs/heads/main' || github.head_ref == 'datamonsterr/ci-under-5m') && matrix.first == 'three_data_voters' }}
+          save-if: ${{ github.ref == 'refs/heads/main' && matrix.first == 'three_data_voters' }}
 
       - name: Search the fleet model to its extended bounds
         env:

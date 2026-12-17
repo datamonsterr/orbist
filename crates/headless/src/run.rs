@@ -1,6 +1,7 @@
 mod hint;
 mod home_link;
 mod keyed;
+mod pairing;
 mod token;
 
 use std::{
@@ -286,13 +287,13 @@ pub(crate) async fn run(
             (follower.node, Task::Follow { home, peers })
         }
         Command::Worker {
-            node,
+            mut node,
             join,
             join_file,
             once,
         } => {
             let token = token::resolve(join, join_file.as_deref(), node.name.as_deref())?;
-            let offer = Box::new(token.parse()?);
+            let offer = Box::new(pairing::resolve(&mut node, &token).await?);
             (node, Task::Work { offer, once })
         }
     };
@@ -328,7 +329,8 @@ async fn start_node(
         .map_or_else(Programs::installed, |root| {
             Programs::confined(root.as_os_str(), root)
         });
-    let agents = Agents {
+    let mut agents = Agents {
+        pairing: None,
         open_cloud,
         programs,
         actions: actions(service_prefix, &directory)?,
@@ -359,8 +361,12 @@ async fn start_node(
     }
     match node.kind {
         NodeKind::Lan | NodeKind::Ssh => {
+            let lan = node.kind == NodeKind::Lan;
             let transport = keyed::bind(node, port, &directory, &mut task).await?;
-            perform(Arc::new(transport), &directory, agents, task).await
+            if lan {
+                agents.pairing = Some(transport.roster().clone());
+            }
+            Box::pin(perform(Arc::new(transport), &directory, agents, task)).await
         }
         NodeKind::System => {
             let system = SystemNode::bind(LocalApi::system(), port)
@@ -883,6 +889,7 @@ async fn pin<T: Transport>(transport: &T, unpinned: &mut Vec<Peer>, pins: &mut V
 
 #[derive(Clone)]
 struct Agents {
+    pairing: Option<Roster>,
     open_cloud: crate::OpenCloud,
     programs: Programs,
     actions: ToolServer,
@@ -1116,6 +1123,9 @@ async fn coordinate<T: Transport>(
         &mut service,
     )
     .await?;
+    let pairing =
+        pairing::listen(directory, transport.local_address(), agents.pairing.clone()).await?;
+    let mut joining = std::pin::pin!(pairing::next(pairing.as_ref()));
     println!("listening {}", transport.local_address());
     let mut accepting = std::pin::pin!(transport.accept());
     let mut beat = tokio::time::interval(HEARTBEAT_INTERVAL);
@@ -1124,6 +1134,10 @@ async fn coordinate<T: Transport>(
     loop {
         let mut heartbeat = false;
         tokio::select! {
+            request = &mut joining => {
+                request?.issue(&mut coordinator)?;
+                joining.set(pairing::next(pairing.as_ref()));
+            }
             accepted = &mut accepting => {
                 accepting.set(transport.accept());
                 match accepted {

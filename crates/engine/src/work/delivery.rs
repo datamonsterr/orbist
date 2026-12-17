@@ -140,11 +140,18 @@ pub fn delivery_evidence(
 }
 
 pub fn mergeable(home: &Coordinator, task: &TaskId) -> Result<String, DeliveryError> {
+    orbist_trace::skip!("Read-only grant and revision gate");
+    if !allows(home, &task.0, "merge")? {
+        return Err(DeliveryError::Waiting(Waiting::Grant));
+    }
+    verified_head(home, task)
+}
+
+pub fn verified_head(home: &Coordinator, task: &TaskId) -> Result<String, DeliveryError> {
+    orbist_trace::skip!("Live delivery checks authority separately for each revision");
     let change = load(home, task)?;
     let wait = |waiting| Err(DeliveryError::Waiting(waiting));
-    if !allows(home, &task.0, "merge")? {
-        return wait(Waiting::Grant);
-    }
+
     let Some(head) = change.head else {
         return wait(Waiting::Head);
     };

@@ -960,7 +960,6 @@ impl DeviceSource for FixtureSettings {
         orbist_trace::skip!("Fixture device action mutates in-memory preview state only");
         let mut board = self.devices.borrow_mut();
         match action {
-            DeviceAction::PhoneAuthority(_) => {}
             DeviceAction::Remove => board.devices.retain(|device| device.name != name),
             DeviceAction::Update | DeviceAction::Restart => {
                 for device in &mut board.devices {
@@ -989,7 +988,8 @@ impl DeviceSource for FixtureSettings {
                     }
                 }
             }
-            DeviceAction::MoveHome
+            DeviceAction::PhoneAuthority(_)
+            | DeviceAction::MoveHome
             | DeviceAction::AppointStandby
             | DeviceAction::AppointWitness => {}
         }

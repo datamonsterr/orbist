@@ -150,13 +150,7 @@ impl State {
             return;
         };
         let request = match action {
-            Action::Approve(device, challenge) => LocalRequest::ApproveDevice(Change::new(
-                &view,
-                orbist_protocol::cloud::DeviceApproval {
-                    device: *device,
-                    challenge: *challenge,
-                },
-            )),
+            Action::Approve(device, challenge) => approve_device(&view, *device, *challenge),
             Action::Revoke(id) if self.revoking.take() == Some(*id) => {
                 LocalRequest::RevokeDevice(Change::new(&view, *id))
             }
@@ -246,6 +240,14 @@ impl State {
         };
         self.receive(request, &view, sources);
     }
+}
+
+fn approve_device(view: &CloudView, device: Id, challenge: Id) -> LocalRequest {
+    orbist_trace::skip!("Builds the device approval bound to the displayed revision");
+    LocalRequest::ApproveDevice(Change::new(
+        view,
+        orbist_protocol::cloud::DeviceApproval { device, challenge },
+    ))
 }
 
 fn saved_instance(view: &CloudView, kind: ProviderKind) -> Option<Id> {

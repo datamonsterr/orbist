@@ -458,6 +458,56 @@ fn format_checkpoint(commit_index: u64, last_confirmed_ms: Option<u64>) -> Strin
     }
 }
 
+fn election_status(
+    computer: &str,
+    view: &orbist_protocol::fleet::StandbyView,
+    has_authority: bool,
+) -> (Option<String>, Option<String>) {
+    orbist_trace::skip!("Projects a read-only explanation for blocked elections");
+    if view.contested {
+        (
+            Some("blocked: authority is contested".to_owned()),
+            Some("Choose one home and fence the other".to_owned()),
+        )
+    } else if let Some(election) = &view.election
+        && !election.won
+    {
+        if election.stale {
+            (
+                Some("blocked: standby is behind acknowledged state".to_owned()),
+                Some(
+                    "Reconnect the previous home or a current standby to restore authority"
+                        .to_owned(),
+                ),
+            )
+        } else {
+            let reason = if election.votes.len() == 1 {
+                "blocked: only one vote is reachable".to_owned()
+            } else {
+                format!(
+                    "blocked: only {} of {} votes reachable",
+                    election.votes.len(),
+                    election.required
+                )
+            };
+            let fix = match (&view.standby, &view.witness) {
+                (Some(standby), Some(witness)) => format!("Wake {standby} or {witness}"),
+                (Some(standby), None) => format!("Wake {standby}, or keep {computer} on"),
+                (None, Some(witness)) => format!("Wake {witness} to restore quorum"),
+                (None, None) => "Reconnect another voter to restore authority".to_owned(),
+            };
+            (Some(reason), Some(fix))
+        }
+    } else if !has_authority {
+        (
+            Some("blocked: waiting for authority".to_owned()),
+            Some("Reconnect a majority of voters to restore authority".to_owned()),
+        )
+    } else {
+        (None, None)
+    }
+}
+
 fn live_standby(computer: &str, fleet: &orbist_protocol::fleet::View) -> Standby {
     orbist_trace::skip!("Pure projection of fleet standby view for the Devices board");
     let Some(view) = &fleet.standby else {
@@ -507,51 +557,7 @@ fn live_standby(computer: &str, fleet: &orbist_protocol::fleet::View) -> Standby
             Some(false) => format!("{name}, voting only (unreachable)"),
             None => format!("{name}, voting only"),
         });
-    let quiet_failover = view.election.as_ref().is_some_and(|e| e.won)
-        && fleet.authority.is_some()
-        && !view.contested;
-    let (election, remedy) = if view.contested {
-        (
-            Some("blocked: authority is contested".to_owned()),
-            Some("Choose one home and fence the other".to_owned()),
-        )
-    } else if let Some(election) = &view.election
-        && !election.won
-    {
-        if election.stale {
-            (
-                Some("blocked: standby is behind acknowledged state".to_owned()),
-                Some(
-                    "Reconnect the previous home or a current standby to restore authority"
-                        .to_owned(),
-                ),
-            )
-        } else {
-            let reason = if election.votes.len() == 1 {
-                "blocked: only one vote is reachable".to_owned()
-            } else {
-                format!(
-                    "blocked: only {} of {} votes reachable",
-                    election.votes.len(),
-                    election.required
-                )
-            };
-            let fix = match (&view.standby, &view.witness) {
-                (Some(standby), Some(witness)) => format!("Wake {standby} or {witness}"),
-                (Some(standby), None) => format!("Wake {standby}, or keep {computer} on"),
-                (None, Some(witness)) => format!("Wake {witness} to restore quorum"),
-                (None, None) => "Reconnect another voter to restore authority".to_owned(),
-            };
-            (Some(reason), Some(fix))
-        }
-    } else if fleet.authority.is_none() && !quiet_failover {
-        (
-            Some("blocked: waiting for authority".to_owned()),
-            Some("Reconnect a majority of voters to restore authority".to_owned()),
-        )
-    } else {
-        (None, None)
-    };
+    let (election, remedy) = election_status(computer, view, fleet.authority.is_some());
     Standby {
         handoff: if fleet.authority.is_some() {
             view.standby.clone()
@@ -977,9 +983,11 @@ impl DeviceSource for Home {
     fn set_enrollment(&self, _enrollment: Option<Enrollment>) {}
     fn retry_move(&self) {
         orbist_trace::skip!("Forwards retry move to the local service, which records it");
-        let id = self.fleet().home_move.map(|mv| mv.id).unwrap_or_default();
+        let Some(moving) = self.fleet().home_move else {
+            return;
+        };
         report(
-            self.send(&LocalRequest::RetryHomeMove { id }),
+            self.send(&LocalRequest::RetryHomeMove { id: moving.id }),
             "retry the home move",
         );
     }

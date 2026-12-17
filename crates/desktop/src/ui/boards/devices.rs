@@ -41,6 +41,82 @@ fn banner(glyph: &str, spoken: String, text: String, aside: AnyElement) -> AnyEl
         .into_any_element()
 }
 
+fn move_progress(mv: &orbist_protocol::fleet::HomeMoveView, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Read-only rendering of stored move steps and receiver status");
+    let aside = if mv.status == "cancelled" {
+        outline(
+            tr!("Move to {to}: Retry the move", to = mv.target),
+            tr!("Retry the move"),
+            Intent::RetryMove,
+            cx,
+        )
+        .into_any_element()
+    } else if mv.status == "active" {
+        outline(
+            tr!("Cancel move"),
+            tr!("Cancel move"),
+            Intent::CancelHomeMove(mv.id.clone()),
+            cx,
+        )
+        .into_any_element()
+    } else {
+        div().into_any_element()
+    };
+    let glyph = match mv.status.as_str() {
+        "completed" => "check",
+        "cancelled" => "alert",
+        _ => "refresh",
+    };
+    let header = format!("{} — {}", mv.text, mv.stage);
+    let mut details = div().flex().flex_col().gap(px(4.0)).child(
+        row(header.clone())
+            .min_h(px(36.0))
+            .child(icon(glyph, 15.0, theme::ember()))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(150.0))
+                    .text_size(size_of(13.0))
+                    .child(header),
+            )
+            .child(aside),
+    );
+    if !mv.steps.is_empty() {
+        for (index, step) in mv.steps.iter().enumerate() {
+            let marker = if step.done {
+                "check"
+            } else if index == usize::from(mv.step) && mv.status == "active" {
+                "refresh"
+            } else {
+                "circle"
+            };
+            let color = if step.done {
+                theme::accent()
+            } else if index == usize::from(mv.step) && mv.status == "active" {
+                theme::ember()
+            } else {
+                theme::quiet()
+            };
+            let label = format!("{}. {}", index + 1, step.name);
+            details = details.child(
+                row(label.clone())
+                    .min_h(px(24.0))
+                    .child(icon(marker, 12.0, color))
+                    .child(div().text_size(size_of(12.5)).child(label)),
+            );
+        }
+    }
+    if let Some(phase) = &mv.receiver {
+        let line = tr!("Receiver: {phase}", phase = phase);
+        details = details.child(
+            row(line.clone())
+                .min_h(px(24.0))
+                .child(mono(line, 12.0).text_color(theme::quiet())),
+        );
+    }
+    card().child(details).into_any_element()
+}
+
 fn banners(board: &DeviceBoard, cx: &mut Context<Shell>) -> Vec<AnyElement> {
     orbist_trace::skip!("Read-only rendering of move progress and standby status");
     let update = board.update.as_ref().map(|(computer, version)| {
@@ -58,78 +134,7 @@ fn banners(board: &DeviceBoard, cx: &mut Context<Shell>) -> Vec<AnyElement> {
         banner("download", format!("{text}: {version}"), text, go)
     });
     let moving = if let Some(mv) = &board.home_move {
-        let aside = if mv.status == "cancelled" {
-            outline(
-                tr!("Move to {to}: Retry the move", to = mv.target),
-                tr!("Retry the move"),
-                Intent::RetryMove,
-                cx,
-            )
-            .into_any_element()
-        } else if mv.status == "active" {
-            outline(
-                tr!("Cancel move"),
-                tr!("Cancel move"),
-                Intent::CancelHomeMove(mv.id.clone()),
-                cx,
-            )
-            .into_any_element()
-        } else {
-            div().into_any_element()
-        };
-        let glyph = match mv.status.as_str() {
-            "completed" => "check",
-            "cancelled" => "alert",
-            _ => "refresh",
-        };
-        let header = format!("{} — {}", mv.text, mv.stage);
-        let mut details = div().flex().flex_col().gap(px(4.0)).child(
-            row(header.clone())
-                .min_h(px(36.0))
-                .child(icon(glyph, 15.0, theme::ember()))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(150.0))
-                        .text_size(size_of(13.0))
-                        .child(header),
-                )
-                .child(aside),
-        );
-        if !mv.steps.is_empty() {
-            for (index, step) in mv.steps.iter().enumerate() {
-                let marker = if step.done {
-                    "check"
-                } else if index == usize::from(mv.step) && mv.status == "active" {
-                    "refresh"
-                } else {
-                    "circle"
-                };
-                let color = if step.done {
-                    theme::accent()
-                } else if index == usize::from(mv.step) && mv.status == "active" {
-                    theme::ember()
-                } else {
-                    theme::quiet()
-                };
-                let label = format!("{}. {}", index + 1, step.name);
-                details = details.child(
-                    row(label.clone())
-                        .min_h(px(24.0))
-                        .child(icon(marker, 12.0, color))
-                        .child(div().text_size(size_of(12.5)).child(label)),
-                );
-            }
-        }
-        if let Some(phase) = &mv.receiver {
-            let line = tr!("Receiver: {phase}", phase = phase);
-            details = details.child(
-                row(line.clone())
-                    .min_h(px(24.0))
-                    .child(mono(line, 12.0).text_color(theme::quiet())),
-            );
-        }
-        Some(card().child(details).into_any_element())
+        Some(move_progress(mv, cx))
     } else {
         board.moving.as_ref().map(|(to, progress)| {
             if *progress >= 100 {
@@ -406,23 +411,16 @@ fn device_menu(device: &Device, fleet: &View, cx: &mut Context<Shell>) -> AnyEle
             remove,
         ]
         .into_iter()
-        .filter(|(_, entry, _)| {
-            if phone {
-                return *entry == tr!("Remove")
-                    || *entry == tr!("Allow device approval and revocation")
-                    || *entry == tr!("Disable device approval and revocation");
-            }
-            if *entry == tr!("Allow device approval and revocation")
-                || *entry == tr!("Disable device approval and revocation")
-            {
-                return false;
-            }
-            if device.role == tr!("Home") {
-                return *entry != tr!("Move home here")
-                    && *entry != tr!("Appoint standby")
-                    && *entry != tr!("Appoint witness");
-            }
-            true
+        .filter(|(_, _, intent)| match intent {
+            Intent::Device(_, DeviceAction::PhoneAuthority(_)) => phone,
+            Intent::Device(_, DeviceAction::Remove) => true,
+            Intent::Device(
+                _,
+                DeviceAction::MoveHome
+                | DeviceAction::AppointStandby
+                | DeviceAction::AppointWitness,
+            ) => !phone && device.role != tr!("Home"),
+            _ => !phone,
         })
         .map(|(glyph, entry, intent)| {
             let controlled = entry == tr!("Update app") || entry == tr!("Restart Orbist");

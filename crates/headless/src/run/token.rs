@@ -25,6 +25,7 @@ pub(super) fn resolve(
     orbist_trace::skip!("The pairing token and its source are secrets and are never traced");
     let token = match (join, file) {
         (Some(flag), _) if flag == "-" => from_stdin(name)?,
+        (Some(flag), _) if flag.starts_with("L.") => flag,
         (Some(flag), _) => {
             eprintln!("{ARGV_WARNING}");
             flag

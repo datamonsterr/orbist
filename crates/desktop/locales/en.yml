@@ -1398,7 +1398,6 @@ _version: 1
 "{value}, {tag}": "{value}, {tag}"
 "{a0}: {value}, {tag}": "{a0}: {value}, {tag}"
 "{a0}: {value}": "{a0}: {value}"
-"The Orbist service sent an unexpected reply": "The Orbist service sent an unexpected reply"
 "Not configured": "Not configured"
 "Local and upstream": "Local and upstream"
 "Route": "Route"

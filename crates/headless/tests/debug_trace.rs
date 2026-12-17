@@ -190,6 +190,6 @@ fn vault_canary_is_absent_from_timeline_cards_and_debug_trace() {
     );
     drop(client);
     drop(service);
-    assert!(!read_trace(&traces).is_empty());
+    assert_ne!(read_trace(&traces), [] as [Value; 0]);
     vault.remove("host-canary").unwrap();
 }

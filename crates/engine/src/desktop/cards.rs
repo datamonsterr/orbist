@@ -55,7 +55,27 @@ pub fn task_cards(
         add(CardKind::Attention, "pool", "Account pool on hold.".into());
     }
     if let Some(run) = run.filter(|run| run.state == RunState::Failed) {
-        if run.detail == AgentError::NoLogin.to_string() {
+        if let Some(attempt) = execution::tracked_attempt(&journal, &task.0)?
+            && !attempt.finished
+            && attempt.recovery_state == orbist_domain::recovery::RecoveryState::Interrupted
+            && attempt.consecutive_recoveries >= orbist_domain::recovery::MAX_AUTO_RECOVERIES
+        {
+            let point = super::checkpoints::latest(home, run)?
+                .and_then(|last| i64::try_from(last.captured_at).ok())
+                .and_then(|ms| jiff::Timestamp::from_millisecond(ms).ok())
+                .map_or_else(
+                    || "No confirmed checkpoint.".into(),
+                    |at| format!("Review checkpoint {at}."),
+                );
+            add(
+                CardKind::Attention,
+                "checkpoint",
+                format!(
+                    "Interrupted after {} automatic recoveries. {point} Retry to continue.",
+                    attempt.consecutive_recoveries
+                ),
+            );
+        } else if run.detail == AgentError::NoLogin.to_string() {
             add(
                 CardKind::Attention,
                 "login",

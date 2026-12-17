@@ -313,6 +313,58 @@ fn a_failed_run_asks_for_attention_and_retry_launches_again() {
 }
 
 #[test]
+fn answer_then_review_checkpoint_on_fourth_interruption() {
+    let folder = tempfile::tempdir().expect("folder");
+    let home = checkpoint(folder.path(), 500);
+    home.seed(|home| orbist_engine::work::block(home, "t1", "Which branch?").expect("question"));
+    drop(home);
+
+    let home = open(folder.path());
+    let waiting = LiveWorkspace::new(Rc::clone(&home));
+    let question = waiting.deck("global").remove(0);
+    assert_eq!(question.chip, Chip::Decision);
+    waiting.decide(&question, "main", true).expect("answer");
+    drop(waiting);
+    let recoveries = |home: &Served| {
+        home.seed(|home| {
+            orbist_engine::execution::attempts(&desktop::Journal(home)).expect("attempts")[0]
+                .consecutive_recoveries
+        })
+    };
+    home.settle();
+    assert_eq!(recoveries(&home), 0);
+    drop(home);
+    for count in 1..=3 {
+        let home = open(folder.path());
+        pumped(&home, |workspace| {
+            (crew(workspace).state == CrewState::Working).then_some(())
+        });
+        assert_eq!(recoveries(&home), count);
+    }
+
+    let home = open(folder.path());
+    let failed = settled(&home);
+    let cards = failed.deck("global");
+    assert_eq!(cards.len(), 1);
+    let card = &cards[0];
+    assert_eq!(card.chip, Chip::Attention);
+    assert!(card.lead.contains("3 automatic recoveries"));
+    let at = failed
+        .recovery("t1")
+        .expect("record")
+        .confirmed_at
+        .expect("checkpoint");
+    let time = jiff::Timestamp::from_millisecond(i64::try_from(at).expect("millis")).expect("time");
+    assert!(card.lead.contains(&time.to_string()));
+    assert_eq!(card.actions[0].label, "Retry");
+    agent(folder.path(), ANSWERS);
+    failed.decide(card, "Retry", false).expect("retry");
+    home.settle();
+    assert_eq!(crew(&settled(&home)).state, CrewState::Landed);
+    assert_eq!(recoveries(&home), 0);
+}
+
+#[test]
 fn a_run_cut_off_by_a_restart_resumes() {
     let folder = tempfile::tempdir().expect("a temporary folder");
     agent(folder.path(), HANGS);

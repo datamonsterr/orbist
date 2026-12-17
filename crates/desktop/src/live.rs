@@ -917,7 +917,8 @@ impl Workspace for LiveWorkspace {
         let id = card.id.clone();
         let question = self.updates.get(&card.id).filter(|_| replies);
         let (kind, request) = if card.chip == Chip::Attention && answer == "Retry" {
-            ("retry", LocalRequest::Retry { task: id })
+            let task = id.strip_prefix("checkpoint/").unwrap_or(&id).to_owned();
+            ("retry", LocalRequest::Retry { task })
         } else if card.chip == Chip::RequiredAction {
             let allow = answer == "Allow once";
             (

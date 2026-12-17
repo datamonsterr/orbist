@@ -121,7 +121,10 @@ async fn proof_expires_unless_pinned() -> anyhow::Result<()> {
         )?;
     }
     let start = tokio::time::Instant::now();
-    let now = || Timestamp(1234 + start.elapsed().as_millis() as u64);
+    let now = || {
+        let elapsed = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
+        Timestamp(1234_u64.saturating_add(elapsed))
+    };
     artifacts::expire_proofs(home, &task, now(), 2)?;
     sim.reopen_home(&store)?;
     let home = sim.coordinator();

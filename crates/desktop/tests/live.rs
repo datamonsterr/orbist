@@ -1687,7 +1687,7 @@ fn waiting_task_detail_shows_inline_decision_and_resolves_approval(cx: &mut Test
             .map(|a| a.task)
             .collect::<Vec<_>>()
     });
-    assert!(remaining_after_deny.is_empty());
+    assert_eq!(remaining_after_deny, Vec::<String>::new());
 }
 
 #[gpui::test]

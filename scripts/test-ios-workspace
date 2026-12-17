@@ -3,8 +3,8 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-if (( $# > 0 )); then
-    echo "Usage: scripts/test-ios-workspace" >&2
+if (( $# > 1 )) || [[ $# == 1 && $1 != --select ]]; then
+    echo "Usage: scripts/test-ios-workspace [--select]" >&2
     exit 2
 fi
 
@@ -38,6 +38,11 @@ if candidates:
 '
 }
 
+if [[ ${1:-} == --select ]]; then
+    select_simulator_udid
+    exit
+fi
+
 if [[ -n ${SIMULATOR_UDID:-} ]]; then
     echo "Using explicit SIMULATOR_UDID=$SIMULATOR_UDID"
 else
@@ -69,6 +74,7 @@ xcodebuild test \
     -onlyUsePackageVersionsFromResolvedFile \
     -derivedDataPath "$derived_data" \
     -clonedSourcePackagesDirPath "${RUNNER_TEMP:-$derived_data}/SourcePackages" \
+    COMPILER_INDEX_STORE_ENABLE=NO \
     -parallel-testing-enabled NO \
     -testLanguage en \
     -testRegion US \

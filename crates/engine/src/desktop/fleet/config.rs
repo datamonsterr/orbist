@@ -541,18 +541,16 @@ pub fn machine_configuration(
     let discovered_drivers: Vec<String> = home
         .driver_reports()
         .find(|(peer, _)| peer.node_key == node)
-        .map(|(_, drivers)| {
+        .map_or_else(Vec::new, |(_, drivers)| {
             drivers
                 .iter()
                 .map(|driver| format!("{} {}", driver.command, driver.version))
                 .collect()
-        })
-        .unwrap_or_default();
+        });
     let worker_profiles: Vec<_> = home
         .worker_profiles()
         .find(|(peer, _, _, _)| *peer == &node)
-        .map(|(_, profiles, _, _)| profiles.to_vec())
-        .unwrap_or_default();
+        .map_or_else(Vec::new, |(_, profiles, _, _)| profiles.to_vec());
     let local_logins: Vec<_> = if node == home.identity().node_key {
         crate::journal::list::<crate::execution::Login>(home, "login/")
             .unwrap_or_default()

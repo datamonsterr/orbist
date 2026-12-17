@@ -465,8 +465,9 @@ pub(crate) fn probe_discovery(home: &mut Coordinator) {
                     .get_addresses_v4()
                     .into_iter()
                     .next()
-                    .map(|ip| std::net::SocketAddr::from((ip, info.get_port())).to_string())
-                    .unwrap_or_default();
+                    .map_or_else(String::new, |ip| {
+                        std::net::SocketAddr::from((ip, info.get_port())).to_string()
+                    });
                 if address.is_empty() {
                     continue;
                 }

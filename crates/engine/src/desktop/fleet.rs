@@ -1002,7 +1002,7 @@ fn device_views(home: &Coordinator, now: u64) -> Result<Vec<fleet::DeviceView>, 
         let health_history = crate::health::read_history(home, node, now / 1000).ok();
         let last_verified_ms = health_history
             .as_ref()
-            .and_then(|history| history.last_contact())
+            .and_then(crate::health::History::last_contact)
             .map(|secs| secs * 1000);
         views.push(fleet::DeviceView {
             node: node.clone(),

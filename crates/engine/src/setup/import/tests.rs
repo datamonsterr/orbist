@@ -1,4 +1,4 @@
-use super::migrate;
+use super::{git_command, migrate};
 use std::{fs, process::Command};
 
 fn track(source: &std::path::Path) {
@@ -165,4 +165,20 @@ fn agent_home_bank_and_tool_pins_use_native_locations_without_install_recipes() 
         "skills/bank/demo/references/help.md"
     );
     assert_eq!(plan.assets.len(), 2);
+}
+
+#[test]
+fn index_inspection_restricts_git_protocols_and_prompts() {
+    let git = git_command();
+    let envs: Vec<_> = git.get_envs().collect();
+    for (key, value) in [
+        ("GIT_ALLOW_PROTOCOL", "https:ssh:file"),
+        ("GIT_TERMINAL_PROMPT", "0"),
+    ] {
+        assert!(
+            envs.iter()
+                .any(|(k, v)| *k == key && *v == Some(std::ffi::OsStr::new(value))),
+            "{key}"
+        );
+    }
 }

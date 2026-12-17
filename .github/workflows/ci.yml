@@ -35,8 +35,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # PR merge commits include the base at depth 2. Main pushes may span many commits.
-          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || ((github.ref == 'refs/heads/main' || github.head_ref == 'datamonsterr/ci-under-5m') && '0') || 1 }}
+          # The recorded PR base can lag a moved main, so the merge commit's parents may not include it.
+          # Fetch full history for PRs and main pushes so CHECK_BASE always resolves.
+          fetch-depth: ${{ (github.event_name == 'pull_request' && '0') || (github.event_name == 'push' && github.ref == 'refs/heads/main' && '0') || 1 }}
           persist-credentials: false
 
       - name: Determine heavy job scope
@@ -98,8 +99,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # PR merge commits include the base at depth 2. Main pushes may span many commits.
-          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || ((github.ref == 'refs/heads/main' || github.head_ref == 'datamonsterr/ci-under-5m') && '0') || 1 }}
+          # The recorded PR base can lag a moved main, so the merge commit's parents may not include it.
+          # Fetch full history for PRs and main pushes so CHECK_BASE always resolves.
+          fetch-depth: ${{ (github.event_name == 'pull_request' && '0') || (github.event_name == 'push' && github.ref == 'refs/heads/main' && '0') || 1 }}
           persist-credentials: false
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3

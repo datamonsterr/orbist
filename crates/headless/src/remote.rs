@@ -845,6 +845,10 @@ async fn serve(
         let request = match serde_json::from_slice::<LocalRequest>(&payload) {
             Ok(request) => request,
             Err(_) if serde_json::from_slice::<SnapshotRequest>(&payload).is_ok() => {
+                if role_of(&roles, &fingerprint).is_none() {
+                    orbist_trace::event!("home.sync_refused", "reason": "no role");
+                    return;
+                }
                 let sent = tokio::time::timeout(
                     SNAPSHOT_TIMEOUT,
                     share_snapshot(&mut connection, &roles, directory, &fingerprint),
@@ -1859,6 +1863,14 @@ mod tests {
     use orbist_remote::paths::{REOPEN_BURST, RouteClass, retry_delay};
     use std::sync::atomic::AtomicUsize;
 
+    #[cfg(unix)]
+    mod sleep;
+
+    #[cfg(not(unix))]
+    #[test]
+    #[ignore = "pausing the computer process needs SIGSTOP and SIGCONT, which Windows lacks; the in-process wake tests still run"]
+    fn a_suspended_computer_probes_its_current_path_on_wake() {}
+
     fn test_view(marker: &str) -> LocalView {
         LocalView {
             fleet: FleetView {
@@ -1980,12 +1992,18 @@ mod tests {
     type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
     async fn setup_relay_harness() -> TestResult<RelayTestHarness> {
-        setup_harness(None).await
+        setup_harness(None, DeviceKey::generate()?).await
     }
 
     async fn scripted_home() -> TestResult<(RelayTestHarness, mpsc::UnboundedReceiver<HomeLine>)> {
+        scripted_home_for(DeviceKey::generate()?).await
+    }
+
+    async fn scripted_home_for(
+        client_key: DeviceKey,
+    ) -> TestResult<(RelayTestHarness, mpsc::UnboundedReceiver<HomeLine>)> {
         let (tx, rx) = mpsc::unbounded_channel();
-        Ok((setup_harness(Some(tx)).await?, rx))
+        Ok((setup_harness(Some(tx), client_key).await?, rx))
     }
 
     async fn next_request(
@@ -2027,9 +2045,9 @@ mod tests {
 
     async fn setup_harness(
         scripted: Option<mpsc::UnboundedSender<HomeLine>>,
+        client_key: DeviceKey,
     ) -> TestResult<RelayTestHarness> {
         let home_key = DeviceKey::generate()?;
-        let client_key = DeviceKey::generate()?;
         let home_pin = home_key.fingerprint()?;
         let client_pin = client_key.fingerprint()?;
         let home_identity = keyed(&home_pin, "home");
@@ -2396,6 +2414,25 @@ mod tests {
             direct.ask(LocalRequest::View).await?,
             LocalReply::View(_)
         ));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn unroled_peer_is_refused_before_the_snapshot_path() -> TestResult {
+        let home = setup_relay_harness().await?;
+        let direct = direct_client(&home);
+        let pin = home.roles.read().unwrap().keys().next().unwrap().clone();
+        let files = BTreeMap::from([(".orbist/config.toml".into(), b"version=1\n".to_vec())]);
+        orbist_engine::setup::inherited::approve(
+            home.directory.path(),
+            "one",
+            &files,
+            std::slice::from_ref(&pin),
+        )?;
+        home.roles.write().unwrap().clear();
+        let error = direct.pull_snapshot().await.unwrap_err();
+        assert_ne!(error.kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(home.executed.load(Ordering::SeqCst), 0);
         Ok(())
     }
 

@@ -32,6 +32,7 @@ use crate::{
 };
 
 pub mod cloud;
+mod steering;
 pub(crate) mod trace;
 
 pub(crate) enum Report {
@@ -460,6 +461,10 @@ impl Service {
             reply.send(refused(&Refusal::StaleGeneration)).ok();
             return;
         }
+        if steering::is_steer(&request) && !crate::remote::can_steer(home, caller) {
+            reply.send(refused(&Refusal::Revoked)).ok();
+            return;
+        }
         if request == LocalRequest::Watch && self.term.is_some_and(|term| term > 0) {
             reply
                 .send(LocalReply::View(Box::new(self.views.borrow().clone())))
@@ -595,6 +600,14 @@ impl Service {
         ) {
             return refused(&"this request must be sent directly");
         }
+        if let LocalRequest::SteerRun {
+            task,
+            target,
+            message,
+        } = &request
+        {
+            return steering::deliver(home, &self.batch, key, task, target, message);
+        }
         let digest = if caller.is_some() {
             let Ok(encoded) = serde_json::to_vec(&request) else {
                 return refused(&"the request could not be encoded");
@@ -725,6 +738,7 @@ impl Service {
             LocalRequest::Approve { approval, allow } => self.approve(home, &approval, allow),
             LocalRequest::Retry { task } => retry(home, &task),
             LocalRequest::Stop { task } => self.stop(home, &task),
+            LocalRequest::SteerRun { .. } => refused(&"Steering needs a delivery key"),
             LocalRequest::Steer { task, message } => steer(home, &task, &message),
             LocalRequest::DecideDesktop { request, allow } => match &self.desktops {
                 Some(desktops) => done(desktops.decide(home, &request, allow)),

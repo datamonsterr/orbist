@@ -97,6 +97,11 @@ pub enum LocalRequest {
         task: String,
         message: String,
     },
+    SteerRun {
+        task: String,
+        target: String,
+        message: String,
+    },
     RequestDesktop {
         fingerprint: String,
         role: Role,
@@ -533,6 +538,10 @@ pub struct NoticeView {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RunView {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub steer_target: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub steer_delivered: bool,
     pub task: String,
     pub status: CrewStatus,
     pub detail: String,

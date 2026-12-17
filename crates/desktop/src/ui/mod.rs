@@ -252,6 +252,8 @@ pub struct Shell {
     session: Session,
     motion: Motion,
     composer: Entity<InputState>,
+    steering: Entity<InputState>,
+    steer_target: Option<String>,
     joining: Joining,
     query: Entity<InputState>,
     root_focus: FocusHandle,
@@ -337,11 +339,17 @@ impl Shell {
             InputState::new(window, cx)
                 .placeholder(tr!("give your first mate a task, or hold right ⌥ to talk"))
         });
+        let steering = hinted(tr!("Message to crewmate"), window, cx);
         let query = hinted(tr!("Search commands, cards and settings"), window, cx);
         let reply = hinted(tr!("Reply to your first mate…"), window, cx);
         let forms = Forms::new(window, cx);
         let mut subscriptions = forms.watch(window, cx);
         subscriptions.extend([
+            cx.subscribe_in(&steering, window, |shell, _, event, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    shell.send_steer(window, cx);
+                }
+            }),
             cx.observe_window_appearance(window, Shell::apply_theme),
             cx.subscribe_in(
                 &reply,
@@ -401,6 +409,8 @@ impl Shell {
             session,
             motion,
             composer,
+            steering,
+            steer_target: None,
             joining: Joining::new(window, cx),
             query,
             root_focus: cx.focus_handle(),
@@ -1151,12 +1161,33 @@ impl Shell {
         cx.notify();
     }
 
+    fn send_steer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        orbist_trace::skip!("Live workspace records the send outcome without draft text");
+        let (Stage::Record(task), Some(target)) = (self.session.stage(), &self.steer_target) else {
+            return;
+        };
+        let message = self.steering.read(cx).value().to_string();
+        match self.workspace.steer(task, target, &message) {
+            Ok(()) => {
+                self.steering
+                    .update(cx, |field, cx| field.set_value("", window, cx));
+                cx.notify();
+            }
+            Err(reason) => self.set_notice(Some(reason), cx),
+        }
+    }
+
     pub fn show_stage(&mut self, stage: Stage, window: &mut Window, cx: &mut Context<Self>) {
         if self.session.in_first_run() {
             return;
         }
         orbist_trace::event!("desktop.stage_changed", "stage": stage.as_ref());
-        if matches!(stage, Stage::Record(_)) {
+        if let Stage::Record(task) = &stage {
+            if self.session.stage() != &stage {
+                self.steer_target = self.workspace.steer_target(task).map(str::to_owned);
+                self.steering
+                    .update(cx, |field, cx| field.set_value("", window, cx));
+            }
             self.views.record_tab = 0;
         }
         self.session.show_stage(stage);
@@ -1690,6 +1721,9 @@ impl Shell {
             return;
         }
         if matches!(self.session.stage(), Stage::Record(_)) && self.session.overlay().is_none() {
+            if self.steering.focus_handle(cx).is_focused(window) {
+                return;
+            }
             if let Ok(number @ 1..=7) = keystroke.key.parse::<usize>() {
                 self.show_record_tab(number - 1, window, cx);
             }

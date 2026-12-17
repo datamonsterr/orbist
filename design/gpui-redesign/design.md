@@ -176,7 +176,7 @@ On first launch offer GitHub and Google for an Orbist account. Explain encrypted
 | Command search | One grouped list (commands, cards, settings, tasks) with keys; a refused command stays visible with its reason. |
 | Top bar | Global and project tabs replace the focus pill. Keep updates, motion controls and shortcut help available. [Stg-TopBar](canvas/Stg-TopBar.dc.html) shows the popovers with the original focus pill. |
 | Task board | Each tile is the crewmate's pod (size = complexity, ring = state) with key, title and one word; Waiting on you sits on top. |
-| Task record | Tabs with number keys; Info as a grid of icon-and-number facts on [Stg-Record](canvas/Stg-Record.dc.html) including the latest checkpoint, capture lag, missed targets and any checkpoint used to resume. Show the plan as a step track; Timeline as lanes on one clock. |
+| Task record | Tabs with number keys; Info as a grid of icon-and-number facts on [Stg-Record](canvas/Stg-Record.dc.html) including the latest checkpoint, capture lag, missed targets and any checkpoint used to resume. On Stg-Record, Info and Crewmate share a text-only Steer composer for active work. Show Queued until the task inbox confirms Delivered. Refuse changed attempts visibly. Show the plan as a step track; Timeline as lanes on one clock. |
 | Task browser | One chrome row; the crewmate's mark is its pointer; Take control turns it violet. |
 | Knowledge browser | The graph as wire dots with one lit node; the inspector beside it. |
 | Stack, list, conversation | One card shape in three views behind one switch; the card tools in one row. |

@@ -961,6 +961,7 @@ fn tab_body(
 }
 
 pub fn record(shell: &Shell, key: &str, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Record rendering reads delivery state without logging drafts");
     let Some(crew) = crew(shell).into_iter().find(|crew| crew.key == key) else {
         return frame(vec![
             title(tr!("Task"), tr!("Task record")),
@@ -985,6 +986,37 @@ pub fn record(shell: &Shell, key: &str, cx: &mut Context<Shell>) -> AnyElement {
             .children(tab_body(shell, &crew, tab, cx))
             .into_any_element(),
     );
+    if matches!(TABS.get(tab), Some(&"Info" | &"Crewmate")) && shell.steer_target.is_some() {
+        parts.push(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .px(px(16.))
+                .py(px(8.))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(gpui_component::input::Input::new(&shell.steering)),
+                )
+                .children(
+                    shell
+                        .workspace
+                        .steer_status(key)
+                        .map(|status| control("steer-status", Role::Label, status).child(status)),
+                )
+                .child(
+                    button("steer", tr!("Steer"))
+                        .px(px(12.))
+                        .h(px(30.))
+                        .bg(theme::accent_wash())
+                        .child(tr!("Steer"))
+                        .on_click(cx.listener(|shell, _, window, cx| shell.send_steer(window, cx))),
+                )
+                .into_any_element(),
+        );
+    }
     let action = crew.state.primary_action();
     parts.push(
         div()

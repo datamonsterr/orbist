@@ -147,13 +147,36 @@ pub(crate) fn read_with(
     Ok(view)
 }
 
+pub(crate) fn steer_target(home: &Coordinator, run: &Run) -> Option<String> {
+    orbist_trace::skip!("Read-only binding for the active task and model generation");
+    if run.state != RunState::Working || run.started == 0 || run.ended != 0 {
+        return None;
+    }
+    let task = orbist_domain::tasks::TaskId(run.task.clone());
+    let generation = work::generation(home, &task).ok()?;
+    Some(format!("{}:{}:{generation}", run.task, run.started))
+}
+
 fn run_view(home: &mut Coordinator, run: &Run, recovery: Option<RecoveryView>) -> RunView {
+    orbist_trace::skip!("Project inbox receipt and run status on each refresh");
+    let steer_target = steer_target(home, run);
+    let steer_delivered = steer_target.as_ref().is_some_and(|target| {
+        home.lookup(
+            orbist_store::Scope::Engine,
+            &format!("steer-delivered/{target}"),
+        )
+        .ok()
+        .flatten()
+        .is_some()
+    });
     let journal = Journal(home);
     let toolset = execution::toolset(&journal, &run.task).ok();
     let held = execution::held_agents(&journal)
         .unwrap_or_default()
         .contains(&run.task);
     RunView {
+        steer_target,
+        steer_delivered,
         task: run.task.clone(),
         status: status(run.state),
         detail: run.detail.clone(),

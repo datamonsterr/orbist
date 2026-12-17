@@ -986,7 +986,7 @@ pub fn record(shell: &Shell, key: &str, cx: &mut Context<Shell>) -> AnyElement {
             .children(tab_body(shell, &crew, tab, cx))
             .into_any_element(),
     );
-    if matches!(TABS.get(tab), Some(&"Info" | &"Crewmate")) && shell.steer_target.is_some() {
+    if matches!(TABS.get(tab).copied(), Some("Info" | "Crewmate")) && shell.steer_target.is_some() {
         parts.push(
             div()
                 .flex()

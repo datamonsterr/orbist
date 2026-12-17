@@ -316,6 +316,26 @@ mod tests {
     }
 
     #[test]
+    fn desktop_steering_request_omits_unconfirmed_text() {
+        let mut events = orbist_trace::subscribe();
+        let request = begin(
+            &Caller::owner(),
+            &Request::SteerRun {
+                task: "trace-task".into(),
+                target: "trace-task:42:0".into(),
+                message: "unconfirmed message".into(),
+            }
+            .keyed("trace-key".into()),
+        )
+        .unwrap();
+        let event = std::iter::from_fn(|| events.try_recv().ok())
+            .find(|event| event["fields"]["request_id"] == request.id)
+            .unwrap();
+        assert_eq!(event["fields"]["task"], "trace-task");
+        assert!(!event.to_string().contains("unconfirmed message"));
+    }
+
+    #[test]
     fn keyed_tools_only_trace_declared_name_and_outcome() {
         let mut events = orbist_trace::subscribe();
         let tool = Request::Tool {

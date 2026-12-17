@@ -892,7 +892,7 @@ fn active_steering_run(engine: &mut orbist_fleet::Coordinator) {
         provider: "claude".into(),
         account: String::new(),
         detail: String::new(),
-        directory: Default::default(),
+        directory: std::path::PathBuf::new(),
     };
     engine
         .commit_with(

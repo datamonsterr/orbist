@@ -1,3 +1,4 @@
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use sha2::{Digest, Sha256};
 
 use super::{
@@ -25,11 +26,12 @@ pub(super) fn deliver(
     if key.is_empty() || message.trim().is_empty() {
         return refused(&"Steering needs a message and delivery key");
     }
-    let receipt = format!("steer-receipt/{:x}", Sha256::digest(key));
-    let digest = json!(format!(
-        "{:x}",
-        Sha256::digest(json!([task, target, message]).to_string())
-    ));
+    let receipt = format!(
+        "steer-receipt/{}",
+        URL_SAFE_NO_PAD.encode(Sha256::digest(key))
+    );
+    let digest =
+        json!(URL_SAFE_NO_PAD.encode(Sha256::digest(json!([task, target, message]).to_string())));
     match home.lookup(Scope::Engine, &receipt) {
         Ok(Some(saved)) if saved.value == digest => return LocalReply::Done,
         Ok(Some(_)) => return refused(&"This delivery key already names another steer"),
@@ -50,7 +52,6 @@ pub(super) fn deliver(
         return refused(&error);
     }
 
-    // Keep the coordinator's inbox cursor, acknowledgement and replay receipt atomic.
     batch.begin();
     let result = receive(home, &TaskId(task.to_owned()), message);
     let mut changes = batch.take();
@@ -93,6 +94,7 @@ fn receive(home: &mut Coordinator, task: &TaskId, message: &str) -> anyhow::Resu
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
     use super::*;
     use crate::service::{
         cloud::Caller,
@@ -112,7 +114,7 @@ mod tests {
             provider: "claude".into(),
             account: String::new(),
             detail: String::new(),
-            directory: Default::default(),
+            directory: std::path::PathBuf::new(),
         };
         let put = |key: &str, value| {
             Change::Put(Record {

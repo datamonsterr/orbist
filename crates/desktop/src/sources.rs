@@ -126,6 +126,7 @@ pub struct Mate {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DeviceAction {
+    PhoneAuthority(bool),
     Update,
     Restart,
     Rename(String),
@@ -200,9 +201,15 @@ pub trait DeviceSource {
     fn set_preset(&self, preset: Workload);
     fn set_enrollment(&self, enrollment: Option<Enrollment>);
     fn retry_move(&self);
-    fn cancel_home_move(&self, _id: &str) {}
-    fn take_over(&self, _confirmed: bool) {}
-    fn planned_takeover(&self, _target: &str) {}
+    fn cancel_home_move(&self, _id: &str) {
+        orbist_trace::skip!("Default action for sources without live fleet controls");
+    }
+    fn take_over(&self, _confirmed: bool) {
+        orbist_trace::skip!("Default action for sources without live fleet controls");
+    }
+    fn planned_takeover(&self, _target: &str) {
+        orbist_trace::skip!("Default action for sources without live fleet controls");
+    }
     fn device_action(&self, name: &str, action: DeviceAction);
     fn end_connection(&self, address: &str);
     fn decide_desktop(&self, request: &orbist_protocol::DesktopRequest, allow: bool);

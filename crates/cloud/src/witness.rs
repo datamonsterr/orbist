@@ -139,10 +139,6 @@ pub(crate) fn valid_workspace(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.')
 }
 
-/// Durable minimal state machine for a voting-only cloud witness.
-///
-/// Persists only `(workspace, topology, promised, candidate, watermark)` and
-/// never accepts or stores task records, checkpoints, or replicated logs.
 pub struct WitnessBook(Mutex<Connection>);
 
 impl WitnessBook {
@@ -302,8 +298,6 @@ fn read_state(db: &Connection, workspace: &str) -> Result<Option<WitnessState>, 
     .transpose()
 }
 
-/// In-memory/SQLite fake cloud provider offering the independent Witness vote behind
-/// the provider-agnostic `Provider` + `Witness` traits without needing external servers.
 pub struct FakeProvider {
     service: Service,
     witness_id: String,
@@ -415,21 +409,36 @@ impl Witness for FakeProvider {
 
 impl Provider for FakeProvider {
     fn destination(&self) -> Destination {
+        orbist_trace::skip!(
+            "Fake provider delegates capability reporting and provisioning to Service"
+        );
         self.service.destination()
     }
     fn provision(&mut self, plan: &Plan, platform: &mut dyn Platform) -> Result<(), Reason> {
+        orbist_trace::skip!(
+            "Fake provider delegates capability reporting and provisioning to Service"
+        );
         self.service.provision(plan, platform)
     }
     fn health(&self) -> Result<(), Reason> {
+        orbist_trace::skip!(
+            "Fake provider delegates capability reporting and provisioning to Service"
+        );
         if self.offline.load(Ordering::SeqCst) {
             return Err(Reason::Offline);
         }
         self.service.health()
     }
     fn summary(&self) -> Summary {
+        orbist_trace::skip!(
+            "Fake provider delegates capability reporting and provisioning to Service"
+        );
         self.service.summary()
     }
     fn offer(&self, capability: Capability) -> Effective {
+        orbist_trace::skip!(
+            "Fake provider delegates capability reporting and provisioning to Service"
+        );
         let mut offered = self.service.offer(capability);
         if self.offline.load(Ordering::SeqCst) && offered.status.is_ok() {
             offered.status = Err(Reason::Offline);

@@ -129,9 +129,6 @@ impl Follower for Channel<'_> {
     }
 }
 
-/// Bridges a provider-agnostic `orbist_cloud::Witness` (such as `OrbistManaged`
-/// or `FakeProvider`) into `orbist_fleet::Follower` for quorum voting without
-/// allowing the witness to store task data or lead.
 pub struct RemoteWitness<'a> {
     workspace: String,
     witness_id: String,
@@ -172,6 +169,7 @@ impl<'a> RemoteWitness<'a> {
 
 impl Follower for RemoteWitness<'_> {
     fn id(&self) -> &str {
+        orbist_trace::skip!("Read-only witness identity");
         &self.witness_id
     }
 

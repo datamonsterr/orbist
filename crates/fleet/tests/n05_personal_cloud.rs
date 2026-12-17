@@ -106,14 +106,12 @@ fn two_data_voters_and_cloud_witness_failover_through_provider_trait()
     let witness =
         RemoteWitness::new("ws-1", "cloud-witness", &topology, &provider).with_key(b"test-key");
 
-    // Primary commits and replicates to standby + watermark to cloud witness.
     {
         let mut peers: Vec<&dyn Follower> = vec![&b, &witness];
         a.lock().submit(&[], &mut peers)?;
     }
     assert_eq!(b.lock().standby_status().witness_reachable, None);
 
-    // Offline witness blocks failover when only one data voter (`b`) is reachable.
     provider.set_offline(true);
     {
         let mut peers: Vec<&dyn Follower> = vec![&witness];
@@ -125,7 +123,6 @@ fn two_data_voters_and_cloud_witness_failover_through_provider_trait()
         assert_eq!(b.lock().standby_status().witness_reachable, Some(false));
     }
 
-    // Restoring witness connectivity grants the quorum vote through `admit_promotion` and promotes `b`.
     provider.set_offline(false);
     {
         let mut peers: Vec<&dyn Follower> = vec![&witness];
@@ -135,7 +132,6 @@ fn two_data_voters_and_cloud_witness_failover_through_provider_trait()
         assert_eq!(b.lock().standby_status().witness_reachable, Some(true));
     }
 
-    // Witness itself persists only vote/topology state and cannot hold data or lead.
     let saved = provider.state("ws-1")?.ok_or("missing witness state")?;
     assert!(saved.promised >= 2);
     assert_eq!(saved.candidate.as_deref(), Some("b"));

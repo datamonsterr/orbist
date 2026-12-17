@@ -381,6 +381,7 @@ class PhoneSession(
      */
     private val owedSightings = mutableSetOf<PhoneIntent.Kind.Seen>()
     private var welcomes = 0
+    private var advertisedChannels: Set<String>? = null
     private var welcomeSeq = 0
     private var epoch: String? = null
     private var sequence = 0
@@ -895,6 +896,7 @@ class PhoneSession(
         this.epoch = epoch
         welcomeSeq = seq
         if (catchUp == "replay" && seq > sequence) held = HeldCatchUp(syncedCards, syncedBoard?.seq ?: -1)
+        advertisedChannels = frame["channels"]?.list?.mapNotNull { it.text }?.toSet()
         welcomes += 1
         refused = 0
         frame["name"].text?.takeIf { it.isNotEmpty() }?.let { if (it != _mac.value.name) updateMac(_mac.value.copy(name = it)) }
@@ -1793,6 +1795,10 @@ class PhoneSession(
     private suspend fun invoke(channel: String, changes: Boolean, args: List<JsonElement>, waits: Boolean = true): JsonElement {
         val socket = socket
         if (contact != PhoneReach.InReach || socket == null || removed) throw PhoneError.Unavailable
+        val optional = listOf("inf:automation:", "inf:integrations:", "inf:knowledge:", "inf:devices:trust", "inf:devices:approve", "inf:devices:revoke")
+        if (!(advertisedChannels?.contains(channel) ?: optional.none { channel.startsWith(it) })) {
+            throw PhoneError.Refused("Unavailable on this computer. This channel is not supported.")
+        }
         if (changes && !(messagesWhileReading && plainWords(channel, args)) && !(homeUpdates && homeUpdateAsk(channel, args))) {
             changeRefusal?.let { throw PhoneError.Refused(it) }
         }

@@ -320,6 +320,7 @@ impl Replica {
     }
 
     fn send(&mut self, peers: &mut [impl Follower]) -> Result<(), ReplicaError> {
+        orbist_trace::skip!("Frequent replication tick, campaign traces leadership transitions");
         for peer in peers {
             if let Some(mark) = self.node.watermark_for(peer.id()) {
                 let replied = matches!(peer.call(Request::Watermark(mark)), Some(Reply::Witnessed));

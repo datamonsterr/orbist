@@ -419,6 +419,11 @@ impl Coordinator {
         }
     }
 
+    pub fn finish_home_move(&mut self, moving: &mut HomeMove) -> Result<(), MoveError> {
+        orbist_trace::event!("coordinator.home_move_finished","id":&moving.id);
+        moving.finish(self.store.as_deref_mut().ok_or(MoveError::Unreachable)?)
+    }
+
     pub fn cancel_home_move(&mut self, id: &str) -> Result<(), MoveError> {
         orbist_trace::event!("coordinator.home_move_cancelled", "id": id);
         match self.store.as_deref_mut() {

@@ -44,6 +44,7 @@ impl MoveStep {
 
     #[must_use]
     pub fn index(self) -> u8 {
+        orbist_trace::skip!("Static progress label for display");
         match self {
             Self::Tasks => 0,
             Self::Projects => 1,
@@ -66,6 +67,7 @@ pub enum StartupPhase {
 impl StartupPhase {
     #[must_use]
     pub fn label(self) -> &'static str {
+        orbist_trace::skip!("Static progress label for display");
         match self {
             Self::Checking => "checking",
             Self::Installing => "installing",
@@ -126,6 +128,7 @@ impl HomeMove {
         source: &str,
         target: &str,
     ) -> Result<Self, MoveError> {
+        orbist_trace::skip!("Coordinator traces the start with the move identifier");
         for record in log.records(Scope::Moves)? {
             if record.key.starts_with("task-move/") {
                 continue;
@@ -208,6 +211,17 @@ impl HomeMove {
         projects: &[Project],
         now: u64,
     ) -> Result<(), MoveError> {
+        orbist_trace::skip!("External receiver uses the same durable move transitions");
+        self.drive_with(home, Some(target), projects, now)
+    }
+    pub(crate) fn drive_with<F: Follower + Send>(
+        &mut self,
+        home: &mut Replicated<F>,
+        target: Option<&dyn Follower>,
+        projects: &[Project],
+        now: u64,
+    ) -> Result<(), MoveError> {
+        orbist_trace::skip!("Progress is recorded by the coordinator at each durable transition");
         self.check_active()?;
         let moved = self.perform(home, target, projects, now);
         if let Err(MoveError::Refused(_) | MoveError::Copy(_) | MoveError::Unreachable) = moved {
@@ -219,13 +233,22 @@ impl HomeMove {
     fn perform<F: Follower + Send>(
         &mut self,
         home: &mut Replicated<F>,
-        target: &mut impl Follower,
+        target: Option<&dyn Follower>,
         projects: &[Project],
         now: u64,
     ) -> Result<(), MoveError> {
+        orbist_trace::skip!("Move stage actions record their own outcomes");
+        let stage = |home: &Replicated<F>, projects: &[Project]| {
+            self.stage(
+                target
+                    .or_else(|| home.receiver(&self.target))
+                    .ok_or(MoveError::Unreachable)?,
+                projects,
+            )
+        };
         match self.step {
             MoveStep::Tasks => {
-                self.stage(target, &[])?;
+                stage(home, &[])?;
                 self.advance(home, MoveStep::Projects, None)
             }
             MoveStep::Projects => {
@@ -235,15 +258,18 @@ impl HomeMove {
             MoveStep::Files => self.advance(home, MoveStep::LiveCopy, None),
             MoveStep::LiveCopy => {
                 self.ship(home, projects, now)?;
-                self.stage(target, projects)?;
+                stage(home, projects)?;
                 self.advance(home, MoveStep::FinalCopy, None)
             }
             MoveStep::FinalCopy => {
                 self.ship(home, projects, now)?;
-                self.stage(target, projects)?;
+                stage(home, projects)?;
                 self.advance(home, MoveStep::Startup, Some(StartupPhase::Checking))
             }
-            MoveStep::Startup => Ok(home.hand_off(target)?),
+            MoveStep::Startup => match target {
+                Some(mut peer) => Ok(home.hand_off(&mut peer)?),
+                None => Ok(home.planned_takeover(&self.target)?),
+            },
         }
     }
 
@@ -268,7 +294,8 @@ impl HomeMove {
         Ok(())
     }
 
-    fn stage(&self, target: &mut impl Follower, projects: &[Project]) -> Result<(), MoveError> {
+    fn stage(&self, target: &dyn Follower, projects: &[Project]) -> Result<(), MoveError> {
+        orbist_trace::skip!("Replica traces receiver staging");
         let request = Request::Stage {
             moving: self.id.clone(),
             projects: projects

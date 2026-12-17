@@ -103,6 +103,7 @@ import Observation
     @ObservationIgnored private var restorers: [Int: @MainActor () -> Void] = [:]
     /// Each welcome counts, so a change whose result was lost is settled by a snapshot read after the next one.
     @ObservationIgnored private var welcomes = 0
+    @ObservationIgnored private var advertisedChannels: Set<String>?
     /// The journal's newest push when the last welcome came: the pushes up to it are replayed catch-up.
     @ObservationIgnored private var welcomeSeq = 0
     /// Only the home's busy snapshot or numbered firstmate_state event establishes a conversational turn.
@@ -453,6 +454,10 @@ import Observation
 
     private func invoke(_ channel: String, changes: Bool, args: [Any], waits: Bool = true) async throws -> Data {
         guard !Task.isCancelled, contact == "in-reach", let socket, !removed else { throw PhoneError.unavailable }
+        let optional = ["inf:automation:", "inf:integrations:", "inf:knowledge:", "inf:devices:trust", "inf:devices:approve", "inf:devices:revoke"]
+        guard advertisedChannels?.contains(channel) ?? !optional.contains(where: { channel.hasPrefix($0) }) else {
+            throw PhoneError.refused("Unavailable on this computer. This channel is not supported.")
+        }
         let argFocus = (args.first as? [String: Any]).flatMap {
             ($0["focusedProjectId"] as? String) ?? ($0["projectId"] as? String)
         }
@@ -1652,6 +1657,7 @@ import Observation
             if catchUp == "replay", seq > sequence {
                 held = HeldCatchUp(cards: syncedCards, boardSeq: syncedBoard?.seq ?? -1)
             }
+            advertisedChannels = (frame["channels"] as? [String]).map { Set($0) }
             welcomes += 1
             refused = 0
             if let name = frame["name"] as? String, !name.isEmpty {

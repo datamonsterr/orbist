@@ -225,6 +225,13 @@ impl<F> Replicated<F> {
 }
 
 impl<F: Follower> Replicated<F> {
+    pub(crate) fn receiver(&self, id: &str) -> Option<&dyn Follower> {
+        orbist_trace::skip!("Read-only lookup keeps receiver in the replication quorum");
+        self.peers
+            .iter()
+            .find(|p| p.id() == id)
+            .map(|p| p as &dyn Follower)
+    }
     pub fn hand_off(&mut self, target: &mut impl Follower) -> Result<(), ReplicaError> {
         self.home.lock().hand_off(target)
     }
@@ -289,14 +296,11 @@ impl<F: Follower + Send> Durable for Replicated<F> {
                 "choose another computer as the destination".to_owned(),
             ));
         }
-        let Some(index) = self.peers.iter().position(|peer| peer.id() == target) else {
+        if self.receiver(target).is_none() {
             return Err(MoveError::Unreachable);
         };
         let mut moving = HomeMove::start(self, id, source, target)?;
-        let mut peer = self.peers.swap_remove(index);
-        let stepped = moving.drive(self, &mut peer, projects, now);
-        self.peers.push(peer);
-        stepped?;
+        moving.drive_with(self, None, projects, now)?;
         Ok(moving)
     }
 
@@ -313,18 +317,11 @@ impl<F: Follower + Send> Durable for Replicated<F> {
         if moving.status != MoveStatus::Active {
             return Ok(moving);
         }
-        let Some(index) = self
-            .peers
-            .iter()
-            .position(|peer| peer.id() == moving.target)
-        else {
+        if self.receiver(&moving.target).is_none() {
             moving.cancel(self)?;
             return Err(MoveError::Unreachable);
         };
-        let mut peer = self.peers.swap_remove(index);
-        let stepped = moving.drive(self, &mut peer, projects, now);
-        self.peers.push(peer);
-        stepped?;
+        moving.drive_with(self, None, projects, now)?;
         Ok(moving)
     }
 

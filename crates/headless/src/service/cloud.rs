@@ -326,6 +326,33 @@ impl Runtime {
                 view.sync.retry_at = state.retry_at;
             }
         }
+        orbist_trace::skip!("Read-only projection omits device public keys and challenge nonces");
+        let now = crate::view::millis() / 1000;
+        view.challenges = self
+            .challenges
+            .iter()
+            .filter(|(_, (_, challenge))| {
+                challenge.expires > now
+                    && self.mobile.as_ref().is_some_and(|(authority, _)| {
+                        authority.pending().any(|pending| pending == challenge)
+                    })
+            })
+            .map(|(id, (device, c))| orbist_protocol::cloud::ChallengeView {
+                id: *id,
+                device: *device,
+                target: c.target.clone(),
+                role: c.role.clone(),
+                expires: c.expires,
+            })
+            .collect();
+        view.devices = self
+            .mobile_devices
+            .iter()
+            .map(|(id, name)| orbist_protocol::cloud::CloudDeviceView {
+                id: *id,
+                name: name.clone(),
+            })
+            .collect();
         machine::refresh(home, &mut view)?;
         Ok(view)
     }
@@ -386,6 +413,8 @@ impl Runtime {
             Request::CloudStatus(workspace) if *workspace == view.workspace => {
                 if caller.role.is_some() {
                     view.proof = None;
+                    view.devices.clear();
+                    view.challenges.clear();
                 }
                 return Ok(Reply::Cloud(Box::new(view)));
             }
@@ -442,6 +471,8 @@ impl Runtime {
         }
         let reply = self.mutate(home, &mut view, request, data)?;
         view.proof = None;
+        view.devices.clear();
+        view.challenges.clear();
         view.revision = view.revision.checked_add(1).ok_or("Revision exhausted")?;
         let changes = [
             put(STATE.into(), view.revision, &view)?,

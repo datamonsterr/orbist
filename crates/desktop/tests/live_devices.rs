@@ -488,15 +488,14 @@ fn live_standby_shows_blocked_election_and_goes_quiet_after_failover(cx: &mut Te
 #[gpui::test]
 fn live_home_move_mid_move_reopen_fallback_cancel_retry_and_takeover(cx: &mut TestAppContext) {
     use orbist_headless::testing::Embedded;
-    use orbist_protocol::HomeMoveView;
+    use orbist_protocol::fleet::HomeMoveView;
 
-    // Older peer fallback: missing `receiver` and `phases` still deserializes into stage/text view.
     let older_peer_move: HomeMoveView = serde_json::from_str(
         r#"{"id":"mv-legacy","source":"home","target":"studio","step":3,"stage":"Copying files","text":"Step 3 of 6","status":"active"}"#,
     )
     .expect("deserialize older-peer HomeMoveView without receiver");
     assert_eq!(older_peer_move.receiver, None);
-    assert!(older_peer_move.phases.is_empty());
+    assert!(older_peer_move.steps.is_empty());
 
     let folder = tempfile::tempdir().expect("temp folder");
     let topology = Topology {
@@ -532,6 +531,9 @@ fn live_home_move_mid_move_reopen_fallback_cancel_retry_and_takeover(cx: &mut Te
         .submit(&[], &mut [standby_link.clone(), witness_link.clone()])
         .expect("replicate initial commit");
 
+    standby_link
+        .lock()
+        .accept_moves_into(folder.path().join("stage"));
     let home_dir = folder.path().join("home-service");
     let home_service = Embedded::start_durable(
         &home_dir,
@@ -554,32 +556,32 @@ fn live_home_move_mid_move_reopen_fallback_cancel_retry_and_takeover(cx: &mut Te
         .expect("seed active move");
 
     let live_home = Home::connect(&home_dir, &home_dir).expect("connect to primary service");
-    let (shell, cx) = window(cx, &live_home);
-    press(cx, "enter");
-    show_settings(&shell, cx, SettingsTab::Devices);
+    {
+        let (shell, cx) = window(cx, &live_home);
+        press(cx, "enter");
+        show_settings(&shell, cx, SettingsTab::Devices);
 
-    let board = live_home.devices();
-    let mv = board
-        .home_move
-        .as_ref()
-        .expect("recovered active home move");
-    assert_eq!(mv.id, "mv-1");
-    assert_eq!(mv.target, "standby");
-    assert!(mv.step >= 2);
-    assert_seen(cx, &["Cancel move"]);
+        let board = live_home.devices();
+        let mv = board
+            .home_move
+            .as_ref()
+            .expect("recovered active home move");
+        assert_eq!(mv.id, "mv-1");
+        assert_eq!(mv.target, "standby");
+        assert!(mv.step >= 2);
+        assert_seen(cx, &["Cancel move"]);
 
-    // Cancelling via the live UI button leaves the source home intact and offers Retry.
-    click(cx, "Cancel move");
-    cx.run_until_parked();
-    let cancelled = live_home.devices();
-    assert_eq!(
-        cancelled.home_move.as_ref().map(|m| m.status.as_str()),
-        Some("cancelled")
-    );
-    assert_seen(cx, &["Move to standby: Retry the move"]);
+        click(cx, "Cancel move");
+        cx.run_until_parked();
+        let cancelled = live_home.devices();
+        assert_eq!(
+            cancelled.home_move.as_ref().map(|m| m.status.as_str()),
+            Some("cancelled")
+        );
+        assert_seen(cx, &["Move to standby: Retry the move"]);
+    }
     drop(home_service);
 
-    // Standby requires confirmation before taking over and fences the returning old home.
     let standby_dir = folder.path().join("standby-service");
     let standby_service = Embedded::start_durable(
         &standby_dir,
@@ -651,11 +653,13 @@ fn live_standby_panel_shows_witness_reachable_and_unreachable(cx: &mut TestAppCo
         .unwrap(),
     );
     let provider = std::sync::Arc::new(
-        orbist_cloud::FakeProvider::managed("cloud-witness").expect("fake witness provider"),
+        orbist_cloud::FakeProvider::managed("cloud-witness")
+            .expect("fake witness provider")
+            .with_key(b"test-key"),
     );
     let witness_follower =
-        orbist_fleet::SharedWitness::new("ws-live", "cloud-witness", &topology, provider.clone());
-    // Start with offline witness so `standby` campaign records `witness_reachable = Some(false)`.
+        orbist_fleet::RemoteWitness::new("ws-live", "cloud-witness", &topology, provider.as_ref())
+            .with_key(b"test-key");
     provider.set_offline(true);
     {
         let mut init_peers: Vec<&dyn orbist_fleet::Follower> =
@@ -673,7 +677,7 @@ fn live_standby_panel_shows_witness_reachable_and_unreachable(cx: &mut TestAppCo
     let standby_service = Embedded::start_durable(
         &standby_dir,
         Programs::none(),
-        Replicated::new(standby_link.clone(), vec![]),
+        Replicated::new(standby_link.clone(), Vec::<Link>::new()),
     )
     .expect("start standby service");
 
@@ -683,8 +687,12 @@ fn live_standby_panel_shows_witness_reachable_and_unreachable(cx: &mut TestAppCo
     show_settings(&shell, cx, SettingsTab::Devices);
     assert_seen(cx, &["Witness: cloud-witness, voting only (unreachable)"]);
 
-    // When witness reachability is confirmed, Settings -> Devices reflects `(reachable)`.
-    standby_link.lock().set_witness_reachable(Some(true));
+    provider.set_offline(false);
+    standby_link
+        .lock()
+        .campaign(&mut [&witness_follower as &dyn orbist_fleet::Follower])
+        .expect("cloud witness grants one vote");
+    live.settle();
     show_settings(&shell, cx, SettingsTab::General);
     show_settings(&shell, cx, SettingsTab::Devices);
     assert_seen(cx, &["Witness: cloud-witness, voting only (reachable)"]);

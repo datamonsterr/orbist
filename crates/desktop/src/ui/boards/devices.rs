@@ -42,6 +42,7 @@ fn banner(glyph: &str, spoken: String, text: String, aside: AnyElement) -> AnyEl
 }
 
 fn banners(board: &DeviceBoard, cx: &mut Context<Shell>) -> Vec<AnyElement> {
+    orbist_trace::skip!("Read-only rendering of move progress and standby status");
     let update = board.update.as_ref().map(|(computer, version)| {
         let go = act(
             tr!("Update {computer}", computer = computer),
@@ -155,6 +156,7 @@ fn banners(board: &DeviceBoard, cx: &mut Context<Shell>) -> Vec<AnyElement> {
 }
 
 fn mates(mates: &[Mate], cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Read-only rendering of move progress and standby status");
     divided(mates.iter().map(|mate| {
         let intent = if mate.action == tr!("Take over") {
             if mate.here {
@@ -391,12 +393,29 @@ fn device_menu(device: &Device, fleet: &View, cx: &mut Context<Shell>) -> AnyEle
                 tr!("Appoint witness"),
                 act_on(DeviceAction::AppointWitness),
             ),
+            (
+                "shield",
+                tr!("Allow device approval and revocation"),
+                act_on(DeviceAction::PhoneAuthority(true)),
+            ),
+            (
+                "shield",
+                tr!("Disable device approval and revocation"),
+                act_on(DeviceAction::PhoneAuthority(false)),
+            ),
             remove,
         ]
         .into_iter()
         .filter(|(_, entry, _)| {
             if phone {
-                return *entry == tr!("Remove");
+                return *entry == tr!("Remove")
+                    || *entry == tr!("Allow device approval and revocation")
+                    || *entry == tr!("Disable device approval and revocation");
+            }
+            if *entry == tr!("Allow device approval and revocation")
+                || *entry == tr!("Disable device approval and revocation")
+            {
+                return false;
             }
             if device.role == tr!("Home") {
                 return *entry != tr!("Move home here")
@@ -854,6 +873,7 @@ fn fact(name: &str, value: &str) -> AnyElement {
 }
 
 fn standby(board: &DeviceBoard, state: &PageState, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Read-only rendering of move progress and standby status");
     let standby = &board.standby;
     let mut rows = vec![
         fact(tr!("Active"), &standby.active),

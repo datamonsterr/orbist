@@ -20,8 +20,8 @@ use orbist_engine::{
     work::repository_identity,
 };
 use orbist_fleet::{
-    Coordinator, CoordinatorError, Device, Durable, Link, Relay, Remote, Replica, ReplicaError,
-    Replicated, SessionError, Tick, Topology, Watchdog,
+    Coordinator, CoordinatorError, Device, Durable, Follower, Link, Relay, Remote, Replica,
+    ReplicaError, Replicated, SessionError, Tick, Topology, Watchdog,
     enrollment::{EnrollmentResponse, EnrollmentRetrievalOp},
     route, serve, serve_replica,
 };
@@ -499,6 +499,7 @@ fn open_replica<T: Transport>(
     directory: &Path,
     home: &str,
 ) -> Result<Link, RunError> {
+    orbist_trace::skip!("Startup storage setup, leadership changes traced in run");
     let store = Store::open(&directory.join("orbist.redb"))?;
     let topology = Topology {
         data_voters: vec![home.to_owned()],
@@ -838,7 +839,7 @@ async fn elected<T: Transport>(
                             transport.local_address(),
                             Replicated::new(replica.clone(), Vec::<Link>::new()),
                         )
-                        .and_then(|mut follower_home| view::read(&mut follower_home))
+                        .and_then(|mut follower_home| crate::view::read(&mut follower_home))
                         .map_or_else(
                             |error| LocalReply::Refused { reason: error.to_string() },
                             |view| LocalReply::View(Box::new(view)),

@@ -1009,6 +1009,21 @@ impl DeviceSource for Home {
             .find(|device| device.name == name || device.node.0 == name);
         let node = matched.map_or_else(|| name.to_owned(), |device| device.node.0.clone());
         match action {
+            DeviceAction::PhoneAuthority(enabled) => {
+                if let Some((_, phone)) = self
+                    .paired_phones()
+                    .into_iter()
+                    .find(|(label, _)| label == name)
+                {
+                    report(
+                        self.send(&LocalRequest::SetPhoneApprover {
+                            pin: phone.pin,
+                            enabled,
+                        }),
+                        "change phone device permissions",
+                    );
+                }
+            }
             DeviceAction::Remove => {
                 let phone = self
                     .paired_phones()

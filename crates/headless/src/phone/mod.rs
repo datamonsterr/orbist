@@ -288,8 +288,7 @@ pub(crate) fn set_approver(home: &mut Coordinator, pin: &str, enabled: bool) -> 
         .map_err(|e| e.to_string())?
         .ok_or_else(|| "unknown phone".to_owned())?;
     known.approve_identity = enabled;
-    let record = put(format!("{DEVICES}{pin}"), &known).map_err(|e| e.to_string())?;
-    commit(home, &[record])
+    save(home, &known)
 }
 
 fn refusal(code: PhoneRefusal, reason: &(impl ToString + ?Sized)) -> PhoneReply {
@@ -338,6 +337,7 @@ pub(crate) fn view_of(
 }
 
 fn moves(home: &Coordinator) -> Result<Vec<PhoneMove>, ReplicaError> {
+    orbist_trace::skip!("Read-only projection of persisted move records");
     let word = |value: serde_json::Value| value.as_str().map(ToOwned::to_owned);
     home.records(Scope::Moves)?
         .into_iter()

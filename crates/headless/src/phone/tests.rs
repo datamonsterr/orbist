@@ -973,6 +973,9 @@ async fn welcome_advertises_workspace_capabilities_and_rotates_pairing_id() -> a
     let changes = welcome["changes"]
         .as_array()
         .ok_or_else(|| anyhow::anyhow!("missing changes"))?;
+    let channels = welcome["channels"].as_array().unwrap();
+    assert!(channels.iter().any(|c| c == "inf:automation:list"));
+    assert!(!channels.iter().any(|c| c == "inf:knowledge:list"));
     assert!(changes.iter().any(|c| c == "orbist-workspace-v1"));
     assert!(changes.iter().any(|c| c == "orbist-keyed-asks-v1"));
     let first_id = welcome["orbistPairingId"]
@@ -2128,6 +2131,7 @@ fn paired(home: &mut Coordinator) {
             system: PhoneSystem::Android,
             node: None,
             push: None,
+            approve_identity: false,
         },
     )
     .unwrap();
@@ -2329,7 +2333,6 @@ async fn standby_phone_route_checks_auth_offer_and_idempotent_takeover() {
         serde_json::from_str(reply.to_text().unwrap()).unwrap()
     }
 
-    // 1. Unpaired device cannot upgrade `/phone`; paired phone gets `in-reach` offer & active refusal.
     let home = Home::start(None);
     let (pin, code) = home.link().await;
     let rogue = Handset::new();
@@ -2369,12 +2372,11 @@ async fn standby_phone_route_checks_auth_offer_and_idempotent_takeover() {
     assert_eq!(refused["value"]["state"], "refused");
     drop(home);
 
-    // 2. Pair a phone while `a` leads (replicated to standby `b`), then let `b` take over on `/phone`.
     let dir = tempfile::tempdir().unwrap();
     let [a, b, w] = voters(dir.path());
     a.confirm(&[b.clone(), w.clone()]);
     let primary_dir = dir.path().join("primary-phone");
-    let primary_whois: super::super::listen::Whois = Arc::new(|_| Box::pin(async { None }));
+    let primary_whois: super::Whois = Arc::new(|_| Box::pin(async { None }));
     let (primary_service, primary_addr) = Embedded::start_with_phone_durable(
         &primary_dir,
         Programs::none(),
@@ -2437,7 +2439,6 @@ async fn standby_phone_route_checks_auth_offer_and_idempotent_takeover() {
     assert!(b.lock().authority().is_some());
     assert!(a.lock().authority().is_none());
 
-    // Idempotent replay with the same key returns the exact stored result without refusing.
     let replayed = ask_phone(
         &mut standby_ws,
         12,
@@ -2447,4 +2448,44 @@ async fn standby_phone_route_checks_auth_offer_and_idempotent_takeover() {
     .await;
     assert_eq!(replayed["value"], first["value"]);
     drop(standby_service);
+}
+
+#[tokio::test]
+async fn advertised_phone_channels_check_grants_and_pause_durably() {
+    let home = Home::start(None);
+    let mut ws = Handset::new().native(&home).await;
+    for channel in ["inf:knowledge:list", "inf:unknown"] {
+        assert_eq!(
+            invoke(&mut ws, 1, channel, json!([])).await["error"]["code"],
+            "unsupported"
+        );
+    }
+    assert_eq!(
+        invoke(&mut ws, 2, "inf:devices:trust", json!([])).await["ok"],
+        false
+    );
+    assert_eq!(
+        invoke(&mut ws, 3, "inf:integrations:list", json!([])).await["value"]["integrations"],
+        json!([])
+    );
+    assert_eq!(
+        invoke(&mut ws, 4, "inf:integrations:check", json!(["missing"])).await["ok"],
+        false
+    );
+    for id in [5, 6] {
+        assert_eq!(
+            invoke(
+                &mut ws,
+                id,
+                "inf:automation:pause-all",
+                json!([{"key":"pause-1"}])
+            )
+            .await["ok"],
+            true
+        );
+    }
+    assert_eq!(
+        invoke(&mut ws, 7, "inf:automation:list", json!([])).await["value"]["paused"],
+        true
+    );
 }

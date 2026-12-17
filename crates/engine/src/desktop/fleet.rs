@@ -10,8 +10,7 @@ use orbist_domain::{
     tasks::{AttemptId, AttemptRef, TaskId},
 };
 use orbist_fleet::{
-    ControlState, Coordinator, Execution, HomeMove, Liveness, MoveStatus, ReplicaError,
-    StartupPhase,
+    ControlState, Coordinator, Execution, Liveness, MoveStatus, ReplicaError, StartupPhase,
 };
 use orbist_protocol::{
     AttemptState, DeviceControl, NodeKey, Refusal, Timestamp,

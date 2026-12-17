@@ -186,6 +186,72 @@ impl Service {
         Ok((service, received))
     }
 
+    pub(crate) fn phone_devices(
+        &mut self,
+        home: &mut Coordinator,
+        phone: &phone::Phone,
+        channel: &str,
+        args: &[Value],
+    ) -> Result<Value, String> {
+        use orbist_protocol::cloud::{Change, DeviceApproval, Id};
+        orbist_trace::skip!(
+            "Caller checks live pairing and device management grant. Cloud dispatch persists receipts."
+        );
+        if !phone.approve_identity || !self.may_publish(home) {
+            return Err("Device management is disabled".into());
+        }
+        let view = self.cloud.read(home)?;
+        if channel == "inf:devices:trust" && args.is_empty() {
+            return Ok(
+                json!({"devices":view.devices.iter().map(|d|json!({"id":d.id.get().to_string(),"name":d.name})).collect::<Vec<_>>(),"challenges":view.challenges.iter().map(|c|json!({"id":c.id.get().to_string(),"device":c.device.get().to_string(),"name":c.target,"role":c.role})).collect::<Vec<_>>(),"revision":view.revision}),
+            );
+        }
+        let [arg] = args else {
+            return Err("invalid arguments".into());
+        };
+        let id = |field: &str| {
+            arg[field]
+                .as_str()
+                .and_then(|s| s.parse().ok())
+                .and_then(|n| Id::new(n).ok())
+                .ok_or("invalid device")
+        };
+        let device = id("device")?;
+        let key = arg["key"]
+            .as_str()
+            .filter(|s| !s.is_empty() && s.len() <= 64)
+            .ok_or("missing key")?;
+        let mut snapshot = view;
+        snapshot.revision = arg["revision"].as_u64().ok_or("missing revision")?;
+        let request = match channel {
+            "inf:devices:approve" => LocalRequest::ApproveDevice(Change::new(
+                &snapshot,
+                DeviceApproval {
+                    device,
+                    challenge: id("challenge")?,
+                },
+            )),
+            "inf:devices:revoke" => LocalRequest::RevokeDevice(Change::new(&snapshot, device)),
+            _ => return Err("unsupported".into()),
+        };
+        let scoped = format!(
+            "mobile/{}/{key}",
+            phone::pairing_id(&phone.pin, &phone.grant)
+        );
+        match self.cloud.handle(
+            home,
+            &request.keyed(scoped),
+            &self.data,
+            &cloud::Caller::owner(),
+        ) {
+            LocalReply::Done => {
+                self.refresh(home);
+                Ok(json!({"ok":true}))
+            }
+            _ => Err("refused".into()),
+        }
+    }
+
     pub(crate) fn door(&self) -> Option<&Door> {
         self.door.as_ref()
     }
@@ -400,12 +466,14 @@ impl Service {
                 && moving.step == orbist_fleet::MoveStep::Startup
                 && home.authority_generation().is_some()
             {
-                if let Err(error) = moving.finish(home) {
+                if let Err(error) = home.finish_home_move(&mut moving) {
                     orbist_trace::event!("fleet.home_move_finish_failed");
                     eprintln!("cannot finish home move: {error}");
                 }
             } else if moving.source == local_name && home.authority_generation().is_some() {
-                let projects = desktop::fleet::home_move_projects(home).unwrap_or_default();
+                let Ok(projects) = desktop::fleet::home_move_projects(home) else {
+                    continue;
+                };
                 if let Err(error) = home.advance_home_move(&moving.id, &projects, now) {
                     orbist_trace::event!("fleet.home_move_step_failed");
                     eprintln!("home move interrupted: {error}");
@@ -1293,6 +1361,7 @@ pub(crate) mod tests {
             system: orbist_protocol::PhoneSystem::Android,
             node: None,
             push: None,
+            approve_identity: false,
         };
         home.commit_with(
             None,

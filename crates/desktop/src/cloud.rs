@@ -18,6 +18,9 @@ pub struct Details {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
+    Approve(Id, Id),
+    ReviewRevoke(Id),
+    Revoke(Id),
     Account,
     SignIn(SignInChoice),
     Select(ProviderKind),
@@ -37,6 +40,7 @@ pub enum Action {
 
 #[derive(Clone, Debug, Default)]
 pub struct State {
+    pub revoking: Option<Id>,
     pub selected: Option<ProviderKind>,
     pub plan: Option<Change<MovePlan>>,
     pub preview: Option<Change<Preview>>,
@@ -111,7 +115,11 @@ impl State {
     }
 
     fn navigate(&mut self, action: &Action) -> bool {
+        orbist_trace::skip!("Local review selection, service traces confirmed changes");
         match action {
+            Action::ReviewRevoke(id) => {
+                self.revoking = Some(*id);
+            }
             Action::Cancel => {
                 *self = Self::default();
             }
@@ -142,6 +150,16 @@ impl State {
             return;
         };
         let request = match action {
+            Action::Approve(device, challenge) => LocalRequest::ApproveDevice(Change::new(
+                &view,
+                orbist_protocol::cloud::DeviceApproval {
+                    device: *device,
+                    challenge: *challenge,
+                },
+            )),
+            Action::Revoke(id) if self.revoking.take() == Some(*id) => {
+                LocalRequest::RevokeDevice(Change::new(&view, *id))
+            }
             Action::Start(device) if *device == Id::default() => {
                 LocalRequest::StartSetup(Change::new(
                     &view,

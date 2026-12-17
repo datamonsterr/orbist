@@ -354,6 +354,12 @@ fn stock_service_approves_wraps_keys_and_revokes_devices() {
         ))
         .keyed(key.into())
     };
+    assert!(
+        current(&service)
+            .challenges
+            .iter()
+            .any(|c| c.id == challenge && c.target == "phone-1")
+    );
     let wrong = approve(&service, Id::new(9).unwrap(), challenge, "wrong");
     assert!(matches!(
         call(&mut home, &mut service, wrong),
@@ -373,6 +379,13 @@ fn stock_service_approves_wraps_keys_and_revokes_devices() {
     assert_eq!(call(&mut home, &mut service, grant), Reply::Done);
     let keys = &service.cloud.sync.as_ref().unwrap().1;
     assert!(keys.lease(recipient, 1).is_ok());
+    assert!(
+        !current(&service)
+            .challenges
+            .iter()
+            .any(|c| c.id == challenge)
+    );
+    assert!(current(&service).devices.iter().any(|d| d.id == phone));
     let again = approve(&service, phone, challenge, "approve-again");
     assert!(matches!(
         call(&mut home, &mut service, again),
@@ -418,6 +431,7 @@ fn stock_service_approves_wraps_keys_and_revokes_devices() {
         LocalRequest::RevokeDevice(Change::new(&current(&service), phone)).keyed("revoke".into());
     assert_eq!(call(&mut home, &mut service, revoke), Reply::Done);
     let keys = &service.cloud.sync.as_ref().unwrap().1;
+    assert!(!current(&service).devices.iter().any(|d| d.id == phone));
     assert!(keys.epoch() > before);
     assert!(keys.lease(recipient, 1).is_err());
     assert!(!service.cloud.phones.contains_key(&phone));

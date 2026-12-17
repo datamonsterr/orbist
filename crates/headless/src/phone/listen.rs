@@ -341,6 +341,11 @@ impl Backend for Session {
         Some(super::pairing_id(phone_pin, grant))
     }
 
+    fn channels(&self) -> &'static [&'static str] {
+        orbist_trace::skip!("Static list used for both welcome and request admission");
+        channels::SERVED
+    }
+
     fn welcome_extra(&self) -> Option<Value> {
         orbist_trace::skip!("Projects home number and standby routes into welcome");
         let view = self.shared.views.borrow();
@@ -416,6 +421,7 @@ impl Backend for Session {
                 },
                 node,
                 push: None,
+                approve_identity: false,
             };
             super::join(home, &pair.code, &joined, pair.again)
         })
@@ -665,6 +671,7 @@ mod tests {
                 system: PhoneSystem::Ios,
                 node: None,
                 push: None,
+                approve_identity: false,
             },
         )
         .unwrap();

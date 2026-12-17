@@ -75,6 +75,7 @@ pub trait Backend: Clone + Send + Sync + 'static {
         _channel: String,
         _args: Vec<Value>,
     ) -> impl Future<Output = std::result::Result<Value, String>> + Send {
+        orbist_trace::skip!("Unsupported by default, no accepted mutation");
         async { Err("unsupported".to_owned()) }
     }
     fn pair(&self, pin: String, body: Value) -> impl Future<Output = (u16, Value)> + Send;
@@ -327,6 +328,7 @@ async fn close(ws: &mut WebSocket, code: u16, reason: &'static str) -> Result<()
 }
 
 async fn respond(host: &impl Backend, pin: &str, mut frame: Value) -> Result<Value> {
+    orbist_trace::skip!("Protocol envelope routing, backend records accepted operations");
     match frame["t"].as_str() {
         Some("leave") => {
             host.leave(pin.to_owned()).await?;
@@ -341,6 +343,11 @@ async fn respond(host: &impl Backend, pin: &str, mut frame: Value) -> Result<Val
             let Value::Array(args) = frame["args"].take() else {
                 anyhow::bail!("missing args")
             };
+            if !host.channels().is_empty() && !host.channels().contains(&channel.as_str()) {
+                return Ok(
+                    json!({"t":"result","id":id,"ok":false,"error":{"code":"unsupported","message":"Unavailable on this computer. This channel is not supported."}}),
+                );
+            }
             Ok(match host.invoke(pin.to_owned(), id, channel, args).await {
                 Ok(value) => json!({"t":"result","id":id,"ok":true,"value":value}),
                 Err(_) => {

@@ -589,6 +589,7 @@ fn recovery(shell: &Shell, view: &CloudView, cx: &mut Context<Shell>) -> AnyElem
     section(tr!("Recovery"), divided(rows))
 }
 pub fn page(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
+    orbist_trace::skip!("Render local trust controls without tracing identities");
     let head = headline(
         tr!("Personal cloud"),
         tr!("Choose where to sync and recover your work. New workspaces start on Local."),
@@ -606,6 +607,39 @@ pub fn page(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
     }
     if state.selected.is_none() && !state.account && state.plan.is_none() {
         if state.preview.is_none() {
+            for pending in &view.challenges {
+                let detail = format!(
+                    "{} · {} · #{}",
+                    pending.target,
+                    pending.role,
+                    number(pending.id)
+                );
+                body.push(
+                    row(detail.clone())
+                        .child(text(detail))
+                        .child(action(
+                            tr!("Approve"),
+                            Action::Approve(pending.device, pending.id),
+                            cx,
+                        ))
+                        .into_any_element(),
+                );
+            }
+            for device in &view.devices {
+                let mut line = row(format!("{}-{}", device.name, number(device.id)))
+                    .child(text(device.name.clone()));
+                if state.revoking == Some(device.id) {
+                    line = line
+                        .child(text(tr!(
+                            "Revoking rotates keys and rejects queued writes from this device."
+                        )))
+                        .child(action(tr!("Confirm revoke"), Action::Revoke(device.id), cx))
+                        .child(action(tr!("Cancel"), Action::Cancel, cx));
+                } else {
+                    line = line.child(action(tr!("Revoke"), Action::ReviewRevoke(device.id), cx));
+                }
+                body.push(line.into_any_element());
+            }
             body.extend(limits(shell, &view, cx));
         }
         if view.routes.primary.kind != ProviderKind::Local {

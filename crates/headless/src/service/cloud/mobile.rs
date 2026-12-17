@@ -41,6 +41,12 @@ impl Runtime {
     fn admit(&mut self, next: &mut Authority, device: Id, challenge: &Challenge) -> Result<()> {
         let now = crate::view::millis() / 1000;
         let (vault, sync) = (&self.vault, &mut self.sync);
+        orbist_trace::skip!("Preflight enrollment before granting custody keys");
+        let name = challenge.target.clone();
+        if vault.is_some() && sync.is_some() {
+            next.enroll(&name, Grants::default())
+                .map_err(|_| UNAUTHORIZED)?;
+        }
         let recipient = next
             .approve_with("local", challenge, true, now, |request| {
                 let (Some(vault), Some((_, keys, _))) = (vault, sync.as_mut()) else {
@@ -65,9 +71,6 @@ impl Runtime {
         else {
             return Ok(());
         };
-        let name = challenge.target.clone();
-        next.enroll(&name, Grants::default())
-            .map_err(|_| UNAUTHORIZED)?;
         let folder = vault.phones().join(&name);
         std::fs::create_dir_all(&folder).map_err(|_| UNAUTHORIZED)?;
         let key = keys.derive(&format!("outbox:{name}"));

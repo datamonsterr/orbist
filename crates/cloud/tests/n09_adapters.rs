@@ -381,7 +381,6 @@ fn directory_secrets_require_private_files() -> Test {
 
 #[test]
 fn fake_provider_and_managed_witness_vote_endpoint() -> Test {
-    // 1. Local provider never offers Witness; FakeProvider::managed persists only vote state.
     let local = FakeProvider::local("w-local")?;
     assert_eq!(
         local.offer(Capability::Witness).status,
@@ -402,7 +401,6 @@ fn fake_provider_and_managed_witness_vote_endpoint() -> Test {
     let fake = FakeProvider::open("cloud-witness", &db_path)?.with_key(b"witness-hmac-key");
     assert!(fake.offer(Capability::Witness).status.is_ok());
 
-    // Unauthenticated or wrong-key ballot is rejected with Reason::Denied.
     assert_eq!(fake.vote(&sample_ballot).unwrap_err(), Reason::Denied);
 
     let authed_ballot = BallotRequest {
@@ -419,7 +417,6 @@ fn fake_provider_and_managed_witness_vote_endpoint() -> Test {
     assert!(reply.granted);
     assert_eq!(reply.promised, 2);
 
-    // Restart from SQLite proves vote state survived with zero task data, and stale/lower gen is refused.
     drop(fake);
     let reopened = FakeProvider::open("cloud-witness", &db_path)?.with_key(b"witness-hmac-key");
     let saved = reopened.state("ws-1")?.expect("persisted witness state");
@@ -444,7 +441,6 @@ fn fake_provider_and_managed_witness_vote_endpoint() -> Test {
     assert_eq!(reopened.vote(&authed_ballot).unwrap_err(), Reason::Offline);
     reopened.set_offline(false);
 
-    // 2. OrbistManaged posts signed ballot to `/v1/workspaces/{workspace}/witness/vote`.
     let book = WitnessBook::memory()?;
     let script: support::Script = Box::new(move |seen: &Seen| {
         if seen.method == "POST"
@@ -485,7 +481,6 @@ fn fake_provider_and_managed_witness_vote_endpoint() -> Test {
     assert_eq!(decoded.witness, "cloud-witness");
     assert_eq!(decoded.generation, 3);
 
-    // Disconnected OrbistManaged fails loudly rather than fabricating a vote.
     let disconnected = OrbistManaged::new(Id::new(2)?);
     assert_eq!(
         disconnected.vote(&remote_ballot).unwrap_err(),

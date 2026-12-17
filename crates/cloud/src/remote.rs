@@ -252,10 +252,6 @@ impl Remote {
         workspace: &str,
         request: &crate::SignedBallot,
     ) -> Result<crate::SignedVote, Reason> {
-        orbist_trace::event!("cloud.remote_witness_vote", "workspace": workspace);
-        if !crate::witness::valid_workspace(workspace) {
-            return Err(Reason::Invalid);
-        }
         #[derive(serde::Serialize)]
         struct BallotBody {
             ballot: String,
@@ -263,6 +259,10 @@ impl Remote {
         #[derive(serde::Deserialize)]
         struct VoteBody {
             vote: String,
+        }
+        orbist_trace::event!("cloud.remote_witness_vote", "workspace": workspace);
+        if !crate::witness::valid_workspace(workspace) {
+            return Err(Reason::Invalid);
         }
         let body = BallotBody {
             ballot: STANDARD.encode(&request.0),

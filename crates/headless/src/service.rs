@@ -479,18 +479,22 @@ impl Service {
         }
     }
 
+    fn defer_fenced_report(&mut self, report: Report) {
+        orbist_trace::event!("service.report_fenced");
+        match report {
+            Report::Authorize(_, answer) => {
+                answer.send(Err(Refusal::StaleGeneration)).ok();
+            }
+            Report::Ask(_, _, answer) => {
+                answer.send(false).ok();
+            }
+            pending => self.deferred.push(pending),
+        }
+    }
+
     pub(crate) fn take(&mut self, home: &mut Coordinator, report: Report) {
         if !self.may_publish(home) {
-            orbist_trace::event!("service.report_fenced");
-            match report {
-                Report::Authorize(_, answer) => {
-                    answer.send(Err(Refusal::StaleGeneration)).ok();
-                }
-                Report::Ask(_, _, answer) => {
-                    answer.send(false).ok();
-                }
-                pending => self.deferred.push(pending),
-            }
+            self.defer_fenced_report(report);
             return;
         }
         let authority = report.authority(home);

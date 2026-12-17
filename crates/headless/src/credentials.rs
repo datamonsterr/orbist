@@ -1,7 +1,9 @@
 use orbist_engine::{
     desktop,
-    execution::{self, Harness, Method},
-    execution::{Custodian, Endpoint, EndpointProfile, TaskVault, Vault, open_reviewed},
+    execution::{
+        self, Custodian, Endpoint, EndpointProfile, Harness, Method, TaskVault, Vault,
+        open_reviewed,
+    },
 };
 use orbist_fleet::Coordinator;
 use secrecy::{ExposeSecret, SecretString};
@@ -11,7 +13,7 @@ use std::{path::Path, sync::Arc, time::Duration};
 const LOCKED: &str = "Unlock the system keyring or start Secret Service";
 const FAILED: &str = "Could not connect to the models endpoint";
 
-struct Models;
+struct Models(Vec<String>);
 impl Endpoint for Models {
     fn open(&mut self, address: &str, key: &SecretString) -> Result<(), String> {
         orbist_trace::skip!("Never report authorization headers, provider replies or URLs");
@@ -20,13 +22,38 @@ impl Endpoint for Models {
             .timeout_global(Some(Duration::from_secs(8)))
             .build()
             .into();
-        let response = agent
+        let mut response = agent
             .get(format!("{address}/models"))
             .header("Authorization", format!("Bearer {}", key.expose_secret()))
             .call()
             .map_err(|_| FAILED.to_owned())?;
         if !response.status().is_success() {
             return Err(FAILED.to_owned());
+        }
+        let bytes = response
+            .body_mut()
+            .with_config()
+            .limit(1024 * 1024)
+            .read_to_vec()
+            .map_err(|_| FAILED)?;
+        if let Ok(listing) = serde_json::from_slice::<serde_json::Value>(&bytes)
+            && let Some(models) = listing["data"].as_array()
+        {
+            self.0 = models
+                .iter()
+                .filter_map(|m| m["id"].as_str())
+                .filter(|id| {
+                    !id.is_empty()
+                        && id.len() <= 128
+                        && !id.starts_with('-')
+                        && !id.contains(key.expose_secret())
+                        && id
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b"-._/:".contains(&b))
+                })
+                .take(256)
+                .map(str::to_owned)
+                .collect();
         }
         Ok(())
     }
@@ -61,12 +88,26 @@ pub(crate) fn endpoint(
             .map_err(|_| LOCKED)?
             .ok_or("Enter an API key")?
     };
-    open_reviewed(&mut Models, &profile.review(), &profile, &secret).map_err(|_| FAILED)?;
+    let mut models = Models(Vec::new());
+    open_reviewed(&mut models, &profile.review(), &profile, &secret).map_err(|_| FAILED)?;
     if supplied {
         Custodian::backed_by(vault)
             .keep(&name, secret)
             .map_err(|_| LOCKED)?;
         metadata(home, name.clone(), base.to_owned(), true)?;
+    }
+    if let Some(first) = models.0.first() {
+        let mut journal = desktop::Journal(home);
+        let listed: Vec<_> = models.0.iter().map(String::as_str).collect();
+        execution::list_account_models(&mut journal, &name, &listed).map_err(|e| e.to_string())?;
+        let previous = execution::pool_account(&journal, &name)
+            .map_err(|e| e.to_string())?
+            .metrics
+            .remove("model");
+        if previous.is_none_or(|model| !models.0.contains(&model)) {
+            execution::set_account_metric(&mut journal, &name, "model", first)
+                .map_err(|e| e.to_string())?;
+        }
     }
     register_pi(home, name, Method::CustomEndpoint)
 }

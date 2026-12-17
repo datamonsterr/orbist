@@ -53,6 +53,10 @@ Use the design boards for layout and interaction while preserving inherited acti
 <a id="i03"></a>
 ### I03 · Accounts, routing and usage
 
+In Intelligence → Accounts, Claude and Codex start the provider CLI on the host. Codex uses device authorization. Orbist alone opens the verification link on request. A linked desktop watches its own session for a URL, optional user code and completion, and can cancel. Never relay a pasted authorization code, CLI output or tokens. Attach directly to a running local coordinator when its identity matches the saved link. On the host, Antigravity uses `agy login --no-browser` and Pi accepts vault keys for OpenRouter, Grok and Kimi Code. Grok remains a Pi provider. Keep key entry, authorization-code submission and endpoint review local per [ADR 0013](adr/0013-credential-custody.md).
+
+Each account menu edits its public label, model, token price, total spending budget and Use on project IDs. Check scope again before spawn. Bind first mate and crewmate independently by project. Share with named workspaces explicitly. Admit runs once per workspace and run ID against one provider allowance. **I03.8** Reserve for interactive removes the account from automatic crew selection. Concurrency cap limits simultaneous launches. Cooldown holds new launches until cleared. Show saved values on the row.
+
 In Intelligence, Custom API checks an HTTPS or loopback base URL with GET `/models`. Enter a key to save after success or leave it blank to reuse the credential for that exact base. No First Mate is needed. See the [live restart journey](../crates/desktop/tests/live.rs).
 
 Keep Infinitary UX parity except for Orbist's native drivers and account switching under [N03](#n03), smart distribution under [N07](#n07) and runtime ownership under [R01](#r01).

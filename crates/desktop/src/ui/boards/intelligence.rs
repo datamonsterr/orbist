@@ -6,8 +6,8 @@ use gpui::{
 use super::super::Shell;
 use super::super::common::{control, heading, icon, keycap, mono, size_of};
 use super::{
-    Head, act, divided, dropdown, item, label, link, outline, popup, quiet, row, section,
-    segmented, switch, titled,
+    Head, act, divided, dropdown, item, label, link, outline, quiet, row, section, segmented,
+    switch, titled,
 };
 use crate::model::Provider;
 use crate::pages::{Intent, PageState, SettingsTab};
@@ -111,67 +111,75 @@ fn pace(account: &Account) -> AnyElement {
         .into_any_element()
 }
 
+use orbist_protocol::local::AccountSetting as Field;
+
+const EDITS: [(Field, &str, &str); 11] = [
+    (Field::Rename, "Rename", "Public account label"),
+    (
+        Field::UseOn,
+        "Use on",
+        "Project IDs separated by commas, or global",
+    ),
+    (Field::FirstMate, "Bind first mate", "Project ID or global"),
+    (Field::Crewmate, "Bind crewmate", "Project ID or global"),
+    (
+        Field::Share,
+        "Share account",
+        "Workspace IDs separated by commas",
+    ),
+    (Field::Model, "Model slot", "Model ID"),
+    (
+        Field::Price,
+        "Token price",
+        "Microdollars per million tokens",
+    ),
+    (Field::Budget, "Spending budget", "Total microdollars"),
+    (Field::Reserve, "Reserve for interactive", "on or off"),
+    (Field::Cap, "Concurrency cap", "Maximum simultaneous runs"),
+    (Field::Cooldown, "Cooldown", "on or off"),
+];
+
 fn row_menu(account: &Account, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Render account actions without recording labels");
     let id = account.id();
     let change = |what| Intent::Account(id.clone(), what);
-    let ask = |text: &str| Intent::Ask(format!("{text} {id}"));
     let entries = [
         ("check", tr!("Make active"), change(AccountChange::Activate)),
-        (
-            "star",
-            tr!("Prefer for crew work"),
-            ask(tr!("Prefer for crew work:")),
-        ),
         (
             "pause",
             if account.paused {
                 tr!("Resume")
             } else {
-                tr!("Paused")
+                tr!("Pause")
             },
-            change(AccountChange::Pause),
+            change(if account.paused {
+                AccountChange::Activate
+            } else {
+                AccountChange::Pause
+            }),
         ),
-        ("pencil", tr!("Rename"), ask(tr!("Rename the account"))),
-        (
-            "refresh",
-            tr!("Check for new models"),
-            ask(tr!("Check for new models on")),
-        ),
-        (
-            "grid",
-            tr!("Model slots"),
-            ask(tr!("Show the model slots of")),
-        ),
-        (
-            "coin",
-            tr!("Spending budget"),
-            ask(tr!("Set a spending budget for")),
-        ),
-        (
-            "gauge",
-            tr!("Allowance reader"),
-            ask(tr!("Change the allowance reader of")),
-        ),
-        (
-            "monitor",
-            tr!("Use on"),
-            ask(tr!("Choose the computers that use")),
-        ),
-        (
-            "integrations",
-            tr!("Disconnect"),
-            change(AccountChange::Disconnect),
-        ),
-    ];
-    popup(entries.map(|(glyph, name, intent)| {
-        item(format!("{id}: {name}"), glyph, name, intent, cx)
-            .when(name == tr!("Disconnect"), |line| {
-                line.text_color(theme::lava())
-                    .border_t_1()
-                    .border_color(theme::hairline())
-            })
-            .into_any_element()
-    }))
+    ]
+    .into_iter()
+    .chain(EDITS.map(|(field, name, _)| ("pencil", name, Intent::EditAccount(id.clone(), field))))
+    .chain([(
+        "integrations",
+        tr!("Disconnect"),
+        change(AccountChange::Disconnect),
+    )]);
+    div()
+        .flex()
+        .flex_wrap()
+        .gap(px(4.))
+        .children(entries.map(|(glyph, name, intent)| {
+            item(format!("{id}: {name}"), glyph, name, intent, cx)
+                .when(name == tr!("Disconnect"), |line| {
+                    line.text_color(theme::lava())
+                        .border_t_1()
+                        .border_color(theme::hairline())
+                })
+                .into_any_element()
+        }))
+        .into_any_element()
 }
 
 fn account_details(account: &Account, others: &str) -> String {
@@ -297,15 +305,11 @@ fn account_row(account: &Account, state: &PageState, cx: &mut Context<Shell>) ->
                         })),
                 )
                 .child(
-                    div()
-                        .relative()
-                        .flex_none()
-                        .child(
-                            act(tr!("{id}: More", id = id), Intent::Menu(menu.clone()), cx)
-                                .size(px(28.0))
-                                .child(icon("dots", 16.0, theme::muted())),
-                        )
-                        .children(open.then(|| row_menu(account, cx))),
+                    div().relative().flex_none().child(
+                        act(tr!("{id}: More", id = id), Intent::Menu(menu.clone()), cx)
+                            .size(px(28.0))
+                            .child(icon("dots", 16.0, theme::muted())),
+                    ),
                 ),
         )
         .child(
@@ -314,6 +318,7 @@ fn account_row(account: &Account, state: &PageState, cx: &mut Context<Shell>) ->
                 .text_color(theme::quiet())
                 .child(details),
         )
+        .children(open.then(|| row_menu(account, cx)))
         .children(account.first_mate.then(|| quiet(tr!("First mate"))))
         .into_any_element()
 }
@@ -756,6 +761,23 @@ fn accounts_tab(
                 .iter()
                 .map(|login| sign_in(login, window, cx)),
         );
+    }
+    if let Some((id, setting)) = &state.account_edit
+        && let Some((_, label, hint)) = EDITS.iter().find(|(field, _, _)| field == setting)
+    {
+        body.push(section(
+            &format!("{id} · {label}"),
+            super::card()
+                .child(quiet(*hint))
+                .child(super::field(label, &shell.forms.account_value))
+                .child(outline(tr!("Save"), tr!("Save"), Intent::SaveAccount, cx))
+                .child(outline(
+                    tr!("Cancel"),
+                    tr!("Cancel"),
+                    Intent::CancelAccount,
+                    cx,
+                )),
+        ));
     }
     if !board.accounts.is_empty() {
         body.push(legend());

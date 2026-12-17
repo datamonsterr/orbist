@@ -80,6 +80,8 @@ macro_rules! operation_only {
             | Request::SetRoutingMode { .. }
             | Request::SetProviderMode { .. }
             | Request::DecideRoute { .. }
+            | Request::ConfigureAccount { .. }
+            | Request::AdmitSharedRun { .. }
             | Request::ChangeAccount { .. }
             | Request::RefreshQuota
             | Request::StartAccountSignIn { .. }

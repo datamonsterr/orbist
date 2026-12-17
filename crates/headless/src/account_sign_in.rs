@@ -226,7 +226,9 @@ impl SignIns {
         orbist_trace::event!("account.sign_in_started", "session": id, "provider": vendor.provider,
             "installed": installed, "device": device);
         if installed {
-            session.input = launch(&session, programs, wake)?;
+            session.input = launch(&session, programs, wake).inspect_err(|_| {
+                fs::remove_dir_all(&session.root).ok();
+            })?;
         } else {
             settle(home, &id, &mut session);
         }
@@ -260,7 +262,8 @@ impl SignIns {
             .ok_or("No such sign-in is open")?;
         let signed_in = matches!(held.settled, Some((AccountSignInState::SignedIn, _)));
         orbist_trace::event!("account.sign_in_closed", "session": session, "signed_in": signed_in);
-        if !signed_in && held.finished_or_missing() {
+        held.cancel.store(true, Ordering::SeqCst);
+        if !signed_in && (held.finished_or_missing() || held.finished()) {
             fs::remove_dir_all(&held.root).ok();
         }
         Ok(())
@@ -421,11 +424,12 @@ fn launch(
     let claude = session.harness == Harness::Claude;
     thread::spawn(move || {
         let outcome = watch(child, &cancel, status, claude, &read, &progress, account);
-        if matches!(outcome, Authentication::Cancelled) {
-            fs::remove_dir_all(&root).ok();
-        }
         if let Ok(mut held) = progress.lock() {
-            held.outcome = Some(outcome);
+            if cancel.load(Ordering::SeqCst) {
+                fs::remove_dir_all(&root).ok();
+            } else {
+                held.outcome = Some(outcome);
+            }
         }
         wake();
     });
@@ -490,7 +494,7 @@ fn stop(child: &mut std::process::Child) {
 fn logged_in(stdout: &[u8]) -> bool {
     orbist_trace::skip!("Pure status parse; the status output is not traced");
     serde_json::from_slice::<serde_json::Value>(stdout)
-        .is_ok_and(|status| status["loggedIn"] != serde_json::Value::Bool(false))
+        .is_ok_and(|status| status["loggedIn"] == serde_json::Value::Bool(true))
 }
 
 fn summary(tail: &str, fallback: &str) -> String {
@@ -522,12 +526,42 @@ fn relay(mut output: impl Read, progress: &Mutex<Progress>, wake: &(dyn Fn() + S
         held.url = held.url.take().or_else(|| {
             let url = vendor_url(&text)?;
             let complete = text.split_once(&url)?.1.starts_with(char::is_whitespace);
-            let safe = !url.contains(['#', '@'])
-                && !url.to_ascii_lowercase().contains("token=")
-                && !url.to_ascii_lowercase().contains("code=");
+            let (path, query) = url.split_once('?').unwrap_or((&url, ""));
+            let safe = !url.contains(['#', '@', '\\'])
+                && (path.ends_with("/device")
+                    || path.ends_with("/authorize")
+                    || path.starts_with("https://accounts.google.com/")
+                    || path.starts_with("https://antigravity.google/"))
+                && query.split('&').all(|pair| {
+                    matches!(
+                        pair.split('=').next().unwrap_or_default(),
+                        "" | "client_id"
+                            | "response_type"
+                            | "redirect_uri"
+                            | "scope"
+                            | "state"
+                            | "code_challenge"
+                            | "code_challenge_method"
+                            | "organization_uuid"
+                            | "login_hint"
+                            | "prompt"
+                            | "access_type"
+                            | "include_granted_scopes"
+                            | "nonce"
+                            | "audience"
+                            | "authuser"
+                            | "select_account"
+                            | "originator"
+                            | "codex_cli_simplified_flow"
+                            | "id_token_add_organizations"
+                    )
+                });
             (complete && safe).then_some(url)
         });
-        held.device_code = device_code(&text);
+        held.device_code = text
+            .lines()
+            .filter(|line| !line.contains("://") && !line.contains('='))
+            .find_map(device_code);
         held.needs_code = asks_for_code(&text);
         held.tail = text;
         let changed = before != (held.url.clone(), held.device_code.clone(), held.needs_code);

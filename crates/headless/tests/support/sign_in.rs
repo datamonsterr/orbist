@@ -34,6 +34,7 @@ fn main() {
             }
         }
         "login --device-auth" => {
+            eprintln!("access_token=planted-private-token");
             println!("Open https://auth.openai.com/codex/device in your browser");
             println!("and enter this one-time code: WXYZ-7K2Q");
             thread::sleep(Duration::from_secs(1));

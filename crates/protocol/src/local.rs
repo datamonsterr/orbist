@@ -279,6 +279,16 @@ pub enum LocalRequest {
     RemoveSecret {
         name: String,
     },
+    ConfigureAccount {
+        identity: String,
+        setting: AccountSetting,
+        value: String,
+    },
+    AdmitSharedRun {
+        identity: String,
+        workspace: String,
+        run: String,
+    },
     ChangeAccount {
         identity: String,
         change: AccountAction,
@@ -360,6 +370,22 @@ pub enum LocalRequest {
         confirmed: bool,
     },
     ExportHistory,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AccountSetting {
+    Rename,
+    Model,
+    Price,
+    Budget,
+    UseOn,
+    FirstMate,
+    Crewmate,
+    Share,
+    Reserve,
+    Cap,
+    Cooldown,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

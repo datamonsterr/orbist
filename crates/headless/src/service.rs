@@ -487,8 +487,22 @@ impl Service {
             return;
         }
         let recorded = match report {
-            Report::Authorize(_, answer) => {
-                answer.send(authority).ok();
+            Report::Authorize(task, answer) => {
+                let permitted = authority.and_then(|()| {
+                    let run = desktop::runs(home)
+                        .map_err(|_| Refusal::Revoked)?
+                        .into_iter()
+                        .find(|r| r.task == task)
+                        .ok_or(Refusal::Revoked)?;
+                    if execution::in_scope(&desktop::Journal(home), &run.account, &task)
+                        .unwrap_or(false)
+                    {
+                        Ok(())
+                    } else {
+                        Err(Refusal::Revoked)
+                    }
+                });
+                answer.send(permitted).ok();
                 return;
             }
             #[cfg(target_os = "linux")]

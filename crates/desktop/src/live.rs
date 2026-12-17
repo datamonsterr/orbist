@@ -276,6 +276,26 @@ impl Home {
         self.link.send(request.clone(), None)
     }
 
+    pub fn admit_shared_run(
+        &self,
+        identity: &str,
+        workspace: &str,
+        run: &str,
+    ) -> Result<(), String> {
+        orbist_trace::skip!("The host records admission without account or workspace labels");
+        match self.link.request(LocalRequest::AdmitSharedRun {
+            identity: identity.into(),
+            workspace: workspace.into(),
+            run: run.into(),
+        })? {
+            LocalReply::Done => {
+                self.settle();
+                Ok(())
+            }
+            _ => Err("Shared run not admitted".into()),
+        }
+    }
+
     pub fn export_data(&self, scopes: &[String]) -> Result<serde_json::Value, String> {
         orbist_trace::event!("desktop.export_data", "scopes": scopes.len());
         match self.link.request(LocalRequest::ExportData {

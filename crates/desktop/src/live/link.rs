@@ -793,6 +793,7 @@ impl Worker {
                     request,
                     LocalRequest::Keyed { .. }
                         | LocalRequest::StoreCredential { .. }
+                        | LocalRequest::ConfigureAccount { .. }
                         | LocalRequest::PiKey { .. }
                         | LocalRequest::CustomEndpoint { .. }
                         | LocalRequest::RemoveSecret { .. }

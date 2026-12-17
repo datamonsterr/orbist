@@ -247,7 +247,12 @@ pub fn accounts(home: &Coordinator) -> Result<Vec<Account>, ReplicaError> {
                     local_name,
                 )
             });
-            let label = mask_account_label(sign_in.method, &sign_in.identity);
+            let label = journal::get::<execution::PoolAccount>(
+                home,
+                &format!("pool-account/{}", sign_in.identity),
+            )?
+            .and_then(|mut pool| pool.metrics.remove("label"))
+            .unwrap_or_else(|| mask_account_label(sign_in.method, &sign_in.identity));
             Ok(Account {
                 sign_in,
                 label,

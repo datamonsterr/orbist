@@ -429,7 +429,7 @@ fn allowed(role: Role, request: &LocalRequest) -> bool {
     }
 }
 
-fn for_peer(view: &mut LocalView, caller: &Caller) {
+pub(crate) fn for_peer(view: &mut LocalView, caller: &Caller) {
     orbist_trace::skip!("Pure view redaction on every remote view");
     view.cloud = None;
     view.sign_ins.retain_mut(|login| {
@@ -1907,6 +1907,15 @@ pub(crate) async fn proxy(directory: &Path) -> io::Result<()> {
             reply.send(LocalReply::Done).ok();
             tokio::time::sleep(Duration::from_millis(100)).await;
             break;
+        }
+        // Reject private operations before serialization or offline queueing.
+        if !allowed(Role::Worker, &request) {
+            reply
+                .send(LocalReply::Refused {
+                    reason: "Use the host computer".into(),
+                })
+                .ok();
+            continue;
         }
         if let Ok(routes) = saved_routes(directory)
             && let Ok(target) = target_from_config(&routes)

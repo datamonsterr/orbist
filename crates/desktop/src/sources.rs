@@ -557,6 +557,15 @@ pub trait IntelligenceSource {
     fn intelligence(&self) -> IntelligenceBoard;
     fn set_provider_mode(&self, provider: &str, one_active: bool);
     fn refresh_accounts(&self);
+    fn configure_account(
+        &self,
+        _id: &str,
+        _setting: orbist_protocol::local::AccountSetting,
+        _value: String,
+    ) -> Result<(), String> {
+        orbist_trace::skip!("Only a connected service persists account settings");
+        Err("Connect to the Orbist service".into())
+    }
     fn change_account(&self, id: &str, change: AccountChange);
 }
 

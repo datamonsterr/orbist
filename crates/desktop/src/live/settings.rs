@@ -1930,6 +1930,33 @@ impl IntelligenceSource for Home {
             accounts: accounts
                 .into_iter()
                 .map(|account| {
+                    let settings = report(
+                        execution::pool_account(
+                            &desktop::Journal(&mut self.coordinator()),
+                            &account.sign_in.identity,
+                        ),
+                        "read account settings",
+                    )
+                    .metrics;
+                    let summary = settings
+                        .iter()
+                        .filter(|(key, _)| {
+                            matches!(
+                                key.as_str(),
+                                "budget"
+                                    | "price"
+                                    | "cap"
+                                    | "reserve"
+                                    | "cooldown"
+                                    | "projects"
+                                    | "first-mate"
+                                    | "crewmate"
+                                    | "workspaces"
+                                    | "model"
+                            )
+                        })
+                        .map(|(k, v)| format!(" · {k} {v}"))
+                        .collect::<String>();
                     let meter = self.meter(&account.sign_in.identity);
                     let standing = meter.standing;
                     latest = latest.max(standing.and_then(|value| value.read_at));
@@ -1942,7 +1969,8 @@ impl IntelligenceSource for Home {
                             execution::Method::Key => tr!("Key"),
                             execution::Method::CustomEndpoint => tr!("Custom endpoint"),
                         }
-                        .to_owned(),
+                        .to_owned()
+                            + &summary,
                         version: account.cli_version.unwrap_or_default(),
                         holder: account.holder,
                         first_mate: account.first_mate,
@@ -1998,6 +2026,31 @@ impl IntelligenceSource for Home {
         report(self.send(&LocalRequest::RefreshQuota), "refresh accounts");
     }
 
+    fn configure_account(
+        &self,
+        id: &str,
+        setting: orbist_protocol::local::AccountSetting,
+        value: String,
+    ) -> Result<(), String> {
+        orbist_trace::skip!("Service records configuration without input values");
+        let account = self
+            .accounts()
+            .into_iter()
+            .find(|a| format!("{:?} · {}", a.sign_in.harness, a.label) == id)
+            .ok_or("Account disconnected")?;
+        match self.link.request(LocalRequest::ConfigureAccount {
+            identity: account.sign_in.identity,
+            setting,
+            value,
+        })? {
+            LocalReply::Done => {
+                self.settle();
+                Ok(())
+            }
+            LocalReply::Refused { reason } => Err(reason),
+            _ => Err("Account change failed".into()),
+        }
+    }
     fn change_account(&self, id: &str, change: AccountChange) {
         orbist_trace::skip!("The service records account changes without credentials");
         let Some(account) = self

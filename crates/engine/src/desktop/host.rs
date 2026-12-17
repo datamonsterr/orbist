@@ -1210,12 +1210,12 @@ fn prepare(
 }
 
 fn next_prompt(
-    home: &Coordinator,
+    home: &mut Coordinator,
     run: &Run,
     prompt: String,
     switched: bool,
     resuming: bool,
-    messages: &[String],
+    messages: &[(String, String)],
 ) -> Result<String, ReplicaError> {
     orbist_trace::skip!("Called from prepare which records run.prepared");
     if switched {

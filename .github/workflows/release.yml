@@ -78,8 +78,7 @@ jobs:
 
   binaries:
     needs: check
-    if: ${{ inputs.dry_run || needs.check.outputs.signed == 'true' }}
-    environment: ${{ needs.check.outputs.signed == 'true' && 'release' || 'preview' }}
+    environment: ${{ needs.check.outputs.signed != 'true' && 'preview' || inputs.channel == 'stable' && 'release' || 'nightly' }}
     strategy:
       fail-fast: false
       matrix:
@@ -176,7 +175,18 @@ jobs:
           echo "WINDOWS_CERTIFICATE_PATH=$(cygpath -w "$RUNNER_TEMP/certificate.pfx")" >> "$GITHUB_ENV"
           signtool=$(ls -d "/c/Program Files (x86)/Windows Kits/10/bin/"*/x64/signtool.exe | sort -V | tail -1)
           cygpath -w "$(dirname "$signtool")" >> "$GITHUB_PATH"
-      - name: Sign and archive
+      - name: Locate or install Inno Setup
+        if: matrix.os == 'windows'
+        shell: pwsh
+        run: |
+          if (!(Get-Command iscc -ErrorAction SilentlyContinue)) {
+            $dir = "${env:ProgramFiles(x86)}\Inno Setup 6"
+            if (!(Test-Path "$dir\ISCC.exe")) {
+              choco install innosetup -y --no-progress
+            }
+            $dir >> $env:GITHUB_PATH
+          }
+      - name: Sign, archive and package
         env:
           SIGNED: ${{ needs.check.outputs.signed }}
           MACOS_SIGN_IDENTITY: ${{ needs.check.outputs.signed == 'true' && secrets.MACOS_SIGN_IDENTITY || '' }}
@@ -195,17 +205,26 @@ jobs:
             fi
             "$python" scripts/package.py archive --kind "$kind" --os "$TARGET_OS" --arch "$TARGET_ARCH" --version "$VERSION" --binary "$binary" --out dist
           done
+          flags=()
+          if [[ $SIGNED == true ]]; then flags+=(--signed); fi
+          "$python" scripts/package.py installer --os "$TARGET_OS" --arch "$TARGET_ARCH" \
+            --version "$VERSION" --binary "${binaries[0]}" --out dist "${flags[@]}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: binary-${{ matrix.os }}-${{ matrix.arch }}
           path: dist/
           if-no-files-found: error
-      - name: Smoke test Linux archives
+      - name: Smoke test Linux archives and Debian package
         if: matrix.os == 'linux'
         run: |
           tar -xzf "dist/orbist-$VERSION-linux-$TARGET_ARCH.tar.gz" -C "$RUNNER_TEMP" orbist
           mkdir "$RUNNER_TEMP/headless"
           tar -xzf "dist/orbist-$VERSION-linux-$TARGET_ARCH-headless.tar.gz" -C "$RUNNER_TEMP/headless" orbist
+          deb="dist/orbist-$VERSION-linux-$TARGET_ARCH.deb"
+          sudo apt-get update
+          sudo apt-get satisfy -y --no-install-recommends "$(dpkg-deb -f "$deb" Depends)"
+          sudo dpkg -i "$deb"
+          /usr/bin/orbist --version
           for image in debian:12 ubuntu:22.04; do
             docker run --rm -v "$RUNNER_TEMP/headless/orbist:/orbist:ro" "$image" /orbist --headless --help
             docker run --rm -v "$RUNNER_TEMP/orbist:/orbist:ro" "$image" sh -ec '
@@ -215,9 +234,81 @@ jobs:
             '
           done
 
+  android:
+    needs: check
+    runs-on: ${{ vars.ORBIST_RUNNER_LINUX_LARGE || 'ubuntu-24.04' }}
+    outputs:
+      enabled: ${{ steps.signing.outputs.enabled }}
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - name: Check Android signing credentials
+        id: signing
+        env:
+          CONFIGURED: ${{ !inputs.dry_run && secrets.ANDROID_KEYSTORE_BASE64 != '' && secrets.ANDROID_KEYSTORE_PASSWORD != '' && secrets.ANDROID_KEY_ALIAS != '' && secrets.ANDROID_KEY_PASSWORD != '' }}
+        run: |
+          if [[ $CONFIGURED != true ]]; then
+            echo "::warning::Skipping APK because Android upload key credentials are incomplete or this is a dry run."
+          fi
+          echo "enabled=$CONFIGURED" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        if: steps.signing.outputs.enabled == 'true'
+        with:
+          ref: ${{ needs.check.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        if: steps.signing.outputs.enabled == 'true'
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        if: steps.signing.outputs.enabled == 'true'
+        with:
+          go-version-file: android/tailscale/go.mod
+          cache-dependency-path: android/tailscale/go.sum
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c
+        if: steps.signing.outputs.enabled == 'true'
+        with:
+          cache-read-only: true
+      - name: Install Android platform and pinned NDK
+        if: steps.signing.outputs.enabled == 'true'
+        run: |
+          ndk="$(scripts/build-android-tailscale.sh --print-ndk-version)"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-37.2" "ndk;$ndk"
+      - name: Assemble release APK
+        if: steps.signing.outputs.enabled == 'true'
+        working-directory: android
+        run: |
+          ./gradlew --no-daemon :app:assembleRelease \
+            -Porbist.versionName="${VERSION#v}" -Porbist.versionCode="$(($(date +%s) / 60))"
+      - name: Sign and verify APK
+        if: steps.signing.outputs.enabled == 'true'
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          umask 077
+          key=$(mktemp)
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$KEYSTORE" | base64 --decode > "$key"
+          signer=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          mkdir -p dist
+          apk="dist/orbist-$VERSION-android.apk"
+          "$signer" sign --ks "$key" --ks-key-alias "$ANDROID_KEY_ALIAS" \
+            --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD \
+            --out "$apk" android/app/build/outputs/apk/release/app-release-unsigned.apk
+          "$signer" verify "$apk"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: steps.signing.outputs.enabled == 'true'
+        with:
+          name: binary-android
+          path: dist/*.apk
+          if-no-files-found: error
+
   package:
-    needs: [check, binaries]
-    if: ${{ !cancelled() && needs.check.result == 'success' && (needs.binaries.result == 'success' || needs.binaries.result == 'skipped') }}
+    needs: [check, binaries, android]
     runs-on: ${{ vars.ORBIST_RUNNER_LINUX || 'ubuntu-24.04' }}
     env:
       VERSION: ${{ needs.check.outputs.version }}
@@ -228,7 +319,6 @@ jobs:
           ref: ${{ needs.check.outputs.sha }}
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        if: needs.binaries.result == 'success'
         with:
           pattern: binary-*
           path: dist
@@ -241,22 +331,23 @@ jobs:
           if [[ $CHANNEL == stable ]]; then pins+=(--stable-only); fi
           python3 site/releases.py "${pins[@]}"
       - name: Assemble the release
+        env:
+          SIGNED: ${{ needs.check.outputs.signed }}
+          APK: ${{ needs.android.outputs.enabled }}
         run: |
           mkdir -p dist
           python3 scripts/release-notes.py validate
           python3 scripts/release-notes.py pin --version "$VERSION" --out dist/release-entries.json
           python3 scripts/release-notes.py changelog --version "$VERSION" --out dist/RELEASE_NOTES.md
-          targets=()
-          shopt -s nullglob
-          built=(dist/orbist-"$VERSION"-{linux,macos,windows}-*)
-          if (( ${#built[@]} )); then
-            python3 scripts/package.py artifacts --dir dist --version "$VERSION" \
-              --base-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$VERSION" \
-              --out "$RUNNER_TEMP/artifacts.json"
-            targets=(--artifacts-json "$RUNNER_TEMP/artifacts.json")
+          if [[ $SIGNED != true ]]; then
+            printf '\n**Unsigned build** — On macOS, right-click Orbist and choose Open. Windows SmartScreen may warn about an unknown publisher.\n' >> dist/RELEASE_NOTES.md
           fi
+          if [[ $APK == true ]]; then test -s "dist/orbist-$VERSION-android.apk"; fi
+          python3 scripts/package.py artifacts --dir dist --version "$VERSION" \
+            --base-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$VERSION" \
+            --out "$RUNNER_TEMP/artifacts.json"
           python3 scripts/release-notes.py manifest --version "$VERSION" --channel "$CHANNEL" \
-            "${targets[@]}" --out dist/update-manifest.json --sidecar-out dist/update-manifest.txt
+            --artifacts-json "$RUNNER_TEMP/artifacts.json" --out dist/update-manifest.json --sidecar-out dist/update-manifest.txt
           git archive --format=tar.gz --prefix="orbist-$VERSION/" --output="dist/orbist-$VERSION-source.tar.gz" HEAD
           cd dist
           tar -tzf "orbist-$VERSION-source.tar.gz" > /dev/null
@@ -265,7 +356,6 @@ jobs:
       - name: Verify the assembled source and every advertised archive
         env:
           ORBIST_RELEASE: '1'
-          BINARIES: ${{ needs.binaries.result }}
         run: cargo test --locked -p xtask --test n08_release
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -275,7 +365,7 @@ jobs:
 
   publish:
     needs: [check, package]
-    environment: release
+    environment: ${{ inputs.channel == 'stable' && 'release' || 'nightly' }}
     env:
       VERSION: ${{ needs.check.outputs.version }}
       RELEASE_SHA: ${{ needs.check.outputs.sha }}
@@ -295,13 +385,14 @@ jobs:
         run: |
           sha256sum --check SHA256SUMS
           shopt -s nullglob
+          assets=(./*.tar.gz ./*.zip ./*.deb ./*.dmg ./*.exe ./*.apk)
           signatures=()
           if [[ -n $MINISIGN_SECRET_KEY ]]; then
             sudo apt-get update -q && sudo apt-get install -y -q minisign
             key=$(mktemp)
             trap 'rm -f "$key"' EXIT
             printf '%s\n' "$MINISIGN_SECRET_KEY" > "$key"
-            for file in ./*.tar.gz ./*.zip update-manifest.json update-manifest.txt; do
+            for file in "${assets[@]}" update-manifest.json update-manifest.txt; do
               printf '%s\n' "$MINISIGN_PASSWORD" | minisign -S -s "$key" -m "$file"
               signatures+=("$file.minisig")
             done
@@ -314,7 +405,7 @@ jobs:
           [[ $current == "$RELEASE_SHA" ]] || { echo "::error::Release tag moved"; exit 1; }
           gh release create "$VERSION" --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "$VERSION" --notes-file RELEASE_NOTES.md "${flags[@]}" \
-            ./*.tar.gz ./*.zip SHA256SUMS update-manifest.json update-manifest.txt release-entries.json "${signatures[@]}"
+            "${assets[@]}" SHA256SUMS update-manifest.json update-manifest.txt release-entries.json "${signatures[@]}"
 
   pages:
     needs: publish

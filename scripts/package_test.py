@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -44,6 +45,24 @@ class PackageTest(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         return Path(result.stdout.strip())
+
+    @unittest.skipUnless(shutil.which("dpkg-deb") and shutil.which("dpkg"), "requires dpkg")
+    def test_debian_installers(self):
+        for tag, version, arch, cpu in (
+            ("v1.2.3", "1.2.3", "x86_64", "amd64"),
+            ("v1.2.3-nightly.20261217.12", "1.2.3~nightly.20261217.12", "arm64", "arm64"),
+        ):
+            result = run("installer", "--os", "linux", "--arch", arch, "--version", tag,
+                         "--binary", self.binary, "--out", self.root)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            deb = self.root / f"orbist-{tag}-linux-{arch}.deb"
+            info = subprocess.check_output(["dpkg-deb", "--info", deb], text=True)
+            self.assertIn(f"Version: {version}\n", info)
+            self.assertIn(f"Architecture: {cpu}\n", info)
+            files = subprocess.check_output(["dpkg", "-c", deb], text=True)
+            self.assertRegex(files, r"-rwxr-xr-x root/root .* ./usr/bin/orbist")
+            self.assertIn("usr/share/applications/orbist.desktop", files)
+            self.assertIn("usr/share/icons/hicolor/scalable/apps/orbist.svg", files)
 
     def test_prerelease_archives(self):
         for tag in ("v1.2.3-nightly.20261217.12", "v1.2.3-alpha.1"):
@@ -93,12 +112,15 @@ class PackageTest(unittest.TestCase):
         self.assertIn("windows", partial.stderr)
         for system, arch, kind in TARGETS:
             self.archive(system, arch, kind=kind)
+        for name in ("linux-x86_64.deb", "macos-arm64.dmg", "windows-arm64.exe", "android.apk"):
+            (self.root / "dist" / f"orbist-v1.2.3-{name}").touch()
         done = run("artifacts", "--dir", self.root / "dist", "--version", "v1.2.3", "--base-url", base, "--out", artifacts)
         self.assertEqual(done.returncode, 0, done.stderr)
         listed = json.loads(artifacts.read_text())
         self.assertEqual({(item["os"], item["arch"], item["kind"]) for item in listed}, TARGETS)
         self.assertEqual(len({item["url"] for item in listed}), len(TARGETS))
         for item in listed:
+            self.assertTrue(item["url"].endswith((".zip", ".tar.gz")))
             made = self.root / "dist" / item["url"].removeprefix(base + "/")
             self.assertEqual(item["sha256"], hashlib.sha256(made.read_bytes()).hexdigest())
         manifest = subprocess.run(

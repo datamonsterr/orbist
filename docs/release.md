@@ -1,6 +1,6 @@
 # Orbist release plan
 
-[Product case N08](product.md#n08) covers distribution and upgrades. The checkout builds the desktop executable, and tagged releases publish source until desktop signing is configured. This checkout includes [native iOS and Android apps and a Rust companion](mobile.md). There is no published binary, deployed site or published release signing key yet. The headless node has a signed updater that stays idle until it is given a manifest and a key.
+[Product case N08](product.md#n08) covers distribution and upgrades. This checkout includes [native iOS and Android apps and a Rust companion](mobile.md). The headless node has a signed updater that stays idle until it is given a manifest and a key.
 
 Keep Infinitary's reviewed change ledger, explicit exclusions, per-release pins, staged store testing, crew drain and channel protections. Orbist uses one Python 3 standard-library generator for every audience. One Astro site serves the landing page and docs. Verified installers cover desktop and headless machines. Automatic installation requires a separate opt-in.
 
@@ -17,15 +17,26 @@ Follow [ADR 0017](adr/0017-release-channels.md) and the [release skill](../.agen
 
 The reusable workflow stamps Cargo manifests and lock records only in build checkouts. Configure [runner variables](development.md) for Blacksmith. GitHub-hosted defaults work without variables.
 
-The [identity file](../packaging/release-identity.json) records public identifiers. The release workflow builds Linux, macOS and Windows for x86_64 and arm64. [package.py](../scripts/package.py) signs and notarizes macOS as `dev.orbist.desktop`, signs Windows, archives only the executable and computes digests after signing, with [tests](../scripts/package_test.py) that use a fake signer accepted only for the `v0.0.0` preview. Dry runs build unsigned archives and never publish. No matrix run or real signature has been exercised.
+The [identity file](../packaging/release-identity.json) records public identifiers. The release workflow builds Linux, macOS and Windows for x86_64 and arm64. [package.py](../scripts/package.py) signs and notarizes macOS as `dev.orbist.desktop`, signs Windows, archives only the executable and computes digests after signing, with [tests](../scripts/package_test.py) that use a fake signer accepted only for the `v0.0.0` preview. Dry runs build unsigned desktop assets, skip Android and never publish.
+
+### GitHub release downloads
+
+Stable and nightly releases include source and these packages. Choose x86_64 or arm64 for desktop and substitute the downloaded filename below.
+
+- Linux ships a Debian package and desktop and headless `.tar.gz` archives. Run `sudo apt install ./orbist.deb` then `orbist --version`. Nightly package versions use `~nightly.YYYYMMDD.N` to sort below stable.
+- macOS ships a disk image and desktop and headless `.tar.gz` archives. Run `open orbist.dmg` and drag Orbist to Applications.
+- Windows ships an Inno Setup installer and a `.zip` archive. Run `.\orbist.exe` to install under `%LOCALAPPDATA%\Programs\Orbist` with a Start menu shortcut and user PATH entry.
+- Android ships `orbist-<tag>-android.apk` when all four [upload key secrets](../packaging/play-store/README.md) are set at repository level. Sideload with `adb install -r orbist.apk`. The workflow signs and verifies the release APK with apksigner. Missing credentials produce a warning and skip the APK. Google Play credentials are unnecessary.
+
+`SHA256SUMS` covers every package, archive and both update manifests. The manifests list only executable archives.
 
 ### Update signing
 
-Orbist verifies release signatures itself. Generate one minisign key pair with `minisign -G`, store the secret key file and its password as the `MINISIGN_SECRET_KEY` and `MINISIGN_PASSWORD` repository secrets, and give headless nodes the public key with `--update-key` or `ORBIST_UPDATE_KEY` together with `--update-manifest`. The publish job then signs both manifest files and every archive. Without the secrets no signatures are published and the updater installs nothing. A node checks every `--update-interval` seconds and installs only with `--update-automatic`.
+Orbist verifies release signatures itself. Generate one minisign key pair with `minisign -G`, store the secret key file and its password as the `MINISIGN_SECRET_KEY` and `MINISIGN_PASSWORD` repository secrets, and give headless nodes the public key with `--update-key` or `ORBIST_UPDATE_KEY` together with `--update-manifest`. The publish job then signs both manifest files, every archive and every installer. Without the secrets no signatures are published and the updater installs nothing. A node checks every `--update-interval` seconds and installs only with `--update-automatic`.
 
 ### What signing needs from the owner
 
-Protect release tags, create the `release` environment with required reviewers and allow deployments from `main`, and add these secrets to it before setting `DESKTOP_SIGNING=true`. Without desktop signing only source is published. Reviewers must approve scheduled releases too.
+Protect release tags and restrict deployments to `main`. Configure required reviewers on `release` for stable publication. Leave `nightly` without required reviewers for scheduled builds. Before setting the repository variable `DESKTOP_SIGNING=true`, configure these secrets in both environments. This signs Windows executables and installers and signs, notarizes and staples the macOS app and disk image. With signing off, both channels still publish desktop assets with an unsigned build notice.
 
 | Secret | Value | Account |
 | --- | --- | --- |
@@ -103,7 +114,7 @@ The [generator](../scripts/release-notes.py) emits UTF-8 JSON. Schema version 1 
 | changes, highlights | Full selected ledger entries and ordered highlighted entry IDs, lowest rank first. |
 | artifacts | Array of unique OS, architecture and kind combinations, empty for source only. |
 
-Pass an array like this to `manifest --artifacts-json PATH` once binaries exist. Use macos, linux or windows with x86_64 or arm64. Set `kind` to `desktop` (default for older manifests) or `headless` (Linux and macOS). Each HTTPS archive contains orbist (tar.gz) or orbist.exe (ZIP). Replace the example digest and URL with real build outputs.
+Pass an array like this to `manifest --artifacts-json PATH` for each build. Use macos, linux or windows with x86_64 or arm64. Set `kind` to `desktop` (default for older manifests) or `headless` (Linux and macOS). Each HTTPS archive contains orbist (tar.gz) or orbist.exe (ZIP). Replace the example digest and URL with real build outputs.
 
 ```json
 [{"os":"linux","arch":"arm64","url":"https://example.org/orbist.tar.gz","sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}]

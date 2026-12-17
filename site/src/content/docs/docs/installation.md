@@ -1,9 +1,22 @@
 ---
 title: Installation
-description: Build the Foundation libraries and preview the planned installation commands.
+description: Install a stable or nightly release of Orbist or build from source.
 ---
 
-## Build from source today
+## Download a release
+
+Choose a stable release or nightly prerelease on [GitHub Releases](https://github.com/orbister/orbist/releases). For desktop, choose `arm64` for Apple silicon or Windows and Linux on ARM, or `x86_64` for Intel and AMD. [Verify the download](#verify-a-download) and substitute its filename in the command.
+
+- **Debian or Ubuntu** — Run `sudo apt install ./orbist.deb`, then `orbist --version`.
+- **macOS** — Run `open orbist.dmg` and drag Orbist to Applications.
+- **Windows** — Run the downloaded `.exe`. Launch Orbist from Start or run `orbist` in a new terminal.
+- **Android 10 or later** — When a signed APK is available, open it on the phone and allow installation from that source if prompted, or use `adb install -r orbist.apk`. Android requires a matching signing key to update an existing installation.
+
+Check the release notes for unsigned desktop builds. macOS may require right-clicking Orbist and choosing Open. Windows SmartScreen may warn about an unknown publisher.
+
+Linux and macOS also offer desktop and headless `.tar.gz` archives. Windows offers a `.zip` archive.
+
+## Build from source
 
 Install Rust with rustfmt and Clippy, Git, Bash and Python 3. From a terminal run
 
@@ -60,9 +73,9 @@ curl -fsSL https://orbister.github.io/orbist/install.sh | sh -s -- --headless --
 
 See [Headless](../headless/) for pairing and startup.
 
-## Verify a source archive
+## Verify a download
 
-Manual and version-tag builds in GitHub Actions produce a source archive and SHA-256 checksums. Compare the full digest with its entry from the same run. Replace `ARCHIVE` with the file name.
+Compare the full digest with the entry in `SHA256SUMS` from the same release. Replace `ARCHIVE` with the file name.
 
 | Environment | Command |
 | --- | --- |
@@ -85,4 +98,4 @@ If a download fails, check the release channel, version and architecture. A sour
 
 ## Removal
 
-Stop the service and quit Orbist. Remove the installed executable from the chosen prefix and undo any PATH entry you added for it. Keep your state directory until you have backed up the projects and revoked the machine.
+Stop the service and quit Orbist. For packaged installs, use `sudo apt remove orbist`, move Orbist.app to Trash, or uninstall Orbist from Windows Settings. For archive installs, remove the installed executable from the chosen prefix and undo any PATH entry you added for it. Keep your state directory until you have backed up the projects and revoked the machine.

@@ -8,7 +8,10 @@ import io
 import itertools
 import json
 import os
+import plistlib
 import re
+import shutil
+import tempfile
 from pathlib import Path
 import subprocess
 import sys
@@ -18,7 +21,9 @@ import zipfile
 SYSTEMS = ("linux", "macos", "windows")
 ARCHES = ("x86_64", "arm64")
 PREVIEW = "v0.0.0"
-IDENTITY = Path(__file__).resolve().parents[1] / "packaging/release-identity.json"
+ROOT = Path(__file__).resolve().parents[1]
+PACKAGING = ROOT / "packaging"
+IDENTITY = PACKAGING / "release-identity.json"
 NEEDS = {
     "linux": [],
     "macos": ["MACOS_SIGN_IDENTITY", "APPLE_API_KEY_PATH", "APPLE_API_KEY_ID", "APPLE_API_ISSUER_ID"],
@@ -31,11 +36,12 @@ def archive_name(version, system, arch, kind):
     return f"orbist-{version}-{system}-{arch}{suffix}.{'zip' if system == 'windows' else 'tar.gz'}"
 
 
-def sign(args):
-    if args.test_signer:
+def sign(args, binary=None):
+    binary = binary or args.binary
+    if getattr(args, "test_signer", None):
         if args.version != PREVIEW:
             sys.exit(f"--test-signer only signs the {PREVIEW} preview")
-        subprocess.run([args.test_signer, args.binary], check=True)
+        subprocess.run([args.test_signer, binary], check=True)
         return
     missing = [name for name in NEEDS[args.os] if not os.environ.get(name)]
     if missing:
@@ -44,19 +50,109 @@ def sign(args):
     if args.os == "macos":
         subprocess.run(["codesign", "--force", "--options", "runtime", "--timestamp",
                         "--identifier", json.loads(IDENTITY.read_text())["desktop"],
-                        "--sign", env["MACOS_SIGN_IDENTITY"], args.binary], check=True)
-        upload = args.binary.with_suffix(".notarize.zip")
-        subprocess.run(["ditto", "-c", "-k", args.binary, upload], check=True)
+                        "--sign", env["MACOS_SIGN_IDENTITY"], binary], check=True)
+        upload = binary
+        if binary.suffix != ".dmg":
+            upload = binary.with_suffix(".notarize.zip")
+            subprocess.run(["ditto", "-c", "-k", "--keepParent", binary, upload], check=True)
         subprocess.run(["xcrun", "notarytool", "submit", upload, "--wait",
                         "--key", env["APPLE_API_KEY_PATH"], "--key-id", env["APPLE_API_KEY_ID"],
                         "--issuer", env["APPLE_API_ISSUER_ID"]], check=True)
-        subprocess.run(["codesign", "--verify", "--strict", args.binary], check=True)
-        upload.unlink()
+        subprocess.run(["codesign", "--verify", "--strict", binary], check=True)
+        if binary.suffix in (".app", ".dmg"):
+            subprocess.run(["xcrun", "stapler", "staple", binary], check=True)
+        if upload != binary:
+            upload.unlink()
     elif args.os == "windows":
         subprocess.run(["signtool", "sign", "/fd", "SHA256", "/tr", "http://timestamp.digicert.com",
                         "/td", "SHA256", "/f", env["WINDOWS_CERTIFICATE_PATH"],
-                        "/p", env["WINDOWS_CERTIFICATE_PASSWORD"], args.binary], check=True)
-        subprocess.run(["signtool", "verify", "/pa", args.binary], check=True)
+                        "/p", env["WINDOWS_CERTIFICATE_PASSWORD"], binary], check=True)
+        subprocess.run(["signtool", "verify", "/pa", binary], check=True)
+
+
+def package_name(version, system, arch):
+    extension = {"linux": "deb", "macos": "dmg", "windows": "exe"}[system]
+    return f"orbist-{version}-{system}-{arch}.{extension}"
+
+
+def deb_version(version):
+    return version[1:].replace("-", "~")
+
+
+def deb(args, stage, output):
+    arch = "amd64" if args.arch == "x86_64" else "arm64"
+    (stage / "DEBIAN").mkdir()
+    (stage / "DEBIAN/control").write_text(
+        f"Package: orbist\nVersion: {deb_version(args.version)}\nArchitecture: {arch}\n"
+        "Maintainer: Orbist <noreply@github.com>\n"
+        "Depends: libc6 (>= 2.31), libgcc-s1, libstdc++6, libfontconfig1, libfreetype6, "
+        "libwayland-client0, libx11-xcb1, libxcb1, libxkbcommon0, libxkbcommon-x11-0\n"
+        "Description: Orbist desktop application\n"
+    )
+    for source, destination in (
+        (args.binary, "bin/orbist"),
+        (PACKAGING / "linux/orbist.desktop", "share/applications/orbist.desktop"),
+        (ROOT / "crates/desktop/assets/brand/app-icon.svg", "share/icons/hicolor/scalable/apps/orbist.svg"),
+    ):
+        path = stage / "usr" / destination
+        path.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, path)
+        path.chmod(0o755 if source == args.binary else 0o644)
+    subprocess.run(["dpkg-deb", "--root-owner-group", "-Zxz", "--build", stage, output], check=True)
+
+
+def dmg(args, stage, output):
+    image = stage / "image"
+    app = image / "Orbist.app"
+    contents = app / "Contents"
+    (contents / "MacOS").mkdir(parents=True)
+    (contents / "Resources").mkdir()
+    shutil.copy(args.binary, contents / "MacOS/orbist")
+    version = args.version[1:].split("-")[0]
+    (contents / "Info.plist").write_bytes(plistlib.dumps({
+        "CFBundleIdentifier": json.loads(IDENTITY.read_text())["desktop"],
+        "CFBundleExecutable": "orbist",
+        "CFBundleName": "Orbist",
+        "CFBundlePackageType": "APPL",
+        "CFBundleShortVersionString": version,
+        "CFBundleVersion": version,
+        "CFBundleIconFile": "Orbist.icns",
+    }))
+    icon = ROOT / "ios/Infinitary/InfinitaryApp/Assets.xcassets/AppIcon.appiconset/AppIcon.png"
+    icons = stage / "Orbist.iconset"
+    icons.mkdir()
+    for size in (16, 32, 128, 256, 512):
+        for scale, suffix in ((1, ""), (2, "@2x")):
+            pixels = str(size * scale)
+            subprocess.run(["sips", "-z", pixels, pixels, icon, "--out",
+                            icons / f"icon_{size}x{size}{suffix}.png"], check=True)
+    subprocess.run(["iconutil", "-c", "icns", icons, "-o", contents / "Resources/Orbist.icns"], check=True)
+    if args.signed:
+        sign(args, app)
+    (image / "Applications").symlink_to("/Applications")
+    subprocess.run(["hdiutil", "create", "-volname", "Orbist", "-srcfolder", image,
+                    "-format", "UDZO", output], check=True)
+    if args.signed:
+        sign(args, output)
+
+
+def installer(args):
+    args.out.mkdir(parents=True, exist_ok=True)
+    output = args.out / package_name(args.version, args.os, args.arch)
+    if args.os == "windows":
+        arch = "x64compatible" if args.arch == "x86_64" else "arm64"
+        subprocess.run(["iscc", f"/DArchitecture={arch}", f"/DVersion={args.version[1:]}",
+                        f"/DBinary={args.binary.resolve()}", f"/O{args.out.resolve()}",
+                        f"/F{output.stem}", PACKAGING / "windows/orbist.iss"], check=True)
+        if args.signed:
+            sign(args, output)
+    else:
+        with tempfile.TemporaryDirectory() as folder:
+            stage = Path(folder)
+            stage.chmod(0o755)
+            (deb if args.os == "linux" else dmg)(args, stage, output)
+    if not output.is_file():
+        sys.exit(f"Missing installer: {output}")
 
 
 def archive(args):
@@ -98,7 +194,7 @@ def artifacts(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(required=True)
-    for run in (sign, archive, artifacts):
+    for run in (sign, archive, installer, artifacts):
         sub = commands.add_parser(run.__name__)
         sub.set_defaults(run=run)
         sub.add_argument("--version", required=True)
@@ -112,7 +208,10 @@ def main():
         if run is sign:
             sub.add_argument("--test-signer", type=Path)
         else:
-            sub.add_argument("--kind", choices=("desktop", "headless"), default="desktop")
+            if run is installer:
+                sub.add_argument("--signed", action="store_true")
+            else:
+                sub.add_argument("--kind", choices=("desktop", "headless"), default="desktop")
             sub.add_argument("--arch", choices=ARCHES, required=True)
             sub.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()

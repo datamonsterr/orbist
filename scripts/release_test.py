@@ -48,7 +48,13 @@ class ReleaseTest(unittest.TestCase):
         manifests = "update-manifest.json update-manifest.txt"
         self.assertIn("--out dist/update-manifest.json --sidecar-out dist/update-manifest.txt", before)
         self.assertIn(f"sha256sum orbist-* {manifests} > SHA256SUMS", before)
-        self.assertIn(f"for file in ./*.tar.gz ./*.zip {manifests}; do", publish)
+        self.assertIn("assets=(./*.tar.gz ./*.zip ./*.deb ./*.dmg ./*.exe ./*.apk)", publish)
+        self.assertIn('for file in "${assets[@]}" ' + manifests + '; do', publish)
+        self.assertIn('"${assets[@]}" SHA256SUMS', publish[publish.index("gh release create"):])
+        self.assertIn("inputs.channel == 'stable' && 'release' || 'nightly'", publish)
+        self.assertIn("**Unsigned build**", before)
+        self.assertIn('apk="dist/orbist-$VERSION-android.apk"', before)
+        self.assertIn('"$signer" verify "$apk"', before)
         self.assertIn(f"SHA256SUMS {manifests}", publish[publish.index("gh release create"):])
         verify = publish[publish.index("current=$(gh api"):publish.index("gh release create")]
         for sha, succeeds in [("reviewed", True), ("moved", False)]:
@@ -113,9 +119,12 @@ class ReleaseTest(unittest.TestCase):
     def test_archives(self):
         manifest = json.loads((DIST / "update-manifest.json").read_text())
         targets = manifest["artifacts"]
-        if os.environ["BINARIES"] != "success":
-            self.assertEqual(targets, [])
-            return
+        sums = (DIST / "SHA256SUMS").read_text().splitlines()
+        for system, extension in (("linux", "deb"), ("macos", "dmg"), ("windows", "exe")):
+            for arch in ("x86_64", "arm64"):
+                name = f"orbist-{manifest['version']}-{system}-{arch}.{extension}"
+                self.assertGreater((DIST / name).stat().st_size, 0)
+                self.assertTrue(any(line.endswith("  " + name) for line in sums))
         from scripts.package_test import TARGETS
         self.assertCountEqual([(t["os"], t["arch"], t["kind"]) for t in targets], TARGETS)
         for target in targets:

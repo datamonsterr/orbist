@@ -745,6 +745,9 @@ impl Service {
             request,
             LocalRequest::Keyed { .. }
                 | LocalRequest::Browser { .. }
+                | LocalRequest::StoreCredential { .. }
+                | LocalRequest::CustomEndpoint { .. }
+                | LocalRequest::CheckSecret { .. }
                 | LocalRequest::DecideDesktop { .. }
                 | LocalRequest::System1Hook { .. }
                 | LocalRequest::RequerySystem1 { .. }

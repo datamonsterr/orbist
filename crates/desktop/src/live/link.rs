@@ -766,6 +766,7 @@ impl Worker {
     }
 
     fn request(&mut self, request: &LocalRequest) -> Result<LocalReply, String> {
+        orbist_trace::skip!("Credential requests must never be replayed or logged");
         let Some(socket) = self.socket.clone() else {
             return Err(tr!("The Orbist service is not connected").to_owned());
         };
@@ -783,7 +784,13 @@ impl Worker {
                 Err(tr!("The Orbist service sent an unexpected reply").to_owned())
             }
             Ok(reply) => {
-                if matches!(request, LocalRequest::Keyed { .. }) {
+                if matches!(
+                    request,
+                    LocalRequest::Keyed { .. }
+                        | LocalRequest::StoreCredential { .. }
+                        | LocalRequest::CustomEndpoint { .. }
+                        | LocalRequest::RemoveSecret { .. }
+                ) {
                     self.sync().map_err(|error| error.to_string())?;
                 }
                 Ok(reply)

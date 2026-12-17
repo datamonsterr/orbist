@@ -381,6 +381,11 @@ fn allowed(role: Role, request: &LocalRequest) -> bool {
         | LocalRequest::SetProviderMode { .. }
         | LocalRequest::DecideRoute { .. }
         | LocalRequest::RefreshQuota
+        | LocalRequest::StoreCredential { .. }
+        | LocalRequest::CustomEndpoint { .. }
+        | LocalRequest::CheckSecret { .. }
+        | LocalRequest::RemoveSecret { .. }
+        | LocalRequest::SaveSecret { .. }
         | LocalRequest::StartAccountSignIn { .. }
         | LocalRequest::Browser { .. }
         | LocalRequest::AccountSignInCode { .. }
@@ -3310,6 +3315,16 @@ fn remote_roles_cannot_run_or_see_account_sign_in() {
             task: "a".into(),
             action: orbist_protocol::local::BrowserAction::SignIn("private".into()),
         },
+        LocalRequest::StoreCredential {
+            name: "KEY".into(),
+            value: orbist_protocol::Credential("private".into()),
+        },
+        LocalRequest::CustomEndpoint {
+            base: "https://example.org".into(),
+            key: orbist_protocol::Credential("private".into()),
+        },
+        LocalRequest::CheckSecret { name: "KEY".into() },
+        LocalRequest::RemoveSecret { name: "KEY".into() },
         LocalRequest::StartAccountSignIn {
             provider: "claude".into(),
             device: false,

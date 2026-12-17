@@ -835,17 +835,7 @@ impl Service {
                 card,
                 update,
                 answer,
-            } => {
-                if let Some((project, setting)) = card
-                    .strip_prefix("drift/")
-                    .and_then(|rest| rest.split_once('/'))
-                    && let Ok(id) = project.parse::<u64>()
-                {
-                    let _ =
-                        work::clear_drift(home, orbist_domain::projects::ProjectId(id), setting);
-                }
-                done(desktop::record_decision(home, &card, &update, &answer))
-            }
+            } => decide_card(home, &card, &update, &answer),
             LocalRequest::Approve { approval, allow } => self.approve(home, &approval, allow),
             LocalRequest::Retry { task } => retry(home, &task),
             LocalRequest::Stop { task } => self.stop(home, &task),
@@ -888,26 +878,14 @@ impl Service {
             }
             LocalRequest::RefreshQuota => self.refresh_quota(home),
             LocalRequest::StartAccountSignIn { provider, device } => {
-                let wake = self.sign_in_wake();
-                self.sign_ins
-                    .start(home, &self.data, &self.programs, &provider, device, wake)
-                    .map_or_else(
-                        |error| refused(&error),
-                        |session| LocalReply::Output(json!({ "session": session })),
-                    )
+                self.start_account_sign_in(home, &provider, device)
             }
             LocalRequest::AccountSignInCode { session, code } => {
                 done(self.sign_ins.code(&session, &code))
             }
             LocalRequest::CancelAccountSignIn { session } => done(self.sign_ins.cancel(&session)),
             LocalRequest::StartForgeSignIn { forge, existing } => {
-                let wake = self.sign_in_wake();
-                self.forges
-                    .start(home, &self.data, &self.programs, &forge, existing, wake)
-                    .map_or_else(
-                        |error| refused(&error),
-                        |session| LocalReply::Output(json!({ "session": session })),
-                    )
+                self.start_forge_sign_in(home, &forge, existing)
             }
             LocalRequest::CancelForgeSignIn { session } => done(self.forges.cancel(&session)),
             LocalRequest::DisconnectForge { forge } => {
@@ -922,6 +900,38 @@ impl Service {
             ),
             request => settings::answer(home, &self.data, request),
         }
+    }
+
+    fn start_account_sign_in(
+        &mut self,
+        home: &mut Coordinator,
+        provider: &str,
+        device: bool,
+    ) -> LocalReply {
+        orbist_trace::skip!("Delegates to sign_ins.start which traces the sign-in flow");
+        let wake = self.sign_in_wake();
+        self.sign_ins
+            .start(home, &self.data, &self.programs, provider, device, wake)
+            .map_or_else(
+                |error| refused(&error),
+                |session| LocalReply::Output(json!({ "session": session })),
+            )
+    }
+
+    fn start_forge_sign_in(
+        &mut self,
+        home: &mut Coordinator,
+        forge: &str,
+        existing: bool,
+    ) -> LocalReply {
+        orbist_trace::skip!("Delegates to forges.start which traces the forge sign-in flow");
+        let wake = self.sign_in_wake();
+        self.forges
+            .start(home, &self.data, &self.programs, forge, existing, wake)
+            .map_or_else(
+                |error| refused(&error),
+                |session| LocalReply::Output(json!({ "session": session })),
+            )
     }
 
     fn interrupt_approvals(&mut self, task: &str) {
@@ -1021,24 +1031,35 @@ fn submit(home: &mut Coordinator, command: &Command) -> LocalReply {
     queued.map_or_else(|error| refused(&error), |()| LocalReply::Accepted { task })
 }
 
+fn decide_card(home: &mut Coordinator, card: &str, update: &str, answer: &str) -> LocalReply {
+    orbist_trace::skip!("Carries the user's card answer, which must stay out of the trace");
+    if let Some((project, setting)) = card
+        .strip_prefix("drift/")
+        .and_then(|rest| rest.split_once('/'))
+        && let Ok(id) = project.parse::<u64>()
+    {
+        work::clear_drift(home, orbist_domain::projects::ProjectId(id), setting).ok();
+    }
+    done(desktop::record_decision(home, card, update, answer))
+}
+
 fn steer(home: &mut Coordinator, task: &str, message: &str) -> LocalReply {
     orbist_trace::event!("service.steer", "task": task);
     let captain = home.identity().clone();
     let task_id = TaskId(task.to_owned());
-    let outcome = match work::generation(home, &task_id) {
+    match work::generation(home, &task_id) {
         Ok(generation) => {
             let res = work::steer(home, &captain, &task_id, generation, message);
             if res.is_ok()
                 && let Ok(Some(found)) = desktop::task_of(home, task)
                 && let orbist_domain::projects::NavigationTarget::Project(project) = found.target
             {
-                let _ = work::note_correction(home, project, message, task);
+                work::note_correction(home, project, message, task).ok();
             }
             done(res)
         }
         Err(error) => refused(&error),
-    };
-    outcome
+    }
 }
 
 fn retry(home: &mut Coordinator, task: &str) -> LocalReply {

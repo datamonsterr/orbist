@@ -1,4 +1,4 @@
-#![allow(clippy::expect_used)]
+#![allow(clippy::expect_used, clippy::too_many_lines)]
 #![cfg(unix)]
 
 mod common;
@@ -1597,7 +1597,7 @@ fn living_spec_instructions_recall_and_suggestions_roundtrip_in_live_ui(cx: &mut
         .expect("save instructions");
     first.settle();
     first.seed(|engine| {
-        work::remember_decision(
+        work::remember(
             engine,
             ProjectId(1),
             "Keep data local",

@@ -511,10 +511,38 @@ pub(crate) fn answer(
     if let Some(reply) = data_request(home, &request) {
         return reply;
     }
-    let done = match request {
-        LocalRequest::ReadSystem1 { .. } | LocalRequest::EditSystem1 { .. } => {
-            return crate::system1::settings(home, data, &request);
-        }
+    if matches!(
+        request,
+        LocalRequest::ReadSystem1 { .. } | LocalRequest::EditSystem1 { .. }
+    ) {
+        return crate::system1::settings(home, data, &request);
+    }
+    if matches!(
+        request,
+        LocalRequest::ExpireSession { .. }
+            | LocalRequest::TeachLesson { .. }
+            | LocalRequest::RecallLessons { .. }
+            | LocalRequest::SaveRunbook { .. }
+            | LocalRequest::AllowCommands { .. }
+            | LocalRequest::WithdrawCommands { .. }
+            | LocalRequest::RunCommand { .. }
+            | LocalRequest::CommandRecord { .. }
+            | LocalRequest::PinTask { .. }
+            | LocalRequest::CloseTask { .. }
+            | LocalRequest::RetainTasks { .. }
+            | LocalRequest::ExportHistory
+    ) {
+        return work_request(home, data, request);
+    }
+    apply_settings(home, request).map_or_else(
+        |reason| LocalReply::Refused { reason },
+        |()| LocalReply::Done,
+    )
+}
+
+fn apply_settings(home: &mut Coordinator, request: LocalRequest) -> Outcome {
+    orbist_trace::skip!("Dispatches settings mutations to traced engine handlers");
+    match request {
         LocalRequest::AddProject { folder, goal } => add_project(home, &folder, &goal),
         LocalRequest::RemoveProject { project } => {
             let id = ProjectId(project);
@@ -600,23 +628,91 @@ pub(crate) fn answer(
             desktop::remove_integration(home, &name).map_err(text)
         }
         LocalRequest::Fleet(action) => desktop::fleet::apply(home, &action, crate::view::millis()),
-        LocalRequest::SwitchWorkspace { workspace } => {
-            work::switch_workspace(home, &workspace).map_err(text)?;
-            let keep = work::selected(home, PRINCIPAL)
-                .map_err(text)?
-                .is_some_and(|target| match target {
-                    NavigationTarget::Global => true,
-                    NavigationTarget::Project(id) => {
-                        work::project_workspace(home, id).ok().as_deref()
-                            == Some(workspace.as_str())
-                    }
-                });
-            if !keep {
-                work::select(home, PRINCIPAL, NavigationTarget::Global)
-                    .map_err(|refusal| format!("{refusal:?}"))?;
+        other => apply_context_request(home, other),
+    }
+}
+
+fn switch_workspace_request(home: &mut Coordinator, workspace: &str) -> Outcome {
+    orbist_trace::skip!("Delegates to work::switch_workspace and updates selection");
+    work::switch_workspace(home, workspace).map_err(text)?;
+    let keep = work::selected(home, PRINCIPAL)
+        .map_err(text)?
+        .is_some_and(|target| match target {
+            NavigationTarget::Global => true,
+            NavigationTarget::Project(id) => {
+                work::project_workspace(home, id).ok().as_deref() == Some(workspace)
             }
-            Ok(())
+        });
+    if !keep {
+        work::select(home, PRINCIPAL, NavigationTarget::Global)
+            .map_err(|refusal| format!("{refusal:?}"))?;
+    }
+    Ok(())
+}
+
+fn approve_suggestion_request(
+    home: &mut Coordinator,
+    project: u64,
+    kind: &str,
+    subject: &str,
+    wording: Option<&str>,
+    personal: bool,
+    receipt: &str,
+) -> Outcome {
+    orbist_trace::skip!("Delegates to traced preference or runbook approval handlers");
+    let id = ProjectId(project);
+    let parsed = parse_advice_kind(kind)?;
+    let chosen = wording.unwrap_or(subject);
+    match parsed {
+        work::Advice::Preference => {
+            let reach = if personal {
+                work::Reach::Personal
+            } else {
+                work::Reach::Project(id)
+            };
+            work::approve_preference(home, receipt, reach, chosen).map_err(text)?;
         }
+        work::Advice::Guard => {
+            work::save_runbook(home, id, &format!("guard: {subject}"), chosen).map_err(text)?;
+        }
+    }
+    work::dismiss(home, id, parsed, subject).map_err(text)
+}
+
+fn record_evidence_request(
+    home: &mut Coordinator,
+    task: String,
+    criterion: Option<String>,
+    check: Option<String>,
+    finish: bool,
+) -> Outcome {
+    orbist_trace::skip!("Delegates to traced task verification and completion handlers");
+    let id = TaskId(task);
+    if let Some(criterion) = criterion {
+        work::require(home, &id, &criterion).map_err(|refusal| format!("{refusal:?}"))?;
+    }
+    if let Some(check) = check {
+        work::record_check(home, &id, &check).map_err(|refusal| format!("{refusal:?}"))?;
+    }
+    if finish {
+        let spec = desktop::task_of(home, &id.0)
+            .map_err(text)?
+            .and_then(|found| match found.target {
+                NavigationTarget::Project(project) => project_folder(home, project)
+                    .ok()
+                    .and_then(|folder| work::project_layout(home, project, &folder).ok())
+                    .map(|layout| layout.spec.to_string_lossy().into_owned()),
+                NavigationTarget::Global => None,
+            });
+        work::finish_task(home, &id, spec.as_deref()).map_err(|refusal| format!("{refusal:?}"))?;
+    }
+    Ok(())
+}
+
+fn apply_context_request(home: &mut Coordinator, request: LocalRequest) -> Outcome {
+    orbist_trace::skip!("Dispatches workspace, knowledge, and living-spec requests");
+    match request {
+        LocalRequest::SwitchWorkspace { workspace } => switch_workspace_request(home, &workspace),
         LocalRequest::AddRepository { project, folder } => {
             work::add_repository(home, ProjectId(project), Path::new(&folder)).map_err(text)
         }
@@ -673,6 +769,13 @@ pub(crate) fn answer(
             let root = task_root(home, &task)?;
             work::share_file(home, &TaskId(task), &root, &name).map_err(text)
         }
+        other => apply_spec_and_advice_request(home, other),
+    }
+}
+
+fn apply_spec_and_advice_request(home: &mut Coordinator, request: LocalRequest) -> Outcome {
+    orbist_trace::skip!("Dispatches living-spec, drift, advice, and evidence requests");
+    match request {
         LocalRequest::SetSpecLocation { project, path } => {
             let id = ProjectId(project);
             work::set_spec_location(home, id, &path).map_err(text)?;
@@ -693,7 +796,12 @@ pub(crate) fn answer(
             let id = ProjectId(project);
             let folder = project_folder(home, id)?;
             let file = work::project_layout(home, id, &folder).map_err(text)?.spec;
-            work::publish_spec(home, &update, &file, &base, &content)
+            let expected = if base.is_empty() {
+                work::spec_digest("")
+            } else {
+                base
+            };
+            work::publish_spec(home, &update, &file, &expected, &content)
                 .map(drop)
                 .map_err(text)
         }
@@ -726,6 +834,13 @@ pub(crate) fn answer(
             let found = work::spec_drift(&folder, &sources, &keys).map_err(text)?;
             work::store_drift(home, id, &found).map_err(text)
         }
+        other => apply_advice_request(home, other),
+    }
+}
+
+fn apply_advice_request(home: &mut Coordinator, request: LocalRequest) -> Outcome {
+    orbist_trace::skip!("Dispatches advice, preference, and evidence requests");
+    match request {
         LocalRequest::NoteCorrection {
             project,
             correction,
@@ -745,26 +860,15 @@ pub(crate) fn answer(
             wording,
             personal,
             receipt,
-        } => {
-            let id = ProjectId(project);
-            let parsed = parse_advice_kind(&kind)?;
-            let chosen = wording.as_deref().unwrap_or(&subject);
-            match parsed {
-                work::Advice::Preference => {
-                    let reach = if personal {
-                        work::Reach::Personal
-                    } else {
-                        work::Reach::Project(id)
-                    };
-                    work::approve_preference(home, &receipt, reach, chosen).map_err(text)?;
-                }
-                work::Advice::Guard => {
-                    work::save_runbook(home, id, &format!("guard: {subject}"), chosen)
-                        .map_err(text)?;
-                }
-            }
-            work::dismiss(home, id, parsed, &subject).map_err(text)
-        }
+        } => approve_suggestion_request(
+            home,
+            project,
+            &kind,
+            &subject,
+            wording.as_deref(),
+            personal,
+            &receipt,
+        ),
         LocalRequest::DismissSuggestion {
             project,
             kind,
@@ -784,36 +888,7 @@ pub(crate) fn answer(
             criterion,
             check,
             finish,
-        } => {
-            let id = TaskId(task);
-            if let Some(criterion) = criterion {
-                work::require(home, &id, &criterion).map_err(|refusal| format!("{refusal:?}"))?;
-            }
-            if let Some(check) = check {
-                work::record_check(home, &id, &check).map_err(|refusal| format!("{refusal:?}"))?;
-            }
-            if finish {
-                let spec =
-                    desktop::task_of(home, &id.0)
-                        .map_err(text)?
-                        .and_then(|found| match found.target {
-                            NavigationTarget::Project(project) => project_folder(home, project)
-                                .ok()
-                                .and_then(|folder| {
-                                    work::project_layout(home, project, &folder).ok()
-                                })
-                                .map(|layout| layout.spec.to_string_lossy().into_owned()),
-                            NavigationTarget::Global => None,
-                        });
-                work::finish_task(home, &id, spec.as_deref())
-                    .map_err(|refusal| format!("{refusal:?}"))?;
-            }
-            Ok(())
-        }
-        other => return work_request(home, data, other),
-    };
-    done.map_or_else(
-        |reason| LocalReply::Refused { reason },
-        |()| LocalReply::Done,
-    )
+        } => record_evidence_request(home, task, criterion, check, finish),
+        other => Err(format!("{other:?} is not a settings request")),
+    }
 }

@@ -1677,48 +1677,9 @@ fn description(members: &[Crewmate]) -> gpui::Stateful<gpui::Div> {
         .child(text)
 }
 
-fn inspector(
-    shell: &Shell,
-    name: &str,
-    purpose: &str,
-    members: &[Crewmate],
-    nodes: &[&orbist_protocol::KnowledgeNodeView],
-    collections: &[orbist_protocol::KnowledgeCollectionView],
-    cx: &mut Context<Shell>,
-) -> AnyElement {
-    orbist_trace::skip!(
-        "Renders the knowledge inspector with live nodes, sources, and collections"
-    );
-    let source_count = if nodes.is_empty() {
-        members.len()
-    } else {
-        nodes.len()
-    };
-    let numbers = [
-        (tr!("Sources"), source_count.to_string()),
-        (
-            tr!("Used"),
-            format!(
-                "{}×",
-                members.iter().filter(|crew| crew.steps_done > 0).count()
-            ),
-        ),
-        (tr!("Links"), nodes.len().max(members.len()).to_string()),
-    ]
-    .map(|(label, value)| {
-        div()
-            .flex_1()
-            .p(px(8.0))
-            .rounded(px(8.0))
-            .border_1()
-            .border_color(theme::hairline())
-            .flex()
-            .flex_col()
-            .gap(px(3.0))
-            .child(heading(label))
-            .child(mono(value, 16.0))
-    });
-    let node_list: Vec<AnyElement> = nodes
+fn knowledge_node_rows(nodes: &[&orbist_protocol::KnowledgeNodeView]) -> Vec<AnyElement> {
+    orbist_trace::skip!("Renders live knowledge nodes and missing-source badges");
+    nodes
         .iter()
         .map(|node| {
             let suffix = if node.missing {
@@ -1746,8 +1707,15 @@ fn inspector(
                 }))
                 .into_any_element()
         })
-        .collect();
-    let collection_rows: Vec<AnyElement> = collections
+        .collect()
+}
+
+fn knowledge_collection_rows(
+    collections: &[orbist_protocol::KnowledgeCollectionView],
+    cx: &mut Context<Shell>,
+) -> Vec<AnyElement> {
+    orbist_trace::skip!("Renders toggleable knowledge collection rows");
+    collections
         .iter()
         .map(|collection| {
             let col_name = collection.name.clone();
@@ -1770,14 +1738,68 @@ fn inspector(
             .child(collection.name.clone())
             .child(mono(state_text.to_owned(), 11.0))
             .on_click(cx.listener(move |shell, _, _, cx| {
-                let _ = shell
+                shell
                     .workspace
-                    .enable_knowledge_collection(&col_name, !enabled);
+                    .enable_knowledge_collection(&col_name, !enabled)
+                    .ok();
                 cx.notify();
             }))
             .into_any_element()
         })
-        .collect();
+        .collect()
+}
+
+fn inspector_numbers(
+    members: &[Crewmate],
+    nodes: &[&orbist_protocol::KnowledgeNodeView],
+    source_count: usize,
+) -> [gpui::Div; 3] {
+    orbist_trace::skip!("Renders source, usage, and link counters for the knowledge inspector");
+    [
+        (tr!("Sources"), source_count.to_string()),
+        (
+            tr!("Used"),
+            format!(
+                "{}×",
+                members.iter().filter(|crew| crew.steps_done > 0).count()
+            ),
+        ),
+        (tr!("Links"), nodes.len().max(members.len()).to_string()),
+    ]
+    .map(|(label, value)| {
+        div()
+            .flex_1()
+            .p(px(8.0))
+            .rounded(px(8.0))
+            .border_1()
+            .border_color(theme::hairline())
+            .flex()
+            .flex_col()
+            .gap(px(3.0))
+            .child(heading(label))
+            .child(mono(value, 16.0))
+    })
+}
+
+fn inspector(
+    name: &str,
+    purpose: &str,
+    members: &[Crewmate],
+    nodes: &[&orbist_protocol::KnowledgeNodeView],
+    collections: &[orbist_protocol::KnowledgeCollectionView],
+    cx: &mut Context<Shell>,
+) -> AnyElement {
+    orbist_trace::skip!(
+        "Renders the knowledge inspector with live nodes, sources, and collections"
+    );
+    let source_count = if nodes.is_empty() {
+        members.len()
+    } else {
+        nodes.len()
+    };
+    let numbers = inspector_numbers(members, nodes, source_count);
+    let node_list = knowledge_node_rows(nodes);
+    let collection_rows = knowledge_collection_rows(collections, cx);
     control("inspector", Role::Group, tr!("Inspector"))
         .w(px(300.0))
         .flex_none()
@@ -1972,7 +1994,6 @@ pub fn knowledge(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .flex()
         .child(graph_side(&purpose, &members, &shown_nodes))
         .child(inspector(
-            shell,
             &name,
             &purpose,
             &members,
@@ -2267,6 +2288,25 @@ fn strip_item(
         }))
 }
 
+fn viewer_arrow(
+    id: &'static str,
+    label: &'static str,
+    glyph: &'static str,
+    delta: isize,
+    cx: &mut Context<Shell>,
+) -> gpui::Stateful<gpui::Div> {
+    orbist_trace::skip!("Renders previous/next navigation arrow in the artifact viewer");
+    button(id, label)
+        .flex_none()
+        .size(px(40.0))
+        .rounded_full()
+        .border_1()
+        .border_color(theme::hairline_strong())
+        .bg(theme::raised())
+        .child(icon(glyph, 16.0, theme::text()))
+        .on_click(cx.listener(move |shell, _, window, cx| shell.move_item(delta, window, cx)))
+}
+
 pub fn viewer(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> AnyElement {
     orbist_trace::skip!(
         "Renders the artifact viewer from card evidence and live artifact metadata"
@@ -2297,19 +2337,8 @@ pub fn viewer(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> AnyElemen
         )
     };
     let top = viewer_top(shell, index, files.len(), &name, &from, cx);
-    let arrow = |id: &'static str, label: &'static str, glyph: &'static str, delta: isize| {
-        button(id, label)
-            .flex_none()
-            .size(px(40.0))
-            .rounded_full()
-            .border_1()
-            .border_color(theme::hairline_strong())
-            .bg(theme::raised())
-            .child(icon(glyph, 16.0, theme::text()))
-            .on_click(cx.listener(move |shell, _, window, cx| shell.move_item(delta, window, cx)))
-    };
-    let previous = arrow("previous-picture", tr!("Previous picture"), "prev", -1);
-    let next = arrow("next-picture", tr!("Next picture"), "next", 1);
+    let previous = viewer_arrow("previous-picture", tr!("Previous picture"), "prev", -1, cx);
+    let next = viewer_arrow("next-picture", tr!("Next picture"), "next", 1, cx);
     let shown = if missing {
         div()
             .size_full()

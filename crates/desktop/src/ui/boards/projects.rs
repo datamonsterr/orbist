@@ -895,7 +895,7 @@ pub fn page(
         tr!("How the crew works"),
         crew(shell, index, &settings, cx),
     ));
-    let mate_id = format!("project-{}", settings.id);
+    let mate_id = format!("project/{}", settings.id);
     if let Some(mate) = shell.workspace.first_mate(&mate_id)
         && !mate.recalled.is_empty()
     {

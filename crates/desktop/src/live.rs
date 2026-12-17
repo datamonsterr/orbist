@@ -662,10 +662,8 @@ impl LiveWorkspace {
                 .selected_repository
                 .and_then(|index| project.repositories.get(index))
                 .or_else(|| project.repositories.first())?;
-            orbist_engine::work::repository_info(repo)
-                .ok()
-                .map(|info| info.working_branch)
-                .filter(|name| !name.is_empty())
+            let working = orbist_engine::work::repository_info(repo).working_branch;
+            (!working.is_empty()).then_some(working)
         });
         let recalled = seen.map_or_else(Vec::new, |mate| mate.recalled.clone());
         self.add_notices(&id);
@@ -917,7 +915,7 @@ impl Workspace for LiveWorkspace {
             .artifacts
             .iter()
             .find(|artifact| artifact.name == name)
-            .map(|artifact| artifact.details.clone())?;
+            .and_then(|artifact| artifact.details.clone())?;
         (!detail.is_empty()).then_some(detail)
     }
 

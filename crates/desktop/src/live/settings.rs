@@ -105,6 +105,37 @@ impl Home {
         report(desktop::projects(&self.coordinator()), "list the projects")
     }
 
+    fn project_counts(&self, target: NavigationTarget) -> (usize, usize) {
+        orbist_trace::skip!("Read-only count of waiting and working tasks for a project");
+        let mirror_view = self.link.mirror().view.clone();
+        if let Some(view) = &mirror_view {
+            let mate = view.mates.iter().find(|mate| mate.target == target);
+            let working = mate.map_or(0, |mate| {
+                mate.crew
+                    .iter()
+                    .filter(|crew| crew.status == orbist_protocol::CrewStatus::Working)
+                    .count()
+            });
+            let waiting = mate.map_or(0, |mate| {
+                mate.crew
+                    .iter()
+                    .filter(|crew| {
+                        matches!(
+                            crew.status,
+                            orbist_protocol::CrewStatus::Asking
+                                | orbist_protocol::CrewStatus::Queued
+                        )
+                    })
+                    .count()
+            });
+            (waiting, working)
+        } else {
+            let coordinator = self.coordinator();
+            let waiting = work::tasks(&coordinator, target).map_or(0, |tasks| tasks.len());
+            (waiting, 0)
+        }
+    }
+
     fn settings_of(&self, saved: &desktop::Project) -> ProjectSettings {
         orbist_trace::skip!("Read-only projection of settings for display");
         let folder = saved.folder.to_string_lossy().into_owned();
@@ -134,44 +165,19 @@ impl Home {
         for tag in &settings.tags {
             project.tag(tag);
         }
-        let target = NavigationTarget::Project(saved.id);
         let coordinator = self.coordinator();
-        let mirror_view = self.link.mirror().view.clone();
-        let (waiting, working) = if let Some(view) = &mirror_view {
-            let mate = view.mates.iter().find(|mate| mate.target == target);
-            let working = mate.map_or(0, |mate| {
-                mate.crew
-                    .iter()
-                    .filter(|crew| crew.status == orbist_protocol::CrewStatus::Working)
-                    .count()
-            });
-            let waiting = mate.map_or(0, |mate| {
-                mate.crew
-                    .iter()
-                    .filter(|crew| {
-                        matches!(
-                            crew.status,
-                            orbist_protocol::CrewStatus::Asking
-                                | orbist_protocol::CrewStatus::Queued
-                        )
-                    })
-                    .count()
-            });
-            (waiting, working)
-        } else {
-            let waiting = work::tasks(&coordinator, target).map_or(0, |tasks| tasks.len());
-            (waiting, 0)
-        };
+        let (waiting, working) = self.project_counts(NavigationTarget::Project(saved.id));
         let selected_repository = saved.selected_repository.unwrap_or(0);
         let selected_repo = saved
             .selected_repository
             .and_then(|index| saved.repositories.get(index))
             .or_else(|| saved.repositories.first());
-        let repo_info = selected_repo
-            .and_then(|path| work::repository_info(path).ok())
-            .unwrap_or_default();
+        let repo_info = selected_repo.map_or_default(|path| work::repository_info(path));
         let shared_instructions = work::shared_instructions(&saved.folder).unwrap_or_default();
-        let private_instructions = work::instructions(&coordinator, saved.id).unwrap_or_default();
+        let private_instructions = work::private_instructions(&coordinator, saved.id)
+            .ok()
+            .flatten()
+            .unwrap_or_default();
         let has_shared =
             saved.folder.join("AGENTS.md").is_file() || !shared_instructions.is_empty();
         let instructions = match (has_shared, !private_instructions.is_empty()) {
@@ -2213,9 +2219,12 @@ impl RunbookSource for Home {
                         project: item.project,
                         kind: item.kind.clone(),
                         subject: item.subject.clone(),
-                        evidence: item.evidence.clone(),
-                        scope: item.scope.clone(),
-                        receipt: item.receipt.clone(),
+                        evidence: item.evidence.join(", "),
+                        scope: format!("project/{}", item.project),
+                        receipt: format!(
+                            "suggestion-{}-{}-{}",
+                            item.project, item.kind, item.subject
+                        ),
                     })
                     .collect()
             })
@@ -2276,7 +2285,7 @@ impl RunbookSource for Home {
                     .iter()
                     .map(|pref| ActivePreference {
                         receipt: pref.receipt.clone(),
-                        text: pref.text.clone(),
+                        text: pref.preference.clone(),
                         personal: pref.personal,
                         project: pref.project,
                     })

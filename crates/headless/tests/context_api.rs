@@ -1,5 +1,5 @@
 #![cfg(unix)]
-#![allow(clippy::unwrap_used, clippy::panic)]
+#![allow(clippy::unwrap_used, clippy::panic, clippy::too_many_lines)]
 
 mod support;
 
@@ -121,14 +121,15 @@ fn multi_repo_workspaces_knowledge_artifacts_and_context_work_end_to_end() {
         LocalReply::Done
     );
 
-    assert_eq!(
+    let LocalReply::Accepted { task: global_task } =
         client.call(&LocalRequest::Submit(AskCommand::Ask {
             request: RequestId("ws-default-1".into()),
             target: NavigationTarget::Global,
             capture: Capture::Typed("default workspace task".into()),
-        })),
-        LocalReply::Accepted { task: "t1".into() }
-    );
+        }))
+    else {
+        panic!("expected accepted global task");
+    };
     assert!(matches!(
         client.call(&LocalRequest::CreateWorkspace {
             name: "client".into(),
@@ -201,20 +202,21 @@ fn multi_repo_workspaces_knowledge_artifacts_and_context_work_end_to_end() {
     assert_eq!(missing_list["entries"][0]["missing"], true);
     assert_eq!(
         client.call(&LocalRequest::NoteKnowledgeUsed {
-            task: "t1".into(),
+            task: global_task,
             entry: "k-notes".into(),
         }),
         LocalReply::Done
     );
 
-    assert_eq!(
+    let LocalReply::Accepted { task: proj_task } =
         client.call(&LocalRequest::Submit(AskCommand::Ask {
             request: RequestId("proj-task-1".into()),
             target: NavigationTarget::Project(ProjectId(1)),
             capture: Capture::Typed("generate release artifact".into()),
-        })),
-        LocalReply::Accepted { task: "t2".into() }
-    );
+        }))
+    else {
+        panic!("expected accepted project task");
+    };
     let png_path = app_root.join("shot.png");
     let mut png = vec![
         137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, b'I', b'H', b'D', b'R',
@@ -225,13 +227,13 @@ fn multi_repo_workspaces_knowledge_artifacts_and_context_work_end_to_end() {
     fs::write(&png_path, &png).unwrap();
     assert_eq!(
         client.call(&LocalRequest::ShareArtifact {
-            task: "t2".into(),
+            task: proj_task.clone(),
             name: "shot.png".into(),
         }),
         LocalReply::Done
     );
     let LocalReply::Output(opened) = client.call(&LocalRequest::OpenArtifact {
-        task: "t2".into(),
+        task: proj_task.clone(),
         name: "shot.png".into(),
     }) else {
         panic!("expected opened artifact");
@@ -278,7 +280,7 @@ fn multi_repo_workspaces_knowledge_artifacts_and_context_work_end_to_end() {
     let before_spec = fs::read_to_string(&custom_spec).unwrap();
     assert_eq!(
         client.call(&LocalRequest::RecordEvidence {
-            task: "t2".into(),
+            task: proj_task,
             criterion: Some("Artifact verified".into()),
             check: Some("png dimensions checked".into()),
             finish: true,
@@ -303,14 +305,17 @@ fn multi_repo_workspaces_knowledge_artifacts_and_context_work_end_to_end() {
     assert!(agents_md.contains("Run check before commit."));
     assert!(!agents_md.contains("Keep private notes"));
 
+    fs::create_dir_all(app_root.join("docs")).unwrap();
+    fs::write(&custom_spec, "# Custom Spec\ntimeout = 30s\n").unwrap();
+    fs::write(app_root.join("docs").join("guide.md"), "timeout = 60s\n").unwrap();
     assert_eq!(
         client.call(&LocalRequest::CheckDrift {
             project: 1,
-            spec: "Old claim".into(),
-            documentation: "New docs claim".into(),
+            spec: "spec/overview.md".into(),
+            documentation: "docs/guide.md".into(),
             code: "".into(),
             tests: "".into(),
-            settings: vec![],
+            settings: vec!["timeout".into()],
         }),
         LocalReply::Done
     );
@@ -319,9 +324,9 @@ fn multi_repo_workspaces_knowledge_artifacts_and_context_work_end_to_end() {
         .cards
         .iter()
         .find(|card| card.kind == CardKind::Drift)
-        .expect("drift card");
+        .unwrap();
     assert!(
-        drift_card.lead.contains("documentation="),
+        drift_card.lead.contains("docs/guide.md:1=60s"),
         "{}",
         drift_card.lead
     );
@@ -409,7 +414,7 @@ fn multi_repo_workspaces_knowledge_artifacts_and_context_work_end_to_end() {
         restarted_view
             .mates
             .iter()
-            .find(|mate| mate.id == "project-1")
+            .find(|mate| mate.id == "project/1")
             .is_some_and(|mate| mate.spec_path == "spec/overview.md"
                 && !mate.shared_instructions.is_empty()
                 && !mate.private_instructions.is_empty()),

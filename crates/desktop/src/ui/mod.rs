@@ -1382,6 +1382,7 @@ impl Shell {
         self.record_key(command, command.default_keystroke(), window, cx)
     }
 
+    #[must_use]
     pub fn request_preview_capability(
         &mut self,
         capability: crate::flows::Capability,
@@ -1586,17 +1587,88 @@ impl Shell {
             ))
         });
         let intent = review.as_ref().unwrap_or(intent);
-        if *intent == Intent::AddProject {
-            let folder = self.new_folder.read(cx).value().trim().to_owned();
-            let goal = self.new_goal.read(cx).value().trim().to_owned();
-            if !folder.is_empty() && !goal.is_empty() {
-                self.workspace.sources().add_project(&folder, &goal);
-                for input in [&self.new_folder, &self.new_goal] {
-                    input.update(cx, |input, cx| input.set_value("", window, cx));
+        self.handle_context_intent(intent, window, cx);
+        if let Intent::OpenSignInUrl(url) = intent
+            && orbist_protocol::account::is_vendor_url(url)
+        {
+            cx.open_url(url);
+        }
+        if let Intent::CopyInvite(link) | Intent::CopySignIn(link) = intent {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(link.clone()));
+        }
+        if let Intent::Login { mode, account } = intent {
+            self.choose_login(mode, account.as_deref(), window, cx);
+            return;
+        }
+        let reworded = self
+            .reworded(intent, window, cx)
+            .or_else(|| self.drafted(intent, cx))
+            .or_else(|| self.secret_entry(intent, window, cx));
+        let intent = reworded.as_ref().unwrap_or(intent);
+        match pages::apply(intent, self.workspace.sources(), &mut self.pages) {
+            Effect::Size(scale) => self.set_scale(scale, window, cx),
+            Effect::ReduceMotion(reduced) => cx.set_reduce_motion(reduced),
+            Effect::None => {}
+        }
+        if matches!(
+            intent,
+            Intent::Open(SettingsTab::DeviceHealth(_))
+                | Intent::ReviewConfiguration(..)
+                | Intent::Configuration(..)
+        ) {
+            self.check_configuration(intent, cx);
+        }
+        if let Intent::CyclePanel(name) | Intent::RemovePanel(name) = intent {
+            self.follow_panel(name, cx);
+        }
+        if *intent == Intent::Close {
+            self.dismiss(window, cx);
+        }
+        if matches!(intent, Intent::Project(_, ProjectChange::Tag(_))) {
+            self.forms
+                .tag
+                .update(cx, |input, cx| input.set_value("", window, cx));
+        }
+        if let Intent::Ask(text) = intent {
+            self.dismiss(window, cx);
+            let text = text.clone();
+            self.composer
+                .update(cx, |input, cx| input.set_value(text, window, cx));
+        }
+        if matches!(
+            intent,
+            Intent::Theme(_) | Intent::NextFont(_) | Intent::NextStyle
+        ) {
+            self.apply_theme(window, cx);
+        }
+        if matches!(intent, Intent::CardSize(_)) {
+            self.apply_card_size();
+        }
+        if matches!(intent, Intent::Open(_) | Intent::SetRule(..)) {
+            self.fill_forms(window, cx);
+        }
+        self.refresh(window, cx);
+        cx.notify();
+    }
+
+    fn handle_context_intent(
+        &mut self,
+        intent: &Intent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        orbist_trace::skip!("Called from run_setting which records desktop.setting_action");
+        match intent {
+            Intent::AddProject => {
+                let folder = self.new_folder.read(cx).value().trim().to_owned();
+                let goal = self.new_goal.read(cx).value().trim().to_owned();
+                if !folder.is_empty() && !goal.is_empty() {
+                    self.workspace.sources().add_project(&folder, &goal);
+                    for input in [&self.new_folder, &self.new_goal] {
+                        input.update(cx, |input, cx| input.set_value("", window, cx));
+                    }
                 }
             }
-        }
-        match intent {
             Intent::WorkspaceCreate => {
                 let name = self.forms.workspace.read(cx).value().trim().to_owned();
                 if !name.is_empty() {
@@ -1673,67 +1745,6 @@ impl Shell {
             }
             _ => {}
         }
-        if let Intent::OpenSignInUrl(url) = intent
-            && orbist_protocol::account::is_vendor_url(url)
-        {
-            cx.open_url(url);
-        }
-        if let Intent::CopyInvite(link) | Intent::CopySignIn(link) = intent {
-            cx.write_to_clipboard(gpui::ClipboardItem::new_string(link.clone()));
-        }
-        if let Intent::Login { mode, account } = intent {
-            self.choose_login(mode, account.as_deref(), window, cx);
-            return;
-        }
-        let reworded = self
-            .reworded(intent, window, cx)
-            .or_else(|| self.drafted(intent, cx))
-            .or_else(|| self.secret_entry(intent, window, cx));
-        let intent = reworded.as_ref().unwrap_or(intent);
-        match pages::apply(intent, self.workspace.sources(), &mut self.pages) {
-            Effect::Size(scale) => self.set_scale(scale, window, cx),
-            Effect::ReduceMotion(reduced) => cx.set_reduce_motion(reduced),
-            Effect::None => {}
-        }
-        if matches!(
-            intent,
-            Intent::Open(SettingsTab::DeviceHealth(_))
-                | Intent::ReviewConfiguration(..)
-                | Intent::Configuration(..)
-        ) {
-            self.check_configuration(intent, cx);
-        }
-        if let Intent::CyclePanel(name) | Intent::RemovePanel(name) = intent {
-            self.follow_panel(name, cx);
-        }
-        if *intent == Intent::Close {
-            self.dismiss(window, cx);
-        }
-        if matches!(intent, Intent::Project(_, ProjectChange::Tag(_))) {
-            self.forms
-                .tag
-                .update(cx, |input, cx| input.set_value("", window, cx));
-        }
-        if let Intent::Ask(text) = intent {
-            self.dismiss(window, cx);
-            let text = text.clone();
-            self.composer
-                .update(cx, |input, cx| input.set_value(text, window, cx));
-        }
-        if matches!(
-            intent,
-            Intent::Theme(_) | Intent::NextFont(_) | Intent::NextStyle
-        ) {
-            self.apply_theme(window, cx);
-        }
-        if matches!(intent, Intent::CardSize(_)) {
-            self.apply_card_size();
-        }
-        if matches!(intent, Intent::Open(_) | Intent::SetRule(..)) {
-            self.fill_forms(window, cx);
-        }
-        self.refresh(window, cx);
-        cx.notify();
     }
 
     fn reworded(

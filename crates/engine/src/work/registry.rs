@@ -419,6 +419,7 @@ pub fn spec_folder(home: &Coordinator, id: ProjectId) -> Result<PathBuf, Registr
     Ok(chosen.cloned().unwrap_or(registration.folder))
 }
 
+#[must_use]
 pub fn repository_info(directory: &Path) -> RepositoryInfo {
     orbist_trace::skip!("Read-only Git metadata inspection without tracing paths");
     if !directory.join(".git").exists() {
@@ -426,8 +427,7 @@ pub fn repository_info(directory: &Path) -> RepositoryInfo {
     }
     let working_branch = git(directory, &["symbolic-ref", "--short", "HEAD"])
         .or_else(|_| git(directory, &["rev-parse", "--abbrev-ref", "HEAD"]))
-        .map(|text| text.trim().to_owned())
-        .unwrap_or_default();
+        .map_or_default(|text| text.trim().to_owned());
     let default_branch = git(
         directory,
         &["symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
@@ -473,8 +473,7 @@ pub fn repository_info(directory: &Path) -> RepositoryInfo {
                 git(directory, &["remote", "get-url", &first])
             }
         })
-        .map(|text| text.trim().to_owned())
-        .unwrap_or_default();
+        .map_or_default(|text| text.trim().to_owned());
     RepositoryInfo {
         remote,
         working_branch,

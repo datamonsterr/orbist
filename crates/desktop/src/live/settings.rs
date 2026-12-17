@@ -22,7 +22,7 @@ use crate::flows::{
 use crate::sources::{
     Account, AccountChange, Action, Amount, Appearance, AppearanceSource, AutomationSource, Call,
     CostKind, Day, DecisionTarget, Device, DeviceAction, DeviceBoard, DeviceSource, Identity,
-    Integration, IntegrationSource, IntelligenceBoard, IntelligenceSource, Level, ModelBoard,
+    Integration, IntegrationSource, IntelligenceBoard, IntelligenceSource, Level, Mate, ModelBoard,
     ModelSlot, ModelSource, ModelSpend, ObserveSource, PanelEntry, PanelSource, PhoneInvite,
     Process, ProjectChange, ProjectSettings, ProjectSource, REASONING, Rule, RuleChoice, RuleDraft,
     Runbook, RunbookSource, Secret, SecretBoard, SecretSource, Server, Shortage, Standby,
@@ -466,6 +466,8 @@ fn live_standby(computer: &str, fleet: &orbist_protocol::fleet::View) -> Standby
             None => "Standalone".to_owned(),
         };
         return Standby {
+            handoff: None,
+            can_take_over: false,
             active: computer.to_owned(),
             checkpoint,
             gap: None,
@@ -551,6 +553,12 @@ fn live_standby(computer: &str, fleet: &orbist_protocol::fleet::View) -> Standby
         (None, None)
     };
     Standby {
+        handoff: if fleet.authority.is_some() {
+            view.standby.clone()
+        } else {
+            None
+        },
+        can_take_over: fleet.authority.is_none() && view.last_confirmed_ms.is_some(),
         active,
         checkpoint,
         gap,
@@ -924,7 +932,7 @@ impl DeviceSource for Home {
         });
         let standby_info = live_standby(&self.computer, &fleet);
         let mut mates = Vec::new();
-        if let Some(standby_name) = &standby_info.standby {
+        if let Some(standby_name) = &standby_info.handoff {
             mates.push(Mate {
                 name: tr!("First mate").to_owned(),
                 computer: standby_name.clone(),
@@ -932,16 +940,14 @@ impl DeviceSource for Home {
                 action: tr!("Take over").to_owned(),
             });
         }
-        mates.push(Mate {
-            name: tr!("First mate").to_owned(),
-            computer: self.computer.clone(),
-            here: fleet.authority.is_some(),
-            action: if fleet.authority.is_some() {
-                tr!("Active").to_owned()
-            } else {
-                tr!("Take over").to_owned()
-            },
-        });
+        if standby_info.can_take_over {
+            mates.push(Mate {
+                name: tr!("First mate").to_owned(),
+                computer: self.computer.clone(),
+                here: true,
+                action: tr!("Take over").to_owned(),
+            });
+        }
         DeviceBoard {
             requests,
             devices,

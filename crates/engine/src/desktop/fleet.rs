@@ -996,12 +996,6 @@ fn home_move_view(home: &Coordinator) -> Result<Option<fleet::HomeMoveView>, Rep
     let chosen = moves
         .iter()
         .find(|moving| moving.status == MoveStatus::Active)
-        .or_else(|| {
-            moves
-                .iter()
-                .rev()
-                .find(|moving| moving.status == MoveStatus::Cancelled)
-        })
         .or_else(|| moves.last())
         .cloned();
     Ok(chosen.map(|moving| {
@@ -1048,9 +1042,7 @@ pub fn view(home: &Coordinator, now: u64) -> Result<fleet::View, ReplicaError> {
     let (last_confirmed_ms, waiting_for_copy) = home.copy_status();
     let redirect = home.redirect();
     let takeover_id = home
-        .lookup(orbist_store::Scope::Engine, "phone/takeover-id")
-        .ok()
-        .flatten()
+        .lookup(orbist_store::Scope::Engine, "phone/takeover-id")?
         .and_then(|record| serde_json::from_value::<String>(record.value).ok());
     let mut result = fleet::View {
         last_confirmed_ms,

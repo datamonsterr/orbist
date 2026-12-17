@@ -102,9 +102,10 @@ fn two_data_voters_and_cloud_witness_failover_through_provider_trait()
         Store::open(&dir.join("b.redb"))?,
         topology.clone(),
     )?);
-    let provider = FakeProvider::managed("cloud-witness")?.with_key(b"test-key");
-    let witness =
-        RemoteWitness::new("ws-1", "cloud-witness", &topology, &provider).with_key(b"test-key");
+    let provider =
+        std::sync::Arc::new(FakeProvider::managed("cloud-witness")?.with_key(b"test-key"));
+    let witness = RemoteWitness::new("ws-1", "cloud-witness", &topology, provider.clone())
+        .with_key(b"test-key");
 
     {
         let mut peers: Vec<&dyn Follower> = vec![&b, &witness];

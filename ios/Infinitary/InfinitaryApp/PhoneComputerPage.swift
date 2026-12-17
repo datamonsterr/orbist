@@ -83,6 +83,7 @@ struct PhoneComputerPage: View {
     var body: some View {
         VStack(alignment: .leading, spacing: PhoneTheme.space5) {
             computers
+            if !session.homeMoveProgress.isEmpty { Text(session.homeMoveProgress.joined(separator: "\n")) }
             if let box = model.outbox(for: session) {
                 VStack(alignment: .leading) {
                     if box.snapshot?.lost != nil { Text("Lost device revocation pending") }

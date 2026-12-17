@@ -290,18 +290,6 @@ impl Service {
         orbist_trace::skip!(
             "Reply payloads are sensitive and already covered by service request traces"
         );
-        if self.term.is_none() && caller.origin() == "local" {
-            let inner = match &request {
-                LocalRequest::Keyed { request, .. } => request.as_ref(),
-                request => request,
-            };
-            if let LocalRequest::ManualTakeover { confirmed } = inner {
-                reply
-                    .send(done(home.manual_takeover(*confirmed).map(drop)))
-                    .ok();
-                return;
-            }
-        }
         let read_only = matches!(answer, LocalReply::View(_) | LocalReply::Records { .. });
         reply
             .send(
@@ -664,6 +652,18 @@ impl Service {
         caller: &cloud::Caller,
     ) {
         orbist_trace::skip!("Per-request dispatch on the service hot path");
+        if self.term.is_none() && caller.origin() == "local" {
+            let inner = match &request {
+                LocalRequest::Keyed { request, .. } => request.as_ref(),
+                request => request,
+            };
+            if let LocalRequest::ManualTakeover { confirmed } = inner {
+                reply
+                    .send(done(home.manual_takeover(*confirmed).map(drop)))
+                    .ok();
+                return;
+            }
+        }
         let read_only = matches!(
             request,
             LocalRequest::View | LocalRequest::Watch | LocalRequest::Records { .. }

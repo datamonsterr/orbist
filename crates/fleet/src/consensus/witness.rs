@@ -129,32 +129,28 @@ impl Follower for Channel<'_> {
     }
 }
 
-pub struct RemoteWitness<'a> {
+pub struct RemoteWitness {
     workspace: String,
     witness_id: String,
-    topology_voters: Vec<String>,
-    key: Option<Vec<u8>>,
-    client: &'a (dyn CloudWitnessBackend + Send + Sync),
+    topology: Topology,
+    key: Vec<u8>,
+    client: std::sync::Arc<dyn CloudWitnessBackend + Send + Sync>,
 }
 
-impl<'a> RemoteWitness<'a> {
+impl RemoteWitness {
     #[must_use]
     pub fn new(
         workspace: impl Into<String>,
         witness_id: impl Into<String>,
         topology: &Topology,
-        client: &'a (dyn CloudWitnessBackend + Send + Sync),
+        client: std::sync::Arc<dyn CloudWitnessBackend + Send + Sync>,
     ) -> Self {
-        orbist_trace::skip!("Constructs a Follower adapter over an orbist_cloud Witness backend");
-        let mut topology_voters = topology.data_voters.clone();
-        if let Some(witness) = &topology.witness {
-            topology_voters.push(witness.clone());
-        }
+        orbist_trace::skip!("Bind provider to the configured workspace and topology");
         Self {
             workspace: workspace.into(),
             witness_id: witness_id.into(),
-            topology_voters,
-            key: None,
+            topology: topology.clone(),
+            key: Vec::new(),
             client,
         }
     }
@@ -162,86 +158,98 @@ impl<'a> RemoteWitness<'a> {
     #[must_use]
     pub fn with_key(mut self, key: impl Into<Vec<u8>>) -> Self {
         orbist_trace::skip!("Secret witness key material");
-        self.key = Some(key.into());
+        self.key = key.into();
         self
     }
 }
 
-impl Follower for RemoteWitness<'_> {
+impl Follower for RemoteWitness {
     fn id(&self) -> &str {
-        orbist_trace::skip!("Read-only witness identity");
+        orbist_trace::skip!("Read-only configured witness identity");
         &self.witness_id
     }
-
     fn call(&self, request: Request) -> Option<Reply> {
-        orbist_trace::event!("fleet.remote_witness_call", "witness": &self.witness_id);
-        match request {
-            Request::Vote(req) => {
-                if self.key.as_ref().is_none_or(Vec::is_empty)
-                    || req.topology.as_ref().is_none_or(|t| {
-                        t.witness.as_ref() != Some(&self.witness_id)
-                            || t.data_voters.as_slice()
-                                != &self.topology_voters
-                                    [..self.topology_voters.len().saturating_sub(1)]
-                    })
-                {
-                    return None;
-                }
-                let ballot = BallotRequest {
-                    workspace: self.workspace.clone(),
-                    topology: self.topology_voters.clone(),
-                    candidate: req.candidate.clone(),
-                    generation: req.generation,
-                    watermark: req.position.1,
-                }
-                .into_signed(self.key.as_deref())
-                .ok()?;
-                let reply = self.client.vote(&ballot).ok()?;
-                let vote = reply.decode(self.key.as_deref()).ok()?;
-                if vote.workspace != self.workspace
-                    || vote.witness != self.witness_id
-                    || vote.generation != req.generation
-                    || (vote.granted
-                        && (vote.candidate.as_ref() != Some(&req.candidate)
-                            || vote.promised != req.generation
-                            || vote.watermark != req.position.1))
-                {
-                    return None;
-                }
-                let ballot = if vote.granted {
-                    Ballot::Granted
-                } else if vote.watermark > req.position.1 {
-                    Ballot::Behind
-                } else {
-                    Ballot::Refused
-                };
-                Some(Reply::Vote(VoteReply {
-                    node: self.witness_id.clone(),
-                    generation: req.generation,
-                    ballot,
-                }))
-            }
-            Request::Watermark(mark) => {
-                let key = self.key.as_deref().filter(|k| !k.is_empty())?;
-                let ballot = BallotRequest {
-                    workspace: self.workspace.clone(),
-                    topology: self.topology_voters.clone(),
-                    candidate: mark.leader.clone(),
-                    generation: mark.generation,
-                    watermark: mark.committed.1,
-                }
-                .into_signed(Some(key))
-                .ok()?;
-                let vote = self.client.vote(&ballot).ok()?.decode(Some(key)).ok()?;
-                (vote.granted
-                    && vote.workspace == self.workspace
-                    && vote.witness == self.witness_id
-                    && vote.generation == mark.generation
-                    && vote.candidate == Some(mark.leader)
-                    && vote.watermark == mark.committed.1)
-                    .then_some(Reply::Witnessed)
-            }
-            _ => None,
+        orbist_trace::skip!("Provider records each independent vote without logging key material");
+        let (topology, candidate, generation, watermark, mark) = match request {
+            Request::Vote(req) => (
+                req.topology?,
+                req.candidate,
+                req.generation,
+                req.position.1,
+                false,
+            ),
+            Request::Watermark(req) => (
+                req.topology,
+                req.leader,
+                req.generation,
+                req.committed.1,
+                true,
+            ),
+            Request::Status => (
+                self.topology.clone(),
+                self.topology.data_voters.first()?.clone(),
+                0,
+                0,
+                false,
+            ),
+            _ => return None,
+        };
+        if self.key.is_empty()
+            || topology != self.topology
+            || topology.witness.as_ref() != Some(&self.witness_id)
+            || !topology.holds_data(&candidate)
+        {
+            return None;
         }
+        let mut voters = topology.data_voters;
+        voters.push(self.witness_id.clone());
+        let req = BallotRequest {
+            workspace: self.workspace.clone(),
+            topology: voters,
+            candidate,
+            generation,
+            watermark,
+        };
+        let signed = req.into_signed(Some(&self.key)).ok()?;
+        let vote = self
+            .client
+            .vote(&signed)
+            .ok()?
+            .decode(Some(&self.key))
+            .ok()?;
+        if vote.workspace != self.workspace
+            || vote.topology != req.topology
+            || vote.witness != self.witness_id
+            || vote.generation != generation
+        {
+            return None;
+        }
+        if generation == 0 {
+            return Some(Reply::Status {
+                generation: vote.promised,
+            });
+        }
+        if vote.granted
+            && (vote.candidate.as_ref() != Some(&req.candidate)
+                || vote.promised != generation
+                || vote.watermark != watermark)
+        {
+            return None;
+        }
+        if mark {
+            return vote.granted.then_some(Reply::Witnessed);
+        }
+        let ballot = if vote.granted {
+            Ballot::Granted
+        } else if vote.watermark > watermark {
+            Ballot::Behind
+        } else {
+            Ballot::Refused
+        };
+        Some(Reply::Vote(VoteReply {
+            node: self.witness_id.clone(),
+            generation,
+            ballot,
+        }))
     }
 }

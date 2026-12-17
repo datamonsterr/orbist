@@ -233,6 +233,7 @@ pub async fn route<C: Connection>(
 }
 
 pub struct Remote<T> {
+    witness: Option<crate::RemoteWitness>,
     id: String,
     relay: Relay,
     transport: Arc<T>,
@@ -257,7 +258,16 @@ impl<T> Remote<T> {
             address,
             deadline,
             pinned: None,
+            witness: None,
         }
+    }
+
+    #[must_use]
+    pub fn voting_only(mut self, witness: crate::RemoteWitness) -> Self {
+        orbist_trace::skip!("Bind a provider instead of dialing a replica socket");
+        self.id = witness.id().to_owned();
+        self.witness = Some(witness);
+        self
     }
 
     #[must_use]
@@ -296,6 +306,12 @@ where
     }
 
     fn call(&self, request: Request) -> Option<Reply> {
+        orbist_trace::skip!(
+            "Peer or signed vote transport, authority transitions trace at the replica"
+        );
+        if let Some(witness) = &self.witness {
+            return witness.call(request);
+        }
         let patience = match request {
             Request::Stage { .. } => self.deadline.max(STAGE_DEADLINE),
             _ => self.deadline,

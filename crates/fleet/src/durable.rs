@@ -279,7 +279,12 @@ impl<F: Follower + Send> Durable for Replicated<F> {
 
     fn redirect(&self) -> String {
         orbist_trace::skip!("Read-only successor redirect from the local replica");
-        self.home.lock().redirect().to_owned()
+        let replica = self.home.lock();
+        if replica.authority().is_some() || replica.redirect() == replica.id() {
+            String::new()
+        } else {
+            replica.redirect().to_owned()
+        }
     }
 
     fn start_home_move(
@@ -338,14 +343,30 @@ impl<F: Follower + Send> Durable for Replicated<F> {
         if !confirmed {
             return Err(ReplicaError::Unconfirmed);
         }
-        let generation = self.home.lock().generation().saturating_add(1);
-        let fence =
-            self.peers
-                .iter()
-                .find_map(|peer| match peer.call(Request::Fence { generation }) {
-                    Some(Reply::Fenced(Some(receipt))) => Some(crate::Fence::Receipt(receipt)),
-                    _ => None,
-                });
+        let (generation, prior) = {
+            let replica = self.home.lock();
+            if replica.authority().is_some()
+                || !replica
+                    .topology()
+                    .data_voters
+                    .iter()
+                    .any(|v| v == replica.id())
+            {
+                return Err(ReplicaError::NotLeader);
+            }
+            (
+                replica.generation().saturating_add(1),
+                replica.leader().to_owned(),
+            )
+        };
+        let fence = self
+            .peers
+            .iter()
+            .filter(|peer| peer.id() == prior)
+            .find_map(|peer| match peer.call(Request::Fence { generation }) {
+                Some(Reply::Fenced(Some(receipt))) => Some(crate::Fence::Receipt(receipt)),
+                _ => None,
+            });
         self.home
             .lock()
             .take_over(Takeover::Manual { confirmed }, fence.as_ref())

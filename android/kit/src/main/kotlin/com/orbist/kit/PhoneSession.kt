@@ -381,6 +381,23 @@ class PhoneSession(
      */
     private val owedSightings = mutableSetOf<PhoneIntent.Kind.Seen>()
     private var welcomes = 0
+    private val _homeMoveProgress = MutableStateFlow<List<String>>(emptyList())
+    val homeMoveProgress = _homeMoveProgress.asStateFlow()
+
+    private fun updateHomeMove(value: JsonElement?) {
+        val move = value as? JsonObject
+        _homeMoveProgress.value = buildList {
+            if (move == null) return@buildList
+            move["text"].text?.let { add(it) }
+            move["stage"].text?.let { add(it) }
+            for (item in move["steps"].list) {
+                val step = item as? JsonObject ?: continue
+                step["name"].text?.let { add((if (step["done"] == JsonPrimitive(true)) "✓ " else "· ") + it) }
+            }
+            move["receiver"].text?.let { add(it) }
+        }
+    }
+
     private var advertisedChannels: Set<String>? = null
     private var welcomeSeq = 0
     private var epoch: String? = null
@@ -896,6 +913,7 @@ class PhoneSession(
         this.epoch = epoch
         welcomeSeq = seq
         if (catchUp == "replay" && seq > sequence) held = HeldCatchUp(syncedCards, syncedBoard?.seq ?: -1)
+        updateHomeMove(frame["homeMove"])
         advertisedChannels = frame["channels"]?.list?.mapNotNull { it.text }?.toSet()
         welcomes += 1
         refused = 0
@@ -981,6 +999,7 @@ class PhoneSession(
         if (seq <= sequence) return
         if (seq != sequence + 1) { epoch = null; throw PhoneError.InvalidReply }
         sequence = seq
+        if ("homeMove" in frame) updateHomeMove(frame["homeMove"])
         val replayed = seq <= welcomeSeq
         if (!replayed) showHeld()
         val holding = held != null

@@ -139,6 +139,8 @@ pub enum DeviceAction {
 
 #[derive(Clone, Debug)]
 pub struct Standby {
+    pub handoff: Option<String>,
+    pub can_take_over: bool,
     pub active: String,
     pub checkpoint: String,
     pub gap: Option<String>,

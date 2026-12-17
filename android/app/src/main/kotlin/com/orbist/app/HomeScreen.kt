@@ -1257,6 +1257,8 @@ internal fun ComputerPanel(home: PhoneHome, session: PhoneSession, onClose: () -
                 onClose(); home.addAnother()
             }
             TailscaleSection(home)
+            val progress by session.homeMoveProgress.collectAsState()
+            if (progress.isNotEmpty()) Text(progress.joinToString("\n"))
             val outbox by remember(session) { home.outboxFlow(session) }.collectAsState(initial = null)
             outbox?.let { box ->
                 val state by box.state.collectAsState()

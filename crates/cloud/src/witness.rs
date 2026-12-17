@@ -28,6 +28,7 @@ pub struct BallotRequest {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WitnessVote {
+    pub topology: Vec<String>,
     pub workspace: String,
     pub witness: String,
     pub generation: u64,
@@ -258,6 +259,7 @@ impl WitnessBook {
             "promised": next.promised
         );
         WitnessVote {
+            topology: next.topology,
             workspace: req.workspace,
             witness: witness_id.to_owned(),
             generation: req.generation,

@@ -915,15 +915,8 @@ fn standby(board: &DeviceBoard, state: &PageState, cx: &mut Context<Shell>) -> A
                 )
                 .into_any_element(),
         );
-    } else if standby.standby.is_some()
-        || standby.successor.is_some()
-        || standby.active != "this computer"
-    {
-        let button = if let Some(target) = standby
-            .standby
-            .as_ref()
-            .filter(|_| standby.active == "this computer")
-        {
+    } else if standby.handoff.is_some() || standby.can_take_over {
+        let button = if let Some(target) = &standby.handoff {
             let spoken = tr!("Hand off to {target}", target = target);
             outline(
                 spoken.clone(),

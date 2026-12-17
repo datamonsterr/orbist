@@ -156,6 +156,8 @@ fn devices() -> DeviceBoard {
     DeviceBoard {
         devices: computers(),
         standby: Standby {
+            handoff: None,
+            can_take_over: false,
             active: "this computer".to_owned(),
             checkpoint: "14:02, event 812".to_owned(),
             gap: Some("home-server is 3 events behind".to_owned()),

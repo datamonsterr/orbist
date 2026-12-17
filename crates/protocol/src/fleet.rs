@@ -175,6 +175,8 @@ pub struct HomeMoveView {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StandbyView {
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub phone_routes: std::collections::BTreeMap<String, (String, Vec<std::net::SocketAddr>)>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub active: String,
     #[serde(default)]

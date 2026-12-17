@@ -103,6 +103,8 @@ pub enum Copied {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct AppendReply {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) phone_route: Option<(String, Vec<std::net::SocketAddr>)>,
     node: String,
     generation: u64,
     outcome: Copied,
@@ -467,9 +469,11 @@ impl<T: Clone> Node<T> {
     }
 
     pub fn on_append(&mut self, append: Append<T>) -> AppendReply {
+        orbist_trace::skip!("Pure consensus transition, replica adds local phone route");
         let generation = append.generation;
         let outcome = self.receive(append);
         AppendReply {
+            phone_route: None,
             node: self.id.clone(),
             generation,
             outcome,

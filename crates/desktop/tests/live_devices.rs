@@ -659,7 +659,7 @@ fn live_standby_panel_shows_witness_reachable_and_unreachable(cx: &mut TestAppCo
             .with_key(b"test-key"),
     );
     let witness_follower =
-        orbist_fleet::RemoteWitness::new("ws-live", "cloud-witness", &topology, provider.as_ref())
+        orbist_fleet::RemoteWitness::new("ws-live", "cloud-witness", &topology, provider.clone())
             .with_key(b"test-key");
     provider.set_offline(true);
     {

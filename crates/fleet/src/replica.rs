@@ -62,7 +62,11 @@ impl From<Rejection> for ReplicaError {
 
 type MemberHandler = Box<dyn Fn(&Caller, &str) -> Option<String> + Send + Sync>;
 
+type PhoneRoute = (String, Vec<std::net::SocketAddr>);
+
 pub struct Replica {
+    phone_route: Option<PhoneRoute>,
+    phone_routes: std::collections::BTreeMap<String, PhoneRoute>,
     node: Node<Vec<Change>>,
     store: Store,
     persisted: Vec<u64>,
@@ -110,6 +114,8 @@ impl Replica {
             staging: None,
             election: None,
             witness_reachable: None,
+            phone_route: None,
+            phone_routes: std::collections::BTreeMap::new(),
         };
         replica.step(|_| ())?;
         Ok(replica)
@@ -336,6 +342,14 @@ impl Replica {
                     break;
                 };
                 self.step(|node| node.on_append_reply(&reply))??;
+                if let Some((pin, addresses)) = &reply.phone_route
+                    && pin.len() == 43
+                    && !addresses.is_empty()
+                    && addresses.len() <= 9
+                {
+                    self.phone_routes
+                        .insert(peer.id().to_owned(), (pin.clone(), addresses.clone()));
+                }
                 if reply.is_mismatch() {
                     mismatches += 1;
                     if mismatches >= APPEND_ATTEMPTS {
@@ -381,14 +395,24 @@ impl Replica {
         Ok(())
     }
 
+    pub fn phone_endpoint(&mut self, pin: String, addresses: Vec<std::net::SocketAddr>) {
+        orbist_trace::skip!(
+            "Publish the standby TLS pin to the home on authenticated replication only"
+        );
+        self.phone_route = Some((pin, addresses));
+    }
+
     pub fn answer(&mut self, request: Request) -> Result<Reply, ReplicaError> {
+        orbist_trace::skip!("Replication request dispatch, step traces changes of authority");
         Ok(match request {
             Request::Status => Reply::Status {
                 generation: self.generation(),
             },
             Request::Append(append) => {
                 self.heard += 1;
-                Reply::Append(self.step(|node| node.on_append(append))?)
+                let mut reply = self.step(|node| node.on_append(append))?;
+                reply.phone_route.clone_from(&self.phone_route);
+                Reply::Append(reply)
             }
             Request::Watermark(mark) => {
                 if !self.step(|node| node.observe_watermark(&mark))? {
@@ -506,6 +530,12 @@ impl Replica {
                 stale: e.stale,
             });
         orbist_protocol::fleet::StandbyView {
+            phone_routes: self
+                .phone_routes
+                .iter()
+                .filter(|(name, _)| topology.data_voters.contains(name))
+                .map(|(name, route)| (name.clone(), route.clone()))
+                .collect(),
             active,
             commit_index: self.node.commit(),
             last_confirmed_ms: (self.confirmed_ms != 0).then_some(self.confirmed_ms),

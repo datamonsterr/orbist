@@ -102,7 +102,7 @@ design = "Settings"
 [[state.board]]
 file = "Set-General.dc.html"
 width = 1280
-height = 1560
+height = 1840
 
 [[state]]
 name = "cards-list"

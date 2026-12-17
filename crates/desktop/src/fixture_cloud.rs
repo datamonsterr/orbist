@@ -238,6 +238,7 @@ pub fn request(
     usage: &[Usage],
     request: LocalRequest,
 ) -> Result<LocalReply, String> {
+    orbist_trace::skip!("Simulated cloud replies for desktop fixtures");
     let rev = view.revision;
     let response = match request {
         LocalRequest::SignIn(change) if change.expected == rev => {

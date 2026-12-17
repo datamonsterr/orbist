@@ -132,6 +132,7 @@ impl State {
         true
     }
     pub fn apply(&mut self, action: &Action, sources: &dyn SettingsSources) {
+        orbist_trace::skip!("Cloud actions contain private inputs. The service traces requests.");
         self.message = None;
         if self.navigate(action) {
             return;

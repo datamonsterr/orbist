@@ -811,7 +811,6 @@ _version: 1
 "experimental": "experimental"
 "failed": "failed"
 "failing": "failing"
-"give your first mate a task": "give your first mate a task"
 "give your first mate a task, or hold right ⌥ to talk": "give your first mate a task, or hold right ⌥ to talk"
 "healthy": "healthy"
 "hide": "hide"
@@ -1408,3 +1407,4 @@ _version: 1
 "Verified and saved on this computer.": "Verified and saved on this computer."
 "Verifying…": "Verifying…"
 "Working…": "Working…"
+"Record to cloud": "Record to cloud"

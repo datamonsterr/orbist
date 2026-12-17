@@ -1,5 +1,6 @@
 #![allow(clippy::expect_used)]
-use super::{Target, capture};
+use super::Target;
+use crate::audio::capture;
 use orbist_engine::execution::DeviceVault;
 use std::time::Duration;
 use tiny_http::{Response, Server};

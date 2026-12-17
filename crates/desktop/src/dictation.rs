@@ -1,4 +1,3 @@
-pub(crate) mod capture;
 #[cfg(test)]
 mod tests;
 

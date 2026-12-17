@@ -3,10 +3,10 @@ use std::{
     process::{Child, ChildStdin, Command, Stdio},
 };
 
-pub(super) const NO_INPUT: &str =
+pub(crate) const NO_INPUT: &str =
     "Microphone unavailable. Check the input device and microphone permission.";
 
-pub(super) struct Recording(ChildStdin);
+pub(crate) struct Recording(ChildStdin);
 
 impl Drop for Recording {
     fn drop(&mut self) {
@@ -15,7 +15,7 @@ impl Drop for Recording {
     }
 }
 
-pub(super) fn start() -> Result<(Recording, Child), &'static str> {
+pub(crate) fn start() -> Result<(Recording, Child), &'static str> {
     orbist_trace::event!("dictation.capture");
     let (format, device) = if cfg!(target_os = "macos") {
         ("avfoundation", ":default".to_owned())
@@ -59,7 +59,7 @@ pub(super) fn start() -> Result<(Recording, Child), &'static str> {
     Ok((Recording(child.stdin.take().ok_or(NO_INPUT)?), child))
 }
 
-pub(super) fn wav(pcm: &[u8]) -> Result<Vec<u8>, &'static str> {
+pub(crate) fn wav(pcm: &[u8]) -> Result<Vec<u8>, &'static str> {
     orbist_trace::skip!("Raw microphone samples stay in memory");
     let size = u32::try_from(pcm.len()).map_err(|_| NO_INPUT)?;
     if size == 0 || size > 300 * 32000 || !size.is_multiple_of(2) {

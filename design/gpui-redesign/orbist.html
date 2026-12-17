@@ -501,7 +501,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
           <svg class="brand-mark" aria-hidden="true"><use href="#i-brand"/></svg>
           <label class="sr-only" for="composer">Ask your first mate</label>
           <input id="composer" type="text" autocomplete="off" maxlength="1200" required>
-          <button type="button" class="button" id="record" title="Sample dictation">Record</button>
+          <button type="button" class="button" id="record" title="Sample dictation">Record to cloud</button>
           <kbd aria-label="Enter">↵</kbd>
           <button class="icon-button send" type="submit" title="Send request" aria-label="Send request"><svg class="i" aria-hidden="true"><use href="#i-up"/></svg></button>
         </form>
@@ -1018,7 +1018,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   });
   $("record").onclick = () => {
     const stop = $("record").textContent === "Stop";
-    $("record").textContent = stop ? "Record" : "Stop";
+    $("record").textContent = stop ? "Record to cloud" : "Stop";
     if (stop) {
       const input = $("composer");
       input.value += (input.value ? " " : "") + "Review the latest changes.";

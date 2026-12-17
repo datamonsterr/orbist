@@ -1,4 +1,4 @@
-use crate::dictation::{Target, capture};
+use crate::{audio::capture, dictation::Target};
 
 use super::{
     Shell,
@@ -19,7 +19,7 @@ pub(super) struct Dictation {
     model: Entity<InputState>,
     key: Entity<InputState>,
     status: &'static str,
-    recording: Option<Recording>,
+    pub(super) recording: Option<Recording>,
     busy: bool,
 }
 
@@ -99,9 +99,9 @@ impl Dictation {
         } else if self.busy {
             tr!("Working…")
         } else {
-            tr!("Record")
+            tr!("Record to cloud")
         };
-        button("talk", label)
+        button("cloud-dictation", label)
             .px_2()
             .h(px(32.))
             .child(icon("mic", 16., theme::muted()))
@@ -175,7 +175,7 @@ impl Shell {
             cx.notify();
             return;
         }
-        if self.dictation.busy {
+        if self.dictation.busy || self.talk.recording.is_some() || self.talk.processing {
             return;
         }
         let start = || {

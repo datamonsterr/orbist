@@ -56,7 +56,7 @@ Give **Global** (for cross-project briefings) or a project's **first mate** a go
 
 ## Prerequisites
 
-Desktop dictation needs FFmpeg on PATH with PulseAudio (Linux), AVFoundation (macOS) or DirectShow (Windows, set ORBIST_MICROPHONE to the input device name). In Settings → General → Dictation, enter an HTTPS or loopback base URL including the API prefix, model and optional key. Verify saves the provider locally. Record up to five minutes and use Stop to append the transcript without submitting.
+Desktop dictation needs FFmpeg on PATH with PulseAudio (Linux), AVFoundation (macOS) or DirectShow (Windows, set ORBIST_MICROPHONE to the input device name). In Settings → General → Dictation, enter an HTTPS or loopback base URL including the API prefix, model and optional key. Verify saves the provider locally. Choose Record to cloud for up to five minutes and use Stop to append the transcript without submitting.
 
 ### Building from source
 

@@ -1614,7 +1614,8 @@ impl Shell {
             }
         }
         if let Intent::OpenSignInUrl(url) = intent
-            && orbist_protocol::account::is_vendor_url(url)
+            && (orbist_protocol::account::is_vendor_url(url)
+                || url == "https://github.com/orbister/orbist/issues/216")
         {
             cx.open_url(url);
         }

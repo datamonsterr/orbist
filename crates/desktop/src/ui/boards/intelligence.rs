@@ -412,14 +412,24 @@ fn add_accounts(remote: bool, cx: &mut Context<Shell>) -> AnyElement {
         );
         let spoken = tr!("Add account: {name}", name = name);
         let reason = match provider {
-            Some(Provider::Claude | Provider::Codex) | None if remote => {
+            None | Some(Provider::Antigravity | Provider::Pi) if remote => {
                 Some(tr!("Sign in on the host computer"))
             }
             Some(Provider::Claude | Provider::Codex) | None => None,
-            Some(Provider::Antigravity | Provider::Pi) => Some(tr!("No CLI login command")),
+            Some(Provider::Antigravity | Provider::Pi) => None,
             _ => Some(tr!("No Orbist driver")),
         };
-        let chip = if let Some(reason) = reason {
+        let chip = if provider == Some(Provider::Cursor) {
+            act(
+                spoken,
+                Intent::OpenSignInUrl("https://github.com/orbister/orbist/issues/216".into()),
+                cx,
+            )
+            .child(glyph)
+            .child(name)
+            .child(quiet(tr!("No Orbist driver")))
+            .child(" #216")
+        } else if let Some(reason) = reason {
             label(spoken)
                 .flex()
                 .items_center()
@@ -432,16 +442,20 @@ fn add_accounts(remote: bool, cx: &mut Context<Shell>) -> AnyElement {
             act(
                 spoken,
                 if provider.is_none() {
-                    Intent::CustomEndpoint
+                    Intent::CustomEndpoint(None)
+                } else if provider == Some(Provider::Pi) {
+                    Intent::CustomEndpoint(Some("OpenRouter"))
                 } else {
                     Intent::SignIn(SignIn::Start {
-                        provider: if provider == Some(Provider::Claude) {
+                        provider: if provider == Some(Provider::Antigravity) {
+                            "antigravity"
+                        } else if provider == Some(Provider::Claude) {
                             "claude"
                         } else {
                             "codex"
                         }
                         .to_owned(),
-                        device: false,
+                        device: true,
                         replace: None,
                     })
                 },
@@ -472,6 +486,7 @@ pub(super) fn provider_name(provider: &str) -> &str {
     match provider {
         "claude" => tr!("Claude"),
         "codex" => tr!("Codex"),
+        "antigravity" => tr!("Antigravity"),
         "github" => tr!("GitHub"),
         _ => provider,
     }
@@ -580,28 +595,20 @@ fn sign_in(
     if login.needs_code {
         rows.push(code_entry(login, window, cx));
     }
-    let retry = login.state == AccountSignInState::Failed;
-    let device = login.provider == "codex" && login.device_code.is_none();
-    if retry || (device && login.state == AccountSignInState::Waiting) {
-        let mut actions = row(tr!("Sign-in options"));
-        for (show, label, device) in [
-            (retry, tr!("Try again"), false),
-            (device, tr!("Use a device code instead"), true),
-        ] {
-            if show {
-                actions = actions.child(outline(
-                    label,
-                    label,
-                    Intent::SignIn(SignIn::Start {
-                        provider: login.provider.clone(),
-                        device,
-                        replace: Some(login.session.clone()),
-                    }),
-                    cx,
-                ));
-            }
-        }
-        rows.push(actions.into_any_element());
+    if login.state == AccountSignInState::Failed {
+        rows.push(
+            outline(
+                tr!("Try again"),
+                tr!("Try again"),
+                Intent::SignIn(SignIn::Start {
+                    provider: login.provider.clone(),
+                    device: true,
+                    replace: Some(login.session.clone()),
+                }),
+                cx,
+            )
+            .into_any_element(),
+        );
     }
     section(&title, divided(rows))
 }
@@ -712,14 +719,33 @@ fn accounts_tab(
     } else {
         body.push(section(tr!("Add account"), add_accounts(board.remote, cx)));
     }
-    if !board.remote && board.starting.is_none() {
-        if state.custom_endpoint {
+    if board.starting.is_none() {
+        if state.custom_endpoint && !board.remote {
             body.push(section(
-                tr!("Custom API"),
+                state.pi_provider.unwrap_or(tr!("Custom API")),
                 super::card()
-                    .child(super::field(tr!("Base URL"), &shell.forms.base))
+                    .when(state.pi_provider.is_none(), |card| {
+                        card.child(super::field(tr!("Base URL"), &shell.forms.base))
+                    })
+                    .when(state.pi_provider.is_some(), |mut card| {
+                        for provider in ["OpenRouter", "Grok", "Kimi Code"] {
+                            if state.pi_provider != Some(provider) {
+                                card = card.child(
+                                    act(provider, Intent::CustomEndpoint(Some(provider)), cx)
+                                        .child(provider),
+                                );
+                            }
+                        }
+                        card
+                    })
                     .child(super::field(tr!("API key"), &shell.forms.api_key))
-                    .child(quiet(tr!("Leave key blank to reuse the key for this URL.")))
+                    .when(state.pi_provider.is_none(), |card| {
+                        card.child(quiet(tr!("Leave key blank to reuse the key for this URL.")))
+                    })
+                    .child(
+                        act(tr!("Cancel"), Intent::CustomEndpoint(state.pi_provider), cx)
+                            .child(tr!("Cancel")),
+                    )
                     .child(act(tr!("Connect"), Intent::ConnectEndpoint, cx).child(tr!("Connect")))
                     .child(quiet(state.vault_notice.clone().unwrap_or_default())),
             ));

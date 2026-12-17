@@ -1474,6 +1474,8 @@ fn custom_api_reuses_a_vault_key_only_for_its_reviewed_base() {
     );
     second.custom_endpoint(&base, String::new()).expect("reuse");
     server.join().expect("models requests");
+    assert_eq!(second.intelligence().accounts.len(), 1);
+    assert_eq!(second.intelligence().accounts[0].method, "Custom endpoint");
     assert!(!format!("{:?}", second.secrets()).contains("planted-api-key"));
 }
 

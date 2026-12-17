@@ -72,6 +72,7 @@ macro_rules! operation_only {
             | Request::RenameDevice { .. }
             | Request::ChangeDeviceAddress { .. }
             | Request::StoreCredential { .. }
+            | Request::PiKey { .. }
             | Request::CustomEndpoint { .. }
             | Request::CheckSecret { .. }
             | Request::SaveSecret { .. }

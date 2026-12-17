@@ -188,6 +188,12 @@ impl Shell {
                     code,
                 )))
             }
+            Intent::CustomEndpoint(_) => {
+                self.forms
+                    .api_key
+                    .update(cx, |input, cx| input.set_value("", window, cx));
+                None
+            }
             Intent::ConnectEndpoint => {
                 let base = self.forms.base.read(cx).value().trim().to_owned();
                 let key = self.forms.api_key.read(cx).value().to_string();
@@ -195,9 +201,11 @@ impl Shell {
                     .api_key
                     .update(cx, |input, cx| input.set_value("", window, cx));
                 self.pages.vault_notice = Some(
-                    self.sources()
-                        .custom_endpoint(&base, key)
-                        .map_or_else(|error| error, |()| tr!("Connected · key saved").into()),
+                    match self.pages.pi_provider {
+                        Some(provider) => self.sources().pi_key(provider, key),
+                        None => self.sources().custom_endpoint(&base, key),
+                    }
+                    .map_or_else(|error| error, |()| tr!("Connected · key saved").into()),
                 );
                 None
             }

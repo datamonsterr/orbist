@@ -1,11 +1,11 @@
-use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use orbist_engine::{
     desktop,
+    execution::{self, Harness, Method},
     execution::{Custodian, Endpoint, EndpointProfile, TaskVault, Vault, open_reviewed},
 };
 use orbist_fleet::Coordinator;
 use secrecy::{ExposeSecret, SecretString};
-use sha2::{Digest, Sha256};
+
 use std::{path::Path, sync::Arc, time::Duration};
 
 const LOCKED: &str = "Unlock the system keyring or start Secret Service";
@@ -50,10 +50,7 @@ pub(crate) fn endpoint(
         return Err("Use a base URL without credentials or query parameters".into());
     }
     let profile = EndpointProfile::at("Custom API", base).map_err(|e| e.to_string())?;
-    let name = format!(
-        "api-{}",
-        URL_SAFE_NO_PAD.encode(Sha256::digest(base.as_bytes()))
-    );
+    let name = execution::pi_reference(base);
     let vault = Arc::new(TaskVault::new(data, "Custom API · GET models"));
     let supplied = !key.is_empty();
     let secret = if supplied {
@@ -69,9 +66,59 @@ pub(crate) fn endpoint(
         Custodian::backed_by(vault)
             .keep(&name, secret)
             .map_err(|_| LOCKED)?;
-        metadata(home, name, base.to_owned(), true)?;
+        metadata(home, name.clone(), base.to_owned(), true)?;
     }
-    Ok(())
+    register_pi(home, name, Method::CustomEndpoint)
+}
+
+pub(crate) fn pi_key(
+    home: &mut Coordinator,
+    data: &Path,
+    provider: &str,
+    key: String,
+) -> Result<(), String> {
+    orbist_trace::event!("account.pi_key");
+    if !matches!(provider, "Grok" | "OpenRouter" | "Kimi Code")
+        || key.trim().is_empty()
+        || key.contains(['\r', '\n'])
+    {
+        return Err("Choose a Pi provider and enter its API key".into());
+    }
+    let name = execution::pi_reference(provider);
+    Custodian::backed_by(Arc::new(TaskVault::new(data, "Pi account")))
+        .keep(&name, SecretString::from(key))
+        .map_err(|_| LOCKED)?;
+    metadata(home, name.clone(), provider.into(), true)?;
+    register_pi(home, name, Method::Key)
+}
+
+struct VaultAccount(String, Method);
+impl execution::Host for VaultAccount {
+    fn probe(&mut self, _: Harness) -> Option<execution::Probe> {
+        orbist_trace::skip!("The vault was checked before registering this Pi account");
+        Some(execution::Probe {
+            version: String::new(),
+            methods: vec![self.1],
+        })
+    }
+    fn authenticate(&mut self, _: Harness, _: Method) -> execution::Authentication {
+        orbist_trace::skip!("Only a vault reference reaches account metadata");
+        execution::Authentication::Identity(self.0.clone())
+    }
+}
+
+fn register_pi(home: &mut Coordinator, name: String, method: Method) -> Result<(), String> {
+    orbist_trace::skip!("connect records the masked account");
+    let scrubber = execution::Scrubber::new(Vec::new()).map_err(|e| e.to_string())?;
+    execution::connect(
+        &mut desktop::Journal(home),
+        &mut VaultAccount(name, method),
+        &scrubber,
+        Harness::Pi,
+        method,
+    )
+    .map(drop)
+    .map_err(|e| e.to_string())
 }
 
 pub(crate) fn store(

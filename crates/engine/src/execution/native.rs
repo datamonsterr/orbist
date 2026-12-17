@@ -289,6 +289,7 @@ impl NativeLaunch {
     }
 
     pub fn command(&self, programs: &Programs) -> io::Result<Command> {
+        orbist_trace::skip!("Command assembly includes scoped credentials and private paths");
         let managed_root = self.managed_root.as_deref();
         if self.program == "agy"
             && !managed_root.is_some_and(|root| {
@@ -297,11 +298,11 @@ impl NativeLaunch {
                     .rev()
                     .find(|(name, _)| *name == "AGY_CLI_FORCE_FILE_TOKEN_STORAGE")
                     .is_some_and(|(_, value)| value == "1")
-                    && self
+                    && (matches!(self.arguments.as_slice(),[login,flag] if login=="login" && matches!(flag.as_str(),"--status"|"--no-browser")) || self
                         .arguments
                         .windows(2)
                         .find(|pair| pair[0] == "--gemini_dir")
-                        .is_some_and(|pair| Path::new(&pair[1]) == root.join(".gemini"))
+                        .is_some_and(|pair| Path::new(&pair[1]) == root.join(".gemini")))
             })
         {
             return Err(io::Error::new(

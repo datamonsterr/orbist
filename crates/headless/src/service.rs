@@ -627,6 +627,22 @@ impl Service {
             return;
         }
         let answered = match request {
+            LocalRequest::StartAccountSignIn { provider, device } => {
+                let wake = self.sign_in_wake();
+                self.sign_ins
+                    .start(
+                        home,
+                        &self.data,
+                        &self.programs,
+                        &provider,
+                        (device, &caller.name),
+                        wake,
+                    )
+                    .map_or_else(
+                        |error| refused(&error),
+                        |session| LocalReply::Output(json!({ "session": session })),
+                    )
+            }
             LocalRequest::SteerRun { .. } => refused(&"Steering needs a delivery key"),
             LocalRequest::System1Hook { event } if event.harness == "mcp" => self
                 .proxies
@@ -729,6 +745,7 @@ impl Service {
             request,
             LocalRequest::Keyed { .. }
                 | LocalRequest::StoreCredential { .. }
+                | LocalRequest::PiKey { .. }
                 | LocalRequest::CustomEndpoint { .. }
                 | LocalRequest::CheckSecret { .. }
                 | LocalRequest::DecideDesktop { .. }
@@ -947,7 +964,14 @@ impl Service {
             LocalRequest::StartAccountSignIn { provider, device } => {
                 let wake = self.sign_in_wake();
                 self.sign_ins
-                    .start(home, &self.data, &self.programs, &provider, device, wake)
+                    .start(
+                        home,
+                        &self.data,
+                        &self.programs,
+                        &provider,
+                        (device, "owner"),
+                        wake,
+                    )
                     .map_or_else(
                         |error| refused(&error),
                         |session| LocalReply::Output(json!({ "session": session })),

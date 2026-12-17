@@ -1771,6 +1771,13 @@ impl SecretSource for Home {
         orbist_trace::skip!("The service records the child check");
         self.credential(LocalRequest::CheckSecret { name: name.into() })
     }
+    fn pi_key(&self, provider: &str, key: String) -> Result<(), String> {
+        orbist_trace::skip!("Direct key entry bypasses replay and tracing");
+        self.credential(LocalRequest::PiKey {
+            provider: provider.into(),
+            key: orbist_protocol::Credential(key),
+        })
+    }
     fn custom_endpoint(&self, base: &str, key: String) -> Result<(), String> {
         orbist_trace::skip!("Never log endpoint credentials");
         self.credential(LocalRequest::CustomEndpoint {

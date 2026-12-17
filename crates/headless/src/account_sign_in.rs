@@ -48,6 +48,16 @@ const CLAUDE: Vendor = Vendor {
     install: "curl -fsSL https://claude.ai/install.sh | bash",
 };
 
+const AGY: Vendor = Vendor {
+    provider: "antigravity",
+    program: "agy",
+    home_variable: "HOME",
+    login: &["login", "--no-browser"],
+    device: &["login", "--no-browser"],
+    status: &["login", "--status"],
+    install: "https://antigravity.google/",
+};
+
 const CODEX: Vendor = Vendor {
     provider: "codex",
     program: "codex",
@@ -61,6 +71,7 @@ const CODEX: Vendor = Vendor {
 fn vendor(provider: &str) -> Result<(Harness, &'static Vendor), String> {
     orbist_trace::skip!("Pure provider lookup; the caller records the start");
     match provider {
+        "antigravity" => Ok((Harness::Antigravity, &AGY)),
         "claude" => Ok((Harness::Claude, &CLAUDE)),
         "codex" => Ok((Harness::Codex, &CODEX)),
         other => Err(format!(
@@ -184,7 +195,7 @@ impl SignIns {
         data: &Path,
         programs: &Programs,
         provider: &str,
-        device: bool,
+        (device, owner): (bool, &str),
         wake: Wake,
     ) -> Result<String, String> {
         let (harness, vendor) = vendor(provider)?;
@@ -195,7 +206,11 @@ impl SignIns {
             execution::probe_harness_version(programs, harness).unwrap_or_else(|| "unknown".into())
         });
         self.next += 1;
-        let id = format!("sign-in-{}", self.next);
+        let id = if owner == "owner" {
+            format!("sign-in-{}", self.next)
+        } else {
+            format!("{owner}:sign-in-{}", self.next)
+        };
         let mut session = Session {
             harness,
             vendor,
@@ -379,6 +394,7 @@ fn launch(
         session.vendor.login
     };
     let mut command = vendor_command(session, programs, arguments).map_err(|e| e.to_string())?;
+    command.env("BROWSER", "false").env("NO_BROWSER", "1");
     let status = vendor_command(session, programs, session.vendor.status)
         .map_err(|error| error.to_string())?;
     let (output, input) = attach(&mut command).map_err(|error| error.to_string())?;
@@ -479,14 +495,10 @@ fn logged_in(stdout: &[u8]) -> bool {
 
 fn summary(tail: &str, fallback: &str) -> String {
     orbist_trace::skip!("Pure failure text assembly");
-    let lines: Vec<&str> = tail
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .collect();
-    let kept = lines[lines.len().saturating_sub(3)..].join(" ");
-    let text = if kept.is_empty() { fallback } else { &kept };
-    text.chars().take(300).collect()
+    if tail.contains("OAuth error: Invalid code") {
+        return "Invalid code".into();
+    }
+    fallback.to_owned()
 }
 
 fn relay(mut output: impl Read, progress: &Mutex<Progress>, wake: &(dyn Fn() + Send + Sync)) {
@@ -507,7 +519,14 @@ fn relay(mut output: impl Read, progress: &Mutex<Progress>, wake: &(dyn Fn() + S
         }
         let text = plain(&held.raw);
         let before = (held.url.clone(), held.device_code.clone(), held.needs_code);
-        held.url = held.url.take().or_else(|| vendor_url(&text));
+        held.url = held.url.take().or_else(|| {
+            let url = vendor_url(&text)?;
+            let complete = text.split_once(&url)?.1.starts_with(char::is_whitespace);
+            let safe = !url.contains(['#', '@'])
+                && !url.to_ascii_lowercase().contains("token=")
+                && !url.to_ascii_lowercase().contains("code=");
+            (complete && safe).then_some(url)
+        });
         held.device_code = device_code(&text);
         held.needs_code = asks_for_code(&text);
         held.tail = text;

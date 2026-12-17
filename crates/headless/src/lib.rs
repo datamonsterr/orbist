@@ -42,6 +42,12 @@ pub fn desktop_key(directory: &Path) -> io::Result<String> {
     remote::fingerprint(directory)
 }
 
+pub fn linked_to(directory: &Path, host: &Path) -> bool {
+    orbist_trace::skip!("Compare pinned host identity without logging device keys");
+    remote::saved_routes(directory)
+        .is_ok_and(|routes| remote::fingerprint(host).is_ok_and(|pin| pin == routes.pin))
+}
+
 pub fn join_home(directory: &Path, link: &str) -> io::Result<()> {
     remote::join(directory, link, None)
 }

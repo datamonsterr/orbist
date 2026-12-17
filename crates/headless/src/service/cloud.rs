@@ -68,7 +68,7 @@ pub struct Runtime {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Caller {
-    name: String,
+    pub(crate) name: String,
     role: Option<Role>,
 }
 

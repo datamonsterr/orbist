@@ -261,6 +261,10 @@ pub enum LocalRequest {
         name: String,
         value: Credential,
     },
+    PiKey {
+        provider: String,
+        key: Credential,
+    },
     CustomEndpoint {
         base: String,
         key: Credential,

@@ -742,7 +742,12 @@ impl Worker {
 
     fn sign_in(&mut self, action: SignIn) -> Result<LocalReply, String> {
         orbist_trace::skip!("Sign-in dispatch carries private one-time codes");
-        if held(&self.mirror).remote {
+        if held(&self.mirror).remote
+            && !matches!(
+                &action,
+                SignIn::Start { device: true, .. } | SignIn::Cancel(_)
+            )
+        {
             return Err(tr!("Sign in on the host computer").to_owned());
         }
         let request = match action {
@@ -788,6 +793,7 @@ impl Worker {
                     request,
                     LocalRequest::Keyed { .. }
                         | LocalRequest::StoreCredential { .. }
+                        | LocalRequest::PiKey { .. }
                         | LocalRequest::CustomEndpoint { .. }
                         | LocalRequest::RemoveSecret { .. }
                 ) {
@@ -1105,7 +1111,12 @@ impl Link {
     pub(super) fn send_sign_in_without_replay(&self, request: SignIn) -> Result<(), String> {
         orbist_trace::event!("desktop.sign_in_requested");
         let mut mirror = self.mirror();
-        if mirror.remote {
+        if mirror.remote
+            && !matches!(
+                &request,
+                SignIn::Start { device: true, .. } | SignIn::Cancel(_)
+            )
+        {
             return Err(tr!("Sign in on the host computer").to_owned());
         }
         if mirror.state != State::Connected {

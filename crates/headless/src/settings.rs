@@ -476,6 +476,9 @@ pub(crate) fn answer(
         LocalRequest::StoreCredential { name, value } => {
             crate::credentials::store(home, data, name, value.0)
         }
+        LocalRequest::PiKey { provider, key } => {
+            crate::credentials::pi_key(home, data, &provider, key.0)
+        }
         LocalRequest::CustomEndpoint { base, key } => {
             crate::credentials::endpoint(home, data, &base, key.0)
         }

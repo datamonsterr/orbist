@@ -101,6 +101,8 @@ pub fn act(
     let keyboard = matches!(
         &intent,
         Intent::SignIn(_)
+            | Intent::CustomEndpoint(_)
+            | Intent::ConnectEndpoint
             | Intent::ReadCode(..)
             | Intent::RenameDevice(..)
             | Intent::AddressDevice(..)

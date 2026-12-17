@@ -134,7 +134,7 @@ pub enum Intent {
     ExportHistory,
     ReviewHistory(bool),
     CheckSecret(String),
-    CustomEndpoint,
+    CustomEndpoint(Option<&'static str>),
     ConnectEndpoint,
     Pause(String, bool),
     ShowCommand(String),
@@ -181,6 +181,7 @@ pub struct PageState {
     pub settings_error: Option<String>,
     pub history_confirmation: Option<bool>,
     pub custom_endpoint: bool,
+    pub pi_provider: Option<&'static str>,
     pub vault_notice: Option<String>,
     pub tab: SettingsTab,
     pub cloud: crate::cloud::State,
@@ -248,6 +249,7 @@ impl Default for PageState {
             settings_error: None,
             history_confirmation: None,
             custom_endpoint: false,
+            pi_provider: None,
             vault_notice: None,
             cloud: crate::cloud::State::default(),
             period: 30,
@@ -501,7 +503,11 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
             sources.set_provider_mode(provider, *one_active);
         }
         Intent::Refresh => sources.refresh_accounts(),
-        Intent::CustomEndpoint => state.custom_endpoint = !state.custom_endpoint,
+        Intent::CustomEndpoint(provider) => {
+            state.custom_endpoint = !state.custom_endpoint || state.pi_provider != *provider;
+            state.pi_provider = *provider;
+            state.vault_notice = None;
+        }
         Intent::ReviewHistory(export) => state.history_confirmation = Some(*export),
         Intent::DeleteHistory => {
             if state.history_confirmation.take() == Some(false) {

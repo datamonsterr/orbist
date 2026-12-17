@@ -27,7 +27,8 @@ pub(super) const RUNS: &str = "desktop/run/";
 const MAX_RUNS: usize = 4;
 const CONTINUE: &str =
     "Continue the task where you stopped. Do not repeat work that is already done.";
-const NATIVE: [(Harness, &str); 3] = [
+const NATIVE: [(Harness, &str); 4] = [
+    (Harness::Pi, "pi"),
     (Harness::Claude, "claude"),
     (Harness::Codex, "codex"),
     (Harness::Antigravity, "antigravity"),
@@ -99,6 +100,32 @@ impl Setup<'_> {
         installed: bool,
     ) -> Result<NativeLaunch, String> {
         orbist_trace::skip!("Preparation is recorded with the launch; account paths are private");
+        if harness == Harness::Pi && installed {
+            use execution::Vault;
+            let provider = super::secrets(home)
+                .map_err(|e| e.to_string())?
+                .into_iter()
+                .find(|entry| {
+                    entry.protected
+                        && entry.name == run.account
+                        && execution::pi_reference(&entry.use_note) == run.account
+                })
+                .ok_or("Review the Pi destination on this host")?
+                .use_note;
+            let key = execution::TaskVault::new(self.data, "Pi launch")
+                .load(&run.account)
+                .map_err(|_| "Unlock the host vault")?
+                .ok_or("Enter the provider key on this host")?;
+            let root = self.logins().join(&run.account);
+            let model = super::slots(home)
+                .map_err(|e| e.to_string())?
+                .into_iter()
+                .find(|slot| slot.name == run.account && !slot.vanished)
+                .map_or_else(|| "default".to_owned(), |slot| slot.model.name);
+            execution::prepare_pi_home(&provider, &model, &root)
+                .map_err(|_| "Cannot prepare the Pi login")?;
+            return Ok(execution::pi_launch(&provider, &root, Some(key)));
+        }
         let launch = installed
             .then(|| self.native(run, harness))
             .flatten()
@@ -480,7 +507,7 @@ fn register_logins(home: &mut Coordinator, installed: &[Harness]) -> Result<(), 
         for account in &managed {
             remember(home, &account.sign_in.identity, provider)?;
         }
-        if harness == Harness::Antigravity || !installed.contains(&harness) {
+        if matches!(harness, Harness::Antigravity | Harness::Pi) || !installed.contains(&harness) {
             continue;
         }
         let system = format!("system-{provider}");
@@ -1106,7 +1133,7 @@ fn apply_route_model(
         return Ok(String::new());
     };
     match harness {
-        Harness::Claude => native
+        Harness::Claude | Harness::Pi => native
             .arguments
             .extend(["--model".to_owned(), model.clone()]),
         Harness::Codex => native.arguments.extend([

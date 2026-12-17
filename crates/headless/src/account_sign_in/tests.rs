@@ -144,6 +144,7 @@ fn claude_sign_in_relays_the_pasted_code_and_registers_the_account() {
 
     let root = bench.data.join("logins").join("claude-1");
     let env = fs::read_to_string(root.join("env.txt")).unwrap();
+    assert!(env.lines().any(|line| line == "BROWSER=false"));
     let root = root.display().to_string();
     assert!(
         env.lines()

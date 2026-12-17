@@ -1,5 +1,7 @@
 name: Mobile iOS
 
+run-name: "${{ github.event_name == 'pull_request' && format('PR #{0} {1}', github.event.number, github.sha) || github.ref_name }}"
+
 on:
   pull_request:
     paths: &ios
@@ -26,6 +28,7 @@ on:
       - 'crates/routing/src/**'
       - 'crates/*/build.rs'
       - 'scripts/ci-rust/**'
+      - 'scripts/mobile_reuse.py'
       - 'scripts/ci-go/**'
       - 'scripts/test-ios-phone'
       - 'scripts/test-ios-workspace'
@@ -46,8 +49,36 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  reuse:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    outputs:
+      verified: ${{ steps.check.outputs.verified }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          # Main owns cache writes. Seed changed dependencies and build settings.
+          if git diff --quiet "$BEFORE" HEAD -- Cargo.lock rust-toolchain.toml scripts/ci-* scripts/mobile_reuse.py \
+              .github/workflows/mobile-ios.yml ios/Infinitary scripts/build-phone-tailscale.sh scripts/ci-ios-device scripts/test-ios-phone; then
+            python3 scripts/mobile_reuse.py ios >> "$GITHUB_OUTPUT"
+          fi
+
   host:
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    needs: reuse
+    if: >-
+      !cancelled() && needs.reuse.outputs.verified != 'true' &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: xcode-27
     timeout-minutes: 60
     env: &xcode
@@ -146,7 +177,11 @@ jobs:
           key: ${{ steps.swiftpm.outputs.cache-primary-key }}
 
   device:
-    if: (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'push' && github.ref_type == 'branch')
+    needs: reuse
+    if: >-
+      !cancelled() && needs.reuse.outputs.verified != 'true' &&
+      ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) ||
+       (github.event_name == 'push' && github.ref_type == 'branch'))
     runs-on: xcode-27
     timeout-minutes: 60
     env: *xcode
@@ -210,7 +245,7 @@ jobs:
 
   # Gate artifact-producing runs on host tests and build them from scratch.
   device-after-host:
-    if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'
+    if: ${{ !cancelled() && needs.host.result == 'success' && (github.event_name == 'workflow_dispatch' || github.ref_type == 'tag') }}
     needs: host
     runs-on: xcode-27
     timeout-minutes: 60
@@ -218,8 +253,8 @@ jobs:
     steps: *device
 
   ios:
-    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-    needs: [host, device, device-after-host]
+    if: always() && needs.reuse.outputs.verified != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    needs: [reuse, host, device, device-after-host]
     runs-on: ubuntu-24.04
     steps:
       - run: |

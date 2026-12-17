@@ -84,6 +84,16 @@ pub fn configure(
     )?])
 }
 
+pub fn tighten(
+    journal: &mut impl Durable,
+    task: &str,
+    requested: &Limits,
+) -> Result<(), ReplicaError> {
+    orbist_trace::skip!("Only the effective task limits are persisted by configure");
+    let limits = policy(journal, task)?.tightened(requested);
+    configure(journal, Some(task), &limits)
+}
+
 pub fn policy(journal: &impl Durable, task: &str) -> Result<Limits, ReplicaError> {
     orbist_trace::skip!("Read policy at dispatch and grant boundaries");
     if let Some(saved) = journal::read(journal, &format!("limits/task/{task}"))? {
@@ -206,4 +216,20 @@ pub fn daily(journal: &impl Durable, since: u64) -> Result<Vec<(u64, Daily)>, Re
             (day >= since).then_some((day, value))
         })
         .collect())
+}
+
+pub(crate) fn cache_summary(
+    journal: &impl Durable,
+    task: &str,
+    now: u64,
+) -> Result<Option<String>, ReplicaError> {
+    orbist_trace::skip!("Describe cache age without disclosing session contents");
+    let Some(previous) = cache(journal, task)? else {
+        return Ok(None);
+    };
+    Ok(Some(if previous.warm(&policy(journal, task)?, now) {
+        "warm".into()
+    } else {
+        format!("cold, estimated extra {} tokens", previous.input)
+    }))
 }

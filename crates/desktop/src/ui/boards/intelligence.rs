@@ -1319,39 +1319,43 @@ fn limits(board: &ModelBoard, cx: &mut Context<Shell>) -> AnyElement {
         .into_any_element(),
     ];
     orbist_trace::skip!("Render model and run limits for the current settings");
-    divided(run_limits(board, cx).into_iter().chain([
-        lined(
-            "coin",
-            tr!("Ask before a task spends more than"),
-            "",
-            tr!("Setting Spending").to_owned(),
-            vec![amount],
-        ),
-        lined(
-            "layers",
-            tr!("Summarize long conversations at"),
-            "",
-            tr!(
-                "Summarize at {a0}",
-                a0 = SUMMARIZE.get(board.summarize).copied().unwrap_or("")
+    divided(
+        [
+            lined(
+                "coin",
+                tr!("Ask before a task spends more than"),
+                "",
+                tr!("Setting Spending").to_owned(),
+                vec![amount],
             ),
-            vec![summarize],
-        ),
-        lined(
-            "pulse",
-            tr!("Usage reporting"),
-            "",
-            tr!("Setting Usage reporting").to_owned(),
-            vec![reporting],
-        ),
-        lined(
-            "book",
-            tr!("Global instructions and skills"),
-            "",
-            tr!("Global instructions and skills: {a0}", a0 = board.skills),
-            skills,
-        ),
-    ]))
+            lined(
+                "layers",
+                tr!("Summarize long conversations at"),
+                "",
+                tr!(
+                    "Summarize at {a0}",
+                    a0 = SUMMARIZE.get(board.summarize).copied().unwrap_or("")
+                ),
+                vec![summarize],
+            ),
+            lined(
+                "pulse",
+                tr!("Usage reporting"),
+                "",
+                tr!("Setting Usage reporting").to_owned(),
+                vec![reporting],
+            ),
+            lined(
+                "book",
+                tr!("Global instructions and skills"),
+                "",
+                tr!("Global instructions and skills: {a0}", a0 = board.skills),
+                skills,
+            ),
+        ]
+        .into_iter()
+        .chain(run_limits(board, cx)),
+    )
     .into_any_element()
 }
 

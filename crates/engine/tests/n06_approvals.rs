@@ -135,6 +135,26 @@ mod recovery {
     }
 
     #[test]
+    fn configured_agent_slot_blocks_second_launch() {
+        with_run("local-slot", |setup, mut coord, _| {
+            let machine = coord.identity().node_key.0.clone();
+            let mut capacity = execution::Capacity {
+                agents: 1,
+                ..execution::Capacity::default()
+            };
+            execution::set_capacity(&mut Journal(&mut coord), &machine, &capacity).unwrap();
+            let second = submit(&mut coord, "second");
+            assert!(desktop::prepare_runs(&mut coord, setup).unwrap().is_empty());
+            capacity.agents = 2;
+            execution::set_capacity(&mut Journal(&mut coord), &machine, &capacity).unwrap();
+            assert_eq!(
+                desktop::prepare_runs(&mut coord, setup).unwrap()[0].task,
+                second
+            );
+        });
+    }
+
+    #[test]
     fn context_hold_survives_restart() {
         with_run("context-held", |setup, mut coord, task| {
             let reason = std::io::Error::other(

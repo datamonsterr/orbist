@@ -625,14 +625,8 @@ pub(super) fn place(
         return hold(home, run, &message);
     };
     let attempt = next_attempt(home, &task.id).ok_or(ReplicaError::Contested)?;
-    let order = task_order(
-        home,
-        &policy,
-        &task,
-        node,
-        choices[node.0.as_str()],
-        attempt,
-    )?;
+    let profile = choices[node.0.as_str()];
+    let order = task_order(home, &policy, &task, node, profile, attempt)?;
     let assigned = Run {
         detail: "Assigned. Waiting for the provider to start.".into(),
         ..run.clone()

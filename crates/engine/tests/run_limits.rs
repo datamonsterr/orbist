@@ -17,10 +17,17 @@ fn cache_age_and_usage() -> Result<(), Box<dyn std::error::Error>> {
         ..Limits::default()
     };
     limits::configure(j, Some("a"), &limits)?;
-    let policy = limits::policy(j, "a")?.tightened(&Limits {
-        silence: 900,
-        ..Limits::default()
-    });
+    limits::tighten(
+        j,
+        "a",
+        &Limits {
+            silence: 900,
+            no_progress: 500,
+            ..Limits::default()
+        },
+    )?;
+    let policy = limits::policy(j, "a")?;
+    assert_eq!(policy.no_progress, 500);
     assert_eq!(policy.context, Some(200_000));
     assert_eq!(policy.silence, 600);
     limits::observe(j, "a", "first", "Claude", 100, &Observation::Input(200_000))?;

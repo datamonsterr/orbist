@@ -1512,6 +1512,15 @@ fn interrupt(
     super::approvals::forget_approvals(home, &task)
 }
 
+fn suspend(home: &mut Coordinator, mut run: Run, detail: String) -> Result<(), ReplicaError> {
+    orbist_trace::event!("run.suspended","task":run.task);
+    work::expire_session(&mut Journal(home), &TaskId(run.task.clone()))?;
+    run.state = RunState::WaitingOnUser;
+    run.detail = detail;
+    save(home, &run)?;
+    super::approvals::forget_approvals(home, &run.task)
+}
+
 pub fn settle_run(
     home: &mut Coordinator,
     setup: Setup<'_>,
@@ -1559,16 +1568,7 @@ pub fn settle_run(
     let turn = match outcome {
         Ok(turn) => turn,
         Err(reason @ DriveError::Suspended) => {
-            work::expire_session(&mut Journal(home), &TaskId(task.to_owned()))?;
-            save(
-                home,
-                &Run {
-                    state: RunState::WaitingOnUser,
-                    detail: reason.to_string(),
-                    ..run
-                },
-            )?;
-            return super::approvals::forget_approvals(home, task);
+            return suspend(home, run, reason.to_string());
         }
         Err(reason) => {
             forget_session(home, task)?;

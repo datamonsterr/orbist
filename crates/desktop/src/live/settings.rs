@@ -1567,6 +1567,28 @@ fn token_parts(
     ]
 }
 
+impl Home {
+    fn context_days(&self, since: u64) -> Vec<String> {
+        orbist_trace::skip!("Read daily context counts without disclosing conversations");
+
+        report(
+            execution::limits::daily(&desktop::Journal(&mut self.coordinator()), since),
+            "read context usage",
+        )
+        .into_iter()
+        .map(|(day, t)| {
+            tr!(
+                "{day} · {cold} cold resumes · {large} large turns · {count} compactions",
+                day = date(day),
+                cold = t.cold,
+                large = t.large,
+                count = t.compactions
+            )
+        })
+        .collect()
+    }
+}
+
 impl UsageSource for Home {
     fn usage(&self, days: u16, work: usize) -> UsageBoard {
         orbist_trace::skip!("Read-only usage listing for display");
@@ -1614,25 +1636,7 @@ impl UsageSource for Home {
         let charged = by(&|spend| spend.charge.clone()).len();
         let records = self.link.records();
         UsageBoard {
-            context_days: if chosen.is_some() {
-                Vec::new()
-            } else {
-                report(
-                    execution::limits::daily(&desktop::Journal(&mut self.coordinator()), since),
-                    "read context usage",
-                )
-                .into_iter()
-                .map(|(day, t)| {
-                    format!(
-                        "{} · {} cold resumes · {} large turns · {} compactions",
-                        date(day),
-                        t.cold,
-                        t.large,
-                        t.compactions
-                    )
-                })
-                .collect()
-            },
+            context_days: chosen.map_or_else(|| self.context_days(since), |_| Vec::new()),
             savings,
             days,
             total: used.amount(),

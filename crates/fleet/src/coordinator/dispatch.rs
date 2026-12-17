@@ -311,6 +311,7 @@ impl Coordinator {
             .is_some_and(|age| Duration::from_millis(age) <= HEARTBEAT_TIMEOUT)
     }
 
+    #[must_use]
     pub fn pending_executions(&self, node: &NodeKey) -> usize {
         orbist_trace::skip!("Read-only count of pending executions");
         self.assignments

@@ -19,7 +19,6 @@ pub struct DesktopRequest {
     pub role: Role,
 }
 
-/// Missing on baseline peers. Older services ignore the additive field and spend Once.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ApprovalLifetime {

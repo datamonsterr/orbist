@@ -144,7 +144,6 @@ impl DeviceVault {
         }
     }
 
-    /// Prime masking before accepting any child output, including after restart.
     pub fn protect_output(&self) -> Result<(), VaultError> {
         orbist_trace::skip!("Vault entry names and values stay private");
         let entries = match std::fs::read_dir(&self.folder) {

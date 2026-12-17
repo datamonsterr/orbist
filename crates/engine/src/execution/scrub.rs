@@ -21,7 +21,6 @@ pub struct Scrubber {
     matcher: AhoCorasick,
 }
 
-// Retain rotated values until process exit. In-flight children may still echo them.
 #[derive(Default)]
 struct Known {
     values: Vec<SecretString>,

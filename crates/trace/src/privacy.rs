@@ -4,7 +4,6 @@ use std::sync::LazyLock;
 
 static KNOWN: std::sync::OnceLock<fn(&str) -> bool> = std::sync::OnceLock::new();
 
-/// The machine vault owns the matcher. Keep secret material out of the recorder.
 pub fn register_secret_check(check: fn(&str) -> bool) {
     KNOWN.set(check).ok();
 }

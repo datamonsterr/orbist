@@ -796,32 +796,14 @@ impl Service {
                 done(desktop::choose_login(home, self.setup(), &agent, &mode))
             }
             LocalRequest::StartAccountSignIn { provider, device } => {
-                let reports = self.reports.clone();
-                let wake: crate::account_sign_in::Wake = Arc::new(move || {
-                    reports.send(Report::SignIn).ok();
-                });
-                self.sign_ins
-                    .start(home, &self.data, &self.programs, &provider, device, wake)
-                    .map_or_else(
-                        |error| refused(&error),
-                        |session| LocalReply::Output(json!({ "session": session })),
-                    )
+                self.start_account_sign_in(home, &provider, device)
             }
             LocalRequest::AccountSignInCode { session, code } => {
                 done(self.sign_ins.code(&session, &code))
             }
             LocalRequest::CancelAccountSignIn { session } => done(self.sign_ins.cancel(&session)),
             LocalRequest::StartForgeSignIn { forge, existing } => {
-                let reports = self.reports.clone();
-                let wake: crate::account_sign_in::Wake = Arc::new(move || {
-                    reports.send(Report::SignIn).ok();
-                });
-                self.forges
-                    .start(home, &self.data, &self.programs, &forge, existing, wake)
-                    .map_or_else(
-                        |error| refused(&error),
-                        |session| LocalReply::Output(json!({ "session": session })),
-                    )
+                self.start_forge_sign_in(home, &forge, existing)
             }
             LocalRequest::CancelForgeSignIn { session } => done(self.forges.cancel(&session)),
             LocalRequest::DisconnectForge { forge } => {
@@ -836,6 +818,44 @@ impl Service {
             ),
             request => settings::answer(home, &self.data, request),
         }
+    }
+
+    fn start_account_sign_in(
+        &mut self,
+        home: &mut Coordinator,
+        provider: &str,
+        device: bool,
+    ) -> LocalReply {
+        orbist_trace::skip!("Service::handle_as traces sign-in requests");
+        let reports = self.reports.clone();
+        let wake: crate::account_sign_in::Wake = Arc::new(move || {
+            reports.send(Report::SignIn).ok();
+        });
+        self.sign_ins
+            .start(home, &self.data, &self.programs, provider, device, wake)
+            .map_or_else(
+                |error| refused(&error),
+                |session| LocalReply::Output(json!({ "session": session })),
+            )
+    }
+
+    fn start_forge_sign_in(
+        &mut self,
+        home: &mut Coordinator,
+        forge: &str,
+        existing: bool,
+    ) -> LocalReply {
+        orbist_trace::skip!("Service::handle_as traces forge sign-in requests");
+        let reports = self.reports.clone();
+        let wake: crate::account_sign_in::Wake = Arc::new(move || {
+            reports.send(Report::SignIn).ok();
+        });
+        self.forges
+            .start(home, &self.data, &self.programs, forge, existing, wake)
+            .map_or_else(
+                |error| refused(&error),
+                |session| LocalReply::Output(json!({ "session": session })),
+            )
     }
 
     fn interrupt_approvals(&mut self, task: &str) {

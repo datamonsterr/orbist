@@ -316,7 +316,7 @@ impl Service {
             orbist_trace::event!("inventory.paused");
             eprintln!("Inventory paused. {reason}");
         }
-        self.cloud.sync_remote_health(home);
+        cloud::Runtime::sync_remote_health(home);
         self.cloud.advance(home);
         self.cloud.auto_sync(home);
         self.sign_ins.settle(home);

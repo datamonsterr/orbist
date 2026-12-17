@@ -337,7 +337,7 @@ impl Runtime {
         }
     }
 
-    pub(in crate::service) fn sync_remote_health(&self, home: &mut Coordinator) {
+    pub(in crate::service) fn sync_remote_health(home: &mut Coordinator) {
         orbist_trace::skip!("Ingests remote health reports and settles maintenance controls");
         for (node, report) in home.take_health_reports() {
             if let Err(reason) = machine::ingest_remote(home, &node, &report) {

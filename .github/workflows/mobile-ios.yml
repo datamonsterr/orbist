@@ -32,6 +32,7 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 60
     env: &xcode
+      GO_VERSION: '1.27.4'
       DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
     steps:
       - &checkout
@@ -122,18 +123,18 @@ jobs:
     steps: &device
       - *checkout
       - *toolchain
-      - id: go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
-        with:
-          go-version: '1.27.4'
-          cache: false
       # The script pins the upstream tree (including go.mod, go.sum and clang wrapper) by commit.
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: tailscale
         if: github.job == 'device'
         with:
           path: ${{ runner.temp }}/libtailscale
-          key: ios-arm64-${{ runner.arch }}-${{ steps.toolchain.outputs.id }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('scripts/build-phone-tailscale.sh', '.github/workflows/mobile-ios.yml') }}
+          key: ios-arm64-${{ runner.arch }}-${{ steps.toolchain.outputs.id }}-${{ env.GO_VERSION }}-${{ hashFiles('scripts/build-phone-tailscale.sh', '.github/workflows/mobile-ios.yml') }}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        if: steps.tailscale.outputs.cache-hit != 'true'
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: false
       - name: Build embedded Tailscale
         if: steps.tailscale.outputs.cache-hit != 'true'
         run: |
@@ -159,7 +160,15 @@ jobs:
           lib="$RUNNER_TEMP/libtailscale"
           settings=()
           if [[ "$GITHUB_JOB" == device ]]; then
-            settings+=(COMPILER_INDEX_STORE_ENABLE=NO)
+            # SDK stat caches can become invalid on a different runner image.
+            # Keep the compiler's content-addressed cache inside the restored tree.
+            settings+=(
+              -showBuildTimingSummary
+              COMPILER_INDEX_STORE_ENABLE=NO
+              COMPILATION_CACHE_ENABLE_CACHING=YES
+              COMPILATION_CACHE_CAS_PATH="$RUNNER_TEMP/DerivedData/CompilationCache.noindex"
+              COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
+            )
           fi
           version="0.0.$GITHUB_RUN_NUMBER"
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then

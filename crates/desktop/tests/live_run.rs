@@ -454,17 +454,12 @@ fn a_system_login_with_no_known_quota_still_has_a_meter_and_menu(cx: &mut TestAp
     assert_eq!(workspace.login_mode("global"), "Pinned:system-claude");
 }
 
-#[gpui::test]
-fn diamond_plan_shows_blocked_then_ready_and_matches_engine_steps(cx: &mut TestAppContext) {
+fn seed_diamond_plan(served: &Served) -> (String, String, String, String) {
     use orbist_domain::{plan::Step, projects::NavigationTarget};
     use orbist_engine::work;
     use orbist_protocol::{Capture, Command, RequestId};
 
-    let folder = tempfile::tempdir().expect("a temporary folder");
-    agent(folder.path(), ANSWERS);
-    let served = open(folder.path());
-
-    let (root, left, right, join) = served.seed(|home| {
+    served.seed(|home| {
         let submit = |home: &mut _, id: &str, text: &str| {
             let command = Command::Ask {
                 request: RequestId(id.to_owned()),
@@ -512,7 +507,15 @@ fn diamond_plan_shows_blocked_then_ready_and_matches_engine_steps(cx: &mut TestA
         )
         .expect("open diamond plan");
         (root.0, left.0, right.0, join.0)
-    });
+    })
+}
+
+#[gpui::test]
+fn diamond_plan_shows_blocked_then_ready_and_matches_engine_steps(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    agent(folder.path(), ANSWERS);
+    let served = open(folder.path());
+    let (root, left, right, join) = seed_diamond_plan(&served);
 
     let before = LiveWorkspace::new(Rc::clone(&served));
     let find = |ws: &LiveWorkspace, key: &str| {

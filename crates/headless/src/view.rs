@@ -193,6 +193,78 @@ fn run_view(home: &mut Coordinator, run: &Run, recovery: Option<RecoveryView>) -
     }
 }
 
+fn crew_status(
+    has_question: bool,
+    has_approval: bool,
+    finished: bool,
+    run: Option<&Run>,
+    blocked: bool,
+) -> CrewStatus {
+    orbist_trace::skip!("Pure status derivation for a task row");
+    if has_question || has_approval {
+        CrewStatus::Asking
+    } else if finished {
+        CrewStatus::Landed
+    } else if let Some(run) = run {
+        if run.state == RunState::Waiting && blocked {
+            CrewStatus::Blocked
+        } else {
+            status(run.state)
+        }
+    } else if blocked {
+        CrewStatus::Blocked
+    } else {
+        CrewStatus::Queued
+    }
+}
+
+struct ProjectedPlan {
+    dependencies: Vec<String>,
+    ready: bool,
+    tags: Vec<String>,
+    backlogged: bool,
+    steps: Vec<orbist_protocol::PlanStepView>,
+}
+
+fn plan_fields(
+    plan_info: Option<work::TaskPlanInfo>,
+    status: CrewStatus,
+    runs: &[Run],
+) -> ProjectedPlan {
+    orbist_trace::skip!("Pure projection of task plan metadata into view fields");
+    let (dependencies, ready, tags, backlogged, mut steps) = match plan_info {
+        Some(info) => (
+            info.dependencies,
+            info.ready,
+            info.tags,
+            info.backlogged,
+            info.steps,
+        ),
+        None => (
+            Vec::new(),
+            status == CrewStatus::Queued,
+            Vec::new(),
+            false,
+            Vec::new(),
+        ),
+    };
+    for step in &mut steps {
+        if runs
+            .iter()
+            .any(|active| active.task == step.id && active.state == RunState::Working)
+        {
+            step.state = PlanStepState::Working;
+        }
+    }
+    ProjectedPlan {
+        dependencies,
+        ready,
+        tags,
+        backlogged,
+        steps,
+    }
+}
+
 fn mate(
     home: &mut Coordinator,
     snapshot: &Snapshot,
@@ -210,46 +282,20 @@ fn mate(
         let run = snapshot.runs.iter().find(|run| run.task == key);
         let plan_info = work::task_plan_info(home, &task.id)?;
         let blocked = plan_info.as_ref().is_some_and(|info| info.blocked);
-        let status = if question.is_some() || approval.is_some() {
-            CrewStatus::Asking
-        } else if snapshot.finished.contains(&key) {
-            CrewStatus::Landed
-        } else if let Some(run) = run {
-            if run.state == RunState::Waiting && blocked {
-                CrewStatus::Blocked
-            } else {
-                status(run.state)
-            }
-        } else if blocked {
-            CrewStatus::Blocked
-        } else {
-            CrewStatus::Queued
-        };
-        let (dependencies, ready, tags, backlogged, mut steps) = match plan_info {
-            Some(info) => (
-                info.dependencies,
-                info.ready,
-                info.tags,
-                info.backlogged,
-                info.steps,
-            ),
-            None => (
-                Vec::new(),
-                status == CrewStatus::Queued,
-                Vec::new(),
-                false,
-                Vec::new(),
-            ),
-        };
-        for step in &mut steps {
-            if snapshot
-                .runs
-                .iter()
-                .any(|active| active.task == step.id && active.state == RunState::Working)
-            {
-                step.state = PlanStepState::Working;
-            }
-        }
+        let status = crew_status(
+            question.is_some(),
+            approval.is_some(),
+            snapshot.finished.contains(&key),
+            run,
+            blocked,
+        );
+        let ProjectedPlan {
+            dependencies,
+            ready,
+            tags,
+            backlogged,
+            steps,
+        } = plan_fields(plan_info, status, &snapshot.runs);
         let mut note = question
             .clone()
             .or_else(|| approval.map(|approval| approval.summary.clone()))

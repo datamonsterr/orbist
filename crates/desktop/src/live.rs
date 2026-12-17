@@ -450,6 +450,28 @@ fn classify_store_recovery(reason: &str) -> Option<StoreRecoveryKind> {
     }
 }
 
+fn project_steps(steps: &[orbist_protocol::PlanStepView]) -> (Vec<crate::model::PlanStep>, u8, u8) {
+    orbist_trace::skip!("Pure projection of protocol plan steps for display");
+    let projected: Vec<crate::model::PlanStep> = steps
+        .iter()
+        .map(|step| crate::model::PlanStep {
+            id: step.id.clone(),
+            title: step.title.clone(),
+            state: runs::step_state_of(step.state),
+            parents: step.parents.clone(),
+        })
+        .collect();
+    let done = u8::try_from(
+        projected
+            .iter()
+            .filter(|step| step.state == crate::card::StepState::Done)
+            .count(),
+    )
+    .unwrap_or(u8::MAX);
+    let total = u8::try_from(projected.len()).unwrap_or(u8::MAX);
+    (projected, done, total)
+}
+
 pub struct LiveWorkspace {
     home: Rc<Home>,
     first_mates: Vec<FirstMate>,
@@ -612,24 +634,7 @@ impl LiveWorkspace {
             if let Some(review) = &task.review {
                 append_review(&mut note, &key, review);
             }
-            let steps: Vec<crate::model::PlanStep> = task
-                .steps
-                .iter()
-                .map(|step| crate::model::PlanStep {
-                    id: step.id.clone(),
-                    title: step.title.clone(),
-                    state: runs::step_state_of(step.state),
-                    parents: step.parents.clone(),
-                })
-                .collect();
-            let steps_done = u8::try_from(
-                steps
-                    .iter()
-                    .filter(|step| step.state == crate::card::StepState::Done)
-                    .count(),
-            )
-            .unwrap_or(u8::MAX);
-            let steps_total = u8::try_from(steps.len()).unwrap_or(u8::MAX);
+            let (steps, steps_done, steps_total) = project_steps(&task.steps);
             let copy_path = task
                 .copy_path
                 .clone()

@@ -210,6 +210,17 @@ pub enum LocalRequest {
     CancelAccountSignIn {
         session: String,
     },
+    StartForgeSignIn {
+        forge: String,
+        #[serde(default)]
+        existing: bool,
+    },
+    CancelForgeSignIn {
+        session: String,
+    },
+    DisconnectForge {
+        forge: String,
+    },
     EnableIntegration {
         name: String,
         enabled: bool,
@@ -309,6 +320,10 @@ pub struct LocalView {
     pub machines: Vec<MachineView>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sign_ins: Vec<AccountSignInView>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub forge_sign_ins: Vec<AccountSignInView>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forge: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -338,6 +353,8 @@ pub struct AccountSignInView {
     pub recovery: String,
     #[serde(default)]
     pub install: String,
+    #[serde(default)]
+    pub existing: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

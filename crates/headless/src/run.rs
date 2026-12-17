@@ -463,7 +463,29 @@ where
             if let Some(updater) = agents.updater.clone() {
                 updater.schedule();
             }
-            work(transport.as_ref(), directory, &agents, *offer, once).await
+            #[cfg(target_os = "linux")]
+            let capture = offer.role.runs_work();
+            let running = work(transport.as_ref(), directory, &agents, *offer, once);
+            #[cfg(target_os = "linux")]
+            if capture {
+                let mut running = Box::pin(running);
+                let root = directory.join("worker");
+                let listener = Box::pin(crate::service::suspend::listen(async || {
+                    let directory = root.clone();
+                    let saved =
+                        tokio::task::spawn_blocking(move || Worker::before_sleep(&directory)).await;
+                    orbist_trace::event!("worker.before_sleep", "success":matches!(saved,Ok(Ok(()))));
+                    true
+                }));
+                tokio::select! {
+                    outcome = &mut running => return outcome,
+                    result = listener => if let Err(error) = result {
+                        eprintln!("Cannot watch for sleep: {error}");
+                    }
+                }
+                return running.await;
+            }
+            running.await
         }
     }
 }

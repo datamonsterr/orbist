@@ -15,8 +15,9 @@ pub(super) fn render(row: &CardView, title: &str, byline: &str) -> Card {
             .action(primary("Allow once"))
             .action(secondary("Deny", Hotkey::Primary("shift-m"))),
         CardKind::Merge => card(Chip::Merge).action(primary("Acknowledge")),
-        CardKind::Attention => card(Chip::Attention).action(primary("Acknowledge")),
-        CardKind::Drift => card(Chip::Attention).action(primary("Acknowledge")),
+        CardKind::Attention | CardKind::Drift => {
+            card(Chip::Attention).action(primary("Acknowledge"))
+        }
         CardKind::Consent => card(Chip::Secrets).action(primary("Acknowledge")),
         CardKind::Evidence | CardKind::WhatsNew => card(Chip::Note).action(primary("Dismiss")),
         CardKind::Outcome | CardKind::Unknown => card(Chip::Note),

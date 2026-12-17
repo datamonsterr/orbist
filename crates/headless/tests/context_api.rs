@@ -90,7 +90,11 @@ fn multi_repo_workspaces_knowledge_artifacts_and_context_work_end_to_end() {
         LocalReply::Done
     );
     let LocalReply::Output(git_out) = client.call(&LocalRequest::RunGit {
-        target: GitTarget::Project(ProjectId(1)),
+        target: GitTarget {
+            project: ProjectId(1),
+            repository: 1,
+            revision: 1,
+        },
         arguments: vec!["rev-parse".into(), "--abbrev-ref".into(), "HEAD".into()],
     }) else {
         panic!("expected git output");
@@ -273,7 +277,7 @@ fn multi_repo_workspaces_knowledge_artifacts_and_context_work_end_to_end() {
     assert_eq!(
         client.call(&LocalRequest::Fleet(fleet::Action::LivingSpec {
             project: 1,
-            on: false,
+            enabled: false,
         })),
         LocalReply::Done
     );

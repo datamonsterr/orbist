@@ -263,9 +263,11 @@ fn mutating_workspace_repo_knowledge_and_context_requests_are_refused_for_remote
             repository: 0,
         },
         LocalRequest::RunGit {
-            target: orbist_domain::projects::GitTarget::Project(
-                orbist_domain::projects::ProjectId(1),
-            ),
+            target: orbist_domain::projects::GitTarget {
+                project: orbist_domain::projects::ProjectId(1),
+                repository: 0,
+                revision: 1,
+            },
             arguments: vec!["status".into()],
         },
         LocalRequest::SaveKnowledge {

@@ -8,13 +8,13 @@ description: Build the Foundation libraries and preview the planned installation
 Install Rust with rustfmt and Clippy, Git, Bash and Python 3. From a terminal run
 
 ```sh
-git clone https://github.com/datamonsterr/orbist.git
+git clone https://github.com/orbister/orbist.git
 cd orbist
 cargo build --locked --workspace
 scripts/check
 ```
 
-Run `target/debug/orbist` after building. Linux builds need the desktop libraries listed in the [CI workflow](https://github.com/datamonsterr/orbist/blob/main/.github/workflows/ci.yml).
+Run `target/debug/orbist` after building. Linux builds need the desktop libraries listed in the [CI workflow](https://github.com/orbister/orbist/blob/main/.github/workflows/ci.yml).
 
 ## Planned installers
 
@@ -33,7 +33,7 @@ The Unix installer requires `curl`, `tar`, `awk` and either `sha256sum` or `shas
 In WSL, use the shell inside your Linux distribution.
 
 ```sh
-curl -fsSL https://datamonsterr.github.io/orbist/install.sh | sh
+curl -fsSL https://orbister.github.io/orbist/install.sh | sh
 ```
 
 ### Windows
@@ -41,17 +41,21 @@ curl -fsSL https://datamonsterr.github.io/orbist/install.sh | sh
 Use PowerShell for the native Windows installation.
 
 ```powershell
-irm https://datamonsterr.github.io/orbist/install.ps1 | iex
+irm https://orbister.github.io/orbist/install.ps1 | iex
 ```
 
 ### Options
 
-Pass `--headless` to skip the desktop, `--yes` to skip confirmation (required when no terminal is available, such as CI or SSH without a TTY), and `--channel stable` or `--channel alpha` to select an [update channel](../updates/). Alpha needs an explicit version such as `--channel alpha --version v1.1.0-alpha.1`. On Unix, `install.sh` installs to `~/.local/bin/orbist` by default. PowerShell uses `-Channel`, `-Version`, `-Headless` and `-Yes`.
+The default [stable feed](https://orbister.github.io/orbist/updates/stable/update-manifest.json) offers stable releases only. Use `--channel nightly` for the [nightly feed](https://orbister.github.io/orbist/updates/nightly/update-manifest.json). It offers the highest eligible version across both [channels](../updates/), so a stable release supersedes its nightlies.
+
+Pin a tag with `--version v1.2.3` or `--channel nightly --version v1.2.4-nightly.20261217.1`. Pins fetch the manifest directly from [GitHub Releases](https://github.com/orbister/orbist/releases), even when the feeds are unavailable. Older tags such as `--channel nightly --version v1.2.4-alpha.1` still work.
+
+Pass `--headless` to skip the desktop and `--yes` to skip confirmation when no terminal is available. Unix installs to `~/.local/bin/orbist` by default. PowerShell uses `-Channel`, `-Version`, `-Headless` and `-Yes`.
 
 For an always-on Unix machine, check that `curl`, `tar`, `awk` and either `sha256sum` or `shasum` are available, then run
 
 ```sh
-curl -fsSL https://datamonsterr.github.io/orbist/install.sh | sh -s -- --headless --yes
+curl -fsSL https://orbister.github.io/orbist/install.sh | sh -s -- --headless --yes
 ```
 
 See [Headless](../headless/) for pairing and startup.
@@ -66,7 +70,7 @@ Manual and version-tag builds in GitHub Actions produce a source archive and SHA
 | Linux or WSL | `sha256sum ARCHIVE` |
 | PowerShell | `Get-FileHash ARCHIVE -Algorithm SHA256` |
 
-The planned installer checks the archive against the manifest before extraction and keeps the installed copy on failure. Discard a mismatch. A matching digest checks file integrity. App signing is separate.
+The installer checks the archive’s SHA-256 against the manifest before extraction. To require signatures, install `minisign` and set `ORBIST_UPDATE_KEY` to the base64 public key from a trusted source. The installer then verifies both the manifest and the archive and keeps the installed copy if either signature is missing or invalid. Without a key, the checksum relies on trust in the manifest host.
 
 ## Mobile
 

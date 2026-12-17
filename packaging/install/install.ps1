@@ -1,13 +1,13 @@
 #Requires -Version 5.1
 param(
-    [ValidateSet('stable', 'alpha')][string]$Channel = 'stable',
+    [ValidateSet('stable', 'nightly', 'alpha')][string]$Channel = 'stable',
     [string]$Version,
     [switch]$Headless,
     [string]$TrustedHome,
     [string]$EnrollHome,
     [string]$Pin,
     [string]$Prefix = "$env:LOCALAPPDATA\Orbist",
-    [string]$BaseUrl = 'https://github.com/datamonsterr/orbist/releases',
+    [string]$BaseUrl,
     [switch]$DryRun,
     [switch]$Yes,
     [switch]$Help
@@ -16,25 +16,30 @@ $ErrorActionPreference = 'Stop'
 if ([bool]$EnrollHome -xor [bool]$Pin) { throw 'Supply -EnrollHome and -Pin together' }
 if ($Help) {
     Write-Output @'
-Usage: install.ps1 [-Channel stable|alpha] [-Version vX.Y.Z] [-Headless]
+Usage: install.ps1 [-Channel stable|nightly] [-Version vX.Y.Z] [-Headless]
                    [-Prefix DIR] [-BaseUrl URL] [-DryRun] [-Yes] [-Help]
                    [-TrustedHome REPO] [-EnrollHome ADDRESS -Pin FINGERPRINT]
 -TrustedHome authorizes account inheritance, executable hooks and coding tool installs.
 Installs DIR\bin\orbist.exe under %LOCALAPPDATA%\Orbist by default.
-Alpha requires -Version vX.Y.Z or vX.Y.Z-alpha.N. -Yes skips confirmation. Use a releases base URL
+Nightly also accepts stable releases. Pin a tag with -Version. -Yes skips confirmation.
+Use a mirror base URL
 or set ORBIST_MANIFEST_URL to a trusted manifest.
 '@
     return
 }
 $Channel = $Channel.ToLowerInvariant()
-if ($Channel -eq 'alpha' -and !$Version) { throw 'Alpha requires -Version vX.Y.Z' }
-$release = 'latest/download'
-$pattern = '^v[0-9]+\.[0-9]+\.[0-9]+'
-if ($Channel -eq 'alpha') { $pattern += '(-alpha\.[0-9]+)?' }
-$pattern += '\z'
+if ($Channel -eq 'alpha') { $Channel = 'nightly' }
+$stable = '^v[0-9]+\.[0-9]+\.[0-9]+'
+$prerelease = '(-nightly\.[0-9]{8}\.[0-9]+|-alpha\.[0-9]+)'
 if ($Version) {
-    if ($Version -cnotmatch $pattern) { throw 'Expected -Version vX.Y.Z' }
+    $pattern = $stable
+    if ($Channel -eq 'nightly') { $pattern += "${prerelease}?" }
+    if ($Version -cnotmatch ($pattern + '\z')) { throw "Invalid version for $Channel" }
+    if (!$BaseUrl) { $BaseUrl = 'https://github.com/orbister/orbist/releases' }
     $release = "download/$Version"
+} else {
+    if (!$BaseUrl) { $BaseUrl = 'https://orbister.github.io/orbist' }
+    $release = "updates/$Channel"
 }
 $cpu = $env:ORBIST_INSTALL_ARCH
 if (!$cpu) { $cpu = $env:PROCESSOR_ARCHITEW6432 }
@@ -65,7 +70,14 @@ function Get-ReleaseFile([uri]$Url, [string]$Destination) {
     }
 }
 
-$guidance = 'Foundation has no published binary yet. Run git clone https://github.com/datamonsterr/orbist.git then cd orbist and cargo build --workspace to build the Rust libraries.'
+function Confirm-Signature([string]$Url, [string]$Path) {
+    if (!$env:ORBIST_UPDATE_KEY) { return }
+    Get-ReleaseFile "$Url.minisig" "$Path.minisig"
+    & minisign -Vm $Path -P $env:ORBIST_UPDATE_KEY
+    if ($LASTEXITCODE) { throw 'Signature verification failed' }
+}
+
+$guidance = 'Foundation has no published binary yet. Run git clone https://github.com/orbister/orbist.git then cd orbist and cargo build --workspace to build the Rust libraries.'
 $work = Join-Path ([IO.Path]::GetTempPath()) ([IO.Path]::GetRandomFileName())
 $null = New-Item -ItemType Directory -Path $work
 $json = Join-Path $work 'manifest.json'
@@ -75,10 +87,17 @@ $protocol = [Net.ServicePointManager]::SecurityProtocol
 try {
     [Net.ServicePointManager]::SecurityProtocol = $protocol -bor [Net.SecurityProtocolType]::Tls12
     try { Get-ReleaseFile $manifest $json } catch { throw "Manifest unavailable. $guidance $_" }
+    Confirm-Signature $manifest $json
     $data = Get-Content -LiteralPath $json -Raw -Encoding UTF8 | ConvertFrom-Json
+    $pattern = $stable
+    if ($Channel -eq 'nightly' -and $data.channel -cin 'nightly', 'alpha') {
+        $pattern += $prerelease
+    } elseif ($data.channel -cne 'stable') {
+        throw 'Unexpected manifest schema, channel or version'
+    }
     if (($data.schemaVersion -isnot [int] -and $data.schemaVersion -isnot [long]) -or
-        $data.schemaVersion -ne 1 -or $data.channel -isnot [string] -or $data.channel -cne $Channel -or
-        $data.version -isnot [string] -or $data.version -cnotmatch $pattern -or
+        $data.schemaVersion -ne 1 -or $data.channel -isnot [string] -or
+        $data.version -isnot [string] -or $data.version -cnotmatch ($pattern + '\z') -or
         ($Version -and $data.version -cne $Version) -or $data.artifacts -isnot [array]) {
         throw 'Unexpected manifest schema, channel or version'
     }
@@ -104,6 +123,8 @@ try {
     if ($hash -ne $item.sha256) {
         throw 'SHA256 mismatch. Refusing to extract.'
     }
+
+    Confirm-Signature $item.url $archive
 
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $zip = [IO.Compression.ZipFile]::OpenRead($archive)

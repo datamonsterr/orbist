@@ -402,6 +402,34 @@ impl<R: Route> KeyedTransport<R> {
             .map_err(|_| NetError::TimedOut)?
     }
 
+    /// Pairing only. Authenticate the presented key before trusting any frames.
+    pub async fn dial_for_pairing(
+        &self,
+        address: SocketAddr,
+    ) -> Result<FramedConnection<Stream>, NetError> {
+        orbist_trace::skip!("The pairing exchange authenticates this provisional TLS peer");
+        let handshake = async {
+            let stream = self.route.open(address).await?;
+            let name = hello_name(&self.identity.device_name)?;
+            let stream = self.connector.connect(name, stream).await?;
+            let certificate = stream
+                .get_ref()
+                .1
+                .peer_certificates()
+                .and_then(<[CertificateDer<'_>]>::first)
+                .ok_or(NetError::UnknownPeer(address))?;
+            let peer = PeerIdentity {
+                node_key: NodeKey(fingerprint_of(certificate)?),
+                tailnet_id: TailnetId("unverified".to_owned()),
+                device_name: String::new(),
+            };
+            Ok(FramedConnection::new(peer, Box::new(stream) as Stream))
+        };
+        timeout(self.patience, handshake)
+            .await
+            .map_err(|_| NetError::TimedOut)?
+    }
+
     pub async fn accept_unverified(&self) -> Result<FramedConnection<Stream>, NetError> {
         orbist_trace::skip!(
             "KeyedTransport < R >::accept_unverified is a deterministic or low-level step of the keyed transport wrapper and its owning caller records the resulting state change"

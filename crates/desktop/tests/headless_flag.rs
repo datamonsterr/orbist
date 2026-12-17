@@ -49,6 +49,7 @@ fn help_advertises_debug_and_headless() {
     assert!(text.contains("--version"), "{text}");
     assert!(text.contains("--snapshot"), "{text}");
     assert!(text.contains("orbist --headless --help"), "{text}");
+    assert!(text.contains("orbist worker --join <code>"), "{text}");
 }
 
 #[test]

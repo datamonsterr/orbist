@@ -594,6 +594,7 @@ fn keyed_home(dir: &Path) -> anyhow::Result<(Running, String)> {
         .args(["--offer", "box=worker"]);
     let home = start(command);
     let token = home.line_starting("offer box ");
+    home.line_starting("listening ");
     Ok((home, token))
 }
 
@@ -1050,5 +1051,58 @@ fn installer_checks_the_home_tls_pin_before_saving_or_applying() -> anyhow::Resu
         .env("ORBIST_TEST_PIN", pin)
         .status()?;
     assert!(status.success(), "installer TLS check failed with {status}");
+    Ok(())
+}
+
+#[test]
+fn live_lan_codes_pair_two_workers_once_without_offer_secrets_in_argv() -> anyhow::Result<()> {
+    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+    let dir = tempfile::tempdir()?;
+    let mut command = headless();
+    command
+        .args([
+            "coordinator",
+            "--node",
+            "lan",
+            "--name",
+            "desk",
+            "--port",
+            "0",
+            "--state",
+        ])
+        .arg(dir.path().join("desk"))
+        .arg("--confine-programs")
+        .arg(dir.path());
+    let home = start(command);
+    home.line_starting("listening ");
+    let run = |name: &str, code: &str| -> anyhow::Result<Output> {
+        let mut worker = headless();
+        worker.args(["worker", "--join", code]);
+        let argv: Vec<_> = worker.get_args().collect();
+        assert_eq!(argv, ["worker", "--join", code]);
+        // Only the random code, port and loopback IP fit here, never a serialized offer.
+        let payload = URL_SAFE_NO_PAD.decode(code.strip_prefix("L.").unwrap())?;
+        assert_eq!(payload.len(), 22);
+        assert_eq!(payload[18..], [127, 0, 0, 1]);
+        assert!(code.parse::<orbist_protocol::PairingOffer>().is_err());
+        Ok(worker
+            .args(["--once", "--state"])
+            .arg(dir.path().join(name))
+            .arg("--confine-programs")
+            .arg(dir.path())
+            .output()?)
+    };
+    for name in ["one", "two"] {
+        home.line_starting("████");
+        let code = home.line_starting("orbist worker --join ");
+        let output = run(name, &code)?;
+        assert!(output.status.success(), "{output:?}");
+        assert!(String::from_utf8_lossy(&output.stdout).contains("enrolled"));
+        assert_eq!(warnings(&output), 0);
+        assert!(home.line_starting("session worker-").ends_with(": ok"));
+        let replay = run("thief", &code)?;
+        assert!(!replay.status.success());
+        assert!(String::from_utf8_lossy(&replay.stderr).contains("used pairing code"));
+    }
     Ok(())
 }

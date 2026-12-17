@@ -9,7 +9,7 @@ use super::Shell;
 use super::boards::{self, Head};
 use super::common::{button, control, dot, heading, icon, keycap, mono, size_of};
 use crate::keys::Command;
-use crate::keys::{Keymap, labelled};
+use crate::keys::labelled;
 use crate::pages::{Intent, SettingsTab};
 use crate::settings::{Control, SettingsRow};
 use crate::theme;
@@ -453,7 +453,7 @@ fn talk_row() -> gpui::Stateful<gpui::Div> {
         )
 }
 
-fn key_actions(command: Command, cx: &mut Context<Shell>) -> gpui::Div {
+fn key_actions(shell: &Shell, command: Command, cx: &mut Context<Shell>) -> gpui::Div {
     let act = |id: &'static str, name: &str| {
         button((id, command as usize), labelled(name, command.name()))
             .h(px(26.0))
@@ -462,25 +462,13 @@ fn key_actions(command: Command, cx: &mut Context<Shell>) -> gpui::Div {
             .border_color(theme::hairline_strong())
             .text_size(size_of(12.0))
     };
-    let scope = |text: &str, current: bool| {
-        div()
-            .px(px(8.0))
-            .h(px(22.0))
-            .flex()
-            .items_center()
-            .rounded(px(6.0))
-            .text_size(size_of(11.5))
-            .bg(if current {
-                theme::hover()
-            } else {
-                theme::clear()
-            })
-            .text_color(if current {
-                theme::text()
-            } else {
-                theme::idle()
-            })
-            .child(text.to_owned())
+    orbist_trace::skip!("Render scope without recording shortcuts");
+    let scope = if shell.keymap.keystroke(command).is_none() {
+        tr!("unbound")
+    } else if shell.keymap.while_typing(command) {
+        tr!("Also while typing")
+    } else {
+        tr!("When not typing")
     };
     div()
         .flex()
@@ -512,24 +500,23 @@ fn key_actions(command: Command, cx: &mut Context<Shell>) -> gpui::Div {
             act("reset", tr!("Reset"))
                 .child(tr!("Reset").to_owned())
                 .on_click(cx.listener(move |shell, _, window, cx| {
-                    let _always_resets = shell.reset_key(command, window, cx);
+                    let _collision_is_shown = shell.reset_key(command, window, cx);
                 })),
         )
         .child(div().flex_1())
         .child(
-            control("where", Role::Group, tr!("Where it works: Anywhere"))
-                .flex()
-                .gap(px(2.0))
-                .p(px(2.0))
-                .rounded(px(8.0))
-                .border_1()
-                .border_color(theme::hairline())
-                .child(scope(tr!("Anywhere"), true))
-                .child(scope(tr!("When not typing"), false)),
+            control(
+                "where",
+                Role::Label,
+                tr!("Where it works: {scope}", scope = scope),
+            )
+            .text_size(size_of(12.0))
+            .child(scope),
         )
 }
 
 fn key_row(shell: &Shell, command: Command, cx: &mut Context<Shell>) -> gpui::Div {
+    orbist_trace::skip!("Render a shortcut row without exposing its binding");
     let chosen = shell.views.key_row == command;
     let cap = if shell.recording == Some(command) {
         tr!("press keys").to_owned()
@@ -562,6 +549,7 @@ fn key_row(shell: &Shell, command: Command, cx: &mut Context<Shell>) -> gpui::Di
     )
     .child(keycap(cap))
     .on_click(cx.listener(move |shell, _, _, cx| {
+        shell.recording = None;
         shell.views.key_row = command;
         cx.notify();
     }));
@@ -569,7 +557,7 @@ fn key_row(shell: &Shell, command: Command, cx: &mut Context<Shell>) -> gpui::Di
         .flex()
         .flex_col()
         .child(row)
-        .children(chosen.then(|| key_actions(command, cx)))
+        .children(chosen.then(|| key_actions(shell, command, cx)))
 }
 
 fn key_tools() -> gpui::Div {
@@ -638,6 +626,9 @@ fn key_tools() -> gpui::Div {
 }
 
 fn keyboard(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Static platform availability and shortcut rows");
+    let availability =
+        tr!("Showing cards over other apps is unavailable. Shortcuts work only in Orbist.");
     let groups = KEY_GROUPS.map(|(name, commands)| {
         let shown = crate::locale::shown(name);
         let rows: Vec<_> = commands
@@ -675,10 +666,10 @@ fn keyboard(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                 .px(px(4.0))
                 .child(heading(tr!("Keys")))
                 .child(
-                    control("scope", Role::Label, crate::locale::shown(Keymap::SCOPE))
+                    control("scope", Role::Label, availability)
                         .text_size(size_of(12.0))
                         .text_color(theme::quiet())
-                        .child(crate::locale::shown(Keymap::SCOPE)),
+                        .child(availability),
                 ),
         )
         .children(shell.collision.clone().map(|text| {

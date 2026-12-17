@@ -24,6 +24,20 @@ def settings(page):
     page.click('[data-settings-page="models"]')
 
 
+def keyboard(page):
+    page.fill("#composer", "Recall a sent task")
+    page.press("#composer", "Enter")
+    page.fill("#composer", "Draft")
+    page.press("#composer", "ArrowUp")
+    expect(page.locator("#composer")).to_have_value("Recall a sent task")
+    page.press("#composer", "ArrowDown")
+    expect(page.locator("#composer")).to_have_value("Draft")
+    page.click("#open-settings")
+    page.click('[data-settings-page="keyboard"]')
+    expect(page.get_by_text("Reset zoom", exact=True)).to_be_visible()
+    expect(page.get_by_text("Showing cards over other apps is unavailable.", exact=False)).to_be_visible()
+
+
 def legacy(page):
     page.evaluate("""() => {
         const key = 'orbist-design-reference-v1';
@@ -264,7 +278,7 @@ def participation(page):
 if __name__ == "__main__":
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=which("chromium"))
-        for journey in (legacy, managed_limits, configuration, preferences, move, stop, devices, approval, participation):
+        for journey in (keyboard, legacy, managed_limits, configuration, preferences, move, stop, devices, approval, participation):
             errors = []
             page = start(browser, errors)
             try:

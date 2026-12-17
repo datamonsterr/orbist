@@ -269,6 +269,15 @@ pub struct Unsent {
 }
 
 pub trait Workspace {
+    fn keymap(&self) -> crate::keys::Keymap {
+        orbist_trace::skip!("Fixture workspaces start with default shortcuts");
+        crate::keys::Keymap::default()
+    }
+
+    fn save_keymap(&self, _keymap: &crate::keys::Keymap) {
+        orbist_trace::skip!("Fixture workspaces keep shortcuts in the window");
+    }
+
     fn first_mates(&self) -> &[FirstMate];
     fn quotas(&self) -> &[Quota];
     fn computer(&self) -> &str;

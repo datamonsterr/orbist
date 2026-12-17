@@ -6,6 +6,7 @@ use crate::sources::{Appearance, PanelEntry, default_panels};
 #[serde(default)]
 #[allow(clippy::struct_excessive_bools)]
 pub struct Prefs {
+    pub keymap: crate::keys::Keymap,
     pub first_run_done: bool,
     pub updates: crate::updates::Preferences,
     pub recent: Vec<String>,
@@ -25,6 +26,7 @@ impl Default for Prefs {
     fn default() -> Self {
         orbist_trace::skip!("Default local preferences contain no user actions");
         Self {
+            keymap: crate::keys::Keymap::default(),
             first_run_done: false,
             updates: crate::updates::Preferences::default(),
             recent: Vec::new(),
@@ -57,5 +59,29 @@ impl Default for Prefs {
             summarize: 0,
             reporting: false,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Prefs;
+    use crate::keys::Command;
+
+    #[test]
+    fn older_preferences_keep_unrelated_settings() -> serde_json::Result<()> {
+        let old: Prefs = serde_json::from_str(r#"{"volume":21}"#)?;
+        assert_eq!(old.volume, 21);
+        assert!(!old.keymap.changed(Command::Search));
+        let saved: Prefs = serde_json::from_str(
+            r#"{"volume":22,"keymap":{"Future":null,"Search":"alt-y","Board":null,"Cards":42}}"#,
+        )?;
+        assert_eq!(saved.volume, 22);
+        assert_eq!(
+            saved.keymap.keystroke(Command::Search).as_deref(),
+            Some("alt-y")
+        );
+        assert_eq!(saved.keymap.keystroke(Command::Board), None);
+        assert!(!saved.keymap.changed(Command::Cards));
+        Ok(())
     }
 }

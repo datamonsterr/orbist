@@ -134,6 +134,7 @@ async fn upgrade_running_assignment_and_setting() -> Result<(), Box<dyn std::err
         setting.value["value"] = format!("pinned:{version}").into();
         Ok(rows)
     }
+    const NEXT: &[Migration] = &[MIGRATIONS[0], upgrade];
 
     let disk = disk::Disk::new("i08-running-upgrade")?;
     let path = disk.store();
@@ -150,7 +151,6 @@ async fn upgrade_running_assignment_and_setting() -> Result<(), Box<dyn std::err
     let mut store = Store::open(&path)?;
     execution::edit_setting(&mut store, "tool", 0, "v2")?;
     drop(store);
-    const NEXT: &[Migration] = &[MIGRATIONS[0], upgrade];
     for _ in 0..2 {
         let store = Store::open_with(&path, NEXT)?;
         let setting = execution::setting(&store, "tool")?;

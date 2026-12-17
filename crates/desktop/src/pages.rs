@@ -440,6 +440,7 @@ fn change_project(
     }
 }
 
+#[allow(clippy::too_many_lines)]
 pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageState) -> Effect {
     orbist_trace::skip!("Pure page-state reducer for view navigation");
     toggle_menu(intent, state);

@@ -717,6 +717,7 @@ fn header(cx: &mut Context<Shell>) -> TitleBar {
     )
 }
 
+#[allow(clippy::too_many_lines)]
 fn destructive_confirmation(
     prompt: &crate::pages::DestructivePrompt,
     cx: &mut Context<Shell>,

@@ -1882,6 +1882,7 @@ impl Shell {
 }
 
 impl Render for Shell {
+    #[allow(clippy::too_many_lines)]
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         orbist_trace::skip!(
             "Per-frame UI render; interactive actions record their own transitions"

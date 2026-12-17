@@ -119,11 +119,11 @@ fn export_retain_and_reset_require_explicit_scope_and_confirmation() {
     };
     assert_eq!(exported["schema"], orbist_store::CURRENT_SCHEMA);
     let exported_rows = exported["records"].as_array().unwrap();
-    assert!(!exported_rows.is_empty());
+    assert_ne!(exported_rows.as_slice(), []);
     assert!(exported_rows.iter().all(|row| row["scope"] == "engine"));
 
     let before = records(&mut client, "engine");
-    assert!(!before.is_empty());
+    assert_ne!(before, [] as [Value; 0]);
 
     let LocalReply::Output(preview) = client.call(&LocalRequest::PreviewRetain {
         scope: "engine".into(),
@@ -161,5 +161,5 @@ fn export_retain_and_reset_require_explicit_scope_and_confirmation() {
         }),
         LocalReply::Done
     );
-    assert!(records(&mut client, "engine").is_empty());
+    assert_eq!(records(&mut client, "engine"), [] as [Value; 0]);
 }

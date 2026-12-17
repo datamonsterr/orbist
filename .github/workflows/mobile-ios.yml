@@ -4,7 +4,7 @@ run-name: "${{ github.event_name == 'pull_request' && format('PR #{0} {1}', gith
 
 on:
   pull_request:
-    paths:
+    paths: &ios
       - 'ios/Infinitary/**'
       - 'scripts/ci-ios-device'
       - 'Cargo.toml'
@@ -37,23 +37,7 @@ on:
       - '.github/workflows/mobile-ios.yml'
   push:
     branches: [main]
-    paths:
-      - 'ios/Infinitary/**'
-      - 'scripts/ci-ios-device'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - '.cargo/**'
-      - 'rust-toolchain.toml'
-      - 'crates/*/Cargo.toml'
-      - 'crates/mobile/src/**'
-      - 'crates/trace/src/**'
-      - 'crates/*/build.rs'
-      - 'scripts/ci-rust/**'
-      - 'scripts/mobile_reuse.py'
-      - 'scripts/ci-go/**'
-      - 'scripts/test-ios-phone'
-      - 'scripts/build-phone-tailscale.sh'
-      - '.github/workflows/mobile-ios.yml'
+    paths: *ios
     tags: ['ios-v*']
   workflow_dispatch:
 
@@ -85,8 +69,8 @@ jobs:
           BEFORE: ${{ github.event.before }}
         run: |
           # Main owns cache writes. Seed changed dependencies and build settings.
-          if git diff --quiet "$BEFORE" HEAD -- Cargo.lock rust-toolchain.toml scripts/ci-* scripts/mobile_reuse.py \
-              .github/workflows/mobile-ios.yml ios/Infinitary scripts/build-phone-tailscale.sh scripts/ci-ios-device scripts/test-ios-phone; then
+          if git diff --quiet "$BEFORE" HEAD -- Cargo.toml Cargo.lock crates/*/Cargo.toml .cargo rust-toolchain.toml scripts/ci-* scripts/mobile_reuse.py \
+              .github/workflows/mobile-ios.yml ios/Infinitary scripts/build-phone-tailscale.sh scripts/test-ios-*; then
             python3 scripts/mobile_reuse.py ios >> "$GITHUB_OUTPUT"
           fi
 
@@ -143,9 +127,14 @@ jobs:
         shell: python3 {0}
         run: |
           import hashlib, json, os, pathlib, subprocess
-          device = os.environ["GITHUB_JOB"] == "device"
-          source = pathlib.Path("ios/Infinitary" if device else "ios/Infinitary/InfinitaryKit")
-          build = pathlib.Path(os.environ["RUNNER_TEMP"]) / "DerivedData" if device else source / ".build"
+          job = os.environ["GITHUB_JOB"]
+          source = pathlib.Path("ios/Infinitary")
+          if job == "host":
+              source /= "InfinitaryKit"
+              build = source / ".build"
+          else:
+              directory = "DerivedData-simulator-tests" if job == "simulator" else "DerivedData"
+              build = pathlib.Path(os.environ["RUNNER_TEMP"]) / directory
           build.mkdir(exist_ok=True)
           manifest = build / "checkout-times.json"
           previous = json.loads(manifest.read_text()) if manifest.exists() else {}
@@ -164,31 +153,28 @@ jobs:
       - uses: ./scripts/ci-rust
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          shared-key: ios-host-headless-v1
           cache-bin: false
           save-if: ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.head_ref == 'datamonsterr/ci-under-5m') }}
-      - name: Build phone host with the repository Rust toolchain
-        run: cargo build --locked -p orbist-mobile --target-dir target
+      - name: Build phone and coordinator hosts
+        env:
+          CARGO_PROFILE_DEV_DEBUG: '0'
+          CARGO_INCREMENTAL: '0'
+        run: |
+          packages=(-p orbist-mobile)
+          if [[ "$GITHUB_EVENT_NAME" == pull_request || ( "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_TYPE" == branch ) ]]; then
+            packages+=(-p orbist-headless)
+          fi
+          cargo build --locked "${packages[@]}" --target-dir target
       - name: Test InfinitaryKit on macOS
         env:
           ORBIST_PHONE_HOST: ${{ github.workspace }}/target/debug/orbist-mobile
         run: scripts/test-ios-phone --all
       - name: Test InfinitaryKit against private coordinator
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type == 'branch')
         env:
           ORBIST_HEADLESS: ${{ github.workspace }}/target/debug/orbist-headless
-        run: |
-          cargo build --locked -p orbist-headless --target-dir target
-          scripts/test-ios-coordinator
-      - &packages
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        id: packages
-        if: github.event_name == 'pull_request' || github.job == 'device'
-        with:
-          path: ${{ runner.temp }}/SourcePackages
-          key: xcode-packages-${{ runner.arch }}-${{ steps.toolchain.outputs.id }}-${{ hashFiles('ios/**/Package.resolved', 'ios/**/Package.swift') }}
-      - name: Test InfinitaryUI on iOS Simulator
-        if: github.event_name == 'pull_request'
-        run: scripts/test-ios-workspace
+        run: scripts/test-ios-coordinator --skip-build
       - name: Exclude the Swift index from the build cache
         if: ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.head_ref == 'datamonsterr/ci-under-5m') && steps.swiftpm.outputs.cache-hit != 'true'
         working-directory: ios/Infinitary/InfinitaryKit/.build/debug
@@ -199,12 +185,58 @@ jobs:
           path: ios/Infinitary/InfinitaryKit/.build
           key: ${{ steps.swiftpm.outputs.cache-primary-key }}
 
-  device:
+  simulator:
     needs: reuse
-    if: >-
+    if: &verify >-
       !cancelled() && needs.reuse.outputs.verified != 'true' &&
       ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) ||
        (github.event_name == 'push' && github.ref_type == 'branch'))
+    runs-on: xcode-27
+    timeout-minutes: 60
+    env: *xcode
+    steps:
+      - *checkout
+      - name: Start simulator while restoring Xcode caches
+        id: simulator
+        run: |
+          udid=$(scripts/test-ios-workspace --select)
+          sdk=$(xcrun --sdk iphonesimulator --show-sdk-build-version)
+          echo "udid=${udid:?No available iPhone simulator}" >> "$GITHUB_OUTPUT"
+          echo "sdk=${sdk:?}" >> "$GITHUB_OUTPUT"
+          # bootstatus -b below also handles devices that were already booted.
+          xcrun simctl boot "$udid" || echo "Will retry during simulator warm-up"
+      - *toolchain
+      - &packages
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        id: packages
+        if: github.job != 'device-after-host'
+        with:
+          path: ${{ runner.temp }}/SourcePackages
+          key: xcode-packages-${{ runner.arch }}-${{ steps.toolchain.outputs.id }}-${{ hashFiles('ios/**/Package.resolved', 'ios/**/Package.swift') }}
+      # Keep a single incremental baseline per simulator SDK and build configuration.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        id: derived
+        with:
+          path: ${{ runner.temp }}/DerivedData-simulator-tests
+          key: simulator-${{ runner.arch }}-${{ steps.toolchain.outputs.id }}-${{ steps.simulator.outputs.sdk }}-${{ hashFiles('ios/**/Package.resolved', 'ios/**/Package.swift', 'ios/**/*.xcodeproj/project.pbxproj', 'ios/**/*.xcscheme', 'ios/Infinitary/SimulatorTests.xcconfig', 'scripts/test-ios-workspace') }}
+      - *timestamps
+      - name: Test InfinitaryUI on iOS Simulator
+        env:
+          SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
+        run: scripts/test-ios-workspace
+      - name: Exclude simulator results and indexes
+        if: &save-simulator ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.head_ref == 'datamonsterr/ci-under-5m') && steps.derived.outputs.cache-hit != 'true'
+        working-directory: ${{ runner.temp }}/DerivedData-simulator-tests
+        run: rm -rf Index.noindex Logs
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        if: *save-simulator
+        with:
+          path: ${{ runner.temp }}/DerivedData-simulator-tests
+          key: ${{ steps.derived.outputs.cache-primary-key }}
+
+  device:
+    needs: reuse
+    if: *verify
     runs-on: xcode-27
     timeout-minutes: 60
     env: *xcode
@@ -283,9 +315,14 @@ jobs:
 
   ios:
     if: always() && needs.reuse.outputs.verified != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-    needs: [reuse, host, device, device-after-host]
+    needs: [reuse, host, simulator, device, device-after-host]
     runs-on: ubuntu-24.04
     steps:
       - run: |
           test "${{ needs.host.result }}" = success
-          test "${{ needs.device.result == 'skipped' && needs.device-after-host.result || needs.device.result }}" = success
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch || "$GITHUB_REF_TYPE" == tag ]]; then
+            test "${{ needs.device-after-host.result }}" = success
+          else
+            test "${{ needs.simulator.result }}" = success
+            test "${{ needs.device.result }}" = success
+          fi

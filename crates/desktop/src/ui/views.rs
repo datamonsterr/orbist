@@ -608,6 +608,44 @@ pub fn notices(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
     )
 }
 
+fn recovery_facts(recovery: &crate::model::StoreRecovery) -> AnyElement {
+    orbist_trace::skip!("Renders static store recovery facts without mutating state");
+    let fact_row = |id: &'static str, label: &'static str, value: String| {
+        control(id, Role::Label, format!("{label}: {value}"))
+            .flex()
+            .justify_between()
+            .gap(px(16.0))
+            .py(px(6.0))
+            .text_size(size_of(13.0))
+            .child(div().text_color(theme::muted()).child(label))
+            .child(div().text_color(theme::text()).child(value))
+    };
+    div()
+        .flex()
+        .flex_col()
+        .p(px(12.0))
+        .rounded(px(10.0))
+        .border_1()
+        .border_color(theme::hairline())
+        .bg(theme::raised())
+        .child(fact_row(
+            "store-recovery-reason",
+            tr!("Reason"),
+            recovery.detail.clone(),
+        ))
+        .child(fact_row(
+            "store-recovery-path",
+            tr!("Original data"),
+            recovery.preserved.clone(),
+        ))
+        .child(fact_row(
+            "store-recovery-starts",
+            tr!("Starts"),
+            tr!("Local and remote starts held").to_owned(),
+        ))
+        .into_any_element()
+}
+
 pub fn store_recovery(
     shell: &Shell,
     recovery: &crate::model::StoreRecovery,
@@ -622,16 +660,6 @@ pub fn store_recovery(
     let lead = tr!(
         "Your original files were left unchanged. Local and remote starts are held until recovery finishes."
     );
-    let fact_row = |id: &'static str, label: &'static str, value: String| {
-        control(id, Role::Label, format!("{label}: {value}"))
-            .flex()
-            .justify_between()
-            .gap(px(16.0))
-            .py(px(6.0))
-            .text_size(size_of(13.0))
-            .child(div().text_color(theme::muted()).child(label))
-            .child(div().text_color(theme::text()).child(value))
-    };
     let mut card = div()
         .w(px(560.0))
         .max_w_full()
@@ -655,31 +683,7 @@ pub fn store_recovery(
                 .text_color(theme::muted())
                 .child(lead),
         )
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .p(px(12.0))
-                .rounded(px(10.0))
-                .border_1()
-                .border_color(theme::hairline())
-                .bg(theme::raised())
-                .child(fact_row(
-                    "store-recovery-reason",
-                    tr!("Reason"),
-                    recovery.detail.clone(),
-                ))
-                .child(fact_row(
-                    "store-recovery-path",
-                    tr!("Original data"),
-                    recovery.preserved.clone(),
-                ))
-                .child(fact_row(
-                    "store-recovery-starts",
-                    tr!("Starts"),
-                    tr!("Local and remote starts held").to_owned(),
-                )),
-        );
+        .child(recovery_facts(recovery));
     if shell.pages.recovery_guide {
         let guide = tr!(
             "Open this folder with a compatible Orbist build, or restore a known-good backup before retrying."

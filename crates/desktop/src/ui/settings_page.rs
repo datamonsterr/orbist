@@ -192,6 +192,7 @@ fn switch(label: &str, on: bool) -> AnyElement {
 }
 
 fn control_of(row: &SettingsRow, cx: &mut Context<Shell>) -> Vec<AnyElement> {
+    orbist_trace::skip!("Renders a settings row control; click handlers dispatch traced intents");
     let text = |value: &str| mono(value.to_owned(), 12.0).text_color(theme::muted());
     match &row.control {
         Control::Switch(on) => vec![switch(&row.label, *on)],
@@ -287,6 +288,7 @@ fn control_of(row: &SettingsRow, cx: &mut Context<Shell>) -> Vec<AnyElement> {
 }
 
 fn setting(row: &SettingsRow, first: bool, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Renders a single settings row without mutating state");
     let danger = matches!(row.control, Control::Button { danger: true, .. });
     let mut line = div()
         .flex()
@@ -773,7 +775,10 @@ fn destructive_confirmation(
                 .text_color(theme::muted())
                 .child(kept_line),
         );
-    if let crate::pages::DestructivePrompt::Purge { preview: Some(count) } = prompt {
+    if let crate::pages::DestructivePrompt::Purge {
+        preview: Some(count),
+    } = prompt
+    {
         let preview_line = tr!("Records to remove: {count}", count = count);
         panel = panel.child(
             control("destructive-preview", Role::Label, preview_line.clone())

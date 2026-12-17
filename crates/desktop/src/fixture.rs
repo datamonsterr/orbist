@@ -387,6 +387,7 @@ fn general() -> Vec<SettingsSection> {
 impl FixtureWorkspace {
     #[must_use]
     pub fn sample() -> Self {
+        orbist_trace::skip!("Builds an in-memory fixture workspace without runtime transitions");
         let quota = |provider, used_percent| Quota {
             provider,
             used_percent: Some(used_percent),

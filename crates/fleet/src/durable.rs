@@ -1,4 +1,6 @@
-use orbist_store::{CURRENT_SCHEMA, Change, Confirmation, Export, Record, Scope, Store, StoreError};
+use orbist_store::{
+    CURRENT_SCHEMA, Change, Confirmation, Export, Record, Scope, Store, StoreError,
+};
 use serde::{Serialize, de::DeserializeOwned};
 
 use crate::{Follower, Link, ReplicaError};

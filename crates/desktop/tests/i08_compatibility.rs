@@ -123,18 +123,19 @@ fn live_newer_store_shows_recovery_and_holds_work(cx: &mut TestAppContext) {
 
     use orbist_desktop::live::{Home, LiveWorkspace, service};
     use orbist_desktop::model::Workspace;
-    use orbist_store::{MIGRATIONS, Record, Store};
+    use orbist_store::{MIGRATIONS, Migration, Record, Store};
 
     #[allow(clippy::unnecessary_wraps)]
     fn future_schema(rows: Vec<Record>) -> Result<Vec<Record>, String> {
         Ok(rows)
     }
+    const FUTURE: &[Migration] = &[MIGRATIONS[0], future_schema];
 
     let dir = tempfile::tempdir().expect("temp dir");
     let data = dir.path().join("data");
     std::fs::create_dir_all(&data).expect("data dir");
     let store_path = data.join("orbist.redb");
-    drop(Store::open_with(&store_path, &[MIGRATIONS[0], future_schema]).expect("newer store"));
+    drop(Store::open_with(&store_path, FUTURE).expect("newer store"));
     let before = std::fs::read(&store_path).expect("original bytes");
 
     let folder = data.clone();

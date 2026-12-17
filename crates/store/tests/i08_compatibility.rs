@@ -1,4 +1,6 @@
-use orbist_store::{CURRENT_SCHEMA, Change, Confirmation, MIGRATIONS, Record, Scope, Store, StoreError};
+use orbist_store::{
+    CURRENT_SCHEMA, Change, Confirmation, MIGRATIONS, Migration, Record, Scope, Store, StoreError,
+};
 use serde_json::json;
 use std::{fs, path::Path, process::Command};
 use tempfile::tempdir;
@@ -100,6 +102,8 @@ fn skip_legacy_stores() -> Result {
     Ok(())
 }
 
+const NEXT_UPGRADE: &[Migration] = &[MIGRATIONS[0], upgrade];
+
 #[test]
 fn migrate_orbist_links() -> Result {
     let dir = tempdir()?;
@@ -109,7 +113,8 @@ fn migrate_orbist_links() -> Result {
     let mut expected = Store::open_with(&path, &[])?.export(&scopes)?;
     expected.schema = CURRENT_SCHEMA;
     expected.records[0].value = json!({"revision":3,"tool":"old"});
-    expected.records[1].value = json!({"worktree":"tree-1","credential":"ref-1","status":"running"});
+    expected.records[1].value =
+        json!({"worktree":"tree-1","credential":"ref-1","status":"running"});
     for _ in 0..2 {
         assert_eq!(Store::open(&path)?.export(&scopes)?, expected);
     }
@@ -135,15 +140,16 @@ fn child(test: &str, path: &Path, phase: &str) -> Result {
 
 #[test]
 fn interrupt_migration() -> Result {
+    const CRASH_DURING: &[Migration] = &[MIGRATIONS[0], |_| std::process::exit(73)];
     if let Some(path) = std::env::var_os("ORBIST_CHILD_PATH") {
         let path = Path::new(&path);
         match std::env::var("ORBIST_PHASE")?.as_str() {
             "before" => std::process::exit(73),
             "during" => {
-                Store::open_with(path, &[MIGRATIONS[0], |_| std::process::exit(73)])?;
+                Store::open_with(path, CRASH_DURING)?;
             }
             _ => {
-                let _store = Store::open_with(path, &[MIGRATIONS[0], upgrade])?;
+                let _store = Store::open_with(path, NEXT_UPGRADE)?;
                 std::process::exit(73)
             }
         }
@@ -160,8 +166,8 @@ fn interrupt_migration() -> Result {
     assert!(dir.path().join("db.migrating").exists());
     fs::write(dir.path().join("db.migrating"), &before[..before.len() / 2])?;
     child("interrupt_migration", &path, "after")?;
-    let export = Store::open_with(&path, &[MIGRATIONS[0], upgrade])?
-        .export(&[Scope::Engine, Scope::Credentials])?;
+    let export =
+        Store::open_with(&path, NEXT_UPGRADE)?.export(&[Scope::Engine, Scope::Credentials])?;
     assert_eq!(export.schema, CURRENT_SCHEMA + 1);
     assert_eq!(export.records.len(), 3);
     assert_eq!(export.records[0].value["tool"], "new");
@@ -172,7 +178,7 @@ fn interrupt_migration() -> Result {
 fn protect_newer_store() -> Result {
     #[cfg(target_os = "linux")]
     if let Some(path) = std::env::var_os("ORBIST_LIMITED_STAGE") {
-        let error = Store::open_with(Path::new(&path), &[MIGRATIONS[0], upgrade])
+        let error = Store::open_with(Path::new(&path), NEXT_UPGRADE)
             .err()
             .ok_or("migration exceeded quota")?;
         assert!(matches!(&error,StoreError::Io(io) if io.kind()==std::io::ErrorKind::FileTooLarge));
@@ -200,12 +206,12 @@ fn protect_newer_store() -> Result {
     }
     fs::create_dir(dir.path().join("db.migrating"))?;
     assert!(matches!(
-        Store::open_with(&path, &[MIGRATIONS[0], upgrade]),
+        Store::open_with(&path, NEXT_UPGRADE),
         Err(StoreError::Io(_))
     ));
     assert_eq!(fs::read(&path)?, before);
     fs::remove_dir(dir.path().join("db.migrating"))?;
-    drop(Store::open_with(&path, &[MIGRATIONS[0], upgrade])?);
+    drop(Store::open_with(&path, NEXT_UPGRADE)?);
     let newer = fs::read(&path)?;
     assert!(matches!(
         Store::open(&path),
@@ -225,9 +231,17 @@ fn protect_newer_store() -> Result {
 #[test]
 fn race_upgrade_open() -> Result {
     static PATH: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
-    const NEXT_MIGRATIONS: &[orbist_store::Migration] = &[MIGRATIONS[0], upgrade];
+    const RACE_MIGRATIONS: &[Migration] = &[MIGRATIONS[0], |rows| {
+        child(
+            "race_upgrade_open",
+            PATH.get().ok_or("missing path")?,
+            "race",
+        )
+        .map_err(|e| e.to_string())?;
+        upgrade(rows)
+    }];
     if let Some(path) = std::env::var_os("ORBIST_CHILD_PATH") {
-        for migrations in [MIGRATIONS, NEXT_MIGRATIONS] {
+        for migrations in [MIGRATIONS, NEXT_UPGRADE] {
             assert!(matches!(
                 Store::open_with(Path::new(&path), migrations),
                 Err(StoreError::Locked)
@@ -239,18 +253,7 @@ fn race_upgrade_open() -> Result {
     let path = dir.path().join("db");
     seed(&path)?;
     assert!(PATH.set(path.clone()).is_ok());
-    Store::open_with(
-        &path,
-        &[MIGRATIONS[0], |rows| {
-            child(
-                "race_upgrade_open",
-                PATH.get().ok_or("missing path")?,
-                "race",
-            )
-            .map_err(|e| e.to_string())?;
-            upgrade(rows)
-        }],
-    )?;
+    Store::open_with(&path, RACE_MIGRATIONS)?;
     assert!(matches!(Store::open(&path), Err(StoreError::Newer { .. })));
     Ok(())
 }

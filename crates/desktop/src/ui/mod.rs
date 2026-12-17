@@ -1451,28 +1451,24 @@ impl Shell {
         .detach();
     }
 
-    pub(crate) fn run_setting(
+    fn handle_data_intent(
         &mut self,
         intent: &Intent,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
-        orbist_trace::event!("desktop.setting_action", "action": intent.as_ref());
-        if let Intent::Update(action) = intent {
-            self.update_action(*action, cx);
-            return;
-        }
+    ) -> bool {
+        orbist_trace::skip!("Dispatches data recovery and destructive confirmation intents");
         match intent {
             Intent::ToggleRecoveryGuide => {
                 self.pages.recovery_guide = !self.pages.recovery_guide;
                 cx.notify();
-                return;
+                true
             }
             Intent::PromptPurge => {
                 let preview = self.workspace.preview_retain("attempts", u64::MAX).ok();
                 self.pages.destructive = Some(crate::pages::DestructivePrompt::Purge { preview });
                 cx.notify();
-                return;
+                true
             }
             Intent::ConfirmPurge => {
                 match self
@@ -1487,12 +1483,12 @@ impl Shell {
                 }
                 self.refresh(window, cx);
                 cx.notify();
-                return;
+                true
             }
             Intent::PromptReset => {
                 self.pages.destructive = Some(crate::pages::DestructivePrompt::Reset);
                 cx.notify();
-                return;
+                true
             }
             Intent::ConfirmReset => {
                 let scopes: Vec<String> = [
@@ -1515,14 +1511,30 @@ impl Shell {
                 }
                 self.refresh(window, cx);
                 cx.notify();
-                return;
+                true
             }
             Intent::CancelDestructive => {
                 self.pages.destructive = None;
                 cx.notify();
-                return;
+                true
             }
-            _ => {}
+            _ => false,
+        }
+    }
+
+    pub(crate) fn run_setting(
+        &mut self,
+        intent: &Intent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        orbist_trace::event!("desktop.setting_action", "action": intent.as_ref());
+        if let Intent::Update(action) = intent {
+            self.update_action(*action, cx);
+            return;
+        }
+        if self.handle_data_intent(intent, window, cx) {
+            return;
         }
         if matches!(
             intent,
@@ -1871,6 +1883,7 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        orbist_trace::skip!("Per-frame UI render; interactive actions record their own transitions");
         let body = if let Some(recovery) = self.workspace.store_recovery() {
             views::store_recovery(self, &recovery, cx)
         } else if self.session.in_first_run() {

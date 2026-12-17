@@ -63,6 +63,7 @@ fn resource(kind: Resource) -> &'static str {
     }
 }
 fn reason(why: Reason) -> String {
+    orbist_trace::skip!("Pure display text mapping for cloud failure reasons");
     match why {
         Reason::Full(kind) => return tr!("{resource} at capacity", resource = resource(kind)),
         Reason::Offline => tr!("Offline"),

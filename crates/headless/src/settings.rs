@@ -43,16 +43,14 @@ fn export_data(home: &Coordinator, scopes: Vec<String>) -> Result<LocalReply, St
         "scopes": scopes.len(),
         "records": export.records.len()
     );
-    Ok(LocalReply::Output(serde_json::to_value(export).map_err(text)?))
+    Ok(LocalReply::Output(
+        serde_json::to_value(export).map_err(text)?,
+    ))
 }
 
-fn preview_retain(
-    home: &Coordinator,
-    scope: String,
-    older_than: u64,
-) -> Result<LocalReply, String> {
+fn preview_retain(home: &Coordinator, scope: &str, older_than: u64) -> Result<LocalReply, String> {
     orbist_trace::skip!("Read-only retention preview before destructive confirmation");
-    let decoded: Scope = decode(Value::String(scope.clone()))?;
+    let decoded: Scope = decode(Value::String(scope.to_owned()))?;
     let keys: Vec<String> = home
         .records(decoded)
         .map_err(text)?
@@ -88,11 +86,7 @@ fn confirm_retain(
     Ok(LocalReply::Output(json!({ "removed": removed })))
 }
 
-fn reset_data(
-    home: &mut Coordinator,
-    scopes: Vec<String>,
-    confirm_scopes: Vec<String>,
-) -> Outcome {
+fn reset_data(home: &mut Coordinator, scopes: Vec<String>, confirm_scopes: Vec<String>) -> Outcome {
     let scopes = decode_scopes(scopes)?;
     let confirmed: Vec<Scope> = confirm_scopes
         .into_iter()
@@ -199,40 +193,54 @@ fn follow(home: &mut Coordinator, target: NavigationTarget, task: &str, notice: 
     work::follow(home, PRINCIPAL, &link).map_err(|refusal| format!("{refusal:?}"))
 }
 
-pub(crate) fn answer(
-    home: &mut Coordinator,
-    data: &std::path::Path,
-    request: LocalRequest,
-) -> LocalReply {
-    orbist_trace::skip!("Carries the user's settings answer, which must stay out of the trace");
-    let done = match request {
-        LocalRequest::ReadSystem1 { .. } | LocalRequest::EditSystem1 { .. } => {
-            return crate::system1::settings(home, data, &request);
-        }
-        LocalRequest::Records { scope } => {
-            return records(home, scope).unwrap_or_else(|reason| LocalReply::Refused { reason });
-        }
-        LocalRequest::ExportData { scopes } => {
-            return export_data(home, scopes)
-                .unwrap_or_else(|reason| LocalReply::Refused { reason });
-        }
+fn data_reply(result: Result<LocalReply, String>) -> LocalReply {
+    orbist_trace::skip!("Pure reply wrapper; called handlers record store transitions");
+    result.unwrap_or_else(|reason| LocalReply::Refused { reason })
+}
+
+fn data_request(home: &mut Coordinator, request: LocalRequest) -> Result<LocalReply, LocalRequest> {
+    orbist_trace::skip!("Dispatches local data requests to traced handlers");
+    match request {
+        LocalRequest::Records { scope } => Ok(data_reply(records(home, scope))),
+        LocalRequest::ExportData { scopes } => Ok(data_reply(export_data(home, scopes))),
         LocalRequest::PreviewRetain { scope, older_than } => {
-            return preview_retain(home, scope, older_than)
-                .unwrap_or_else(|reason| LocalReply::Refused { reason });
+            Ok(data_reply(preview_retain(home, &scope, older_than)))
         }
         LocalRequest::ConfirmRetain {
             scope,
             older_than,
             confirm_scope,
             confirm_older_than,
-        } => {
-            return confirm_retain(home, scope, older_than, confirm_scope, confirm_older_than)
-                .unwrap_or_else(|reason| LocalReply::Refused { reason });
-        }
+        } => Ok(data_reply(confirm_retain(
+            home,
+            scope,
+            older_than,
+            confirm_scope,
+            confirm_older_than,
+        ))),
         LocalRequest::ResetData {
             scopes,
             confirm_scopes,
-        } => reset_data(home, scopes, confirm_scopes),
+        } => Ok(reset_data(home, scopes, confirm_scopes)
+            .map_or_else(|reason| LocalReply::Refused { reason }, |()| LocalReply::Done)),
+        other => Err(other),
+    }
+}
+
+pub(crate) fn answer(
+    home: &mut Coordinator,
+    data: &std::path::Path,
+    request: LocalRequest,
+) -> LocalReply {
+    orbist_trace::skip!("Carries the user's settings answer, which must stay out of the trace");
+    let request = match data_request(home, request) {
+        Ok(reply) => return reply,
+        Err(other) => other,
+    };
+    let done = match request {
+        LocalRequest::ReadSystem1 { .. } | LocalRequest::EditSystem1 { .. } => {
+            return crate::system1::settings(home, data, &request);
+        }
         LocalRequest::AddProject { folder, goal } => add_project(home, &folder, &goal),
         LocalRequest::RemoveProject { project } => {
             let id = ProjectId(project);

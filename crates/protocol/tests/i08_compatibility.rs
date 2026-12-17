@@ -308,14 +308,32 @@ fn extended_cards_preserve_baseline_tags_and_ignore_future_kinds() -> Result<(),
 }
 
 #[test]
-fn version_skew_reasons_name_both_versions_and_update_side() -> Result<(), Box<dyn std::error::Error>>
-{
+fn version_skew_reasons_name_both_versions_and_update_side()
+-> Result<(), Box<dyn std::error::Error>> {
     use orbist_protocol::{Advertisement, ProtocolError, Role, negotiate};
 
     let home = Advertisement::new(ProtocolVersion::CURRENT, &["connection"]);
-    let older_worker = Advertisement::new(ProtocolVersion { major: 15, minor: 0 }, &["connection"]);
-    let newer_worker = Advertisement::new(ProtocolVersion { major: 17, minor: 0 }, &["connection"]);
-    let older_view = Advertisement::new(ProtocolVersion { major: 15, minor: 0 }, &["connection"]);
+    let older_worker = Advertisement::new(
+        ProtocolVersion {
+            major: 15,
+            minor: 0,
+        },
+        &["connection"],
+    );
+    let newer_worker = Advertisement::new(
+        ProtocolVersion {
+            major: 17,
+            minor: 0,
+        },
+        &["connection"],
+    );
+    let older_view = Advertisement::new(
+        ProtocolVersion {
+            major: 15,
+            minor: 0,
+        },
+        &["connection"],
+    );
 
     let worker_err = negotiate(&home, &older_worker, Role::Worker)
         .err()
@@ -331,7 +349,10 @@ fn version_skew_reasons_name_both_versions_and_update_side() -> Result<(), Box<d
     let worker_msg = worker_err.to_string();
     assert!(worker_msg.contains("15"), "{worker_msg}");
     assert!(worker_msg.contains("16"), "{worker_msg}");
-    assert!(worker_msg.contains("update the remote peer"), "{worker_msg}");
+    assert!(
+        worker_msg.contains("update the remote peer"),
+        "{worker_msg}"
+    );
 
     let newer_err = negotiate(&home, &newer_worker, Role::Worker)
         .err()

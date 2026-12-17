@@ -160,7 +160,19 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Intent> {
+        orbist_trace::skip!("Reads transient credentials and clears the input");
         match intent {
+            Intent::ReadCode(session, field) => {
+                let code = field.read(cx).value().trim().to_owned();
+                if code.is_empty() {
+                    return None;
+                }
+                field.update(cx, |input, cx| input.set_value("", window, cx));
+                Some(Intent::SignIn(crate::sources::SignIn::Submit(
+                    session.clone(),
+                    code,
+                )))
+            }
             Intent::SaveSecret => {
                 let name = self.forms.secret_name.read(cx).value().trim().to_owned();
                 let value = self.forms.secret_value.read(cx).value().to_string();

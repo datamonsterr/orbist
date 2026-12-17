@@ -363,6 +363,7 @@ async fn receive_bytes(
 }
 
 fn allowed(role: Role, request: &LocalRequest) -> bool {
+    orbist_trace::skip!("Pure permission check; the remote session records refusals");
     match request {
         request if request.is_cloud() => crate::service::cloud::permits(role, request),
         LocalRequest::Keyed { request, .. } => allowed(role, request),
@@ -375,9 +376,18 @@ fn allowed(role: Role, request: &LocalRequest) -> bool {
         | LocalRequest::RequestDesktop { .. }
         | LocalRequest::DecideDesktop { .. }
         | LocalRequest::AllowDesktop { .. }
-        | LocalRequest::ForgetDesktop { .. } => false,
+        | LocalRequest::ForgetDesktop { .. }
+        | LocalRequest::StartAccountSignIn { .. }
+        | LocalRequest::AccountSignInCode { .. }
+        | LocalRequest::CancelAccountSignIn { .. } => false,
         _ => role.access() == Access::Work,
     }
+}
+
+fn for_peer(view: &mut LocalView) {
+    orbist_trace::skip!("Pure view redaction on every remote view");
+    view.cloud = None;
+    view.sign_ins.clear();
 }
 
 #[derive(Clone)]
@@ -729,7 +739,7 @@ async fn watch_view(
     orbist_trace::skip!("Builds one watch view for the stream on every update");
     let mut snapshot = views.borrow_and_update().clone();
     local::confirm_output(calls, snapshot.fleet.authority, caller.clone()).await?;
-    snapshot.cloud = None;
+    for_peer(&mut snapshot);
     Ok(LocalReply::View(Box::new(snapshot)))
 }
 
@@ -903,7 +913,7 @@ async fn serve(
             return;
         };
         if let LocalReply::View(view) = &mut reply {
-            view.cloud = None;
+            for_peer(view);
         }
         if let Some(key) = idempotency_key {
             dedup.lock().unwrap_or_else(PoisonError::into_inner).insert(
@@ -1871,7 +1881,7 @@ mod tests {
     #[ignore = "pausing the computer process needs SIGSTOP and SIGCONT, which Windows lacks; the in-process wake tests still run"]
     fn a_suspended_computer_probes_its_current_path_on_wake() {}
 
-    fn test_view(marker: &str) -> LocalView {
+    pub(super) fn test_view(marker: &str) -> LocalView {
         LocalView {
             fleet: FleetView {
                 authority: Some(0),
@@ -1891,6 +1901,7 @@ mod tests {
                 name: marker.to_owned(),
                 drivers: Vec::new(),
             }],
+            sign_ins: Vec::new(),
         }
     }
 
@@ -3201,6 +3212,56 @@ mod tests {
         assert_eq!(harness.executed.load(Ordering::SeqCst), 0);
         Ok(())
     }
+}
+
+#[test]
+fn remote_roles_cannot_run_or_see_account_sign_in() {
+    let requests = [
+        LocalRequest::StartAccountSignIn {
+            provider: "claude".into(),
+            device: false,
+        },
+        LocalRequest::AccountSignInCode {
+            session: "sign-in-1".into(),
+            code: "code".into(),
+        },
+        LocalRequest::CancelAccountSignIn {
+            session: "sign-in-1".into(),
+        },
+    ];
+    for role in [
+        Role::Worker,
+        Role::Standby,
+        Role::Phone,
+        Role::Witness,
+        Role::Coordinator,
+    ] {
+        for request in &requests {
+            assert!(!allowed(role, request), "{role:?} {request:?}");
+            assert!(!allowed(role, &request.clone().keyed("nested".into())));
+        }
+    }
+
+    let mut view = tests::test_view("host");
+    view.cloud = Some(Box::default());
+    view.sign_ins.push(orbist_protocol::AccountSignInView {
+        session: "sign-in-1".into(),
+        provider: "codex".into(),
+        account: "codex-1".into(),
+        state: orbist_protocol::AccountSignInState::Waiting,
+        url: Some("https://auth.openai.com/codex/device".into()),
+        device_code: Some("WXYZ-7K2Q".into()),
+        needs_code: false,
+        detail: String::new(),
+        recovery: String::new(),
+        install: String::new(),
+    });
+    for_peer(&mut view);
+    assert!(view.cloud.is_none());
+    assert!(
+        view.sign_ins.is_empty(),
+        "sign-in codes never leave this machine"
+    );
 }
 
 #[test]

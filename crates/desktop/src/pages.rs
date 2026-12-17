@@ -71,6 +71,10 @@ pub enum Intent {
     NextStyle,
     NextLanguage,
     Ask(String),
+    SignIn(crate::sources::SignIn),
+    ReadCode(String, gpui::Entity<gpui_component::input::InputState>),
+    OpenSignInUrl(String),
+    CopySignIn(String),
     Size(u16),
     Toggle(Flag),
     Wash(i8),
@@ -200,7 +204,10 @@ impl PageState {
         );
         matches!(
             self.tab,
-            SettingsTab::Models | SettingsTab::Usage | SettingsTab::ProjectPage(_)
+            SettingsTab::Intelligence
+                | SettingsTab::Models
+                | SettingsTab::Usage
+                | SettingsTab::ProjectPage(_)
         ) || self.tab.group() == SettingsTab::Devices
     }
 }
@@ -311,6 +318,9 @@ fn command(intent: &Intent, sources: &dyn SettingsSources) {
         Intent::MovePanel(name, right, bottom) => sources.move_panel(name, *right, *bottom),
         Intent::RemovePanel(name) => sources.remove_panel(name),
         Intent::ToggleRunbook(name) => sources.toggle_runbook(name),
+        Intent::Approve(rule, declared) => {
+            let _exact = sources.approve(*rule, declared);
+        }
         Intent::ApproveProposal => sources.approve_proposal(None),
         Intent::ApproveWording(wording) => sources.approve_proposal(Some(wording)),
         Intent::DismissProposal => sources.dismiss_proposal(),
@@ -456,6 +466,7 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         Intent::Device(name, action) => sources.device_action(name, *action),
         Intent::EndConnection(address) => sources.end_connection(address),
         Intent::Refresh => sources.refresh_accounts(),
+        Intent::SignIn(op) => state.settings_error = sources.account_sign_in(op.clone()).err(),
         Intent::Account(id, change) => sources.change_account(id, *change),
         Intent::RoutingMode(..)
         | Intent::Model(..)
@@ -475,6 +486,7 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         | Intent::MovePanel(..)
         | Intent::RemovePanel(..)
         | Intent::ToggleRunbook(..)
+        | Intent::Approve(..)
         | Intent::ApproveProposal
         | Intent::ApproveWording(..)
         | Intent::DismissProposal
@@ -490,9 +502,6 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         }
         Intent::CheckProcess(name) => sources.check_process(name),
         Intent::RemoveProcess(name) => sources.remove_process(name),
-        Intent::Approve(rule, declared) => {
-            let _exact = sources.approve(*rule, declared);
-        }
         Intent::Watch(key, index) => watch(sources, state, key, *index),
         Intent::PauseWatching => state.observe.paused = !state.observe.paused,
         Intent::Menu(_)
@@ -506,6 +515,9 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         | Intent::SaveRule(_)
         | Intent::TurnOn(_)
         | Intent::CopySecret(_)
+        | Intent::ReadCode(..)
+        | Intent::OpenSignInUrl(_)
+        | Intent::CopySignIn(_)
         | Intent::CopyInvite(_)
         | Intent::ReviewConfiguration(..)
         | Intent::Configuration(..)

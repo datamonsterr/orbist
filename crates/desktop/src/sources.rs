@@ -486,6 +486,9 @@ impl Account {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IntelligenceBoard {
+    pub starting: Option<String>,
+    pub sign_ins: Vec<orbist_protocol::AccountSignInView>,
+    pub remote: bool,
     pub accounts: Vec<Account>,
     pub as_of: String,
     pub mate_model: String,
@@ -500,7 +503,19 @@ pub enum AccountChange {
     FirstMate,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SignIn {
+    Start {
+        provider: String,
+        device: bool,
+        replace: Option<String>,
+    },
+    Submit(String, String),
+    Cancel(String),
+}
+
 pub trait IntelligenceSource {
+    fn account_sign_in(&self, request: SignIn) -> Result<(), String>;
     fn intelligence(&self) -> IntelligenceBoard;
     fn refresh_accounts(&self);
     fn change_account(&self, id: &str, change: AccountChange);

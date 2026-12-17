@@ -41,6 +41,7 @@ called python3 scripts/check-spec
 called python3 scripts/check-mobile
 called python3 scripts/release-notes.py validate
 called python3 -m unittest scripts/release_notes_test.py
+called python3 -B -m unittest scripts/dev_watch_test.py
 called python3 -B -m unittest scripts/debug_trace_test.py
 called python3 -B -m unittest discover -s evals/system1
 called sh -n packaging/install/install.sh
@@ -58,19 +59,19 @@ called cargo test --locked --workspace --no-fail-fast
 CALLS
 check=main/scripts/check
 "$check" > full
-grep -qx '0 of 21 checks failed.' full
+grep -qx '0 of 22 checks failed.' full
 diff -u expected <(grep '^called ' full)
 mkdir unlocked
 ln -s "$(type -P false)" unlocked/flock
 PATH="$PWD/unlocked:$PATH" CI=true "$check" > ci
 diff -u expected <(grep '^called ' ci)
 GITHUB_ACTIONS=true "$check" --skip-gates > workspace
-grep -qx '0 of 16 checks failed.' workspace
+grep -qx '0 of 17 checks failed.' workspace
 diff -u <(sed -e '/scripts\/check-spec/d' -e '/^called cargo fmt/,/^called cargo --locked xtask trace-coverage/d' \
     -e '/^called cargo --locked xtask verdicts/d' expected) <(grep '^called ' workspace)
 PATH="$PWD/unlocked:$PATH" "$check" --quick > quick
 grep -q 'Quick checks only' quick
-grep -qx '0 of 19 checks failed.' quick
+grep -qx '0 of 20 checks failed.' quick
 diff -u <(sed '/^called cargo clippy/,$d' expected) <(grep '^called ' quick)
 
 reject() {
@@ -87,18 +88,18 @@ reject --local --quick
 
 if TRACE_STATUS=8 "$check" --quick > uncovered 2>&1; then exit 1; fi
 grep -qxE 'FAIL Debug trace coverage \(exit 8\) \[[0-9]+s\]' uncovered
-grep -qx '1 of 19 checks failed.' uncovered
+grep -qx '1 of 20 checks failed.' uncovered
 
 if FMT_STATUS=7 "$check" > failed 2>&1; then exit 1; fi
 sed '/^called cargo --locked xtask no-comments/,$d' failed > early
 grep -qxE 'FAIL Rust format \(exit 7\) \[[0-9]+s\]' early
-grep -qx '1 of 21 checks failed.' failed
+grep -qx '1 of 22 checks failed.' failed
 diff -u expected <(grep '^called ' failed)
 
 mv main/.agents/skills/multidevice-test/SKILL.md unresolved
 if "$check" > dangling 2>&1; then exit 1; fi
 grep -q 'Skill symlink does not resolve to SKILL.md' dangling
-grep -qx '1 of 21 checks failed.' dangling
+grep -qx '1 of 22 checks failed.' dangling
 mv unresolved main/.agents/skills/multidevice-test/SKILL.md
 
 wait_for() {
@@ -143,12 +144,12 @@ STUB
     echo go 1<>release
     wait "$second"
     wait "$third"
-    grep -qx '0 of 21 checks failed.' second
+    grep -qx '0 of 22 checks failed.' second
     diff -u expected <(grep '^called ' second)
     status=0
     FMT_STATUS=7 "$check" --local > local-failed || status=$?
     [[ $status == 1 ]]
-    grep -qx '1 of 21 checks failed.' local-failed
+    grep -qx '1 of 22 checks failed.' local-failed
     printf '#!/bin/bash\nexec "$@" 9>&-\n' > heavy
     if "$check" --local > lost 2>&1; then exit 1; fi
     grep -q 'lock lost' lost

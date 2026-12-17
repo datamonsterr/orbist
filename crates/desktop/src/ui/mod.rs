@@ -109,6 +109,7 @@ fn keep(keystroke: &str) -> &'static str {
 }
 
 fn app_binding(command: Command, keystroke: &str, context: &str) -> Option<KeyBinding> {
+    orbist_trace::skip!("Builds static action bindings; zoom follows viewer key handling");
     let keystroke = keep(keystroke);
     let context = Some(context);
     Some(match command {
@@ -127,7 +128,12 @@ fn app_binding(command: Command, keystroke: &str, context: &str) -> Option<KeyBi
         Command::Maximize => KeyBinding::new(keystroke, Maximize, context),
         Command::MainMessage => KeyBinding::new(keystroke, MainMessage, context),
         Command::Dismiss => KeyBinding::new(keystroke, Dismiss, context),
-        Command::FindInCard | Command::PointAt | Command::Open => return None,
+        Command::ZoomIn
+        | Command::ZoomOut
+        | Command::ResetZoom
+        | Command::FindInCard
+        | Command::PointAt
+        | Command::Open => return None,
     })
 }
 
@@ -447,7 +453,13 @@ impl Shell {
     }
 
     fn apply_appearance(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        orbist_trace::skip!("Restoring saved appearance during shell initialization");
         self.apply_theme(window, cx);
+        self.set_scale(
+            Scale::clamped(self.sources().appearance().scale),
+            window,
+            cx,
+        );
         self.apply_card_size();
     }
 
@@ -1475,7 +1487,12 @@ impl Shell {
                 }
             }
         }
-        if let Intent::CopyInvite(link) = intent {
+        if let Intent::OpenSignInUrl(url) = intent
+            && orbist_protocol::account::is_vendor_url(url)
+        {
+            cx.open_url(url);
+        }
+        if let Intent::CopyInvite(link) | Intent::CopySignIn(link) = intent {
             cx.write_to_clipboard(gpui::ClipboardItem::new_string(link.clone()));
         }
         if let Intent::Login { mode, account } = intent {
@@ -1557,6 +1574,7 @@ impl Shell {
     }
 
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        orbist_trace::skip!("Key dispatch leaves scale tracing to run_setting");
         let keystroke = &event.keystroke;
         if self.session.in_first_run() && !self.connects_first_run() && !event.is_held {
             for (key, choice) in [("1", SignInChoice::GitHub), ("2", SignInChoice::Google)] {
@@ -1593,6 +1611,10 @@ impl Shell {
             cx.notify();
             return;
         }
+        let stroke = spelled(keystroke);
+        if self.handle_zoom_shortcut(&stroke, window, cx) {
+            return;
+        }
         if matches!(self.session.stage(), Stage::Record(_)) && self.session.overlay().is_none() {
             if let Ok(number @ 1..=7) = keystroke.key.parse::<usize>() {
                 self.show_record_tab(number - 1, window, cx);
@@ -1606,7 +1628,6 @@ impl Shell {
             return;
         }
         if self.session.overlay() == Some(&Overlay::Settings) {
-            let stroke = spelled(keystroke);
             if self.pages.has_tab_stops() && matches!(stroke.as_str(), "tab" | "shift-tab") {
                 if keystroke.modifiers.shift {
                     window.focus_prev(cx);
@@ -1639,7 +1660,6 @@ impl Shell {
         if self.session.overlay() != Some(&Overlay::Cards) {
             return;
         }
-        let stroke = spelled(keystroke);
         for number in 1..=4_usize {
             if stroke == primary_keystroke(&number.to_string()) {
                 if self
@@ -1654,6 +1674,35 @@ impl Shell {
             }
         }
         self.press_primary_key(&stroke, window, cx);
+    }
+
+    fn handle_zoom_shortcut(
+        &mut self,
+        stroke: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        orbist_trace::skip!(
+            "Shortcut dispatch delegates scale changes to run_setting, which records the action"
+        );
+        for (command, delta) in [
+            (Command::ZoomIn, 10),
+            (Command::ZoomOut, -10),
+            (Command::ResetZoom, 0),
+        ] {
+            if self.keymap.matches(command, stroke) {
+                let Scale::Percent(current) = self.scale;
+                let Scale::Percent(size) = Scale::clamped(if delta == 0 {
+                    100
+                } else {
+                    current.saturating_add_signed(delta)
+                });
+                self.run_setting(&Intent::Size(size), window, cx);
+                cx.stop_propagation();
+                return true;
+            }
+        }
+        false
     }
 
     fn invite_intent(&self, stroke: &str) -> Option<Intent> {

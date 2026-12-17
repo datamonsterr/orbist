@@ -1,5 +1,3 @@
-//! One durable delivery per detached task revision. An interrupted write stays
-//! claimed until its outcome can be established, including across restarts.
 use orbist_domain::{projects::ProjectId, tasks::TaskId};
 use orbist_fleet::{Coordinator, ReplicaError};
 use orbist_protocol::{CardKind, CardView};
@@ -29,7 +27,7 @@ impl Step {
             Self::Review => "Independent review",
             Self::Merge => "Merge",
             Self::Deploy => "Deploy",
-            Self::Complete => "Deployed",
+            Self::Complete => "Deployment dispatched",
             Self::Cancelled => "Cancelled",
         }
     }
@@ -43,6 +41,7 @@ pub struct Release {
     pub head: String,
     pub base: String,
     pub author: String,
+    pub commit_author: String,
     pub repo: String,
     pub login: String,
     pub pr: String,
@@ -77,6 +76,7 @@ impl Release {
         head: String,
         base: String,
         repo: String,
+        commit_author: String,
     ) -> Result<(), ReplicaError> {
         let task = TaskId(run.task.clone());
         if let Some(old) = release(home, &task)?
@@ -95,6 +95,7 @@ impl Release {
             base,
             repo,
             author: run.account.clone(),
+            commit_author,
             login: String::new(),
             pr: String::new(),
             reviewer: String::new(),
@@ -162,7 +163,10 @@ impl Release {
         } else {
             self.step.label()
         };
-        let mut lead = format!("{mode} · {action}\nRevision {}", self.head);
+        let mut lead = format!(
+            "{mode} · {action}\nRevision {}\nCommit author · {}",
+            self.head, self.commit_author
+        );
         if self.manual_merge || self.rigor == 2 {
             lead.push_str("\nReview before merge");
         }

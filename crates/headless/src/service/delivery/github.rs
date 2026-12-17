@@ -48,11 +48,10 @@ impl Job {
             base64::engine::general_purpose::STANDARD.encode(format!("x-access-token:{token}"));
         let branch = format!("orbist/{}-{}", &work::spec_digest(&r.task.0)[..12], r.head);
         let url = format!("https://github.com/{}.git", r.repo);
-        // A detached worktree has no upstream. Push only the verified object,
-        // never HEAD, and keep authorization out of argv and the repository.
         let status = Command::new(self.programs.resolve("git")?)
             .current_dir(&self.copy)
             .env("GIT_TERMINAL_PROMPT", "0")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_COUNT", "1")
             .env("GIT_CONFIG_KEY_0", "http.https://github.com/.extraHeader")
             .env("GIT_CONFIG_VALUE_0", format!("Authorization: Basic {auth}"))
@@ -157,8 +156,6 @@ impl Job {
 
     pub(super) fn deploy(&self, r: &Release) -> Option<()> {
         orbist_trace::event!("delivery.deploy","task":r.task.0);
-        // workflow_dispatch takes a branch or tag. Create a unique tag for
-        // the merge result and never reuse or force-update a preexisting ref.
         let tag = format!("orbist-deploy-{}", r.merged);
         self.gh(&[
             "api",

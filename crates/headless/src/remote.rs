@@ -383,7 +383,16 @@ fn allowed(role: Role, request: &LocalRequest) -> bool {
         | LocalRequest::StartForgeSignIn { .. }
         | LocalRequest::CancelForgeSignIn { .. }
         | LocalRequest::Deliver { .. }
-        | LocalRequest::EditProject { .. }
+        | LocalRequest::EditProject {
+            edit:
+                orbist_protocol::ProjectEdit::Grant(..)
+                | orbist_protocol::ProjectEdit::Cap(..)
+                | orbist_protocol::ProjectEdit::CostLimit(..)
+                | orbist_protocol::ProjectEdit::Rigor(..)
+                | orbist_protocol::ProjectEdit::Delivery(..)
+                | orbist_protocol::ProjectEdit::Autonomy(..),
+            ..
+        }
         | LocalRequest::DisconnectForge { .. }
         | LocalRequest::ExpireSession { .. }
         | LocalRequest::TeachLesson { .. }
@@ -3360,6 +3369,10 @@ fn remote_roles_cannot_run_or_see_forge_sign_in() {
         },
         LocalRequest::CancelForgeSignIn {
             session: "forge-1".into(),
+        },
+        LocalRequest::EditProject {
+            project: 1,
+            edit: orbist_protocol::ProjectEdit::Grant("merge".into(), true),
         },
         LocalRequest::Deliver {
             task: "task".into(),

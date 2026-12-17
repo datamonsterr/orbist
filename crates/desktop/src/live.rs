@@ -900,7 +900,9 @@ impl Workspace for LiveWorkspace {
         let question = self.updates.get(&card.id).filter(|_| replies);
         let (kind, request) = if card.chip == Chip::Attention && answer == "Retry" {
             ("retry", LocalRequest::Retry { task: id })
-        } else if let Some(task) = id.strip_prefix("delivery/") {
+        } else if card.chip == Chip::Merge
+            && let Some(task) = id.strip_prefix("delivery/")
+        {
             (
                 "deliver",
                 LocalRequest::Deliver {

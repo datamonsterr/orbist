@@ -829,7 +829,7 @@ impl Service {
                 task,
                 update,
                 action,
-            } => done(delivery::answer(home, TaskId(task), &update, &action)),
+            } => done(delivery::answer(home, &TaskId(task), &update, &action)),
             LocalRequest::DisconnectForge { forge } => {
                 done(
                     self.forges

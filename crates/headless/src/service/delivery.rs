@@ -62,16 +62,26 @@ pub(super) fn stage(home: &mut Coordinator, task: &str) -> Result<(), ReplicaErr
         return Ok(());
     }
     let repo = github::repository(&project.folder).unwrap_or_default();
-    Release::stage(home, &project, &run, head, base, repo)
+    let author =
+        git(&run.directory, &["show", "-s", "--format=%an <%ae>", &head]).unwrap_or_default();
+    Release::stage(
+        home,
+        &project,
+        &run,
+        head,
+        base,
+        repo,
+        desktop::scrubbed(&author),
+    )
 }
 
 pub(super) fn answer(
     home: &mut Coordinator,
-    task: TaskId,
+    task: &TaskId,
     update: &str,
     action: &str,
 ) -> anyhow::Result<()> {
-    let mut r = live::release(home, &task)?.ok_or_else(|| anyhow::anyhow!("No delivery"))?;
+    let mut r = live::release(home, task)?.ok_or_else(|| anyhow::anyhow!("No delivery"))?;
     anyhow::ensure!(
         !r.pending
             && r.card().update == update
@@ -222,9 +232,12 @@ impl Queue {
             else {
                 continue;
             };
-            if !r.authorized(&project.settings)
-                || (r.step == Step::Review && project.at_limit(home)?)
-            {
+            if !r.authorized(&project.settings) {
+                continue;
+            }
+            if r.step == Step::Review && project.at_limit(home)? {
+                r.hold = "Project cost limit reached".into();
+                r.save(home)?;
                 continue;
             }
             if home.check_caller(&r.task.0).is_err() || !work::project_enabled(home, r.project)? {
@@ -302,7 +315,7 @@ fn settle(home: &mut Coordinator, mut r: Release, result: ResultOfStep) -> anyho
             execution::spend(
                 &mut Journal(home),
                 &account,
-                &format!("{}/review/{}", r.task.0, r.version),
+                &format!("{}/review/{}/{}", r.task.0, r.head, r.version),
                 tokens,
             )?;
             work::record_review(home, &r.task, &account, &r.head, approved)?;

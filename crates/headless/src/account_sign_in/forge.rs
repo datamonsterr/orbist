@@ -496,9 +496,6 @@ fn launch(session: &Session, programs: &Programs, wake: Wake) -> Result<JoinHand
     }))
 }
 
-#[cfg(test)]
-mod tests;
-
 pub(crate) fn github(
     data: &Path,
     programs: &Programs,
@@ -522,3 +519,6 @@ pub(crate) fn github(
         .success()
         .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
+
+#[cfg(test)]
+mod tests;

@@ -941,10 +941,7 @@ impl Service {
     ) -> LocalReply {
         if self.cloud.network_gate.allows_network() {
             orbist_trace::skip!("Account sign-in start is permitted under current NetworkMode");
-            let reports = self.reports.clone();
-            let wake: crate::account_sign_in::Wake = Arc::new(move || {
-                reports.send(Report::SignIn).ok();
-            });
+            let wake = self.sign_in_wake();
             self.sign_ins
                 .start(home, &self.data, &self.programs, provider, device, wake)
                 .map_or_else(
@@ -969,10 +966,7 @@ impl Service {
     ) -> LocalReply {
         if self.cloud.network_gate.allows_network() {
             orbist_trace::skip!("Forge sign-in start is permitted under current NetworkMode");
-            let reports = self.reports.clone();
-            let wake: crate::account_sign_in::Wake = Arc::new(move || {
-                reports.send(Report::SignIn).ok();
-            });
+            let wake = self.sign_in_wake();
             self.forges
                 .start(home, &self.data, &self.programs, forge, existing, wake)
                 .map_or_else(

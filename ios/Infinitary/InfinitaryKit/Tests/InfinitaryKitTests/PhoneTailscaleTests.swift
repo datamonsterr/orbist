@@ -382,11 +382,22 @@ final class PhoneTailscaleTests: XCTestCase {
             name: "Test Mac"
         )
         let session = ReadOnlySession(mac: mac, phone: phone)
-        let rawDialed = await session.dial(mac.addresses, generation: 0)
+        // Hold the first upgraded socket outside opened()'s cancellation handler until both can win.
+        // If the other upgrade fails, the dial deadline cancels the stream wait.
+        let opened = OSAllocatedUnfairLock(initialState: 0)
+        let (ready, release) = AsyncStream<Void>.makeStream()
+        let rawDialed = await session.dial(mac.addresses, generation: 0) {
+            if opened.withLock({ $0 += 1; return $0 }) == 2 {
+                release.finish()
+            } else {
+                for await _ in ready {}
+            }
+        }
+        XCTAssertEqual(opened.withLock { $0 }, 2)
         let dialed = try XCTUnwrap(rawDialed)
         defer { dialed.transport?.close() }
         let loser = dialed.address == "127.0.0.1:\(stubA.port)" ? stubB : stubA
-        let loserClosed = await waitUntil(timeout: .seconds(3)) { loser.openConnections() == 0 }
+        let loserClosed = await loser.waitForClose()
         XCTAssertTrue(loserClosed, "dial() must close every losing transport it does not keep")
     }
 
@@ -428,14 +439,16 @@ final class PhoneTailscaleTests: XCTestCase {
     }
 }
 
-/// Minimal in-process TLS 1.3 WebSocket server that completes RFC 6455 handshake on `GET /connection` and tracks
-/// currently open client connections. A connection counts as open only once its TLS handshake is established; one
-/// the client abandons mid-handshake never counts.
+/// Minimal TLS 1.3 WebSocket server. Only a connection that sent its upgrade response can signal closure.
 private enum LocalPinnedWebSocketStub {
     struct Handle: Sendable {
         let port: UInt16
-        let openConnections: @Sendable () -> Int
+        let closed: XCTestExpectation
         let stop: @Sendable () -> Void
+
+        func waitForClose() async -> Bool {
+            await XCTWaiter.fulfillment(of: [closed], timeout: 3) == .completed
+        }
     }
 
     static func start(identity: SecIdentity) async throws -> Handle {
@@ -447,7 +460,7 @@ private enum LocalPinnedWebSocketStub {
         let params = NWParameters(tls: tls, tcp: NWProtocolTCP.Options())
         let listener = try NWListener(using: params, on: .any)
         let queue = DispatchQueue(label: "infinitary.test.ws")
-        let openCount = OSAllocatedUnfairLock(initialState: 0)
+        let closed = XCTestExpectation(description: "Upgraded WebSocket closed")
         let port: UInt16 = try await withCheckedThrowingContinuation { cont in
             let resumed = OSAllocatedUnfairLock(initialState: false)
             listener.stateUpdateHandler = { state in
@@ -464,32 +477,10 @@ private enum LocalPinnedWebSocketStub {
                 }
             }
             listener.newConnectionHandler = { conn in
-                let tracking = OSAllocatedUnfairLock(initialState: (established: false, closed: false))
-                let markClosed: @Sendable () -> Void = {
-                    let release = tracking.withLock { state -> Bool in
-                        let counted = state.established && !state.closed
-                        state.closed = true
-                        return counted
-                    }
-                    if release { openCount.withLock { $0 -= 1 } }
-                }
-                let markEstablished: @Sendable () -> Void = {
-                    let admit = tracking.withLock { state -> Bool in
-                        guard !state.established, !state.closed else { return false }
-                        state.established = true
-                        return true
-                    }
-                    if admit { openCount.withLock { $0 += 1 } }
-                }
-                conn.stateUpdateHandler = { state in
-                    if case .ready = state { markEstablished() }
-                    if case .failed = state { markClosed() }
-                    if case .cancelled = state { markClosed() }
-                }
                 conn.start(queue: queue)
                 conn.receive(minimumIncompleteLength: 1, maximumLength: 8192) { data, _, isComplete, error in
                     guard let data, !data.isEmpty, error == nil else {
-                        markClosed(); conn.cancel(); return
+                        conn.cancel(); return
                     }
                     let req = String(data: data, encoding: .utf8) ?? ""
                     let keyLine = req.split(separator: "\r\n").first { $0.lowercased().hasPrefix("sec-websocket-key:") }
@@ -499,12 +490,12 @@ private enum LocalPinnedWebSocketStub {
                     let reply = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: \(accept)\r\n\r\n"
                     let finish: @Sendable () -> Void = {
                         conn.send(content: Data(reply.utf8), completion: .contentProcessed { sendErr in
-                            if sendErr != nil { markClosed(); conn.cancel(); return }
-                            drainUntilClose(conn, markClosed: markClosed)
+                            if sendErr != nil { conn.cancel(); return }
+                            drainUntilClose(conn, closed: closed)
                         })
                     }
                     if isComplete {
-                        markClosed(); conn.cancel()
+                        conn.cancel()
                     } else {
                         finish()
                     }
@@ -512,16 +503,16 @@ private enum LocalPinnedWebSocketStub {
             }
             listener.start(queue: queue)
         }
-        return Handle(port: port, openConnections: { openCount.withLock { $0 } }, stop: { listener.cancel() })
+        return Handle(port: port, closed: closed, stop: { listener.cancel() })
     }
 
-    private static func drainUntilClose(_ conn: NWConnection, markClosed: @escaping @Sendable () -> Void) {
+    private static func drainUntilClose(_ conn: NWConnection, closed: XCTestExpectation) {
         conn.receive(minimumIncompleteLength: 1, maximumLength: 1024) { _, _, done, err in
             if done || err != nil {
-                markClosed()
+                closed.fulfill()
                 conn.cancel()
             } else {
-                drainUntilClose(conn, markClosed: markClosed)
+                drainUntilClose(conn, closed: closed)
             }
         }
     }

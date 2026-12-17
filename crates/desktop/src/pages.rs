@@ -123,6 +123,11 @@ pub enum Intent {
     MoreTasks,
     EndAccess(String),
     SetAction(String, String, bool),
+    EditMcp(String),
+    SaveMcp,
+    Policy(String, String, bool),
+    RunMcp(String, String, bool),
+    ConfirmMcp,
     CheckIntegration(String),
     RemoveIntegration(String),
     CopySecret(String),
@@ -177,6 +182,8 @@ pub struct PageState {
     pub tab: SettingsTab,
     pub cloud: crate::cloud::State,
     pub period: u16,
+    pub pending_mcp: Option<(String, String, serde_json::Value)>,
+    pub mcp_result: Option<String>,
     pub shown_command: Option<String>,
     pub shown_actions: Option<String>,
     pub observe: Observe,
@@ -209,6 +216,8 @@ impl PageState {
         orbist_trace::skip!(
             "PageState::open is a storage helper and its caller records the resulting transition"
         );
+        self.pending_mcp = None;
+        self.mcp_result = None;
         self.tab = tab;
         self.settings_error = None;
         self.rule = RuleView::default();
@@ -237,6 +246,8 @@ impl Default for PageState {
             settings_error: None,
             cloud: crate::cloud::State::default(),
             period: 30,
+            pending_mcp: None,
+            mcp_result: None,
             shown_command: None,
             shown_actions: None,
             observe: Observe::default(),
@@ -531,6 +542,11 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         | Intent::Close
         | Intent::RenameProject(_)
         | Intent::TagProject(_)
+        | Intent::EditMcp(..)
+        | Intent::SaveMcp
+        | Intent::Policy(..)
+        | Intent::RunMcp(..)
+        | Intent::ConfirmMcp
         | Intent::NeedsAccount
         | Intent::Ask(_)
         | Intent::PreviewRule(_)

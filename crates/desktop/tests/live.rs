@@ -385,6 +385,50 @@ fn the_commit_identity_comes_from_the_engine() {
     );
 }
 
+#[gpui::test]
+fn live_mcp_setup_and_health_need_no_account(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt;
+    let folder = tempfile::tempdir().expect("temporary folder");
+    let path = folder.path().join("docs");
+    fs::write(
+        &path,
+        r#"#!/bin/sh
+read -r init
+echo '{"id":1,"result":{}}'
+read -r ready
+read -r list
+echo '{"id":2,"result":{"_meta":{"account":"taylor"},"tools":[{"name":"read"}]}}'
+"#,
+    )
+    .expect("server");
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).expect("executable");
+    let first = home(folder.path());
+    let (shell, cx) = window(cx, &first);
+    press(cx, "enter");
+    common::show_settings(&shell, cx, SettingsTab::Integrations);
+    click(cx, "Connect: MCP server");
+    click(cx, "Integration name");
+    type_into(cx, "docs");
+    click(cx, "Absolute program path or HTTPS URL");
+    type_into(cx, &path.to_string_lossy());
+    click(cx, "Connect MCP");
+    first.settle();
+    let row = first.integrations().remove(0);
+    assert_eq!(row.signed_in.as_deref(), Some("taylor"));
+    assert!(row.healthy && row.checked_at.is_some() && row.actions[0].ask);
+    assert_eq!(first.identity().signed_in_on, (1, 1));
+    assert_eq!(shell.read_with(cx, Shell::composer_text), "");
+    common::show_settings(&shell, cx, SettingsTab::Integrations);
+    click(cx, "docs: Actions");
+    click(cx, "docs read: Run");
+    assert_seen(cx, &["Allow once"]);
+    click(cx, "Cancel");
+    fs::remove_file(path).expect("stop server");
+    click(cx, "docs: Check now");
+    first.settle();
+    assert!(!first.integrations()[0].healthy);
+}
+
 #[test]
 fn offline_skills_and_bundled_runbooks_are_live() {
     let folder = tempfile::tempdir().expect("temporary folder");

@@ -111,7 +111,15 @@ pub fn act(
     }
     let keyboard = matches!(
         &intent,
-        Intent::SignIn(_)
+        Intent::EditMcp(..)
+            | Intent::SaveMcp
+            | Intent::RunMcp(..)
+            | Intent::ConfirmMcp
+            | Intent::Policy(..)
+            | Intent::CheckIntegration(..)
+            | Intent::ShowCommand(..)
+            | Intent::ShowActions(..)
+            | Intent::SignIn(_)
             | Intent::ReadCode(..)
             | Intent::OpenSignInUrl(_)
             | Intent::CopySignIn(_)

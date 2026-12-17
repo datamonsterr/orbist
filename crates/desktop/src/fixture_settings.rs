@@ -183,6 +183,7 @@ fn integration(
         name: name.to_owned(),
         signed_in: signed_in.map(str::to_owned),
         healthy: true,
+        checked_at: None,
         checked: true,
         paused: false,
         server,
@@ -1240,6 +1241,13 @@ impl SecretSource for FixtureSettings {
 }
 
 impl IntegrationSource for FixtureSettings {
+    fn integration_request(
+        &self,
+        _request: orbist_protocol::LocalRequest,
+    ) -> Result<Option<String>, String> {
+        orbist_trace::skip!("Preview cannot start host programs");
+        Err(tr!("Connect on the host computer").to_owned())
+    }
     fn integrations(&self) -> Vec<Integration> {
         self.integrations.borrow().clone()
     }
@@ -1271,6 +1279,7 @@ impl IntegrationSource for FixtureSettings {
             name: "octo-example".to_owned(),
             email: "octo@example.com".to_owned(),
             signed_in_on: (2, 3),
+            saved_integrations: None,
             notes: 12,
             google_content: "1.2 GB".to_owned(),
         }

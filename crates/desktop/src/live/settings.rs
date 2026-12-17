@@ -1304,31 +1304,67 @@ impl SecretSource for Home {
 }
 
 impl IntegrationSource for Home {
+    fn integration_request(&self, request: LocalRequest) -> Result<Option<String>, String> {
+        orbist_trace::skip!("The service records settings outcomes without action inputs");
+        if self.link.mirror().remote
+            || !matches!(
+                request,
+                LocalRequest::ConfigureIntegration { .. }
+                    | LocalRequest::InvokeIntegration { .. }
+                    | LocalRequest::SetIntegrationPolicy { .. }
+                    | LocalRequest::CheckIntegration { .. }
+            )
+        {
+            return Err(tr!("Connect on the host computer").to_owned());
+        }
+        match self.link.request(request)? {
+            LocalReply::Done => Ok(None),
+            LocalReply::Output(value) => Ok(Some(value.to_string())),
+            _ => Err(tr!("The Orbist service sent an unexpected reply").to_owned()),
+        }
+    }
+
     fn integrations(&self) -> Vec<Integration> {
-        report(
-            desktop::integrations(&self.coordinator()),
-            "list the integrations",
-        )
-        .into_iter()
-        .map(|listed| Integration {
-            signed_in: None,
-            healthy: false,
-            checked: false,
-            paused: !listed.enabled,
-            server: Server::Unknown,
-            actions: listed
-                .integration
-                .actions
-                .iter()
-                .map(|action| Action {
-                    name: action.clone(),
-                    ask: listed.integration.external,
-                    on: !listed.disabled_actions.contains(action),
-                })
-                .collect(),
-            name: listed.integration.name,
-        })
-        .collect()
+        orbist_trace::skip!("Read-only projection of account and endpoint information");
+        let home = self.coordinator();
+        let statuses = report(work::integration_statuses(&home), "load integration health");
+        report(desktop::integrations(&home), "list the integrations")
+            .into_iter()
+            .map(|listed| {
+                let service = listed.integration;
+                let status = statuses.iter().find(|status| {
+                    status.name == service.name && status.health != work::Health::Disabled
+                });
+                let server = match (service.command, service.url) {
+                    (Some(command), None) => Server::Coordinator {
+                        command,
+                        host: self.computer.clone(),
+                    },
+                    (None, Some(url)) => Server::Addressed { url },
+                    _ if service.account.is_some() => Server::Service,
+                    _ => Server::Unknown,
+                };
+                Integration {
+                    signed_in: service.account,
+                    healthy: listed.enabled
+                        && status.is_some_and(|status| status.health == work::Health::Ready),
+                    checked: status.is_some(),
+                    checked_at: status.map(|s| s.at),
+                    paused: !listed.enabled,
+                    server,
+                    actions: service
+                        .actions
+                        .into_iter()
+                        .map(|action| Action {
+                            ask: listed.ask.get(&action).copied().unwrap_or(service.external),
+                            on: listed.enabled && !listed.disabled_actions.contains(&action),
+                            name: action,
+                        })
+                        .collect(),
+                    name: service.name,
+                }
+            })
+            .collect()
     }
 
     fn set_paused(&self, name: &str, paused: bool) {
@@ -1354,7 +1390,15 @@ impl IntegrationSource for Home {
         }
     }
 
-    fn check_integration(&self, _name: &str) {}
+    fn check_integration(&self, name: &str) {
+        orbist_trace::skip!("The coordinator records the probe outcome");
+        report(
+            self.integration_request(LocalRequest::CheckIntegration {
+                name: name.to_owned(),
+            }),
+            "check integration",
+        );
+    }
 
     fn remove_integration(&self, name: &str) {
         report(
@@ -1366,6 +1410,9 @@ impl IntegrationSource for Home {
     }
 
     fn identity(&self) -> Identity {
+        orbist_trace::skip!("Only count connected accounts for Settings");
+        let rows = self.integrations();
+        let forge = usize::from(self.forge().connected.is_some());
         let author = report(
             desktop::identity_of(&self.coordinator()),
             "read the commit identity",
@@ -1375,7 +1422,11 @@ impl IntegrationSource for Home {
         Identity {
             name,
             email,
-            signed_in_on: (0, 0),
+            signed_in_on: (
+                rows.iter().filter(|row| row.signed_in.is_some()).count() + forge,
+                rows.len() + forge,
+            ),
+            saved_integrations: Some(rows.len()),
             notes: 0,
             google_content: String::new(),
         }

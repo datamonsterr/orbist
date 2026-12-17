@@ -6,6 +6,9 @@ use crate::pages::{Intent, SettingsTab};
 use crate::sources::{ProjectChange, RuleDraft, sentence};
 
 pub struct Forms {
+    pub mcp_name: Entity<InputState>,
+    pub endpoint: Entity<InputState>,
+    pub arguments: Entity<InputState>,
     pub destination: Entity<InputState>,
     pub search: Entity<InputState>,
     pub what: Entity<InputState>,
@@ -21,10 +24,14 @@ pub struct Forms {
 
 impl Forms {
     pub fn new(window: &mut Window, cx: &mut Context<Shell>) -> Self {
+        orbist_trace::skip!("Constructs empty local Settings inputs");
         let mut input = |hint: &'static str, masked: bool| {
             cx.new(|cx| InputState::new(window, cx).masked(masked).placeholder(hint))
         };
         Self {
+            mcp_name: input(tr!("Integration name"), false),
+            endpoint: input(tr!("Absolute program path or HTTPS URL"), false),
+            arguments: input(tr!("JSON arguments"), false),
             destination: input(tr!("Destination ID"), false),
             search: input(tr!("Search automations"), false),
             what: input(tr!("What should happen"), false),

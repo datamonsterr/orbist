@@ -428,6 +428,7 @@ pub struct Integration {
     pub name: String,
     pub signed_in: Option<String>,
     pub healthy: bool,
+    pub checked_at: Option<u64>,
     pub checked: bool,
     pub paused: bool,
     pub server: Server,
@@ -445,12 +446,17 @@ pub struct Action {
 pub struct Identity {
     pub name: String,
     pub email: String,
-    pub signed_in_on: (u8, u8),
+    pub signed_in_on: (usize, usize),
+    pub saved_integrations: Option<usize>,
     pub notes: u32,
     pub google_content: String,
 }
 
 pub trait IntegrationSource {
+    fn integration_request(
+        &self,
+        request: orbist_protocol::LocalRequest,
+    ) -> Result<Option<String>, String>;
     fn integrations(&self) -> Vec<Integration>;
     fn set_paused(&self, name: &str, paused: bool);
     fn set_action(&self, name: &str, action: &str, on: bool);

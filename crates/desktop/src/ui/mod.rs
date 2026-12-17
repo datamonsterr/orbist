@@ -1586,6 +1586,98 @@ impl Shell {
         }
     }
 
+    fn mcp_setting(
+        &mut self,
+        intent: &Intent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        use orbist_protocol::LocalRequest;
+        orbist_trace::skip!("Desktop settings dispatch records only the action name");
+        let pending = self.pages.pending_mcp.take();
+        let request = match intent {
+            Intent::EditMcp(name) => {
+                let endpoint = self
+                    .sources()
+                    .integrations()
+                    .into_iter()
+                    .find(|row| row.name == *name)
+                    .map(|row| match row.server {
+                        crate::sources::Server::Addressed { url } => url,
+                        crate::sources::Server::Coordinator { command, .. } => command,
+                        _ => String::new(),
+                    })
+                    .unwrap_or_default();
+                self.forms
+                    .mcp_name
+                    .update(cx, |input, cx| input.set_value(name.clone(), window, cx));
+                self.forms
+                    .endpoint
+                    .update(cx, |input, cx| input.set_value(endpoint, window, cx));
+                self.pages.menu = Some("mcp".into());
+                self.pages.settings_error = None;
+                self.pages.mcp_result = None;
+                return true;
+            }
+            Intent::SaveMcp => LocalRequest::ConfigureIntegration {
+                name: self.forms.mcp_name.read(cx).value().trim().into(),
+                endpoint: self.forms.endpoint.read(cx).value().trim().into(),
+            },
+            Intent::Policy(name, action, ask) => LocalRequest::SetIntegrationPolicy {
+                name: name.clone(),
+                action: action.clone(),
+                ask: *ask,
+            },
+            Intent::RunMcp(name, action, ask) => {
+                let raw = self.forms.arguments.read(cx).value();
+                let Ok(arguments) =
+                    serde_json::from_str::<serde_json::Value>(if raw.trim().is_empty() {
+                        "{}"
+                    } else {
+                        raw.as_ref()
+                    })
+                else {
+                    self.pages.settings_error = Some(tr!("Invalid JSON").to_owned());
+                    return true;
+                };
+                if *ask {
+                    self.pages.pending_mcp = Some((name.clone(), action.clone(), arguments));
+                    self.pages.settings_error = None;
+                    return true;
+                }
+                LocalRequest::InvokeIntegration {
+                    name: name.clone(),
+                    action: action.clone(),
+                    arguments,
+                    confirmed: false,
+                }
+            }
+            Intent::ConfirmMcp => {
+                let Some((name, action, arguments)) = pending else {
+                    return true;
+                };
+                LocalRequest::InvokeIntegration {
+                    name,
+                    action,
+                    arguments,
+                    confirmed: true,
+                }
+            }
+            _ => return false,
+        };
+        self.pages.settings_error = None;
+        self.pages.mcp_result = None;
+        match self.sources().integration_request(request) {
+            Ok(output) => {
+                self.pages.mcp_result = output;
+                self.pages.menu = None;
+            }
+            Err(error) => self.pages.settings_error = Some(error),
+        }
+        self.refresh(window, cx);
+        true
+    }
+
     pub(crate) fn run_setting(
         &mut self,
         intent: &Intent,
@@ -1593,6 +1685,10 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         orbist_trace::event!("desktop.setting_action", "action": intent.as_ref());
+        if self.mcp_setting(intent, window, cx) {
+            cx.notify();
+            return;
+        }
         if matches!(intent, Intent::NeedsAccount)
             || (matches!(intent, Intent::Ask(_))
                 && self.sources().intelligence().accounts.is_empty())

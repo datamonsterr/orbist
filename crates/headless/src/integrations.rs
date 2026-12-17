@@ -86,7 +86,6 @@ fn request(endpoint: &Integration, method: &str, params: &Value) -> Option<Value
     reply.get("result").cloned()
 }
 
-// Replicated configuration alone never authorizes starting a host executable.
 fn pin(data: &Path, integration: &Integration) -> PathBuf {
     use sha2::{Digest, Sha256};
     orbist_trace::skip!("Local authorization key contains only a digest");
@@ -355,6 +354,7 @@ impl Probes {
 }
 
 #[cfg(all(test, unix))]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
     use crate::service::tests::{call, open};

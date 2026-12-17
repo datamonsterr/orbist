@@ -55,6 +55,14 @@ pub(crate) enum Report {
     Quota(Instant, Vec<QuotaResult>),
 }
 
+fn authorize_launch(home: &mut Coordinator, task: &str) -> Result<(), Refusal> {
+    orbist_trace::skip!("Recheck current limits at the driver spawn boundary");
+    match desktop::machine::blocked(home, task) {
+        Ok(None) => Ok(()),
+        _ => Err(Refusal::Revoked),
+    }
+}
+
 struct Reporter {
     task: String,
     reports: mpsc::UnboundedSender<Report>,
@@ -452,12 +460,8 @@ impl Service {
         }
         let recorded = match report {
             Report::Authorize(task, answer) => {
-                let authorized =
-                    authority.and_then(|()| match desktop::machine::blocked(home, &task) {
-                        Ok(None) => Ok(()),
-                        _ => Err(Refusal::Revoked),
-                    });
-                answer.send(authorized).ok();
+                let result = authority.and_then(|()| authorize_launch(home, &task));
+                answer.send(result).ok();
                 return;
             }
             Report::SignIn => return,

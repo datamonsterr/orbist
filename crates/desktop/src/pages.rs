@@ -471,9 +471,8 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         Intent::Delivery(project, delivery) => sources.set_delivery(*project, *delivery),
         Intent::Autonomy(project, autonomy) => sources.set_autonomy(*project, *autonomy),
         Intent::Limit(node, key, value) => {
-            state.settings_error = sources.set_limit(node.clone(), key, value).err()
+            state.settings_error = sources.set_limit(node.clone(), key, value).err();
         }
-        Intent::EditLimit(..) => {}
         Intent::Preset(preset) => sources.set_preset(*preset),
         Intent::Discover => sources.set_enrollment(Some(Enrollment::default())),
         Intent::DecideDesktop(request, allow) => sources.decide_desktop(request, *allow),
@@ -549,6 +548,7 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         | Intent::TurnOn(_)
         | Intent::CopySecret(_)
         | Intent::ReadCode(..)
+        | Intent::EditLimit(..)
         | Intent::RenameDevice(..)
         | Intent::AddressDevice(..)
         | Intent::OpenSignInUrl(_)

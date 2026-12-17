@@ -12,6 +12,7 @@ path = "src/main.rs"
 snapshot = ["gpui/test-support", "gpui_platform/test-support"]
 
 [dependencies]
+url = "2"
 orbist-remote = { path = "../remote" }
 jiff = "0.2"
 notify-rust = "4.19"
@@ -47,7 +48,6 @@ ureq = { version = "3", default-features = false, features = ["rustls"] }
 [dev-dependencies]
 base64 = "0.22"
 tiny_http = "0.12"
-url = "2"
 orbist-headless = { path = "../headless", features = ["testing"] }
 gpui = { package = "gpui-pre", version = "=0.3.16", features = ["test-support"] }
 

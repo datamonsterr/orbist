@@ -27,6 +27,8 @@ Orbist's repository rules live in [AGENTS.md](../AGENTS.md).
 <a id="i01"></a>
 ### I01 · Ask, delegate and resume
 
+In desktop Settings → General → Dictation, enter an OpenAI-compatible base URL, model and optional API key. Verify checks the transcription route and saves them together in this computer’s vault. Allow HTTPS and loopback HTTP. Record then Stop appends text to the editable composer without sending. Report rejected keys, unavailable endpoints and missing microphones without exposing credentials in logs, traces, errors, cards or sync.
+
 On a fresh desktop, complete onboarding without importing legacy state, then submit a typed ask and a recorded ask. Verify onboarding neither reads a legacy installation nor requires a Git repository.
 Desktop Talk uses the default microphone through FFmpeg and transcribes locally through whisper.cpp. Install `ffmpeg`, `ffplay` and `whisper-cli` on PATH. Use PulseAudio on Linux, AVFoundation on macOS or set `ORBIST_MICROPHONE` to the DirectShow input name on Windows. In Settings → Appearance download the multilingual Whisper Tiny model (78 MB). This keeps audio local and requires no provider key. Phones use keyboard dictation. Select Talk or Alt+M to start, Accept or Alt+M to transcribe, or Abandon or Alt+B to discard. Review and edit the transcript before pressing Enter. [Denied access, silence and failure](../crates/desktop/tests/live.rs) leave the composer editable.
 Each accepted ask creates a durable task, keeps its project, and remains available after restart.

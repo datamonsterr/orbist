@@ -122,6 +122,7 @@ pub enum Intent {
     SortByCost(bool),
     UsageModel(usize),
     MoreTasks,
+    RevokeAlways(String),
     EndAccess(String),
     SetAction(String, String, bool),
     CheckIntegration(String),
@@ -323,6 +324,7 @@ fn command(intent: &Intent, sources: &dyn SettingsSources) {
         Intent::Reasoning(slot, reasoning) => sources.set_reasoning(*slot, *reasoning),
         Intent::Summarize(choice) => sources.set_summarize(*choice),
         Intent::Reporting(on) => sources.set_reporting(*on),
+        Intent::RevokeAlways(id) => sources.revoke_always(id),
         Intent::EndAccess(name) => sources.end_access(name),
         Intent::SetAction(name, action, on) => sources.set_action(name, action, *on),
         Intent::CheckIntegration(name) => sources.check_integration(name),
@@ -492,6 +494,7 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         | Intent::Reasoning(..)
         | Intent::Summarize(..)
         | Intent::Reporting(..)
+        | Intent::RevokeAlways(..)
         | Intent::EndAccess(..)
         | Intent::SetAction(..)
         | Intent::CheckIntegration(..)

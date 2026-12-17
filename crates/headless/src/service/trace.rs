@@ -66,6 +66,7 @@ macro_rules! operation_only {
             | Request::ApproveProposal { .. }
             | Request::DismissProposal { .. }
             | Request::RemoveJob { .. }
+            | Request::RevokeAlways { .. }
             | Request::Revoke { .. }
             | Request::DeviceUpdate { .. }
             | Request::DeviceRestart { .. }
@@ -122,6 +123,7 @@ pub(crate) fn begin(caller: &Caller, mut request: &Request) -> Option<Pending> {
             | Request::SyncConflicts(..)
             | Request::DeviceHealth(..)
             | Request::DeviceHistory(..)
+            | Request::ReadPermissions
             | Request::ReadSystem1 { .. }
             | Request::View
             | Request::Status
@@ -157,7 +159,9 @@ pub(crate) fn begin(caller: &Caller, mut request: &Request) -> Option<Pending> {
             Request::Decide { card, answer, .. } => {
                 request!("card": card, "text": answer);
             }
-            Request::Approve { approval, allow } => {
+            Request::Approve {
+                approval, allow, ..
+            } => {
                 request!("approval": approval, "allow": allow);
             }
             Request::DecideDesktop { allow, .. } => {

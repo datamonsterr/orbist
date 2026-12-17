@@ -58,6 +58,7 @@ fn a_service_runs_an_ask_and_keeps_its_approval_across_a_restart() {
     assert_eq!(client.view_after(&LocalRequest::View).approvals.len(), 1);
 
     let approve = LocalRequest::Approve {
+        lifetime: orbist_protocol::local::ApprovalLifetime::Once,
         approval: asked.id.clone(),
         allow: true,
     };
@@ -150,6 +151,7 @@ fn opposing_clients_spend_one_approval() {
     ));
     let view = right.until(|v| !v.approvals.is_empty());
     let decision = |allow| LocalRequest::Approve {
+        lifetime: orbist_protocol::local::ApprovalLifetime::Once,
         approval: view.approvals[0].id.clone(),
         allow,
     };
@@ -205,6 +207,7 @@ fn authorize_worker_during_active_work() {
     assert_eq!(enrolled.approvals, before.approvals);
     assert_eq!(
         client.call(&LocalRequest::Approve {
+            lifetime: orbist_protocol::local::ApprovalLifetime::Once,
             approval: before.approvals[0].id.clone(),
             allow: true
         }),

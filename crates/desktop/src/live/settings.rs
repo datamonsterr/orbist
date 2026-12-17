@@ -1504,6 +1504,18 @@ impl UsageSource for Home {
 }
 
 impl SecretSource for Home {
+    fn permissions(&self) -> orbist_protocol::local::PermissionView {
+        orbist_trace::skip!("Reads the last permission snapshot for Settings");
+        self.link.mirror().permissions.clone()
+    }
+    fn revoke_always(&self, id: &str) {
+        orbist_trace::skip!("Service records the revocation outcome");
+        report(
+            self.send(&LocalRequest::RevokeAlways { id: id.to_owned() }),
+            "revoke grant",
+        );
+    }
+
     fn secrets(&self) -> SecretBoard {
         let secrets = report(desktop::secrets(&self.coordinator()), "list the secrets");
         SecretBoard {
@@ -1532,9 +1544,10 @@ impl SecretSource for Home {
     }
 
     fn add_secret(&self, name: &str, value: &str) {
-        self.custodian
-            .borrow_mut()
-            .hold(name, SecretString::from(value.to_owned()));
+        orbist_trace::skip!("Secret values are confined to custody and redaction");
+        let secret = SecretString::from(value.to_owned());
+        orbist_engine::execution::Scrubber::protect(&secret);
+        self.custodian.borrow_mut().hold(name, secret);
         report(
             self.send(&LocalRequest::SaveSecret {
                 name: name.to_owned(),

@@ -13,6 +13,7 @@ pub(super) fn render(row: &CardView, title: &str, byline: &str) -> Card {
             .action(secondary("Not now", Hotkey::Primary("shift-m"))),
         CardKind::Approval => card(Chip::RequiredAction)
             .action(primary("Allow once"))
+            .action(secondary("Always", Hotkey::Primary("shift-a")))
             .action(secondary("Deny", Hotkey::Primary("shift-m"))),
         CardKind::Merge => card(Chip::Merge).action(primary("Acknowledge")),
         CardKind::Attention => card(Chip::Attention).action(primary("Acknowledge")),

@@ -453,3 +453,82 @@ fn a_system_login_with_no_known_quota_still_has_a_meter_and_menu(cx: &mut TestAp
     home.settle();
     assert_eq!(workspace.login_mode("global"), "Pinned:system-claude");
 }
+
+#[test]
+fn always_reuses_only_the_reviewed_action_until_revoked() {
+    use orbist_desktop::sources::SecretSource;
+    let folder = tempfile::tempdir().expect("folder");
+    let state = folder.path().join("home");
+    fs::create_dir(&state).expect("home");
+    fs::write(
+        state.join("managed-policy.json"),
+        r#"{"agent/Bash":"Ask","agent/Delete":"Deny","mcp.launch":"Ask"}"#,
+    )
+    .expect("policy");
+    let (_, tail) = ASKS
+        .split_once("echo '{\"type\":\"control_request\"")
+        .expect("request");
+    let (body, _) = tail
+        .split_once("echo '{\"type\":\"result\"")
+        .expect("result");
+    let request = format!("echo '{{\"type\":\"control_request\"{body}");
+    let repeated = format!(
+        "{}{}{}{}",
+        request,
+        request.replace("r1", "r2"),
+        request
+            .replace("r1", "r3")
+            .replace("cargo publish", "cargo check"),
+        request.replace("r1", "r4")
+    );
+    agent(folder.path(), &ASKS.replace(&request, &repeated));
+    let home = open(folder.path());
+    assert_eq!(
+        home.permissions().managed,
+        Some(("managed-policy.json".into(), 3))
+    );
+    assert!(LiveWorkspace::new(Rc::clone(&home)).ask("global", "publish"));
+    let next = |previous: &str| {
+        pumped(&home, |workspace| {
+            workspace
+                .deck("global")
+                .into_iter()
+                .find(|card| card.chip == Chip::RequiredAction && card.id != previous)
+        })
+    };
+    let first = next("");
+    assert!(first.actions.iter().any(|a| a.label == "Always"));
+    LiveWorkspace::new(Rc::clone(&home))
+        .decide(&first, "Always", false)
+        .expect("approve");
+    let changed = next(&first.id);
+    assert_eq!(changed.lead, "Bash: cargo check");
+    assert_eq!(
+        fs::read_to_string(folder.path().join("bin/answers"))
+            .expect("answers")
+            .matches("\"behavior\":\"allow\"")
+            .count(),
+        2
+    );
+    let grants = home.permissions().grants;
+    assert_eq!(grants.len(), 1);
+    home.revoke_always(&grants[0].id);
+    home.settle();
+    assert!(home.permissions().grants[0].ended);
+    LiveWorkspace::new(Rc::clone(&home))
+        .decide(&changed, "Deny", false)
+        .expect("deny");
+    let again = next(&changed.id);
+    assert_eq!(again.lead, first.lead);
+    LiveWorkspace::new(Rc::clone(&home))
+        .decide(&again, "Deny", false)
+        .expect("deny");
+    settled(&home);
+}
+
+#[test]
+fn unmanaged_settings_have_no_organization_row() {
+    use orbist_desktop::sources::SecretSource;
+    let folder = tempfile::tempdir().expect("folder");
+    assert!(open(folder.path()).permissions().managed.is_none());
+}

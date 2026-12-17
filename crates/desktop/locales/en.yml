@@ -1338,3 +1338,6 @@ _version: 1
 "Updated to {version}": "Updated to {version}"
 "Update failed: {reason}": "Update failed: {reason}"
 "Restart failed: {reason}": "Restart failed: {reason}"
+
+"Ended": "Ended"
+"Set by your organization · {source} · {count} settings": "Set by your organization · {source} · {count} settings"

@@ -165,6 +165,7 @@ fn an_agent_uses_the_declared_actions_over_stdio() {
     let pending = client.until(|view| !view.approvals.is_empty());
     assert_eq!(pending.approvals[0].summary, "approval_request: push tags");
     let approve = LocalRequest::Approve {
+        lifetime: orbist_protocol::local::ApprovalLifetime::Once,
         approval: pending.approvals[0].id.clone(),
         allow: false,
     };

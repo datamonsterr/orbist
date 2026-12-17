@@ -119,6 +119,21 @@ pub(crate) fn read_with(
         forge_sign_ins: Vec::new(),
         forge: None,
     };
+    for approval in snapshot.approvals.iter().filter(|a| a.task == "mcp-proxy") {
+        let mut lead = desktop::scrubbed(&approval.summary);
+        if !approval.current(home) {
+            lead.push_str(
+                " · Command revision changed. Always is unavailable. Request a new launch.",
+            );
+        }
+        view.cards.push(CardView {
+            id: approval.id.clone(),
+            task: approval.task.clone(),
+            kind: CardKind::Approval,
+            lead,
+            update: approval.id.clone(),
+        });
+    }
     let projects = desktop::projects(home)?;
     mate(
         home,
@@ -143,6 +158,10 @@ pub(crate) fn read_with(
                 tokens: turn.tokens,
             });
         }
+    }
+    for card in &mut view.cards {
+        card.lead = desktop::scrubbed(&card.lead);
+        card.update = desktop::scrubbed(&card.update);
     }
     Ok(view)
 }

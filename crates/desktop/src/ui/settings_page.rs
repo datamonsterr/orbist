@@ -337,25 +337,46 @@ fn setting(row: &SettingsRow, first: bool, cx: &mut Context<Shell>) -> AnyElemen
     line.children(control_of(row, cx)).into_any_element()
 }
 
-fn organization() -> AnyElement {
-    control(
-        "organization",
-        Role::Label,
-        tr!("Set by your organization, 2 settings"),
-    )
-    .flex()
-    .items_center()
-    .gap(px(10.0))
-    .h(px(40.0))
-    .px(px(16.0))
-    .rounded(px(12.0))
-    .border_1()
-    .border_color(theme::hairline())
-    .text_size(size_of(13.0))
-    .child(icon("building", 15.0, theme::quiet()))
-    .child(div().flex_1().child(tr!("Set by your organization")))
-    .child(mono(tr!("2 settings"), 12.0).text_color(theme::muted()))
-    .into_any_element()
+fn permissions(shell: &Shell, cx: &mut Context<Shell>) -> Vec<AnyElement> {
+    orbist_trace::skip!("Draws the cached local policy and grant summaries");
+    let view = shell.sources().permissions();
+    let mut rows = Vec::new();
+    if let Some((source, count)) = view.managed {
+        let text = tr!(
+            "Set by your organization · {source} · {count} settings",
+            source = source,
+            count = count
+        );
+        rows.push(
+            control("organization", Role::Label, text.clone())
+                .flex()
+                .items_center()
+                .gap(px(10.0))
+                .child(icon("building", 15.0, theme::quiet()))
+                .child(text)
+                .into_any_element(),
+        );
+    }
+    for grant in view.grants {
+        let mut row = div()
+            .flex()
+            .items_center()
+            .gap(px(10.0))
+            .child(tr!("Always"))
+            .child(div().flex_1().child(grant.summary.clone()));
+        if grant.ended {
+            row = row.child(mono(tr!("Ended"), 12.0));
+        } else {
+            row = row.child(boards::outline(
+                format!("{} {} {}", tr!("Revoke"), grant.summary, grant.id),
+                tr!("Revoke"),
+                Intent::RevokeAlways(grant.id),
+                cx,
+            ));
+        }
+        rows.push(row.into_any_element());
+    }
+    rows
 }
 
 const KEY_GROUPS: [(&str, &[Command]); 4] = [
@@ -869,6 +890,7 @@ fn live_start_over(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
 
 fn general(shell: &Shell, cx: &mut Context<Shell>) -> Vec<AnyElement> {
     orbist_trace::skip!("Composes General settings from current preferences");
+    let mut rows = permissions(shell, cx);
     let sections = shell.workspace.general_settings().iter().map(|section| {
         if section.name == "Version" {
             return shell.update_settings(cx);
@@ -898,7 +920,7 @@ fn general(shell: &Shell, cx: &mut Context<Shell>) -> Vec<AnyElement> {
             .child(card)
             .into_any_element()
     });
-    let mut rows: Vec<_> = std::iter::once(organization()).chain(sections).collect();
+    rows.extend(sections);
     if shell.workspace.general_settings().is_empty() {
         rows.push(shell.update_settings(cx));
         rows.push(live_start_over(shell, cx));

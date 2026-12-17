@@ -97,7 +97,8 @@ fn vault_key(kind: MediaKind, name: &str, endpoint: &str) -> String {
     use sha2::{Digest, Sha256};
     orbist_trace::skip!("Bind credentials to the exact provider name and endpoint");
     let id = Sha256::digest(json!([name, endpoint]).to_string().as_bytes());
-    format!("media-{}-{id:x}", kind_label(kind))
+    let hex: String = id.iter().map(|byte| format!("{byte:02x}")).collect();
+    format!("media-{}-{hex}", kind_label(kind))
 }
 
 fn validate_endpoint(raw: &str) -> Result<String, MediaError> {

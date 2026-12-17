@@ -3439,3 +3439,52 @@ fn remote_roles_cannot_manage_media_providers() {
         }
     }
 }
+
+#[test]
+fn remote_roles_cannot_manage_integrations_heavy_or_service() {
+    let requests = [
+        LocalRequest::EnableIntegration {
+            name: "demo".into(),
+            enabled: true,
+        },
+        LocalRequest::EnableAction {
+            name: "demo".into(),
+            action: "run".into(),
+            enabled: true,
+        },
+        LocalRequest::RemoveIntegration {
+            name: "demo".into(),
+        },
+        LocalRequest::CheckProcess {
+            pid: 1,
+            scope: "demo".into(),
+        },
+        LocalRequest::SetHeavyConfig {
+            allowlist: vec!["cargo".into()],
+            pre_hook: None,
+            post_hook: None,
+        },
+        LocalRequest::RunHeavy {
+            task: "t".into(),
+            command: "cargo test".into(),
+            effect: None,
+        },
+        LocalRequest::ServiceReport,
+        LocalRequest::RunServiceAction {
+            action: "restart".into(),
+            confirmed: true,
+        },
+    ];
+    for role in [
+        Role::Worker,
+        Role::Standby,
+        Role::Phone,
+        Role::Witness,
+        Role::Coordinator,
+    ] {
+        for request in &requests {
+            assert!(!allowed(role, request), "{role:?} {request:?}");
+            assert!(!allowed(role, &request.clone().keyed("nested".into())));
+        }
+    }
+}

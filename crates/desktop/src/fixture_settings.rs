@@ -182,6 +182,7 @@ fn integration(
     server: Server,
     actions: &[(&str, bool, bool)],
 ) -> Integration {
+    orbist_trace::skip!("Fixture integration row for previews");
     Integration {
         name: name.to_owned(),
         signed_in: signed_in.map(str::to_owned),
@@ -1331,6 +1332,7 @@ impl IntegrationSource for FixtureSettings {
             .retain(|integration| integration.name != name);
     }
     fn identity(&self) -> Identity {
+        orbist_trace::skip!("Fixture identity projection with no saved integrations");
         Identity {
             name: "octo-example".to_owned(),
             email: "octo@example.com".to_owned(),

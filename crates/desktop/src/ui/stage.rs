@@ -461,7 +461,8 @@ fn orbit_view(shell: &Shell, scene: Scene, cx: &mut Context<Shell>) -> AnyElemen
     }
 }
 
-fn composer(shell: &Shell, asking: Option<Provider>) -> AnyElement {
+fn composer(shell: &Shell, asking: Option<Provider>, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("The Talk action records device status separately");
     let replying = asking.map(|provider| {
         control(
             "replying",
@@ -502,13 +503,7 @@ fn composer(shell: &Shell, asking: Option<Provider>) -> AnyElement {
                 .text_size(size_of(13.5))
                 .child(Input::new(&shell.composer).appearance(false)),
         )
-        .child(keycap("⌥"))
-        .child(
-            button("talk", labelled(tr!("Talk"), tr!("right ⌥")))
-                .size(px(32.0))
-                .rounded_full()
-                .child(icon("mic", 16.0, theme::muted())),
-        )
+        .child(shell.talk_control(cx))
         .into_any_element()
 }
 
@@ -616,6 +611,7 @@ fn summary(crew: &Crewmate, cx: &mut Context<Shell>) -> AnyElement {
 }
 
 pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Stage rendering delegates recording events to the composer");
     let mate = shell.workspace.first_mate(shell.session.active());
     let crew = mate.map_or_else(Vec::new, |mate| mate.crew.clone());
     let selected = match shell.session.focus() {
@@ -642,7 +638,7 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .w(px(STAGE_WIDTH))
         .h(px(STAGE_HEIGHT))
         .child(orbit_view(shell, scene, cx))
-        .child(composer(shell, asking));
+        .child(composer(shell, asking, cx));
     div()
         .flex_1()
         .min_w_0()

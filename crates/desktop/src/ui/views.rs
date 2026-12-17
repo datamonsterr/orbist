@@ -178,7 +178,8 @@ fn hint(caps: &[&str], text: &str) -> gpui::Div {
         .child(text.to_owned())
 }
 
-fn greeting_composer(shell: &Shell) -> AnyElement {
+fn greeting_composer(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Greeting shares the recording controls with the main composer");
     div()
         .w(px(560.0))
         .h(px(48.0))
@@ -196,13 +197,7 @@ fn greeting_composer(shell: &Shell) -> AnyElement {
                 .flex_1()
                 .child(Input::new(&shell.composer).appearance(false)),
         )
-        .child(keycap("⌥"))
-        .child(
-            button("talk", labelled(tr!("Talk"), tr!("right ⌥")))
-                .size(px(32.0))
-                .rounded_full()
-                .child(icon("mic", 16.0, theme::muted())),
-        )
+        .child(shell.talk_control(cx))
         .into_any_element()
 }
 
@@ -291,13 +286,13 @@ pub fn greeting(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .gap(px(8.0))
         .pb(px(8.0))
         .child(middle)
-        .child(greeting_composer(shell))
+        .child(greeting_composer(shell, cx))
         .child(
             div()
                 .flex()
                 .gap(px(14.0))
                 .child(hint(&["1", "3"], tr!("pick a start")))
-                .child(hint(&["⌥"], tr!("hold to talk"))),
+                .child(hint(&["Alt", "M"], tr!("Talk"))),
         )
         .into_any_element()
 }

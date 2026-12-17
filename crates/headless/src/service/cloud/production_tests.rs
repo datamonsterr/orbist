@@ -35,6 +35,7 @@ impl cloud::OidcClient for Login {
             nonce: *nonce,
             subject: "opaque".into(),
             audience: "orbist".into(),
+            login: None,
             email: String::new(),
             expires: u64::MAX,
         })
@@ -467,6 +468,8 @@ async fn stock_service_signs_in_syncs_retries_and_restores_against_a_fake_remote
         Reply::Identity(IdentityView {
             skipped: false,
             issuer: Some(Issuer::Google),
+            subject: Some("opaque".into()),
+            display_name: Some("opaque".into()),
             locked: vec![Id::new(2).unwrap()],
         })
     );
@@ -490,7 +493,7 @@ async fn stock_service_signs_in_syncs_retries_and_restores_against_a_fake_remote
             .unwrap();
     let status = view(ask(LocalRequest::CloudStatus(Id::default())).await);
     assert_eq!(status.sync.pending, 1);
-    assert!(status.identity.issuer.is_some());
+    assert_eq!(signed, Reply::Identity(status.identity.clone()));
     assert_eq!(status.proof, None);
     let healthy = ask(
         LocalRequest::RetrySync(Change::new(&status, Destination::default()))

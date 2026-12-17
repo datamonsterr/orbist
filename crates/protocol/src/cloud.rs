@@ -125,6 +125,10 @@ pub enum SignInChoice {
 pub struct IdentityView {
     pub skipped: bool,
     pub issuer: Option<Issuer>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subject: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
     pub locked: Vec<Id>,
 }
 

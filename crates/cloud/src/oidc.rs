@@ -142,11 +142,16 @@ impl Authorizer for Loopback {
         )
     }
     fn authorize(&self, url: &str) -> Result<Callback, Reason> {
+        orbist_trace::skip!("The authorization URL and browser response contain sensitive data");
         let address = self.address()?;
         let listener = self.listener.try_clone().map_err(|_| Reason::Unavailable)?;
         let (send, receive) = mpsc::channel();
         let worker = std::thread::spawn(move || drop(send.send(serve(&listener))));
-        (self.open)(url)?;
+        if let Err(error) = (self.open)(url) {
+            drop(TcpStream::connect(address));
+            drop(worker.join());
+            return Err(error);
+        }
         let outcome = receive.recv_timeout(PATIENCE);
         if outcome.is_err() {
             drop(TcpStream::connect(address));
@@ -299,6 +304,7 @@ impl OidcClient for HttpOidc {
         self.provider(issuer).ok().map(|p| p.client.clone())
     }
     fn authenticate(&self, issuer: Issuer, nonce: &[u8; 32]) -> Result<Claims, Reason> {
+        orbist_trace::skip!("OAuth exchanges contain authentication codes and tokens");
         let provider = self.provider(issuer)?;
         let verifier = URL_SAFE_NO_PAD.encode(random::<32>());
         let challenge = URL_SAFE_NO_PAD.encode(digest(verifier.as_bytes()));
@@ -347,6 +353,7 @@ impl OidcClient for HttpOidc {
                 let claims = Claims {
                     issuer,
                     audience: provider.client.clone(),
+                    login: None,
                     subject: value["sub"].as_str().ok_or(Reason::Denied)?.to_owned(),
                     email: value["email"].as_str().unwrap_or_default().to_owned(),
                     nonce: *nonce,
@@ -370,6 +377,7 @@ impl OidcClient for HttpOidc {
                 let claims = Claims {
                     issuer,
                     audience: provider.client.clone(),
+                    login: value["login"].as_str().map(str::to_owned),
                     subject: value["id"].as_u64().ok_or(Reason::Denied)?.to_string(),
                     email: value["email"].as_str().unwrap_or_default().to_owned(),
                     nonce: *nonce,
@@ -378,6 +386,12 @@ impl OidcClient for HttpOidc {
                 (claims, access)
             }
         };
+        if claims.expires <= now {
+            return Err(Reason::Denied);
+        }
+        if self.directory.is_none() {
+            return Ok(claims);
+        }
         *self.session.lock().map_err(|_| Reason::Unavailable)? = Some((
             Subject {
                 issuer,
@@ -388,7 +402,10 @@ impl OidcClient for HttpOidc {
         Ok(claims)
     }
     fn discover(&self, subject: &Subject) -> Result<Vec<Id>, Reason> {
-        let directory = self.directory.as_ref().ok_or(Reason::Unsupported)?;
+        orbist_trace::skip!("Only the signed-in service view may expose locked workspace IDs");
+        let Some(directory) = &self.directory else {
+            return Ok(Vec::new());
+        };
         let bearer = {
             let session = self.session.lock().map_err(|_| Reason::Unavailable)?;
             match session.as_ref() {

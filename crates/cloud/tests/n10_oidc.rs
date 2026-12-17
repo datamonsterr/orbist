@@ -124,6 +124,7 @@ fn github_authorization_code_with_pkce() -> Test {
         .sign_in(SignIn::Provider(Issuer::GitHub), &client, &audience, 1_000)?
         .expect("view");
     assert_eq!(view.subject.subject, "4242");
+    assert_eq!(view.display_name, "ada");
     assert_eq!(view.locked, [Id::new(5)?, Id::new(6)?]);
 
     let url = browser.urls.lock().expect("urls")[0].clone();
@@ -340,15 +341,11 @@ fn forged_or_mismatched_sign_ins_are_denied() -> Test {
         client.authenticate(Issuer::GitHub, &nonce).unwrap_err(),
         Reason::Unsupported
     );
-    assert_eq!(
-        client
-            .discover(&Subject {
-                issuer: Issuer::Google,
-                subject: "1".into()
-            })
-            .unwrap_err(),
-        Reason::Unsupported
-    );
+    let (local, _server) = google_client(&Browser::default(), good, vault()?)?;
+    let view = Profile::default()
+        .sign_in(SignIn::Provider(Issuer::Google), &local, "g-client", 1_000)?
+        .expect("verified without directory");
+    assert!(view.locked.is_empty());
     Ok(())
 }
 

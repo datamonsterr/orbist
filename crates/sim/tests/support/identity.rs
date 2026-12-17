@@ -6,6 +6,7 @@ impl OidcClient for Identity {
             issuer,
             subject: "owner".into(),
             audience: "orbist".into(),
+            login: None,
             email: "owner@example.invalid".into(),
             nonce: *nonce,
             expires: 20,

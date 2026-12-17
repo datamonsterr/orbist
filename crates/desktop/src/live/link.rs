@@ -279,7 +279,15 @@ fn call(socket: &Path, request: &LocalRequest) -> io::Result<LocalReply> {
     orbist_trace::skip!(
         "Worker::request records desktop.request_failed and Worker::step records desktop.sync_failed"
     );
-    exchange(socket, request, PATIENCE)
+    let patience = match request {
+        LocalRequest::Keyed { request, .. }
+            if matches!(request.as_ref(), LocalRequest::SignIn(_)) =>
+        {
+            Duration::from_secs(360)
+        }
+        _ => PATIENCE,
+    };
+    exchange(socket, request, patience)
 }
 
 #[cfg(unix)]

@@ -544,6 +544,7 @@ impl Runtime {
     }
 
     fn configure(&mut self, view: &mut CloudView, request: &Request) -> Result<Reply> {
+        orbist_trace::skip!("Cloud requests are traced at dispatch without identity data");
         match request {
             Request::SignIn(change) => {
                 let choice = checked(view, change)?;
@@ -562,11 +563,12 @@ impl Runtime {
                             .login
                             .as_deref()
                             .ok_or("Connect the selected sign-in provider on a trusted screen")?;
+                        let audience = login.audience(issuer);
                         let discovered = cloud::Profile::default()
                             .sign_in(
                                 cloud::SignIn::Provider(issuer),
                                 login,
-                                "orbist",
+                                audience.as_deref().unwrap_or("orbist"),
                                 crate::view::millis() / 1000,
                             )
                             .map_err(|_| "Sign-in could not be verified")?
@@ -574,6 +576,8 @@ impl Runtime {
                         IdentityView {
                             skipped: false,
                             issuer: Some(issuer),
+                            subject: Some(discovered.subject.subject),
+                            display_name: Some(discovered.display_name),
                             locked: discovered.locked,
                         }
                     }

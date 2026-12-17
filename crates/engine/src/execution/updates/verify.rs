@@ -10,7 +10,7 @@ use super::{
     manifest::{Artifact, ArtifactKind, ReleaseManifest, release_version},
 };
 
-const SCHEMA: u32 = 1;
+pub(super) const SCHEMA: u32 = 1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error, Serialize, Deserialize)]
 pub enum Rejection {

@@ -782,7 +782,36 @@ fn model_switch(cx: &mut Context<Shell>) -> impl IntoElement {
         }))
 }
 
+fn restore_button(
+    shell: &Shell,
+    crew: &Crewmate,
+    cx: &mut Context<Shell>,
+) -> Option<impl IntoElement + use<>> {
+    orbist_trace::skip!("The workspace records restore requests on click");
+    shell
+        .workspace
+        .recovery(&crew.key)
+        .and_then(|record| record.confirmed_at)
+        .filter(|_| matches!(crew.state, CrewState::Failed | CrewState::Landed))
+        .map(|at| {
+            let task = crew.key.clone();
+            let label = tr!("Restore checkpoint to a separate folder");
+            button("restore-checkpoint", label)
+                .p(px(10.0))
+                .child(mono(label, 12.0))
+                .on_click(cx.listener(move |shell, _, window, cx| {
+                    if shell.workspace.restore_checkpoint(&task, at).is_ok() {
+                        shell.open_overlay(Overlay::Cards, window, cx);
+                    }
+                }))
+        })
+}
+
 fn facts(shell: &Shell, crew: &Crewmate, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!(
+        "Task facts render read-only values, restore requests are traced by the workspace"
+    );
+    let restore = restore_button(shell, crew, cx);
     let target = shell
         .workspace
         .first_mate(shell.session.active())
@@ -855,6 +884,7 @@ fn facts(shell: &Shell, crew: &Crewmate, cx: &mut Context<Shell>) -> AnyElement 
         .rounded(px(10.0))
         .bg(theme::surface())
         .children(cells)
+        .children(restore)
         .into_any_element()
 }
 

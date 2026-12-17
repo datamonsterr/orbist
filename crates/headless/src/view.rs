@@ -317,6 +317,7 @@ fn mate(
             &id,
             &mut note,
         )?;
+        let cards = desktop::task_cards(home, &task.id, run)?;
         if let Some(question) = question {
             if work::notice_state(home, &question)? == Some(NoticeState::Open) {
                 view.notices.push(NoticeView {
@@ -340,7 +341,11 @@ fn mate(
                 lead: approval.summary.clone(),
                 update: approval.id.clone(),
             });
-        } else if matches!(status, CrewStatus::Landed | CrewStatus::Failed) {
+        } else if matches!(status, CrewStatus::Landed | CrewStatus::Failed)
+            && !cards
+                .iter()
+                .any(|card| card.id.starts_with("checkpoint/") || card.id.starts_with("effect/"))
+        {
             view.cards.push(CardView {
                 id: key.clone(),
                 task: key.clone(),
@@ -349,8 +354,8 @@ fn mate(
                 update: format!("{key}:{status:?}"),
             });
         }
-        view.cards.extend(desktop::task_cards(home, &task.id, run)?);
         let note = criteria_note(home, &task, note)?;
+        view.cards.extend(cards);
         crew.push(CrewView {
             review: work::review_view(home, &task.id)?,
             title: task.input.lines().next().unwrap_or_default().to_owned(),

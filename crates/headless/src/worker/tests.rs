@@ -830,6 +830,33 @@ impl CrashLoop {
     }
 }
 
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn worker_suspend_copy_recovers_fresh_edits() -> TestResult {
+    let (crash, mut worker, mut device) =
+        CrashLoop::launched_with(counting_blocking_claude_script).await?;
+    crash.await_session(&mut worker, &mut device)?;
+    let root = worker.runs[&crash.order.attempt]
+        .workspace
+        .as_ref()
+        .ok_or("no workspace")?;
+    let start = Instant::now();
+    fs::write(root.join("fresh.txt"), "before sleep")?;
+    Worker::before_sleep(&crash.state)?;
+    assert!(start.elapsed() < Duration::from_secs(10));
+    let store = Store::open(&crash.state.join("checkpoints.redb"))?;
+    let point = orbist_fleet::Checkpoint::latest(&store, &crash.order.attempt.attempt_id)?
+        .ok_or("missing copy")?;
+    assert_eq!(
+        point.evidence.provider_session.as_deref(),
+        Some("sess-block")
+    );
+    let copy = crash.state.join("restored");
+    orbist_fleet::restore(&store, &point, &copy)?;
+    assert_eq!(fs::read_to_string(copy.join("fresh.txt"))?, "before sleep");
+    Ok(())
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn a_restarted_worker_resumes_its_run_once_despite_repeated_delivery() -> TestResult {

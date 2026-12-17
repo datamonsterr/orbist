@@ -92,7 +92,7 @@ jobs:
       - &toolchain
         id: toolchain
         env:
-          DEVICE_INPUTS: ${{ hashFiles('ios/**/Package.resolved', 'ios/**/Package.swift', 'ios/**/*.xcodeproj/project.pbxproj', 'ios/**/*.xcscheme', 'scripts/ci-ios-device', 'scripts/build-phone-tailscale.sh') }}
+          DEVICE_INPUTS: ${{ hashFiles('ios/Infinitary/Infinitary.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'ios/Infinitary/InfinitaryKit/Package.resolved', 'ios/Infinitary/InfinitaryKit/Package.swift', 'ios/Infinitary/Infinitary.xcodeproj/project.pbxproj', 'ios/Infinitary/Infinitary.xcodeproj/xcshareddata/xcschemes/*.xcscheme', 'scripts/ci-ios-device', 'scripts/build-phone-tailscale.sh') }}
           SWIFTPM_INPUTS: ${{ hashFiles('ios/Infinitary/InfinitaryKit/Package.*', 'scripts/test-ios-phone') }}
         run: |
           test -d "$DEVELOPER_DIR"
@@ -212,13 +212,13 @@ jobs:
         if: github.job != 'device-after-host'
         with:
           path: ${{ runner.temp }}/SourcePackages
-          key: xcode-packages-${{ runner.arch }}-${{ steps.toolchain.outputs.id }}-${{ hashFiles('ios/**/Package.resolved', 'ios/**/Package.swift') }}
+          key: xcode-packages-${{ runner.arch }}-${{ steps.toolchain.outputs.id }}-${{ hashFiles('ios/Infinitary/Infinitary.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'ios/Infinitary/InfinitaryKit/Package.resolved', 'ios/Infinitary/InfinitaryKit/Package.swift') }}
       # Keep a single incremental baseline per simulator SDK and build configuration.
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         id: derived
         with:
           path: ${{ runner.temp }}/DerivedData-simulator-tests
-          key: simulator-${{ runner.arch }}-${{ steps.toolchain.outputs.id }}-${{ steps.simulator.outputs.sdk }}-${{ hashFiles('ios/**/Package.resolved', 'ios/**/Package.swift', 'ios/**/*.xcodeproj/project.pbxproj', 'ios/**/*.xcscheme', 'ios/Infinitary/SimulatorTests.xcconfig', 'scripts/test-ios-workspace') }}
+          key: simulator-${{ runner.arch }}-${{ steps.toolchain.outputs.id }}-${{ steps.simulator.outputs.sdk }}-${{ hashFiles('ios/Infinitary/Infinitary.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'ios/Infinitary/InfinitaryKit/Package.resolved', 'ios/Infinitary/InfinitaryKit/Package.swift', 'ios/Infinitary/Infinitary.xcodeproj/project.pbxproj', 'ios/Infinitary/Infinitary.xcodeproj/xcshareddata/xcschemes/*.xcscheme', 'ios/Infinitary/SimulatorTests.xcconfig', 'scripts/test-ios-workspace') }}
       - *timestamps
       - name: Test InfinitaryUI on iOS Simulator
         env:

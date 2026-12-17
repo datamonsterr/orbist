@@ -50,7 +50,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertIn("name: orbist-source-${{ github.sha }}", source)
         self.assertIn("sha256sum --check SHA256SUMS", source)
         debian = Path(".github/actions/release-debian/action.yml").read_text()
-        self.assertIn("release-debian-${{ runner.arch }}", debian)
+        self.assertIn("release-debian-${{ runner.arch }}-${{ steps.base.outputs.digest }}", debian)
         self.assertIn("if: &save github.ref == 'refs/heads/main'", debian)
         self.assertIn("if: *save\n      uses: actions/cache/save@", debian)
         self.assertIn("if: github.ref == 'refs/heads/main'", before.split("actions/cache/save@")[1])

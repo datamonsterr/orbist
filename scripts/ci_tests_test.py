@@ -1,4 +1,7 @@
+import subprocess
 import unittest
+from pathlib import Path
+from textwrap import dedent
 from unittest.mock import patch
 
 if __package__:
@@ -48,6 +51,27 @@ class Scope(unittest.TestCase):
                      "crates/sim/Cargo.toml"):
             with self.subTest(path=path):
                 self.assertEqual(self.select("crates/sim/src/lib.rs", path), full)
+
+    def test_check_requires_the_selected_jobs_and_rejects_missing_flags(self):
+        workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml").read_text()
+        script = workflow.split("Verify required job results\n        run: |\n")[1].split("\n\n")[0]
+        script = dedent(script)
+        for path in ("unknown", "docs/development.md", "crates/desktop/src/lib.rs"):
+            flags = self.select(path)
+            check = script
+            for key, value in flags.items():
+                check = check.replace("${{ needs.scope.outputs." + key + " }}", str(value).lower())
+            for job, key in {"scope": None, "lint": None, "linux": "run_linux", "platform": "run_platform",
+                             "windows-desktop": "run_windows", "model-sweep": "run_model", "journeys": "run_journeys",
+                             "release-build": "run_release", "release-boundary": "run_release"}.items():
+                result = "success" if not key or flags[key] else "skipped"
+                check = check.replace("${{ needs." + job + ".result }}", result)
+            subprocess.run(["bash", "-ec", check], check=True)
+            for invalid in (check.replace("success", "skipped", 1),
+                            check.replace('verify_result "true" "success"', 'verify_result "true" "skipped"'),
+                            check.replace('verify_result "false"', 'verify_result ""')):
+                if invalid != check:
+                    self.assertNotEqual(subprocess.run(["bash", "-ec", invalid]).returncode, 0)
 
     @patch("subprocess.check_output")
     def test_only_pr_uses_diff_and_includes_both_sides_of_renames(self, diff):

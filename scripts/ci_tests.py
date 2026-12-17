@@ -123,12 +123,8 @@ def commands(suite, platform, live=None):
     tests = ["cargo", "nextest", "run", "--locked", "--profile", "ci", *selection]
     if live:
         tests.extend(["-E", live, "--test-threads=1"])
-    else:
-        if platform != "linux" and "xtask" in packages:
-            tests.extend(["-E", "not package(=xtask) | binary(=n08_installers)"])
-        # Overlap enrollment and peer timeouts with shorter tests.
-        if suite == "app" or platform != "linux":
-            tests.append("--test-threads=6")
+    elif platform != "linux" and "xtask" in packages:
+        tests.extend(["-E", "not package(=xtask) | binary(=n08_installers)"])
     # xtask is binary-only. Reuse the identical package and feature selection.
     docs = ["cargo", "test", "--locked", "--no-fail-fast", "--doc", *selection]
     return tests, docs

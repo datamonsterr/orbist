@@ -90,6 +90,7 @@ class Shards(unittest.TestCase):
             suites = ci_tests.SUITES if platform == "linux" else ci_tests.PLATFORM[platform]
             for suite in suites:
                 tests, docs = ci_tests.commands(suite, platform)
+                self.assertFalse(any(arg.startswith("--test-threads") for arg in tests))
                 self.assertEqual(tests[:6], ["cargo", "nextest", "run", "--locked", "--profile", "ci"])
                 self.assertEqual(docs[:5], ["cargo", "test", "--locked", "--no-fail-fast", "--doc"])
                 self.assertEqual(tests[6:6 + len(docs[5:])], docs[5:])
@@ -104,7 +105,7 @@ class Shards(unittest.TestCase):
     def test_windows_fleet_has_a_dedicated_runner(self):
         tests, docs = ci_tests.commands("fleet", "win32")
         self.assertEqual(docs[5:], ["-p", "orbist-fleet"])
-        self.assertEqual(tests[6:], ["-p", "orbist-fleet", "--test-threads=6"])
+        self.assertEqual(tests[6:], ["-p", "orbist-fleet"])
 
     def test_live_journeys_reuse_the_build_and_select_only_one_binary(self):
         for platform in ("linux", "darwin", "win32"):

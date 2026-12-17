@@ -310,6 +310,29 @@ pub(crate) fn answer(
             };
             desktop::change_account(home, &identity, change).map_err(text)
         }
+        LocalRequest::ConfigureIntegration { name, endpoint } => {
+            crate::integrations::configure(home, data, name, endpoint).map_err(text)
+        }
+        LocalRequest::CheckIntegration { name } => {
+            crate::integrations::check(home, data, &name).map_err(text)
+        }
+        LocalRequest::SetIntegrationPolicy { name, action, ask } => {
+            work::set_integration_policy(home, &name, &action, ask).map_err(text)
+        }
+        LocalRequest::InvokeIntegration {
+            name,
+            action,
+            arguments,
+            confirmed,
+        } => {
+            return crate::integrations::invoke(home, data, &name, &action, &arguments, confirmed)
+                .map_or_else(
+                    |error| LocalReply::Refused {
+                        reason: text(error),
+                    },
+                    LocalReply::Output,
+                );
+        }
         LocalRequest::EnableIntegration { name, enabled } => {
             work::enable_integration(home, &name, enabled).map_err(text)
         }

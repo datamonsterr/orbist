@@ -103,6 +103,7 @@ pub(crate) struct Service {
     desktops: Option<Desktops>,
     captured: Instant,
     sampled: Instant,
+    probes: crate::integrations::Probes,
     swept: Instant,
     recovery: view::Recovery,
     cloud: cloud::Runtime,
@@ -165,6 +166,7 @@ impl Service {
             desktops: None,
             captured: Instant::now(),
             sampled: Instant::now(),
+            probes: crate::integrations::Probes::default(),
             swept: Instant::now(),
             recovery,
             cloud,
@@ -292,12 +294,14 @@ impl Service {
         }
         if self.swept.elapsed() >= SWEEP_EVERY {
             self.swept = Instant::now();
+            self.probes.start(home, &self.data);
             crate::system1::sweep(&self.data);
         }
         if let Err(reason) = self.cloud.poll_inventory(home, &self.data) {
             orbist_trace::event!("inventory.paused");
             eprintln!("Inventory paused. {reason}");
         }
+        self.probes.finish(home);
         self.cloud.advance(home);
         self.cloud.auto_sync(home);
         self.sign_ins.settle(home);

@@ -77,6 +77,10 @@ macro_rules! operation_only {
             | Request::StartForgeSignIn { .. }
             | Request::CancelForgeSignIn { .. }
             | Request::DisconnectForge { .. }
+            | Request::ConfigureIntegration { .. }
+            | Request::CheckIntegration { .. }
+            | Request::SetIntegrationPolicy { .. }
+            | Request::InvokeIntegration { .. }
             | Request::EnableIntegration { .. }
             | Request::EnableAction { .. }
             | Request::RemoveIntegration { .. }

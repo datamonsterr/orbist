@@ -183,6 +183,34 @@ pub struct IntegrationStatus {
     pub at: u64,
 }
 
+pub fn record_integration_check(
+    home: &mut Coordinator,
+    name: &str,
+    service: &impl Reachable,
+    account: Option<String>,
+    at: u64,
+) -> Result<(), IntegrationError> {
+    let health = integration_health(home, name, service)?;
+    let mut current = configured(home, name)?;
+    if health == Health::Ready {
+        current.integration.account = account;
+    }
+    let status = IntegrationStatus {
+        name: name.to_owned(),
+        health,
+        at,
+    };
+    home.commit_with(
+        None,
+        &[
+            journal::put(key(name), &current)?,
+            journal::put(format!("{STATUS}{name}"), &status)?,
+        ],
+    )?;
+    orbist_trace::event!("integration.checked","healthy":health==Health::Ready);
+    Ok(())
+}
+
 pub fn probe_integrations(
     home: &mut Coordinator,
     reachable: &impl Fn(&str) -> bool,

@@ -380,6 +380,13 @@ fn allowed(role: Role, request: &LocalRequest) -> bool {
         | LocalRequest::StartAccountSignIn { .. }
         | LocalRequest::AccountSignInCode { .. }
         | LocalRequest::CancelAccountSignIn { .. }
+        | LocalRequest::ConfigureIntegration { .. }
+        | LocalRequest::CheckIntegration { .. }
+        | LocalRequest::SetIntegrationPolicy { .. }
+        | LocalRequest::InvokeIntegration { .. }
+        | LocalRequest::EnableIntegration { .. }
+        | LocalRequest::EnableAction { .. }
+        | LocalRequest::RemoveIntegration { .. }
         | LocalRequest::StartForgeSignIn { .. }
         | LocalRequest::CancelForgeSignIn { .. }
         | LocalRequest::DisconnectForge { .. }
@@ -3291,6 +3298,24 @@ fn remote_roles_cannot_run_or_see_account_sign_in() {
 #[test]
 fn remote_roles_cannot_run_or_see_forge_sign_in() {
     let requests = [
+        LocalRequest::ConfigureIntegration {
+            name: "demo".into(),
+            endpoint: "/tmp/program".into(),
+        },
+        LocalRequest::CheckIntegration {
+            name: "demo".into(),
+        },
+        LocalRequest::SetIntegrationPolicy {
+            name: "demo".into(),
+            action: "run".into(),
+            ask: false,
+        },
+        LocalRequest::InvokeIntegration {
+            name: "demo".into(),
+            action: "run".into(),
+            arguments: serde_json::json!({}),
+            confirmed: true,
+        },
         LocalRequest::StartForgeSignIn {
             forge: "github".into(),
             existing: true,

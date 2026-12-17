@@ -82,7 +82,9 @@ pub use integrations::{
     enable_action, enable_integration, integration_actions, integration_health, invoke_integration,
     set_integration_policy,
 };
-pub use integrations::{IntegrationStatus, integration_statuses, probe_integrations};
+pub use integrations::{
+    IntegrationStatus, integration_statuses, probe_integrations, record_integration_check,
+};
 pub use memory::{
     BUILT_IN, MemoryError, Runbook, applicable, built_in_runbooks, copy_runbook, correct_context,
     enable_runbook, recall, remember, save_runbook, shared_context, teach,

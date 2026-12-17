@@ -3,6 +3,7 @@ mod account_sign_in;
 mod args;
 mod config;
 mod enroll;
+mod integrations;
 mod local;
 mod loopback;
 mod mcp;

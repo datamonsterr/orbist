@@ -247,6 +247,24 @@ pub enum LocalRequest {
     DisconnectForge {
         forge: String,
     },
+    ConfigureIntegration {
+        name: String,
+        endpoint: String,
+    },
+    CheckIntegration {
+        name: String,
+    },
+    SetIntegrationPolicy {
+        name: String,
+        action: String,
+        ask: bool,
+    },
+    InvokeIntegration {
+        name: String,
+        action: String,
+        arguments: serde_json::Value,
+        confirmed: bool,
+    },
     EnableIntegration {
         name: String,
         enabled: bool,

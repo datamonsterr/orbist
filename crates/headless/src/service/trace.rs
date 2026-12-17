@@ -70,6 +70,9 @@ macro_rules! operation_only {
             | Request::SaveSecret { .. }
             | Request::RemoveSecret { .. }
             | Request::ChangeAccount { .. }
+            | Request::StartAccountSignIn { .. }
+            | Request::AccountSignInCode { .. }
+            | Request::CancelAccountSignIn { .. }
             | Request::EnableIntegration { .. }
             | Request::EnableAction { .. }
             | Request::RemoveIntegration { .. }

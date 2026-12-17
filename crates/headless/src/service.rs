@@ -44,6 +44,8 @@ pub(crate) enum Report {
         Result<Turn, execution::DriveError>,
         Option<Box<(execution::Operation, execution::System1Receipt)>>,
     ),
+    /// An account sign-in changed; the next pass settles and republishes it.
+    SignIn,
 }
 
 struct Reporter {
@@ -104,6 +106,7 @@ pub(crate) struct Service {
     swept: Instant,
     recovery: view::Recovery,
     cloud: cloud::Runtime,
+    sign_ins: crate::account_sign_in::SignIns,
 }
 
 fn refused(reason: &impl ToString) -> LocalReply {
@@ -143,6 +146,7 @@ impl Service {
         }
         let mut recovery = view::Recovery::default();
         let (views, _) = watch::channel(view::read_with(home, Some(&mut recovery), Some(&cloud))?);
+        let sign_ins = crate::account_sign_in::SignIns::default();
         let service = Self {
             term,
             data,
@@ -163,6 +167,7 @@ impl Service {
             swept: Instant::now(),
             recovery,
             cloud,
+            sign_ins,
         };
         Ok((service, received))
     }
@@ -293,11 +298,12 @@ impl Service {
         }
         self.cloud.advance(home);
         self.cloud.auto_sync(home);
+        self.sign_ins.settle(home);
         self.refresh(home);
     }
 
     fn refresh(&mut self, home: &mut Coordinator) {
-        match view::read_with(home, Some(&mut self.recovery), Some(&self.cloud)) {
+        match self.read(home) {
             Ok(latest) => {
                 if *self.views.borrow() == latest || !self.may_publish(home) {
                     return;
@@ -314,6 +320,13 @@ impl Service {
                 eprintln!("cannot read the view: {error}");
             }
         }
+    }
+
+    fn read(&mut self, home: &mut Coordinator) -> Result<LocalView, ReplicaError> {
+        orbist_trace::skip!("Read-only view assembly on every service pass");
+        let mut latest = view::read_with(home, Some(&mut self.recovery), Some(&self.cloud))?;
+        latest.sign_ins = self.sign_ins.views();
+        Ok(latest)
     }
 
     fn capture(&mut self, home: &mut Coordinator) {
@@ -354,7 +367,7 @@ impl Service {
             Report::Authorize(task, _) | Report::Ask(task, ..) | Report::Done(task, ..) => {
                 home.check_caller(task)
             }
-            Report::Session(..) => Ok(()),
+            Report::Session(..) | Report::SignIn => Ok(()),
         };
         if !matches!(authority, Ok(()) | Err(Refusal::Revoked)) {
             self.deferred.push(report);
@@ -365,6 +378,7 @@ impl Service {
                 answer.send(authority).ok();
                 return;
             }
+            Report::SignIn => return,
             Report::Session(task, session) => {
                 self.recovery.invalidate_active();
                 desktop::note_session(home, &task, &session)
@@ -744,12 +758,26 @@ impl Service {
             LocalRequest::ChooseLogin { agent, mode } => {
                 done(desktop::choose_login(home, self.setup(), &agent, &mode))
             }
-            LocalRequest::View | LocalRequest::Watch => {
-                view::read_with(home, Some(&mut self.recovery), Some(&self.cloud)).map_or_else(
-                    |error| refused(&error),
-                    |view| LocalReply::View(Box::new(view)),
-                )
+            LocalRequest::StartAccountSignIn { provider, device } => {
+                let reports = self.reports.clone();
+                let wake: crate::account_sign_in::Wake = Arc::new(move || {
+                    reports.send(Report::SignIn).ok();
+                });
+                self.sign_ins
+                    .start(home, &self.data, &self.programs, &provider, device, wake)
+                    .map_or_else(
+                        |error| refused(&error),
+                        |session| LocalReply::Output(json!({ "session": session })),
+                    )
             }
+            LocalRequest::AccountSignInCode { session, code } => {
+                done(self.sign_ins.code(&session, &code))
+            }
+            LocalRequest::CancelAccountSignIn { session } => done(self.sign_ins.cancel(&session)),
+            LocalRequest::View | LocalRequest::Watch => self.read(home).map_or_else(
+                |error| refused(&error),
+                |view| LocalReply::View(Box::new(view)),
+            ),
             request => settings::answer(home, &self.data, request),
         }
     }
@@ -888,6 +916,14 @@ pub(crate) mod tests {
     }
 
     pub(super) fn open_with(folder: &Path, runtime: cloud::Runtime) -> (Coordinator, Service) {
+        open_using(folder, runtime, Programs::none())
+    }
+
+    pub(crate) fn open_using(
+        folder: &Path,
+        runtime: cloud::Runtime,
+        programs: Programs,
+    ) -> (Coordinator, Service) {
         let identity = PeerIdentity {
             node_key: NodeKey("local".to_owned()),
             tailnet_id: TailnetId("local".to_owned()),
@@ -901,7 +937,6 @@ pub(crate) mod tests {
             program: "true".to_owned(),
             arguments: Vec::new(),
         };
-        let programs = Programs::none();
         let (service, _) = Service::start(
             &mut home,
             folder.to_owned(),
@@ -933,7 +968,7 @@ pub(crate) mod tests {
         service.once(home, &key, *request, Some(caller))
     }
 
-    pub(super) fn call(
+    pub(crate) fn call(
         home: &mut Coordinator,
         service: &mut Service,
         request: LocalRequest,

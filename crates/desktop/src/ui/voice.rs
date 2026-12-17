@@ -57,6 +57,7 @@ impl Shell {
         let play = voice.music
             && voice.chime() > 0
             && self.talk.recording.is_none()
+            && self.dictation.recording.is_none()
             && (!prefs.pause_when_away || window.is_window_active());
         self.talk
             .music
@@ -127,7 +128,7 @@ impl Shell {
 
     pub fn toggle_talk(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         orbist_trace::skip!("Recording start and capture submission record their own outcomes");
-        if self.talk.processing {
+        if self.talk.processing || self.dictation.recording.is_some() {
             return;
         }
         let Some(model) = self.workspace.voice_model() else {

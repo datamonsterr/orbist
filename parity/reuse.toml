@@ -133,3 +133,10 @@ origin = "https://github.com/erkamyaman/rust-anything.git"
 revision = "fab11cb103f811d3c2a2870866614c708a5a3df2"
 license = "MIT"
 status = "reference-only"
+
+[[dependency]]
+name = "orca-cloud-dictation"
+origin = "https://github.com/stablyai/orca.git"
+revision = "d933089ca2bbc3779eaa61726398a50f4b61e706"
+license = "MIT"
+notice = "notices/orca-MIT.txt"

@@ -900,6 +900,7 @@ fn general(shell: &Shell, cx: &mut Context<Shell>) -> Vec<AnyElement> {
             .into_any_element()
     });
     let mut rows: Vec<_> = std::iter::once(organization()).chain(sections).collect();
+    rows.insert(1, shell.dictation.settings(cx));
     if shell.workspace.general_settings().is_empty() {
         rows.push(shell.update_settings(cx));
         rows.push(live_start_over(shell, cx));

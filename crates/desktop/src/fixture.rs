@@ -261,15 +261,7 @@ fn section(name: &str, rows: Vec<SettingsRow>) -> SettingsSection {
 }
 
 fn everyday() -> SettingsSection {
-    let dictation = SettingsRow {
-        keycap: Some("right ⌥".to_owned()),
-        ..hinted(
-            "mic",
-            "Dictation",
-            "Hold the key to talk, press it to toggle",
-            Control::Switch(true),
-        )
-    };
+    orbist_trace::skip!("Fixture excludes live dictation controls");
     section(
         "Everyday",
         vec![
@@ -279,7 +271,6 @@ fn everyday() -> SettingsSection {
                 "Notify me when my first mate needs me",
                 Control::Switch(true),
             ),
-            dictation,
             hinted(
                 "monitor",
                 "Show in dock",

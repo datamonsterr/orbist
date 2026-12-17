@@ -50,13 +50,13 @@ def verify(branch):
     git("fetch", "--no-tags", "origin", ref)
     commit = git("rev-parse", "--verify", "FETCH_HEAD^{commit}")
     git("diff", "--no-ext-diff", "--no-textconv", "--check", "HEAD..." + commit)
-    print("Device diff checked · " + branch + " @ " + commit[:10])
+    print("verified=" + branch + " @ " + commit[:10])
 
 
 def turn(provider: Provider, state, prompt):
     session = state.read_text() if state.exists() else ""
     if session:
-        print("session confirmed")
+        print("session_confirmed")
     if not session and state.exists():
         print("Blocked · inspect provider before retrying")
         return
@@ -87,7 +87,7 @@ def turn(provider: Provider, state, prompt):
                     r"session_[a-zA-Z0-9_-]{6,100}|[\da-fA-F]{8}(?:-[\da-fA-F]{4}){3}-[\da-fA-F]{12}", key):
                 session = key
                 state.write_text(key)
-                print("session confirmed")
+                print("session_confirmed")
             kind = event.get("type")
             if kind in ("thread.started", "turn.started", "item.started", "item.completed", "turn.completed"):
                 print(kind.replace(".", " "))
@@ -117,7 +117,7 @@ def collect():
     for event in relay("read", {}):
         name = event["name"]
         if name == "gate":
-            print(f"Approval requested · /allow {int(event['id'])} within 20s")
+            print(f"gate={int(event['id'])}")
             continue
         if name == "post_result":
             verify(event["value"])
@@ -138,7 +138,7 @@ def main():
     if provider == "Claude":
         if not prompt:
             if path.with_name(path.name + "-" + os.environ["ORBIST_CLAUDE_ENV"]).exists():
-                print("session confirmed")
+                print("session_confirmed")
             collect()
             return
         if prompt.startswith("/allow "):

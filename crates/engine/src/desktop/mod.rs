@@ -3,6 +3,7 @@ mod approvals;
 mod cards;
 mod catalog;
 mod checkpoints;
+mod commands;
 mod decisions;
 pub mod fleet;
 mod host;
@@ -27,6 +28,7 @@ pub use catalog::{
 pub use checkpoints::{
     CaptureError, RecoveryView, capture_run, capture_runs, recovery_summary, recovery_view,
 };
+pub use commands::{allow_task_commands, export_history, run_task_command};
 pub use decisions::{Decision, answer, decisions, record_decision};
 pub(crate) use host::working;
 pub use host::{

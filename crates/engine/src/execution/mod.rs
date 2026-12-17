@@ -41,8 +41,6 @@ mod updates;
 mod usage;
 mod vault;
 
-use orbist_protocol::Order;
-
 pub use crate::desktop::dispatch_recovery;
 pub use actions::{ACTIONS, ActionError, act};
 pub use adapters::{
@@ -168,11 +166,4 @@ pub use usage::{
     system1_breakdown, system1_receipts, system1_totals,
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("execution is not wired yet")]
-pub struct Closed;
-
-pub fn dispatch(_order: &Order) -> Result<(), Closed> {
-    Err(Closed)
-}
 pub use vault::{ChildGrant, ChildOutput, DeviceVault, Keyring, LaunchError, Vault, VaultError};

@@ -383,6 +383,18 @@ fn allowed(role: Role, request: &LocalRequest) -> bool {
         | LocalRequest::StartForgeSignIn { .. }
         | LocalRequest::CancelForgeSignIn { .. }
         | LocalRequest::DisconnectForge { .. }
+        | LocalRequest::ExpireSession { .. }
+        | LocalRequest::TeachLesson { .. }
+        | LocalRequest::RecallLessons { .. }
+        | LocalRequest::SaveRunbook { .. }
+        | LocalRequest::AllowCommands { .. }
+        | LocalRequest::WithdrawCommands { .. }
+        | LocalRequest::RunCommand { .. }
+        | LocalRequest::CommandRecord { .. }
+        | LocalRequest::PinTask { .. }
+        | LocalRequest::CloseTask { .. }
+        | LocalRequest::RetainTasks { .. }
+        | LocalRequest::ExportHistory
         | LocalRequest::ExportData { .. }
         | LocalRequest::PreviewRetain { .. }
         | LocalRequest::ConfirmRetain { .. }
@@ -3234,6 +3246,55 @@ mod tests {
         }
         assert_eq!(harness.executed.load(Ordering::SeqCst), 0);
         Ok(())
+    }
+}
+
+#[test]
+fn remote_roles_cannot_use_local_task_controls_or_read_lessons_and_command_records() {
+    let requests = [
+        LocalRequest::ExpireSession { task: "1".into() },
+        LocalRequest::TeachLesson {
+            project: 1,
+            lesson: "lesson".into(),
+        },
+        LocalRequest::RecallLessons { project: 1 },
+        LocalRequest::SaveRunbook {
+            project: 1,
+            name: "check".into(),
+            steps: "pwd".into(),
+        },
+        LocalRequest::AllowCommands {
+            task: "1".into(),
+            limit: 1,
+        },
+        LocalRequest::WithdrawCommands { task: "1".into() },
+        LocalRequest::RunCommand {
+            task: "1".into(),
+            command: "pwd".into(),
+        },
+        LocalRequest::CommandRecord { task: "1".into() },
+        LocalRequest::PinTask { task: "1".into() },
+        LocalRequest::CloseTask {
+            task: "1".into(),
+            at: 1,
+        },
+        LocalRequest::RetainTasks {
+            cutoff: 1,
+            confirmed: true,
+        },
+        LocalRequest::ExportHistory,
+    ];
+    for role in [
+        Role::Worker,
+        Role::Standby,
+        Role::Phone,
+        Role::Witness,
+        Role::Coordinator,
+    ] {
+        for request in &requests {
+            assert!(!allowed(role, request), "{role:?} {request:?}");
+            assert!(!allowed(role, &request.clone().keyed("nested".into())));
+        }
     }
 }
 

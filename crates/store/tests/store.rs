@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use orbist_store::{Change, Confirmation, Record, Scope, Store, StoreError};
+use orbist_store::{CURRENT_SCHEMA, Change, Confirmation, MIGRATIONS, Record, Scope, Store, StoreError};
 use serde_json::json;
 
 fn scratch(name: &str) -> PathBuf {
@@ -94,7 +94,7 @@ fn deletes_are_applied_with_puts() {
 fn a_completed_migration_replaces_the_original() {
     let path = scratch("migrate");
     drop(seeded(&path));
-    let store = Store::open_with(&path, &[rename]).unwrap();
+    let store = Store::open_with(&path, &[MIGRATIONS[0], rename]).unwrap();
     assert_eq!(
         store.records(Scope::Devices).unwrap()[0].value,
         json!({ "renamed": "box" })
@@ -107,13 +107,13 @@ fn an_interrupted_migration_preserves_the_original_and_can_be_retried() {
     drop(seeded(&path));
     let before = fs::read(&path).unwrap();
     assert!(matches!(
-        Store::open_with(&path, &[interrupted]),
-        Err(StoreError::Migration { from: 1, to: 2, .. })
+        Store::open_with(&path, &[MIGRATIONS[0], interrupted]),
+        Err(StoreError::Migration { from: 2, to: 3, .. })
     ));
     assert_eq!(fs::read(&path).unwrap(), before);
 
     fs::write(path.with_extension("redb.migrating"), b"half written").unwrap();
-    let store = Store::open_with(&path, &[rename]).unwrap();
+    let store = Store::open_with(&path, &[MIGRATIONS[0], rename]).unwrap();
     assert_eq!(keys(&store, Scope::Devices), ["box"]);
 }
 
@@ -121,13 +121,13 @@ fn an_interrupted_migration_preserves_the_original_and_can_be_retried() {
 fn a_newer_store_is_refused_and_left_untouched() {
     let path = scratch("newer");
     drop(seeded(&path));
-    drop(Store::open_with(&path, &[rename]).unwrap());
+    drop(Store::open_with(&path, &[MIGRATIONS[0], rename]).unwrap());
     let before = fs::read(&path).unwrap();
     assert!(matches!(
         Store::open(&path),
         Err(StoreError::Newer {
-            found: 2,
-            supported: 1
+            found: 3,
+            supported: CURRENT_SCHEMA
         })
     ));
     assert_eq!(fs::read(&path).unwrap(), before);

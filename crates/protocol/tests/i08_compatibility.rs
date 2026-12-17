@@ -306,3 +306,77 @@ fn extended_cards_preserve_baseline_tags_and_ignore_future_kinds() -> Result<(),
     }
     Ok(())
 }
+
+#[test]
+fn version_skew_reasons_name_both_versions_and_update_side() -> Result<(), Box<dyn std::error::Error>>
+{
+    use orbist_protocol::{Advertisement, ProtocolError, Role, negotiate};
+
+    let home = Advertisement::new(ProtocolVersion::CURRENT, &["connection"]);
+    let older_worker = Advertisement::new(ProtocolVersion { major: 15, minor: 0 }, &["connection"]);
+    let newer_worker = Advertisement::new(ProtocolVersion { major: 17, minor: 0 }, &["connection"]);
+    let older_view = Advertisement::new(ProtocolVersion { major: 15, minor: 0 }, &["connection"]);
+
+    let worker_err = negotiate(&home, &older_worker, Role::Worker)
+        .err()
+        .ok_or("major 15 worker should be refused")?;
+    assert!(matches!(
+        worker_err,
+        ProtocolError::MajorOutOfWindow {
+            offered: 15,
+            floor: 16,
+            ceiling: 16
+        }
+    ));
+    let worker_msg = worker_err.to_string();
+    assert!(worker_msg.contains("15"), "{worker_msg}");
+    assert!(worker_msg.contains("16"), "{worker_msg}");
+    assert!(worker_msg.contains("update the remote peer"), "{worker_msg}");
+
+    let newer_err = negotiate(&home, &newer_worker, Role::Worker)
+        .err()
+        .ok_or("major 17 worker should be refused")?;
+    let newer_msg = newer_err.to_string();
+    assert!(newer_msg.contains("17"), "{newer_msg}");
+    assert!(newer_msg.contains("16"), "{newer_msg}");
+    assert!(
+        newer_msg.contains("update Orbist on this computer"),
+        "{newer_msg}"
+    );
+
+    let view_ok = negotiate(&home, &older_view, Role::Phone)?;
+    let summary = view_ok.summary(home.version, Role::Phone);
+    assert!(summary.contains("view"), "{summary}");
+    assert!(summary.contains("v15.0"), "{summary}");
+    assert!(summary.contains("v16.0"), "{summary}");
+    Ok(())
+}
+
+#[test]
+fn data_management_local_requests_roundtrip() -> serde_json::Result<()> {
+    use orbist_protocol::LocalRequest;
+
+    for request in [
+        LocalRequest::ExportData {
+            scopes: vec!["engine".into(), "attempts".into()],
+        },
+        LocalRequest::PreviewRetain {
+            scope: "attempts".into(),
+            older_than: 1_700_000_000,
+        },
+        LocalRequest::ConfirmRetain {
+            scope: "attempts".into(),
+            older_than: 1_700_000_000,
+            confirm_scope: "attempts".into(),
+            confirm_older_than: 1_700_000_000,
+        },
+        LocalRequest::ResetData {
+            scopes: vec!["engine".into()],
+            confirm_scopes: vec!["engine".into()],
+        },
+    ] {
+        let encoded = serde_json::to_string(&request)?;
+        assert_eq!(serde_json::from_str::<LocalRequest>(&encoded)?, request);
+    }
+    Ok(())
+}

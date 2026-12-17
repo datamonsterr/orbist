@@ -607,3 +607,136 @@ pub fn notices(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
             .into_any_element(),
     )
 }
+
+pub fn store_recovery(
+    shell: &Shell,
+    recovery: &crate::model::StoreRecovery,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
+    orbist_trace::skip!("Renders the store recovery screen without mutating saved data");
+    let title = match recovery.kind {
+        crate::model::StoreRecoveryKind::Newer => tr!("Saved data is from a newer Orbist"),
+        crate::model::StoreRecoveryKind::Migration => tr!("Saved data upgrade did not finish"),
+        crate::model::StoreRecoveryKind::Damaged => tr!("Saved data could not be opened"),
+    };
+    let lead = tr!(
+        "Your original files were left unchanged. Local and remote starts are held until recovery finishes."
+    );
+    let fact_row = |id: &'static str, label: &'static str, value: String| {
+        control(id, Role::Label, format!("{label}: {value}"))
+            .flex()
+            .justify_between()
+            .gap(px(16.0))
+            .py(px(6.0))
+            .text_size(size_of(13.0))
+            .child(div().text_color(theme::muted()).child(label))
+            .child(div().text_color(theme::text()).child(value))
+    };
+    let mut card = div()
+        .w(px(560.0))
+        .max_w_full()
+        .p(px(24.0))
+        .rounded(px(16.0))
+        .border_1()
+        .border_color(theme::hairline_strong())
+        .bg(theme::surface())
+        .flex()
+        .flex_col()
+        .gap(px(14.0))
+        .child(
+            control("store-recovery-title", Role::Heading, title)
+                .text_size(size_of(20.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(title),
+        )
+        .child(
+            control("store-recovery-lead", Role::Label, lead)
+                .text_size(size_of(13.5))
+                .text_color(theme::muted())
+                .child(lead),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .p(px(12.0))
+                .rounded(px(10.0))
+                .border_1()
+                .border_color(theme::hairline())
+                .bg(theme::raised())
+                .child(fact_row(
+                    "store-recovery-reason",
+                    tr!("Reason"),
+                    recovery.detail.clone(),
+                ))
+                .child(fact_row(
+                    "store-recovery-path",
+                    tr!("Original data"),
+                    recovery.preserved.clone(),
+                ))
+                .child(fact_row(
+                    "store-recovery-starts",
+                    tr!("Starts"),
+                    tr!("Local and remote starts held").to_owned(),
+                )),
+        );
+    if shell.pages.recovery_guide {
+        let guide = tr!(
+            "Open this folder with a compatible Orbist build, or restore a known-good backup before retrying."
+        );
+        card = card.child(
+            control("store-recovery-guide", Role::Label, guide)
+                .p(px(10.0))
+                .rounded(px(8.0))
+                .border_1()
+                .border_color(theme::hairline())
+                .text_size(size_of(12.5))
+                .text_color(theme::muted())
+                .child(guide),
+        );
+    }
+    card = card.child(
+        div()
+            .flex()
+            .gap(px(10.0))
+            .pt(px(4.0))
+            .child(
+                button("store-recovery-retry", tr!("Retry"))
+                    .h(px(34.0))
+                    .px(px(16.0))
+                    .rounded(px(10.0))
+                    .border_1()
+                    .border_color(theme::accent())
+                    .bg(theme::accent_fill())
+                    .text_size(size_of(13.0))
+                    .text_color(theme::accent())
+                    .child(tr!("Retry"))
+                    .on_click(cx.listener(|shell, _, _, cx| {
+                        shell.workspace.retry_service();
+                        cx.notify();
+                    })),
+            )
+            .child(
+                button("store-recovery-recover", tr!("Recover"))
+                    .h(px(34.0))
+                    .px(px(16.0))
+                    .rounded(px(10.0))
+                    .border_1()
+                    .border_color(theme::hairline_strong())
+                    .text_size(size_of(13.0))
+                    .text_color(theme::text())
+                    .child(tr!("Recover"))
+                    .on_click(cx.listener(|shell, _, window, cx| {
+                        shell.run_setting(&crate::pages::Intent::ToggleRecoveryGuide, window, cx);
+                    })),
+            ),
+    );
+    div()
+        .flex()
+        .flex_1()
+        .items_center()
+        .justify_center()
+        .p(px(32.0))
+        .child(card)
+        .into_any_element()
+}

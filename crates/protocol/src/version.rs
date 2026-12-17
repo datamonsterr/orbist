@@ -101,6 +101,19 @@ impl Negotiated {
     pub fn allows(&self, capability: &str) -> bool {
         self.capabilities.contains(capability)
     }
+
+    #[must_use]
+    pub fn summary(&self, local: ProtocolVersion, remote_role: Role) -> String {
+        orbist_trace::skip!("Pure summary formatting for negotiated protocol versions");
+        let kind = match remote_role.access() {
+            Access::View => "view",
+            Access::Work => "worker",
+        };
+        format!(
+            "accepted {kind} on protocol v{}.{} with home v{}.{}",
+            self.version.major, self.version.minor, local.major, local.minor
+        )
+    }
 }
 
 pub fn negotiate(

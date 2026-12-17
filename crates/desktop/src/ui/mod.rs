@@ -1462,6 +1462,68 @@ impl Shell {
             self.update_action(*action, cx);
             return;
         }
+        match intent {
+            Intent::ToggleRecoveryGuide => {
+                self.pages.recovery_guide = !self.pages.recovery_guide;
+                cx.notify();
+                return;
+            }
+            Intent::PromptPurge => {
+                let preview = self.workspace.preview_retain("attempts", u64::MAX).ok();
+                self.pages.destructive = Some(crate::pages::DestructivePrompt::Purge { preview });
+                cx.notify();
+                return;
+            }
+            Intent::ConfirmPurge => {
+                match self
+                    .workspace
+                    .confirm_retain("attempts", u64::MAX, "attempts", u64::MAX)
+                {
+                    Ok(_) => {
+                        self.pages.destructive = None;
+                        self.set_notice(Some(tr!("Task data purged.").to_owned()), cx);
+                    }
+                    Err(error) => self.set_notice(Some(error), cx),
+                }
+                self.refresh(window, cx);
+                cx.notify();
+                return;
+            }
+            Intent::PromptReset => {
+                self.pages.destructive = Some(crate::pages::DestructivePrompt::Reset);
+                cx.notify();
+                return;
+            }
+            Intent::ConfirmReset => {
+                let scopes: Vec<String> = [
+                    "engine",
+                    "attempts",
+                    "requests",
+                    "approvals",
+                    "effects",
+                    "checkpoints",
+                ]
+                .into_iter()
+                .map(str::to_owned)
+                .collect();
+                match self.workspace.reset_data(&scopes, &scopes) {
+                    Ok(()) => {
+                        self.pages.destructive = None;
+                        self.set_notice(Some(tr!("Local data deleted.").to_owned()), cx);
+                    }
+                    Err(error) => self.set_notice(Some(error), cx),
+                }
+                self.refresh(window, cx);
+                cx.notify();
+                return;
+            }
+            Intent::CancelDestructive => {
+                self.pages.destructive = None;
+                cx.notify();
+                return;
+            }
+            _ => {}
+        }
         if matches!(
             intent,
             Intent::Cloud(CloudAction::Select(_) | CloudAction::Cancel)
@@ -1809,7 +1871,9 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let body = if self.session.in_first_run() {
+        let body = if let Some(recovery) = self.workspace.store_recovery() {
+            views::store_recovery(self, &recovery, cx)
+        } else if self.session.in_first_run() {
             first_run::view(self, cx)
         } else if self.session.overlay() == Some(&Overlay::Settings) {
             settings_page::view(self, window, cx)

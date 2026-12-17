@@ -155,6 +155,18 @@ pub enum Intent {
     Approve(usize, String),
     Watch(String, usize),
     PauseWatching,
+    PromptPurge,
+    ConfirmPurge,
+    PromptReset,
+    ConfirmReset,
+    CancelDestructive,
+    ToggleRecoveryGuide,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DestructivePrompt {
+    Purge { preview: Option<usize> },
+    Reset,
 }
 
 #[derive(Clone, Debug)]
@@ -168,6 +180,8 @@ pub struct PageState {
     pub observe: Observe,
     pub menu: Option<String>,
     pub confirming_retry: bool,
+    pub recovery_guide: bool,
+    pub destructive: Option<DestructivePrompt>,
     pub usage: UsageView,
     pub rule: RuleView,
 }
@@ -226,6 +240,8 @@ impl Default for PageState {
             observe: Observe::default(),
             menu: None,
             confirming_retry: false,
+            recovery_guide: false,
+            destructive: None,
             usage: UsageView::default(),
             rule: RuleView::default(),
         }
@@ -522,7 +538,13 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         | Intent::ReviewConfiguration(..)
         | Intent::Configuration(..)
         | Intent::Update(_)
-        | Intent::SaveSecret => {}
+        | Intent::SaveSecret
+        | Intent::PromptPurge
+        | Intent::ConfirmPurge
+        | Intent::PromptReset
+        | Intent::ConfirmReset
+        | Intent::CancelDestructive
+        | Intent::ToggleRecoveryGuide => {}
     }
     Effect::None
 }

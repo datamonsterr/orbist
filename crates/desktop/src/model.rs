@@ -234,6 +234,20 @@ pub struct Notice {
     pub text: String,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StoreRecoveryKind {
+    Newer,
+    Migration,
+    Damaged,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StoreRecovery {
+    pub kind: StoreRecoveryKind,
+    pub detail: String,
+    pub preserved: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ServiceNotice {
     pub text: String,
@@ -332,6 +346,32 @@ pub trait Workspace {
 
     fn service(&self) -> Option<ServiceNotice> {
         None
+    }
+
+    fn store_recovery(&self) -> Option<StoreRecovery> {
+        orbist_trace::skip!("Workspaces without a local store failure have no recovery screen");
+        None
+    }
+
+    fn preview_retain(&self, _scope: &str, _older_than: u64) -> Result<usize, String> {
+        orbist_trace::skip!("Default fixture retention preview has no local store");
+        Ok(0)
+    }
+
+    fn confirm_retain(
+        &self,
+        _scope: &str,
+        _older_than: u64,
+        _confirm_scope: &str,
+        _confirm_older_than: u64,
+    ) -> Result<usize, String> {
+        orbist_trace::skip!("Default fixture retention confirm has no local store");
+        Ok(0)
+    }
+
+    fn reset_data(&self, _scopes: &[String], _confirm_scopes: &[String]) -> Result<(), String> {
+        orbist_trace::skip!("Default fixture reset has no local store");
+        Ok(())
     }
 
     fn retry_service(&self) {}

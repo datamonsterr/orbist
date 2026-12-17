@@ -2,8 +2,8 @@ use crate::card::Card;
 use crate::cases::crew_card;
 use crate::fixture_settings::FixtureSettings;
 use crate::model::{
-    CrewState, Crewmate, Event, FirstMate, PodSize, Provider, Quota, ServiceNotice, Speaker, Turn,
-    Workspace,
+    CrewState, Crewmate, Event, FirstMate, PodSize, Provider, Quota, ServiceNotice, Speaker,
+    StoreRecovery, Turn, Workspace,
 };
 use crate::settings::{Control, SettingsRow, SettingsSection};
 use crate::sources::SettingsSources;
@@ -15,6 +15,7 @@ pub struct FixtureWorkspace {
     needs_first_run: bool,
     pub(crate) desktop_key: Option<String>,
     service: Option<ServiceNotice>,
+    store_recovery: Option<StoreRecovery>,
     deck: Option<Vec<Card>>,
     pub recovery: Option<orbist_protocol::RecoveryView>,
     pub settings_data: FixtureSettings,
@@ -401,6 +402,7 @@ impl FixtureWorkspace {
             needs_first_run: false,
             desktop_key: None,
             service: None,
+            store_recovery: None,
             recovery: None,
             deck: None,
             settings_data: FixtureSettings::default(),
@@ -432,6 +434,15 @@ impl FixtureWorkspace {
     pub fn with_service(self, service: ServiceNotice) -> Self {
         Self {
             service: Some(service),
+            ..self
+        }
+    }
+
+    #[must_use]
+    pub fn with_store_recovery(self, recovery: StoreRecovery) -> Self {
+        orbist_trace::skip!("Fixture builder for the store recovery screen");
+        Self {
+            store_recovery: Some(recovery),
             ..self
         }
     }
@@ -502,6 +513,11 @@ impl Workspace for FixtureWorkspace {
 
     fn service(&self) -> Option<ServiceNotice> {
         self.service.clone()
+    }
+
+    fn store_recovery(&self) -> Option<StoreRecovery> {
+        orbist_trace::skip!("Reads fixture store recovery state without mutating data");
+        self.store_recovery.clone()
     }
 
     fn knowledge_used(&self, _key: &str) -> usize {

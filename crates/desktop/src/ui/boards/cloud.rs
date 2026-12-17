@@ -73,7 +73,13 @@ fn reason(why: Reason) -> String {
         Reason::Stale => tr!("Outdated revision"),
         Reason::Paid => tr!("Paid service required"),
         Reason::FairUse => tr!("Relay limit reached"),
-        Reason::Incompatible | Reason::Unsupported => tr!("Unsupported service"),
+        Reason::Incompatible | Reason::Unsupported => {
+            return tr!(
+                "Incompatible service: this Orbist uses protocol v{local} (views v{floor}–v{local}). Update the older side.",
+                local = orbist_protocol::HOME_MAJOR,
+                floor = orbist_protocol::VIEW_FLOOR,
+            );
+        }
         Reason::Invalid => tr!("Invalid settings"),
         Reason::Unavailable => tr!("Service unavailable"),
     }

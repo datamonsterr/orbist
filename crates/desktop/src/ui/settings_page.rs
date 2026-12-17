@@ -191,7 +191,7 @@ fn switch(label: &str, on: bool) -> AnyElement {
     .into_any_element()
 }
 
-fn control_of(row: &SettingsRow) -> Vec<AnyElement> {
+fn control_of(row: &SettingsRow, cx: &mut Context<Shell>) -> Vec<AnyElement> {
     let text = |value: &str| mono(value.to_owned(), 12.0).text_color(theme::muted());
     match &row.control {
         Control::Switch(on) => vec![switch(&row.label, *on)],
@@ -255,30 +255,38 @@ fn control_of(row: &SettingsRow) -> Vec<AnyElement> {
             } else {
                 theme::text()
             };
-            vec![
-                button(
-                    gpui::SharedString::from(format!("button-{}", row.label)),
-                    format!("{}: {action}", row.label),
-                )
-                .h(px(30.0))
-                .px(px(14.0))
-                .rounded(px(10.0))
-                .border_1()
-                .border_color(if *danger {
-                    theme::danger_edge()
-                } else {
-                    theme::hairline_strong()
-                })
-                .text_size(size_of(13.0))
-                .text_color(color)
-                .child(action.clone())
-                .into_any_element(),
-            ]
+            let intent = match row.label.as_str() {
+                "Purge task data" => Some(Intent::PromptPurge),
+                "Delete all local data" => Some(Intent::PromptReset),
+                _ => None,
+            };
+            let mut btn = button(
+                gpui::SharedString::from(format!("button-{}", row.label)),
+                format!("{}: {action}", row.label),
+            )
+            .h(px(30.0))
+            .px(px(14.0))
+            .rounded(px(10.0))
+            .border_1()
+            .border_color(if *danger {
+                theme::danger_edge()
+            } else {
+                theme::hairline_strong()
+            })
+            .text_size(size_of(13.0))
+            .text_color(color)
+            .child(action.clone());
+            if let Some(intent) = intent {
+                btn = btn.on_click(cx.listener(move |shell, _, window, cx| {
+                    shell.run_setting(&intent, window, cx);
+                }));
+            }
+            vec![btn.into_any_element()]
         }
     }
 }
 
-fn setting(row: &SettingsRow, first: bool) -> AnyElement {
+fn setting(row: &SettingsRow, first: bool, cx: &mut Context<Shell>) -> AnyElement {
     let danger = matches!(row.control, Control::Button { danger: true, .. });
     let mut line = div()
         .flex()
@@ -320,7 +328,7 @@ fn setting(row: &SettingsRow, first: bool) -> AnyElement {
     if !first {
         line = line.border_t_1().border_color(theme::hairline_faint());
     }
-    line.children(control_of(row)).into_any_element()
+    line.children(control_of(row, cx)).into_any_element()
 }
 
 fn organization() -> AnyElement {
@@ -707,31 +715,140 @@ fn header(cx: &mut Context<Shell>) -> TitleBar {
     )
 }
 
+fn destructive_confirmation(
+    prompt: &crate::pages::DestructivePrompt,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
+    orbist_trace::skip!("Renders the inline destructive confirmation prompt");
+    let (title, lead, scope, confirm_label, confirm_intent) = match prompt {
+        crate::pages::DestructivePrompt::Purge { .. } => (
+            tr!("Purge task data?"),
+            tr!("Removes saved task records on this computer. Your project folders are kept."),
+            "attempts",
+            tr!("Confirm purge"),
+            Intent::ConfirmPurge,
+        ),
+        crate::pages::DestructivePrompt::Reset => (
+            tr!("Delete all local data?"),
+            tr!(
+                "Removes saved tasks, settings and history on this computer. Your project folders are kept."
+            ),
+            "engine, attempts, requests, approvals, effects, checkpoints",
+            tr!("Confirm delete"),
+            Intent::ConfirmReset,
+        ),
+    };
+    let scope_line = tr!("Scope: {scope}", scope = scope);
+    let kept_line = tr!("Kept: your project folders");
+    let mut panel = div()
+        .p(px(16.0))
+        .border_t_1()
+        .border_color(theme::danger_edge())
+        .bg(theme::raised())
+        .flex()
+        .flex_col()
+        .gap(px(8.0))
+        .child(
+            control("destructive-title", Role::Heading, title)
+                .text_size(size_of(14.0))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(theme::lava())
+                .child(title),
+        )
+        .child(
+            control("destructive-lead", Role::Label, lead)
+                .text_size(size_of(12.5))
+                .text_color(theme::muted())
+                .child(lead),
+        )
+        .child(
+            control("destructive-scope", Role::Label, scope_line.clone())
+                .text_size(size_of(12.5))
+                .text_color(theme::text())
+                .child(scope_line),
+        )
+        .child(
+            control("destructive-kept", Role::Label, kept_line)
+                .text_size(size_of(12.5))
+                .text_color(theme::muted())
+                .child(kept_line),
+        );
+    if let crate::pages::DestructivePrompt::Purge { preview: Some(count) } = prompt {
+        let preview_line = tr!("Records to remove: {count}", count = count);
+        panel = panel.child(
+            control("destructive-preview", Role::Label, preview_line.clone())
+                .text_size(size_of(12.5))
+                .text_color(theme::text())
+                .child(preview_line),
+        );
+    }
+    panel
+        .child(
+            div()
+                .flex()
+                .gap(px(8.0))
+                .pt(px(4.0))
+                .child(
+                    button("destructive-confirm", confirm_label)
+                        .h(px(30.0))
+                        .px(px(14.0))
+                        .rounded(px(10.0))
+                        .border_1()
+                        .border_color(theme::danger_edge())
+                        .text_size(size_of(13.0))
+                        .text_color(theme::lava())
+                        .child(confirm_label)
+                        .on_click(cx.listener(move |shell, _, window, cx| {
+                            shell.run_setting(&confirm_intent, window, cx);
+                        })),
+                )
+                .child(
+                    button("destructive-cancel", tr!("Cancel"))
+                        .h(px(30.0))
+                        .px(px(14.0))
+                        .rounded(px(10.0))
+                        .border_1()
+                        .border_color(theme::hairline_strong())
+                        .text_size(size_of(13.0))
+                        .text_color(theme::text())
+                        .child(tr!("Cancel"))
+                        .on_click(cx.listener(|shell, _, window, cx| {
+                            shell.run_setting(&Intent::CancelDestructive, window, cx);
+                        })),
+                ),
+        )
+        .into_any_element()
+}
+
 fn general(shell: &Shell, cx: &mut Context<Shell>) -> Vec<AnyElement> {
     orbist_trace::skip!("Composes General settings from current preferences");
     let sections = shell.workspace.general_settings().iter().map(|section| {
         if section.name == "Version" {
             return shell.update_settings(cx);
         }
+        let mut card = div()
+            .rounded(px(12.0))
+            .border_1()
+            .border_color(theme::hairline())
+            .bg(theme::surface())
+            .children(
+                section
+                    .rows
+                    .iter()
+                    .enumerate()
+                    .map(|(index, row)| setting(row, index == 0, cx)),
+            );
+        if section.name == "Start over"
+            && let Some(prompt) = &shell.pages.destructive
+        {
+            card = card.child(destructive_confirmation(prompt, cx));
+        }
         div()
             .flex()
             .flex_col()
             .gap(px(10.0))
             .child(div().pl(px(4.0)).child(heading(&section.name)))
-            .child(
-                div()
-                    .rounded(px(12.0))
-                    .border_1()
-                    .border_color(theme::hairline())
-                    .bg(theme::surface())
-                    .children(
-                        section
-                            .rows
-                            .iter()
-                            .enumerate()
-                            .map(|(index, row)| setting(row, index == 0)),
-                    ),
-            )
+            .child(card)
             .into_any_element()
     });
     let mut rows: Vec<_> = std::iter::once(organization()).chain(sections).collect();

@@ -94,3 +94,72 @@ fn a_keyed_request_applies_once_however_often_it_is_sent() {
     assert_eq!(client.call(&add), LocalReply::Done);
     assert_eq!(projects(&mut client), held);
 }
+
+#[test]
+fn export_retain_and_reset_require_explicit_scope_and_confirmation() {
+    let dir = scratch("settings-data-ops");
+    let bin = agent(&dir, "exit 0");
+    let state = dir.join("home");
+    let notes = dir.join("notes");
+    std::fs::create_dir_all(&notes).unwrap();
+    let (_home, _) = coordinator(&state, &bin, &[]);
+    let mut client = Client::connect(&state);
+    assert_eq!(
+        client.call(&LocalRequest::AddProject {
+            folder: notes.to_string_lossy().into_owned(),
+            goal: "Keep notes".into(),
+        }),
+        LocalReply::Done
+    );
+
+    let LocalReply::Output(exported) = client.call(&LocalRequest::ExportData {
+        scopes: vec!["engine".into()],
+    }) else {
+        panic!("expected export output");
+    };
+    assert_eq!(exported["schema"], orbist_store::CURRENT_SCHEMA);
+    let exported_rows = exported["records"].as_array().unwrap();
+    assert!(!exported_rows.is_empty());
+    assert!(exported_rows.iter().all(|row| row["scope"] == "engine"));
+
+    let before = records(&mut client, "engine");
+    assert!(!before.is_empty());
+
+    let LocalReply::Output(preview) = client.call(&LocalRequest::PreviewRetain {
+        scope: "engine".into(),
+        older_than: u64::MAX,
+    }) else {
+        panic!("expected retain preview");
+    };
+    let expected_count = preview["count"].as_u64().unwrap();
+    assert!(expected_count >= before.len() as u64);
+
+    assert!(matches!(
+        client.call(&LocalRequest::ConfirmRetain {
+            scope: "engine".into(),
+            older_than: u64::MAX,
+            confirm_scope: "attempts".into(),
+            confirm_older_than: u64::MAX,
+        }),
+        LocalReply::Refused { .. }
+    ));
+    assert_eq!(records(&mut client, "engine"), before);
+
+    assert!(matches!(
+        client.call(&LocalRequest::ResetData {
+            scopes: vec!["engine".into()],
+            confirm_scopes: vec!["attempts".into()],
+        }),
+        LocalReply::Refused { .. }
+    ));
+    assert_eq!(records(&mut client, "engine"), before);
+
+    assert_eq!(
+        client.call(&LocalRequest::ResetData {
+            scopes: vec!["engine".into()],
+            confirm_scopes: vec!["engine".into()],
+        }),
+        LocalReply::Done
+    );
+    assert!(records(&mut client, "engine").is_empty());
+}

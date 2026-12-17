@@ -1,8 +1,22 @@
 use serde::{Deserialize, Serialize};
 
+fn skew_guidance(offered: u16, floor: u16, ceiling: u16) -> &'static str {
+    orbist_trace::skip!("Pure guidance text for version skew errors");
+    if offered < floor {
+        "update the remote peer"
+    } else if offered > ceiling {
+        "update Orbist on this computer"
+    } else {
+        "align both sides to a matching version"
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ProtocolError {
-    #[error("protocol major {offered} is outside {floor}..={ceiling}")]
+    #[error(
+        "protocol major {offered} is incompatible with supported {floor}..={ceiling}; {}",
+        skew_guidance(*offered, *floor, *ceiling)
+    )]
     MajorOutOfWindow {
         offered: u16,
         floor: u16,

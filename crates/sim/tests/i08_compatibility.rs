@@ -123,7 +123,7 @@ async fn upgrade_running_assignment_and_setting() -> Result<(), Box<dyn std::err
     use orbist_engine::execution;
     use orbist_fleet::Coordinator;
     use orbist_protocol::{NodeKey, PeerIdentity, TailnetId};
-    use orbist_store::{Scope, Store, StoreError};
+    use orbist_store::{CURRENT_SCHEMA, MIGRATIONS, Scope, Store, StoreError};
 
     fn upgrade(mut rows: Vec<orbist_store::Record>) -> Result<Vec<orbist_store::Record>, String> {
         let setting = rows
@@ -151,7 +151,7 @@ async fn upgrade_running_assignment_and_setting() -> Result<(), Box<dyn std::err
     execution::edit_setting(&mut store, "tool", 0, "v2")?;
     drop(store);
     for _ in 0..2 {
-        let store = Store::open_with(&path, &[upgrade])?;
+        let store = Store::open_with(&path, &[MIGRATIONS[0], upgrade])?;
         let setting = execution::setting(&store, "tool")?;
         assert_eq!(setting.value.as_deref(), Some("pinned:v2"));
         assert_eq!(setting.revision, 1);
@@ -171,8 +171,8 @@ async fn upgrade_running_assignment_and_setting() -> Result<(), Box<dyn std::err
         assert!(matches!(
             Store::open(&path),
             Err(StoreError::Newer {
-                found: 2,
-                supported: 1
+                found: 3,
+                supported: CURRENT_SCHEMA
             })
         ));
     }

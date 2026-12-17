@@ -382,7 +382,11 @@ fn allowed(role: Role, request: &LocalRequest) -> bool {
         | LocalRequest::CancelAccountSignIn { .. }
         | LocalRequest::StartForgeSignIn { .. }
         | LocalRequest::CancelForgeSignIn { .. }
-        | LocalRequest::DisconnectForge { .. } => false,
+        | LocalRequest::DisconnectForge { .. }
+        | LocalRequest::ExportData { .. }
+        | LocalRequest::PreviewRetain { .. }
+        | LocalRequest::ConfirmRetain { .. }
+        | LocalRequest::ResetData { .. } => false,
         _ => role.access() == Access::Work,
     }
 }

@@ -105,6 +105,30 @@ impl<S: Durable> Durable for Staged<S> {
         self.inner.record(changes)
     }
 
+    fn export(&self, scopes: &[Scope]) -> Result<orbist_store::Export, ReplicaError> {
+        orbist_trace::skip!("Staged::export delegates to the underlying store");
+        self.inner.export(scopes)
+    }
+
+    fn retain(
+        &mut self,
+        scope: Scope,
+        older_than: u64,
+        confirmation: orbist_store::Confirmation<'_>,
+    ) -> Result<usize, ReplicaError> {
+        orbist_trace::skip!("Staged::retain delegates to the underlying store");
+        self.inner.retain(scope, older_than, confirmation)
+    }
+
+    fn reset(
+        &mut self,
+        scopes: &[Scope],
+        confirmation: orbist_store::Confirmation<'_>,
+    ) -> Result<(), ReplicaError> {
+        orbist_trace::skip!("Staged::reset delegates to the underlying store");
+        self.inner.reset(scopes, confirmation)
+    }
+
     fn confirms_authority(&self, term: u64) -> bool {
         orbist_trace::skip!("Staged writes cannot confer publication authority");
         self.inner.confirms_authority(term)

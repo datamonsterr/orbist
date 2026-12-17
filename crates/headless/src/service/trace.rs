@@ -79,6 +79,9 @@ macro_rules! operation_only {
             | Request::EnableIntegration { .. }
             | Request::EnableAction { .. }
             | Request::RemoveIntegration { .. }
+            | Request::ExportData { .. }
+            | Request::ConfirmRetain { .. }
+            | Request::ResetData { .. }
     };
 }
 
@@ -120,6 +123,7 @@ pub(crate) fn begin(caller: &Caller, mut request: &Request) -> Option<Pending> {
             | Request::Status
             | Request::Watch
             | Request::Records { .. }
+            | Request::PreviewRetain { .. }
             | Request::Tools { .. } => {
                 orbist_trace::skip!(
                     "Read-only queries and watches repeat without changing service state"

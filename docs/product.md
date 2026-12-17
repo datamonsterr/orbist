@@ -113,10 +113,10 @@ Preserve task state, paired-device trust and the consent required to transfer se
 ### I08 · Saved data and published compatibility
 
 Start fresh. Legacy Firstmate and Infinitary data import is outside scope. Exercise upgrades of Orbist's own records, settings, credential references, tasks and worktree references.
-If an Orbist migration is interrupted or reading a newer store is unsafe, preserve the original and offer a retry or recovery path.
+If an Orbist migration is interrupted or reading a newer store is unsafe, preserve the original, show a recovery screen with Retry and Recover, and hold local and remote starts until recovery finishes.
 Exercise export, retention and reset with explicit scope and confirmation for destructive actions.
 Check contract requests, pushes, worker orders, effect/reach boundaries, advertised capability and named-change negotiation, replay, unknown response fields and supported versions against the supported schemas and rules.
-At the baseline, workers require home major 16 while view compatibility includes major 15.
+At the baseline, workers require home major 16 while view compatibility includes major 15; version-skew messages name both versions and which side to update.
 [Live cards](../crates/desktop/tests/live.rs) use an [additive wire extension](../crates/protocol/tests/i08_compatibility.rs) without a major bump. Keep the original question, approval and outcome shapes. Send merge, evidence, attention, consent and whats_new as an outcome with optional `card_kind`, readable `lead` and the observed `update`. Baseline decoders see an outcome. Show unknown kinds as generic notes with no actions.
 Exercise out-of-window reads and the specific allowed update and plain-message exceptions.
 When upgraded data cannot be opened or restored, hold local and remote starts until manual recovery. Maintain platform install/update behavior and rejection of untrusted or incompatible packages.

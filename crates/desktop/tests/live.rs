@@ -1440,8 +1440,8 @@ fn live_task_browser_returns_control_to_the_agent(cx: &mut TestAppContext) {
     }
     cx.update(|window, cx| {
         shell.update(cx, |shell, cx| {
-            shell.show_stage(Stage::Record(task.clone()), window, cx)
-        })
+            shell.show_stage(Stage::Record(task.clone()), window, cx);
+        });
     });
     press(cx, "7");
     assert_seen(cx, &["Grant site", "Open URL"]);

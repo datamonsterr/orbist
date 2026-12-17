@@ -2137,18 +2137,16 @@ impl Shell {
     pub(super) fn browser_action(&mut self, action: Action, cx: &mut Context<Self>) {
         orbist_trace::skip!("Page content and input must remain private");
         if let Some(reply) = self.sources().browser(&self.browser_task, action) {
-            match reply {
-                Ok(frame) => self.browser_page = Some(frame),
-                Err(_) => {
-                    self.browser_page.get_or_insert_default();
-                    self.set_notice(
-                        Some(
-                            tr!("Browser unavailable. Check Chromium, site grant and control.")
-                                .into(),
-                        ),
-                        cx,
-                    );
-                }
+            if let Ok(frame) = reply {
+                self.browser_page = Some(frame);
+            } else {
+                self.browser_page.get_or_insert_default();
+                self.set_notice(
+                    Some(
+                        tr!("Browser unavailable. Check Chromium, site grant and control.").into(),
+                    ),
+                    cx,
+                );
             }
             cx.notify();
         }
@@ -2212,7 +2210,7 @@ fn live_browser(shell: &Shell, page: &BrowserFrame, cx: &mut Context<Shell>) -> 
                 if held { theme::violet() } else { theme::text() },
             )
             .on_click(cx.listener(move |shell, _, _, cx| {
-                shell.browser_action(if held { Action::Return } else { Action::Take }, cx)
+                shell.browser_action(if held { Action::Return } else { Action::Take }, cx);
             })),
         );
     }
@@ -2237,7 +2235,7 @@ fn live_browser(shell: &Shell, page: &BrowserFrame, cx: &mut Context<Shell>) -> 
                 .child(
                     chip(format!("revoke-{site}"), tr!("Revoke site").into(), false).on_click(
                         cx.listener(move |shell, _, _, cx| {
-                            shell.browser_action(Action::Revoke(revoke.clone()), cx)
+                            shell.browser_action(Action::Revoke(revoke.clone()), cx);
                         }),
                     ),
                 ),
@@ -2291,7 +2289,7 @@ fn live_browser(shell: &Shell, page: &BrowserFrame, cx: &mut Context<Shell>) -> 
                     chip(format!("control-{index}"), label.clone(), false)
                         .flex_none()
                         .on_click(cx.listener(move |shell, _, _, cx| {
-                            shell.browser_action(Action::Click(index), cx)
+                            shell.browser_action(Action::Click(index), cx);
                         })),
                 );
             }

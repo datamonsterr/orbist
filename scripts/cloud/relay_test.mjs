@@ -45,3 +45,14 @@ try {
 } finally {
   globalThis.setTimeout = timer;
 }
+for (const value of ["continue","stop"]) {
+  const response = await relay.fetch(new Request("https://example.invalid/answer", {
+    method:"POST",headers:{authorization:"Bearer "+env.COORDINATOR_TOKEN},
+    body:JSON.stringify({value})
+  }),env);
+  assert.equal(response.status,200);
+}
+for (const value of ["continue","stop","Empty"]) {
+  const message = await (await call("check_inbox")).json();
+  assert.equal(message.result.content[0].text,value);
+}

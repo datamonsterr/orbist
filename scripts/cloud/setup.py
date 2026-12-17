@@ -28,7 +28,11 @@ def install():
 def hook(pre):
     from session import relay
     if pre:
-        if relay("gate", {}).get("allow") is not True:
+        try:
+            allowed = relay("gate", {}).get("allow") is True
+        except (OSError, ValueError, KeyError):
+            allowed = False
+        if not allowed:
             sys.exit(2)
     else:
         relay("mcp", {"jsonrpc": "2.0", "id": 1, "method": "tools/call",

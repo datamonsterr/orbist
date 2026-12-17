@@ -50,7 +50,7 @@ Use the design boards for layout and interaction while preserving inherited acti
 <a id="i03"></a>
 ### I03 · Accounts, routing and usage
 
-Run Claude and Codex cloud work only through the user’s signed-in CLI. Keep subscription tokens out of storage and relay. Codex 0.173 lacks exec --cloud, 0.177.4 uses --env. Follow [one-task provisioning, bootstrap and rotation](provider-cloud.md). Scoped MCP and hooks connect outbound. Gated PreToolUse fails closed on relay failure.
+Run Claude and Codex cloud work only through the user’s signed-in CLI. Keep subscription tokens out of storage and relay. Codex 0.173 lacks exec --cloud, 0.177.4 uses --env. Claude 2.1.337 reserves --environment for self-hosted pools, so configure the hosted environment in Claude before launching. Follow [one-task provisioning, bootstrap and rotation](provider-cloud.md). Scoped MCP and hooks connect outbound. Gated PreToolUse fails closed on relay failure.
 
 Keep Infinitary UX parity except for Orbist's native drivers and account switching under [N03](#n03), smart distribution under [N07](#n07) and runtime ownership under [R01](#r01).
 Orbist lifts Infinitary's role restriction. Select Antigravity (`agy acp`) as the global first mate, any project's first mate or a crewmate.

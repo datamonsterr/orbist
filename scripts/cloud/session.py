@@ -16,7 +16,7 @@ class Provider(Protocol):
 class Claude:
     def command(self, session, prompt):
         args = (["-p", prompt, "--cloud", session] if session else
-                ["--cloud", prompt, "--environment", os.environ["ORBIST_CLAUDE_ENV"]])
+                ["--cloud", prompt])
         return ["claude", *args, "--output-format", "json"]
 
 
@@ -53,8 +53,15 @@ def verify(branch):
     print("verified=" + branch + " @ " + commit[:10])
 
 
+def valid_id(key):
+    return isinstance(key, str) and re.fullmatch(
+        r"session_[a-zA-Z0-9_-]{6,100}|[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", key)
+
+
 def turn(provider: Provider, state, prompt):
     session = state.read_text() if state.exists() else ""
+    if session and not valid_id(session):
+        raise ValueError()
     if session:
         print("session_confirmed")
     if not session and state.exists():
@@ -83,8 +90,7 @@ def turn(provider: Provider, state, prompt):
             if not isinstance(event, dict):
                 continue
             key = event.get("session_id") or event.get("thread_id")
-            if not session and isinstance(key, str) and re.fullmatch(
-                    r"session_[a-zA-Z0-9_-]{6,100}|[\da-fA-F]{8}(?:-[\da-fA-F]{4}){3}-[\da-fA-F]{12}", key):
+            if not session and valid_id(key):
                 session = key
                 state.write_text(key)
                 print("session_confirmed")
@@ -134,10 +140,16 @@ def main():
                         git("remote", "get-url", "origin")):
         raise ValueError()
     prompt = sys.stdin.read()
+    if provider == "Codex" and prompt and not prompt.startswith("/verify "):
+        help_text = sp.check_output(["codex", "exec", "--help"], env=clean_env(),
+                                    stdin=sp.DEVNULL, timeout=15, text=True)
+        flags = set(help_text.split())
+        if not {"--cloud", "--json"} <= flags or (os.getenv("ORBIST_CODEX_ENV") and "--env" not in flags):
+            raise ValueError()
     path = Path(git("rev-parse", "--absolute-git-dir")) / ("orbist-" + provider)
     if provider == "Claude":
         if not prompt:
-            if path.with_name(path.name + "-" + os.environ["ORBIST_CLAUDE_ENV"]).exists():
+            if path.exists() and valid_id(path.read_text()):
                 print("session_confirmed")
             collect()
             return
@@ -149,8 +161,8 @@ def main():
             relay("answer", {"value": prompt[1:]})
             print("Answer queued")
             return
-        relay("read", {})
-        path = path.with_name(path.name + "-" + os.environ["ORBIST_CLAUDE_ENV"])
+        if not path.exists():
+            relay("read", {})
     if prompt.startswith("/verify "):
         verify(prompt[8:])
     elif prompt:

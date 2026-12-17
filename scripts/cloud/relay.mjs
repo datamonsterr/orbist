@@ -24,7 +24,7 @@ export default {
     if (!coordinator && await query(closed).first()) return reply({}, 403);
     const body = await request.json();
     if (path === "/read") return reply((await query(
-      "SELECT id,name,value FROM events WHERE scope=? AND seen=0 AND name NOT IN ('answer','approved') ORDER BY id LIMIT 50"
+      "SELECT id,name,value FROM events WHERE scope=? AND seen=0 AND name NOT IN ('answer','approved') ORDER BY name='gate' DESC,id LIMIT 50"
     ).all()).results);
     if (path === "/ack") {
       await query("UPDATE events SET seen=1 WHERE scope=? AND id=?", body.id).run();
@@ -64,7 +64,9 @@ export default {
     const name = coordinator ? "answer" : body.params?.name;
     const value = coordinator ? body.value : body.params?.arguments?.value;
     if (name === "check_inbox") {
-      const row = await query("UPDATE events SET seen=1 WHERE scope=? AND name='answer' AND seen=0 RETURNING value").first();
+      const row = await query(
+        "UPDATE events SET seen=1 WHERE id=(SELECT id FROM events WHERE scope=? AND name='answer' AND seen=0 ORDER BY id LIMIT 1) RETURNING value"
+      ).first();
       return content(row?.value ?? "Empty");
     }
     if (typeof value !== "string" || !(coordinator ? ["continue","stop"].includes(value) :

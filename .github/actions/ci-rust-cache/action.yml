@@ -1,0 +1,57 @@
+name: CI Rust cache
+description: Share crate downloads per OS and isolate compiled dependencies by build selection.
+inputs:
+  family:
+    description: Package and profile selection
+    required: true
+  save-if:
+    description: Whether this job may populate the cache
+    required: true
+
+runs:
+  using: composite
+  steps:
+    # Keep registry sources outside the checkout so rust-cache recognizes dependencies.
+    - name: Mount Windows Cargo directories on ReFS
+      if: runner.os == 'Windows'
+      uses: samypr100/setup-dev-drive@562171fe8df7401fdf582d766cd3b6ab80d5b1a0 # v4.1.0
+      with:
+        drive-size: 12GB
+        mount-path: ${{ github.workspace }}/../ci-dev
+        env-mapping: |
+          CARGO_HOME,{{ DEV_DRIVE }}/cargo
+          CARGO_TARGET_DIR,{{ DEV_DRIVE }}/target
+
+    # Only the app job writes the common downloads. Its post step runs after
+    # rust-cache prunes the registry and before the Dev Drive is dismounted.
+    - name: Restore and save crate downloads
+      if: inputs.family == 'tests-app' && inputs.save-if == 'true'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        key: ci-crates-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+        path: |
+          ${{ env.CARGO_HOME || '~/.cargo' }}/registry/cache
+          ${{ env.CARGO_HOME || '~/.cargo' }}/registry/index
+
+    - name: Restore crate downloads
+      if: inputs.family != 'tests-app' || inputs.save-if != 'true'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        key: ci-crates-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+        path: |
+          ${{ env.CARGO_HOME || '~/.cargo' }}/registry/cache
+          ${{ env.CARGO_HOME || '~/.cargo' }}/registry/index
+
+    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      with:
+        # shared-key takes precedence over key, so version the family itself.
+        shared-key: ${{ inputs.family }}-v3
+        save-if: ${{ inputs.save-if }}
+        env-vars: AWS_LC_SYS_PREBUILT_NASM
+        workspaces: ${{ runner.os == 'Windows' && '. -> ../ci-dev/target' || '.' }}
+        cache-bin: 'false'
+        # Exclude the default registry root, then keep only the extracted
+        # sources rust-cache retains for timestamp-sensitive native crates.
+        cache-directories: |
+          !${{ env.CARGO_HOME || '~/.cargo' }}/registry
+          ${{ env.CARGO_HOME || '~/.cargo' }}/registry/src

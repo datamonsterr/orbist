@@ -44,7 +44,8 @@ class Shards(unittest.TestCase):
     def test_windows_engine_and_fleet_compile_separately(self):
         self.assertEqual(ci_tests.PLATFORM["win32"]["core"], {"orbist-engine"})
         self.assertEqual(ci_tests.PLATFORM["win32"]["fleet"],
-                         {"orbist-fleet", "orbist-net", "orbist-protocol", "orbist-store"})
+                         {"orbist-fleet", "orbist-net", "orbist-protocol", "xtask"})
+        self.assertEqual(ci_tests.PLATFORM["win32"]["app"], {"orbist-headless", "orbist-store"})
 
     def test_live_journeys_reuse_the_build_and_select_only_one_binary(self):
         for platform in ("linux", "darwin", "win32"):

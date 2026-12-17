@@ -5,16 +5,17 @@ import subprocess
 import sys
 from collections import Counter
 
-NETWORK = {"orbist-net", "orbist-protocol", "orbist-store"}
+NETWORK = {"orbist-net", "orbist-protocol"}
 PLATFORM = {
     "darwin": {
         "core": {"orbist-engine", "orbist-fleet"},
-        "app": NETWORK | {"orbist-headless", "xtask"},
+        "app": NETWORK | {"orbist-headless", "orbist-store", "xtask"},
     },
     "win32": {
         "core": {"orbist-engine"},
-        "fleet": NETWORK | {"orbist-fleet"},
-        "app": {"orbist-headless", "xtask"},
+        "fleet": NETWORK | {"orbist-fleet", "xtask"},
+        # Store tests depend on engine, which headless already builds.
+        "app": {"orbist-headless", "orbist-store"},
     },
 }
 

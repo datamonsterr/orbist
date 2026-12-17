@@ -414,6 +414,8 @@ mod tests {
             logins: Vec::new(),
             machines: Vec::new(),
             sign_ins: Vec::new(),
+            forge_sign_ins: Vec::new(),
+            forge: None,
         }
     }
 

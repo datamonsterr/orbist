@@ -106,6 +106,7 @@ pub(crate) struct Service {
     recovery: view::Recovery,
     cloud: cloud::Runtime,
     sign_ins: crate::account_sign_in::SignIns,
+    forges: crate::account_sign_in::forge::Forges,
 }
 
 fn refused(reason: &impl ToString) -> LocalReply {
@@ -167,6 +168,7 @@ impl Service {
             recovery,
             cloud,
             sign_ins,
+            forges: crate::account_sign_in::forge::Forges::default(),
         };
         Ok((service, received))
     }
@@ -298,6 +300,7 @@ impl Service {
         self.cloud.advance(home);
         self.cloud.auto_sync(home);
         self.sign_ins.settle(home);
+        self.forges.settle(home);
         self.refresh(home);
     }
 
@@ -325,6 +328,8 @@ impl Service {
         orbist_trace::skip!("Read-only view assembly on every service pass");
         let mut latest = view::read_with(home, Some(&mut self.recovery), Some(&self.cloud))?;
         latest.sign_ins = self.sign_ins.views();
+        latest.forge_sign_ins = self.forges.views();
+        latest.forge = execution::forge_identity(&desktop::Journal(home))?;
         Ok(latest)
     }
 
@@ -773,6 +778,25 @@ impl Service {
                 done(self.sign_ins.code(&session, &code))
             }
             LocalRequest::CancelAccountSignIn { session } => done(self.sign_ins.cancel(&session)),
+            LocalRequest::StartForgeSignIn { forge, existing } => {
+                let reports = self.reports.clone();
+                let wake: crate::account_sign_in::Wake = Arc::new(move || {
+                    reports.send(Report::SignIn).ok();
+                });
+                self.forges
+                    .start(home, &self.data, &self.programs, &forge, existing, wake)
+                    .map_or_else(
+                        |error| refused(&error),
+                        |session| LocalReply::Output(json!({ "session": session })),
+                    )
+            }
+            LocalRequest::CancelForgeSignIn { session } => done(self.forges.cancel(&session)),
+            LocalRequest::DisconnectForge { forge } => {
+                done(
+                    self.forges
+                        .disconnect(home, &self.data, &self.programs, &forge),
+                )
+            }
             LocalRequest::View | LocalRequest::Watch => self.read(home).map_or_else(
                 |error| refused(&error),
                 |view| LocalReply::View(Box::new(view)),

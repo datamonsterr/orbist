@@ -1360,6 +1360,17 @@ impl IntegrationSource for Home {
             google_content: String::new(),
         }
     }
+
+    fn forge(&self) -> crate::sources::ForgeBoard {
+        orbist_trace::skip!("Live forge projection includes one-time codes");
+        let mirror = self.link.mirror();
+        let view = mirror.view.as_ref();
+        crate::sources::ForgeBoard {
+            remote: mirror.remote,
+            connected: view.and_then(|view| view.forge.clone()),
+            sign_ins: view.map_or_else(Vec::new, |view| view.forge_sign_ins.clone()),
+        }
+    }
 }
 
 impl IntelligenceSource for Home {

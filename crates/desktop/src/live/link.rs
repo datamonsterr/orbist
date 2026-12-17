@@ -750,6 +750,9 @@ impl Worker {
             }
             SignIn::Submit(session, code) => LocalRequest::AccountSignInCode { session, code },
             SignIn::Cancel(session) => LocalRequest::CancelAccountSignIn { session },
+            SignIn::Forge { forge, existing } => LocalRequest::StartForgeSignIn { forge, existing },
+            SignIn::CancelForge(session) => LocalRequest::CancelForgeSignIn { session },
+            SignIn::Disconnect(forge) => LocalRequest::DisconnectForge { forge },
         };
         self.request(&request)
     }

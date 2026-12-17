@@ -1,7 +1,7 @@
 # Orbist on GPUI — redesign
 
 Use the [interactive Orbist reference](orbist.html) alongside the [product acceptance cases](../../docs/product.md). Open the HTML locally for a sample workspace. It uses simulated data.
-The first five canvas pages preserve all 42 imported boards. The sixth page adds four v1 studies with fictional data. When a board differs, follow the current interactions on this page. The product spec owns behavior and permission boundaries.
+The first five canvas pages preserve all 42 imported boards. The sixth page adds five v1 studies with fictional data. When a board differs, follow the current interactions on this page. The product spec owns behavior and permission boundaries.
 
 - Canvas: https://claude.ai/artifact/E7kKEQiHCndFCCS3WwLz6z
 - Canvas source: `design/gpui-redesign/canvas/` (one `.dc.html` file per board, `canvas.json` lays them out)
@@ -103,12 +103,12 @@ Rare and risky rows sit last ("Start over"), and what an organization sets folds
 
 | Tab | What the redesign decides |
 | --- | --- |
-| General | Rows grouped into Everyday, Crew, Working files, Claude Code policy (read-only values), Sharing, Version and Start over. |
+| General | Rows grouped into Everyday, Crew, Working files, Claude Code policy (read-only values), Sharing, Version and Start over. End with **Delete all local data** and a **Delete** button. |
 | Appearance | Size as the real steps (80–150%), the theme as preview tiles, window wash and volume as stepped bars. |
 | Keyboard | One command list grouped by Talking, Cards, Tasks and Windows; the chosen row opens Record, Remove, Reset and Where it works in place. |
 | Panels | A live miniature of the window above the two rail lists; a panel's state pill cycles Shown, Collapsed, Hidden. |
 | Projects | One row per project with its delivery icon and waiting and working dots; Add project starts with a folder and goal. A folder can contain zero or more repositories. |
-| A project's page | Show instructions, specification location, quality, autonomy and priority. Maintain the living spec by default with a separate project switch. Offer Auto or a pinned computer and explain holds. Keep folders without Git on this computer. Show delivery only for repositories. |
+| A project's page | Show instructions, specification location, quality, autonomy and priority. Maintain the living spec by default with the **Maintain living spec** switch on [Set-ProjectPage](canvas/Set-ProjectPage.dc.html). Offer Auto or a pinned computer and explain holds. Keep folders without Git on this computer. Show delivery only for repositories. |
 | Intelligence | Each row shows the account’s current holder, eligible computers, plan, per-pool quota bars with pace ticks, `Use on`, `Reserve for interactive`, concurrency cap, cooldown and one ⋯ menu. Group rows by provider with a `Spread` / `One at a time` toggle and `Import existing sign-ins`. |
 | Models and routing | Preference learning and System 1 start off independently. Show a hold until the selected provider has a token. The four levels drawn as the crew solids; unified System 1 & Decisions (provider/fallback chain, skill routing, output compression, MCP tool pruning, terse instruction preset and standalone CLI hooks); routing mode Active, Preview, Upstream; limits as inline fields. |
 | Runbooks | Built-in runbooks as a tile grid with a switch each; "Make your own" as a dashed tile. |
@@ -134,7 +134,7 @@ The preview simulates both computers independently. Use `demo-home` as the sampl
 
 Keep this inside Settings → Devices. No web dashboard. The Personal cloud row shows the current primary and last confirmed sync. Open it for one choice of Local (default), Orbist Managed, Cloudflare or Docker. Local keeps work on the computer and makes no cloud recovery promise. For a remote primary show its destination and what will sync before enabling encrypted sync. Collect only missing configuration. Keep advanced overrides collapsed, showing what inherits the primary and how to reset an exception.
 
-The Managed example shows account totals next to their limits of 3 workspaces, 10 computers and 2 phones. Each workspace can contain many projects. At a limit, explain which resource is full and link to its list before starting another pairing or workspace.
+The Managed example shows account totals next to their limits of 3 workspaces, 10 computers, 2 phones, 100 MB of encrypted storage and 1,000 monthly webhooks. Each workspace can contain many projects. At a limit, explain which resource is full and link to its list before starting another pairing or workspace.
 
 Show the last confirmed copy even when sync stalls. Offer retry with the reason. Recovery opens a preview of the workspace, copy time and destination. Require the applicable recovery proof, explain any local changes at risk and confirm before replacing data. Signing in alone grants no device trust.
 
@@ -154,19 +154,19 @@ From Devices, discover a computer or copy a one-use headless join command. Expla
 In Add a computer, compare the pending request’s phrase and fingerprint, choose a template and role, then pair once. Show the access implied by those choices inline. A mismatch or expired invitation stops pairing and offers a fresh attempt.
 After pairing, First Mate delegates to the Environment agent. The two frames on `Crd-MachineSetup` are successive states. Only the active frame owns Enter. Keep one **Machine setup** session card reachable from Devices and the task record across dismissal, disconnect and restart. Apply approved settings, install permitted dependencies and verify automatically. Update one step track in place. Only a blocker brings the card forward. Explain what waits, where to act and why. Show one next action, such as sign-in on the target. Keep credentials out of the record. Resume from confirmed steps, then file the result quietly in history.
 
-Open a computer for native health and timestamped history (`Set-DeviceHealth`). Show capacity, power, applied revision and links back to setup and work. When disconnected, replace live availability with last contact and mark readings stale. Show the authenticated route and resume from confirmed progress after a connection change. Leave power management to the owner. Allow explicit-only participation or pause new work. Preview blockers and drain before retirement. Keep a pinned request on hold if its computer retires.
+Open a computer for native health and timestamped history (`Set-DeviceHealth`). Show capacity, power, applied revision and links back to setup and work. When disconnected, replace live availability with last contact and mark readings stale. Show the authenticated route and resume from confirmed progress after a connection change. Orbist never schedules host sleep or wake. Show power readings only. Allow explicit-only participation or pause new work. Preview blockers and drain before retirement. Keep a pinned request on hold if its computer retires.
 
 On a running task show provider start, progress and attempt history. Keep Stop requested visible until termination is confirmed. Offer to include pending subtasks. For Git projects preview the destination, size, exclusions and session limits before moving. Preserve the source when blocked and show the verified successor on the same task.
 
 Separate what a machine may access from how much work it accepts. Show Dedicated, Balanced, Background and Paused with the recommended preset first. Keep build and agent concurrency, resource limits, power rules and operating hours under advanced controls.
 For each setting, show the effective tool, skill, environment reference or MCP revision, its source and where it runs. Mark pending changes while offline. Resolve conflicts with a comparison before applying either version.
-On the local coordinator, open **Health and history → Configuration** to compare desired and applied revisions per managed account for the selected project. List each effective value with its winning module and layer under the target computer and account. Show drift and interrupted deployments separately. Offer Repair for missing managed files, Apply for a pending revision and Roll back when a previous snapshot exists. Leave edited files for review. Show the selected operation and its effect before confirmation. Cancel returns to inspection. Recheck after each action. Never show local recovery actions on a remote device.
+On the local coordinator, open **Health and history → Configuration** ([Set-Configuration](canvas/Set-Configuration.dc.html)) to compare desired and applied revisions per managed account for the selected project. List each effective value with its winning module and layer under the target computer and account. Show drift and interrupted deployments separately. Offer Repair for missing managed files, Apply for a pending revision and Roll back when a previous snapshot exists. Leave edited files for review. Show the selected operation and its effect before confirmation. Cancel returns to inspection. Recheck after each action. Never show local recovery actions on a remote device.
 
 In the device detail show the active coordinator, standby readiness, last confirmed checkpoint and any voting-only witness. If no current standby can safely take over, show what is waiting and how to restore authority. Successful failover is quiet.
 
 ## Stage views and functions
 
-On first launch offer GitHub and Google for an Orbist account. Explain encrypted sync and workspace recovery before the choice. Give **Skip and work locally** equal keyboard access. Skip goes straight to the fresh workspace without a reminder. Cancellation or failure keeps Skip available. Sign-in can be revisited in Devices and leaves Local selected until a cloud is chosen. Agent logins stay separate. Offer read-only Git and local migration preview commands. Warn about secrets and private instructions before copying. Never scan or import a home on first run.
+On first launch offer GitHub and Google for an Orbist account. Explain encrypted sync and workspace recovery before the choice. Give **Skip and work locally** equal keyboard access. Skip goes straight to the fresh workspace without a reminder. Cancellation or failure keeps Skip available. Sign-in can be revisited in Devices and leaves Local selected until a cloud is chosen. Agent logins stay separate. Show both read-only `config migrate` commands on [Stg-FirstRun](canvas/Stg-FirstRun.dc.html) with Copy Git preview and Copy local preview. Warn about secrets and private instructions before copying. Never scan or import a home on first run.
 
 | View | What the redesign decides |
 | --- | --- |
@@ -174,9 +174,9 @@ On first launch offer GitHub and Google for an Orbist account. Explain encrypted
 | Stage greeting | Start fresh. Offer a folder, a project brief or a new request. |
 | Input, last turn, notices | Every state of the input and every notice strip drawn at real size; recording as Abandon, waveform, Accept, Submit. |
 | Command search | One grouped list (commands, cards, settings, tasks) with keys; a refused command stays visible with its reason. |
-| Top bar | Global and project tabs replace the focus pill. Keep updates, motion controls and shortcut help available. |
+| Top bar | Global and project tabs replace the focus pill. Keep updates, motion controls and shortcut help available. [Stg-TopBar](canvas/Stg-TopBar.dc.html) shows the popovers with the original focus pill. |
 | Task board | Each tile is the crewmate's pod (size = complexity, ring = state) with key, title and one word; Waiting on you sits on top. |
-| Task record | Tabs with number keys; Info as a grid of icon-and-number facts including the latest checkpoint, capture lag, missed targets and any checkpoint used to resume. Show the plan as a step track; Timeline as lanes on one clock. |
+| Task record | Tabs with number keys; Info as a grid of icon-and-number facts on [Stg-Record](canvas/Stg-Record.dc.html) including the latest checkpoint, capture lag, missed targets and any checkpoint used to resume. Show the plan as a step track; Timeline as lanes on one clock. |
 | Task browser | One chrome row; the crewmate's mark is its pointer; Take control turns it violet. |
 | Knowledge browser | The graph as wire dots with one lit node; the inspector beside it. |
 | Stack, list, conversation | One card shape in three views behind one switch; the card tools in one row. |

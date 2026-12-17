@@ -174,7 +174,7 @@ Derive the local state key with HKDF-SHA-256 from a separate random key held in 
 - Keep normal granted Git-first and folder snapshot/delta moves and standby copies independent of Cloud backup. Project Cloud checkpoints from scrubbed objective, criteria, progress, results and opaque session/artifact references. Exclude raw edits, patch-bearing tool output and indirect access to deltas by default. Separate workspace and destination opt-in enables sealed uncommitted work backup. Recheck on every upload, stop queued sends on withdrawal and show retention of prior copies. Capture changed evidence at turn boundaries and before sleep without model calls. Measure time to a recoverable copy against ten seconds under healthy links.
 - Publish only complete verified manifests. Advance last confirmed copy per destination after durable receipt and integrity verification. Preserve previous revision and time on lock, disconnection, corruption or quota failure. Show pending count, reason, categories, destination and retry. Retry transient failures with bounded backoff or manually using the same ID. Reauthorize changed inputs. Configurable retention protects active restores and the last good copy.
 - Merge disjoint field edits against a common base. Preserve conflicting values and deletions for explicit resolution. Hold dependent operations under the intersection of grants. Apply revocations first, rotate affected keys and credentials, then validate identity, authority epoch, grant scope and base revision before replay. Deduplicate by workspace, device and action ID across takeover.
-- On iOS and Android keep protected offline history and a durable pending outbox for asks, schedules and decision replies. Surface expired or superseded refusals. While computers sleep, an authorized phone may queue revocation and supported wake requests and opt into a generic one-time return alert. Show unavailable paths. Suppress notifications to revoked devices. Privacy disables all Orbist-operated services but allows direct and explicitly approved independent endpoints. Strict offline blocks all network paths including background discovery, providers, push and diagnostics.
+- On iOS and Android keep protected offline history and a durable pending outbox for asks, schedules and decision replies. Surface expired or superseded refusals. While computers sleep, an authorized phone may queue revocation and opt into a generic one-time return alert. Show unavailable paths. Suppress notifications to revoked devices. Privacy disables all Orbist-operated services but allows direct and explicitly approved independent endpoints. Strict offline blocks all network paths including background discovery, providers, push and diagnostics.
 
 Verify applicable proof and decrypt a separate staged copy before preview. Show workspace, source revision and time, destination and local changes at risk. Bind expiring confirmation to proof, target identity, manifest and local revision. Cancellation, changed state, insufficient space or invalid proof leaves local data intact. Recheck access, verify staged data, atomically switch with a durable rollback record and consume confirmation once. Reconcile uncertain effects through `recover_effect`. Show missing evidence rather than promising exact session continuity.
 
@@ -203,18 +203,18 @@ pub struct Sample {
     pub device: DeviceId, pub boot: BootId, pub sequence: u64, pub observed: Timestamp,
     pub pressure: Pressure, pub power: Power, pub slots: Slots, pub applied: Revision,
 }
-pub enum Action { Wake, Sleep, Reclaim(CacheId), LimitConcurrency(u32) }
+pub enum Action { Reclaim(CacheId), LimitConcurrency(u32) }
 pub enum Decision { Apply(Action, Explanation), Defer(Explanation) }
 pub fn decide(sample: &Sample, policy: &MaintenancePolicy, activity: &Activity, now: Timestamp) -> Decision;
 ```
 
 Keep bounded per-computer sample and outcome history including last contact, recommendations, override, reason, action, reclaimed bytes and session link. Order by authenticated boot and sequence. Mark disconnected or expired readings stale by local receipt time. A cached provider response cannot refresh contact. Require a fresh host check for consequential actions. Derive effective admission from slots, physical headroom, battery, thermal pressure, reservations and user ceilings. Explain reductions, respect overrides within safety limits, defer maintenance under load and never terminate existing work.
 
-Smart wake and sleep default off independently. Check support, opt-in, allowed local hours and current work again at execution. Wake for eligible queued work once. Before sleeping confirm checkpoint durability, safe disconnection and system-wide idle including unrelated processes. Abort on unknown activity or a race. Disable cancels pending actions. Reclaim only owned unused rebuildable cache entries after rechecking containment and exclusive lease. Skip symlinks, active builds and unrelated files. Record partial outcomes.
+Under [ADR 0012](0012-host-lifecycle.md), Orbist never schedules host sleep or wake. Reject legacy requests and discard queued power actions on upgrade. Reclaim only owned unused rebuildable cache entries after rechecking containment and exclusive lease. Skip symlinks, active builds and unrelated files. Record partial outcomes.
 
 Production inventory and health read the host through `HostSource`: Linux reads the dpkg, apk or rpm database and `/proc`, macOS runs `system_profiler` and `vm_stat`, and Windows queries the uninstall registry keys and PowerShell. Reads happen only inside a consented scan. A consented host package manager runs `apt-get`, `apk`, `dnf`, `brew` or `winget` for approved steps only, refuses names that could be read as options and confirms the installed version afterwards. Readiness compares installed versions with the approved step versions.
 
-Health samples come from the same sources and enter the per-computer history through `Device::receive`. A computer that leaves the fleet is marked with `Device::disconnect`. Sleep and wake run through `PowerEffects`, whose OS adapter refuses without the stored opt-in. Cache reclaim removes only directories that carry the ownership and rebuildable markers, sit inside the cache root and are not building or linked.
+Health samples come from the same sources and enter the per-computer history through `Device::receive`. A computer that leaves the fleet is marked with `Device::disconnect`. Cache reclaim removes only directories that carry the ownership and rebuildable markers, sit inside the cache root and are not building or linked.
 
 ### Local API
 
@@ -229,7 +229,7 @@ pub enum LocalRequest {
     ResolveSync(Resolution), PreviewRestore(RestoreRequest), ConfirmRestore(Confirmation),
     ScanMachine(ScanRequest), EditInventory(InventoryEdit), ConfigureInventory(RepoChoice),
     StartSetup(SetupRequest), ResumeSetup(SessionId), RollbackSetup(SessionId),
-    DeviceHealth(DeviceId), DeviceHistory(HistoryQuery), SetPower(PowerChange),
+    DeviceHealth(DeviceId), DeviceHistory(HistoryQuery),
     Maintain(MaintenanceRequest), QueueMobile(MobileAction),
 }
 pub enum LocalReply {
@@ -249,8 +249,8 @@ Status and history reads never mutate. Plan before changing destinations, then s
 | Managed endpoints, authorization, Cloudflare provisioning and Docker engine | Same provider suite over four configured fakes with persistent temporary stores, recorded scope and plan responses, atomic ledger, lost replies, restart and corrupted chunks |
 | Identity issuers, platform vault, external secret manager, trusted screen and rotating provider | Scripted issuer subjects and expiring challenges, isolated memory vaults and single-holder lease recorder. Exercise actual envelope verification with synthetic keys |
 | Peer discovery, relay, push, webhook ingress and independent witness | Partitionable links with byte recorder, durable fake inbox, alert sink and separate metadata-only voter |
-| Native inventory, Git hosting, installers, OS power and metrics | Temporary local repositories, fake remote, fixture filesystem and OS adapters with controllable activity, clock and leases |
+| Native inventory, Git hosting, installers, host metrics | Temporary local repositories, fake remote, fixture filesystem and OS adapters with controllable activity, clock and leases |
 
-Run the same assertions after every durable boundary. Real deployment still needs scoped service setup, platform key custody, physical wake support and provider compatibility checks. Keep these outside automated tests. Context7 references checked for [Workers bindings](https://developers.cloudflare.com/workers/wrangler/configuration/), [D1 creation](https://developers.cloudflare.com/api/resources/d1/subresources/database/methods/create/), [R2 bindings](https://developers.cloudflare.com/r2/api/workers/workers-api-usage/), [Docker volumes](https://docs.docker.com/engine/storage/volumes/), [SQLite transactions](https://www.sqlite.org/lang_transaction.html) and [Git alternate index](https://git-scm.com/docs/git).
+Run the same assertions after every durable boundary. Real deployment still needs scoped service setup, platform key custody and provider compatibility checks. Keep these outside automated tests. Context7 references checked for [Workers bindings](https://developers.cloudflare.com/workers/wrangler/configuration/), [D1 creation](https://developers.cloudflare.com/api/resources/d1/subresources/database/methods/create/), [R2 bindings](https://developers.cloudflare.com/r2/api/workers/workers-api-usage/), [Docker volumes](https://docs.docker.com/engine/storage/volumes/), [SQLite transactions](https://www.sqlite.org/lang_transaction.html) and [Git alternate index](https://git-scm.com/docs/git).
 
 A single hosted authority would simplify enrollment but break independent operation. Giving the witness an ordinary replica interface risks exposing task bytes. Separate capabilities cost additional receipts, retained storage and blocked writes during an uncertain cutover. They preserve one writer and allow recovery without handing a service decryption keys.

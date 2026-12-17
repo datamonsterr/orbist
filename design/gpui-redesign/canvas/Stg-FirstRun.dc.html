@@ -51,6 +51,13 @@ body{margin:0;background:#05070d}*{box-sizing:border-box}svg{stroke-linecap:roun
           </button>
         </sc-for>
       </div>
+      <section style="width: 780px; display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: center; font-size: 13px">
+        <span style="grid-column: 1 / -1; color: #98a4bd">Start with defaults or preview an import. Replace the paths before running. Local files may contain secrets or private instructions. Review before sharing.</span>
+        <code>orbist --headless config migrate --source CHECKOUT_PATH --repo NEW_FOLDER --json</code>
+        <button class="bt">Copy Git preview</button>
+        <code>orbist --headless config migrate --source HOME_PATH --repo NEW_FOLDER --local --json</code>
+        <button class="bt">Copy local preview</button>
+      </section>
       <div style="display: flex; align-items: center; gap: 8px; margin-top: 18px; font-size: 12.5px; color: #7a86a0">You can move me to another computer later, in Settings → Devices.</div>
     </div>
     <div style="flex: 1; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 12px; border-inline-start: 1px solid rgba(150,180,255,.12); padding: 0 40px 0 40px">

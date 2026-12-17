@@ -172,7 +172,7 @@ class Component extends DCLogic {
       ]],
       ['Start over', [
         { i: 'trash', label: 'Purge task data', t: 'btn', btn: 'Purge', danger: true },
-        { i: 'refresh', label: 'Reset Orbist', t: 'btn', btn: 'Reset', danger: true }
+        { i: 'trash', label: 'Delete all local data', t: 'btn', btn: 'Delete', danger: true }
       ]]
     ];
     const sections = SECTIONS.map(([name, rows]) => ({ name, rows: rows.map(row) }));

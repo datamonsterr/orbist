@@ -271,15 +271,6 @@ pub fn request(
             }
             LocalReply::Done
         }
-        LocalRequest::SetPower(change) if change.expected == rev => {
-            let host = view
-                .health
-                .iter_mut()
-                .find(|h| h.device == change.value.device)
-                .ok_or_else(String::new)?;
-            host.policy = change.value;
-            LocalReply::Health(host.clone())
-        }
         LocalRequest::RetrySync(change) if change.expected == rev => {
             view.sync.stalled = None;
             LocalReply::Sync(view.sync.clone())

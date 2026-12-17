@@ -517,6 +517,14 @@
    "h": 1450,
    "title": "Mobile — Task Record, Actions & Accessibility",
    "page": "mobile"
+  },
+  "Set-Configuration.dc.html": {
+   "x": 0,
+   "y": 1680,
+   "w": 880,
+   "h": 760,
+   "title": "Devices — Configuration",
+   "page": "v1"
   }
  },
  "order": [
@@ -574,7 +582,8 @@
   "Mobile-Shell.dc.html",
   "Mobile-Conversation.dc.html",
   "Mobile-Offline.dc.html",
-  "Mobile-TaskRecord.dc.html"
+  "Mobile-TaskRecord.dc.html",
+  "Set-Configuration.dc.html"
  ],
  "notes": {
   "title": {

@@ -46,6 +46,20 @@ def legacy(page):
     expect(page.locator("#smart-wake, #smart-sleep")).to_have_count(0)
 
 
+def managed_limits(page):
+    page.click("#open-devices")
+    page.click("#cloud-title")
+    page.select_option("#primary", "Orbist Managed")
+    expect(page.locator("#overlay")).to_contain_text("Sign-in alone grants no device access.")
+    expect(page.locator("#overlay")).to_contain_text("Skip and work locally")
+    page.click("#github")
+    page.click("#apply-cloud")
+    rows = page.locator("#cloud-rows")
+    for limit in ("Workspaces · 1 / 3", "Computers ·", "Phones · 1 / 2",
+                  "Storage in bytes · 24000000 / 100000000", "Monthly webhooks · 180 / 1000"):
+        expect(rows).to_contain_text(limit)
+
+
 def configuration(page):
     page.evaluate("localStorage.clear()")
     page.reload()
@@ -246,7 +260,7 @@ def participation(page):
 if __name__ == "__main__":
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=which("chromium"))
-        for journey in (legacy, configuration, preferences, move, stop, devices, approval, participation):
+        for journey in (legacy, managed_limits, configuration, preferences, move, stop, devices, approval, participation):
             errors = []
             page = start(browser, errors)
             try:

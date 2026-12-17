@@ -76,6 +76,8 @@ macro_rules! operation_only {
             | Request::CheckSecret { .. }
             | Request::SaveSecret { .. }
             | Request::RemoveSecret { .. }
+            | Request::SetRunLimits { .. }
+            | Request::ContextUsage
             | Request::SetRoutingMode { .. }
             | Request::SetProviderMode { .. }
             | Request::DecideRoute { .. }

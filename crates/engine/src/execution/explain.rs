@@ -238,7 +238,10 @@ pub fn record_route_usage(
 }
 
 pub fn usage_report(journal: &impl Durable) -> Result<Vec<String>, ReplicaError> {
-    journal::scan(journal, USAGE)
+    orbist_trace::skip!("Read recorded route and context usage");
+    let mut lines: Vec<String> = journal::scan(journal, USAGE)?;
+    lines.extend(super::limits::usage(journal)?);
+    Ok(lines)
 }
 
 fn complexity(level: &str) -> Tier {

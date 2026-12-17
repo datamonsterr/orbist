@@ -117,8 +117,8 @@ pub use spec::{
 };
 pub use spent::{SpentError, answer_spent, hold_spent, spent_decisions};
 pub use tools::{
-    CommandRecord, LocalShell, Ran, Shell, Stop, ToolError, allow_commands, command_record,
-    run_command, withdraw_commands,
+    CommandLimits, CommandRecord, LocalShell, Ran, Shell, Stop, ToolError, allow_commands,
+    allow_limited_commands, command_record, run_command, withdraw_commands,
 };
 pub use turns::{
     Attached, Binding, FollowError, attach, bind_worktree, checkpoint_turn, expire_session,

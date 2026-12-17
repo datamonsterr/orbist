@@ -92,6 +92,16 @@ pub fn task_cards(
     if execution::assignment(&journal, &task.0)?.is_some_and(|assignment| assignment.held) {
         add(CardKind::Attention, "pool", "Account pool on hold.".into());
     }
+    if let Some(reason) = run
+        .filter(|r| r.state == RunState::Working && r.detail.starts_with("Approaching run limit"))
+        .map(|r| r.detail.clone())
+        .or(crate::journal::get(
+            home,
+            &format!("limit-notice/{}", task.0),
+        )?)
+    {
+        add(CardKind::Attention, "run-limit", reason);
+    }
     if let Some(run) = run.filter(|run| run.state == RunState::Failed) {
         if let Some(attempt) = execution::tracked_attempt(&journal, &task.0)?
             && !attempt.finished
@@ -122,6 +132,9 @@ pub fn task_cards(
         } else if run.detail == "Account exhausted. No eligible sibling." {
             add(CardKind::Attention, "exhausted", run.detail.clone());
         }
+    }
+    if let Some(reason) = work::command_record(home, task)?.notice {
+        add(CardKind::Attention, "command-limit", reason);
     }
     if let Ok(head) = work::mergeable(home, task) {
         add(CardKind::Merge, "merge", format!("Ready to merge {head}"));

@@ -47,6 +47,7 @@ type QuotaResult = (
 pub(crate) enum Report {
     Authorize(String, Sender<Result<(), orbist_protocol::Refusal>>),
     Session(String, String),
+    Observation(String, execution::limits::Observation),
     Ask(String, Ask, Sender<bool>),
     Done(
         String,
@@ -67,7 +68,7 @@ impl Report {
             Self::Authorize(task, _) | Self::Ask(task, ..) | Self::Done(task, ..) => {
                 home.check_caller(task)
             }
-            Self::Session(..) | Self::SignIn | Self::Quota(..) => Ok(()),
+            Self::Observation(..) | Self::Session(..) | Self::SignIn | Self::Quota(..) => Ok(()),
             #[cfg(target_os = "linux")]
             Self::BeforeSleep(_) => Ok(()),
         }
@@ -80,6 +81,12 @@ struct Reporter {
 }
 
 impl Client for Reporter {
+    fn observer(&self) -> Box<dyn Fn(execution::limits::Observation) + Send> {
+        orbist_trace::skip!("Forward live driver telemetry to the coordinator");
+        let reports = self.reports.clone();
+        let task = self.task.clone();
+        Box::new(move |event| drop(reports.send(Report::Observation(task.clone(), event))))
+    }
     fn started(&self, session: &str) {
         drop(
             self.reports
@@ -531,6 +538,7 @@ impl Service {
                 }
                 Ok(())
             }
+            Report::Observation(task, event) => desktop::observation(home, &task, &event),
             Report::Session(task, session) => {
                 self.recovery.invalidate_active();
                 desktop::note_session(home, &task, &session)

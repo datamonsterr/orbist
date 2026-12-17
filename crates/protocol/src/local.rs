@@ -195,6 +195,11 @@ pub enum LocalRequest {
         project: u64,
         edit: ProjectEdit,
     },
+    SetRunLimits {
+        task: Option<String>,
+        limits: Value,
+    },
+    ContextUsage,
     SetRoutingMode {
         mode: String,
     },

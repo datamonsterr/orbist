@@ -146,6 +146,17 @@ pub fn route_details(home: &mut Coordinator, task: &str) -> Result<RouteDetails,
         "Availability weighting".into(),
         weighting(&journal, task)?.into(),
     ));
+    if let Some(cache) = execution::limits::cache(&journal, task)? {
+        let warm = cache.warm(&execution::limits::policy(&journal, task)?, host::now());
+        details.push((
+            "Prompt cache".into(),
+            if warm {
+                "warm".into()
+            } else {
+                format!("cold, estimated extra {} tokens", cache.input)
+            },
+        ));
+    }
     Ok(details)
 }
 

@@ -639,3 +639,69 @@ fn constrain_file_reads() {
         Err(ArtifactError::Integrity)
     ));
 }
+
+#[test]
+fn timeout_is_clamped_replayed_and_counted_once() {
+    #[derive(Default)]
+    struct Fake(u32);
+    impl work::Shell for Fake {
+        fn run(&mut self, _: &str, limits: work::CommandLimits) -> work::Ran {
+            self.0 += 1;
+            assert_eq!(limits.timeout, 2);
+            assert_eq!(limits.max_rss, 256);
+            work::Ran {
+                succeeded: false,
+                output: "timed out".into(),
+            }
+        }
+    }
+    let mut home = home(&scratch("timeout-home"));
+    let mut journal = Store::open(&scratch("timeout-journal").join("journal.redb")).unwrap();
+    let task = TaskId("a".into());
+    work::allow_limited_commands(
+        &mut home,
+        &task,
+        2,
+        work::CommandLimits {
+            timeout: 2,
+            max_rss: 512,
+        },
+    )
+    .unwrap();
+    let mut shell = Fake::default();
+    let peer = home.identity().clone();
+    let scrubber = Scrubber::new([SecretString::from("unused-secret".to_owned())]).unwrap();
+    for id in ["one", "two", "three"] {
+        let mut op = request_for(
+            &mut journal,
+            &home,
+            id,
+            "shell.run",
+            "a",
+            "local",
+            "compile",
+        );
+        op.inputs.insert("timeout".into(), "500".into());
+        op.inputs.insert("max_rss".into(), "256".into());
+        let req = Request {
+            effect: id,
+            operation: &op,
+            peer: &peer,
+            now: 0,
+        };
+        let mut attempt =
+            || work::run_command(&mut home, &mut journal, &scrubber, &mut shell, &req);
+        if id == "three" {
+            assert!(matches!(
+                attempt(),
+                Err(work::ToolError::Stopped(work::Stop::Repeated))
+            ));
+        } else {
+            let ran = attempt().unwrap();
+            assert!(ran.output.contains("clamped") && ran.output.contains("timed out"));
+            assert_eq!(attempt().unwrap(), ran);
+        }
+    }
+    assert_eq!(shell.0, 2);
+    assert_eq!(work::command_record(&home, &task).unwrap().outputs.len(), 2);
+}

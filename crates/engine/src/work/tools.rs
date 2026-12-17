@@ -17,39 +17,117 @@ pub struct Ran {
     pub output: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommandLimits {
+    pub timeout: u64,
+    pub max_rss: u64,
+}
+
+impl Default for CommandLimits {
+    fn default() -> Self {
+        orbist_trace::skip!("Default seconds and resident bytes for existing grants");
+        Self {
+            timeout: 1800,
+            max_rss: 8 << 30,
+        }
+    }
+}
+
+impl CommandLimits {
+    fn exceeded(self, seconds: u64, peak: u64) -> Option<String> {
+        orbist_trace::skip!("Pure comparison on each process sample");
+        if peak > self.max_rss {
+            Some(format!("memory limit exceeded (peak RSS {peak} bytes)"))
+        } else {
+            (seconds >= self.timeout).then(|| "timed out".into())
+        }
+    }
+}
+
 pub trait Shell {
-    fn run(&mut self, command: &str) -> Ran;
+    fn run(&mut self, command: &str, limits: CommandLimits) -> Ran;
 }
 
 pub struct LocalShell<'a> {
     pub directory: &'a Path,
 }
 
+fn monitor(mut child: Command, limits: CommandLimits) -> std::io::Result<Ran> {
+    use std::{
+        io::{Read, Seek},
+        time::{Duration, Instant},
+    };
+    use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+    let mut stdout = tempfile::tempfile()?;
+    let mut stderr = tempfile::tempfile()?;
+    child
+        .stdout(stdout.try_clone()?)
+        .stderr(stderr.try_clone()?)
+        .stdin(std::process::Stdio::null());
+    let mut driver = crate::execution::Driver::spawn(child)?;
+    let root = Pid::from_u32(driver.0.id());
+    let start = Instant::now();
+    let mut peak = 0;
+    let mut system = System::new();
+    loop {
+        if let Some(succeeded) = driver.success()? {
+            drop(driver);
+            let mut output = Vec::new();
+            for file in [&mut stdout, &mut stderr] {
+                file.rewind()?;
+                file.read_to_end(&mut output)?;
+            }
+            return Ok(Ran {
+                succeeded,
+                output: String::from_utf8_lossy(&output).into_owned(),
+            });
+        }
+        system.refresh_processes_specifics(
+            ProcessesToUpdate::All,
+            ProcessRefreshKind::new().with_memory(),
+        );
+        let rss = system
+            .processes()
+            .values()
+            .filter(|p| {
+                let mut current = Some(p.pid());
+                for _ in 0..system.processes().len() {
+                    let Some(pid) = current else { break };
+                    if pid == root {
+                        return true;
+                    }
+                    current = system.process(pid).and_then(sysinfo::Process::parent);
+                }
+                false
+            })
+            .map(sysinfo::Process::memory)
+            .fold(0, u64::saturating_add);
+        peak = peak.max(rss);
+        if let Some(output) = limits.exceeded(start.elapsed().as_secs(), peak) {
+            orbist_trace::event!("command.interrupted", "peak_rss": peak, "timeout": limits.timeout);
+            return Ok(Ran {
+                succeeded: false,
+                output,
+            });
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
 impl Shell for LocalShell<'_> {
-    fn run(&mut self, command: &str) -> Ran {
+    fn run(&mut self, command: &str, limits: CommandLimits) -> Ran {
+        orbist_trace::skip!("Monitor records command interruption without logging input");
         let (program, flag) = if cfg!(windows) {
             ("cmd", "/C")
         } else {
             ("sh", "-c")
         };
-        match Command::new(program)
-            .args([flag, command])
-            .current_dir(self.directory)
-            .output()
-        {
-            Ok(finished) => Ran {
-                succeeded: finished.status.success(),
-                output: format!(
-                    "{}{}",
-                    String::from_utf8_lossy(&finished.stdout),
-                    String::from_utf8_lossy(&finished.stderr)
-                ),
-            },
-            Err(error) => Ran {
-                succeeded: false,
-                output: error.to_string(),
-            },
-        }
+        let mut child = Command::new(program);
+        child.args([flag, command]).current_dir(self.directory);
+        monitor(child, limits).unwrap_or_else(|error| Ran {
+            succeeded: false,
+            output: error.to_string(),
+        })
     }
 }
 
@@ -67,6 +145,10 @@ pub enum Stop {
 pub struct CommandRecord {
     pub stopped: Option<Stop>,
     pub outputs: Vec<String>,
+    #[serde(default)]
+    pub limits: CommandLimits,
+    #[serde(default)]
+    pub notice: Option<String>,
     granted: bool,
     limit: u32,
     failing: Option<(Vec<u8>, u32)>,
@@ -100,7 +182,20 @@ fn store(home: &mut Coordinator, task: &TaskId, record: &CommandRecord) -> Resul
 }
 
 pub fn allow_commands(home: &mut Coordinator, task: &TaskId, limit: u32) -> Result<(), ToolError> {
+    orbist_trace::skip!("Grant recorded with default limits by allow_limited_commands");
+    allow_limited_commands(home, task, limit, CommandLimits::default())
+}
+
+pub fn allow_limited_commands(
+    home: &mut Coordinator,
+    task: &TaskId,
+    limit: u32,
+    limits: CommandLimits,
+) -> Result<(), ToolError> {
+    orbist_trace::event!("command.granted","task":task.0,"timeout":limits.timeout,"max_rss":limits.max_rss);
     let record = CommandRecord {
+        limits,
+        notice: None,
         granted: true,
         limit,
         stopped: None,
@@ -180,8 +275,25 @@ pub fn run_command(
         peer: request.peer,
         now: request.now,
     };
+    let requested = |name, ceiling| {
+        request.operation.inputs.get(name).map_or(Ok(ceiling), |n| {
+            n.parse::<u64>().map_err(|_| Refusal::OutOfScope)
+        })
+    };
+    let timeout = requested("timeout", record.limits.timeout)?;
+    let max_rss = requested("max_rss", record.limits.max_rss)?;
+    let limits = CommandLimits {
+        timeout: timeout.min(record.limits.timeout),
+        max_rss: max_rss.min(record.limits.max_rss),
+    };
     let recorded = perform(journal, home, &scrubbed_request, || {
-        let ran = shell.run(command);
+        let mut ran = shell.run(command, limits);
+        if timeout != limits.timeout || max_rss != limits.max_rss {
+            ran.output = format!(
+                "Command limits clamped to {} seconds, {} bytes\n{}",
+                limits.timeout, limits.max_rss, ran.output
+            );
+        }
         let masked = scrubber.text(&ran.output);
         let output = masked.value().as_str().unwrap_or_default();
         format!("{}\n{output}", u8::from(ran.succeeded))
@@ -193,6 +305,17 @@ pub fn run_command(
     };
     if !replay {
         record.failing = (!ran.succeeded).then_some((digest, failed + 1));
+        record.notice = ran
+            .output
+            .lines()
+            .filter(|line| {
+                line.starts_with("Command limits clamped")
+                    || *line == "timed out"
+                    || line.starts_with("memory limit exceeded")
+            })
+            .take(2)
+            .map(|line| line.chars().take(120).collect::<String>())
+            .reduce(|a, b| format!("{a}. {b}"));
         record.outputs.push(ran.output.clone());
         store(home, &task, &record)?;
     }
@@ -203,4 +326,22 @@ pub fn run_command(
         "succeeded": ran.succeeded,
     );
     Ok(ran)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn command_timeout_and_peak() {
+        let limits = CommandLimits {
+            timeout: 10,
+            max_rss: 500,
+        };
+        assert_eq!(limits.exceeded(9, 500), None);
+        assert_eq!(limits.exceeded(10, 500).as_deref(), Some("timed out"));
+        assert_eq!(
+            limits.exceeded(1, 525).as_deref(),
+            Some("memory limit exceeded (peak RSS 525 bytes)")
+        );
+    }
 }

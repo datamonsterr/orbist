@@ -457,6 +457,11 @@ pub struct Ask {
 }
 
 pub trait Client {
+    fn observer(&self) -> Box<dyn Fn(Observation) + Send> {
+        orbist_trace::skip!("Clients without a coordinator discard live usage");
+        Box::new(|_| {})
+    }
+
     fn started(&self, session: &str);
 
     fn allow(&self, ask: &Ask) -> bool;
@@ -1456,15 +1461,15 @@ fn response(wire: &mut impl Wire, id: &str) -> Result<Value, DriveError> {
     }
 }
 
-const SILENCE: Duration = Duration::from_secs(600);
+use super::limits::{Limits, Observation};
 const GLANCE: Duration = Duration::from_millis(200);
 
 const FRAME_LIMIT: u64 = 4 * 1024 * 1024;
 
-pub(super) struct Driver(pub(super) Box<dyn ChildWrapper>);
+pub(crate) struct Driver(pub(crate) Box<dyn ChildWrapper>);
 
 impl Driver {
-    pub(super) fn spawn(command: Command) -> io::Result<Self> {
+    pub(crate) fn spawn(command: Command) -> io::Result<Self> {
         orbist_trace::skip!("Process spawn wrapper; Process::spawn_checked records the launch");
         let mut command = CommandWrap::from(command);
         #[cfg(unix)]
@@ -1474,7 +1479,7 @@ impl Driver {
         command.spawn().map(Self)
     }
 
-    pub(super) fn success(&mut self) -> io::Result<Option<bool>> {
+    pub(crate) fn success(&mut self) -> io::Result<Option<bool>> {
         orbist_trace::skip!("Frequent non-blocking child exit poll");
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
@@ -1506,6 +1511,12 @@ impl Drop for Driver {
 }
 
 pub struct Process {
+    started: Instant,
+    progress: Instant,
+    heard: Instant,
+    limits: Limits,
+    warning: Option<&'static str>,
+    observer: Box<dyn Fn(Observation) + Send>,
     driver: Driver,
     input: SyncSender<Vec<u8>>,
     written: Receiver<io::Result<()>>,
@@ -1589,6 +1600,12 @@ impl Process {
         })?;
         Ok(Self {
             driver,
+            started: Instant::now(),
+            progress: Instant::now(),
+            heard: Instant::now(),
+            limits: Limits::default(),
+            warning: None,
+            observer: Box::new(|_| {}),
             input: send,
             written,
             output: received,
@@ -1609,9 +1626,31 @@ impl Process {
         self.driver.0.id()
     }
 
+    pub fn monitor(&mut self, limits: Limits, client: &dyn Client) {
+        orbist_trace::skip!("Configure native driver before first message");
+        self.limits = limits;
+        self.observer = client.observer();
+    }
+
     fn wait<T>(&mut self, channel: impl Fn(&Self) -> &Receiver<io::Result<T>>) -> io::Result<T> {
-        let deadline = Instant::now() + SILENCE;
-        while Instant::now() < deadline {
+        loop {
+            let expiry = |warning| {
+                self.limits.expiry(
+                    self.started.elapsed().as_secs(),
+                    self.heard.elapsed().as_secs(),
+                    self.progress.elapsed().as_secs(),
+                    warning,
+                )
+            };
+            let warning = expiry(true);
+            if warning != self.warning {
+                (self.observer)(Observation::Warning(warning));
+                self.warning = warning;
+            }
+            if let Some(reason) = expiry(false) {
+                orbist_trace::event!("driver.interrupted","reason":reason);
+                return Err(io::Error::new(io::ErrorKind::TimedOut, reason));
+            }
             if self.stop.load(Ordering::SeqCst) {
                 orbist_trace::event!("driver.interrupted", "reason": "stopped");
                 return Err(io::Error::other("stopped"));
@@ -1626,8 +1665,6 @@ impl Process {
                 }
             }
         }
-        orbist_trace::event!("driver.interrupted", "reason": "timeout");
-        Err(io::ErrorKind::TimedOut.into())
     }
 }
 
@@ -1657,8 +1694,77 @@ impl Wire for Process {
         if !message.is_object() {
             return Err(io::ErrorKind::InvalidData.into());
         }
+        self.heard = Instant::now();
+        if progress_frame(&message) {
+            self.progress = self.heard;
+        }
+        if message["subtype"] == "compact_boundary"
+            || message["method"] == "thread/compacted"
+            || message["params"]["item"]["type"] == "contextCompaction"
+                && message["method"] == "item/completed"
+        {
+            (self.observer)(Observation::Compaction);
+        }
+        if let Some(input) = input_count(&message) {
+            (self.observer)(Observation::Input(input));
+            if self.limits.context.is_some_and(|cap| input >= cap) {
+                orbist_trace::event!("driver.context_held","input":input);
+                return Err(io::Error::other(format!(
+                    "Context ceiling reached at {input} input tokens. Review before continuing."
+                )));
+            }
+        }
         Ok(Some(message))
     }
+}
+
+fn progress_frame(message: &Value) -> bool {
+    orbist_trace::skip!("Classify provider frames without logging contents");
+    let method = message["method"].as_str();
+    matches!(
+        method,
+        Some("tool/result" | "file/delta" | "checkpoint" | "item/fileChange/outputDelta")
+    ) || method == Some("item/completed")
+        && matches!(
+            message["params"]["item"]["type"].as_str(),
+            Some("commandExecution" | "fileChange" | "mcpToolCall" | "dynamicToolCall")
+        )
+        || matches!(
+            message["type"].as_str(),
+            Some("tool_result" | "file_delta" | "checkpoint" | "tool_execution_end")
+        )
+        || message["message"]["content"]
+            .as_array()
+            .is_some_and(|parts| parts.iter().any(|part| part["type"] == "tool_result"))
+        || message["params"]["update"]["status"] == "completed"
+            && message["params"]["update"]["sessionUpdate"] == "tool_call_update"
+}
+
+fn input_count(message: &Value) -> Option<u64> {
+    orbist_trace::skip!("Extract input counters without logging provider frames");
+    let usage = message
+        .pointer("/message/usage")
+        .or_else(|| message.pointer("/result/usage"))
+        .unwrap_or(&message["usage"]);
+    message
+        .pointer("/params/tokenUsage/last/inputTokens")
+        .and_then(Value::as_u64)
+        .or_else(|| usage["inputTokens"].as_u64())
+        .or_else(|| {
+            usage["input_tokens"].as_u64().map(|input| {
+                input
+                    .saturating_add(
+                        usage["cache_read_input_tokens"]
+                            .as_u64()
+                            .unwrap_or_default(),
+                    )
+                    .saturating_add(
+                        usage["cache_creation_input_tokens"]
+                            .as_u64()
+                            .unwrap_or_default(),
+                    )
+            })
+        })
 }
 
 #[must_use]
@@ -1868,5 +1974,41 @@ mod cutoff_tests {
         );
         assert!(matches!(pi_err, Err(DriveError::Refused(_))));
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod limits_tests {
+    use super::*;
+    #[test]
+    fn heartbeat_stalls() {
+        let policy = Limits {
+            no_progress: 10,
+            ..Limits::default()
+        };
+        for elapsed in 1..=10 {
+            assert!(!progress_frame(&serde_json::json!({"type":"heartbeat"})));
+            assert_eq!(
+                policy.expiry(elapsed, 0, elapsed, false).is_some(),
+                elapsed >= 10
+            );
+            assert_eq!(
+                policy.expiry(elapsed, 0, elapsed, true).is_some(),
+                elapsed >= 8
+            );
+        }
+        assert!(progress_frame(&serde_json::json!({"type":"tool_result"})));
+        assert_eq!(policy.expiry(10, 0, 0, false), None);
+        assert_eq!(
+            policy.expiry(7200, 0, 0, false),
+            Some("TimedOut: wall clock")
+        );
+        assert_eq!(policy.expiry(600, 600, 0, false), Some("TimedOut: silence"));
+        assert_eq!(
+            input_count(
+                &serde_json::json!({"usage":{"input_tokens":10,"cache_read_input_tokens":9}})
+            ),
+            Some(19)
+        );
     }
 }

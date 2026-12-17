@@ -377,6 +377,8 @@ fn allowed(role: Role, request: &LocalRequest) -> bool {
         | LocalRequest::DecideDesktop { .. }
         | LocalRequest::AllowDesktop { .. }
         | LocalRequest::ForgetDesktop { .. }
+        | LocalRequest::SetRunLimits { .. }
+        | LocalRequest::ContextUsage
         | LocalRequest::SetRoutingMode { .. }
         | LocalRequest::SetProviderMode { .. }
         | LocalRequest::DecideRoute { .. }
@@ -3476,6 +3478,11 @@ fn remote_roles_cannot_inherit_local_cloud_authority() {
 #[test]
 fn remote_roles_cannot_refresh_quota_or_access_local_routing() {
     for request in [
+        LocalRequest::SetRunLimits {
+            task: None,
+            limits: serde_json::json!({}),
+        },
+        LocalRequest::ContextUsage,
         LocalRequest::SetRoutingMode {
             mode: "Active".into(),
         },

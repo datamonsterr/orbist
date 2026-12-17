@@ -227,6 +227,7 @@ pub fn select_machine<'id>(
 }
 
 fn check_eligibility(task: &Task<'_>, worker: &Worker<'_>) -> Result<Slots, HoldReason> {
+    orbist_trace::skip!("Pure eligibility calculation, placement records the selected route");
     if !worker.trusted {
         return Err(HoldReason::Untrusted);
     }

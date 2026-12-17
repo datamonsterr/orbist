@@ -252,8 +252,8 @@ pub fn configure(
             value: serde_json::to_string(&next).map_err(text)?,
         };
         let mut installer = FileSetting(data.join(format!(
-            "machine-{:x}.json",
-            Sha256::digest(node.0.as_bytes())
+            "machine-{}.json",
+            orbist_fleet::checkpoint::hex(&Sha256::digest(node.0.as_bytes()))
         )));
         apply_setting(&mut journal, &mut installer, &wanted).map_err(text)?;
         if !applied_settings(&journal).map_err(text)?.contains(&wanted) {
@@ -415,14 +415,14 @@ impl Policy {
                     0
                 } else {
                     value.parse().map_err(text)?
-                }
+                };
             }
             6 => {
                 cap.max_celsius = if reset {
                     u8::MAX
                 } else {
                     value.parse().map_err(text)?
-                }
+                };
             }
             7 => {
                 cap.hours = if reset {
@@ -430,7 +430,7 @@ impl Policy {
                 } else {
                     let (from, to) = value.split_once('-').ok_or("Enter UTC hours, e.g. 9-17")?;
                     Some((from.parse().map_err(text)?, to.parse().map_err(text)?))
-                }
+                };
             }
             _ => {
                 let gauge = Gauge::ALL[index];

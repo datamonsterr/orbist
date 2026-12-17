@@ -694,8 +694,12 @@ fn header(cx: &mut Context<Shell>) -> TitleBar {
     )
 }
 
-fn general(shell: &Shell) -> Vec<AnyElement> {
+fn general(shell: &Shell, cx: &mut Context<Shell>) -> Vec<AnyElement> {
+    orbist_trace::skip!("Composes General settings from current preferences");
     let sections = shell.workspace.general_settings().iter().map(|section| {
+        if section.name == "Version" {
+            return shell.update_settings(cx);
+        }
         div()
             .flex()
             .flex_col()
@@ -717,7 +721,11 @@ fn general(shell: &Shell) -> Vec<AnyElement> {
             )
             .into_any_element()
     });
-    std::iter::once(organization()).chain(sections).collect()
+    let mut rows: Vec<_> = std::iter::once(organization()).chain(sections).collect();
+    if shell.workspace.general_settings().is_empty() {
+        rows.push(shell.update_settings(cx));
+    }
+    rows
 }
 
 fn heading_of(head: Head, cx: &mut Context<Shell>) -> gpui::Div {
@@ -772,6 +780,7 @@ fn heading_of(head: Head, cx: &mut Context<Shell>) -> gpui::Div {
 }
 
 pub fn view(shell: &Shell, window: &Window, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Rendering settings does not change update preferences");
     let narrow = window.viewport_size().width < px(900.0);
     let drawn = boards::view(shell, &shell.pages, cx);
     let (head, body) = drawn.unwrap_or_else(|| match () {
@@ -787,7 +796,7 @@ pub fn view(shell: &Shell, window: &Window, cx: &mut Context<Shell>) -> AnyEleme
                 tr!("General"),
                 tr!("How Orbist starts, talks and keeps its files."),
             ),
-            general(shell),
+            general(shell, cx),
         ),
     });
     let gap = match shell.pages.tab {
@@ -812,6 +821,7 @@ pub fn view(shell: &Shell, window: &Window, cx: &mut Context<Shell>) -> AnyEleme
         .flex()
         .flex_col()
         .child(header(cx))
+        .children(shell.update_banner(cx))
         .child(
             div()
                 .id("settings-scroll")

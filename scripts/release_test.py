@@ -6,8 +6,8 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
-from textwrap import dedent
 import unittest
+import textwrap
 import zipfile
 
 DIST = Path("dist")
@@ -15,57 +15,50 @@ DIST = Path("dist")
 
 class ReleaseTest(unittest.TestCase):
     def test_identity(self):
+        workflow = Path(".github/workflows/release.yml").read_text()
+        identity = workflow.split("SIGNING: ${{ vars.DESKTOP_SIGNING }}\n        run: |\n")[1].split("      - name:")[0]
+        nightly = "v2.0.0-nightly.20261217.1"
         with tempfile.TemporaryDirectory() as folder:
             output = Path(folder) / "outputs"
-            for kind, ref, channel, dry, expected in [
-                ("branch", "main", "stable", True, "v0.0.0"),
-                ("branch", "main", "stable", False, None),
-                ("tag", "v2.0.0", "alpha", False, None),
-                ("tag", "v2.0.0-alpha.1", "stable", False, None),
-                ("tag", "v2.0.0-alpha.1", "", False, "v2.0.0-alpha.1"),
-                ("tag", "v2.0.0", "stable", False, "v2.0.0"),
+            for ref, channel, dry, expected in [
+                ("", "stable", True, "v0.0.0"),
+                ("", "nightly", True, "v0.0.0-nightly.19700101.1"),
+                ("", "stable", False, None),
+                ("v2.0.0", "nightly", False, None),
+                ("v2.0.0-alpha.1", "nightly", False, None),
+                (nightly, "stable", False, None),
+                (nightly, "nightly", False, nightly),
+                ("v2.0.0", "stable", False, "v2.0.0"),
             ]:
                 output.write_text("")
-                result = subprocess.run(["bash", "scripts/release-identity"], capture_output=True,
-                    env=dict(os.environ, GITHUB_OUTPUT=str(output), GITHUB_REF_TYPE=kind,
-                             GITHUB_REF_NAME=ref, CHANNEL=channel, DRY_RUN=str(dry).lower(), SIGNING="true"))
+                result = subprocess.run(["bash", "-e", "-c", identity], capture_output=True,
+                    env=dict(os.environ, GITHUB_OUTPUT=str(output), VERSION=ref,
+                             CHANNEL=channel, DRY_RUN=str(dry).lower(), SIGNING="true"))
                 self.assertEqual(result.returncode == 0, bool(expected), ref)
                 if expected:
-                    self.assertEqual(output.read_text().splitlines(), [
-                        f"version={expected}", f"channel={channel or 'alpha'}",
-                        f"signed={str(not dry).lower()}"])
-        workflow = Path(".github/workflows/release.yml").read_text()
+                    self.assertEqual(output.read_text().splitlines()[1:], [
+                        f"version={expected}", f"channel={channel}", f"signed={str(not dry).lower()}"])
         before, publish = workflow.split("\n  publish:")
-        self.assertIn("uses: ./.github/workflows/ci.yml", before)
         identity, ci = before.split("\n  ci:")
-        self.assertIn("if: github.event_name == 'push' && github.ref_type == 'tag'", identity)
+        self.assertIn("if: inputs.tag != ''", identity)
+        self.assertIn("RELEASE_SHA: ${{ steps.identity.outputs.sha }}", identity)
         if shutil.which("jq"):
             self.verify_ci_lookup(identity.split("id: main")[1].split("run: |")[1])
-        self.assertIn("if: needs.identity.outputs.reuse != 'true'", ci.split("\n  check:")[0])
+        self.assertIn("if: needs.identity.outputs.reuse != 'true'", ci)
+        self.assertIn("uses: ./.github/workflows/ci.yml", ci)
+        self.assertIn("release_sha: ${{ needs.identity.outputs.sha }}", ci)
         self.assertIn('run: test "${{ needs.ci.result }}" = success', ci)
-        self.assertIn("if: &reuse needs.identity.outputs.reuse == 'true'", ci)
-        self.assertIn("uses: ./.github/actions/source\n        if: *reuse", ci)
-        self.assertIn("needs.check.result == 'success'", ci.split("\n  build:")[1].split("environment:")[0])
+        self.assertIn("uses: ./.github/actions/source", ci)
+        for filename in ("ci.yml", "journeys.yml"):
+            called = Path(".github/workflows", filename).read_text()
+            self.assertEqual(called.count("uses: actions/checkout@"), called.count("ref: ${{ inputs.release_sha || github.sha }}"))
         source = Path(".github/actions/source/action.yml").read_text()
-        self.assertIn("name: orbist-source-${{ github.sha }}", source)
+        self.assertIn("sha=$(git rev-parse HEAD)", source)
         self.assertIn("sha256sum --check SHA256SUMS", source)
-        debian = Path(".github/actions/release-debian/action.yml").read_text()
-        self.assertIn("release-debian-${{ runner.arch }}-${{ steps.base.outputs.digest }}", debian)
-        save = "if: github.ref == 'refs/heads/main' && steps.base.outputs.digest != ''"
-        self.assertEqual(debian.count(save), 2)
-        self.assertNotIn("&save", debian)
-        self.assertIn(save + " && steps.image.outputs.cache-hit != 'true'\n      uses: actions/cache/save@", debian)
-        self.assertIn("if: github.ref == 'refs/heads/main'", before.split("actions/cache/save@")[1])
-        self.assertIn("~/.cargo/git/db", before)
-        self.assertIn("targets: ${{ matrix.target }}", before)
-        build, archive = before.split("\n  binaries:")
-        self.assertNotIn("secrets.", build)
-        self.assertNotIn("rust-cache", before)
-        triggers, jobs = build.split("\njobs:")
-        self.assertNotIn("pull_request", triggers)
+        jobs, archive = before.split("\n  binaries:")
         installers, builds = jobs.split("\n  build:")
         self.assertNotIn("blacksmith-", installers + archive)
-        self.assertIn("needs: [check, identity, build]", installers)
+        self.assertIn("needs: [check, build]", installers)
         self.assertIn("if: matrix.runner == 'windows-11-arm'", installers)
         self.assertIn("scripts/install_test.py CleanHost Resolution Replacement", installers)
         self.assertIn("name: unsigned-windows-arm64-desktop", installers)
@@ -75,31 +68,50 @@ class ReleaseTest(unittest.TestCase):
             "linux, arch: x86_64, runner: ubuntu-24.04",
             "linux, arch: arm64, runner: ubuntu-24.04-arm",
             "macos, arch: arm64, runner: macos-15",
-            "macos, arch: x86_64, target: x86_64-apple-darwin, runner: blacksmith-6vcpu-macos-15",
-            "windows, arch: x86_64, runner: blacksmith-8vcpu-windows-2025",
+            "macos, arch: x86_64, target: x86_64-apple-darwin, runner: macos-15, stable: blacksmith-6vcpu-macos-15",
+            "windows, arch: x86_64, runner: windows-2025, stable: blacksmith-8vcpu-windows-2025",
             "windows, arch: arm64, target: aarch64-pc-windows-msvc, runner: windows-2025",
         ):
             self.assertIn("os: " + route + " }", builds)
         self.assertIn("export DEVELOPER_DIR=/Applications/Xcode_16.4.app/Contents/Developer", builds)
         self.assertIn("arch -x86_64 target/release/orbist --version", builds)
         self.assertIn("arch -x86_64 target/release/orbist-headless --headless --help", builds)
-        self.assertIn("needs: [identity, installers, build]", archive)
+        self.assertIn("needs: [check, installers, build]", archive)
         self.assertIn("pattern: unsigned-${{ matrix.os }}-${{ matrix.arch }}-*", archive)
-        self.assertIn("needs.check.result == 'success'", archive)
-        self.assertIn("needs.binaries.result == 'skipped' && !inputs.dry_run && needs.identity.outputs.signed == 'false'", archive)
+        self.assertIn("inputs.channel == 'stable' && matrix.stable || matrix.runner", builds)
+        self.assertIn("uses: samypr100/setup-dev-drive@", builds)
+        self.assertIn("CARGO_TARGET_DIR,{{ DEV_DRIVE }}/target", builds)
+        self.assertNotIn("rust-lld", builds)
+        self.assertIn("if: inputs.dry_run && matrix.os == 'linux'", builds)
+        self.assertIn("if: inputs.dry_run && github.ref == 'refs/heads/main'", builds)
+        self.assertIn("if: inputs.dry_run\n        id: downloads", builds)
+        self.assertIn("actions/rust-toolchain\n        if: inputs.dry_run", builds)
+        self.assertIn("docker build --pull --no-cache", builds)
+        self.assertEqual(before.count("ref: ${{ needs.check.outputs.sha }}"), 5)
+        self.assertIn("cache-disabled: true", archive)
+        self.assertNotIn("secrets.", jobs)
         self.assertNotIn("contents: write", before)
         self.assertIn("contents: write", publish)
-        self.assertIn("!inputs.dry_run && github.ref_type == 'tag'", publish)
+        self.assertIn("!inputs.dry_run && inputs.tag != ''", publish)
         self.assertIn("--prerelease", publish)
+        self.assertIn("--latest", publish)
+        self.assertIn("release-entries.json", publish)
+        self.assertIn("uses: ./.github/workflows/pages.yml", publish)
         manifests = "update-manifest.json update-manifest.txt"
         self.assertIn("--out dist/update-manifest.json --sidecar-out dist/update-manifest.txt", before)
         self.assertIn(f"sha256sum orbist-* {manifests} > SHA256SUMS", before)
-        self.assertIn(f"for file in ./*.tar.gz ./*.zip {manifests}; do", publish)
+        self.assertIn("assets=(./*.tar.gz ./*.zip ./*.deb ./*.dmg ./*.exe ./*.apk)", publish)
+        self.assertIn('for file in "${assets[@]}" ' + manifests + '; do', publish)
+        self.assertIn('"${assets[@]}" SHA256SUMS', publish[publish.index("gh release create"):])
+        self.assertIn("inputs.channel == 'stable' && 'release' || 'nightly'", publish)
+        self.assertIn("**Unsigned build**", before)
+        self.assertIn('apk="dist/orbist-$VERSION-android.apk"', before)
+        self.assertIn('"$signer" verify "$apk"', before)
         self.assertIn(f"SHA256SUMS {manifests}", publish[publish.index("gh release create"):])
         verify = publish[publish.index("current=$(gh api"):publish.index("gh release create")]
         for sha, succeeds in [("reviewed", True), ("moved", False)]:
             result = subprocess.run(["bash", "-e", "-c", 'gh() { echo "$TAG_SHA"; }\n' + verify],
-                                    env=dict(os.environ, GITHUB_SHA="reviewed", TAG_SHA=sha), capture_output=True)
+                                    env=dict(os.environ, RELEASE_SHA="reviewed", TAG_SHA=sha), capture_output=True)
             self.assertEqual(result.returncode == 0, succeeds)
 
     def verify_ci_lookup(self, script):
@@ -111,11 +123,11 @@ class ReleaseTest(unittest.TestCase):
 
             def lookup(runs, error=0):
                 output.write_text("")
-                env = dict(os.environ, GITHUB_SHA="reviewed", GITHUB_REPOSITORY="org/repo",
+                env = dict(os.environ, GITHUB_SHA="caller", RELEASE_SHA="reviewed", GITHUB_REPOSITORY="org/repo",
                            GITHUB_OUTPUT=str(output), RESPONSE=json.dumps({"workflow_runs": runs}),
                            ERROR=str(error))
-                stub = 'gh() { echo "$RESPONSE"; return "$ERROR"; }\n'
-                subprocess.run(["bash", "-eo", "pipefail", "-c", stub + dedent(script)],
+                stub = 'gh() { [[ $* == *head_sha=reviewed* ]] || return 1; echo "$RESPONSE"; return "$ERROR"; }\n'
+                subprocess.run(["bash", "-eo", "pipefail", "-c", stub + textwrap.dedent(script)],
                                env=env, capture_output=True, check=True)
                 return output.read_text().strip()
 
@@ -128,6 +140,49 @@ class ReleaseTest(unittest.TestCase):
                 with self.subTest(field=field):
                     self.assertEqual(lookup([{**run, field: value}, run]), "")
 
+    def test_nightly_gate(self):
+        workflow = Path(".github/workflows/nightly.yml").read_text()
+        gate = workflow.split("        run: |\n")[1].split("\n  release:")[0]
+        mocks = """
+          gh() {
+            case "$*" in
+              */commits/main*) echo "$HEAD_SHA" ;;
+              *ci.yml/runs*head_sha=reviewed*) echo "$CI_RESULT" ;;
+              *POST*refs/tags/v1.0.0-nightly.20261217.1*sha=reviewed) echo created ;;
+              *) exit 1 ;;
+            esac
+          }
+          git() { echo "$EXISTING"; }
+          python3() { echo v1.0.0-nightly.20261217.1; }
+        """
+        for head, existing, ci, allowed in [
+            ("reviewed", "", "success", True),
+            ("reviewed", "tagged", "success", False),
+            ("moved", "", "success", False),
+            ("reviewed", "", "failure", False),
+            ("reviewed", "", "", False),
+        ]:
+            result = subprocess.run(["bash", "-e", "-c", mocks + gate], text=True, capture_output=True,
+                                    env=dict(os.environ, GITHUB_OUTPUT=os.devnull, GITHUB_SHA="reviewed",
+                                             HEAD_SHA=head, EXISTING=existing, CI_RESULT=ci))
+            self.assertEqual("created" in result.stdout, allowed, result)
+            self.assertEqual(result.returncode == 0, ci == "success", result)
+
+    def test_stamp(self):
+        workflow = Path(".github/workflows/release.yml").read_text()
+        stamp = workflow.split("<<'PYTHON'\n")[1].split("          PYTHON")[0]
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            for path in [Path("Cargo.lock"), *Path("crates").glob("*/Cargo.toml")]:
+                (root / path).parent.mkdir(parents=True, exist_ok=True)
+                (root / path).write_bytes(path.read_bytes())
+            value = "1.2.3-nightly.20261217.1"
+            subprocess.run(["python3", "-c", textwrap.dedent(stamp), value], cwd=root, check=True)
+            for crate in ("desktop", "headless"):
+                self.assertIn(f'version = "{value}"', (root / f"crates/{crate}/Cargo.toml").read_text())
+                self.assertIn(f'name = "orbist-{crate}"\nversion = "{value}"', (root / "Cargo.lock").read_text())
+
+    @unittest.skipUnless(os.getenv("ORBIST_RELEASE") == "1", "requires assembled distribution")
     def test_distribution(self):
         version = os.environ["VERSION"]
         manifest = json.loads((DIST / "update-manifest.json").read_text())
@@ -138,12 +193,16 @@ class ReleaseTest(unittest.TestCase):
         with tarfile.open(DIST / f"orbist-{version}-source.tar.gz") as source:
             self.assertIn(f"orbist-{version}/Cargo.lock", source.getnames())
 
+    @unittest.skipUnless(os.getenv("ORBIST_RELEASE") == "1", "requires assembled distribution")
     def test_archives(self):
         manifest = json.loads((DIST / "update-manifest.json").read_text())
         targets = manifest["artifacts"]
-        if os.environ["BINARIES"] != "success":
-            self.assertEqual(targets, [])
-            return
+        sums = (DIST / "SHA256SUMS").read_text().splitlines()
+        for system, extension in (("linux", "deb"), ("macos", "dmg"), ("windows", "exe")):
+            for arch in ("x86_64", "arm64"):
+                name = f"orbist-{manifest['version']}-{system}-{arch}.{extension}"
+                self.assertGreater((DIST / name).stat().st_size, 0)
+                self.assertTrue(any(line.endswith("  " + name) for line in sums))
         from scripts.package_test import TARGETS
         self.assertCountEqual([(t["os"], t["arch"], t["kind"]) for t in targets], TARGETS)
         for target in targets:
@@ -174,3 +233,7 @@ class ReleaseTest(unittest.TestCase):
             unit = subprocess.check_output([binary, "--headless", "service-unit", "--platform",
                                             "linux", "coordinator"], text=True)
             self.assertIn('" "--headless" "coordinator"', unit)
+
+
+if __name__ == "__main__":
+    unittest.main()

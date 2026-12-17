@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Orbist
+Exec=/usr/bin/orbist
+Icon=orbist
+Terminal=false
+Categories=Development;

@@ -70,7 +70,7 @@ jobs:
   android:
     needs: reuse
     if: ${{ !cancelled() && needs.reuse.outputs.verified != 'true' }}
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.ORBIST_RUNNER_ANDROID || 'ubuntu-24.04' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     # Restrict android-signing to main with required reviewers. Store both secrets there only.
     environment: ${{ inputs.sign && github.ref == 'refs/heads/main' && 'android-signing' || '' }}

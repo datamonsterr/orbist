@@ -22,7 +22,6 @@ Times exclude queueing. Estimates use Android runs 49959498508 and 49954643149 (
 
 See the [combined CI runner estimates](#ci-runner-estimates) for job times and paid minutes.
 
-For a paid Android comparison set `ORBIST_RUNNER_ANDROID` to `blacksmith-8vcpu-ubuntu-2404` or `blacksmith-16vcpu-ubuntu-2404` and compare warmed Gradle timings and billed minutes on the same revision. Forks always use GitHub-hosted Ubuntu. Keep Xcode on GitHub until a hosted probe confirms `/Applications/Xcode_27.1.app`, SDKs and simulator availability on an alternative runner.
 
 ## Debug trace coverage
 
@@ -75,7 +74,7 @@ The CI release build uploads the production binary for one day. The boundary job
 
 The [CI cache action](../.github/actions/ci-rust-cache/action.yml) shares registry archives and indexes per OS and lockfile. App populates them. Rust-cache handles Cargo git, extracted native sources and compiled dependencies by build family. Bump the shared key when changing a selection. Windows uses a ReFS Dev Drive. The locked aws-lc-sys crate includes prebuilt NASM objects. The [toolchain](../.github/actions/rust-toolchain/action.yml) cache uses OS, architecture, the complete pin including components, and any cross target. [CI tools](../.github/actions/ci-tool/action.yml) use exact binary versions. [Desktop packages](../.github/actions/desktop-libs/action.yml) use apt's resolved install plan, with three attempts for update and installation. PRs only restore these caches. Main writes them.
 
-CI and journeys use GitHub-hosted runners unless a repository variable enables one of two local machines. Set `ORBIST_RUNNER_LINUX=dat-1` for scope and check. Dispatches and tags keep both jobs hosted for source packaging. Set `ORBIST_RUNNER_DAT_HOME=dat-home` for only the two-machine model search. Clear either variable to return its jobs to `ubuntu-24.04` before taking a machine offline. Jobs already queued retain their labels. Fork PRs always use GitHub-hosted runners. The previous large Linux override no longer controls CI or journeys.
+CI and journeys use GitHub-hosted runners unless a repository variable enables one of two local machines. Set `ORBIST_RUNNER_DAT_1=dat-1` for scope and check. Dispatches and tags keep both jobs hosted for source packaging. Set `ORBIST_RUNNER_DAT_HOME=dat-home` for only the two-machine model search. Clear either variable to return its jobs to `ubuntu-24.04` before taking a machine offline. Jobs already queued retain their labels. Fork PRs always use GitHub-hosted runners. The previous large Linux override no longer controls CI or journeys.
 
 Use dedicated Linux x64 runner accounts without stored credentials. Both need Bash, Python 3, Git, curl and a writable home. Scope uses Cargo metadata without compiling. Check only uses Bash. The [Rust action](../.github/actions/rust-toolchain/action.yml) verifies the rustup installer checksum and installs the repository toolchain under `~/.local/share/orbist`. The model runner also needs GCC and pkg-config. It skips Actions caches and keeps `~/.cache/orbist/model` outside the checkout. Checkout cleans the workspace and disables credential persistence. Restrict access to trusted same-repository authors because jobs can modify persistent build state.
 
@@ -109,34 +108,38 @@ Warm hosted ranges are observed PR times in minutes, excluding queueing. Cold ra
 
 ## Desktop and source releases
 
-[Release](../.github/workflows/release.yml) owns the `v*` tag trigger. For a tag push, identity queries the latest CI workflow run for a main push at the identical SHA with read-only Actions access. Only a completed success from this repository permits reuse. A miss, API error or manual dispatch calls full CI. The [source action](../.github/actions/source/action.yml) still packages and verifies the tagged SHA on either path.
+[Nightly](../.github/workflows/nightly.yml) checks main CI and skips unchanged commits. [Promote](../.github/workflows/promote.yml) tags an existing nightly commit. Both call [Release](../.github/workflows/release.yml) with a channel and tag. Identity resolves the tag once, validates its version and checks the latest main push CI run for that exact SHA. Only a completed success from this repository permits reuse. A miss or API error runs full CI and journeys against the resolved SHA, which can differ from the caller’s commit. Manual previews always run CI.
 
-After identity and verification succeed, dry runs (`preview`) and signed tags (`release`) run ten clean builds. Only version tags and manual dispatch can start this workflow. Three builds exceeded 20 minutes on GitHub-hosted runners in [release 49957163727](https://github.com/orbister/orbist/actions/runs/49957163727). Intel macOS desktop took 24.6 minutes and headless took 22.0. Windows x86_64 desktop took 20.6. These are the only Blacksmith candidates.
+Every release builds ten binaries, including unsigned releases. Only build checkouts stamp workspace versions and lock records. Preview builds can cache downloads and the [Debian 11 builder](../.github/actions/release-debian/action.yml). Publication builds skip those caches. The unsigned archive jobs use `preview`, signed stable jobs use `release`, and signed nightlies use `nightly`. Tag creation, ledger access, publication and Pages run on GitHub-hosted Linux. See [release operations](release.md) for signing and channel policy.
+
+[Release 49957163727](https://github.com/orbister/orbist/actions/runs/49957163727) took 24.6 and 22.0 minutes on native Intel Macs. [Desktop](https://github.com/orbister/orbist/actions/runs/49957163727/job/153993014988) and [headless](https://github.com/orbister/orbist/actions/runs/49957163727/job/153993025668) each ran Cargo once, taking 23m56 and 21m20 respectively. The nightly cross-build on Apple Silicon avoids the slower Intel hosts. [Windows x64](https://github.com/orbister/orbist/actions/runs/49957163727/job/153993007523) spent 20m09 compiling. Nightly uses a ReFS Dev Drive for Cargo home and target with the standard MSVC linker. The earlier 9.8-minute ARM64 job ran natively on `windows-11-arm`. Neither comparison isolates a single compiler or filesystem bottleneck.
+
+To benchmark both changes, dispatch `release.yml` with `channel=nightly` and `dry_run=true`. Compare clean compilation and total job times separately. Only stable builds, including stable previews, use the three Blacksmith slots below.
 
 Both macOS architectures use Xcode 16.4 and the macOS 15.5 SDK. The [hosted macos-15 image manifest](https://github.com/actions/runner-images/blob/main/images/macos/macos-15-arm64-Readme.md) lists `/Applications/Xcode_16.4.app`. The minimum macOS deployment targets remain 10.12 on Intel and 11.0 on Apple Silicon.
 
 The pinned Rust toolchain cross-compiles Intel Mac binaries on Apple Silicon and Windows ARM64 on x86_64. Rosetta runs the Intel desktop version and headless help checks. Six GitHub-hosted native installer jobs run the same Python cases as the CI Rust wrapper directly after the builds so `windows-11-arm` can download and run the ARM64 executable with `--version`.
 
-Each Linux and macOS architecture builds desktop and headless separately. Windows builds desktop only. Linux builds and checks each executable in Debian 11 for glibc 2.31 compatibility. The [Debian builder](../.github/actions/release-debian/action.yml) caches only the base image with archived apt dependencies, keyed by image digest, architecture and Dockerfile. A failed digest lookup builds without cache. Main dispatches can prime the paid runner caches, including Cargo downloads keyed by lockfile, OS and target architecture. Never reuse the cached CI boundary binary for distribution.
+Each Linux and macOS architecture builds desktop and headless separately. Windows builds desktop only. Linux builds and checks each executable in Debian 11 for glibc 2.31 compatibility. Never reuse the cached CI boundary binary for distribution.
 
-The hosted rows below use cold build times from release 49957163727. For the smaller Blacksmith runners, estimate twice the [larger-runner dry run](https://github.com/orbister/orbist/actions/runs/49983950538) elapsed times for half the vCPUs. Intel macOS desktop and headless took 133 and 100 seconds on 12 vCPUs. Windows x86_64 took 222 seconds on 16 vCPUs. Verify these projections on a dry run. Release compilation stays clean even with warm downloads.
+Hosted figures are historical cold times from release 49957163727. Measure cross-builds and ReFS on the new runners. For the smaller Blacksmith runners, estimate twice the [larger-runner dry run](https://github.com/orbister/orbist/actions/runs/49983950538) elapsed times for half the vCPUs. Intel macOS desktop and headless took 133 and 100 seconds on 12 vCPUs. Windows x86_64 took 222 seconds on 16 vCPUs. Verify these projections on a dry run. Release compilation stays clean even with warm downloads.
 
-| Release job | Runner | Minutes per job | Blacksmith raw / normalized minutes per release |
+| Release job | Runner | Minutes per job | Blacksmith raw / normalized minutes per stable run |
 | --- | --- | ---: | ---: |
 | Identity / check / package / publish | ubuntu-24.04 | 0.1–1 | 0 |
 | Installer / archive | Hosted Linux, Windows and macOS on both architectures | 0.25–1.25 | 0 |
 | Linux x86_64 desktop / headless | ubuntu-24.04 | 12.3 / 6.2 | 0 |
 | Linux arm64 desktop / headless | ubuntu-24.04-arm | 11.8 / 5.8 | 0 |
 | macOS arm64 desktop / headless | macos-15 | 17.7 / 10.4 | 0 |
-| macOS x86_64 desktop / headless | blacksmith-6vcpu-macos-15 | ~4.43 / 3.33 | 7.77 / 155.33 |
-| Windows arm64 desktop | windows-2025 | 9.8 | 0 |
-| Windows x86_64 desktop | blacksmith-8vcpu-windows-2025 | ~7.40 | 7.40 / 59.20 |
+| macOS x86_64 desktop / headless, stable | blacksmith-6vcpu-macos-15 | ~4.43 / 3.33 | 7.77 / 155.33 |
+| Windows arm64 desktop | windows-2025 | pending cross-build | 0 |
+| macOS x86_64 desktop / headless, nightly | macos-15 | pending cross-build | 0 |
+| Windows x86_64 desktop, nightly | windows-2025 | pending ReFS run | 0 |
+| Windows x86_64 desktop, stable | blacksmith-8vcpu-windows-2025 | ~7.40 | 7.40 / 59.20 |
 
-Budget for 15.17 raw minutes per full release. At $0.004 per two-vCPU Linux minute, macOS at $0.08 counts 20× and Windows at $0.032 counts 8×. That gives 214.53 normalized minutes (~$0.86) per release before rounding. The strict 3,000-minute ($12) allowance covers about **13 full releases per month** (197.17 raw / 2,788.93 normalized). Fourteen would consume 212.33 raw / 3,003.47 normalized (~$12.01). CI adds zero. Routing is static. Check the Blacksmith usage dashboard or the usage commands in the `blacksmith` CLI before another dry run, including retries and other projects sharing the allowance.
+At $0.004 per two-vCPU Linux minute, macOS at $0.08 counts 20× and Windows at $0.032 counts 8×. Each stable run costs an estimated 15.17 raw or 214.53 normalized minutes (~$0.86). Twenty-five nightlies per month use zero Blacksmith minutes, saving about 5,363 normalized minutes. With three stable runs, monthly use is about 45.5 raw or 644 normalized minutes ($2.57). The 3,000-minute allowance covers about 13 stable runs before rounding, retries or other projects. Check the Blacksmith usage dashboard before extra previews.
 
-One option to benchmark is cross-compiling Intel headless on hosted `macos-15` with the same SDK and Rosetta smoke test. The [22-minute measurement](https://github.com/orbister/orbist/actions/runs/49957163727/job/153993025668) used `macos-15-intel`. Only switch after a cold cross-build finishes under 20 minutes. That would save about 67 normalized minutes per release.
-
-Once all builds and installer tests pass, each platform downloads its own unsigned binaries, restores executable permissions on Unix, signs when enabled and archives them. Linux smoke tests both archives on Debian 12 and Ubuntu 22.04. Only unsigned, non-preview tags skip these matrices for a source-only release. Packaging verifies the archives, [release notes](release.md), manifests and checksums before tag publication. Dry runs stop at the release artifact.
+Once all builds and installer tests pass, each platform downloads its own unsigned binaries, restores executable permissions on Unix, signs when enabled and archives them. Linux smoke tests both archives on Debian 12 and Ubuntu 22.04. The APK is included when signing credentials are available for publication. Packaging verifies the archives, [release notes](release.md), manifests and checksums before tag publication. Dry runs stop at the release artifact.
 
 ### CI journeys
 

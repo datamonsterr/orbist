@@ -126,7 +126,7 @@ Run `python3 -B -m unittest scripts/android_workspace_tools_test.py` to check re
 
 ## Dedicated Android phone
 
-[Android device](../.github/workflows/android-device.yml) runs nightly at 02:23 UTC, manually, on Android or workflow changes pushed to main and on same-repository PRs labelled `device-test`. Create that label and leave the check optional. Review every labelled branch update. Keep `ORBIST_RUNNER_LINUX` on a separate build host or unset it for Ubuntu.
+[Android device](../.github/workflows/android-device.yml) runs nightly at 02:23 UTC, manually, on Android or workflow changes pushed to main and on same-repository PRs labelled `device-test`. Create that label and leave the check optional. Review every labelled branch update. Builds run on GitHub-hosted Ubuntu, separate from the phone.
 
 Use an isolated, disposable Linux runner with labels `self-hosted,linux,android-phone`, preferably ephemeral or JIT, running under a dedicated non-root service account. Install Android platform-tools (`adb`) and GNU coreutils. Restrict its [runner group](https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/manage-access) to this repository, explicitly allowing public repositories. In Settings → Actions → General enable **Require approval for all outside collaborators**. Never approve fork workflow changes that could target the runner. Labels alone cannot protect a public runner.
 

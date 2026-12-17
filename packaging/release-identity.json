@@ -1,8 +1,8 @@
 {
-  "repository": "datamonsterr/orbist",
-  "baseUrl": "https://datamonsterr.github.io/orbist",
+  "repository": "orbister/orbist",
+  "baseUrl": "https://orbister.github.io/orbist",
   "customDomain": "Set SITE_URL to the HTTPS origin and SITE_BASE to / for a root domain. Pass the resulting public root via --base-url for release notes.",
-  "channels": ["stable", "alpha"],
+  "channels": ["stable", "nightly"],
   "desktop": "dev.orbist.desktop",
   "ios": "dev.orbist.ios",
   "android": "dev.orbist.android"

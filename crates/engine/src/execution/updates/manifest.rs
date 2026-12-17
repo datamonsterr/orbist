@@ -6,15 +6,29 @@ use serde::{Deserialize, Serialize};
 pub enum ReleaseChannel {
     #[default]
     Stable,
-    Alpha,
+    #[serde(alias = "alpha")]
+    Nightly,
 }
 
 impl ReleaseChannel {
+    #[allow(non_upper_case_globals)]
+    pub const Alpha: Self = Self::Nightly;
+
+    #[must_use]
+    pub fn feed_url(self) -> String {
+        orbist_trace::skip!("Static Pages URL derived from a channel");
+        format!(
+            "https://orbister.github.io/orbist/updates/{}/update-manifest.json",
+            self.name()
+        )
+    }
+
     #[must_use]
     pub const fn name(self) -> &'static str {
+        orbist_trace::skip!("Pure channel label used by update status and URLs");
         match self {
             Self::Stable => "stable",
-            Self::Alpha => "alpha",
+            Self::Nightly => "nightly",
         }
     }
 }
@@ -68,15 +82,19 @@ pub fn release_version(tag: &str) -> Option<Version> {
 }
 
 impl ReleaseManifest {
+    pub(super) fn candidate(&self, selected: ReleaseChannel) -> Option<Version> {
+        orbist_trace::skip!("Pure channel and version filter shared by polling and install");
+        let version = release_version(&self.version)?;
+        (selected == ReleaseChannel::Nightly
+            || (self.channel == ReleaseChannel::Stable && version.pre.is_empty()))
+        .then_some(version)
+    }
+
     #[must_use]
     pub fn eligible(&self, installed: &str, selected: ReleaseChannel) -> bool {
-        let (Some(current), Some(offered)) =
-            (release_version(installed), release_version(&self.version))
-        else {
-            return false;
-        };
-        let channel_allows = selected == ReleaseChannel::Alpha
-            || (self.channel == ReleaseChannel::Stable && offered.pre.is_empty());
-        channel_allows && offered > current
+        orbist_trace::skip!("Pure SemVer comparison during update checks");
+        release_version(installed)
+            .zip(self.candidate(selected))
+            .is_some_and(|(current, offered)| offered.cmp_precedence(&current).is_gt())
     }
 }

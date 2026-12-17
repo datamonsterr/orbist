@@ -13,6 +13,7 @@ mod settings_figures;
 mod settings_page;
 mod stage;
 mod stages;
+mod updates;
 mod views;
 
 use std::collections::{HashMap, HashSet};
@@ -239,6 +240,7 @@ impl Default for Views {
 }
 
 pub struct Shell {
+    updates: updates::Updates,
     views: Views,
     workspace: Rc<dyn Workspace>,
     session: Session,
@@ -387,6 +389,7 @@ impl Shell {
         ]);
         let (session, resumed) = restored(workspace.as_ref(), &composer, window, cx);
         let mut shell = Self {
+            updates: updates::Updates::default(),
             views: Views::default(),
             workspace,
             session,
@@ -1443,6 +1446,10 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         orbist_trace::event!("desktop.setting_action", "action": intent.as_ref());
+        if let Intent::Update(action) = intent {
+            self.update_action(*action, cx);
+            return;
+        }
         if matches!(
             intent,
             Intent::Cloud(CloudAction::Select(_) | CloudAction::Cancel)

@@ -4,13 +4,16 @@ runs:
   using: composite
   steps:
     - name: Package and verify source
+      id: source
       shell: bash
       run: |
-        archive="orbist-${GITHUB_SHA}.tar.gz"
+        sha=$(git rev-parse HEAD)
+        echo "sha=$sha" >> "$GITHUB_OUTPUT"
+        archive="orbist-$sha.tar.gz"
         mkdir -p "$RUNNER_TEMP/orbist-source"
         cd "$RUNNER_TEMP/orbist-source"
         git -C "$GITHUB_WORKSPACE" archive --format=tar.gz \
-          --prefix="orbist-${GITHUB_SHA}/" --output="$PWD/$archive" "$GITHUB_SHA"
+          --prefix="orbist-$sha/" --output="$PWD/$archive" "$sha"
         tar -tzf "$archive" > /dev/null
         sha256sum "$archive" > SHA256SUMS
         sha256sum --check SHA256SUMS
@@ -18,7 +21,7 @@ runs:
     - name: Upload source and checksum
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
-        name: orbist-source-${{ github.sha }}
+        name: orbist-source-${{ steps.source.outputs.sha }}
         path: ${{ runner.temp }}/orbist-source/
         if-no-files-found: error
         compression-level: 0

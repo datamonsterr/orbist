@@ -14,13 +14,18 @@ class Runners(unittest.TestCase):
     def test_local_runners_are_opt_in_and_exclude_forks(self):
         workflows = Path(__file__).resolve().parents[1] / ".github/workflows"
         ci = (workflows / "ci.yml").read_text()
-        self.assertNotIn("blacksmith-", ci + (workflows / "journeys.yml").read_text())
+        for path in workflows.glob("*.yml"):
+            workflow = path.read_text()
+            if path.name != "release.yml":
+                self.assertNotIn("blacksmith-", workflow, path)
+            self.assertNotRegex(workflow, r"vars\.ORBIST_RUNNER_(?!DAT_1\b|DAT_HOME\b)", path)
+        self.assertNotIn("ORBIST_RUNNER_", (workflows.parents[1] / "scripts/release-setup").read_text())
         routes = [line for line in ci.splitlines() if "runs-on:" in line and "vars." in line]
         self.assertEqual(len(routes), 2)
         for route in routes:
             self.assertIn("(github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)", route)
             self.assertIn("|| 'ubuntu-24.04'", route)
-        self.assertIn("vars.ORBIST_RUNNER_LINUX == 'dat-1'", routes[0])
+        self.assertIn("vars.ORBIST_RUNNER_DAT_1 == 'dat-1'", routes[0])
         self.assertIn("github.event_name != 'workflow_dispatch' && github.ref_type != 'tag'", routes[0])
         self.assertIn("runs-on: *linux", ci.split("\n  check:")[1])
         self.assertIn("matrix.first == 'two_machines'", routes[1])

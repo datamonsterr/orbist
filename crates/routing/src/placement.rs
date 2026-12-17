@@ -1,4 +1,3 @@
-//! Rank execution environments before selecting a particular worker.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Placement {
     Device,

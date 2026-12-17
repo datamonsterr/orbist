@@ -314,6 +314,7 @@ fn diamond_plan_blocks_then_releases_each_node_once() {
     let temp = tempfile::tempdir().unwrap();
     let state = temp.path().join("home");
     let bin = temp.path().join("bin");
+    fs::create_dir_all(&bin).unwrap();
     let (_home, _) = coordinator(&state, &bin, &[]);
     let root = asked(&state);
     let mut actions = Actions::start(&state, &root);

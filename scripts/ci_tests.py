@@ -32,7 +32,7 @@ SUITES = {
             model_delivery n02_enrollment n03_configuration n05_election n05_failover n05_personal_cloud
             n05_project_move n06_pack_handoff n06_recovery provider_orders restart
         """,
-        "orbist-mobile": "lib:orbist_mobile bin:orbist-mobile cli outbox",
+        "orbist-mobile": "lib:orbist_mobile bin:orbist-mobile cli journey outbox",
         "orbist-net": """
             lib:orbist_net backends i07_devices keyed memory n02_enrollment relay_race tailscale
         """,

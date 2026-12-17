@@ -1212,6 +1212,7 @@ internal fun ComputerPanel(home: PhoneHome, session: PhoneSession, onClose: () -
         if (window.isWindowFocused && others.isNotEmpty()) runCatching { first.requestFocus() }
     }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(PhoneTheme.space2)) {
+            if (inReach) CoordinatorSettings(session)
             Row(
                 Modifier.fillMaxWidth().background(palette.raised, RoundedCornerShape(PhoneTheme.cardRadius)).border(1.dp, palette.line, RoundedCornerShape(PhoneTheme.cardRadius))
                     .padding(PhoneTheme.space3).testTag("computer-row"),
@@ -1258,7 +1259,6 @@ internal fun ComputerPanel(home: PhoneHome, session: PhoneSession, onClose: () -
                 onClose(); home.addAnother()
             }
             TailscaleSection(home)
-            if (inReach) CoordinatorSettings(session)
             val progress by session.homeMoveProgress.collectAsState()
             if (progress.isNotEmpty()) Text(progress.joinToString("\n"))
             val outbox by remember(session) { home.outboxFlow(session) }.collectAsState(initial = null)
@@ -1381,6 +1381,7 @@ private fun CoordinatorSettings(session: PhoneSession) {
     }
     Text("Automation", style = PhoneFonts.headline)
     if (rules == null) Text("Unavailable on this computer. Check access or update Orbist.")
+    if (rules != null && rules["rules"].list.isEmpty()) Text("No rules", modifier = Modifier.testTag("automation-empty"))
     rules["rules"].list.forEach { rule -> Text("${rule["name"].text} · ${rule["state"].text}") }
     if (rules["rules"].list.any { it["state"].text == "enabled" }) {
         androidx.compose.material3.TextButton(onClick = {
@@ -1395,6 +1396,7 @@ private fun CoordinatorSettings(session: PhoneSession) {
     }
     Text("Integrations", style = PhoneFonts.headline)
     if (integrations == null) Text("Unavailable on this computer. Check access or update Orbist.")
+    if (integrations != null && integrations["integrations"].list.isEmpty()) Text("No integrations", modifier = Modifier.testTag("integrations-empty"))
     integrations["integrations"].list.forEach { row ->
         val id = row["id"].text ?: return@forEach
         androidx.compose.material3.TextButton(onClick = {

@@ -4,8 +4,7 @@ use orbist_store::{
 use serde::{Serialize, de::DeserializeOwned};
 
 use crate::{
-    Follower, HomeMove, Link, MoveError, MoveStatus, Project, ReplicaError, Reply, Request,
-    Takeover,
+    Follower, HomeMove, Link, MoveError, MoveStatus, Project, ReplicaError, Reply, Takeover,
 };
 
 pub trait Durable: Send {

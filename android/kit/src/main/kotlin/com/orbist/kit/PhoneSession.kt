@@ -1000,6 +1000,7 @@ class PhoneSession(
         if (seq != sequence + 1) { epoch = null; throw PhoneError.InvalidReply }
         sequence = seq
         if ("homeMove" in frame) updateHomeMove(frame["homeMove"])
+        if ("standbys" in frame) PhoneTakeOver.routed(_mac.value, frame)?.let(::updateMac)
         val replayed = seq <= welcomeSeq
         if (!replayed) showHeld()
         val holding = held != null
@@ -1372,6 +1373,7 @@ class PhoneSession(
     }
 
     private suspend fun refresh(channel: String, socket: PhoneSocket) {
+        if (advertisedChannels?.contains(channel) == false) return
         if (channel in pending.values) { dirty += channel; return }
         nextId += 1
         pending[nextId] = channel; waitingSince[nextId] = now()

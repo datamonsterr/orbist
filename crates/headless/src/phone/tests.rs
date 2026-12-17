@@ -2314,6 +2314,7 @@ fn re_elected_home_publishes_only_through_a_service_started_for_its_new_term() {
     ));
 }
 
+#[allow(clippy::too_many_lines)]
 #[tokio::test]
 async fn standby_phone_route_checks_auth_offer_and_idempotent_takeover() {
     use futures_util::{SinkExt as _, StreamExt as _};

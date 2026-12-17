@@ -380,7 +380,7 @@ fn directory_secrets_require_private_files() -> Test {
 }
 
 #[test]
-fn fake_provider_and_managed_witness_vote_endpoint() -> Test {
+fn fake_provider_witness_authentication_and_replay() -> Test {
     let local = FakeProvider::local("w-local")?;
     assert_eq!(
         local.offer(Capability::Witness).status,
@@ -461,6 +461,11 @@ fn fake_provider_and_managed_witness_vote_endpoint() -> Test {
     assert_eq!(reopened.vote(&authed_ballot).unwrap_err(), Reason::Offline);
     reopened.set_offline(false);
 
+    Ok(())
+}
+
+#[test]
+fn managed_witness_vote_endpoint() -> Test {
     let book = WitnessBook::memory()?;
     let script: support::Script = Box::new(move |seen: &Seen| {
         if seen.method == "POST"

@@ -526,6 +526,14 @@
    "title": "Mobile — Offline Queue, Refusals & Revoked",
    "page": "mobile"
   },
+  "Mobile-Devices.dc.html": {
+   "x": 2820,
+   "y": 1520,
+   "w": 1280,
+   "h": 780,
+   "title": "Mobile — Computer, standby and device trust",
+   "page": "mobile"
+  },
   "Mobile-TaskRecord.dc.html": {
    "x": 1480,
    "y": 1520,
@@ -600,6 +608,7 @@
   "Mobile-Shell.dc.html",
   "Mobile-Conversation.dc.html",
   "Mobile-Offline.dc.html",
+  "Mobile-Devices.dc.html",
   "Mobile-TaskRecord.dc.html",
   "Set-Configuration.dc.html"
  ],

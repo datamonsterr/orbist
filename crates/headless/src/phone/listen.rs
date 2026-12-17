@@ -313,6 +313,14 @@ fn standby_handle(
     }
 }
 
+fn standby_routes(view: &LocalView) -> Value {
+    orbist_trace::skip!("Routing metadata for paired phones contains private addresses and pins");
+    let routes = view.fleet.standby.iter().flat_map(|s|&s.phone_routes).map(|(name,(pin,addresses))| {
+        json!({"deviceId":pin,"name":name,"pin":pin,"listens":addresses})
+    });
+    Value::Array(routes.collect())
+}
+
 impl Backend for Session {
     type Changes = watch::Receiver<LocalView>;
     const FEATURES: &[&str] = &[
@@ -351,7 +359,6 @@ impl Backend for Session {
         orbist_trace::skip!("Projects home number and standby routes into welcome");
         let view = self.shared.views.borrow();
         let home_number = view.fleet.authority.unwrap_or(1).max(1);
-        let standbys:Vec<Value>=view.fleet.standby.iter().flat_map(|s|&s.phone_routes).map(|(name,(pin,addresses))|json!({"deviceId":pin,"name":name,"pin":pin,"listens":addresses})).collect();
         let mut extra = serde_json::Map::new();
         extra.insert("homeNumber".into(), json!(home_number));
         if let Some(progress) = &view.fleet.home_move {
@@ -360,9 +367,7 @@ impl Backend for Session {
         if let Some(takeover) = &view.fleet.takeover_id {
             extra.insert("takeOver".into(), json!(takeover));
         }
-        if !standbys.is_empty() {
-            extra.insert("standbys".into(), Value::Array(standbys));
-        }
+        extra.insert("standbys".into(), standby_routes(&view));
         Some(Value::Object(extra))
     }
 
@@ -505,7 +510,7 @@ impl Backend for Session {
                 self.pending_board = false;
                 self.seq += 1;
                 return Ok(
-                    json!({"t":"push","seq":self.seq,"channel":"inf:tasks","payload":payload,"homeMove":changes.borrow().fleet.home_move}),
+                    json!({"t":"push","seq":self.seq,"channel":"inf:tasks","payload":payload,"homeMove":changes.borrow().fleet.home_move,"standbys":standby_routes(&changes.borrow())}),
                 );
             }
             if let Some((project_id, text)) = self.pending_replies.pop_front() {

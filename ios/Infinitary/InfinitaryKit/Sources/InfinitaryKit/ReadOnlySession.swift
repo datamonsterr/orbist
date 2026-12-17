@@ -1788,6 +1788,10 @@ import Observation
             guard seq == sequence + 1 else { epoch = nil; throw PhoneError.invalidReply }
             sequence = seq
             if frame["homeMove"] != nil { updateHomeMove(frame["homeMove"]) }
+            if frame["standbys"] != nil, let updated = PhoneTakeOver.routed(mac, payload: frame) {
+                mac = updated
+                onMacChanged?(mac)
+            }
             let replayed = seq <= welcomeSeq
             if !replayed { showHeld() }
             let holding = held != nil
@@ -2146,6 +2150,7 @@ import Observation
     }
 
     private func refresh(_ channel: String, on socket: any PhoneSocket) async throws {
+        guard advertisedChannels?.contains(channel) != false else { return }
         if pending.values.contains(channel) { dirty.insert(channel); return }
         nextID += 1; pending[nextID] = channel; waitingSince[nextID] = Date()
         // INF-3764: the board leaves out its closed rows until Tasks shows them.

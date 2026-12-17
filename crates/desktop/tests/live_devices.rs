@@ -485,6 +485,7 @@ fn live_standby_shows_blocked_election_and_goes_quiet_after_failover(cx: &mut Te
     assert!(!seen(cx, "Election: blocked: only one vote is reachable"));
 }
 
+#[allow(clippy::too_many_lines)]
 #[gpui::test]
 fn live_home_move_mid_move_reopen_fallback_cancel_retry_and_takeover(cx: &mut TestAppContext) {
     use orbist_headless::testing::Embedded;

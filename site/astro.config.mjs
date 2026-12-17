@@ -7,7 +7,7 @@ import { mobileQR, storeBlock } from './src/mobile.mjs';
 function mobileCode() {
   return tree => {
     for (const node of tree.children) {
-      if (node.type === 'code') node.value = node.value.replaceAll('https://datamonsterr.github.io/orbist/', publicBase + '/');
+      if (node.type === 'code') node.value = node.value.replaceAll('https://orbister.github.io/orbist/', publicBase + '/');
       if (node.type === 'html' && node.value.trim() === '<!-- mobile-qr -->') node.value = mobileQR;
       if (node.type === 'html' && node.value.trim() === '<!-- store-links -->') node.value = storeBlock;
     }
@@ -25,7 +25,7 @@ export default defineConfig({
       favicon: '/favicon.svg',
       logo: { src: './public/favicon.svg' },
       customCss: ['./src/styles/orbist.css'],
-      social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/datamonsterr/orbist' }],
+      social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/orbister/orbist' }],
       sidebar: [
         { label: 'Start', items: ['docs', 'docs/principles', 'docs/installation'] },
         { label: 'Using Orbist', items: ['docs/headless', 'docs/settings', 'docs/mobile'] },

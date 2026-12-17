@@ -34,4 +34,4 @@ An account lists eligible machines. Device-bound sign-ins stay on their original
 
 ## Version
 
-Choose Stable or Alpha and decide separately whether to enable automatic installation. Review [updates](../updates/) before changing a coordinator's channel.
+Choose Stable or Nightly and decide separately whether to enable automatic installation. Review [updates](../updates/) before changing a coordinator's channel.

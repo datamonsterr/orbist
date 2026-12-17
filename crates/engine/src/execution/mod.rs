@@ -25,6 +25,7 @@ mod profile;
 mod programs;
 mod provision;
 mod quota;
+mod quota_readers;
 mod recovery;
 mod routing;
 mod scope;
@@ -44,7 +45,8 @@ mod vault;
 pub use crate::desktop::dispatch_recovery;
 pub use actions::{ACTIONS, ActionError, act, mcp_request};
 pub use adapters::{
-    Authentication, Harness, Host, Method, Probe, SignIn, SignInError, connect, sign_ins,
+    Authentication, Harness, Host, Method, Probe, SignIn, SignInError, connect, mask_account_label,
+    sign_ins,
 };
 pub use agents::{
     AgentError, AgentLaunch, Login, ORBIST_ACTIONS, Toolset, Waiting, agent_launches, disown_login,
@@ -65,8 +67,8 @@ pub use disclosure::{
 pub use drivers::{
     AttemptStampRequest, DiscoveryError, ExecutionLocation, Installed, RuntimeStamp, Workspace,
     attempt_stamp, capture_attempt_stamp, discover, discovered, discoveries, driver_command,
-    driver_name, native_offer, probe_harness_version, record_attempt_stamp, record_discovery,
-    record_reported, reports,
+    driver_name, native_offer, normalize_cli_version, probe_harness_version, record_attempt_stamp,
+    record_discovery, record_reported, reports,
 };
 pub use effects::{
     Admission, Committed, EffectError, EffectPhase, EffectRecord, ExternalService, awaits_outcome,
@@ -76,7 +78,7 @@ pub use endpoints::{Endpoint, EndpointError, EndpointProfile, Reviewed, open_rev
 pub use explain::{
     Decision, RouteJob, RouteOption, add_route_option, decide_route, decide_route_with,
     keep_route_candidates, keep_route_job, record_route_usage, route_candidates, route_job,
-    route_options, usage_report,
+    route_options, routing_mode, set_routing_mode, usage_report,
 };
 pub use forge::{
     ForgeError, ForgeHost, ForgeMethod, connect_forge, forge_identity, publish, revoke_forge,
@@ -113,10 +115,12 @@ pub use provision::{Dependency, ProvisionError, provision, provisioned};
 pub(crate) use quota::Stamp;
 pub use quota::{
     Allowance, CommandReader, QuotaError, QuotaReader, Reading, Sample, Standing,
-    account_token_totals, admit_shared_run, allowance, charges, mark_stale, record_system1,
-    record_token_usage, record_usage, refresh_quota, report_quota, reset_allowance, set_price,
-    spend, spend_at, standing, take_reading, token_breakdown, unresolved_usage,
+    account_token_totals, admit_shared_run, allowance, apply_reading, charges, mark_stale,
+    quota_as_of, record_system1, record_token_usage, record_usage, refresh_quota, report_quota,
+    reset_allowance, set_price, spend, spend_at, spend_reported_at, standing, take_reading,
+    token_breakdown, unresolved_usage,
 };
+pub use quota_readers::{HarnessQuotaReader, HarnessSnapshot};
 pub use recovery::{
     Interrupted, attempts, finish_attempt, interrupted, interrupted_point, record_start,
     request_stop, resumed, save_point, service_starts, start_attempt,

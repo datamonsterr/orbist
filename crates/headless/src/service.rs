@@ -35,6 +35,12 @@ pub mod cloud;
 mod steering;
 pub(crate) mod trace;
 
+type QuotaResult = (
+    execution::Harness,
+    String,
+    Result<execution::HarnessSnapshot, String>,
+);
+
 pub(crate) enum Report {
     Authorize(String, Sender<Result<(), orbist_protocol::Refusal>>),
     Session(String, String),
@@ -46,6 +52,7 @@ pub(crate) enum Report {
         Option<Box<(execution::Operation, execution::System1Receipt)>>,
     ),
     SignIn,
+    Quota(Instant, Vec<QuotaResult>),
 }
 
 struct Reporter {
@@ -75,6 +82,7 @@ const KEPT_KEYS: usize = 256;
 const CAPTURE_EVERY: Duration = Duration::from_secs(2);
 const SAMPLE_EVERY: Duration = Duration::from_secs(5);
 const SWEEP_EVERY: Duration = Duration::from_secs(60);
+const QUOTA_POLL_EVERY: Duration = Duration::from_secs(300);
 
 #[cfg(test)]
 thread_local! {
@@ -105,6 +113,8 @@ pub(crate) struct Service {
     sampled: Instant,
     probes: crate::integrations::Probes,
     swept: Instant,
+    quota_polled: Option<Instant>,
+    quota_refreshing: bool,
     recovery: view::Recovery,
     cloud: cloud::Runtime,
     sign_ins: crate::account_sign_in::SignIns,
@@ -168,6 +178,8 @@ impl Service {
             sampled: Instant::now(),
             probes: crate::integrations::Probes::default(),
             swept: Instant::now(),
+            quota_polled: None,
+            quota_refreshing: false,
             recovery,
             cloud,
             sign_ins,
@@ -309,7 +321,64 @@ impl Service {
         self.cloud.auto_sync(home);
         self.sign_ins.settle(home);
         self.forges.settle(home);
+        self.poll_quota(home);
         self.refresh(home);
+    }
+
+    fn poll_quota(&mut self, home: &mut Coordinator) {
+        if self.quota_refreshing
+            || self
+                .quota_polled
+                .is_some_and(|polled| polled.elapsed() < QUOTA_POLL_EVERY)
+        {
+            return;
+        }
+        let started = Instant::now();
+        self.quota_polled = Some(started);
+        let targets = quota_targets(home);
+        if targets.is_empty() {
+            return;
+        }
+        self.quota_refreshing = true;
+        let data = self.data.clone();
+        let programs = self.programs.clone();
+        let reports = self.reports.clone();
+        orbist_trace::event!("quota.poll_started", "accounts": targets.len());
+        thread::spawn(move || {
+            let results = targets
+                .into_iter()
+                .map(|(harness, account)| {
+                    let reader =
+                        execution::HarnessQuotaReader::new(harness, data.clone(), programs.clone());
+                    let outcome = reader.read_snapshot(&account, false);
+                    (harness, account, outcome)
+                })
+                .collect();
+            drop(reports.send(Report::Quota(started, results)));
+        });
+    }
+
+    fn refresh_quota(&mut self, home: &mut Coordinator) -> LocalReply {
+        orbist_trace::event!("quota.manual_refresh");
+        if let Err(error) = desktop::refresh_account_versions(home, &self.programs) {
+            return refused(&error);
+        }
+        let targets = quota_targets(home);
+        let results: Vec<QuotaResult> = targets
+            .into_iter()
+            .map(|(harness, account)| {
+                let reader = execution::HarnessQuotaReader::new(
+                    harness,
+                    self.data.clone(),
+                    self.programs.clone(),
+                );
+                let outcome = reader.read_snapshot(&account, true);
+                (harness, account, outcome)
+            })
+            .collect();
+        apply_quota_results(home, results, view::millis());
+        self.quota_polled = Some(Instant::now());
+        LocalReply::Done
     }
 
     fn refresh(&mut self, home: &mut Coordinator) {
@@ -379,7 +448,7 @@ impl Service {
             Report::Authorize(task, _) | Report::Ask(task, ..) | Report::Done(task, ..) => {
                 home.check_caller(task)
             }
-            Report::Session(..) | Report::SignIn => Ok(()),
+            Report::Session(..) | Report::SignIn | Report::Quota(..) => Ok(()),
         };
         if !matches!(authority, Ok(()) | Err(Refusal::Revoked)) {
             self.deferred.push(report);
@@ -391,6 +460,22 @@ impl Service {
                 return;
             }
             Report::SignIn => return,
+            Report::Quota(started, results) => {
+                self.quota_refreshing = false;
+                if self.quota_polled == Some(started) {
+                    let connected = quota_targets(home);
+                    let current = results
+                        .into_iter()
+                        .filter(|(harness, id, _)| {
+                            connected
+                                .iter()
+                                .any(|(known, name)| known == harness && id == name)
+                        })
+                        .collect();
+                    apply_quota_results(home, current, view::millis());
+                }
+                Ok(())
+            }
             Report::Session(task, session) => {
                 self.recovery.invalidate_active();
                 desktop::note_session(home, &task, &session)
@@ -727,6 +812,14 @@ impl Service {
         (reply, changes)
     }
 
+    fn sign_in_wake(&self) -> crate::account_sign_in::Wake {
+        orbist_trace::skip!("The service records sign-in results when handling reports");
+        let reports = self.reports.clone();
+        Arc::new(move || {
+            reports.send(Report::SignIn).ok();
+        })
+    }
+
     fn answer(&mut self, home: &mut Coordinator, request: LocalRequest) -> LocalReply {
         orbist_trace::skip!("Carries the user's answer text, which must stay out of the trace");
         match request {
@@ -787,11 +880,9 @@ impl Service {
             LocalRequest::ChooseLogin { agent, mode } => {
                 done(desktop::choose_login(home, self.setup(), &agent, &mode))
             }
+            LocalRequest::RefreshQuota => self.refresh_quota(home),
             LocalRequest::StartAccountSignIn { provider, device } => {
-                let reports = self.reports.clone();
-                let wake: crate::account_sign_in::Wake = Arc::new(move || {
-                    reports.send(Report::SignIn).ok();
-                });
+                let wake = self.sign_in_wake();
                 self.sign_ins
                     .start(home, &self.data, &self.programs, &provider, device, wake)
                     .map_or_else(
@@ -804,10 +895,7 @@ impl Service {
             }
             LocalRequest::CancelAccountSignIn { session } => done(self.sign_ins.cancel(&session)),
             LocalRequest::StartForgeSignIn { forge, existing } => {
-                let reports = self.reports.clone();
-                let wake: crate::account_sign_in::Wake = Arc::new(move || {
-                    reports.send(Report::SignIn).ok();
-                });
+                let wake = self.sign_in_wake();
                 self.forges
                     .start(home, &self.data, &self.programs, &forge, existing, wake)
                     .map_or_else(
@@ -946,6 +1034,74 @@ fn retry(home: &mut Coordinator, task: &str) -> LocalReply {
         Ok(Some(RunState::Done | RunState::Failed)) => done(desktop::queue_run(home, task)),
         Ok(_) => refused(&"this task has no finished run to retry"),
         Err(error) => refused(&error),
+    }
+}
+
+fn quota_targets(home: &mut Coordinator) -> Vec<(execution::Harness, String)> {
+    orbist_trace::skip!("Read-only enumeration of connected accounts for quota polling");
+    let mut targets = Vec::new();
+    if let Ok(accounts) = desktop::accounts(home) {
+        for account in accounts {
+            if !account.paused
+                && matches!(
+                    account.sign_in.harness,
+                    execution::Harness::Claude
+                        | execution::Harness::Codex
+                        | execution::Harness::Antigravity
+                )
+            {
+                targets.push((account.sign_in.harness, account.sign_in.identity));
+            }
+        }
+    }
+    for (harness, identity) in desktop::system_logins(home) {
+        if matches!(
+            harness,
+            execution::Harness::Claude | execution::Harness::Codex
+        ) && !targets
+            .iter()
+            .any(|(known, name)| *known == harness && *name == identity)
+        {
+            targets.push((harness, identity));
+        }
+    }
+    targets
+}
+
+fn apply_quota_results(home: &mut Coordinator, results: Vec<QuotaResult>, now: u64) {
+    orbist_trace::skip!("apply_reading and refresh_models record each account transition");
+    for (harness, account, outcome) in results {
+        match outcome {
+            Ok(snapshot) => {
+                if let Err(error) = execution::apply_reading(
+                    &mut desktop::Journal(home),
+                    &account,
+                    Ok(snapshot.reading),
+                    now,
+                ) {
+                    eprintln!("cannot record quota reading: {error}");
+                }
+                if !snapshot.models.is_empty()
+                    && let Err(error) = execution::refresh_models(
+                        &mut desktop::Journal(home),
+                        harness,
+                        &snapshot.models,
+                    )
+                {
+                    eprintln!("cannot record model listing: {error}");
+                }
+            }
+            Err(reason) => {
+                if let Err(error) = execution::apply_reading(
+                    &mut desktop::Journal(home),
+                    &account,
+                    Err(&reason),
+                    now,
+                ) {
+                    eprintln!("cannot record quota failure: {error}");
+                }
+            }
+        }
     }
 }
 
@@ -1329,6 +1485,132 @@ pub(crate) mod tests {
             .find(|r| r.key == "keyed/save-secret")
             .unwrap();
         assert!(secret.value.is_null(), "secret keyed record must stay null");
+    }
+
+    #[cfg(unix)]
+    struct StubHost;
+    #[cfg(unix)]
+    impl execution::Host for StubHost {
+        fn probe(&mut self, _harness: execution::Harness) -> Option<execution::Probe> {
+            Some(execution::Probe {
+                version: "1.0.0".into(),
+                methods: vec![execution::Method::Subscription],
+            })
+        }
+        fn authenticate(
+            &mut self,
+            _harness: execution::Harness,
+            _method: execution::Method,
+        ) -> execution::Authentication {
+            execution::Authentication::Identity("codex-1".into())
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn refresh_quota_reads_harness_models_and_keeps_last_value_on_failure() {
+        use std::{fs, os::unix::fs::PermissionsExt};
+
+        let root = tempfile::tempdir().unwrap();
+        let bin = root.path().join("bin");
+        let data = root.path().join("data");
+        fs::create_dir_all(&bin).unwrap();
+        fs::create_dir_all(data.join("logins").join("codex-1")).unwrap();
+        let codex = bin.join("codex");
+        let resets_at = view::millis() / 1_000 + 3 * 3_600;
+        fs::write(
+            &codex,
+            format!(
+                r#"#!/bin/sh
+if [ "$1" = "--version" ]; then
+  printf 'codex 1.2.3\n'
+  exit 0
+fi
+while IFS= read -r line; do
+  case "$line" in
+    *'"initialize"'*)
+      printf '{{"id":1,"result":{{"serverInfo":{{"name":"codex"}}}}}}\n'
+      ;;
+    *'"account/rateLimits/read"'*)
+      printf '{{"id":2,"result":{{"rateLimits":{{"limitId":"codex","primary":{{"usedPercent":40,"windowDurationMins":300,"resetsAt":{resets_at}}}}}}}}}\n'
+      ;;
+    *'"model/list"'*)
+      printf '{{"id":3,"result":{{"data":[{{"id":"gpt-5.4"}}]}}}}\n'
+      exit 0
+      ;;
+  esac
+done
+"#
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&codex, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let programs = Programs::confined(&bin, root.path());
+        let (mut home, mut service) = open_using(&data, cloud::Runtime::default(), programs);
+        let scrubber = execution::Scrubber::new([]).unwrap();
+        execution::connect(
+            &mut desktop::Journal(&mut home),
+            &mut StubHost,
+            &scrubber,
+            execution::Harness::Codex,
+            execution::Method::Subscription,
+        )
+        .unwrap();
+
+        assert_eq!(
+            call(&mut home, &mut service, LocalRequest::RefreshQuota),
+            LocalReply::Done
+        );
+        let now = view::millis();
+        let first = execution::standing(&desktop::Journal(&mut home), "codex-1", now).unwrap();
+        let old = service
+            .quota_polled
+            .unwrap()
+            .checked_sub(Duration::from_secs(1))
+            .unwrap();
+        service.take(
+            &mut home,
+            Report::Quota(
+                old,
+                vec![(
+                    execution::Harness::Codex,
+                    "codex-1".to_owned(),
+                    Err("late".into()),
+                )],
+            ),
+        );
+        assert_eq!(
+            execution::standing(&desktop::Journal(&mut home), "codex-1", now).unwrap(),
+            first
+        );
+        assert_eq!(first.allowance, execution::Allowance::Fresh(60));
+        assert_eq!(first.percent, Some(60));
+        assert!(first.expected.is_some());
+        assert!(first.read_at.is_some());
+        assert!(!first.failed);
+        execution::select_model(
+            &mut desktop::Journal(&mut home),
+            "planner",
+            execution::Harness::Codex,
+            &execution::Model {
+                name: "gpt-5.4".into(),
+                reasoning: None,
+                speed: None,
+            },
+        )
+        .unwrap();
+
+        fs::write(&codex, "#!/bin/sh\nexit 1\n").unwrap();
+        assert_eq!(
+            call(&mut home, &mut service, LocalRequest::RefreshQuota),
+            LocalReply::Done
+        );
+        let second =
+            execution::standing(&desktop::Journal(&mut home), "codex-1", view::millis()).unwrap();
+        assert_eq!(second.allowance, execution::Allowance::Stale(60));
+        assert!(second.failed);
+        assert_eq!(second.read_at, first.read_at);
     }
 }
 

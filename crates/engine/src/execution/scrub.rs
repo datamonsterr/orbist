@@ -120,6 +120,11 @@ impl Scrubber {
     }
 }
 
+pub(crate) fn scrub_unregistered(text: &str) -> String {
+    orbist_trace::skip!("Pure credential scrubbing over text without recording it");
+    scrub_url_userinfo(&ToolRedaction::default().scrub_text(text))
+}
+
 fn is_secret_flag_name(flag: &str) -> bool {
     matches!(flag, "-u" | "--user" | "--proxy-user")
         || flag.strip_prefix("--").is_some_and(|name| {

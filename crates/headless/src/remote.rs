@@ -377,6 +377,10 @@ fn allowed(role: Role, request: &LocalRequest) -> bool {
         | LocalRequest::DecideDesktop { .. }
         | LocalRequest::AllowDesktop { .. }
         | LocalRequest::ForgetDesktop { .. }
+        | LocalRequest::SetRoutingMode { .. }
+        | LocalRequest::SetProviderMode { .. }
+        | LocalRequest::DecideRoute { .. }
+        | LocalRequest::RefreshQuota
         | LocalRequest::StartAccountSignIn { .. }
         | LocalRequest::AccountSignInCode { .. }
         | LocalRequest::CancelAccountSignIn { .. }
@@ -3545,6 +3549,34 @@ fn remote_roles_cannot_manage_integrations_heavy_or_service() {
     ] {
         for request in &requests {
             assert!(!allowed(role, request), "{role:?} {request:?}");
+            assert!(!allowed(role, &request.clone().keyed("nested".into())));
+        }
+    }
+}
+
+#[test]
+fn remote_roles_cannot_refresh_quota_or_access_local_routing() {
+    for request in [
+        LocalRequest::SetRoutingMode {
+            mode: "Active".into(),
+        },
+        LocalRequest::SetProviderMode {
+            provider: "Claude".into(),
+            one_active: true,
+        },
+        LocalRequest::DecideRoute {
+            task: "test".into(),
+        },
+        LocalRequest::RefreshQuota,
+    ] {
+        for role in [
+            Role::Worker,
+            Role::Standby,
+            Role::Phone,
+            Role::Witness,
+            Role::Coordinator,
+        ] {
+            assert!(!allowed(role, &request), "{role:?} {request:?}");
             assert!(!allowed(role, &request.clone().keyed("nested".into())));
         }
     }

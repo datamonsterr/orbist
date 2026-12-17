@@ -52,7 +52,7 @@ fn agent(folder: &Path, body: &str) {
     let program = bin.join("claude");
     fs::write(
         &program,
-        format!("#!/bin/sh\n[ \"$1\" = --version ] && echo 9.9 && exit 0\n{body}"),
+        format!("#!/bin/sh\n[ \"$1\" = --version ] && echo 9.9 && exit 0\n[ \"$*\" = 'auth status --json' ] && echo '{{\"loggedIn\":true}}' && exit 0\n{body}"),
     )
     .expect("a fake agent");
     fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).expect("executable");
@@ -297,6 +297,14 @@ fn a_failed_run_asks_for_attention_and_retry_launches_again() {
     let failed = settled(&home);
     assert_eq!(crew(&failed).state, CrewState::Failed);
     let card = failed.deck("global").remove(0);
+    for label in ["Model", "Account", "Skipped", "Allowance", "Waiting"] {
+        assert!(
+            card.facts
+                .iter()
+                .any(|fact| fact.label == label && !fact.value.is_empty()),
+            "{label}"
+        );
+    }
 
     agent(folder.path(), ANSWERS);
     failed.decide(&card, "Retry", false).expect("retried");
@@ -452,4 +460,53 @@ fn a_system_login_with_no_known_quota_still_has_a_meter_and_menu(cx: &mut TestAp
     common::click(cx, "Use the system login");
     home.settle();
     assert_eq!(workspace.login_mode("global"), "Pinned:system-claude");
+}
+
+#[test]
+fn only_active_overrides_the_native_model_for_an_ordinary_ask() {
+    use orbist_desktop::sources::ModelSource;
+    use orbist_engine::execution::{Model, refresh_models, select_model};
+
+    for mode in 0..3 {
+        let folder = tempfile::tempdir().expect("temporary home");
+        agent(
+            folder.path(),
+            r#"
+read line
+case " $* " in
+    *" --model local-model "*) model=local ;;
+    *) model=baseline ;;
+esac
+printf '{"type":"result","is_error":false,"session_id":"s1","result":"%s"}\n' "$model"
+"#,
+        );
+        let home = open(folder.path());
+        home.seed(|engine| {
+            let journal = &mut desktop::Journal(engine);
+            let model = Model {
+                name: "local-model".into(),
+                reasoning: None,
+                speed: None,
+            };
+            refresh_models(journal, Harness::Claude, std::slice::from_ref(&model))
+                .expect("list models");
+            select_model(journal, "system-claude", Harness::Claude, &model).expect("slot");
+        });
+        home.set_routing_mode(mode);
+        home.settle();
+        assert!(LiveWorkspace::new(Rc::clone(&home)).ask("global", "write the notes"));
+        home.settle();
+        let landed = settled(&home);
+        assert_eq!(
+            crew(&landed).note,
+            if mode == 0 { "local" } else { "baseline" }
+        );
+        assert_eq!(
+            home.models()
+                .route
+                .iter()
+                .any(|(name, value)| name == "Preview" && value.contains("local-model")),
+            mode == 1
+        );
+    }
 }

@@ -2,28 +2,34 @@
 
 mod support;
 
+use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 
 use orbist_domain::{projects::ProjectId, tasks::TaskId};
 use orbist_engine::desktop::{
-    AccountChange, Author, Call, Journal, Proposal, Rule, RuleEvent, Secret, Settings, Turn,
-    accounts, answer, approve_proposal, assign, change_account, decisions, dismiss_proposal,
+    AccountChange, Author, Call, CostKind, Journal, Proposal, Rule, RuleEvent, Secret, Settings,
+    Turn, accounts, answer, approve_proposal, assign, change_account, decisions, dismiss_proposal,
     identity_of, integrations, jobs, members, note_run, pause_runner_rule, pending_proposals,
     projects, propose_runbook, record_decision, record_turn, remove_integration, remove_job,
     remove_rule, remove_secret, rule_runs, rules, run_rules, runbooks, save_identity, save_project,
     save_rule, save_secret, secrets, slots, spends, traces, turns, usage_by_day,
 };
 use orbist_engine::execution::{
-    Authentication, Harness, Host, Method, Model, Probe, Scrubber, connect, held_reason,
-    refresh_models, select_model, set_price, spend, spend_at,
+    Authentication, Authority, Harness, Host, Lease, Method, Model, Probe, Request, Scrubber,
+    TokenCounts, bar_device, connect, held_reason, perform, permit, policy_revision,
+    record_token_usage, refresh_models, select_model, set_price, spend, spend_at,
+    spend_reported_at, store_lease,
 };
 use orbist_engine::work::{self, Integration};
 use orbist_fleet::{Device, Identity, Job, SessionError, exchange, register_job};
 use orbist_net::{MemoryNetwork, MemoryTransport};
+use orbist_policy::{Operation, Permission};
 use orbist_protocol::{
-    Capture, Command, DeviceKey, NodeKey, PeerIdentity, RequestId, Role, TailnetId, Timestamp,
+    Capture, Command, DeviceKey, NodeKey, PeerIdentity, Refusal, RequestId, Role, TailnetId,
+    Timestamp,
 };
+use orbist_remote::usage::UsageEvent;
 use secrecy::SecretString;
 
 use support::{home, scratch};
@@ -125,15 +131,15 @@ fn identity(name: &str) -> PeerIdentity {
     }
 }
 
-async fn enroll(engine: &mut orbist_fleet::Coordinator, name: &str) -> NodeKey {
+async fn enroll_role(engine: &mut orbist_fleet::Coordinator, name: &str, role: Role) -> NodeKey {
     let network = MemoryNetwork::new();
     let home_address: SocketAddr = ([100, 64, 0, 1], 4100).into();
     let address: SocketAddr = ([100, 64, 0, 9], 4100).into();
     let home_transport: MemoryTransport = network.bind(engine.identity().clone(), home_address);
     let transport = network.bind(identity(name), address);
-    let mut device = Device::new(DeviceKey::generate().unwrap(), Role::Worker);
+    let mut device = Device::new(DeviceKey::generate().unwrap(), role);
     let offer = engine
-        .issue_offer(name, Role::Worker, Timestamp(1_000_000))
+        .issue_offer(name, role, Timestamp(1_000_000))
         .unwrap();
     device.accept_offer(offer);
     let outcome: Result<(), SessionError> = exchange(
@@ -146,6 +152,10 @@ async fn enroll(engine: &mut orbist_fleet::Coordinator, name: &str) -> NodeKey {
     .await;
     outcome.unwrap();
     identity(name).node_key
+}
+
+async fn enroll(engine: &mut orbist_fleet::Coordinator, name: &str) -> NodeKey {
+    enroll_role(engine, name, Role::Worker).await
 }
 
 #[tokio::test(flavor = "current_thread", start_paused = true)]
@@ -386,6 +396,163 @@ fn usage_carries_time_and_price_by_day_and_task() {
     assert_eq!(
         days,
         [(0, 500_000, Some(2_000_000)), (1, 250_100, Some(1_000_000))]
+    );
+}
+
+fn confirm_usage(engine: &mut orbist_fleet::Coordinator, id: &str) {
+    struct LocalAuthority(PeerIdentity);
+
+    impl Authority for LocalAuthority {
+        fn identity(&self) -> &PeerIdentity {
+            &self.0
+        }
+
+        fn confirms(&self, peer: &PeerIdentity) -> Result<(), Refusal> {
+            if peer == &self.0 {
+                Ok(())
+            } else {
+                Err(Refusal::NotEnrolled)
+            }
+        }
+
+        fn now(&self) -> Timestamp {
+            Timestamp(0)
+        }
+    }
+
+    let authority = LocalAuthority(engine.identity().clone());
+    let action = "model.call";
+    permit(&mut Journal(engine), action, Permission::Allow).unwrap();
+    let revision = policy_revision(&Journal(engine), action).unwrap();
+    let peer = authority.identity().clone();
+    let operation = Operation {
+        actor: "worker".into(),
+        project: "global".into(),
+        task: id.into(),
+        attempt: "1".into(),
+        step: id.into(),
+        pin: peer.node_key.0.clone(),
+        selection: "local".into(),
+        action: action.into(),
+        command_revision: 1,
+        inputs: BTreeMap::new(),
+        data_version: "1".into(),
+        scope: id.into(),
+        destination: "provider".into(),
+        policy_revision: revision,
+        config_revision: 1,
+        secrets: BTreeMap::new(),
+    };
+    let request = Request {
+        effect: id,
+        operation: &operation,
+        peer: &peer,
+        now: 0,
+    };
+    perform(&mut Journal(engine), &authority, &request, || {
+        "ok".to_owned()
+    })
+    .unwrap();
+}
+
+#[test]
+fn usage_keeps_reported_and_estimated_costs_separate() {
+    let path = scratch("desktop-reported-vs-estimated");
+    let mut engine = home(&path);
+    let day = 86_400_000;
+
+    confirm_usage(&mut engine, "eff-reported");
+    confirm_usage(&mut engine, "eff-estimated");
+
+    let tokens = TokenCounts {
+        input_tokens: 1_000,
+        output_tokens: 200,
+        ..TokenCounts::default()
+    };
+    assert!(
+        record_token_usage(
+            &mut Journal(&mut engine),
+            "pro",
+            "eff-reported",
+            &UsageEvent {
+                tokens: Some(tokens),
+                reported_cost_pico: Some(1_250_000_000_000),
+                estimated_cost_pico: Some(9_990_000_000_000),
+            },
+            10,
+        )
+        .unwrap()
+    );
+    assert!(
+        record_token_usage(
+            &mut Journal(&mut engine),
+            "budget",
+            "eff-estimated",
+            &UsageEvent {
+                tokens: Some(tokens),
+                reported_cost_pico: None,
+                estimated_cost_pico: Some(400_000_000_000),
+            },
+            20,
+        )
+        .unwrap()
+    );
+    set_price(&mut Journal(&mut engine), "priced", 4_000_000).unwrap();
+    spend_at(&mut Journal(&mut engine), "priced", "t-priced", 500_000, 30).unwrap();
+    spend_reported_at(
+        &mut Journal(&mut engine),
+        "direct",
+        "t-direct",
+        250_000,
+        750_000,
+        day + 10,
+    )
+    .unwrap();
+    spend_at(&mut Journal(&mut engine), "free", "t-free", 100, 40).unwrap();
+
+    let recorded: Vec<_> = spends(&engine)
+        .unwrap()
+        .into_iter()
+        .map(|spend| (spend.charge, spend.money, spend.cost_kind))
+        .collect();
+    assert_eq!(
+        recorded,
+        [
+            (
+                "eff-estimated".to_owned(),
+                Some(400_000),
+                Some(CostKind::Estimated)
+            ),
+            (
+                "t-direct".to_owned(),
+                Some(750_000),
+                Some(CostKind::Reported)
+            ),
+            ("t-free".to_owned(), None, None),
+            (
+                "t-priced".to_owned(),
+                Some(2_000_000),
+                Some(CostKind::Estimated)
+            ),
+            (
+                "eff-reported".to_owned(),
+                Some(1_250_000),
+                Some(CostKind::Reported)
+            ),
+        ]
+    );
+
+    let days: Vec<_> = usage_by_day(&engine)
+        .unwrap()
+        .into_iter()
+        .map(|used| (used.day, used.reported_money, used.estimated_money))
+        .collect();
+    assert_eq!(
+        days,
+        [
+            (0, Some(1_250_000), Some(2_400_000)),
+            (1, Some(750_000), None),
+        ]
     );
 }
 
@@ -724,5 +891,192 @@ async fn outside_intake_replays_legacy_tasks_only_in_their_project() {
         let tasks = work::tasks(&engine, target).unwrap();
         assert_eq!(tasks.len(), 1);
         assert_eq!(tasks[0].input, if project == 1 { "legacy" } else { "new" });
+    }
+}
+
+struct ConfiguredHost {
+    version: String,
+    method: Method,
+    identity: String,
+}
+
+impl Host for ConfiguredHost {
+    fn probe(&mut self, _harness: Harness) -> Option<Probe> {
+        Some(Probe {
+            version: self.version.clone(),
+            methods: vec![self.method],
+        })
+    }
+
+    fn authenticate(&mut self, _harness: Harness, _method: Method) -> Authentication {
+        Authentication::Identity(self.identity.clone())
+    }
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn accounts_report_holder_eligible_machines_methods_and_masked_labels() {
+    let path = scratch("desktop-accounts-placement");
+    let mut engine = home(&path);
+    let worker = enroll(&mut engine, "mini").await;
+    enroll_role(&mut engine, "phone", Role::Phone).await;
+    seed_accounts(&mut engine, &worker);
+    let listed = accounts(&engine).unwrap();
+    let claude = listed
+        .iter()
+        .find(|account| account.sign_in.harness == Harness::Claude)
+        .unwrap();
+    assert_eq!(claude.label, "claude-1");
+    assert_eq!(claude.cli_version, None);
+    assert_eq!(claude.holder, None);
+    assert_eq!(claude.machines, ["home", "mini"]);
+
+    let codex = listed
+        .iter()
+        .find(|account| account.sign_in.harness == Harness::Codex)
+        .unwrap();
+    assert_eq!(codex.sign_in.method, Method::Key);
+    assert!(codex.label.starts_with("•••• "));
+    assert!(!codex.label.contains("secret-4242"));
+    assert_eq!(codex.cli_version.as_deref(), Some("2.1.0"));
+    assert_eq!(codex.holder.as_deref(), Some("mini"));
+    assert_eq!(codex.machines, ["home", "mini"]);
+
+    let pi = listed
+        .iter()
+        .find(|account| account.sign_in.harness == Harness::Pi)
+        .unwrap();
+    assert_eq!(pi.sign_in.method, Method::CustomEndpoint);
+    assert_eq!(pi.label, "https://[masked]@models.example.invalid/v1");
+    assert!(!pi.label.contains("pass"));
+    assert_eq!(pi.cli_version, None);
+    assert_eq!(pi.holder.as_deref(), Some("mini"));
+    assert_eq!(pi.machines, ["mini"]);
+
+    bar_device(&mut Journal(&mut engine), &worker.0).unwrap();
+    let after_bar = accounts(&engine).unwrap();
+    let claude_after = after_bar
+        .iter()
+        .find(|account| account.sign_in.harness == Harness::Claude)
+        .unwrap();
+    assert_eq!(claude_after.machines, ["home"]);
+    let pi_after = after_bar
+        .iter()
+        .find(|account| account.sign_in.harness == Harness::Pi)
+        .unwrap();
+    assert_eq!(pi_after.machines, Vec::<String>::new());
+}
+
+#[cfg(unix)]
+#[test]
+fn refresh_account_versions_retries_unknown_probes_and_persists_recovery() {
+    use std::os::unix::fs::PermissionsExt;
+
+    use orbist_engine::{desktop::refresh_account_versions, execution::Programs};
+
+    let path = scratch("desktop-refresh-versions");
+    let mut engine = home(&path);
+    let scrubber = Scrubber::new([]).unwrap();
+    let mut host = ConfiguredHost {
+        version: String::new(),
+        method: Method::Subscription,
+        identity: "codex-1".into(),
+    };
+    connect(
+        &mut Journal(&mut engine),
+        &mut host,
+        &scrubber,
+        Harness::Codex,
+        Method::Subscription,
+    )
+    .unwrap();
+
+    let bin = path.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let marker = path.join("probe-once");
+    let script = bin.join("codex");
+    std::fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\nif [ ! -f '{}' ]; then\n  : > '{}'\n  exit 1\nfi\necho 'codex 2.5.0'\n",
+            marker.display(),
+            marker.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let programs = Programs::confined(&bin, &path);
+    assert!(!refresh_account_versions(&mut engine, &programs).unwrap());
+    assert_eq!(accounts(&engine).unwrap()[0].cli_version, None);
+
+    assert!(refresh_account_versions(&mut engine, &programs).unwrap());
+    assert_eq!(
+        accounts(&engine).unwrap()[0].cli_version.as_deref(),
+        Some("codex 2.5.0")
+    );
+    assert!(!refresh_account_versions(&mut engine, &programs).unwrap());
+}
+
+fn seed_accounts(engine: &mut orbist_fleet::Coordinator, worker: &NodeKey) {
+    let scrubber = Scrubber::new([]).unwrap();
+
+    {
+        let journal = &mut Journal(engine);
+        let mut unassigned = ConfiguredHost {
+            version: String::new(),
+            method: Method::Subscription,
+            identity: "claude-1".into(),
+        };
+        connect(
+            journal,
+            &mut unassigned,
+            &scrubber,
+            Harness::Claude,
+            Method::Subscription,
+        )
+        .unwrap();
+
+        let mut keyed = ConfiguredHost {
+            version: "2.1.0".into(),
+            method: Method::Key,
+            identity: "sk-proj-secret-4242".into(),
+        };
+        connect(journal, &mut keyed, &scrubber, Harness::Codex, Method::Key).unwrap();
+        store_lease(
+            journal,
+            &Lease {
+                account: "sk-proj-secret-4242".into(),
+                holder: worker.0.clone(),
+                epoch: 1,
+                bound: false,
+                refreshing: false,
+            },
+        )
+        .unwrap();
+
+        let mut custom = ConfiguredHost {
+            version: "unknown".into(),
+            method: Method::CustomEndpoint,
+            identity: "https://user:pass@models.example.invalid/v1".into(),
+        };
+        let saved = connect(
+            journal,
+            &mut custom,
+            &scrubber,
+            Harness::Pi,
+            Method::CustomEndpoint,
+        )
+        .unwrap();
+        store_lease(
+            journal,
+            &Lease {
+                account: saved.identity,
+                holder: worker.0.clone(),
+                epoch: 1,
+                bound: true,
+                refreshing: false,
+            },
+        )
+        .unwrap();
     }
 }

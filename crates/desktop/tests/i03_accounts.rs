@@ -39,16 +39,16 @@ fn models_and_usage_explain_routes_and_cost(cx: &mut TestAppContext) {
     let mode = shell.read_with(cx, |shell, _| shell.sources().models().routing_mode);
     assert_eq!(mode, 1);
     show_settings(&shell, cx, SettingsTab::Usage);
-    click(cx, "Show usage as: Estimated $");
+    click(cx, "Show usage as: Cost");
     assert_seen(
         cx,
         &[
-            "Spent: $42.10 in 30 days",
+            "Spent: $42.10, estimated in 30 days",
             "Fit routing on one row: $1.84, estimated",
         ],
     );
     click(cx, "Period: 7 days");
-    assert_seen(cx, &["Spent: $42.10 in 7 days"]);
+    assert_seen(cx, &["Spent: $42.10, estimated in 7 days"]);
 }
 
 #[gpui::test]
@@ -86,4 +86,44 @@ fn switch_codex_to_device_code_and_cancel(cx: &mut TestAppContext) {
     assert_seen(cx, &["Device code", "Copy Device code"]);
     click(cx, "Cancel");
     assert!(!common::seen(cx, "Device code"));
+}
+
+#[cfg(unix)]
+#[gpui::test]
+#[allow(clippy::expect_used)]
+fn intelligence_projects_a_bound_key_without_its_credential(cx: &mut TestAppContext) {
+    use orbist_desktop::{live::LiveWorkspace, sources::IntelligenceSource};
+    use orbist_engine::{
+        desktop,
+        execution::{Lease, Programs, store_lease},
+    };
+    use orbist_store::{Change, Record, Scope};
+    use std::rc::Rc;
+
+    let folder = tempfile::tempdir().expect("temporary home");
+    let home = common::served::Served::new(folder.path(), Programs::none());
+    let machine=home.seed(|coordinator|{
+        let holder=coordinator.identity().device_name.clone();
+        coordinator.commit_with(None,&[Change::Put(Record{
+            scope: Scope::Engine,key:"sign-in/1/key".into(),updated_at:1,
+            value:serde_json::json!({"harness":"Codex","method":"Key","identity":"sk-private-account","version":""}),
+        })]).expect("legacy sign-in");
+        store_lease(&mut desktop::Journal(coordinator),&Lease{account:"sk-private-account".into(),holder:holder.clone(),epoch:1,bound:true,refreshing:false}).expect("bind");
+        holder
+    });
+    let board = home.intelligence();
+    let account = &board.accounts[0];
+    assert_eq!(account.holder.as_ref(), Some(&machine));
+    assert_eq!(account.machines, [machine.as_str()]);
+    assert!(!format!("{board:?}").contains("sk-private-account"));
+    let (shell, cx) = common::open_with(cx, Rc::new(LiveWorkspace::new(Rc::clone(&home))));
+    common::press(cx, "enter");
+    cx.simulate_resize(gpui::size(gpui::px(1440.), gpui::px(2400.)));
+    show_settings(&shell, cx, SettingsTab::Intelligence);
+    assert_seen(
+        cx,
+        &[&format!(
+            "Key · CLI unknown · Held by {machine} · Use on {machine}"
+        )],
+    );
 }

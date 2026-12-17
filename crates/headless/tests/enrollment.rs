@@ -1080,7 +1080,6 @@ fn live_lan_codes_pair_two_workers_once_without_offer_secrets_in_argv() -> anyho
         worker.args(["worker", "--join", code]);
         let argv: Vec<_> = worker.get_args().collect();
         assert_eq!(argv, ["worker", "--join", code]);
-        // Only the random code, port and loopback IP fit here, never a serialized offer.
         let payload = URL_SAFE_NO_PAD.decode(code.strip_prefix("L.").unwrap())?;
         assert_eq!(payload.len(), 22);
         assert_eq!(payload[18..], [127, 0, 0, 1]);

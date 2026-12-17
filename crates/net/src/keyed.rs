@@ -402,7 +402,6 @@ impl<R: Route> KeyedTransport<R> {
             .map_err(|_| NetError::TimedOut)?
     }
 
-    /// Pairing only. Authenticate the presented key before trusting any frames.
     pub async fn dial_for_pairing(
         &self,
         address: SocketAddr,

@@ -366,7 +366,7 @@ async fn start_node(
             if lan {
                 agents.pairing = Some(transport.roster().clone());
             }
-            perform(Arc::new(transport), &directory, agents, task).await
+            Box::pin(perform(Arc::new(transport), &directory, agents, task)).await
         }
         NodeKind::System => {
             let system = SystemNode::bind(LocalApi::system(), port)

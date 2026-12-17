@@ -72,7 +72,6 @@ fn advertise(address: SocketAddr, secret: [u8; 16]) -> io::Result<()> {
     Ok(())
 }
 
-// Bind both TLS certificate proofs and distinguish the two directions to prevent reflection.
 fn proof(key: &hmac::Key, side: &str, home: &str, worker: &str) -> hmac::Tag {
     orbist_trace::skip!("Authentication tags are never traced");
     hmac::sign(key, format!("{side}:{home}:{worker}").as_bytes())
@@ -127,7 +126,6 @@ pub(super) async fn next(listener: Option<&Listener>) -> Result<Request, RunErro
             if let Ok(Ok(tag)) = timeout(EXCHANGE, exchange).await
                 && authorize(&key, home, &worker, &tag, expires, Instant::now())
             {
-                // Returning drops this code before the next connection can claim it.
                 return Ok(Request {
                     channel,
                     roster: listener.roster.clone(),

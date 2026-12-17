@@ -71,6 +71,17 @@ Add and focus each supported project type.
 Show [independent reviewer evidence](../crates/headless/tests/mcp.rs) with the reviewer and revision on a merge card. Acknowledging it grants no merge authority.
 Exercise setup/removal, per-project delivery and autonomy, worktree isolation, change preparation, forge/PR operations, batches, independent reviews, evidence, verification and after-merge actions.
 Default to autonomous execution within project and task grants. Where authorized, check, independently review when required, merge and deploy without another prompt. A task-specific request to review before merge overrides a standing grant. Withhold deployment permission and verify the release waits even after a successful merge.
+
+[Live desktop delivery](../crates/desktop/tests/live_run/delivery.rs) starts from a clean, committed task worktree. The Merge card shows the commit author and revision. Select Pull request to publish the detached commit on a task branch, Local merge for a clean fast-forward on this computer, or Batched pull request to group PRs by project. Pause and resume the batch in project settings. A failed check holds only its member. Check the local head and the PR again at merge and supply the verified SHA to GitHub. If an interruption leaves an external write uncertain, hold it for reconciliation without replaying it.
+
+Use GitHub device sign-in or explicitly choose an existing host login. For a key, provision the host with `gh auth login --with-token` before choosing that login. Orbist never accepts a token in a desktop request. Cancelling sign-in gives no authority to use cached credentials.
+
+Set standing grants separately for opening a PR, checking, reviewing, merging and deploying. **Ask first** requires a decision at each step. **Follow app** defaults to autonomous delivery within grants, as does **Run on its own**. A missing grant leaves a one-step action on the card. **Quick** requires Git diff checks and passing reported PR checks where applicable. **Default** adds independent review of the patch by another account. **Careful** also requires explicit merge approval. Request “review before merge” in the task or on its card to require both review and an explicit merge decision.
+
+**Own amount** sets an editable project cap in priced ledger units. At or above that cap, hold new runs and paid review. With no amount entered, hold until one is set. **Follow app** inherits the existing account allowance. **No limit** removes the project cap. Account availability still applies.
+
+After merge, keep the release waiting across restart until deployment is authorized. Opt in with a GitHub `workflow_dispatch` workflow at `.github/workflows/orbist-deploy.yml`. Dispatch it on a new tag pinned to the merged revision. Without a configured workflow the local merge stays held for deployment. The receipt confirms dispatch only.
+
 Replay schedule- and event-triggered automation, pause/resume, default-branch project rules and approval of the exact declared rule text, plus outside issue and PR intake. Settle each source, project and event ID once, even when the sender retries before the first delivery finishes. Return the original outcome on replay, including refusals when a rule was off. An interrupted delivery remains retryable after restart.
 Deduplicate issue and PR events by authenticated source, project and event ID across restarts. A retried event or delivery operation preserves its prior durable outcome or reports that it needs reconciliation.
 

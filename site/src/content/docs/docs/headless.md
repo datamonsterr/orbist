@@ -78,9 +78,20 @@ If the Linux service stops, inspect `systemctl --user status orbist.service` and
 
 ## Pair over Tailscale
 
-1. Connect both machines to the intended tailnet. In Devices, check the target identity and choose its role and [trust profile](../settings/).
-2. Copy the single-use join command to the intended machine. Its credential is scoped to that device and role. Keep it private.
-3. Confirm the pinned identity and applied settings before assigning work. If enrollment fails, request a fresh credential.
+Both machines must be on the same tailnet. Use the machine's Tailscale IP (`tailscale ip -4`) wherever the [LAN steps](#pair-over-a-lan) say `<LAN_IP>`.
+
+With a desktop, open Devices, check the target identity, choose its role and [trust profile](../settings/), and copy the single-use join command to the intended machine. Its credential is scoped to that device and role. Keep it private.
+
+Without a desktop (CLI only):
+
+1. On the worker, print its fingerprint: `orbist --headless remote-key --state DIR`.
+2. On the coordinator, bind to its Tailscale IP: `orbist --headless coordinator --node lan --name desk --bind <TAILSCALE_IP> --port <PORT> --pin box=<FINGERPRINT> --offer box=worker`.
+3. Copy the printed `offer box <TOKEN>` token to the worker and run the printed `join box:` line, for example `orbist --headless worker --node lan --name box --join -` (paste the token at the prompt), or save the token to a `chmod 600` file and pass `--join-file PATH`. Pass the coordinator's address as the printed line shows.
+4. Confirm the session. The worker prints `enrolled` once its first sync succeeds. The coordinator prints `session box: ok` for each completed session, or `session box: <error>` if one fails. If enrollment fails, request a fresh offer by restarting the coordinator with `--offer`.
+
+A worker refused with "device is already enrolled" has already used its offer. If it still has its saved `--state`, restart it with that same `--state` to resume. Otherwise [revoke it](#remove-or-replace-a-worker) first, then enroll it again.
+
+To let a headless host approve another computer's `request-desktop` without a Settings screen, run `orbist --headless allow-desktop FINGERPRINT --role worker` on that host (the coordinator must be running with its listener for other computers on).
 
 ## Pair over a LAN
 
@@ -92,6 +103,26 @@ Both sides pin each other's key fingerprint. The offer carries the coordinator's
 4. `--join TOKEN` still works but prints a warning: argv is visible to other local users and stored in shell history. The token is a single-use secret scoped to that device and role. Request a new offer if it leaks or expires.
 
 Adding an offer currently requires restarting the coordinator with the new `--offer`.
+
+## Submit work
+
+The headless CLI has no submit command. Submit tasks from the desktop app or through MCP.
+
+- Desktop app: connect the desktop to the coordinator (Settings, Devices), open the project and add the task there. Progress and results appear in the task view.
+- MCP: register `orbist --headless mcp --agent TASK --state DIR` as an MCP server in your coding agent's configuration, for example `{"mcpServers": {"orbist": {"command": "orbist", "args": ["--headless", "mcp", "--agent", "TASK", "--state", "DIR"]}}}`. The server talks to the running coordinator that owns `DIR` over its local socket. `task_create` creates a task and queues it, `task_assign` places it on a paired worker, and `crew_launch` starts a new run. Steer a run with `crew_steer`, and let the agent publish a progress report with `report_publish`. Read results with `task_status` or in the desktop task view.
+
+## Remove or replace a worker
+
+`forget-desktop FINGERPRINT` removes only a desktop key allowed with `allow-desktop`. It does not remove workers. Use `retire` for workers; each subcommand takes `--state DIR` (the coordinator's state) and the machine's node key, which for a paired worker is its `remote-key` fingerprint. `retire` opens the coordinator's store directly, so stop the coordinator first.
+
+- `retire preview NODE` shows what retiring would block or move.
+- `retire start NODE` runs the stages in order: drain, wait for runs, resolve dependencies, revoke trust, forget the machine. `--mode` is `wait-for-active-runs` (default, waits up to `--wait-secs`, default 3600), `fail-if-busy`, or `interrupt-and-stop`. `--keep-trust` skips revoking trust, `--keep-machine` keeps it listed, and `--dry-run` reports the stages without changing anything. Run it again to resume.
+- `retire status NODE` shows progress and `retire abort NODE` stops the retirement and resumes new work on the machine.
+- `retire emergency-revoke NODE --reason TEXT` revokes a lost or compromised machine at once, without draining its runs.
+
+After a restart, the coordinator trusts only the keys passed with `--pin`. Starting with `--offer NAME=...` but no `--pin NAME=...` fails with `missing --pin for NAME`. Dropping both leaves that worker's key out of the trusted list, so the coordinator no longer accepts its connections. Retire the machine in the store as well, so it stays removed.
+
+To enroll the same device again, restart the coordinator with a fresh `--offer NAME=worker` and the worker's `--pin`, then run the printed `join` line on the worker. Reuse the worker's `--state` to keep its key, or use a new `--state` and pin its new `remote-key` fingerprint.
 
 ### Troubleshooting remote and pinning
 

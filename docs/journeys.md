@@ -1,6 +1,6 @@
 # Failure and recovery journeys
 
-The original 35 additions across the 19 acceptance cases are active. The [edge tables](edge-cases/README.md) describe each setup and expected outcome.
+The Test index below lists the 35 original edge additions across 19 of the 24 acceptance cases (I01–I09, N01–N08, R01–R02); N09–N12 are covered in the Personal cloud priority section below, and N09–N13 are tracked in the [edge tables](edge-cases/README.md) (712 total edge cases across all 24 acceptance cases).
 
 Run the forge restart case with `heavy cargo test -p orbist-sim --test i04_delivery scope_forge_delivery_ids_by_origin`. A failing simulation can expose a missing simulator path. Check the corresponding entry point before attributing a failure to shipped code.
 

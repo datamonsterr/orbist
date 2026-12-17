@@ -1075,28 +1075,38 @@ fn route_launch(
 }
 
 fn apply_route_model(
+    home: &mut Coordinator,
+    run: &Run,
     native: &mut NativeLaunch,
     harness: Harness,
     decision: Option<execution::Decision>,
-) -> String {
+) -> Result<String, ReplicaError> {
     orbist_trace::skip!("The attempt stamp records the native model selection");
-    let mut model = String::new();
-    if let Some(route) = decision {
-        match harness {
-            Harness::Claude => native
-                .arguments
-                .extend(["--model".to_owned(), route.model.clone()]),
-            Harness::Codex => native.arguments.extend([
-                "-c".to_owned(),
-                format!("model={}", serde_json::Value::String(route.model.clone())),
-            ]),
-            _ => {}
+    let selected = match decision {
+        Some(route) => Some(route.model),
+        None if execution::routing_mode(&Journal(home))?
+            .as_deref()
+            .unwrap_or("Active")
+            == "Active" =>
+        {
+            super::routes::local_model(home, run)?
         }
-        if matches!(harness, Harness::Claude | Harness::Codex) {
-            model = route.model;
-        }
+        None => None,
+    };
+    let Some(model) = selected else {
+        return Ok(String::new());
+    };
+    match harness {
+        Harness::Claude => native
+            .arguments
+            .extend(["--model".to_owned(), model.clone()]),
+        Harness::Codex => native.arguments.extend([
+            "-c".to_owned(),
+            format!("model={}", serde_json::Value::String(model.clone())),
+        ]),
+        _ => return Ok(String::new()),
     }
-    model
+    Ok(model)
 }
 
 fn prepare(
@@ -1142,7 +1152,7 @@ fn prepare(
             return refuse(home, run, &reason).map(|()| None);
         }
     };
-    let model = apply_route_model(&mut native, harness, decision);
+    let model = apply_route_model(home, &run, &mut native, harness, decision)?;
     let mut instructions = launch.instructions;
     let scope = system1_scope(home, &task);
     let snapshot = execution::system1::active(&Journal(home), &scope, setup.data);

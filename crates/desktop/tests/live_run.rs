@@ -461,3 +461,52 @@ fn a_system_login_with_no_known_quota_still_has_a_meter_and_menu(cx: &mut TestAp
     home.settle();
     assert_eq!(workspace.login_mode("global"), "Pinned:system-claude");
 }
+
+#[test]
+fn only_active_overrides_the_native_model_for_an_ordinary_ask() {
+    use orbist_desktop::sources::ModelSource;
+    use orbist_engine::execution::{Model, refresh_models, select_model};
+
+    for mode in 0..3 {
+        let folder = tempfile::tempdir().expect("temporary home");
+        agent(
+            folder.path(),
+            r#"
+read line
+case " $* " in
+    *" --model local-model "*) model=local ;;
+    *) model=baseline ;;
+esac
+printf '{"type":"result","is_error":false,"session_id":"s1","result":"%s"}\n' "$model"
+"#,
+        );
+        let home = open(folder.path());
+        home.seed(|engine| {
+            let journal = &mut desktop::Journal(engine);
+            let model = Model {
+                name: "local-model".into(),
+                reasoning: None,
+                speed: None,
+            };
+            refresh_models(journal, Harness::Claude, std::slice::from_ref(&model))
+                .expect("list models");
+            select_model(journal, "system-claude", Harness::Claude, &model).expect("slot");
+        });
+        home.set_routing_mode(mode);
+        home.settle();
+        assert!(LiveWorkspace::new(Rc::clone(&home)).ask("global", "write the notes"));
+        home.settle();
+        let landed = settled(&home);
+        assert_eq!(
+            crew(&landed).note,
+            if mode == 0 { "local" } else { "baseline" }
+        );
+        assert_eq!(
+            home.models()
+                .route
+                .iter()
+                .any(|(name, value)| name == "Preview" && value.contains("local-model")),
+            mode == 1
+        );
+    }
+}

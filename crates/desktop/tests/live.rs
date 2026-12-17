@@ -577,7 +577,7 @@ fn account_allowance_reaches_the_status_bar_meter(cx: &mut TestAppContext) {
         (accounts[1].used, accounts[1].reset.as_deref()),
         (None, None)
     );
-    assert!(first.usage(7, 0).shortages.is_empty());
+    assert_eq!(first.usage(7, 0).shortages, []);
     let (shell, cx) = window(cx, &first);
     press(cx, "enter");
     assert_seen(cx, &["Claude quota 75% used"]);
@@ -607,7 +607,7 @@ fn a_late_read_cannot_undo_a_live_shortage(cx: &mut TestAppContext) {
     let first = home(folder.path());
     signed_in(&first, &[Harness::Claude]);
     first.seed(|engine| {
-        spend(&mut desktop::Journal(engine), "Claude-team", "spent", 250).expect("deplete")
+        spend(&mut desktop::Journal(engine), "Claude-team", "spent", 250).expect("deplete");
     });
     signed_in(&first, &[Harness::Claude]);
     assert_eq!(first.intelligence().accounts[0].used, Some(100));
@@ -624,9 +624,9 @@ fn a_late_read_cannot_undo_a_live_shortage(cx: &mut TestAppContext) {
     );
     first.seed(|engine| {
         orbist_engine::execution::mark_stale(&mut desktop::Journal(engine), "Claude-team")
-            .expect("stale")
+            .expect("stale");
     });
-    assert!(first.usage(7, 0).shortages.is_empty());
+    assert_eq!(first.usage(7, 0).shortages, []);
     first.seed(|engine| {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)

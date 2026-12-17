@@ -486,7 +486,7 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         Intent::Device(name, action) => sources.device_action(name, action.clone()),
         Intent::EndConnection(address) => sources.end_connection(address),
         Intent::ProviderMode(provider, one_active) => {
-            sources.set_provider_mode(provider, *one_active)
+            sources.set_provider_mode(provider, *one_active);
         }
         Intent::Refresh => sources.refresh_accounts(),
         Intent::SignIn(op) => state.settings_error = sources.account_sign_in(op.clone()).err(),

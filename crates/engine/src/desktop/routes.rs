@@ -25,6 +25,30 @@ pub fn latest_route(home: &mut Coordinator) -> Result<RouteDetails, ReplicaError
     Ok(Vec::new())
 }
 
+pub(super) fn local_model(
+    home: &Coordinator,
+    run: &super::Run,
+) -> Result<Option<String>, ReplicaError> {
+    orbist_trace::skip!(
+        "Reads the model slot for the already selected login without advancing rotation"
+    );
+    let harness = execution::harness_for(&run.provider);
+    if !matches!(
+        harness,
+        execution::Harness::Claude | execution::Harness::Codex
+    ) {
+        return Ok(None);
+    }
+    Ok(super::slots(home)?
+        .into_iter()
+        .filter(|slot| {
+            !slot.vanished && slot.harness == harness && !slot.model.name.trim().is_empty()
+        })
+        .filter(|slot| slot.name == run.account || slot.name == "mate")
+        .min_by_key(|slot| slot.name != run.account)
+        .map(|slot| slot.model.name))
+}
+
 pub fn route_details(home: &mut Coordinator, task: &str) -> Result<RouteDetails, ReplicaError> {
     orbist_trace::skip!(
         "Read-only explanation of task routing, including sensitive account labels"
@@ -100,24 +124,27 @@ pub fn route_details(home: &mut Coordinator, task: &str) -> Result<RouteDetails,
     if let Some(constraint) = wait.and_then(fleet::constraint) {
         details.push(("Constraint".into(), constraint.into()));
     }
+    if let Some((id, model)) = decision.and_then(|d| d.comparison) {
+        details.push(("Preview".into(), format!("{model} · {}", label(&id))));
+    } else if job.is_none()
+        && execution::routing_mode(&journal)?.as_deref() == Some("Preview")
+        && let Some(run) = &run
+        && let Some(model) = local_model(journal.0, run)?
+    {
+        details.push((
+            "Preview".into(),
+            format!("{model} · {}", label(&run.account)),
+        ));
+    }
     if let Some(job) = job {
         details.push(("Tier".into(), format!("{} · {}", job.level, job.stage)));
         if let Some(budget) = job.budget {
             details.push(("Budget".into(), budget.to_string()));
         }
     }
-    if let Some((id, model)) = decision.and_then(|d| d.comparison) {
-        details.push(("Preview".into(), format!("{model} · {}", label(&id))));
-    }
-    let long: bool = crate::journal::read(&journal, &format!("long-job/{task}"))?.unwrap_or(false);
     details.push((
         "Availability weighting".into(),
-        if long {
-            "Eligible with sufficient history"
-        } else {
-            "Off"
-        }
-        .into(),
+        weighting(&journal, task)?.into(),
     ));
     Ok(details)
 }
@@ -160,5 +187,15 @@ fn certainty(journal: &Journal<'_>, account: Option<&str>) -> Result<&'static st
         }
     } else {
         "Unknown"
+    })
+}
+
+fn weighting(journal: &Journal<'_>, task: &str) -> Result<&'static str, ReplicaError> {
+    orbist_trace::skip!("Read-only projection of the long-job flag");
+    let long: bool = journal::read(journal, &format!("long-job/{task}"))?.unwrap_or(false);
+    Ok(if long {
+        "Eligible with sufficient history"
+    } else {
+        "Off"
     })
 }

@@ -369,6 +369,9 @@ impl Approval {
                         && run.directory.display().to_string() == op.scope
                 });
         }
+        if op.data_version.is_empty() {
+            return false;
+        }
         let scope = orbist_protocol::local::Scope::Project {
             machine: home.identity().device_name.clone(),
             project: op.project.clone(),
@@ -424,9 +427,7 @@ pub fn approve_proxy(
     let Ok(snapshot) = execution::system1::read(&Journal(home), &scope) else {
         return Ok(false);
     };
-    let Some(version) = executable(server) else {
-        return Ok(false);
-    };
+    let version = executable(server).unwrap_or_default();
     let operation = Operation {
         actor: "local".into(),
         project: project.into(),

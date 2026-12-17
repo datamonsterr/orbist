@@ -2155,6 +2155,7 @@ impl Shell {
     }
 }
 
+#[allow(clippy::too_many_lines)]
 fn live_browser(shell: &Shell, page: &BrowserFrame, cx: &mut Context<Shell>) -> AnyElement {
     orbist_trace::skip!("Render only the selected task's private DOM");
     let Some(worker) = crew(shell)
@@ -2188,12 +2189,15 @@ fn live_browser(shell: &Shell, page: &BrowserFrame, cx: &mut Context<Shell>) -> 
             )),
         )
         .child(
-            chip("open", tr!("Open URL").into(), false).on_click(cx.listener(|shell, _, _, cx| {
-                shell.browser_action(
-                    Action::Open(shell.browser_field.read(cx).value().to_string()),
-                    cx,
-                );
-            })),
+            chip("open", tr!("Open URL").into(), false).on_click(cx.listener(
+                |shell, _, window, cx| {
+                    let url = shell.browser_field.read(cx).value().to_string();
+                    shell
+                        .browser_field
+                        .update(cx, |field, cx| field.set_value("", window, cx));
+                    shell.browser_action(Action::Open(url), cx);
+                },
+            )),
         );
     let held = page.held;
     if !page.address.is_empty() || held {

@@ -1,4 +1,6 @@
 mod cdp;
+#[cfg(all(unix, any(test, feature = "testing")))]
+mod fixture;
 #[cfg(test)]
 mod tests;
 
@@ -73,8 +75,12 @@ impl Sessions {
         key: String,
         action: Action,
     ) -> LocalReply {
-        orbist_trace::skip!("Service dispatch traces only the operation and outcome");
-        match self.apply(home, data, &TaskId(key), action) {
+        let polling = matches!(action, Action::Frame);
+        let result = self.apply(home, data, &TaskId(key), action);
+        if !polling {
+            orbist_trace::event!("browser.action","ok":result.is_ok());
+        }
+        match result {
             Ok(frame) => LocalReply::Output(json!(frame)),
             Err(_) => {
                 super::refused(&"Browser unavailable. Check Chromium, site grant and control.")
@@ -95,7 +101,12 @@ impl Sessions {
         let held = holder.as_ref() == Some(&viewer.node_key);
         match action {
             Action::Grant(url) => work::grant_site(home, task, &origin(&url).context("site")?)?,
-            Action::Revoke(site) => work::revoke_site(home, self, task, &site)?,
+            Action::Revoke(site) => {
+                work::revoke_site(home, self, task, &site)?;
+                if held && !self.0.contains_key(&task.0) {
+                    work::return_control(home, task, &viewer)?;
+                }
+            }
             Action::Open(url) => {
                 let site = origin(&url).context("site")?;
                 ensure!(
@@ -144,16 +155,18 @@ impl Sessions {
                 page.call("Input.insertText", json!({"text":text}))?;
             }
         }
-        let mut frame = if let Some(page) = self.0.get_mut(&task.0) {
+        let grants = work::browser_state(home, task)?.granted;
+        let mut frame = if let Some(page) = self
+            .0
+            .get_mut(&task.0)
+            .filter(|page| grants.contains(&page.site))
+        {
             page.snapshot(None)?
         } else {
             BrowserFrame::default()
         };
         frame.held = work::browser_holder(home, task)?.as_ref() == Some(&viewer.node_key);
-        frame.grants = work::browser_state(home, task)?
-            .granted
-            .into_iter()
-            .collect();
+        frame.grants = grants.into_iter().collect();
         Ok(frame)
     }
 

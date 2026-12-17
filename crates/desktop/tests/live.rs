@@ -1416,3 +1416,52 @@ fn live_devices_and_models_name_each_independent_hold(cx: &mut TestAppContext) {
         );
     }
 }
+
+#[gpui::test]
+fn live_task_browser_returns_control_to_the_agent(cx: &mut TestAppContext) {
+    use orbist_desktop::session::Stage;
+    use orbist_protocol::local::BrowserAction;
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let first = home(folder.path());
+    let workspace = LiveWorkspace::new(Rc::clone(&first));
+    assert!(workspace.ask("global", "Check mail"));
+    first.settle();
+    let task = work::tasks(&first.coordinator(), NavigationTarget::Global).expect("tasks")[0]
+        .id
+        .0
+        .clone();
+    let endpoint = first.service.browser_endpoint(task.clone());
+    let (shell, cx) = window(cx, &first);
+    if shell.read_with(cx, |shell, _| shell.session().in_first_run()) {
+        press(cx, "enter");
+    }
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.show_stage(Stage::Record(task.clone()), window, cx)
+        })
+    });
+    press(cx, "7");
+    assert_seen(cx, &["Grant site", "Open URL"]);
+    press(cx, &common::primary_key("l"));
+    type_into(cx, "https://example.test");
+    click(cx, "Grant site");
+    click(cx, "Open URL");
+    click(cx, "Take control");
+    click(cx, "Name");
+    press(cx, &common::primary_key("l"));
+    type_into(cx, "captain");
+    click(cx, "Type into page");
+    click(cx, "Return control");
+    assert_seen(cx, &["Take control"]);
+    let page = first
+        .browser(&task, BrowserAction::AgentInput("continued".into()))
+        .expect("live service")
+        .expect("agent input");
+    assert!(!page.held);
+    click(cx, "Revoke site");
+    assert!(!common::seen(cx, "Take control"));
+    assert_eq!(
+        endpoint.join().expect("CDP endpoint"),
+        ["captain", "continued"]
+    );
+}

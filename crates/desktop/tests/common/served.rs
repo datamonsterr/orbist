@@ -9,7 +9,7 @@ use orbist_headless::testing::Embedded;
 
 pub struct Served {
     home: Rc<Home>,
-    service: Embedded,
+    pub service: Embedded,
 }
 
 impl Served {

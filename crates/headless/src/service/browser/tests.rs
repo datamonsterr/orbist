@@ -1,44 +1,9 @@
 #![cfg(unix)]
 use super::super::tests::{call, open};
+use super::fixture::{SITE, endpoint};
 use super::*;
 use orbist_protocol::{Command, LocalRequest};
-use std::{
-    io::{BufRead, BufReader, Write},
-    os::unix::net::UnixStream,
-};
-
-const SITE: &str = "https://example.test";
-
-fn endpoint(mut stream: UnixStream) -> Vec<String> {
-    let mut typed = vec![];
-    let mut password = false;
-    for command in BufReader::new(stream.try_clone().unwrap()).split(0) {
-        let message: serde_json::Value = serde_json::from_slice(&command.unwrap()).unwrap();
-        let result = match message["method"].as_str().unwrap() {
-            "Page.navigate" => json!({}),
-            "Page.getFrameTree" => json!({"frameTree":{"frame":{"id":"f","url":SITE}}}),
-            "Page.createIsolatedWorld" => json!({"executionContextId":1}),
-            "Runtime.evaluate" => {
-                let expression = message["params"]["expression"].as_str().unwrap();
-                if expression.contains("nodes[1]") {
-                    password = true;
-                }
-                if expression.contains("nodes[0]") {
-                    password = false;
-                }
-                json!({"result":{"value":{"text":"Mail","address":SITE,"controls":["Name","Password"],"held":false,"password":password,"grants":[]}}})
-            }
-            "Input.insertText" => {
-                typed.push(message["params"]["text"].as_str().unwrap().to_owned());
-                json!({})
-            }
-            _ => unreachable!(),
-        };
-        serde_json::to_writer(&mut stream, &json!({"id":message["id"],"result":result})).unwrap();
-        stream.write_all(&[0]).unwrap();
-    }
-    typed
-}
+use std::os::unix::net::UnixStream;
 
 #[test]
 fn task_browser_handoff_and_private_sign_in() {

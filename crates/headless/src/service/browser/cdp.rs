@@ -164,12 +164,13 @@ impl Chrome {
         Ok(serde_json::from_value(result["result"]["value"].clone())?)
     }
 
-    #[cfg(test)]
+    #[cfg(all(unix, any(test, feature = "testing")))]
     pub fn fake(
         site: &str,
         input: impl Write + Send + 'static,
         output: impl Read + Send + 'static,
     ) -> Self {
+        orbist_trace::skip!("Test sessions use an injected byte stream");
         Self {
             site: site.into(),
             input: Box::new(input),

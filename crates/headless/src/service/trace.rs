@@ -91,6 +91,7 @@ macro_rules! operation_only {
             | Request::CancelAccountSignIn { .. }
             | Request::StartForgeSignIn { .. }
             | Request::CancelForgeSignIn { .. }
+            | Request::Deliver { .. }
             | Request::DisconnectForge { .. }
             | Request::ConfigureIntegration { .. }
             | Request::CheckIntegration { .. }

@@ -56,12 +56,23 @@ pub(super) fn placement(view: &View, id: u64, cx: &mut Context<Shell>) -> Vec<An
         (tr!("This computer").to_owned(), Placement::Here),
     ];
     let now = fleet_time();
-    choices.extend(
-        view.workers
-            .iter()
-            .filter(|w| w.projects.contains(&id) && worker_exclusions(w, now).is_empty())
-            .map(|w| (w.name.clone(), Placement::Worker(w.id.clone()))),
-    );
+    let mut exclusions = Vec::new();
+    for worker in &view.workers {
+        let reasons = worker_exclusions(worker, now);
+        let reason = if let Some(reason) = reasons.first() {
+            rust_i18n::t!(*reason).into_owned()
+        } else if !worker.projects.contains(&id) {
+            tr!("Approve a Git project and provider on the worker.").to_owned()
+        } else {
+            choices.push((worker.name.clone(), Placement::Worker(worker.id.clone())));
+            continue;
+        };
+        exclusions.push(
+            row(format!("{} · {reason}", worker.name))
+                .child(titled(worker.name.clone(), reason))
+                .into_any_element(),
+        );
+    }
     let selected = choices.iter().position(|(_, p)| *p == project.placement);
     let hint = if let Placement::Worker(worker) = &project.placement
         && selected.is_none()
@@ -93,6 +104,7 @@ pub(super) fn placement(view: &View, id: u64, cx: &mut Context<Shell>) -> Vec<An
             ))
             .into_any_element(),
     );
+    rows.extend(exclusions);
     rows
 }
 

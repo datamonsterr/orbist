@@ -144,7 +144,7 @@ jobs:
   platform:
     needs: scope
     if: needs.scope.outputs.run_platform == 'true'
-    runs-on: ${{ matrix.os == 'macos-15' && 'macos-15' || 'windows-2025' }}
+    runs-on: ${{ matrix.os != 'macos-15' && 'windows-2025' || (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'blacksmith-12vcpu-macos-15' || 'macos-15' }}
     timeout-minutes: 45
     strategy:
       fail-fast: false

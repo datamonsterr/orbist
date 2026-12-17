@@ -87,7 +87,7 @@ Expected elapsed times below use that warm baseline, excluding queueing. Scope a
 | Linux core / app | ubuntu-24.04 | 4m09 / 4m07 | 0 |
 | Boundary-only build / boundary | ubuntu-24.04 | 3m12 / 3m35 | 0 |
 | Model three voters / two machines / witness + equal | ubuntu-24.04 | 3m34 / 2m44 / 3m14 | 0 |
-| Platform core / app | macos-15 | 3m51 / 3m44 | 0 |
+| Platform core / app | blacksmith-12vcpu-macos-15 (forks: macos-15) | hosted 4m30–6m48 / 4m12–4m42 | ~3–4 |
 | Platform core / app / fleet | windows-2025 | 4m02 / 3m27 / 3m10 | 0 |
 | Windows desktop | windows-2025 | 3m25 | 0 |
 | Shared journey and boundary build | blacksmith-16vcpu-ubuntu-2404 | 2–3m | 2–3 |

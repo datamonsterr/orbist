@@ -308,6 +308,9 @@ impl Service {
         if self.swept.elapsed() >= SWEEP_EVERY {
             self.swept = Instant::now();
             crate::system1::sweep(&self.data);
+            if orbist_net::system_socket().is_some() {
+                settings::probe_discovery(home);
+            }
         }
         if let Err(reason) = self.cloud.poll_inventory(home, &self.data) {
             orbist_trace::event!("inventory.paused");

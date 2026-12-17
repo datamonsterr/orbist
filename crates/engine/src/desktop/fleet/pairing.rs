@@ -126,8 +126,11 @@ pub fn authorize(
         paired_node: None,
         token_file: Some(token_path),
     };
-    super::commit(home, journal::put(PAIRING_KEY, &record).map_err(super::text)?)
-        .map_err(super::text)?;
+    super::commit(
+        home,
+        journal::put(PAIRING_KEY.to_owned(), &record).map_err(super::text)?,
+    )
+    .map_err(super::text)?;
     orbist_trace::event!("fleet.device_authorized", "device": device_name);
     Ok(PairingView {
         offer_id: offer_hex,
@@ -151,7 +154,7 @@ pub fn cancel(home: &mut Coordinator, offer_id: &str) -> Result<(), String> {
     let _ = home.revoke_offer(&record.offer_id);
     remove_token_file(record.token_file.take().as_deref());
     orbist_trace::event!("fleet.pairing_cancelled");
-    super::commit(home, journal::delete(PAIRING_KEY)).map_err(super::text)
+    super::commit(home, journal::delete(PAIRING_KEY.to_owned())).map_err(super::text)
 }
 
 pub fn revoke(home: &mut Coordinator, target: &str) -> Result<(), String> {
@@ -168,8 +171,11 @@ pub fn revoke(home: &mut Coordinator, target: &str) -> Result<(), String> {
     if let Some(ref mut rec) = record {
         remove_token_file(rec.token_file.take().as_deref());
         rec.revoked = true;
-        super::commit(home, journal::put(PAIRING_KEY, rec).map_err(super::text)?)
-            .map_err(super::text)?;
+        super::commit(
+            home,
+            journal::put(PAIRING_KEY.to_owned(), rec).map_err(super::text)?,
+        )
+        .map_err(super::text)?;
     }
     orbist_trace::event!("fleet.pairing_revoked");
     Ok(())

@@ -307,6 +307,20 @@ pub(crate) fn placement(
     Ok(())
 }
 
+pub(crate) fn read_history(
+    home: &orbist_fleet::Coordinator,
+    node: &NodeKey,
+    now: u64,
+) -> Result<History, ReplicaError> {
+    orbist_trace::skip!("Read-only history load from coordinator journal");
+    let mut state: History = journal::get(home, &format!("health/{}", node.0))?.unwrap_or_default();
+    state.stale = state.disconnected
+        || state
+            .last_contact()
+            .is_none_or(|t| now < t || now - t > TELEMETRY_FRESH_SECS);
+    Ok(state)
+}
+
 #[derive(Debug, Clone, Copy)]
 #[allow(clippy::struct_excessive_bools)]
 pub struct CacheEntry {

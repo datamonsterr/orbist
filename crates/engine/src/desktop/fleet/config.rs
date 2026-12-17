@@ -445,10 +445,10 @@ pub fn machine_configuration(
         .map(|(_, profiles, _, _)| profiles.to_vec())
         .unwrap_or_default();
     let local_logins: Vec<_> = if node == home.identity().node_key {
-        crate::execution::logins(&super::Journal(home))
+        crate::journal::list::<crate::execution::Login>(home, "login/")
             .unwrap_or_default()
             .into_iter()
-            .map(|login| format!("{} ({})", login.identity, login.harness.as_str()))
+            .map(|login| format!("{} ({})", login.account, login.provider))
             .collect()
     } else {
         Vec::new()
@@ -493,7 +493,7 @@ pub fn machine_configuration(
             let (value, source) = match key {
                 "Harness" => {
                     if let Some(p) = worker_profiles.first() {
-                        (p.harness.clone(), "worker report".to_owned())
+                        (p.driver.clone(), "worker report".to_owned())
                     } else if !discovered_drivers.is_empty() {
                         (discovered_drivers.join(", "), "driver probe".to_owned())
                     } else {

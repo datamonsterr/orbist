@@ -936,6 +936,10 @@ fn device_control(
         (DeviceControl::Restart, ControlState::Failed(reason)) => {
             fleet::DeviceControlView::RestartFailed { reason }
         }
+        (
+            DeviceControl::Reclaim { .. } | DeviceControl::LimitConcurrency { .. },
+            _,
+        ) => return None,
     })
 }
 
@@ -998,8 +1002,7 @@ fn device_views(home: &Coordinator, now: u64) -> Result<Vec<fleet::DeviceView>, 
             }
         });
         let cfg = config::machine_configuration(home, &node.0)?;
-        let health_history = crate::health::Device::authorized(node, std::slice::from_ref(node))
-            .and_then(|device| device.history(&Journal(home), now / 1000).ok());
+        let health_history = crate::health::read_history(home, node, now / 1000).ok();
         let last_verified_ms = health_history
             .as_ref()
             .and_then(|history| history.last_contact())

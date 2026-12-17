@@ -406,6 +406,92 @@ fn work_request(home: &mut Coordinator, data: &Path, request: LocalRequest) -> L
     )
 }
 
+pub(crate) fn probe_discovery(home: &mut Coordinator) {
+    orbist_trace::skip!("Best-effort Tailscale and LAN peer discovery without auto-trust");
+    let local_node = home.identity().node_key.clone();
+    let now = home.now();
+    if orbist_net::system_socket().is_some()
+        && let Ok(peers) = std::thread::spawn(|| {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .ok()
+                .and_then(|rt| {
+                    rt.block_on(async {
+                        tokio::time::timeout(
+                            std::time::Duration::from_millis(350),
+                            orbist_net::LocalApi::system().peers(),
+                        )
+                        .await
+                        .ok()
+                        .and_then(Result::ok)
+                    })
+                })
+        })
+        .join()
+        .ok()
+        .flatten()
+    {
+        for peer in peers {
+            if peer.identity.node_key == local_node {
+                continue;
+            }
+            let paired = home
+                .status(&peer.identity.node_key, now)
+                .is_some_and(|status| status.liveness != orbist_fleet::Liveness::Revoked);
+            home.report_discovered(orbist_protocol::fleet::DiscoveredDevice {
+                node: peer.identity.node_key,
+                name: peer.identity.device_name,
+                address: peer.address.to_string(),
+                transport: "Tailscale".to_owned(),
+                paired,
+            });
+        }
+    }
+    if let Ok(daemon) = mdns_sd::ServiceDaemon::new()
+        && let Ok(receiver) = daemon.browse("_orbist._tcp.local.")
+    {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(120);
+        while let Some(wait) = deadline.checked_duration_since(std::time::Instant::now()) {
+            let Ok(event) = receiver.recv_timeout(wait) else {
+                break;
+            };
+            if let mdns_sd::ServiceEvent::ServiceResolved(info) = event {
+                let fullname = info.get_fullname().to_owned();
+                let address = info
+                    .get_addresses()
+                    .iter()
+                    .next()
+                    .map(|ip| format!("{ip}:{}", info.get_port()))
+                    .unwrap_or_default();
+                if address.is_empty() {
+                    continue;
+                }
+                let name = info
+                    .get_hostname()
+                    .trim_end_matches('.')
+                    .to_owned();
+                let node = NodeKey(fullname);
+                if node == local_node {
+                    continue;
+                }
+                let paired = home
+                    .status(&node, now)
+                    .is_some_and(|status| status.liveness != orbist_fleet::Liveness::Revoked);
+                home.report_discovered(orbist_protocol::fleet::DiscoveredDevice {
+                    node,
+                    name,
+                    address,
+                    transport: "LAN".to_owned(),
+                    paired,
+                });
+            }
+        }
+        let _ = daemon.stop_browse("_orbist._tcp.local.");
+        let _ = daemon.shutdown();
+    }
+}
+
 fn fleet_reply(
     home: &mut Coordinator,
     data: &Path,
@@ -415,6 +501,7 @@ fn fleet_reply(
     let now_ms = crate::view::millis();
     match request {
         LocalRequest::DiscoverDevices => {
+            probe_discovery(home);
             orbist_trace::event!("device.discovered_listed");
             Some(LocalReply::DiscoveredDevices(home.discovered().to_vec()))
         }

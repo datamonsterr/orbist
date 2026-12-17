@@ -1235,9 +1235,10 @@ fn media_providers_configure_directly_without_an_account_and_withdraw(cx: &mut T
     assert_eq!(models.image_uses, 1);
     assert!(models.image_active);
 
-    click(cx, "Web search: Withdraw");
-    tick(&shell, cx, &first);
     click(cx, "Image generation: Withdraw");
+    tick(&shell, cx, &first);
+    assert_eq!(first.models().image, "Withdrawn", "image withdrawal");
+    click(cx, "Web search: Withdraw");
     tick(&shell, cx, &first);
 
     let withdrawn = first.models();

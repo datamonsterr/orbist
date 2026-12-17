@@ -455,7 +455,10 @@ esac
             ),
             LocalReply::Done
         );
-        assert!(work::integration_actions(&home).unwrap().is_empty());
+        assert_eq!(
+            work::integration_actions(&home).unwrap(),
+            Vec::<String>::new()
+        );
         assert!(matches!(
             call(&mut home, &mut service, invoke(true)),
             LocalReply::Refused { .. }

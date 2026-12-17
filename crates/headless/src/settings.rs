@@ -361,6 +361,7 @@ fn change_device_address(home: &mut Coordinator, target: &str, address: &str) ->
     Ok(())
 }
 
+#[allow(clippy::too_many_lines)]
 pub(crate) fn answer(
     home: &mut Coordinator,
     data: &std::path::Path,

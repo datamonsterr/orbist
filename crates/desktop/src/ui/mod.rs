@@ -4,6 +4,7 @@ mod card_parts;
 mod cards;
 mod chrome;
 mod common;
+mod dictation;
 mod draw;
 mod figures;
 mod first_run;
@@ -192,6 +193,7 @@ impl Default for Views {
 
 pub struct Shell {
     talk: voice::Talk,
+    dictation: dictation::Dictation,
     updates: updates::Updates,
     views: Views,
     workspace: Rc<dyn Workspace>,
@@ -333,6 +335,7 @@ impl Shell {
         let (session, resumed) = restored(workspace.as_ref(), &composer, window, cx);
         let mut shell = Self {
             talk: voice::Talk::default(),
+            dictation: dictation::Dictation::new(window, cx),
             updates: updates::Updates::default(),
             views: Views::default(),
             keymap: workspace.keymap(),
@@ -446,7 +449,10 @@ impl Shell {
                 self.deck.select(&cards, position);
                 self.load_reply(window, cx);
             }
-            Overlay::Settings => self.pages.tab = SettingsTab::General,
+            Overlay::Settings => {
+                self.fill_dictation(window, cx);
+                self.pages.tab = SettingsTab::General;
+            }
             Overlay::TaskDetail(_) => {}
         }
         orbist_trace::event!(

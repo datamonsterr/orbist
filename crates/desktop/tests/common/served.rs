@@ -21,6 +21,13 @@ impl Served {
         Self { home, service }
     }
 
+    #[cfg(target_os = "linux")]
+    #[allow(dead_code)]
+    pub fn before_sleep(&self) {
+        assert!(self.service.before_sleep());
+        self.home.settle();
+    }
+
     pub fn seed<T: Send + 'static>(
         &self,
         job: impl FnOnce(&mut Coordinator) -> T + Send + 'static,

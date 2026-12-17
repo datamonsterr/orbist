@@ -591,7 +591,7 @@ fn account_allowance_reaches_the_status_bar_meter(cx: &mut TestAppContext) {
     );
     assert_eq!(claude.method, "Subscription");
     assert_eq!(claude.version, "2");
-    assert!(!claude.machines.is_empty());
+    assert_eq!(claude.machines, ["embedded"]);
     let as_of = first.intelligence().as_of;
     assert!(as_of.ends_with(" UTC"));
     click(cx, "Refresh");

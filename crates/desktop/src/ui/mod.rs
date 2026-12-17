@@ -1565,12 +1565,11 @@ impl Shell {
                     .integrations()
                     .into_iter()
                     .find(|row| row.name == *name)
-                    .map(|row| match row.server {
+                    .map_or_default(|row| match row.server {
                         crate::sources::Server::Addressed { url } => url,
                         crate::sources::Server::Coordinator { command, .. } => command,
                         _ => String::new(),
-                    })
-                    .unwrap_or_default();
+                    });
                 self.forms
                     .mcp_name
                     .update(cx, |input, cx| input.set_value(name.clone(), window, cx));
@@ -1641,6 +1640,7 @@ impl Shell {
         true
     }
 
+    #[allow(clippy::too_many_lines)]
     pub(crate) fn run_setting(
         &mut self,
         intent: &Intent,

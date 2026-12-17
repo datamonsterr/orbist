@@ -1132,8 +1132,7 @@ impl ModelSource for Home {
             .accounts()
             .into_iter()
             .find(|a| a.first_mate)
-            .map(|a| a.sign_in.identity)
-            .unwrap_or_default();
+            .map_or_default(|a| a.sign_in.identity);
         let skills = {
             let home = self.coordinator();
             let target = report(work::selected(&home, "local"), "read selection")

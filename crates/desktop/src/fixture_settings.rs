@@ -1003,7 +1003,7 @@ impl ModelSource for FixtureSettings {
         let mut board = self.models.borrow_mut();
         match kind {
             orbist_protocol::MediaKind::Search => {
-                board.web_search = name.to_owned();
+                name.clone_into(&mut board.web_search);
                 board.web_search_active = true;
             }
             orbist_protocol::MediaKind::Image => {
@@ -1023,11 +1023,11 @@ impl ModelSource for FixtureSettings {
         let mut board = self.models.borrow_mut();
         match kind {
             orbist_protocol::MediaKind::Search => {
-                board.web_search = "Withdrawn".to_owned();
+                "Withdrawn".clone_into(&mut board.web_search);
                 board.web_search_active = false;
             }
             orbist_protocol::MediaKind::Image => {
-                board.image = "Withdrawn".to_owned();
+                "Withdrawn".clone_into(&mut board.image);
                 board.image_active = false;
             }
         }

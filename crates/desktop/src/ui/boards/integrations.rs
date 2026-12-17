@@ -103,6 +103,7 @@ fn entries(integration: &Integration, cx: &mut Context<Shell>) -> Vec<AnyElement
     .into()
 }
 
+#[allow(clippy::too_many_lines)]
 fn summary(integration: &Integration, state: &PageState, cx: &mut Context<Shell>) -> AnyElement {
     orbist_trace::skip!("Renders integration controls without recording tool metadata");
     let name = integration.name.clone();
@@ -210,6 +211,7 @@ fn summary(integration: &Integration, state: &PageState, cx: &mut Context<Shell>
         .into_any_element()
 }
 
+#[allow(clippy::too_many_lines)]
 fn details(shell: &Shell, integration: &Integration, cx: &mut Context<Shell>) -> AnyElement {
     orbist_trace::skip!("Renders integration controls without recording tool metadata");
     let name = integration.name.clone();
@@ -384,8 +386,7 @@ fn connected(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> AnyEl
 fn unavailable(name: &str, board: &ForgeBoard) -> Option<&'static str> {
     orbist_trace::skip!("Pure tile availability lookup");
     match name {
-        "MCP server" if board.remote => Some(tr!("Connect on the host computer")),
-        "GitHub" if board.remote => Some(tr!("Connect on the host computer")),
+        "MCP server" | "GitHub" if board.remote => Some(tr!("Connect on the host computer")),
         "GitHub" if board.connected.is_some() => Some(tr!("Connected")),
         "GitLab" => Some(tr!("No device sign-in")),
         "GitHub Enterprise" => Some(tr!("Needs a server address")),

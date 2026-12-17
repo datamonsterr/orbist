@@ -165,6 +165,7 @@ fn export_retain_and_reset_require_explicit_scope_and_confirmation() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn heavy_allowlist_hooks_service_report_and_scoped_process_check() {
     use orbist_engine::desktop::HostProcesses;
     use orbist_fleet::{Identity, Job, Processes, register_job};
@@ -301,19 +302,19 @@ fn heavy_allowlist_hooks_service_report_and_scoped_process_check() {
     };
     assert_eq!(cleaned["terminated"], json!([target_pid]));
     assert_eq!(cleaned["unresolved"], json!([]));
-    let LocalReply::Output(stale) = client.call(&LocalRequest::CheckProcess {
+    let LocalReply::Output(recycled) = client.call(&LocalRequest::CheckProcess {
         scope: "scope-a".into(),
         pid: reused_pid,
     }) else {
         panic!("expected stale process report")
     };
-    assert_eq!(stale["unresolved"], json!([reused_pid]));
+    assert_eq!(recycled["unresolved"], json!([reused_pid]));
 
-    let _ = target_child.wait();
+    target_child.wait().ok();
     assert!(reused_child.try_wait().unwrap().is_none());
     assert!(other_child.try_wait().unwrap().is_none());
-    let _ = reused_child.kill();
-    let _ = reused_child.wait();
-    let _ = other_child.kill();
-    let _ = other_child.wait();
+    reused_child.kill().ok();
+    reused_child.wait().ok();
+    other_child.kill().ok();
+    other_child.wait().ok();
 }

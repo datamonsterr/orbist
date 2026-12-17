@@ -145,7 +145,7 @@ fn main() -> ExitCode {
         return code;
     }
     if raw.get(1).is_some_and(|arg| arg == "worker") {
-        return orbist_headless::start(&[], raw);
+        return orbist_headless::start(&["--headless"], raw);
     }
     if let Some(index) = orbist_headless::headless_command(&mut raw) {
         if ["request-desktop", "allow-desktop", "forget-desktop"]

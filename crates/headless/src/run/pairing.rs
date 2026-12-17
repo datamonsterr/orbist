@@ -45,7 +45,7 @@ pub(super) async fn listen(
     Ok(Some(Listener { tls, roster }))
 }
 
-fn advertise(address: SocketAddr, secret: &[u8; 16]) -> io::Result<()> {
+fn advertise(address: SocketAddr, secret: [u8; 16]) -> io::Result<()> {
     orbist_trace::skip!("The terminal invitation must stay out of diagnostic logs");
     let mut payload = secret.to_vec();
     payload.extend(address.port().to_be_bytes());
@@ -113,7 +113,7 @@ pub(super) async fn next(listener: Option<&Listener>) -> Result<Request, RunErro
         getrandom::fill(&mut secret).map_err(io::Error::other)?;
         let key = hmac::Key::new(hmac::HMAC_SHA256, &secret);
         let expires = Instant::now() + OFFER_LIFETIME;
-        advertise(listener.tls.local_address(), &secret)?;
+        advertise(listener.tls.local_address(), secret)?;
         while let Ok(accepted) = timeout_at(expires, listener.tls.accept_unverified()).await {
             let Ok(mut channel) = accepted else { continue };
             let worker = channel.peer().node_key.0.clone();
@@ -149,7 +149,7 @@ impl Request {
         self.roster
             .trust(pin.0.clone(), remote::keyed(&pin.0, &name));
         orbist_trace::event!("pairing.offer_issued", "device": name.as_str());
-        let bytes = serde_json::to_vec(&offer)?;
+        let bytes = serde_json::to_vec(&offer).map_err(io::Error::other)?;
         tokio::spawn(async move {
             if !matches!(
                 timeout(EXCHANGE, self.channel.send(bytes)).await,
@@ -171,12 +171,12 @@ pub(super) async fn resolve(node: &mut NodeArgs, input: &str) -> Result<PairingO
     let payload = URL_SAFE_NO_PAD.decode(code).map_err(|_| invalid())?;
     let (secret, endpoint) = payload.split_at_checked(16).ok_or_else(invalid)?;
     let [hi, lo, octets @ ..] = endpoint else {
-        return Err(invalid());
+        return Err(invalid().into());
     };
     let ip = match octets.len() {
         4 => IpAddr::from(<[u8; 4]>::try_from(octets).map_err(|_| invalid())?),
         16 => IpAddr::from(<[u8; 16]>::try_from(octets).map_err(|_| invalid())?),
-        _ => return Err(invalid()),
+        _ => return Err(invalid().into()),
     };
     let address = SocketAddr::new(ip, u16::from_be_bytes([*hi, *lo]));
     let key = hmac::Key::new(hmac::HMAC_SHA256, secret);

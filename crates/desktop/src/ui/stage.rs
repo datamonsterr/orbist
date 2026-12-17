@@ -504,6 +504,7 @@ fn composer(shell: &Shell, asking: Option<Provider>, cx: &mut Context<Shell>) ->
                 .child(Input::new(&shell.composer).appearance(false)),
         )
         .child(shell.talk_control(cx))
+        .child(shell.dictation.control(cx))
         .into_any_element()
 }
 

@@ -66,11 +66,11 @@ impl Sim {
         let interrupted = ["partition mid-copy", "disk full"]
             .iter()
             .any(|point| self.world.service.crashed_at([&home, device], point));
-        for (index, chunk) in chunks.iter().enumerate() {
+        for (index, chunk) in chunks.enumerate() {
             if interrupted && index > 0 {
                 return Ok(());
             }
-            let mut sent = chunk.clone();
+            let mut sent = chunk.map_err(|_| FAILED)?;
             if fault.as_deref() == Some("corrupt chunk") {
                 sent.reverse();
             }

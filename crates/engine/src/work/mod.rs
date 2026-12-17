@@ -1,5 +1,5 @@
 mod advice;
-mod artifacts;
+pub mod artifacts;
 mod automation;
 mod browsers;
 mod cards;

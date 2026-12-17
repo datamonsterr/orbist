@@ -88,7 +88,7 @@ SUITES = {
             n05_failover n06_window n09_personal_cloud packaged settings_boards verdict_fixes j12_walk
         """,
         "orbist-headless": """
-            lib:orbist_headless bin:orbist-headless enrollment fleet_status inherited_home
+            lib:orbist_headless bin:orbist-headless context_api enrollment fleet_status inherited_home
             n02_enrollment n02_personal_cloud remote debug_trace i06_system1 local_api mcp
             n03_personal_cloud n03_system1 n06_recovery n07_system1 n10_production_cloud phone
             proxy_isolation rollout settings_api update

@@ -1029,10 +1029,12 @@ pub fn view(
                 item.source, item.target, item.applied_revision, item.desired_revision
             );
             if let Some(limit) = &item.policy_limit {
-                detail.push_str(&format!(" · {limit}"));
+                detail.push_str(" · ");
+                detail.push_str(limit);
             }
             if item.pending {
-                detail.push_str(&format!(" · {}", tr!("Pending")));
+                detail.push_str(" · ");
+                detail.push_str(&tr!("Pending"));
             }
             let mut line = row(format!("{}: {}: {}", config.node.0, item.key, item.value))
                 .child(titled(format!("{} · {}", item.key, item.value), detail));

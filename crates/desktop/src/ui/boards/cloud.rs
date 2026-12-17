@@ -1463,7 +1463,8 @@ fn session_card(
             parts.extend(session.step_details.iter().map(|detail| {
                 let mut line = format!("{} · {}", detail.label, detail.status);
                 if let Some(blocker) = &detail.blocker {
-                    line.push_str(&format!(" · {blocker}"));
+                    line.push_str(" · ");
+                    line.push_str(blocker);
                 }
                 text(line)
             }));

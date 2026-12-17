@@ -56,9 +56,14 @@ impl AppearanceSource for Home {
     }
 
     fn voice(&self) -> Voice {
+        orbist_trace::skip!("Read saved sound preferences and installed model presence");
         let prefs = self.prefs.borrow();
         Voice {
-            download: Download::Ready,
+            download: if self.folder.join("ggml-tiny.bin").is_file() {
+                Download::Ready
+            } else {
+                Download::Missing
+            },
             muted: prefs.muted,
             music: prefs.music,
             volume: prefs.volume,

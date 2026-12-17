@@ -364,6 +364,7 @@ impl GlobalOverlay {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Download {
+    Missing,
     Running(u8),
     Failed { at: u8, reason: String },
     Ready,
@@ -399,16 +400,15 @@ impl Voice {
 
     #[must_use]
     pub fn chime(&self) -> u8 {
-        if self.muted || self.download != Download::Ready {
-            0
-        } else {
-            self.volume
-        }
+        orbist_trace::skip!("Notices use system audio independently of the speech model");
+        if self.muted { 0 } else { self.volume }
     }
 
     #[must_use]
     pub fn notice(&self) -> String {
+        orbist_trace::skip!("Static model progress labels contain no recording data");
         match &self.download {
+            Download::Missing => "Whisper Tiny · 78 MB".to_owned(),
             Download::Running(at) => format!("Downloading voice model, {at}%"),
             Download::Failed { at, reason } => {
                 format!("Voice model stopped at {at}%: {reason}")

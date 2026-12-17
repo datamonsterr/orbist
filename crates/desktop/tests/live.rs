@@ -386,6 +386,34 @@ fn the_commit_identity_comes_from_the_engine() {
 }
 
 #[test]
+fn offline_skills_and_bundled_runbooks_are_live() {
+    let folder = tempfile::tempdir().expect("temporary folder");
+    let first = home(folder.path());
+    assert!(first.models().skills.contains("orbist-config (BuiltIn)"));
+    let book = first
+        .runbooks()
+        .into_iter()
+        .find(|b| !b.yours)
+        .expect("built-in");
+    first.toggle_runbook(&book.name);
+    first.settle();
+    assert!(
+        first
+            .runbooks()
+            .iter()
+            .any(|b| b.name == book.name && b.on != book.on)
+    );
+    first.copy_runbook(&book.name);
+    first.settle();
+    assert!(
+        first
+            .runbooks()
+            .iter()
+            .any(|b| b.yours && b.name == format!("My {}", book.name) && b.hint == book.hint)
+    );
+}
+
+#[test]
 fn a_runbook_proposal_is_shown_and_approved_or_dismissed() {
     let folder = tempfile::tempdir().expect("a temporary folder");
     let first = home(folder.path());
@@ -424,7 +452,7 @@ fn a_runbook_proposal_is_shown_and_approved_or_dismissed() {
     first.dismiss_proposal();
     first.settle();
     assert_eq!(first.proposal(), None);
-    assert_eq!(first.runbooks().len(), 1);
+    assert_eq!(first.runbooks().iter().filter(|book| book.yours).count(), 1);
 }
 
 #[test]

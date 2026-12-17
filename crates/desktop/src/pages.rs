@@ -137,6 +137,7 @@ pub enum Intent {
     MovePanel(String, bool, bool),
     RemovePanel(String),
     ResetPanels,
+    CopyRunbook(String),
     ToggleRunbook(String),
     ApproveProposal,
     ApproveWording(String),
@@ -334,6 +335,7 @@ fn command(intent: &Intent, sources: &dyn SettingsSources) {
         Intent::ResetPanels => sources.reset_panels(),
         Intent::MovePanel(name, right, bottom) => sources.move_panel(name, *right, *bottom),
         Intent::RemovePanel(name) => sources.remove_panel(name),
+        Intent::CopyRunbook(name) => sources.copy_runbook(name),
         Intent::ToggleRunbook(name) => sources.toggle_runbook(name),
         Intent::Approve(rule, declared) => {
             let _exact = sources.approve(*rule, declared);
@@ -503,6 +505,7 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         | Intent::ResetPanels
         | Intent::MovePanel(..)
         | Intent::RemovePanel(..)
+        | Intent::CopyRunbook(..)
         | Intent::ToggleRunbook(..)
         | Intent::Approve(..)
         | Intent::ApproveProposal

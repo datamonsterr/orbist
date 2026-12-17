@@ -84,8 +84,8 @@ pub use integrations::{
 };
 pub use integrations::{IntegrationStatus, integration_statuses, probe_integrations};
 pub use memory::{
-    MemoryError, applicable, copy_runbook, correct_context, enable_runbook, recall, remember,
-    save_runbook, shared_context, teach,
+    BUILT_IN, MemoryError, Runbook, applicable, built_in_runbooks, copy_runbook, correct_context,
+    enable_runbook, recall, remember, save_runbook, shared_context, teach,
 };
 pub use notifications::{
     Link, NoticeState, PublishError, back, choose, compose, follow, notice, notice_state, path,
@@ -108,8 +108,8 @@ pub use registry::{
     registered, removal_scope, remove_project, repository_identity, run_git, select_repository,
 };
 pub use resources::{
-    Entry, Kind, Recalled, Skill, Source, enable_collection, home_instructions, recall_entries,
-    resolve_skills, save_entry,
+    Entry, Kind, ORBIST_CONFIG, Recalled, Skill, Source, enable_collection, home_instructions,
+    recall_entries, resolve_skills, save_entry, skill_bank,
 };
 pub use retention::{close_task, history_export, pin_task, retain_tasks};
 pub use spec::{

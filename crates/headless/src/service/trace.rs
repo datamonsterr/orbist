@@ -62,6 +62,7 @@ macro_rules! operation_only {
             | Request::SelectModel { .. }
             | Request::EditRule { .. }
             | Request::RemoveRule { .. }
+            | Request::CopyRunbook { .. }
             | Request::EnableRunbook { .. }
             | Request::ApproveProposal { .. }
             | Request::DismissProposal { .. }

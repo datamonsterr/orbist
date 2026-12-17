@@ -963,6 +963,38 @@ fn launch_login(
     Ok(Some(chosen))
 }
 
+fn append_inventory(
+    home: &Coordinator,
+    data: &Path,
+    account: &str,
+    target: NavigationTarget,
+    instructions: &mut Option<String>,
+) -> Result<(), ReplicaError> {
+    orbist_trace::skip!("Skill and runbook instructions are private launch context");
+    let skills = work::skill_bank(home, data, account, target)?;
+    let context = instructions.get_or_insert_with(String::new);
+    context.push_str("\nAvailable skills (names only): ");
+    context.push_str(
+        &skills
+            .iter()
+            .map(|skill| skill.name.as_str())
+            .collect::<Vec<_>>()
+            .join(", "),
+    );
+    if target == NavigationTarget::Global {
+        context.push('\n');
+        context.push_str(work::ORBIST_CONFIG);
+    }
+    for book in work::built_in_runbooks(home)?
+        .into_iter()
+        .filter(|book| book.enabled)
+    {
+        context.push('\n');
+        context.push_str(&book.steps);
+    }
+    Ok(())
+}
+
 fn prepare(
     home: &mut Coordinator,
     setup: Setup<'_>,
@@ -1020,6 +1052,13 @@ fn prepare(
     let delivery = snapshot
         .as_ref()
         .and_then(|s| append_context(home, setup, &task, &run, s, &mut instructions));
+    append_inventory(
+        home,
+        setup.data,
+        &run.account,
+        task.target,
+        &mut instructions,
+    )?;
     let (switched, resume) = session_target(home, &run)?;
     apply_native_env(
         &mut native,

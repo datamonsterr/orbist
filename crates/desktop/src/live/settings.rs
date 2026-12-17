@@ -835,6 +835,26 @@ impl ModelSource for Home {
     }
 
     fn models(&self) -> ModelBoard {
+        orbist_trace::skip!("Live skill inventory is private to the selected workspace");
+        let account = self
+            .accounts()
+            .into_iter()
+            .find(|a| a.first_mate)
+            .map(|a| a.sign_in.identity)
+            .unwrap_or_default();
+        let skills = {
+            let home = self.coordinator();
+            let target = report(work::selected(&home, "local"), "read selection")
+                .unwrap_or(NavigationTarget::Global);
+            report(
+                work::skill_bank(&home, &self.folder, &account, target),
+                "list skills",
+            )
+            .into_iter()
+            .map(|s| format!("{} ({:?})", s.name, s.source))
+            .collect::<Vec<_>>()
+            .join(", ")
+        };
         let prefs = self.prefs.borrow();
         let (routing_mode, summarize, reporting) =
             (prefs.routing_mode, prefs.summarize, prefs.reporting);
@@ -867,7 +887,7 @@ impl ModelSource for Home {
             ask_above: String::new(),
             summarize,
             reporting,
-            skills: String::new(),
+            skills,
             route: Vec::new(),
         }
     }
@@ -1460,8 +1480,24 @@ impl IntelligenceSource for Home {
 
 impl RunbookSource for Home {
     fn runbooks(&self) -> Vec<Runbook> {
+        orbist_trace::skip!("Read-only projection of bundled and saved runbooks");
+        let built = report(
+            work::built_in_runbooks(&self.coordinator()),
+            "list built-ins",
+        )
+        .into_iter()
+        .zip(work::BUILT_IN)
+        .map(|(book, (_, icon, _, _, experimental))| Runbook {
+            name: book.name,
+            hint: book.steps,
+            on: book.enabled,
+            yours: false,
+            icon,
+            experimental,
+        });
         report(desktop::runbooks(&self.coordinator()), "list the runbooks")
             .into_iter()
+            .filter(|b| b.project.0 != 0 || !work::BUILT_IN.iter().any(|entry| entry.0 == b.name))
             .map(|book| Runbook {
                 name: book.name,
                 hint: book.steps,
@@ -1470,10 +1506,45 @@ impl RunbookSource for Home {
                 icon: "runbooks",
                 experimental: false,
             })
+            .chain(built)
             .collect()
     }
 
+    fn copy_runbook(&self, name: &str) {
+        orbist_trace::skip!("Copy is recorded by the coordinator");
+        let project = match report(
+            work::selected(&self.coordinator(), "local"),
+            "read selection",
+        ) {
+            Some(NavigationTarget::Project(id)) => id.0,
+            _ => 0,
+        };
+        report(
+            self.send(&LocalRequest::CopyRunbook {
+                name: name.to_owned(),
+                project,
+            }),
+            "copy runbook",
+        );
+    }
+
     fn toggle_runbook(&self, name: &str) {
+        orbist_trace::skip!("Runbook switch is recorded by the coordinator");
+        if let Some(book) = self
+            .runbooks()
+            .into_iter()
+            .find(|book| !book.yours && book.name == name)
+        {
+            report(
+                self.send(&LocalRequest::EnableRunbook {
+                    project: 0,
+                    name: name.to_owned(),
+                    enabled: !book.on,
+                }),
+                "change built-in runbook",
+            );
+            return;
+        }
         let books = report(desktop::runbooks(&self.coordinator()), "list the runbooks");
         for book in books.into_iter().filter(|book| book.name == name) {
             report(

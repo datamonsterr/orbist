@@ -185,6 +185,10 @@ pub enum LocalRequest {
     RemoveRule {
         rule: u64,
     },
+    CopyRunbook {
+        name: String,
+        project: u64,
+    },
     EnableRunbook {
         project: u64,
         name: String,

@@ -264,6 +264,9 @@ pub(crate) fn answer(
         }),
         LocalRequest::EditRule { rule, edit } => edit_rule(home, rule, edit),
         LocalRequest::RemoveRule { rule } => desktop::remove_rule(home, rule).map_err(text),
+        LocalRequest::CopyRunbook { name, project } => {
+            work::copy_runbook(home, ProjectId(0), &name, ProjectId(project)).map_err(text)
+        }
         LocalRequest::EnableRunbook {
             project,
             name,

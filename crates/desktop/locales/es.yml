@@ -396,6 +396,8 @@ _version: 1
 "Stable": "Estable"
 "Nightly": "Nocturna"
 "Updates": "Actualizaciones"
+"Orbist v{version}": "Orbist v{version}"
+"Check for updates in Settings": "Buscar actualizaciones en Ajustes"
 "Orbist v{version} available": "Orbist v{version} disponible"
 "What’s changed": "Qué ha cambiado"
 "What’s new": "Novedades"

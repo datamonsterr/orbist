@@ -1251,6 +1251,8 @@ _version: 1
 "Stable": "Stable"
 "Nightly": "Nightly"
 "Updates": "Updates"
+"Orbist v{version}": "Orbist v{version}"
+"Check for updates in Settings": "Check for updates in Settings"
 "Orbist v{version} available": "Orbist v{version} available"
 "What’s changed": "What’s changed"
 "What’s new": "What’s new"

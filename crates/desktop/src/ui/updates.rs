@@ -238,7 +238,7 @@ impl Shell {
                 boards::row(check)
                     .child(icon("refresh", 16., theme::quiet()))
                     .child(boards::titled(
-                        concat!("Orbist v", env!("CARGO_PKG_VERSION")),
+                        tr!("Orbist v{version}", version = env!("CARGO_PKG_VERSION")),
                         self.updates.status.unwrap_or_default(),
                     ))
                     .child(boards::outline(check, check, Update(Action::Check), cx))
@@ -338,7 +338,7 @@ impl Shell {
                 channel: ReleaseChannel::Stable,
                 highlights: vec![Change {
                     id: "updates".into(),
-                    title: "Check for updates in Settings".into(),
+                    title: tr!("Check for updates in Settings").into(),
                     body: String::new(),
                     docs_pages: vec![],
                 }],

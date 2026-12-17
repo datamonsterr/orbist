@@ -736,6 +736,14 @@ impl Service {
         (reply, changes)
     }
 
+    fn sign_in_wake(&self) -> crate::account_sign_in::Wake {
+        orbist_trace::skip!("Wake the service when an account or forge sign-in changes");
+        let reports = self.reports.clone();
+        Arc::new(move || {
+            reports.send(Report::SignIn).ok();
+        })
+    }
+
     fn answer(&mut self, home: &mut Coordinator, request: LocalRequest) -> LocalReply {
         orbist_trace::skip!("Carries the user's answer text, which must stay out of the trace");
         match request {
@@ -797,10 +805,7 @@ impl Service {
                 done(desktop::choose_login(home, self.setup(), &agent, &mode))
             }
             LocalRequest::StartAccountSignIn { provider, device } => {
-                let reports = self.reports.clone();
-                let wake: crate::account_sign_in::Wake = Arc::new(move || {
-                    reports.send(Report::SignIn).ok();
-                });
+                let wake = self.sign_in_wake();
                 self.sign_ins
                     .start(home, &self.data, &self.programs, &provider, device, wake)
                     .map_or_else(
@@ -813,10 +818,7 @@ impl Service {
             }
             LocalRequest::CancelAccountSignIn { session } => done(self.sign_ins.cancel(&session)),
             LocalRequest::StartForgeSignIn { forge, existing } => {
-                let reports = self.reports.clone();
-                let wake: crate::account_sign_in::Wake = Arc::new(move || {
-                    reports.send(Report::SignIn).ok();
-                });
+                let wake = self.sign_in_wake();
                 self.forges
                     .start(home, &self.data, &self.programs, &forge, existing, wake)
                     .map_or_else(

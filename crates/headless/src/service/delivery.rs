@@ -137,7 +137,7 @@ impl Job {
             &self.programs,
             dir.path(),
             &format!("review-{}", r.task.0),
-            Default::default(),
+            std::sync::Arc::default(),
         )
         .ok()?;
         let prompt = format!(

@@ -1,4 +1,6 @@
-use orbist_store::{Change, Record, Scope, Store};
+use orbist_store::{
+    CURRENT_SCHEMA, Change, Confirmation, Export, Record, Scope, Store, StoreError,
+};
 use serde::{Serialize, de::DeserializeOwned};
 
 use crate::{Follower, Link, ReplicaError};
@@ -24,6 +26,62 @@ pub trait Durable: Send {
     }
 
     fn record(&mut self, changes: &[Change]) -> Result<(), ReplicaError>;
+
+    fn export(&self, scopes: &[Scope]) -> Result<Export, ReplicaError> {
+        orbist_trace::event!("store.export", "scopes": scopes.len());
+        let mut records = Vec::new();
+        for scope in scopes {
+            records.extend(self.records(*scope)?);
+        }
+        Ok(Export {
+            schema: CURRENT_SCHEMA,
+            records,
+        })
+    }
+
+    fn retain(
+        &mut self,
+        scope: Scope,
+        older_than: u64,
+        confirmation: Confirmation<'_>,
+    ) -> Result<usize, ReplicaError> {
+        orbist_trace::event!("store.retain", "older_than": older_than);
+        if confirmation != Confirmation::Retain(scope, older_than) {
+            return Err(StoreError::Unconfirmed.into());
+        }
+        let expired: Vec<Change> = self
+            .records(scope)?
+            .into_iter()
+            .filter(|record| record.updated_at < older_than)
+            .map(|record| Change::Delete {
+                scope,
+                key: record.key,
+            })
+            .collect();
+        self.record(&expired)?;
+        Ok(expired.len())
+    }
+
+    fn reset(
+        &mut self,
+        scopes: &[Scope],
+        confirmation: Confirmation<'_>,
+    ) -> Result<(), ReplicaError> {
+        orbist_trace::event!("store.reset", "scopes": scopes.len());
+        if confirmation != Confirmation::Reset(scopes) {
+            return Err(StoreError::Unconfirmed.into());
+        }
+        let mut changes = Vec::new();
+        for scope in scopes {
+            for record in self.records(*scope)? {
+                changes.push(Change::Delete {
+                    scope: *scope,
+                    key: record.key,
+                });
+            }
+        }
+        self.record(&changes)
+    }
 
     fn confirms_authority(&self, term: u64) -> bool {
         orbist_trace::skip!("Read-only publication check for non-replicated storage");
@@ -57,6 +115,30 @@ impl Durable for Store {
 
     fn record(&mut self, changes: &[Change]) -> Result<(), ReplicaError> {
         Ok(self.apply(changes)?)
+    }
+
+    fn export(&self, scopes: &[Scope]) -> Result<Export, ReplicaError> {
+        orbist_trace::event!("store.export", "scopes": scopes.len());
+        Ok(Store::export(self, scopes)?)
+    }
+
+    fn retain(
+        &mut self,
+        scope: Scope,
+        older_than: u64,
+        confirmation: Confirmation<'_>,
+    ) -> Result<usize, ReplicaError> {
+        orbist_trace::event!("store.retain", "older_than": older_than);
+        Ok(Store::retain(self, scope, older_than, confirmation)?)
+    }
+
+    fn reset(
+        &mut self,
+        scopes: &[Scope],
+        confirmation: Confirmation<'_>,
+    ) -> Result<(), ReplicaError> {
+        orbist_trace::event!("store.reset", "scopes": scopes.len());
+        Ok(Store::reset(self, scopes, confirmation)?)
     }
 }
 

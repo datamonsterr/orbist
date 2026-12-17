@@ -140,6 +140,23 @@ pub enum LocalRequest {
     Records {
         scope: String,
     },
+    ExportData {
+        scopes: Vec<String>,
+    },
+    PreviewRetain {
+        scope: String,
+        older_than: u64,
+    },
+    ConfirmRetain {
+        scope: String,
+        older_than: u64,
+        confirm_scope: String,
+        confirm_older_than: u64,
+    },
+    ResetData {
+        scopes: Vec<String>,
+        confirm_scopes: Vec<String>,
+    },
     AddProject {
         folder: String,
         goal: String,

@@ -406,6 +406,42 @@ impl Coordinator {
         )
     }
 
+    pub fn export(&self, scopes: &[Scope]) -> Result<orbist_store::Export, ReplicaError> {
+        orbist_trace::event!("coordinator.export", "scopes": scopes.len());
+        match self.store.as_ref() {
+            Some(store) => store.export(scopes),
+            None => Ok(orbist_store::Export {
+                schema: orbist_store::CURRENT_SCHEMA,
+                records: Vec::new(),
+            }),
+        }
+    }
+
+    pub fn retain(
+        &mut self,
+        scope: Scope,
+        older_than: u64,
+        confirmation: orbist_store::Confirmation<'_>,
+    ) -> Result<usize, ReplicaError> {
+        orbist_trace::event!("coordinator.retain", "older_than": older_than);
+        match self.store.as_mut() {
+            Some(store) => store.retain(scope, older_than, confirmation),
+            None => Ok(0),
+        }
+    }
+
+    pub fn reset(
+        &mut self,
+        scopes: &[Scope],
+        confirmation: orbist_store::Confirmation<'_>,
+    ) -> Result<(), ReplicaError> {
+        orbist_trace::event!("coordinator.reset", "scopes": scopes.len());
+        match self.store.as_mut() {
+            Some(store) => store.reset(scopes, confirmation),
+            None => Ok(()),
+        }
+    }
+
     #[must_use]
     pub fn now(&self) -> Timestamp {
         self.clock

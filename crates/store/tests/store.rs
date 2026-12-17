@@ -5,7 +5,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use orbist_store::{Change, Confirmation, Record, Scope, Store, StoreError};
+use orbist_store::{
+    CURRENT_SCHEMA, Change, Confirmation, MIGRATIONS, Migration, Record, Scope, Store, StoreError,
+};
 use serde_json::json;
 
 fn scratch(name: &str) -> PathBuf {
@@ -92,9 +94,10 @@ fn deletes_are_applied_with_puts() {
 
 #[test]
 fn a_completed_migration_replaces_the_original() {
+    const NEXT: &[Migration] = &[MIGRATIONS[0], rename];
     let path = scratch("migrate");
     drop(seeded(&path));
-    let store = Store::open_with(&path, &[rename]).unwrap();
+    let store = Store::open_with(&path, NEXT).unwrap();
     assert_eq!(
         store.records(Scope::Devices).unwrap()[0].value,
         json!({ "renamed": "box" })
@@ -103,31 +106,34 @@ fn a_completed_migration_replaces_the_original() {
 
 #[test]
 fn an_interrupted_migration_preserves_the_original_and_can_be_retried() {
+    const INTERRUPTED: &[Migration] = &[MIGRATIONS[0], interrupted];
+    const NEXT: &[Migration] = &[MIGRATIONS[0], rename];
     let path = scratch("interrupted");
     drop(seeded(&path));
     let before = fs::read(&path).unwrap();
     assert!(matches!(
-        Store::open_with(&path, &[interrupted]),
-        Err(StoreError::Migration { from: 1, to: 2, .. })
+        Store::open_with(&path, INTERRUPTED),
+        Err(StoreError::Migration { from: 2, to: 3, .. })
     ));
     assert_eq!(fs::read(&path).unwrap(), before);
 
     fs::write(path.with_extension("redb.migrating"), b"half written").unwrap();
-    let store = Store::open_with(&path, &[rename]).unwrap();
+    let store = Store::open_with(&path, NEXT).unwrap();
     assert_eq!(keys(&store, Scope::Devices), ["box"]);
 }
 
 #[test]
 fn a_newer_store_is_refused_and_left_untouched() {
+    const NEXT: &[Migration] = &[MIGRATIONS[0], rename];
     let path = scratch("newer");
     drop(seeded(&path));
-    drop(Store::open_with(&path, &[rename]).unwrap());
+    drop(Store::open_with(&path, NEXT).unwrap());
     let before = fs::read(&path).unwrap();
     assert!(matches!(
         Store::open(&path),
         Err(StoreError::Newer {
-            found: 2,
-            supported: 1
+            found: 3,
+            supported: CURRENT_SCHEMA
         })
     ));
     assert_eq!(fs::read(&path).unwrap(), before);

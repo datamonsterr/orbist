@@ -7,8 +7,9 @@ use orbist_engine::{
 };
 use orbist_fleet::Coordinator;
 use orbist_protocol::{AccountAction, LocalReply, LocalRequest, NodeKey, ProjectEdit, RuleEdit};
+use orbist_store::{Confirmation, Scope};
 use serde::de::DeserializeOwned;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::view::PRINCIPAL;
 
@@ -21,6 +22,80 @@ fn text(error: impl ToString) -> String {
 
 fn decode<T: DeserializeOwned>(value: Value) -> Result<T, String> {
     serde_json::from_value(value).map_err(text)
+}
+
+fn decode_scopes(scopes: Vec<String>) -> Result<Vec<Scope>, String> {
+    orbist_trace::skip!("Pure scope validation before store export or reset");
+    if scopes.is_empty() {
+        return Err("choose at least one scope".to_owned());
+    }
+    scopes
+        .into_iter()
+        .map(|scope| decode::<Scope>(Value::String(scope)))
+        .collect()
+}
+
+fn export_data(home: &Coordinator, scopes: Vec<String>) -> Result<LocalReply, String> {
+    let scopes = decode_scopes(scopes)?;
+    let export = home.export(&scopes).map_err(text)?;
+    orbist_trace::event!(
+        "settings.export_data",
+        "scopes": scopes.len(),
+        "records": export.records.len()
+    );
+    Ok(LocalReply::Output(
+        serde_json::to_value(export).map_err(text)?,
+    ))
+}
+
+fn preview_retain(home: &Coordinator, scope: &str, older_than: u64) -> Result<LocalReply, String> {
+    orbist_trace::skip!("Read-only retention preview before destructive confirmation");
+    let decoded: Scope = decode(Value::String(scope.to_owned()))?;
+    let keys: Vec<String> = home
+        .records(decoded)
+        .map_err(text)?
+        .into_iter()
+        .filter(|record| record.updated_at < older_than)
+        .map(|record| record.key)
+        .collect();
+    Ok(LocalReply::Output(json!({
+        "scope": scope,
+        "older_than": older_than,
+        "count": keys.len(),
+        "keys": keys,
+    })))
+}
+
+fn confirm_retain(
+    home: &mut Coordinator,
+    scope: String,
+    older_than: u64,
+    confirm_scope: String,
+    confirm_older_than: u64,
+) -> Result<LocalReply, String> {
+    let scope: Scope = decode(Value::String(scope))?;
+    let confirm_scope: Scope = decode(Value::String(confirm_scope))?;
+    let removed = home
+        .retain(
+            scope,
+            older_than,
+            Confirmation::Retain(confirm_scope, confirm_older_than),
+        )
+        .map_err(text)?;
+    orbist_trace::event!("settings.confirm_retain", "removed": removed);
+    Ok(LocalReply::Output(json!({ "removed": removed })))
+}
+
+fn reset_data(home: &mut Coordinator, scopes: Vec<String>, confirm_scopes: Vec<String>) -> Outcome {
+    let scopes = decode_scopes(scopes)?;
+    let confirmed: Vec<Scope> = confirm_scopes
+        .into_iter()
+        .map(|scope| decode::<Scope>(Value::String(scope)))
+        .collect::<Result<_, _>>()?;
+    home.reset(&scopes, Confirmation::Reset(&confirmed))
+        .map_err(text)?;
+    orbist_trace::event!("settings.reset_data", "scopes": scopes.len());
+    Ok(())
 }
 
 fn records(home: &Coordinator, scope: String) -> Result<LocalReply, String> {
@@ -118,18 +193,56 @@ fn follow(home: &mut Coordinator, target: NavigationTarget, task: &str, notice: 
     work::follow(home, PRINCIPAL, &link).map_err(|refusal| format!("{refusal:?}"))
 }
 
+fn data_reply(result: Result<LocalReply, String>) -> LocalReply {
+    orbist_trace::skip!("Pure reply wrapper; called handlers record store transitions");
+    result.unwrap_or_else(|reason| LocalReply::Refused { reason })
+}
+
+fn data_request(home: &mut Coordinator, request: &LocalRequest) -> Option<LocalReply> {
+    orbist_trace::skip!("Dispatches local data requests to traced handlers");
+    match request {
+        LocalRequest::Records { scope } => Some(data_reply(records(home, scope.clone()))),
+        LocalRequest::ExportData { scopes } => Some(data_reply(export_data(home, scopes.clone()))),
+        LocalRequest::PreviewRetain { scope, older_than } => {
+            Some(data_reply(preview_retain(home, scope, *older_than)))
+        }
+        LocalRequest::ConfirmRetain {
+            scope,
+            older_than,
+            confirm_scope,
+            confirm_older_than,
+        } => Some(data_reply(confirm_retain(
+            home,
+            scope.clone(),
+            *older_than,
+            confirm_scope.clone(),
+            *confirm_older_than,
+        ))),
+        LocalRequest::ResetData {
+            scopes,
+            confirm_scopes,
+        } => Some(
+            reset_data(home, scopes.clone(), confirm_scopes.clone()).map_or_else(
+                |reason| LocalReply::Refused { reason },
+                |()| LocalReply::Done,
+            ),
+        ),
+        _ => None,
+    }
+}
+
 pub(crate) fn answer(
     home: &mut Coordinator,
     data: &std::path::Path,
     request: LocalRequest,
 ) -> LocalReply {
     orbist_trace::skip!("Carries the user's settings answer, which must stay out of the trace");
+    if let Some(reply) = data_request(home, &request) {
+        return reply;
+    }
     let done = match request {
         LocalRequest::ReadSystem1 { .. } | LocalRequest::EditSystem1 { .. } => {
             return crate::system1::settings(home, data, &request);
-        }
-        LocalRequest::Records { scope } => {
-            return records(home, scope).unwrap_or_else(|reason| LocalReply::Refused { reason });
         }
         LocalRequest::AddProject { folder, goal } => add_project(home, &folder, &goal),
         LocalRequest::RemoveProject { project } => {

@@ -22,7 +22,7 @@ use crate::card::{Card, Chip};
 use crate::cases::crew_card;
 use crate::model::{
     Crewmate, Event, Failure, FirstMate, Notice, PodSize, Provider, Quota, Resume, ServiceNotice,
-    Speaker, Turn, Unsent, Workspace,
+    Speaker, StoreRecovery, StoreRecoveryKind, Turn, Unsent, Workspace,
 };
 use crate::settings::SettingsSection;
 use crate::sources::SettingsSources;
@@ -268,6 +268,63 @@ impl Home {
         self.link.send(request.clone(), None)
     }
 
+    pub fn export_data(&self, scopes: &[String]) -> Result<serde_json::Value, String> {
+        orbist_trace::event!("desktop.export_data", "scopes": scopes.len());
+        match self.link.request(LocalRequest::ExportData {
+            scopes: scopes.to_vec(),
+        })? {
+            orbist_protocol::LocalReply::Output(value) => Ok(value),
+            other => Err(format!("unexpected export reply: {other:?}")),
+        }
+    }
+
+    pub fn preview_retain(&self, scope: &str, older_than: u64) -> Result<usize, String> {
+        orbist_trace::skip!("Read-only retention preview query before destructive confirmation");
+        match self.link.request(LocalRequest::PreviewRetain {
+            scope: scope.to_owned(),
+            older_than,
+        })? {
+            orbist_protocol::LocalReply::Output(value) => value["count"]
+                .as_u64()
+                .and_then(|count| usize::try_from(count).ok())
+                .ok_or_else(|| "missing retention preview count".to_owned()),
+            other => Err(format!("unexpected retention preview reply: {other:?}")),
+        }
+    }
+
+    pub fn confirm_retain(
+        &self,
+        scope: &str,
+        older_than: u64,
+        confirm_scope: &str,
+        confirm_older_than: u64,
+    ) -> Result<usize, String> {
+        orbist_trace::event!("desktop.confirm_retain", "older_than": older_than);
+        match self.link.request(LocalRequest::ConfirmRetain {
+            scope: scope.to_owned(),
+            older_than,
+            confirm_scope: confirm_scope.to_owned(),
+            confirm_older_than,
+        })? {
+            orbist_protocol::LocalReply::Output(value) => value["removed"]
+                .as_u64()
+                .and_then(|count| usize::try_from(count).ok())
+                .ok_or_else(|| "missing retention count".to_owned()),
+            other => Err(format!("unexpected retention reply: {other:?}")),
+        }
+    }
+
+    pub fn reset_data(&self, scopes: &[String], confirm_scopes: &[String]) -> Result<(), String> {
+        orbist_trace::event!("desktop.reset_data", "scopes": scopes.len());
+        match self.link.request(LocalRequest::ResetData {
+            scopes: scopes.to_vec(),
+            confirm_scopes: confirm_scopes.to_vec(),
+        })? {
+            orbist_protocol::LocalReply::Done => Ok(()),
+            other => Err(format!("unexpected reset reply: {other:?}")),
+        }
+    }
+
     pub(crate) fn update_preferences(&self) -> crate::updates::Preferences {
         orbist_trace::skip!("Reads local preferences for startup");
         self.prefs.borrow().updates.clone()
@@ -375,6 +432,22 @@ fn order_cards(cards: &mut [Card], source: &[(u64, CardView)], mate: &MateView) 
         .map(|(i, id)| (id, i))
         .collect();
     cards.sort_by_key(|card| ranks.get(card.id.as_str()).copied().unwrap_or(usize::MAX));
+}
+
+fn classify_store_recovery(reason: &str) -> Option<StoreRecoveryKind> {
+    orbist_trace::skip!("Pure classification of store startup failure text");
+    if reason.contains("is newer than the supported schema") {
+        Some(StoreRecoveryKind::Newer)
+    } else if reason.contains("migration from schema") {
+        Some(StoreRecoveryKind::Migration)
+    } else if reason.contains("the store is damaged")
+        || reason.contains("store database error")
+        || reason.contains("manual recovery")
+    {
+        Some(StoreRecoveryKind::Damaged)
+    } else {
+        None
+    }
 }
 
 pub struct LiveWorkspace {
@@ -642,6 +715,9 @@ impl Workspace for LiveWorkspace {
     }
 
     fn ask(&self, mate: &str, text: &str) -> bool {
+        if self.store_recovery().is_some() {
+            return false;
+        }
         let Some(target) = target(mate) else {
             return false;
         };
@@ -877,6 +953,39 @@ impl Workspace for LiveWorkspace {
 
     fn service(&self) -> Option<ServiceNotice> {
         self.service.clone()
+    }
+
+    fn store_recovery(&self) -> Option<StoreRecovery> {
+        orbist_trace::skip!("Pure classification of local service startup store errors");
+        let reason = self.home.link.mirror().refused.clone()?;
+        let kind = classify_store_recovery(&reason)?;
+        Some(StoreRecovery {
+            kind,
+            detail: reason,
+            preserved: self.home.folder.join("orbist.redb").display().to_string(),
+        })
+    }
+
+    fn preview_retain(&self, scope: &str, older_than: u64) -> Result<usize, String> {
+        orbist_trace::skip!("Delegates read-only retention preview to Home");
+        self.home.preview_retain(scope, older_than)
+    }
+
+    fn confirm_retain(
+        &self,
+        scope: &str,
+        older_than: u64,
+        confirm_scope: &str,
+        confirm_older_than: u64,
+    ) -> Result<usize, String> {
+        orbist_trace::skip!("Delegates confirmed retention to Home");
+        self.home
+            .confirm_retain(scope, older_than, confirm_scope, confirm_older_than)
+    }
+
+    fn reset_data(&self, scopes: &[String], confirm_scopes: &[String]) -> Result<(), String> {
+        orbist_trace::skip!("Delegates confirmed reset to Home");
+        self.home.reset_data(scopes, confirm_scopes)
     }
 
     fn retry_service(&self) {

@@ -35,7 +35,7 @@ impl Forms {
             time: input("08:30", false),
             minutes: input("30", false),
             base: input("https://example.com/v1", false),
-            api_key: input("API key", true),
+            api_key: input(tr!("API key"), true),
             secret_name: input(tr!("NAME"), false),
             secret_value: input(tr!("Value"), true),
             rename: input(tr!("Project name"), false),
@@ -197,7 +197,7 @@ impl Shell {
                 self.pages.vault_notice = Some(
                     self.sources()
                         .custom_endpoint(&base, key)
-                        .map_or_else(|error| error, |()| "Connected · key saved".into()),
+                        .map_or_else(|error| error, |()| tr!("Connected · key saved").into()),
                 );
                 None
             }

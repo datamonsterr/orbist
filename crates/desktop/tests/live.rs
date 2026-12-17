@@ -1487,7 +1487,7 @@ fn assert_vault_after_restart(reopened: &Home, folder: &Path) {
         .expect("read export");
     assert!(export.contains("DEPLOY_KEY") && !export.contains("sk-never-stored"));
     reopened.delete_history();
-    assert!(reopened.secrets().scopes.is_empty());
+    assert_eq!(reopened.secrets().scopes, [] as [String; 0]);
     let stored = fs::read(folder.join("home/orbist.redb")).expect("a stored home");
     assert!(
         !stored

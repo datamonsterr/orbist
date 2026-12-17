@@ -140,8 +140,8 @@ fn secret(secret: &Secret, cx: &mut Context<Shell>) -> AnyElement {
         )
         .when(cfg!(unix), |row| {
             row.child(outline(
-                format!("{name}: Check secret"),
-                "Check secret",
+                tr!("{name}: Check secret", name = name),
+                tr!("Check secret"),
                 Intent::CheckSecret(name.clone()),
                 cx,
             ))
@@ -213,12 +213,12 @@ fn chips(
 fn history(confirm: Option<bool>, board: &SecretBoard, cx: &mut Context<Shell>) -> AnyElement {
     orbist_trace::skip!("Access counts are private settings data");
     let export = if confirm == Some(true) {
-        "Confirm export"
+        tr!("Confirm export")
     } else {
         tr!("Export history")
     };
     let delete = if confirm == Some(false) {
-        "Confirm delete"
+        tr!("Confirm delete")
     } else {
         tr!("Delete history")
     };

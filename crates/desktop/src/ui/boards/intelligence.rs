@@ -717,10 +717,10 @@ fn accounts_tab(
             body.push(section(
                 tr!("Custom API"),
                 super::card()
-                    .child(super::field("Base URL", &shell.forms.base))
-                    .child(super::field("API key", &shell.forms.api_key))
-                    .child(quiet("Leave key blank to reuse the key for this URL."))
-                    .child(act("Connect", Intent::ConnectEndpoint, cx).child("Connect"))
+                    .child(super::field(tr!("Base URL"), &shell.forms.base))
+                    .child(super::field(tr!("API key"), &shell.forms.api_key))
+                    .child(quiet(tr!("Leave key blank to reuse the key for this URL.")))
+                    .child(act(tr!("Connect"), Intent::ConnectEndpoint, cx).child(tr!("Connect")))
                     .child(quiet(state.vault_notice.clone().unwrap_or_default())),
             ));
         }

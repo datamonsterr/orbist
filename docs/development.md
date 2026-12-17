@@ -69,7 +69,13 @@ Linux attempts desktop dependency installation up to three times. After the org 
 
 [Release](../.github/workflows/release.yml) owns the `v*` tag trigger. On tags and manual dispatch it resolves version, channel and signing mode alongside a call to the full CI workflow. CI retains the caller event, so PR filters never apply and tag pushes leave `CHECK_BASE` empty. CI concurrency uses the workflow name, event and ref, separate from the release lock on the ref.
 
-After both jobs succeed, dry runs (`preview`) and signed tags (`release`) run installer tests on six native runners alongside ten clean builds. Each Linux and macOS architecture builds desktop and headless separately. Windows builds desktop only. Linux builds and checks each executable in Debian 11 for glibc 2.31 compatibility. Never reuse the cached CI boundary binary for distribution.
+After both jobs succeed, dry runs (`preview`) and signed tags (`release`) run ten clean builds on paid Blacksmith runners because cold builds exceeded five minutes. Only version tags and manual dispatch can start this workflow. Never run fork PR code on paid runners. Keep GitHub-hosted fallbacks for PR workflows and skip self-hosted iOS jobs on forks.
+
+Linux uses `blacksmith-16vcpu-ubuntu-2404` for x86_64 and `blacksmith-16vcpu-ubuntu-2404-arm` for arm64. Windows uses `blacksmith-16vcpu-windows-2025` for both architectures. macOS uses `blacksmith-12vcpu-macos-15` with Xcode 16.4 and the macOS 15.5 SDK from the previous hosted images. The minimum macOS deployment targets remain 10.12 on Intel and 11.0 on Apple Silicon.
+
+The pinned Rust toolchain cross-compiles Intel Mac binaries on Apple Silicon and Windows ARM64 on x86_64. Rosetta runs the Intel desktop version and headless help checks. Six GitHub-hosted native installer jobs follow the builds so `windows-11-arm` can download and run the ARM64 executable with `--version`.
+
+Each Linux and macOS architecture builds desktop and headless separately. Windows builds desktop only. Linux builds and checks each executable in Debian 11 for glibc 2.31 compatibility. Never reuse the cached CI boundary binary for distribution.
 
 Once all builds and installer tests pass, each platform downloads its own unsigned binaries, restores executable permissions on Unix, signs when enabled and archives them. Linux smoke tests both archives on Debian 12 and Ubuntu 22.04. Only unsigned, non-preview tags skip these matrices for a source-only release. Packaging verifies the archives, [release notes](release.md), manifests and checksums before tag publication. Dry runs stop at the release artifact.
 

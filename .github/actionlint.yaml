@@ -1,2 +1,8 @@
 self-hosted-runner:
-  labels: [xcode-27, android-phone]
+  labels:
+    - xcode-27
+    - android-phone
+    - blacksmith-16vcpu-ubuntu-2404
+    - blacksmith-16vcpu-ubuntu-2404-arm
+    - blacksmith-16vcpu-windows-2025
+    - blacksmith-12vcpu-macos-15

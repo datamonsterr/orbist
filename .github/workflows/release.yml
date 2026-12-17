@@ -46,13 +46,13 @@ jobs:
         run: bash scripts/release-identity
 
   installers:
-    needs: &verified [check, identity]
+    needs: [check, identity, build]
     if: &build-binaries ${{ inputs.dry_run || needs.identity.outputs.signed == 'true' }}
     environment: &environment ${{ needs.identity.outputs.signed == 'true' && 'release' || 'preview' }}
     strategy: &platforms
       fail-fast: false
       matrix:
-        include: &targets
+        include:
           - { runner: ubuntu-24.04, os: linux, arch: x86_64 }
           - { runner: ubuntu-24.04-arm, os: linux, arch: arm64 }
           - { runner: macos-15-intel, os: macos, arch: x86_64 }
@@ -74,9 +74,17 @@ jobs:
       - run: cargo test --locked -p xtask --test n08_installers
         env:
           ORBIST_INSTALLER_MIRROR: ${{ vars.ORBIST_INSTALLER_MIRROR }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: matrix.runner == 'windows-11-arm'
+        with:
+          name: unsigned-windows-arm64-desktop
+          path: target/release
+      - name: Smoke test the Windows ARM64 binary natively
+        if: matrix.runner == 'windows-11-arm'
+        run: ./target/release/orbist.exe --version
 
   build:
-    needs: *verified
+    needs: [check, identity]
     if: *build-binaries
     environment: *environment
     strategy:
@@ -87,7 +95,13 @@ jobs:
         kind: [desktop, headless]
         exclude:
           - { os: windows, kind: headless }
-        include: *targets
+        include:
+          - { os: linux, arch: x86_64, runner: blacksmith-16vcpu-ubuntu-2404 }
+          - { os: linux, arch: arm64, runner: blacksmith-16vcpu-ubuntu-2404-arm }
+          - { os: macos, runner: blacksmith-12vcpu-macos-15 }
+          - { os: macos, arch: x86_64, target: x86_64-apple-darwin }
+          - { os: windows, runner: blacksmith-16vcpu-windows-2025 }
+          - { os: windows, arch: arm64, target: aarch64-pc-windows-msvc }
     runs-on: ${{ matrix.runner }}
     defaults:
       run:
@@ -118,8 +132,32 @@ jobs:
               fi
               cp "/tmp/build/release/$BINARY" /out/
             '
-      - if: matrix.os != 'linux'
-        run: cargo build --release --locked -p "orbist-$KIND"
+      - name: Build macOS and Windows binaries
+        if: matrix.os != 'linux'
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          if [[ $RUNNER_OS == macOS ]]; then
+            export DEVELOPER_DIR=/Applications/Xcode_16.4.app/Contents/Developer
+            xcodebuild -version
+            xcrun --sdk macosx --show-sdk-version
+          fi
+          if [[ -n $TARGET ]]; then
+            rustup target add "$TARGET"
+            cargo build --release --locked -p "orbist-$KIND" --target "$TARGET"
+            mkdir -p target/release
+            cp "target/$TARGET/release/$BINARY" target/release/
+          else
+            cargo build --release --locked -p "orbist-$KIND"
+          fi
+      - name: Smoke test Intel binaries under Rosetta
+        if: matrix.target == 'x86_64-apple-darwin'
+        run: |
+          if [[ $KIND == desktop ]]; then
+            arch -x86_64 target/release/orbist --version
+          else
+            arch -x86_64 target/release/orbist-headless --headless --help
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: unsigned-${{ matrix.os }}-${{ matrix.arch }}-${{ matrix.kind }}

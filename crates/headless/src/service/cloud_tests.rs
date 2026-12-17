@@ -172,6 +172,7 @@ impl orbist_cloud::OidcClient for Login {
             nonce: *nonce,
             subject: "opaque".into(),
             audience: "orbist".into(),
+            login: None,
             email: String::new(),
             expires: u64::MAX,
         })

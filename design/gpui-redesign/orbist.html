@@ -1434,12 +1434,12 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   const providers = ["Local", "Orbist Managed", "Cloudflare", "Docker"];
   function openWelcome(managed = false) {
     modal("Welcome to Orbist", `<div class="stack">
-      <p>Sign in to find your workspaces on another device and recover encrypted work with a trusted computer or recovery key.</p>
+      <p>Find locked workspaces, set up encrypted sync and recover on another computer. Sign-in alone grants no device access. Agent logins stay separate.</p>
       <p class="muted small">Signing in grants no device trust. Start locally either way. Turn on encrypted sync later in Settings → Devices.</p>
       <button class="button" id="github">Continue with GitHub <kbd>${keyPrefix}1</kbd></button>
       <button class="button" id="google">Continue with Google <kbd>${keyPrefix}2</kbd></button>
       <div class="row spread wrap"><span class="quiet small">Preview only · No real sign-in</span>
-        <button class="plain" data-action="close">Skip · Stay local <kbd>Esc</kbd></button></div>
+        <button class="plain" data-action="close">Skip and work locally <kbd>Esc</kbd></button></div>
       <p class="muted small">Start with defaults or preview an import. Replace the paths before running. Local files may contain secrets or private instructions. Review before sharing.</p>
       <div class="row wrap"><button class="button" id="preview-git">Copy Git preview</button>
         <button class="button" id="preview-local">Copy local preview</button></div>
@@ -1540,10 +1540,11 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       ["Phones", 2, phoneMode === "paired" ? ["iPhone", "Pixel"] : ["iPhone"]]
     ];
     $("cloud-status").textContent = local ? "Local only" : cloud.primary + " · Last confirmed " + copy + (cloud.stalled ? " · Stalled" : "");
+    if (cloud.account) $("cloud-status").textContent += " · " + cloud.account + " · Mira";
     $("cloud-rows").innerHTML =
-      setting("pin", cloud.account ? "Mira · " + escape(cloud.account) : "Orbist account",
-        cloud.account ? `Studio workspace · ${state.projects.length - 1} projects` : "Optional for local work and self-hosting.",
-        cloud.account ? "" : '<button class="button" id="signin">Sign in</button>') +
+      setting("pin", "Orbist account",
+        cloud.account ? escape(cloud.account) + " · Mira" : "Optional for local work and self-hosting.",
+        cloud.account ? '<button class="button" id="signout">Sign out</button>' : '<button class="button" id="signin">Sign in</button>') +
       setting("orbit", "Primary", local ? "Work stays on paired computers. No cloud recovery." : "Encrypted workspace sync · " + escape(cloud.primary),
         `<select class="select" id="primary" aria-label="Primary provider">${options(providers, cloud.primary)}</select>`) +
       (cloud.primary === "Orbist Managed" ? limits.map(([label, max, items], index) =>
@@ -1567,6 +1568,11 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
           { label: `Orbist Managed · ${items.length} / ${max}` });
       };
     });
+    if ($("signout")) $("signout").onclick = () => {
+      cloud.account = "";
+      recordCloud("Signed out");
+      renderCloud();
+    };
     if ($("signin")) $("signin").onclick = () => openWelcome();
     $("primary").onchange = event => {
       const provider = event.target.value;

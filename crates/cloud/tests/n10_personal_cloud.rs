@@ -10,6 +10,7 @@ impl OidcClient for Fake {
         Ok(Claims {
             issuer,
             subject: "unchanged".into(),
+            login: None,
             email: self.email.clone(),
             audience: "orbist".into(),
             nonce: *nonce,
@@ -248,6 +249,7 @@ fn identity_claims_are_checked_branch_by_branch() -> Test {
             let mut claims = Claims {
                 issuer,
                 subject: "subject".into(),
+                login: None,
                 email: String::new(),
                 audience: "orbist".into(),
                 nonce: *nonce,

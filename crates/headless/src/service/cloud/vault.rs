@@ -282,6 +282,7 @@ impl Runtime {
         let epoch = authority.epoch();
         let challenges = challenges(&vault)?;
         let mut runtime = Self {
+            login: super::oidc::open(directory),
             challenges,
             providers: vec![(Service::default(), source)],
             ledger: Some(Ledger::open(&vault.path("managed.ledger")).map_err(custody_error)?),

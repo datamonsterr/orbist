@@ -19,6 +19,7 @@ pub struct Claims {
     pub audience: String,
     pub subject: String,
     pub email: String,
+    pub login: Option<String>,
     pub nonce: [u8; 32],
     pub expires: u64,
 }
@@ -34,6 +35,7 @@ pub trait OidcClient {
 #[derive(Debug, PartialEq, Eq)]
 pub struct IdentityView {
     pub subject: Subject,
+    pub display_name: String,
     pub locked: Vec<Id>,
 }
 
@@ -61,6 +63,7 @@ impl Profile {
         audience: &str,
         now: u64,
     ) -> Result<Option<IdentityView>, Reason> {
+        orbist_trace::skip!("The service records sign-in without personal claims or credentials");
         let SignIn::Provider(issuer) = choice else {
             self.skipped = true;
             self.signed_in = None;
@@ -75,6 +78,7 @@ impl Profile {
             || claims.expires <= now
             || claims.subject.trim().is_empty()
             || claims.subject.len() > 255
+            || claims.subject.contains(char::is_control)
         {
             return Err(Reason::Denied);
         }
@@ -87,6 +91,18 @@ impl Profile {
             issuer,
             subject: subject.subject.clone(),
         });
-        Ok(Some(IdentityView { subject, locked }))
+        let display_name = claims
+            .login
+            .into_iter()
+            .chain([claims.email])
+            .find(|name| {
+                !name.trim().is_empty() && name.len() <= 255 && !name.contains(char::is_control)
+            })
+            .unwrap_or_else(|| subject.subject.clone());
+        Ok(Some(IdentityView {
+            subject,
+            display_name,
+            locked,
+        }))
     }
 }

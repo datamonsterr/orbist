@@ -274,6 +274,7 @@ fn workspace_section(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
 }
 
 pub fn list(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
+    orbist_trace::skip!("Renders projects and workspaces settings page from current state");
     let rows: Vec<_> = shell
         .sources()
         .projects()
@@ -450,7 +451,8 @@ fn repository_rows(
             .child(mono(project.folder.clone(), 12.0).text_color(theme::muted()));
             if multi {
                 if selected {
-                    line = line.child(mono(tr!("Active").to_owned(), 11.5).text_color(theme::accent()));
+                    line = line
+                        .child(mono(tr!("Active").to_owned(), 11.5).text_color(theme::accent()));
                 } else {
                     line = line.child(link(
                         tr!("{repository}: Select", repository = repository),
@@ -736,17 +738,17 @@ fn crew(
         row(tr!("Shared instructions"))
             .child(icon("doc", 15.0, theme::quiet()))
             .child(titled(tr!("Shared instructions"), ""))
-            .child(
-                field(tr!("Shared instructions"), &shell.forms.shared_instructions)
-                    .w(px(260.0)),
-            )
+            .child(field(tr!("Shared instructions"), &shell.forms.shared_instructions).w(px(260.0)))
             .into_any_element(),
         row(tr!("Private instructions"))
             .child(icon("lock", 15.0, theme::quiet()))
             .child(titled(tr!("Private instructions"), ""))
             .child(
-                field(tr!("Private instructions"), &shell.forms.private_instructions)
-                    .w(px(260.0)),
+                field(
+                    tr!("Private instructions"),
+                    &shell.forms.private_instructions,
+                )
+                .w(px(260.0)),
             )
             .into_any_element(),
         detail(
@@ -773,7 +775,12 @@ fn crew(
                 .into_any_element(),
             ],
         ),
-        detail("usage", tr!("Priority"), &settings.priority, vec![priority_control]),
+        detail(
+            "usage",
+            tr!("Priority"),
+            &settings.priority,
+            vec![priority_control],
+        ),
     ])
     .into_any_element()
 }

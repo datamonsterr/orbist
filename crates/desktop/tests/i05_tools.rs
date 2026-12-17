@@ -157,9 +157,7 @@ fn preview_card_wires_sandbox_blocking_host_capabilities(cx: &mut TestAppContext
     shell.update(cx, |shell, cx| {
         assert!(!shell.request_preview_capability(Capability::HostFiles, "read ~/.ssh", cx));
         assert!(!shell.request_preview_capability(Capability::Network, "fetch remote", cx));
-        assert!(
-            !shell.request_preview_capability(Capability::PrivilegedCommand, "sudo rm", cx)
-        );
+        assert!(!shell.request_preview_capability(Capability::PrivilegedCommand, "sudo rm", cx));
     });
     assert_seen(
         cx,

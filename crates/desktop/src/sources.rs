@@ -178,7 +178,12 @@ pub trait ProjectSource {
         orbist_trace::skip!("Fixture sources do not switch project repositories");
     }
 
-    fn save_instructions(&self, _project: usize, _shared: &str, _private: &str) -> Result<(), String> {
+    fn save_instructions(
+        &self,
+        _project: usize,
+        _shared: &str,
+        _private: &str,
+    ) -> Result<(), String> {
         orbist_trace::skip!("Fixture sources cannot save instructions");
         Ok(())
     }

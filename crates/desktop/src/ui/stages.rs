@@ -963,6 +963,7 @@ fn tab_body(
     tab: usize,
     cx: &mut Context<Shell>,
 ) -> Vec<AnyElement> {
+    orbist_trace::skip!("Renders the selected Record stage tab body from projected state");
     if tab == 0 {
         let mut items = vec![
             facts(shell, crew, cx),
@@ -1562,10 +1563,7 @@ fn filtered_nodes(
         .collect()
 }
 
-fn live_graph(
-    purpose: &str,
-    nodes: &[&orbist_protocol::KnowledgeNodeView],
-) -> AnyElement {
+fn live_graph(purpose: &str, nodes: &[&orbist_protocol::KnowledgeNodeView]) -> AnyElement {
     orbist_trace::skip!("Plots live knowledge nodes and connections in the stage canvas");
     let total = nodes.len();
     let spots: Vec<_> = (0..total).map(|index| spot(index, total)).collect();
@@ -1688,7 +1686,9 @@ fn inspector(
     collections: &[orbist_protocol::KnowledgeCollectionView],
     cx: &mut Context<Shell>,
 ) -> AnyElement {
-    orbist_trace::skip!("Renders the knowledge inspector with live nodes, sources, and collections");
+    orbist_trace::skip!(
+        "Renders the knowledge inspector with live nodes, sources, and collections"
+    );
     let source_count = if nodes.is_empty() {
         members.len()
     } else {
@@ -1755,7 +1755,11 @@ fn inspector(
             let state_text = if enabled { "On" } else { "Off" };
             button(
                 SharedString::from(format!("collection-{}", collection.name)),
-                tr!("Collection {a0}: {a1}", a0 = collection.name, a1 = state_text),
+                tr!(
+                    "Collection {a0}: {a1}",
+                    a0 = collection.name,
+                    a1 = state_text
+                ),
             )
             .justify_between()
             .h(px(26.0))
@@ -1809,13 +1813,10 @@ fn inspector(
         .child(inspector_tabs())
         .child(description(members))
         .child(div().flex().gap(px(6.0)).children(numbers))
-        .children((!node_list.is_empty()).then(|| {
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(6.0))
-                .children(node_list)
-        }))
+        .children(
+            (!node_list.is_empty())
+                .then(|| div().flex().flex_col().gap(px(6.0)).children(node_list)),
+        )
         .children((!collection_rows.is_empty()).then(|| {
             div()
                 .flex()
@@ -1846,6 +1847,7 @@ fn graph_side(
     members: &[Crewmate],
     nodes: &[&orbist_protocol::KnowledgeNodeView],
 ) -> AnyElement {
+    orbist_trace::skip!("Renders either live knowledge nodes or the crew purpose graph");
     let figure = if nodes.is_empty() {
         graph(purpose, members)
     } else {
@@ -1890,7 +1892,9 @@ fn graph_side(
 }
 
 pub fn knowledge(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
-    orbist_trace::skip!("Renders the Knowledge stage from live nodes, collections, and project purpose");
+    orbist_trace::skip!(
+        "Renders the Knowledge stage from live nodes, collections, and project purpose"
+    );
     let mate = shell.workspace.first_mate(shell.session.active());
     let purpose = mate.map_or_else(String::new, |mate| mate.purpose.clone());
     let name = mate.map_or_else(String::new, |mate| mate.name.clone());
@@ -1909,7 +1913,9 @@ pub fn knowledge(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     .enumerate()
     .map(|(index, tab)| {
         chip(tab, tab.to_owned(), index == selected_tab)
-            .when(index != selected_tab, |tab| tab.border_color(theme::clear()))
+            .when(index != selected_tab, |tab| {
+                tab.border_color(theme::clear())
+            })
             .child(keycap((index + 1).to_string()))
             .on_click(cx.listener(move |shell, _, _, cx| {
                 shell.views.knowledge_tab = index;
@@ -2262,7 +2268,9 @@ fn strip_item(
 }
 
 pub fn viewer(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> AnyElement {
-    orbist_trace::skip!("Renders the artifact viewer from card evidence and live artifact metadata");
+    orbist_trace::skip!(
+        "Renders the artifact viewer from card evidence and live artifact metadata"
+    );
     let cards = shell.cards();
     let card = shell.deck.current(&cards);
     let artifacts = shell.workspace.artifacts();

@@ -923,9 +923,7 @@ impl Workspace for LiveWorkspace {
 
     fn knowledge(&self) -> &[orbist_protocol::KnowledgeNodeView] {
         orbist_trace::skip!("Reads projected knowledge entries from the local view");
-        self.shown
-            .as_ref()
-            .map_or(&[][..], |view| &view.knowledge)
+        self.shown.as_ref().map_or(&[][..], |view| &view.knowledge)
     }
 
     fn knowledge_collections(&self) -> &[orbist_protocol::KnowledgeCollectionView] {
@@ -937,9 +935,7 @@ impl Workspace for LiveWorkspace {
 
     fn artifacts(&self) -> &[orbist_protocol::ArtifactView] {
         orbist_trace::skip!("Reads projected artifacts from the local view");
-        self.shown
-            .as_ref()
-            .map_or(&[][..], |view| &view.artifacts)
+        self.shown.as_ref().map_or(&[][..], |view| &view.artifacts)
     }
 
     fn task_trace(&self, key: &str) -> Option<&orbist_protocol::TaskTraceView> {
@@ -982,12 +978,10 @@ impl Workspace for LiveWorkspace {
     }
 
     fn enable_knowledge_collection(&self, collection: &str, enabled: bool) -> Result<(), String> {
-        let result = self
-            .home
-            .send(&LocalRequest::EnableKnowledgeCollection {
-                collection: collection.to_owned(),
-                enabled,
-            });
+        let result = self.home.send(&LocalRequest::EnableKnowledgeCollection {
+            collection: collection.to_owned(),
+            enabled,
+        });
         orbist_trace::event!(
             "desktop.knowledge_collection",
             "collection": collection,

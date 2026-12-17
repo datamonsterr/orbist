@@ -1499,7 +1499,9 @@ pub fn settle_run(
         && spec_root.is_dir()
     {
         let has_spec = work::spec_location(home, project)?.is_some()
-            || work::project_layout(home, project, &spec_root)?.spec.is_file()
+            || work::project_layout(home, project, &spec_root)?
+                .spec
+                .is_file()
             || !work::evidence(home, &task_record.id)?.is_empty();
         if has_spec {
             let note = if done.detail.is_empty() {

@@ -75,8 +75,7 @@ pub fn active_preferences(
     Ok(journal::entries::<Approved>(home, PREFIX)?
         .into_iter()
         .filter(|(_, approved)| {
-            !approved.undone
-                && [Reach::Personal, Reach::Project(project)].contains(&approved.reach)
+            !approved.undone && [Reach::Personal, Reach::Project(project)].contains(&approved.reach)
         })
         .filter_map(|(entry_key, approved)| {
             let receipt = entry_key.strip_prefix(PREFIX)?.to_owned();

@@ -27,6 +27,7 @@ pub struct Forms {
 
 impl Forms {
     pub fn new(window: &mut Window, cx: &mut Context<Shell>) -> Self {
+        orbist_trace::skip!("Creates empty form input entities for settings views");
         let mut input = |hint: &'static str, masked: bool| {
             cx.new(|cx| InputState::new(window, cx).masked(masked).placeholder(hint))
         };
@@ -80,6 +81,7 @@ impl Forms {
 
 impl Shell {
     pub(super) fn fill_forms(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        orbist_trace::skip!("Populates input entities from current settings for editing");
         if self.pages.tab == SettingsTab::Projects {
             let key = self.sources().task_key();
             self.forms

@@ -80,6 +80,7 @@ fn open(
 }
 
 pub fn title_bar(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Renders workspace badge, mate tabs, and toolbar buttons");
     let tool = |id: &'static str, label: String, glyph: &str| {
         button(id, label)
             .h(px(32.0))

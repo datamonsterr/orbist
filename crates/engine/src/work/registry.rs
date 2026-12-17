@@ -329,7 +329,9 @@ pub fn add_repository(
         .canonicalize()
         .map_err(|error| RegistryError::Git(error.to_string()))?;
     if !canonical.is_dir() || !canonical.join(".git").exists() {
-        return Err(RegistryError::Git("Select a Git repository folder.".to_owned()));
+        return Err(RegistryError::Git(
+            "Select a Git repository folder.".to_owned(),
+        ));
     }
     let mut registration = load(home, id)?;
     if !registration.repositories.contains(&canonical) {
@@ -386,7 +388,8 @@ pub fn move_repository(
         if let Some(parent) = destination.parent() {
             fs::create_dir_all(parent).map_err(|error| RegistryError::Git(error.to_string()))?;
         }
-        fs::rename(&existing, destination).map_err(|error| RegistryError::Git(error.to_string()))?;
+        fs::rename(&existing, destination)
+            .map_err(|error| RegistryError::Git(error.to_string()))?;
         destination
             .canonicalize()
             .map_err(|error| RegistryError::Git(error.to_string()))?
@@ -432,7 +435,10 @@ pub fn repository_info(directory: &Path) -> RepositoryInfo {
     .ok()
     .map(|text| {
         let trimmed = text.trim();
-        trimmed.strip_prefix("origin/").unwrap_or(trimmed).to_owned()
+        trimmed
+            .strip_prefix("origin/")
+            .unwrap_or(trimmed)
+            .to_owned()
     })
     .filter(|branch| !branch.is_empty())
     .or_else(|| {
@@ -441,7 +447,12 @@ pub fn repository_info(directory: &Path) -> RepositoryInfo {
             .find(|branch| {
                 git(
                     directory,
-                    &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}")],
+                    &[
+                        "rev-parse",
+                        "--verify",
+                        "--quiet",
+                        &format!("refs/heads/{branch}"),
+                    ],
                 )
                 .is_ok()
             })

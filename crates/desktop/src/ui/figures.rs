@@ -363,6 +363,7 @@ fn falling(shell: &Shell, millis: u16, cx: &Context<Shell>) -> AnyElement {
 }
 
 pub fn preview(shell: &Shell, controls: &[String], cx: &mut Context<Shell>) -> Vec<AnyElement> {
+    orbist_trace::skip!("Renders sandboxed card preview and blocked capability notices");
     let chosen = shell.views.speed;
     let millis = SPEEDS.get(chosen).map_or(1800, |speed| speed.0);
     let stage = div()

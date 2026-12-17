@@ -137,6 +137,7 @@ fn add_project(home: &mut Coordinator, folder: &str, goal: &str) -> Outcome {
 }
 
 fn edit_project(home: &mut Coordinator, id: u64, edit: ProjectEdit) -> Outcome {
+    orbist_trace::event!("settings.project_edited", "project": id);
     let mut saved = desktop::all_projects(home)
         .map_err(text)?
         .into_iter()
@@ -606,7 +607,8 @@ pub(crate) fn answer(
                 .is_some_and(|target| match target {
                     NavigationTarget::Global => true,
                     NavigationTarget::Project(id) => {
-                        work::project_workspace(home, id).ok().as_deref() == Some(workspace.as_str())
+                        work::project_workspace(home, id).ok().as_deref()
+                            == Some(workspace.as_str())
                     }
                 });
             if !keep {
@@ -785,23 +787,24 @@ pub(crate) fn answer(
         } => {
             let id = TaskId(task);
             if let Some(criterion) = criterion {
-                work::require(home, &id, &criterion)
-                    .map_err(|refusal| format!("{refusal:?}"))?;
+                work::require(home, &id, &criterion).map_err(|refusal| format!("{refusal:?}"))?;
             }
             if let Some(check) = check {
-                work::record_check(home, &id, &check)
-                    .map_err(|refusal| format!("{refusal:?}"))?;
+                work::record_check(home, &id, &check).map_err(|refusal| format!("{refusal:?}"))?;
             }
             if finish {
-                let spec = desktop::task_of(home, &id.0)
-                    .map_err(text)?
-                    .and_then(|found| match found.target {
-                        NavigationTarget::Project(project) => project_folder(home, project)
-                            .ok()
-                            .and_then(|folder| work::project_layout(home, project, &folder).ok())
-                            .map(|layout| layout.spec.to_string_lossy().into_owned()),
-                        NavigationTarget::Global => None,
-                    });
+                let spec =
+                    desktop::task_of(home, &id.0)
+                        .map_err(text)?
+                        .and_then(|found| match found.target {
+                            NavigationTarget::Project(project) => project_folder(home, project)
+                                .ok()
+                                .and_then(|folder| {
+                                    work::project_layout(home, project, &folder).ok()
+                                })
+                                .map(|layout| layout.spec.to_string_lossy().into_owned()),
+                            NavigationTarget::Global => None,
+                        });
                 work::finish_task(home, &id, spec.as_deref())
                     .map_err(|refusal| format!("{refusal:?}"))?;
             }

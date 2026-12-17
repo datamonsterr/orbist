@@ -163,6 +163,7 @@ fn turn(speaker: Speaker, text: &str) -> Turn {
 }
 
 fn mates() -> Vec<FirstMate> {
+    orbist_trace::skip!("Builds sample fixture first mates without mutating state");
     let crew = |samples: &[Sample]| samples.iter().map(Sample::build).collect();
     vec![
         FirstMate {

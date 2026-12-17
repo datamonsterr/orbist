@@ -59,6 +59,7 @@ fn maintenance_key(project: ProjectId) -> String {
 }
 
 fn spec_location_key(project: ProjectId) -> String {
+    orbist_trace::skip!("Pure key helper for configured spec location");
     format!("spec-location/{}", project.0)
 }
 
@@ -66,9 +67,13 @@ fn private_key(project: ProjectId) -> String {
     format!("private-instructions/{}", project.0)
 }
 
-pub fn spec_location(home: &Coordinator, project: ProjectId) -> Result<Option<String>, ReplicaError> {
+pub fn spec_location(
+    home: &Coordinator,
+    project: ProjectId,
+) -> Result<Option<String>, ReplicaError> {
     orbist_trace::skip!("Read-only configured spec location lookup");
-    Ok(journal::get::<String>(home, &spec_location_key(project))?.filter(|path| !path.trim().is_empty()))
+    Ok(journal::get::<String>(home, &spec_location_key(project))?
+        .filter(|path| !path.trim().is_empty()))
 }
 
 pub fn set_spec_location(

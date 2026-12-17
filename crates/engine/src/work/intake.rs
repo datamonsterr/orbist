@@ -253,8 +253,7 @@ pub fn tasks(home: &Coordinator, target: NavigationTarget) -> Result<Vec<Task>, 
     let workspace = super::active_workspace(home)?;
     let mut tasks = journal::list::<Task>(home, "task/")?;
     tasks.retain(|task| {
-        task.target == target
-            && (target != NavigationTarget::Global || task.workspace == workspace)
+        task.target == target && (target != NavigationTarget::Global || task.workspace == workspace)
     });
     Ok(tasks)
 }
@@ -282,8 +281,8 @@ pub fn turns_for_targets(
             let mut turns: Vec<Turn> = home
                 .records_with_prefix(orbist_store::Scope::Engine, &prefix)?
                 .into_iter()
-                .map(|record| serde_json::from_value(record.value).map_err(Into::into))
-                .collect::<Result<_, _>>()?;
+                .map(|record| serde_json::from_value::<Turn>(record.value))
+                .collect::<Result<Vec<Turn>, _>>()?;
             if *target == NavigationTarget::Global {
                 turns.retain(|turn| turn.workspace == workspace);
             }

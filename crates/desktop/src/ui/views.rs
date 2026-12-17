@@ -328,6 +328,7 @@ fn crew_pod_dot(state: CrewState) -> AnyElement {
 }
 
 pub fn panel(shell: &Shell, panel: Panel, cx: &mut Context<Shell>) -> gpui::Stateful<gpui::Div> {
+    orbist_trace::skip!("Renders task/activity rail panel from workspace projection");
     let members = crew(shell);
     let (label, title, glyph) = match panel {
         Panel::Activity => (tr!("Activity panel"), tr!("Activity"), "activity"),

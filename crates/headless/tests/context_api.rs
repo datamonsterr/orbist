@@ -38,14 +38,25 @@ fn init_repo(path: &Path, branch: &str, remote: Option<&str>) {
 #[test]
 fn multi_repo_workspaces_knowledge_artifacts_and_context_work_end_to_end() {
     let dir = scratch("context-api");
-    let bin = agent(&dir, "printf '{\"type\":\"result\",\"is_error\":false,\"session_id\":\"s1\",\"result\":\"ok\",\"usage\":{\"input_tokens\":1,\"output_tokens\":2}}\\n'\n");
+    let bin = agent(
+        &dir,
+        "printf '{\"type\":\"result\",\"is_error\":false,\"session_id\":\"s1\",\"result\":\"ok\",\"usage\":{\"input_tokens\":1,\"output_tokens\":2}}\\n'\n",
+    );
     let state = dir.join("home");
     let repo_a = dir.join("apps").join("ios");
     let repo_b = dir.join("apps").join("web");
     let repo_moved = dir.join("moved").join("web");
     let app_root = dir.join("apps");
-    init_repo(&repo_a, "main", Some("https://example.invalid/acme/ios.git"));
-    init_repo(&repo_b, "feature-web", Some("https://example.invalid/acme/web.git"));
+    init_repo(
+        &repo_a,
+        "main",
+        Some("https://example.invalid/acme/ios.git"),
+    );
+    init_repo(
+        &repo_b,
+        "feature-web",
+        Some("https://example.invalid/acme/web.git"),
+    );
 
     let (home, _) = coordinator(&state, &bin, &[]);
     let mut client = Client::connect(&state);
@@ -116,9 +127,7 @@ fn multi_repo_workspaces_knowledge_artifacts_and_context_work_end_to_end() {
             target: NavigationTarget::Global,
             capture: Capture::Typed("default workspace task".into()),
         })),
-        LocalReply::Accepted {
-            task: "t1".into()
-        }
+        LocalReply::Accepted { task: "t1".into() }
     );
     assert!(matches!(
         client.call(&LocalRequest::CreateWorkspace {
@@ -204,12 +213,12 @@ fn multi_repo_workspaces_knowledge_artifacts_and_context_work_end_to_end() {
             target: NavigationTarget::Project(ProjectId(1)),
             capture: Capture::Typed("generate release artifact".into()),
         })),
-        LocalReply::Accepted {
-            task: "t2".into()
-        }
+        LocalReply::Accepted { task: "t2".into() }
     );
     let png_path = app_root.join("shot.png");
-    let mut png = vec![137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, b'I', b'H', b'D', b'R'];
+    let mut png = vec![
+        137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, b'I', b'H', b'D', b'R',
+    ];
     png.extend_from_slice(&640u32.to_be_bytes());
     png.extend_from_slice(&480u32.to_be_bytes());
     png.resize(32, 0);
@@ -233,7 +242,12 @@ fn multi_repo_workspaces_knowledge_artifacts_and_context_work_end_to_end() {
     );
     fs::remove_file(&png_path).unwrap();
     let artifact_view = client.view_after(&LocalRequest::View);
-    assert!(artifact_view.artifacts.iter().any(|a| a.name == "shot.png" && a.missing));
+    assert!(
+        artifact_view
+            .artifacts
+            .iter()
+            .any(|a| a.name == "shot.png" && a.missing)
+    );
 
     let custom_spec = app_root.join("spec").join("overview.md");
     assert_eq!(
@@ -272,7 +286,10 @@ fn multi_repo_workspaces_knowledge_artifacts_and_context_work_end_to_end() {
         LocalReply::Done
     );
     let after_spec = fs::read_to_string(&custom_spec).unwrap();
-    assert_eq!(before_spec, after_spec, "disabled spec maintenance must not edit spec");
+    assert_eq!(
+        before_spec, after_spec,
+        "disabled spec maintenance must not edit spec"
+    );
 
     assert_eq!(
         client.call(&LocalRequest::SaveInstructions {
@@ -303,7 +320,11 @@ fn multi_repo_workspaces_knowledge_artifacts_and_context_work_end_to_end() {
         .iter()
         .find(|card| card.kind == CardKind::Drift)
         .expect("drift card");
-    assert!(drift_card.lead.contains("documentation="), "{}", drift_card.lead);
+    assert!(
+        drift_card.lead.contains("documentation="),
+        "{}",
+        drift_card.lead
+    );
     assert_eq!(
         client.call(&LocalRequest::Decide {
             card: drift_card.id.clone(),
@@ -339,7 +360,12 @@ fn multi_repo_workspaces_knowledge_artifacts_and_context_work_end_to_end() {
         LocalReply::Done
     );
     let advice_view = client.view_after(&LocalRequest::View);
-    assert!(advice_view.suggestions.iter().any(|s| s.kind == "preference"));
+    assert!(
+        advice_view
+            .suggestions
+            .iter()
+            .any(|s| s.kind == "preference")
+    );
     assert!(advice_view.suggestions.iter().any(|s| s.kind == "guard"));
 
     assert_eq!(
@@ -389,5 +415,10 @@ fn multi_repo_workspaces_knowledge_artifacts_and_context_work_end_to_end() {
                 && !mate.private_instructions.is_empty()),
         "project spec and shared/private instructions must persist across restart"
     );
-    assert!(restarted_view.knowledge.iter().any(|node| node.id == "k-notes" && node.missing));
+    assert!(
+        restarted_view
+            .knowledge
+            .iter()
+            .any(|node| node.id == "k-notes" && node.missing)
+    );
 }

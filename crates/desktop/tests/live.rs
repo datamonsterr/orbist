@@ -1483,7 +1483,9 @@ fn workspaces_isolate_global_search_and_projects_expose_live_fields(cx: &mut Tes
 
     first.add_project(&folder.path().join("alpha-one").to_string_lossy(), "Multi");
     first.settle();
-    first.add_repository(0, &repo_two.to_string_lossy()).expect("add repo");
+    first
+        .add_repository(0, &repo_two.to_string_lossy())
+        .expect("add repo");
     first.settle();
     first.select_repository(0, 1);
     first.change_project(
@@ -1497,7 +1499,9 @@ fn workspaces_isolate_global_search_and_projects_expose_live_fields(cx: &mut Tes
     assert_eq!(settings[0].working_branch, "feat/live");
     assert!(settings[0].remote.contains("two.git"));
 
-    first.move_repository(0, 1, &repo_moved.to_string_lossy()).expect("move repo");
+    first
+        .move_repository(0, 1, &repo_moved.to_string_lossy())
+        .expect("move repo");
     first.settle();
     assert!(repo_moved.join("README.md").is_file());
     first.remove_repository(0, 1).expect("remove repo");
@@ -1511,20 +1515,14 @@ fn workspaces_isolate_global_search_and_projects_expose_live_fields(cx: &mut Tes
     first.switch_workspace("isolated").expect("switch ws");
     tick(&shell, cx, &first);
 
-    let found_isolated = orbist_desktop::search::search(
-        &LiveWorkspace::new(Rc::clone(&first)),
-        "global",
-        "needle",
-    );
+    let found_isolated =
+        orbist_desktop::search::search(&LiveWorkspace::new(Rc::clone(&first)), "global", "needle");
     assert!(found_isolated.is_empty());
 
     first.switch_workspace("default").expect("switch back");
     first.settle();
-    let found_default = orbist_desktop::search::search(
-        &LiveWorkspace::new(Rc::clone(&first)),
-        "global",
-        "needle",
-    );
+    let found_default =
+        orbist_desktop::search::search(&LiveWorkspace::new(Rc::clone(&first)), "global", "needle");
     assert!(!found_default.is_empty());
 }
 
@@ -1560,7 +1558,9 @@ fn live_knowledge_stage_and_artifact_viewer_render_stored_data(cx: &mut TestAppC
     assert_seen(cx, &["Keep entries concise", "research"]);
 
     let img = proj_dir.join("diagram.png");
-    let mut png = vec![137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, b'I', b'H', b'D', b'R'];
+    let mut png = vec![
+        137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, b'I', b'H', b'D', b'R',
+    ];
     png.extend_from_slice(&320u32.to_be_bytes());
     png.extend_from_slice(&200u32.to_be_bytes());
     png.resize(32, 0);
@@ -1604,10 +1604,8 @@ fn living_spec_instructions_recall_and_suggestions_roundtrip_in_live_ui(cx: &mut
             "User picked local store",
         )
         .expect("remember");
-        work::note_correction(engine, ProjectId(1), "use sentence case", "tab 1")
-            .expect("c1");
-        work::note_correction(engine, ProjectId(1), "use sentence case", "tab 2")
-            .expect("c2");
+        work::note_correction(engine, ProjectId(1), "use sentence case", "tab 1").expect("c1");
+        work::note_correction(engine, ProjectId(1), "use sentence case", "tab 2").expect("c2");
     });
 
     let (shell, cx) = window(cx, &first);
@@ -1619,7 +1617,14 @@ fn living_spec_instructions_recall_and_suggestions_roundtrip_in_live_ui(cx: &mut
     assert_eq!(projects[0].private_instructions, "Private rule here");
     assert!(!first.suggestions().is_empty());
 
-    first.approve_suggestion(1, "preference", "use sentence case", None, false, "r-live-1");
+    first.approve_suggestion(
+        1,
+        "preference",
+        "use sentence case",
+        None,
+        false,
+        "r-live-1",
+    );
     first.settle();
     assert_eq!(first.active_preferences().len(), 1);
     first.promote_preference("r-live-1");

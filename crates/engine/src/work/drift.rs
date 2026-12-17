@@ -79,6 +79,7 @@ pub fn spec_drift(
 }
 
 fn drift_prefix(project: ProjectId) -> String {
+    orbist_trace::skip!("Pure key helper for stored drift cards");
     format!("drift/{}/", project.0)
 }
 

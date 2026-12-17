@@ -87,7 +87,10 @@ pub fn task_cards(
     Ok(cards)
 }
 
-pub fn project_cards(home: &Coordinator, project: ProjectId) -> Result<Vec<CardView>, ReplicaError> {
+pub fn project_cards(
+    home: &Coordinator,
+    project: ProjectId,
+) -> Result<Vec<CardView>, ReplicaError> {
     orbist_trace::skip!("Read-only projection of stored project drift cards");
     let mut cards = Vec::new();
     for drift in work::drifts(home, project)? {

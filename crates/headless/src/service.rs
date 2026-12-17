@@ -841,7 +841,8 @@ impl Service {
                     .and_then(|rest| rest.split_once('/'))
                     && let Ok(id) = project.parse::<u64>()
                 {
-                    let _ = work::clear_drift(home, orbist_domain::projects::ProjectId(id), setting);
+                    let _ =
+                        work::clear_drift(home, orbist_domain::projects::ProjectId(id), setting);
                 }
                 done(desktop::record_decision(home, &card, &update, &answer))
             }
@@ -1021,6 +1022,7 @@ fn submit(home: &mut Coordinator, command: &Command) -> LocalReply {
 }
 
 fn steer(home: &mut Coordinator, task: &str, message: &str) -> LocalReply {
+    orbist_trace::event!("service.steer", "task": task);
     let captain = home.identity().clone();
     let task_id = TaskId(task.to_owned());
     let outcome = match work::generation(home, &task_id) {

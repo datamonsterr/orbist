@@ -178,6 +178,7 @@ struct BoardFilter {
 
 impl Default for Views {
     fn default() -> Self {
+        orbist_trace::skip!("Initializes default UI stage, panel, and preview sandbox state");
         Self {
             record_tab: 0,
             browser_control: false,
@@ -1599,7 +1600,8 @@ impl Shell {
             Intent::WorkspaceCreate => {
                 let name = self.forms.workspace.read(cx).value().trim().to_owned();
                 if !name.is_empty() {
-                    self.pages.settings_error = self.workspace.sources().create_workspace(&name).err();
+                    self.pages.settings_error =
+                        self.workspace.sources().create_workspace(&name).err();
                     self.forms
                         .workspace
                         .update(cx, |input, cx| input.set_value("", window, cx));
@@ -1661,14 +1663,9 @@ impl Shell {
             } => {
                 let typed = self.wording.read(cx).value().trim().to_owned();
                 let wording = (!typed.is_empty()).then_some(typed.as_str());
-                self.workspace.sources().approve_suggestion(
-                    *project,
-                    kind,
-                    subject,
-                    wording,
-                    *personal,
-                    receipt,
-                );
+                self.workspace
+                    .sources()
+                    .approve_suggestion(*project, kind, subject, wording, *personal, receipt);
                 if wording.is_some() {
                     self.wording
                         .update(cx, |input, cx| input.set_value("", window, cx));

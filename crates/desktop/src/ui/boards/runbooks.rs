@@ -144,6 +144,9 @@ fn proposal(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
 }
 
 pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
+    orbist_trace::skip!(
+        "Renders runbooks, suggestions, and learned preferences from current state"
+    );
     let books = shell.sources().runbooks();
     let built = books.iter().filter(|book| !book.yours).count();
     let mine = books.len() - built;

@@ -151,7 +151,8 @@ impl Home {
                     .filter(|crew| {
                         matches!(
                             crew.status,
-                            orbist_protocol::CrewStatus::Asking | orbist_protocol::CrewStatus::Queued
+                            orbist_protocol::CrewStatus::Asking
+                                | orbist_protocol::CrewStatus::Queued
                         )
                     })
                     .count()
@@ -171,7 +172,8 @@ impl Home {
             .unwrap_or_default();
         let shared_instructions = work::shared_instructions(&saved.folder).unwrap_or_default();
         let private_instructions = work::instructions(&coordinator, saved.id).unwrap_or_default();
-        let has_shared = saved.folder.join("AGENTS.md").is_file() || !shared_instructions.is_empty();
+        let has_shared =
+            saved.folder.join("AGENTS.md").is_file() || !shared_instructions.is_empty();
         let instructions = match (has_shared, !private_instructions.is_empty()) {
             (true, true) => "AGENTS.md + private".to_owned(),
             (true, false) => "AGENTS.md".to_owned(),
@@ -189,13 +191,10 @@ impl Home {
                 .map_or_else(
                     || settings.spec_path.clone(),
                     |layout| {
-                        layout
-                            .spec
-                            .strip_prefix(&saved.folder)
-                            .map_or_else(
-                                |_| layout.spec.to_string_lossy().into_owned(),
-                                |relative| relative.to_string_lossy().into_owned(),
-                            )
+                        layout.spec.strip_prefix(&saved.folder).map_or_else(
+                            |_| layout.spec.to_string_lossy().into_owned(),
+                            |relative| relative.to_string_lossy().into_owned(),
+                        )
                     },
                 )
         } else {
@@ -429,6 +428,7 @@ impl ProjectSource for Home {
     }
 
     fn change_project(&self, project: usize, change: &ProjectChange) {
+        orbist_trace::event!("desktop.project_changed", "index": project);
         match change {
             ProjectChange::Rename(name) => {
                 self.edit_project(project, ProjectEdit::Name(name.clone()));
@@ -538,6 +538,7 @@ impl ProjectSource for Home {
     }
 
     fn select_repository(&self, project: usize, repository: usize) {
+        orbist_trace::event!("desktop.repo_selected", "index": project, "repository": repository);
         if let Some(id) = self.listed_projects().get(project).map(|item| item.id) {
             report(
                 self.send(&LocalRequest::SelectRepository {
@@ -568,13 +569,10 @@ impl ProjectSource for Home {
         orbist_trace::event!("desktop.drift_check", "project": saved.id.0);
         let layout = work::project_layout(&self.coordinator(), saved.id, &saved.folder)
             .map_err(|error| error.to_string())?;
-        let spec = layout
-            .spec
-            .strip_prefix(&saved.folder)
-            .map_or_else(
-                |_| layout.spec.to_string_lossy().into_owned(),
-                |relative| relative.to_string_lossy().into_owned(),
-            );
+        let spec = layout.spec.strip_prefix(&saved.folder).map_or_else(
+            |_| layout.spec.to_string_lossy().into_owned(),
+            |relative| relative.to_string_lossy().into_owned(),
+        );
         self.send(&LocalRequest::CheckDrift {
             project: saved.id.0,
             spec,

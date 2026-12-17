@@ -478,7 +478,7 @@ fn reminders_are_deduplicated_and_bound_to_evidence() {
         &mut note,
     )
     .unwrap();
-    assert!(view.notices.is_empty());
+    assert_eq!(view.notices, [] as [NoticeView; 0]);
     run.ended = 3;
     project_reminder(
         &home,

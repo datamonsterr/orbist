@@ -1655,20 +1655,25 @@ done
             call(&mut home, &mut service, LocalRequest::RefreshQuota),
             LocalReply::Done
         );
+        assert_stale_hold(&mut home, first.read_at);
+    }
+
+    #[cfg(unix)]
+    fn assert_stale_hold(home: &mut Coordinator, read_at: Option<u64>) {
         let second =
-            execution::standing(&desktop::Journal(&mut home), "codex-1", view::millis()).unwrap();
+            execution::standing(&desktop::Journal(home), "codex-1", view::millis()).unwrap();
         assert_eq!(second.allowance, execution::Allowance::Stale(60));
         assert!(second.failed);
         assert!(
             !execution::available(
-                &desktop::Journal(&mut home),
+                &desktop::Journal(home),
                 "codex-1",
                 "codex",
                 view::millis() / 1000
             )
             .unwrap()
         );
-        assert_eq!(second.read_at, first.read_at);
+        assert_eq!(second.read_at, read_at);
     }
 }
 

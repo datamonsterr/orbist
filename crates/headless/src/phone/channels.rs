@@ -588,11 +588,15 @@ fn read(
 }
 
 fn message(view: &PhoneView, first: &Value, key: String) -> Result<PhoneRequest, String> {
+    orbist_trace::skip!("Service traces validated asks without their contents");
     let text = first
         .as_str()
         .or_else(|| first["text"].as_str())
-        .ok_or("missing text")?
-        .trim();
+        .ok_or("missing text")?;
+    if !orbist_mobile::fits_composer(text) {
+        return Err("Message exceeds 20,000 UTF-16 units".into());
+    }
+    let text = text.trim();
     let photos: Vec<Photo> = match first.get("images") {
         Some(Value::Array(images)) if images.len() <= super::PHOTOS => images
             .iter()
@@ -605,8 +609,7 @@ fn message(view: &PhoneView, first: &Value, key: String) -> Result<PhoneRequest,
         None => vec![],
         _ => return Err("invalid images".into()),
     };
-    if !first["replaces"].is_null() || text.len() > 16384 || (text.is_empty() && photos.is_empty())
-    {
+    if !first["replaces"].is_null() || (text.is_empty() && photos.is_empty()) {
         return Err("invalid message".into());
     }
     let target = match first.get("focusedProjectId") {

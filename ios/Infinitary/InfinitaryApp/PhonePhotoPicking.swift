@@ -24,7 +24,7 @@ import UniformTypeIdentifiers
 @MainActor private func addPhotos(_ reads: [() async throws -> Data?], to photos: Binding<[PhonePhoto]>, sets: Bool,
                                   failed: String) async -> String? {
     var problem: String?
-    for read in reads {
+    for (index, read) in reads.enumerated() {
         guard PhonePictureBudget.hasRoom(held: photos.wrappedValue.map(\.data.count), sets: sets) else {
             return phonePicturesBudgetWords(sets: sets, failed: failed)
         }
@@ -38,7 +38,7 @@ import UniformTypeIdentifiers
             }
             photos.wrappedValue.append(photo)
         } catch is CancellationError { return problem }
-        catch { problem = error.localizedDescription }
+        catch { problem = "#\(index + 1): \(error.localizedDescription)" }
     }
     return problem
 }

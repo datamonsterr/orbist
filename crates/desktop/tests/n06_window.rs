@@ -126,7 +126,8 @@ fn saved_data_carries_over_to_the_service_and_is_never_overwritten() {
         let earlier = Embedded::start(&data, Programs::none()).expect("a service");
         let home = Home::connect(&data, &data).expect("a client");
         home.settle();
-        home.add_project(&notes.to_string_lossy(), "Keep notes");
+        home.add_project(&notes.to_string_lossy(), "Keep notes")
+            .expect("add project");
         home.settle();
         earlier
             .run(|engine| work::select(engine, "captain", NavigationTarget::Project(ProjectId(1))))

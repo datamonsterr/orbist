@@ -121,7 +121,12 @@ fn records(home: &Coordinator, scope: String) -> Result<LocalReply, String> {
 }
 
 fn add_project(home: &mut Coordinator, folder: &str, goal: &str) -> Outcome {
-    let path = Path::new(folder).canonicalize().map_err(text)?;
+    orbist_trace::skip!("Service traces registration without the private project path");
+    let folder = match (folder.strip_prefix("~/"), std::env::var_os("HOME")) {
+        (Some(rest), Some(home)) => PathBuf::from(home).join(rest),
+        _ => PathBuf::from(folder),
+    };
+    let path = folder.canonicalize().map_err(text)?;
     if !path.is_dir() {
         return Err(format!("{} is not a folder", path.display()));
     }

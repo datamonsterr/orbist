@@ -169,7 +169,14 @@ fn first_run_connects_this_computer_to_a_home_on_another(cx: &mut TestAppContext
         thread::sleep(Duration::from_millis(50));
     }
 
-    home.add_project(&notes.to_string_lossy(), "Keep notes");
+    let file = notes.join("not-a-folder");
+    std::fs::write(&file, "notes").expect("create file");
+    let reason = home
+        .add_project(&file.to_string_lossy(), "Invalid")
+        .expect_err("host refusal");
+    assert!(reason.contains("not a folder"), "{reason}");
+    home.add_project(&notes.to_string_lossy(), "Keep notes")
+        .expect("add project");
     home.settle();
     let seen = Home::connect(&folder.path().join("peek"), &there).expect("a view of the home");
     seen.settle();

@@ -692,7 +692,7 @@ impl ProjectSource for FixtureSettings {
     fn projects(&self) -> Vec<ProjectSettings> {
         self.projects.borrow().clone()
     }
-    fn add_project(&self, folder: &str, goal: &str) {
+    fn add_project(&self, folder: &str, goal: &str) -> Result<(), String> {
         orbist_trace::skip!(
             "<FixtureSettings as ProjectSource>::add_project only builds view elements from current state and changes nothing"
         );
@@ -707,6 +707,7 @@ impl ProjectSource for FixtureSettings {
         self.projects
             .borrow_mut()
             .push(project(id, folder, goal, &[], (0, 0)));
+        Ok(())
     }
     fn set_delivery(&self, index: usize, delivery: usize) {
         if let Some(project) = self.projects.borrow_mut().get_mut(index) {

@@ -78,8 +78,12 @@ fn submit_and_dismiss_a_sign_in_code(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn switch_codex_to_device_code_and_cancel(cx: &mut TestAppContext) {
-    let (_, cx) = open_settings(cx, FixtureWorkspace::sample(), SettingsTab::Intelligence);
+    let (shell, cx) = open_settings(cx, FixtureWorkspace::sample(), SettingsTab::Intelligence);
     click(cx, "Add account: Codex");
+    assert_eq!(
+        shell.read_with(cx, orbist_desktop::ui::Shell::composer_text),
+        ""
+    );
     click(cx, "Refresh");
     click(cx, "Use a device code instead");
     click(cx, "Refresh");

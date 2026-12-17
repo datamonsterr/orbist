@@ -45,7 +45,8 @@ fn window<'a>(
 fn project(folder: &Path, home: &Home, name: &str) -> String {
     let path = folder.join(name);
     fs::create_dir_all(&path).expect("a project folder");
-    home.add_project(&path.to_string_lossy(), &format!("Build {name}"));
+    home.add_project(&path.to_string_lossy(), &format!("Build {name}"))
+        .expect("add project");
     home.settle();
     let id = home.projects().len();
     format!("project/{id}")
@@ -83,6 +84,29 @@ fn first_run_needs_no_import_and_no_git(cx: &mut TestAppContext) {
     press(cx, "enter");
     assert!(!shell.read_with(cx, |shell, _| shell.session().in_first_run()));
     assert!(!LiveWorkspace::new(Rc::clone(&first)).needs_first_run());
+}
+
+#[gpui::test]
+fn an_unsaved_ask_stays_in_the_composer_until_retry(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().expect("temporary folder");
+    let first = home(folder.path());
+    let (shell, cx) = window(cx, &first);
+    press(cx, "enter");
+    type_into(cx, "keep these words");
+    first.settle();
+    let blocked = folder.path().join("home/outbox.next");
+    fs::create_dir(&blocked).expect("block replacement");
+    press(cx, "enter");
+    first.settle();
+    assert_eq!(
+        shell.read_with(cx, Shell::composer_text),
+        "keep these words"
+    );
+    assert!(asks(&first, NavigationTarget::Global).is_empty());
+    fs::remove_dir(blocked).expect("restore storage");
+    press(cx, "enter");
+    first.settle();
+    assert_eq!(asks(&first, NavigationTarget::Global), ["keep these words"]);
 }
 
 #[gpui::test]

@@ -146,6 +146,7 @@ fn choice(
 const FOLDER_FORM: &str = "add folder";
 
 fn add(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Renders the project form and host validation error");
     let ask = |text: &str| Intent::Ask(text.to_owned());
     let tiles = [
         (
@@ -215,7 +216,10 @@ fn add(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> AnyElement 
             tr!("Add project"),
             Intent::AddProject,
             cx,
-        ));
+        ))
+        .when_some(shell.project_error.clone(), |form, error| {
+            form.child(div().w_full().child(error))
+        });
     div()
         .flex()
         .flex_col()

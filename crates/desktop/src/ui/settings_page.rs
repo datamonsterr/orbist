@@ -376,11 +376,24 @@ const KEY_GROUPS: [(&str, &[Command]); 4] = [
             Command::NextCrew,
         ],
     ),
-    ("Windows", &[Command::Settings, Command::Dismiss]),
+    (
+        "Windows",
+        &[
+            Command::Settings,
+            Command::ZoomIn,
+            Command::ZoomOut,
+            Command::ResetZoom,
+            Command::Dismiss,
+        ],
+    ),
 ];
 
 pub(super) fn command_icon(command: Command) -> &'static str {
+    orbist_trace::skip!("Static icon lookup for shortcut rows");
     match command {
+        Command::ZoomIn => "plus",
+        Command::ZoomOut => "type",
+        Command::ResetZoom => "reset",
         Command::Search | Command::FindTask => "search",
         Command::MainMessage => "msg",
         Command::SwitchFirstMate => "route",

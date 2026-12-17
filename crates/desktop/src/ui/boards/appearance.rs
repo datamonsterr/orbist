@@ -239,19 +239,17 @@ fn language(now: &Appearance, cx: &mut Context<Shell>) -> Div {
 }
 
 fn looks(now: &Appearance, cx: &mut Context<Shell>) -> Div {
-    let sizes = SIZES
+    orbist_trace::skip!("Builds appearance controls from saved preferences");
+    let mut choices = SIZES.to_vec();
+    let selected = choices.binary_search(&now.scale).unwrap_or_else(|at| {
+        choices.insert(at, now.scale);
+        at
+    });
+    let sizes = choices
         .iter()
         .map(|size| (format!("{size}%"), Intent::Size(*size)))
         .collect();
-    let size = segmented(
-        tr!("Size"),
-        sizes,
-        SIZES
-            .iter()
-            .position(|size| *size == now.scale)
-            .unwrap_or(0),
-        cx,
-    );
+    let size = segmented(tr!("Size"), sizes, selected, cx);
     let cards = CARD_SIZES
         .iter()
         .enumerate()

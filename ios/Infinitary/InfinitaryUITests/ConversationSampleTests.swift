@@ -182,7 +182,7 @@ import XCTest
 
     private func tap(_ target: XCUIElement) {
         XCTAssertTrue(target.waitForExistence(timeout: wait), "\(target) is missing\n\(app.debugDescription)")
-        XCTAssertTrue(waitFor(NSPredicate(format: "hittable == true"), target), "\(target) cannot be pressed")
+        XCTAssertTrue(waitFor(NSPredicate(format: "hittable == true"), target), "\(target) cannot be pressed\n\(app.debugDescription)")
         target.tap()
     }
 
@@ -202,7 +202,10 @@ import XCTest
 
     private func send(_ words: String) {
         type(words, into: app.textFields["message-box"])
-        tap(app.buttons["send-message"])
+        // On its side, the keyboard can cover Send; the phone's own Done-with-keyboard button keeps the draft and frees it.
+        let send = app.buttons["send-message"], dismiss = app.buttons["dismiss-phone-keyboard"]
+        if !send.isHittable, dismiss.exists { dismiss.tap() }
+        tap(send)
         let reply = element("last-turn-reply")
         XCTAssertTrue(waitFor(NSPredicate(format: "label CONTAINS %@", "This is a sample, so your message stayed on this phone."), reply))
         XCTAssertTrue(holds(app.textFields["message-box"], nil), "Sending empties the message box")

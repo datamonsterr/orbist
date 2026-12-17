@@ -15,6 +15,7 @@ pub mod cloud;
 pub mod configuration;
 pub mod cues;
 pub mod deck;
+mod dictation;
 pub mod fixture;
 mod fixture_cloud;
 pub mod fixture_settings;

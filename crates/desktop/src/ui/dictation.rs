@@ -1,7 +1,4 @@
-mod capture;
-mod client;
-#[cfg(test)]
-mod tests;
+use crate::dictation::{Target, capture};
 
 use super::{
     Shell,
@@ -9,7 +6,7 @@ use super::{
 };
 use crate::{live, theme};
 use capture::Recording;
-use client::Target;
+
 use gpui::{
     AnyElement, AppContext, Context, Entity, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, Window, div, px,
@@ -30,7 +27,7 @@ fn vault() -> Result<DeviceVault, &'static str> {
     orbist_trace::skip!("Use a separate vault namespace from credentials available to agents");
     Ok(DeviceVault::new(
         &live::data_dir()
-            .map_err(|_| "Cannot locate the dictation vault.")?
+            .map_err(|_| tr!("Cannot locate the dictation vault."))?
             .join("dictation"),
     ))
 }
@@ -44,7 +41,7 @@ impl Dictation {
             key: cx.new(|cx| {
                 InputState::new(window, cx)
                     .masked(true)
-                    .placeholder("Optional · blank keeps key for same URL")
+                    .placeholder(tr!("Optional · blank keeps key for same URL"))
             }),
             status: "",
             recording: None,
@@ -55,9 +52,9 @@ impl Dictation {
     pub fn settings(&self, cx: &mut Context<Shell>) -> AnyElement {
         orbist_trace::skip!("Settings display excludes stored keys");
         let rows = [
-            ("Base URL", &self.base),
-            ("Model", &self.model),
-            ("API key", &self.key),
+            (tr!("Base URL"), &self.base),
+            (tr!("Model"), &self.model),
+            (tr!("API key"), &self.key),
         ]
         .map(|(label, state)| {
             div()
@@ -73,7 +70,7 @@ impl Dictation {
             .p_3()
             .rounded_lg()
             .bg(theme::surface())
-            .child("Dictation")
+            .child(tr!("Dictation"))
             .children(rows)
             .child(
                 div()
@@ -81,11 +78,11 @@ impl Dictation {
                     .items_center()
                     .gap_2()
                     .child(
-                        button("verify-dictation", "Verify")
+                        button("verify-dictation", tr!("Verify"))
                             .px_3()
                             .py_1()
                             .bg(theme::hover())
-                            .child("Verify")
+                            .child(tr!("Verify"))
                             .on_click(cx.listener(|shell, _, window, cx| {
                                 shell.verify_dictation(window, cx);
                             })),
@@ -98,11 +95,11 @@ impl Dictation {
     pub fn control(&self, cx: &mut Context<Shell>) -> AnyElement {
         orbist_trace::skip!("Recording control reflects local state");
         let label = if self.recording.is_some() {
-            "Stop"
+            tr!("Stop")
         } else if self.busy {
-            "Working…"
+            tr!("Working…")
         } else {
-            "Record"
+            tr!("Record")
         };
         button("talk", label)
             .px_2()
@@ -155,16 +152,17 @@ impl Shell {
         d.key
             .update(cx, |input, cx| input.set_value("", window, cx));
         d.busy = true;
-        d.status = "Verifying…";
+        d.status = tr!("Verifying…");
         cx.notify();
         let work = cx.background_spawn(async move { target.verify(&vault()?) });
         cx.spawn(async move |shell, cx| {
             let result = work.await;
             drop(shell.update(cx, |shell, cx| {
                 shell.dictation.busy = false;
-                shell.dictation.status = result
-                    .err()
-                    .unwrap_or("Verified and saved on this computer.");
+                shell.dictation.status = match result {
+                    Ok(()) => tr!("Verified and saved on this computer."),
+                    Err(error) => crate::locale::shown(error),
+                };
                 cx.notify();
             }));
         })
@@ -183,14 +181,14 @@ impl Shell {
         let start = || {
             let target = vault()
                 .and_then(|v| Target::load(&v))?
-                .ok_or("Configure dictation in Settings → General first.")?;
+                .ok_or_else(|| tr!("Configure dictation in Settings → General first."))?;
             let (recording, child) = capture::start()?;
             Ok::<_, &'static str>((target, recording, child))
         };
         let (target, recording, child) = match start() {
             Ok(run) => run,
             Err(error) => {
-                self.set_notice(Some(error.into()), cx);
+                self.set_notice(Some(crate::locale::shown(error).into()), cx);
                 return;
             }
         };
@@ -242,8 +240,64 @@ impl Shell {
                     .update(cx, |input, cx| input.set_value(draft, window, cx));
                 self.set_notice(None, cx);
             }
-            Ok(_) => self.set_notice(Some("Project changed. Dictation discarded.".into()), cx),
-            Err(error) => self.set_notice(Some(error.into()), cx),
+            Ok(_) => self.set_notice(
+                Some(tr!("Project changed. Dictation discarded.").into()),
+                cx,
+            ),
+            Err(error) => self.set_notice(Some(crate::locale::shown(error).into()), cx),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::expect_used)]
+    use super::Shell;
+    const KEY: &str = "sk-private-209-canary";
+    #[gpui::test]
+    fn editable_draft_and_private_input_stay_out_of_cards_and_cloud_sync(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::{
+            fixture::FixtureWorkspace,
+            ui::{self, Motion},
+        };
+        use std::rc::Rc;
+        cx.update(ui::init);
+        let (shell, cx) = cx.add_window_view(|window, cx| {
+            Shell::new(
+                Rc::new(FixtureWorkspace::managed()),
+                Motion::Frozen(0.),
+                window,
+                cx,
+            )
+        });
+        cx.update(|window, cx| {
+            shell.update(cx, |shell, cx| {
+                let cards = shell.cards();
+                let sync =
+                    serde_json::to_string(&shell.sources().cloud().expect("cloud")).expect("sync");
+                shell.dictation.key.update(cx, |input, cx| {
+                    input.set_value(KEY, window, cx);
+                });
+                let project = shell.session.active().to_owned();
+                shell
+                    .composer
+                    .update(cx, |input, cx| input.set_value("existing", window, cx));
+                shell.finish_dictation(&project, Ok("idea"), window, cx);
+                assert_eq!(shell.composer_text(cx), ["existing", "idea"].join(" "));
+                shell
+                    .composer
+                    .update(cx, |input, cx| input.set_value("edited", window, cx));
+                assert_eq!(shell.composer_text(cx), "edited");
+                assert_eq!(cards, shell.cards());
+                assert!(!format!("{:?}", shell.cards()).contains(KEY));
+                assert_eq!(
+                    sync,
+                    serde_json::to_string(&shell.sources().cloud()).expect("sync")
+                );
+                assert!(!sync.contains(KEY));
+            });
+        });
     }
 }

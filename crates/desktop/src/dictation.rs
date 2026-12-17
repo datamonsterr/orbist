@@ -1,3 +1,7 @@
+pub(crate) mod capture;
+#[cfg(test)]
+mod tests;
+
 use orbist_engine::execution::Vault;
 use secrecy::{ExposeSecret, SecretString};
 use std::time::Duration;

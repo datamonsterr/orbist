@@ -145,9 +145,7 @@ pub(crate) fn begin(caller: &Caller, mut request: &Request) -> Option<Pending> {
             | Request::Tools { .. }
             | Request::RecallLessons { .. }
             | Request::CommandRecord { .. } => {
-                orbist_trace::skip!(
-                    "Read-only queries and watches repeat without changing service state"
-                );
+                orbist_trace::skip!("Repeated read-only queries and watches");
                 return None;
             }
             operation_only!() => request!(),

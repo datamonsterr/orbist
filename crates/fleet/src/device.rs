@@ -319,12 +319,7 @@ impl Device {
             Message::Challenge { nonce } => nonce,
             other => return Err(SessionError::from_reply(other)),
         };
-        let greeting = self.greeting(
-            transport.local_identity(),
-            transport.local_address(),
-            &nonce,
-            poll,
-        )?;
+        let greeting = self.greeting(transport, &nonce, poll)?;
         self.send(&mut connection, greeting).await?;
         let (steps, discovery, execution, busy) = match self.receive(&mut connection).await? {
             Message::Welcome {
@@ -416,18 +411,18 @@ impl Device {
 
     fn greeting(
         &self,
-        local: &orbist_protocol::PeerIdentity,
-        address: std::net::SocketAddr,
+        transport: &impl Transport,
         nonce: &[u8; 32],
         poll: Option<&Poll>,
     ) -> Result<Message, SessionError> {
         orbist_trace::skip!("Builds the signed greeting; proofs and nonces are not traced");
         let proof = self.key.prove(&Transcript {
             nonce,
-            identity: local,
+            identity: transport.local_identity(),
             role: self.role,
         })?;
         let mut advertisement = self.advertisement();
+        let address = transport.local_address();
         if !address.ip().is_unspecified() {
             advertisement.address = Some(address);
         }

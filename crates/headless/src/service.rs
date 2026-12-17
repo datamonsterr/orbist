@@ -463,7 +463,7 @@ impl Service {
             request,
             LocalRequest::View | LocalRequest::Watch | LocalRequest::Records { .. }
         );
-        if !self.may_publish(home) && !(self.term.is_none() && read_only) {
+        if !(self.may_publish(home) || self.term.is_none() && read_only) {
             reply.send(refused(&Refusal::StaleGeneration)).ok();
             return;
         }

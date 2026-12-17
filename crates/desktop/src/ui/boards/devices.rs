@@ -298,7 +298,15 @@ fn device_menu(device: &Device, fleet: &View, cx: &mut Context<Shell>) -> AnyEle
         .filter(|(_, entry, _)| !phone || *entry == tr!("Remove"))
         .map(|(glyph, entry, intent)| {
             let controlled = entry == tr!("Update app") || entry == tr!("Restart Orbist");
-            if let Some(reason) = unavailable.filter(|_| controlled) {
+            let restart_only = entry == tr!("Restart Orbist")
+                && fleet
+                    .devices
+                    .iter()
+                    .any(|peer| peer.name == name && !peer.restart_supported);
+            let reason = unavailable
+                .filter(|_| controlled)
+                .or_else(|| restart_only.then_some("Peer does not support remote restart"));
+            if let Some(reason) = reason {
                 return unavailable_item(
                     format!("{name}: {entry} — {reason}"),
                     glyph,

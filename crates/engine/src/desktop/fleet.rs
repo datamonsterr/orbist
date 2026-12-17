@@ -9,9 +9,9 @@ use orbist_domain::{
     projects::{NavigationTarget, ProjectId},
     tasks::{AttemptId, AttemptRef, TaskId},
 };
-use orbist_fleet::{Coordinator, Execution, Liveness, ReplicaError};
+use orbist_fleet::{ControlState, Coordinator, Execution, Liveness, ReplicaError};
 use orbist_protocol::{
-    AttemptState, NodeKey, Refusal, Timestamp,
+    AttemptState, DeviceControl, NodeKey, Refusal, Timestamp,
     fleet::{self, Participation, Placement},
     workload::{Order, Profile},
 };
@@ -718,6 +718,7 @@ pub fn apply(home: &mut Coordinator, action: &fleet::Action, now_ms: u64) -> Res
     }
 }
 
+#[must_use]
 pub fn resolve_member(home: &Coordinator, target: &str) -> Option<NodeKey> {
     orbist_trace::skip!("Read-only lookup mapping a device name or node key to a fleet member");
     let exact = NodeKey(target.to_owned());
@@ -734,8 +735,6 @@ fn device_control(
 ) -> Option<fleet::DeviceControlView> {
     orbist_trace::skip!("Pure conversion of stored control state for display");
     let controlled = controlled?;
-    use orbist_fleet::ControlState;
-    use orbist_protocol::DeviceControl;
     Some(match (controlled.order.action, controlled.state) {
         (DeviceControl::Update { version }, ControlState::Waiting) => {
             fleet::DeviceControlView::UpdateWaiting { version }
@@ -804,9 +803,8 @@ fn device_views(home: &Coordinator, now: u64) -> Result<Vec<fleet::DeviceView>, 
                 }
             }
         }
-        let control_supported = home
-            .capabilities(node)
-            .contains(orbist_protocol::DEVICE_CONTROL);
+        let capabilities = home.capabilities(node);
+        let control_supported = capabilities.contains(orbist_protocol::DEVICE_CONTROL);
         let control = device_control(home.control(node)?);
         views.push(fleet::DeviceView {
             node: node.clone(),
@@ -816,6 +814,8 @@ fn device_views(home: &Coordinator, now: u64) -> Result<Vec<fleet::DeviceView>, 
             online: status.liveness == orbist_fleet::Liveness::Online,
             accounts,
             control_supported,
+            restart_supported: control_supported
+                && capabilities.contains(orbist_protocol::DEVICE_RESTART),
             control,
         });
     }

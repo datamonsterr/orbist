@@ -713,8 +713,7 @@ impl Coordinator {
             address: accept
                 .advertisement
                 .address
-                .map(|address| address.to_string())
-                .unwrap_or_default(),
+                .map_or_default(|address| address.to_string()),
         };
         let changes = vec![
             offer.change(now).map_err(unavailable)?,

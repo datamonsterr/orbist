@@ -239,7 +239,11 @@ fn device_control(home: &mut Coordinator, target: &str, action: DeviceControl) -
         orbist_trace::event!("device.control_refused", "reason": "not_found");
         return Err(format!("No such device: {target}"));
     };
-    if !home.capabilities(&node).contains(DEVICE_CONTROL) {
+    let capabilities = home.capabilities(&node);
+    if !capabilities.contains(DEVICE_CONTROL)
+        || (action == DeviceControl::Restart
+            && !capabilities.contains(orbist_protocol::DEVICE_RESTART))
+    {
         orbist_trace::event!("device.control_refused", "reason": "unsupported");
         return Err("This peer does not support remote update or restart.".to_owned());
     }

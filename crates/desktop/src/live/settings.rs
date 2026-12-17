@@ -5,6 +5,7 @@ use orbist_engine::desktop;
 use orbist_engine::execution::{self, Allowance, Harness, Model};
 use orbist_engine::work;
 use orbist_fleet::Liveness;
+use orbist_protocol::fleet::DeviceControlView;
 use orbist_protocol::{
     AccountAction, LocalReply, LocalRequest, PhoneSystem, ProjectEdit, RuleEdit,
 };
@@ -392,7 +393,6 @@ fn control_status(
     control: Option<&orbist_protocol::fleet::DeviceControlView>,
 ) -> (String, Option<u8>) {
     orbist_trace::skip!("Pure presentation mapping from device control state to row status");
-    use orbist_protocol::fleet::DeviceControlView;
     match control {
         Some(DeviceControlView::UpdateWaiting { .. }) => ("Updating 0%".to_owned(), Some(0)),
         Some(DeviceControlView::UpdateSent { .. }) => ("Updating 50%".to_owned(), Some(50)),
@@ -535,6 +535,92 @@ struct Paired {
 }
 
 impl Home {
+    fn device_rows(
+        &self,
+        fleet: &orbist_protocol::fleet::View,
+        tailscale: &TailscaleState,
+        view_logins: Vec<String>,
+    ) -> Vec<Device> {
+        orbist_trace::skip!("Renders private account and address labels from the current snapshot");
+        let home_address = match tailscale {
+            TailscaleState::Joined(address) | TailscaleState::Unused(address)
+                if !address.is_empty() =>
+            {
+                address.clone()
+            }
+            _ if !fleet.home_address.is_empty() && fleet.home_address != "127.0.0.1:0" => {
+                fleet.home_address.clone()
+            }
+            _ => "localhost".to_owned(),
+        };
+        let mut home_accounts: Vec<String> = self
+            .accounts()
+            .into_iter()
+            .map(|account| account.sign_in.identity)
+            .collect();
+        if home_accounts.is_empty() {
+            home_accounts = view_logins;
+        }
+        let mut devices = vec![Device {
+            address: home_address,
+            accounts: home_accounts,
+            ..device(self.computer.clone(), tr!("Home").to_owned(), "Up to date")
+        }];
+        if fleet.devices.is_empty() {
+            let members = report(desktop::members(&self.coordinator()), "list the computers");
+            devices.extend(members.into_iter().map(|member| {
+                let status = if member.status.liveness == Liveness::Online {
+                    "Up to date"
+                } else {
+                    tr!("offline")
+                };
+                let phone = member.status.role == orbist_protocol::Role::Phone;
+                Device {
+                    address: member.node.0.clone(),
+                    phone,
+                    restricted: member.status.role == orbist_protocol::Role::Witness,
+                    control_unavailable: (!phone)
+                        .then(|| "Peer does not support remote update or restart".to_owned()),
+                    ..device(member.node.0, format!("{:?}", member.status.role), status)
+                }
+            }));
+        } else {
+            devices.extend(fleet.devices.iter().map(|member| {
+                let (status, progress) = control_status(member.online, member.control.as_ref());
+                let phone = member.role == orbist_protocol::Role::Phone;
+                let address = if member.address.is_empty() {
+                    member.node.0.clone()
+                } else {
+                    member.address.clone()
+                };
+                Device {
+                    name: member.name.clone(),
+                    role: format!("{:?}", member.role),
+                    address,
+                    status,
+                    accounts: member.accounts.clone(),
+                    phone,
+                    restricted: member.role == orbist_protocol::Role::Witness,
+                    progress,
+                    control_unavailable: (!member.control_supported && !phone)
+                        .then(|| "Peer does not support remote update or restart".to_owned()),
+                }
+            }));
+        }
+        devices.extend(self.paired_phones().into_iter().map(|(label, phone)| {
+            let system = match phone.system {
+                PhoneSystem::Ios => "iPhone",
+                PhoneSystem::Android => "Android",
+            };
+            Device {
+                address: "paired".to_owned(),
+                phone: true,
+                ..device(label, tr!("Phone").to_owned(), system)
+            }
+        }));
+        devices
+    }
+
     fn engine_records(&self) -> Vec<Record> {
         report(
             self.coordinator().records(Scope::Engine),
@@ -738,98 +824,19 @@ impl DeviceSource for Home {
         let fleet = self.fleet();
         let (remote, tailscale, view_logins) = {
             let mirror = self.link.mirror();
-            let logins = mirror
-                .view
-                .as_ref()
-                .map(|view| {
-                    view.logins
-                        .iter()
-                        .map(|login| login.account.clone())
-                        .collect::<Vec<_>>()
-                })
-                .unwrap_or_default();
+            let logins = mirror.view.as_ref().map_or_default(|view| {
+                view.logins
+                    .iter()
+                    .map(|login| login.account.clone())
+                    .collect::<Vec<_>>()
+            });
             (
                 mirror.remote,
                 tailscale_state(&mirror.tailscale, mirror.fallback.as_deref()),
                 logins,
             )
         };
-        let home_address = match &tailscale {
-            TailscaleState::Joined(address) | TailscaleState::Unused(address)
-                if !address.is_empty() =>
-            {
-                address.clone()
-            }
-            _ if !fleet.home_address.is_empty() && fleet.home_address != "127.0.0.1:0" => {
-                fleet.home_address.clone()
-            }
-            _ => "localhost".to_owned(),
-        };
-        let mut home_accounts: Vec<String> = self
-            .accounts()
-            .into_iter()
-            .map(|account| account.sign_in.identity)
-            .collect();
-        if home_accounts.is_empty() {
-            home_accounts = view_logins;
-        }
-        let mut devices = vec![Device {
-            address: home_address,
-            accounts: home_accounts,
-            ..device(self.computer.clone(), tr!("Home").to_owned(), "Up to date")
-        }];
-        if fleet.devices.is_empty() {
-            let members = report(desktop::members(&self.coordinator()), "list the computers");
-            devices.extend(members.into_iter().map(|member| {
-                let status = if member.status.liveness == Liveness::Online {
-                    "Up to date"
-                } else {
-                    tr!("offline")
-                };
-                let phone = member.status.role == orbist_protocol::Role::Phone;
-                Device {
-                    address: member.node.0.clone(),
-                    phone,
-                    restricted: member.status.role == orbist_protocol::Role::Witness,
-                    control_unavailable: (!phone)
-                        .then(|| "Peer does not support remote update or restart".to_owned()),
-                    ..device(member.node.0, format!("{:?}", member.status.role), status)
-                }
-            }));
-        } else {
-            devices.extend(fleet.devices.iter().map(|member| {
-                let (status, progress) = control_status(member.online, member.control.as_ref());
-                let phone = member.role == orbist_protocol::Role::Phone;
-                let address = if member.address.is_empty() {
-                    member.node.0.clone()
-                } else {
-                    member.address.clone()
-                };
-                Device {
-                    name: member.name.clone(),
-                    role: format!("{:?}", member.role),
-                    address,
-                    status,
-                    accounts: member.accounts.clone(),
-                    phone,
-                    restricted: member.role == orbist_protocol::Role::Witness,
-                    progress,
-                    control_unavailable: (!member.control_supported && !phone)
-                        .then(|| "Peer does not support remote update or restart".to_owned()),
-                }
-            }));
-        }
-        devices.extend(self.paired_phones().into_iter().map(|(label, phone)| {
-            let system = match phone.system {
-                PhoneSystem::Ios => "iPhone",
-                PhoneSystem::Android => "Android",
-            };
-            Device {
-                address: "paired".to_owned(),
-                phone: true,
-                ..device(label, tr!("Phone").to_owned(), system)
-            }
-        }));
+        let devices = self.device_rows(&fleet, &tailscale, view_logins);
         let records = self.engine_records();
         let requests = if remote {
             Vec::new()
@@ -908,7 +915,7 @@ impl DeviceSource for Home {
                 );
             }
             DeviceAction::Restart => {
-                if matched.is_some_and(|device| !device.control_supported) {
+                if matched.is_some_and(|device| !device.restart_supported) {
                     return;
                 }
                 report(

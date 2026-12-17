@@ -142,6 +142,8 @@ pub struct DeviceView {
     pub accounts: Vec<String>,
     #[serde(default)]
     pub control_supported: bool,
+    #[serde(default)]
+    pub restart_supported: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub control: Option<DeviceControlView>,
 }

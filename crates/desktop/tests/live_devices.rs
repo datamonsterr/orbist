@@ -56,10 +56,13 @@ impl Host for Installed {
 }
 
 fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .expect("after 1970")
-        .as_millis() as u64
+    u64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("after 1970")
+            .as_millis(),
+    )
+    .expect("milliseconds fit")
 }
 
 fn run_exchange(
@@ -196,10 +199,8 @@ fn live_devices_rows_and_control_actions_over_a_two_computer_fleet(cx: &mut Test
     );
     served.device_action("legacy", DeviceAction::Update);
     served.settle();
-    let legacy_order = served.seed({
-        let legacy_node = legacy_node.clone();
-        move |coordinator| coordinator.control(&legacy_node).expect("control lookup")
-    });
+    let legacy_order = served
+        .seed({ move |coordinator| coordinator.control(&legacy_node).expect("control lookup") });
     assert!(
         legacy_order.is_none(),
         "must not send control order to unsupported peer"
@@ -297,6 +298,27 @@ fn live_devices_rows_and_control_actions_over_a_two_computer_fleet(cx: &mut Test
         .expect("studio row");
     assert_eq!(studio_row.status, "Restarted");
 
+    served.seed(|coordinator| {
+        coordinator
+            .withdraw_capability(
+                &NodeKey("node-studio".to_owned()),
+                orbist_protocol::DEVICE_RESTART,
+            )
+            .expect("update-only worker");
+    });
+    served.device_action("studio", DeviceAction::Restart);
+    served.settle();
+    assert_eq!(
+        served
+            .devices()
+            .devices
+            .iter()
+            .find(|row| row.name == "studio")
+            .unwrap()
+            .status,
+        "Restarted"
+    );
+
     served.device_action("studio", DeviceAction::Rename("studio-pro".to_owned()));
     served.settle();
     served.device_action(
@@ -362,7 +384,7 @@ fn live_standby_shows_blocked_election_and_goes_quiet_after_failover(cx: &mut Te
     }
 
     let service_dir = folder.path().join("standby-service");
-    let _service = orbist_headless::testing::Embedded::start_durable(
+    let service = orbist_headless::testing::Embedded::start_durable(
         &service_dir,
         Programs::none(),
         Replicated::new(standby_link.clone(), vec![witness_link.clone()]),
@@ -408,7 +430,7 @@ fn live_standby_shows_blocked_election_and_goes_quiet_after_failover(cx: &mut Te
         cx.run_until_parked();
     }
     drop(live_home);
-    drop(_service);
+    drop(service);
 
     {
         let mut peers = [witness_link.clone()];

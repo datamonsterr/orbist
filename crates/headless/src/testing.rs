@@ -159,7 +159,8 @@ impl Embedded {
     ) -> io::Result<(Self, Option<SocketAddr>)> {
         std::fs::create_dir_all(directory)?;
         orbist_trace::skip!("Opens the embedded service store for desktop tests");
-        let store = Store::open(&directory.join("orbist.redb")).map_err(io::Error::other)?;
+        let store = Store::open(&directory.join("orbist.redb"))
+            .map_err(|error| not_started(&error.to_string()))?;
         Self::launch_with(directory, programs, phones, cloud, store)
     }
 

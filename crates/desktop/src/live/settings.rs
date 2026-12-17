@@ -394,20 +394,22 @@ fn control_status(
 ) -> (String, Option<u8>) {
     orbist_trace::skip!("Pure presentation mapping from device control state to row status");
     match control {
-        Some(DeviceControlView::UpdateWaiting { .. }) => ("Updating 0%".to_owned(), Some(0)),
-        Some(DeviceControlView::UpdateSent { .. }) => ("Updating 50%".to_owned(), Some(50)),
-        Some(DeviceControlView::UpdateDone { version }) => (format!("Updated to {version}"), None),
+        Some(DeviceControlView::UpdateWaiting { .. }) => (tr!("Updating 0%").to_owned(), Some(0)),
+        Some(DeviceControlView::UpdateSent { .. }) => (tr!("Updating 50%").to_owned(), Some(50)),
+        Some(DeviceControlView::UpdateDone { version }) => {
+            (tr!("Updated to {version}", version = version), None)
+        }
         Some(DeviceControlView::UpdateFailed { reason, .. }) => {
-            (format!("Update failed: {reason}"), None)
+            (tr!("Update failed: {reason}", reason = reason), None)
         }
         Some(DeviceControlView::RestartWaiting | DeviceControlView::RestartSent) => {
-            ("Restarting".to_owned(), None)
+            (tr!("Restarting").to_owned(), None)
         }
-        Some(DeviceControlView::RestartDone) => ("Restarted".to_owned(), None),
+        Some(DeviceControlView::RestartDone) => (tr!("Restarted").to_owned(), None),
         Some(DeviceControlView::RestartFailed { reason }) => {
-            (format!("Restart failed: {reason}"), None)
+            (tr!("Restart failed: {reason}", reason = reason), None)
         }
-        None if online => ("Up to date".to_owned(), None),
+        None if online => (tr!("Up to date").to_owned(), None),
         None => (tr!("offline").to_owned(), None),
     }
 }
@@ -564,13 +566,17 @@ impl Home {
         let mut devices = vec![Device {
             address: home_address,
             accounts: home_accounts,
-            ..device(self.computer.clone(), tr!("Home").to_owned(), "Up to date")
+            ..device(
+                self.computer.clone(),
+                tr!("Home").to_owned(),
+                tr!("Up to date"),
+            )
         }];
         if fleet.devices.is_empty() {
             let members = report(desktop::members(&self.coordinator()), "list the computers");
             devices.extend(members.into_iter().map(|member| {
                 let status = if member.status.liveness == Liveness::Online {
-                    "Up to date"
+                    tr!("Up to date")
                 } else {
                     tr!("offline")
                 };
@@ -580,7 +586,7 @@ impl Home {
                     phone,
                     restricted: member.status.role == orbist_protocol::Role::Witness,
                     control_unavailable: (!phone)
-                        .then(|| "Peer does not support remote update or restart".to_owned()),
+                        .then(|| tr!("Peer does not support remote update or restart").to_owned()),
                     ..device(member.node.0, format!("{:?}", member.status.role), status)
                 }
             }));
@@ -603,7 +609,7 @@ impl Home {
                     restricted: member.role == orbist_protocol::Role::Witness,
                     progress,
                     control_unavailable: (!member.control_supported && !phone)
-                        .then(|| "Peer does not support remote update or restart".to_owned()),
+                        .then(|| tr!("Peer does not support remote update or restart").to_owned()),
                 }
             }));
         }

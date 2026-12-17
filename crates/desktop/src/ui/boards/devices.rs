@@ -305,7 +305,7 @@ fn device_menu(device: &Device, fleet: &View, cx: &mut Context<Shell>) -> AnyEle
                     .any(|peer| peer.name == name && !peer.restart_supported);
             let reason = unavailable
                 .filter(|_| controlled)
-                .or_else(|| restart_only.then_some("Peer does not support remote restart"));
+                .or_else(|| restart_only.then(|| tr!("Peer does not support remote restart")));
             if let Some(reason) = reason {
                 return unavailable_item(
                     format!("{name}: {entry} — {reason}"),

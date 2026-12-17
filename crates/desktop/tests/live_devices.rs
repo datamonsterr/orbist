@@ -492,23 +492,23 @@ fn live_n02_discovery_pairing_route_and_revocation(cx: &mut TestAppContext) {
     let (_shell, visual_cx) = window(cx, &served);
     press(visual_cx, "enter");
 
-    let candidate_node = NodeKey("node-worker-new".to_owned());
+    let candidate_node = NodeKey("node-builder-linux".to_owned());
     served.seed({
         let node = candidate_node.clone();
         move |coordinator| {
             coordinator.report_discovered(orbist_protocol::fleet::DiscoveredDevice {
-                node,
+                id: node.0.clone(),
                 name: "builder-linux".to_owned(),
                 address: "100.64.5.9".to_owned(),
                 transport: "Tailscale".to_owned(),
-                paired: false,
+                fingerprint: node.0,
             });
         }
     });
 
     let discovered = served.discover_devices().expect("discover devices");
     assert_eq!(discovered.len(), 1);
-    assert!(!discovered[0].paired);
+    assert_eq!(discovered[0].name, "builder-linux");
     let initial_count = served
         .devices()
         .devices
@@ -551,14 +551,15 @@ fn live_n02_discovery_pairing_route_and_revocation(cx: &mut TestAppContext) {
         .trim()
         .to_owned();
     let token_text = std::fs::read_to_string(&token_path).expect("token file readable");
-    let offer = orbist_protocol::PairingOffer::from_token(token_text.trim()).expect("valid offer");
+    let offer: orbist_protocol::PairingOffer =
+        token_text.trim().parse().expect("valid offer");
 
     served.seed(move |coordinator| {
         let network = MemoryNetwork::new();
         let home_transport = network.bind(coordinator.identity().clone(), coordinator.address());
         let worker_transport = bind(&network, "builder-linux", 9);
         let mut worker = Device::new(DeviceKey::generate().unwrap(), Role::Worker);
-        worker.set_route(Some("Relay".to_owned()));
+        worker.set_route("Relay");
         worker.accept_offer(offer);
         run_exchange(
             coordinator,
@@ -693,7 +694,7 @@ fn live_n12_remote_pressure_maintenance_and_reclaim(cx: &mut TestAppContext) {
     std::fs::write(cache_dir.join("7").join(".rebuildable"), b"").expect("rebuildable");
     std::fs::write(cache_dir.join("7").join("blob.bin"), vec![1u8; 256]).expect("blob");
 
-    studio.set_health(Some(orbist_protocol::HealthReport {
+    studio.set_health(orbist_protocol::HealthReport {
         boot: 1,
         sequence: 1,
         observed: now_ms() / 1000,
@@ -707,7 +708,7 @@ fn live_n12_remote_pressure_maintenance_and_reclaim(cx: &mut TestAppContext) {
         builds: 0,
         applied_revision: Some("2".to_owned()),
         last_verified_ms: Some(now_ms()),
-    }));
+    });
     served.seed(move |coordinator| {
         run_exchange(
             coordinator,

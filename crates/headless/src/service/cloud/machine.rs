@@ -589,35 +589,43 @@ fn maintain(
                 _ => return Err(UNKNOWN),
             };
             let order = DeviceControl::Reclaim { target: reclaim_id };
-            host.maintain(
-                &mut Journal(home),
-                attempt,
-                at,
-                || activity,
-                || {
-                    if home.order_control(&target, order).is_ok() {
-                        health::Outcome::Pending
-                    } else {
-                        health::Outcome::Deferred(health::Reason::Stale)
-                    }
-                },
-            )
+            let outcome = host
+                .maintain(
+                    &mut Journal(home),
+                    attempt,
+                    at,
+                    || activity,
+                    || health::Outcome::Pending,
+                )
+                .map_err(|_| UNKNOWN)?;
+            if outcome == health::Outcome::Pending && home.order_control(&target, order).is_err() {
+                let _ = host.settle_pending(
+                    &mut Journal(home),
+                    true,
+                    health::Outcome::Deferred(health::Reason::Stale),
+                    at,
+                );
+                Ok(health::Outcome::Deferred(health::Reason::Stale))
+            } else {
+                Ok(outcome)
+            }
         }
         health::Action::LimitConcurrency(limit) if !local && supports_control => {
             let order = DeviceControl::LimitConcurrency { limit };
-            host.maintain(
-                &mut Journal(home),
-                attempt,
-                at,
-                || health::Activity::Idle,
-                || {
-                    if home.order_control(&target, order).is_ok() {
-                        health::Outcome::Applied
-                    } else {
-                        health::Outcome::Deferred(health::Reason::Stale)
-                    }
-                },
-            )
+            let outcome = host
+                .maintain(
+                    &mut Journal(home),
+                    attempt,
+                    at,
+                    || health::Activity::Idle,
+                    || health::Outcome::Applied,
+                )
+                .map_err(|_| UNKNOWN)?;
+            if outcome == health::Outcome::Applied && home.order_control(&target, order).is_err() {
+                Ok(health::Outcome::Deferred(health::Reason::Stale))
+            } else {
+                Ok(outcome)
+            }
         }
         _ => host.maintain(
             &mut Journal(home),

@@ -1273,7 +1273,7 @@ async fn work<T: Transport>(
     } else {
         "Tailscale".to_owned()
     };
-    device.set_route(Some(route_label));
+    device.set_route(route_label);
     device.accept_offer(offer);
     device.set_drivers(execution::reports(&execution::discover(&agents.programs)));
     let root = directory.join("worker");
@@ -1303,7 +1303,7 @@ async fn work<T: Transport>(
             orbist_engine::health::host::read_pressure(os, &orbist_engine::inventory::host::System)
         {
             let ts_ms = now().0;
-            device.set_health(Some(orbist_protocol::HealthReport {
+            device.set_health(orbist_protocol::HealthReport {
                 boot,
                 sequence: health_seq,
                 observed: ts_ms / 1000,
@@ -1317,7 +1317,7 @@ async fn work<T: Transport>(
                 builds: 0,
                 applied_revision: Some(health_seq.to_string()),
                 last_verified_ms: Some(ts_ms),
-            }));
+            });
         }
         let synced = match worker.as_mut() {
             Some(worker) => {

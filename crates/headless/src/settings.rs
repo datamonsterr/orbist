@@ -436,15 +436,18 @@ pub(crate) fn probe_discovery(home: &mut Coordinator) {
             if peer.identity.node_key == local_node {
                 continue;
             }
-            let paired = home
+            if home
                 .status(&peer.identity.node_key, now)
-                .is_some_and(|status| status.liveness != orbist_fleet::Liveness::Revoked);
+                .is_some_and(|status| status.liveness != orbist_fleet::Liveness::Revoked)
+            {
+                continue;
+            }
             home.report_discovered(orbist_protocol::fleet::DiscoveredDevice {
-                node: peer.identity.node_key,
+                id: peer.identity.node_key.0.clone(),
                 name: peer.identity.device_name,
                 address: peer.address.to_string(),
                 transport: "Tailscale".to_owned(),
-                paired,
+                fingerprint: peer.identity.node_key.0,
             });
         }
     }
@@ -459,10 +462,10 @@ pub(crate) fn probe_discovery(home: &mut Coordinator) {
             if let mdns_sd::ServiceEvent::ServiceResolved(info) = event {
                 let fullname = info.get_fullname().to_owned();
                 let address = info
-                    .get_addresses()
-                    .iter()
+                    .get_addresses_v4()
+                    .into_iter()
                     .next()
-                    .map(|ip| format!("{ip}:{}", info.get_port()))
+                    .map(|ip| std::net::SocketAddr::from((ip, info.get_port())).to_string())
                     .unwrap_or_default();
                 if address.is_empty() {
                     continue;
@@ -471,19 +474,22 @@ pub(crate) fn probe_discovery(home: &mut Coordinator) {
                     .get_hostname()
                     .trim_end_matches('.')
                     .to_owned();
-                let node = NodeKey(fullname);
+                let node = NodeKey(fullname.clone());
                 if node == local_node {
                     continue;
                 }
-                let paired = home
+                if home
                     .status(&node, now)
-                    .is_some_and(|status| status.liveness != orbist_fleet::Liveness::Revoked);
+                    .is_some_and(|status| status.liveness != orbist_fleet::Liveness::Revoked)
+                {
+                    continue;
+                }
                 home.report_discovered(orbist_protocol::fleet::DiscoveredDevice {
-                    node,
+                    id: fullname.clone(),
                     name,
                     address,
                     transport: "LAN".to_owned(),
-                    paired,
+                    fingerprint: fullname,
                 });
             }
         }

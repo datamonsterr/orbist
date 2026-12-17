@@ -122,9 +122,9 @@ impl Runtime {
                     .into_keys()
                     .find(|i| handle(i) == Ok(*item))
                     .ok_or(INVALID)?;
-                let sanitized = orbist_engine::inventory::sanitize::sanitize_value_checked(
-                    item.scope,
-                    value.trim(),
+                let sanitized = SanitizedValue::Text(value.trim().to_owned());
+                orbist_engine::inventory::sanitize::sanitize_value_checked(
+                    &sanitized,
                     &orbist_engine::inventory::VaultCatalog::default(),
                 )
                 .map_err(|_| "Refused sensitive or invalid inventory value")?;

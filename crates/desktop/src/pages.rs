@@ -500,7 +500,7 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
                 let candidate = board.discovered.into_iter().next();
                 let name = candidate.as_ref().map_or("worker", |item| item.name.as_str());
                 let addr = candidate.as_ref().map(|item| item.address.as_str());
-                let fp = candidate.as_ref().map(|item| item.node.0.as_str());
+                let fp = candidate.as_ref().map(|item| item.fingerprint.as_str());
                 if let Err(err) = sources.authorize_pairing(name, profile, addr, fp) {
                     state.settings_error = Some(err);
                 }

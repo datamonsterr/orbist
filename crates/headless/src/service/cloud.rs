@@ -345,7 +345,12 @@ impl Runtime {
             }
         }
         let verified_now = crate::view::millis();
-        for (node, _) in home.workers() {
+        let workers: Vec<_> = home
+            .member_nodes()
+            .filter(|node| *node != &home.identity().node_key)
+            .cloned()
+            .collect();
+        for node in workers {
             if let Err(reason) = machine::settle_remote_maintenance(home, &node) {
                 eprintln!("Cannot settle remote maintenance for {}: {reason}", node.0);
             }

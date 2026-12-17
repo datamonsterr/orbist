@@ -676,10 +676,10 @@ printf '{"type":"result","is_error":false,"session_id":"s1","result":"edited sha
         .iter()
         .find(|m| m.id == mate_id)
         .expect("project mate");
-    let first = &mate.crew[0];
-    let second = &mate.crew[1];
-    let first_copy = first.copy_path.clone().expect("first copy path");
-    let second_copy = second.copy_path.clone().expect("second copy path");
+    let first_key = mate.crew[0].key.clone();
+    let second_key = mate.crew[1].key.clone();
+    let first_copy = mate.crew[0].copy_path.clone().expect("first copy path");
+    let second_copy = mate.crew[1].copy_path.clone().expect("second copy path");
     assert_ne!(first_copy, second_copy, "copies must be distinct");
 
     let first_content =
@@ -694,7 +694,7 @@ printf '{"type":"result","is_error":false,"session_id":"s1","result":"edited sha
 
     let (shell, visual) = common::open_with(cx, Rc::new(settled_ws));
     common::press(visual, "enter");
-    for (key, copy) in [(&first.key, &first_copy), (&second.key, &second_copy)] {
+    for (key, copy) in [(&first_key, &first_copy), (&second_key, &second_copy)] {
         let mate_id = mate_id.clone();
         let key = key.clone();
         visual.update(|window, cx| {

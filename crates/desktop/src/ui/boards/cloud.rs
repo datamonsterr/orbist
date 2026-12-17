@@ -1023,6 +1023,7 @@ fn configuration(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> Option
 
 const STEPS: usize = 5;
 
+#[allow(clippy::too_many_lines)]
 pub fn health(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
     orbist_trace::skip!("health only builds view elements from current state and changes nothing");
     let sources = shell.sources();
@@ -1435,6 +1436,7 @@ fn session_header(title: &str, session: &SessionView, login: bool) -> gpui::Stat
     }))
 }
 
+#[allow(clippy::too_many_lines)]
 fn session_card(
     shell: &Shell,
     name: &str,

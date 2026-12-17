@@ -36,7 +36,7 @@ fn hex_of(bytes: &[u8]) -> String {
     orbist_trace::skip!("Pure hex encoder for offer identifiers");
     bytes.iter().fold(String::new(), |mut out, b| {
         use std::fmt::Write as _;
-        drop(write!(out, "{b:02x}"));
+        let _ = write!(out, "{b:02x}");
         out
     })
 }
@@ -151,7 +151,7 @@ pub fn cancel(home: &mut Coordinator, offer_id: &str) -> Result<(), String> {
     if !offer_id.is_empty() && record.offer_hex != offer_id {
         return Err("Pairing offer no longer active.".to_owned());
     }
-    drop(home.revoke_offer(&record.offer_id));
+    let _ = home.revoke_offer(&record.offer_id);
     remove_token_file(record.token_file.take().as_deref());
     orbist_trace::event!("fleet.pairing_cancelled");
     super::commit(home, journal::delete(PAIRING_KEY.to_owned())).map_err(super::text)
@@ -167,7 +167,7 @@ pub fn revoke(home: &mut Coordinator, target: &str) -> Result<(), String> {
         home.revoke(&node)
             .map_err(|refusal| format!("{refusal:?}"))?;
     } else if let Some(rec) = &record {
-        drop(home.revoke_offer(&rec.offer_id));
+        let _ = home.revoke_offer(&rec.offer_id);
     }
     if let Some(ref mut rec) = record {
         remove_token_file(rec.token_file.take().as_deref());

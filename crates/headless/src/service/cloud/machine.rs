@@ -55,11 +55,9 @@ pub(in crate::service) fn ingest_remote(
         session: None,
         pressure,
     };
-    drop(
-        target
-            .receive(&mut Journal(home), sample, now())
-            .map_err(|_| UNKNOWN)?,
-    );
+    let _ = target
+        .receive(&mut Journal(home), sample, now())
+        .map_err(|_| UNKNOWN)?;
     drop(
         orbist_engine::desktop::fleet::config::record_worker_revision(
             home,
@@ -101,11 +99,9 @@ pub(in crate::service) fn settle_remote_maintenance(
         .map(|member| member.node)
         .collect();
     if let Some(target) = health::Device::authorized(node, &grants) {
-        drop(
-            target
-                .settle_pending(&mut Journal(home), reclaim, outcome, now())
-                .map_err(|_| UNKNOWN)?,
-        );
+        let _ = target
+            .settle_pending(&mut Journal(home), reclaim, outcome, now())
+            .map_err(|_| UNKNOWN)?;
     }
     Ok(())
 }
@@ -391,6 +387,7 @@ fn step_detail(id: &str, record: &setup::StepRecord) -> SetupStepView {
     }
 }
 
+#[allow(clippy::too_many_lines)]
 fn session(
     runtime: &super::Runtime,
     home: &mut Coordinator,
@@ -533,6 +530,7 @@ fn session(
     Ok(Reply::Setup(summary))
 }
 
+#[allow(clippy::too_many_lines)]
 fn maintain(
     home: &mut Coordinator,
     view: &mut CloudView,

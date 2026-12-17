@@ -323,6 +323,7 @@ fn device_menu(device: &Device, fleet: &View, cx: &mut Context<Shell>) -> AnyEle
     )
 }
 
+#[allow(clippy::too_many_lines)]
 fn device_row(
     index: usize,
     device: &Device,
@@ -627,6 +628,7 @@ fn pairing_countdown(expires_at_ms: u64) -> String {
     tr!("In {m}m {s}s", m = minutes, s = seconds)
 }
 
+#[allow(clippy::too_many_lines)]
 fn pairing(board: &DeviceBoard, cx: &mut Context<Shell>) -> Option<AnyElement> {
     orbist_trace::skip!("Renders device discovery and pairing section");
     let enrollment = board.enrollment?;
@@ -909,6 +911,7 @@ fn in_effect(board: &DeviceBoard) -> AnyElement {
     .into_any_element()
 }
 
+#[allow(clippy::too_many_lines)]
 pub fn view(
     shell: &Shell,
     state: &PageState,
@@ -1003,17 +1006,13 @@ pub fn view(
     body.push(section(tr!("Settings in effect"), in_effect(&board)));
     for config in &board.configurations {
         let mut rows = vec![
-            row(tr!("Standalone harness homes"))
+            row(format!("standalone-homes-{}", config.node.0))
                 .child(titled(
                     tr!("Manage standalone harness homes"),
                     tr!("Opt in to manage isolated logins and standalone harness homes"),
                 ))
                 .child(outline(
-                    if config.standalone_homes {
-                        tr!("Enabled")
-                    } else {
-                        tr!("Off")
-                    },
+                    format!("standalone-homes-toggle-{}", config.node.0),
                     if config.standalone_homes {
                         tr!("Enabled")
                     } else {
@@ -1035,12 +1034,12 @@ pub fn view(
             if item.pending {
                 detail.push_str(&format!(" · {}", tr!("Pending")));
             }
-            let mut line = row(format!("{}: {}", item.key, item.value))
+            let mut line = row(format!("{}: {}: {}", config.node.0, item.key, item.value))
                 .child(titled(format!("{} · {}", item.key, item.value), detail));
             if item.conflict.is_some() {
                 line = line
                     .child(outline(
-                        tr!("Keep desired"),
+                        format!("keep-desired-{}-{}", config.node.0, item.key),
                         tr!("Keep desired"),
                         Intent::ResolveSettingConflict {
                             node: config.node.0.clone(),
@@ -1050,7 +1049,7 @@ pub fn view(
                         cx,
                     ))
                     .child(outline(
-                        tr!("Keep local"),
+                        format!("keep-local-{}-{}", config.node.0, item.key),
                         tr!("Keep local"),
                         Intent::ResolveSettingConflict {
                             node: config.node.0.clone(),

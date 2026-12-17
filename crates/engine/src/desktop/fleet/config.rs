@@ -269,12 +269,42 @@ pub fn edit_machine_setting(
         "device.local".to_owned()
     };
 
-    let existing = record.overrides.get(key).cloned();
-    if let Some(mut prev) = existing {
-        if (offline || prev.desired_rev > prev.applied_rev)
-            && prev.desired_rev > prev.applied_rev
-            && prev.value != value
-        {
+    apply_setting_edit(
+        &mut record,
+        key,
+        value,
+        policy_limit,
+        source,
+        machine,
+        remote && offline,
+        next_rev,
+        now_ms,
+    );
+    orbist_trace::event!(
+        "fleet.setting_edited",
+        "node": node.0.clone(),
+        "key": key,
+        "offline": offline
+    );
+    save_record(home, &node, &record).map_err(super::text)?;
+    machine_configuration(home, &node.0).map_err(super::text)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn apply_setting_edit(
+    record: &mut MachineConfigRecord,
+    key: &str,
+    value: String,
+    policy_limit: Option<String>,
+    source: String,
+    machine: String,
+    deferred: bool,
+    next_rev: u64,
+    now_ms: u64,
+) {
+    orbist_trace::skip!("Updates a single machine setting record in memory before commit");
+    if let Some(mut prev) = record.overrides.get(key).cloned() {
+        if prev.desired_rev > prev.applied_rev && prev.value != value {
             prev.conflict = Some(SettingConflictView {
                 ours: prev.value.clone(),
                 theirs: value,
@@ -282,46 +312,19 @@ pub fn edit_machine_setting(
             });
             prev.policy_limit = policy_limit.or(prev.policy_limit);
             record.overrides.insert(key.to_owned(), prev);
-        } else {
-            let applied_rev = if remote && offline {
-                prev.applied_rev
-            } else {
-                next_rev
-            };
-            let applied_value = if remote && offline {
-                prev.applied_value.or(Some(prev.value.clone()))
-            } else {
-                Some(value.clone())
-            };
-            record.desired_rev = next_rev;
-            if !remote || !offline {
-                record.applied_rev = next_rev;
-                record.last_verified_ms = Some(now_ms);
-            }
-            record.overrides.insert(
-                key.to_owned(),
-                SettingRecord {
-                    value,
-                    applied_value,
-                    source,
-                    target: machine,
-                    desired_rev: next_rev,
-                    applied_rev,
-                    policy_limit,
-                    conflict: None,
-                },
-            );
+            return;
         }
-    } else {
-        let base_rev = record.applied_rev.max(1);
-        record.desired_rev = next_rev;
-        let (applied_rev, applied_value) = if remote && offline {
-            (base_rev, Some("default".to_owned()))
+        let applied_rev = if deferred { prev.applied_rev } else { next_rev };
+        let applied_value = if deferred {
+            prev.applied_value.or(Some(prev.value))
         } else {
+            Some(value.clone())
+        };
+        record.desired_rev = next_rev;
+        if !deferred {
             record.applied_rev = next_rev;
             record.last_verified_ms = Some(now_ms);
-            (next_rev, Some(value.clone()))
-        };
+        }
         record.overrides.insert(
             key.to_owned(),
             SettingRecord {
@@ -335,15 +338,30 @@ pub fn edit_machine_setting(
                 conflict: None,
             },
         );
+        return;
     }
-    orbist_trace::event!(
-        "fleet.setting_edited",
-        "node": node.0.clone(),
-        "key": key,
-        "offline": offline
+    let base_rev = record.applied_rev.max(1);
+    record.desired_rev = next_rev;
+    let (applied_rev, applied_value) = if deferred {
+        (base_rev, Some("default".to_owned()))
+    } else {
+        record.applied_rev = next_rev;
+        record.last_verified_ms = Some(now_ms);
+        (next_rev, Some(value.clone()))
+    };
+    record.overrides.insert(
+        key.to_owned(),
+        SettingRecord {
+            value,
+            applied_value,
+            source,
+            target: machine,
+            desired_rev: next_rev,
+            applied_rev,
+            policy_limit,
+            conflict: None,
+        },
     );
-    save_record(home, &node, &record).map_err(super::text)?;
-    machine_configuration(home, &node.0).map_err(super::text)
 }
 
 pub fn resolve_setting_conflict(
@@ -367,7 +385,7 @@ pub fn resolve_setting_conflict(
         conflict.theirs
     };
     record.desired_rev = record.desired_rev.saturating_add(1).max(2);
-    entry.value = chosen.clone();
+    entry.value.clone_from(&chosen);
     entry.desired_rev = record.desired_rev;
     if !is_remote_offline(home, &node) {
         entry.applied_rev = record.desired_rev;
@@ -412,6 +430,94 @@ pub fn set_standalone_homes(
     );
     save_record(home, &node, &record).map_err(super::text)?;
     machine_configuration(home, &node.0).map_err(super::text)
+}
+
+fn push_override_view(
+    key: &str,
+    entry: &SettingRecord,
+    show_transition: bool,
+    settings: &mut Vec<EffectiveSettingView>,
+    pending_settings: &mut Vec<String>,
+    conflicts: &mut Vec<String>,
+) {
+    orbist_trace::skip!("Projects a stored setting override into a read-only view");
+    let pending = entry.applied_rev < entry.desired_rev || entry.conflict.is_some();
+    if pending {
+        pending_settings.push(key.to_owned());
+    }
+    if let Some(conflict) = &entry.conflict {
+        conflicts.push(format!(
+            "{key}: {} vs {} ({})",
+            conflict.ours, conflict.theirs, conflict.reason
+        ));
+    }
+    let value = if show_transition && pending {
+        entry.applied_value.as_deref().map_or_else(
+            || entry.value.clone(),
+            |applied| format!("{applied} -> {}", entry.value),
+        )
+    } else {
+        entry.value.clone()
+    };
+    settings.push(EffectiveSettingView {
+        key: key.to_owned(),
+        value,
+        source: entry.source.clone(),
+        target: entry.target.clone(),
+        policy_limit: entry.policy_limit.clone(),
+        desired_revision: format!("rev {}", entry.desired_rev),
+        applied_revision: format!("rev {}", entry.applied_rev),
+        pending,
+        conflict: entry.conflict.clone(),
+    });
+}
+
+#[allow(clippy::too_many_arguments)]
+fn default_setting_value(
+    home: &Coordinator,
+    node: &NodeKey,
+    machine: &str,
+    key: &str,
+    profile: Profile,
+    discovered_drivers: &[String],
+    worker_profiles: &[orbist_protocol::workload::Profile],
+    local_logins: &[String],
+) -> Result<(String, String), ReplicaError> {
+    orbist_trace::skip!("Computes a default effective setting value for a machine");
+    Ok(match key {
+        "Harness" => {
+            if let Some(p) = worker_profiles.first() {
+                (p.driver.clone(), "worker report".to_owned())
+            } else if !discovered_drivers.is_empty() {
+                (discovered_drivers.join(", "), "driver probe".to_owned())
+            } else {
+                ("auto".to_owned(), "defaults".to_owned())
+            }
+        }
+        "Account" => {
+            if !worker_profiles.is_empty() {
+                let accounts: Vec<_> = worker_profiles.iter().map(|p| p.account.as_str()).collect();
+                (accounts.join(", "), "account reference".to_owned())
+            } else if !local_logins.is_empty() {
+                (local_logins.join(", "), "local custody".to_owned())
+            } else {
+                ("unassigned".to_owned(), "defaults".to_owned())
+            }
+        }
+        "Permission" => {
+            let level = match profile {
+                Profile::Personal => "Personal (full project grants)",
+                Profile::Worker => "Worker (scoped project grants)",
+                Profile::Restricted => "Restricted (no secrets, task only)",
+            };
+            (level.to_owned(), format!("profile.{profile:?}"))
+        }
+        "Routing" => {
+            let mode = super::participation(home, node)?;
+            (format!("{mode:?}"), format!("device.{machine}"))
+        }
+        _ => ("default".to_owned(), "machine default".to_owned()),
+    })
 }
 
 pub fn machine_configuration(
@@ -463,71 +569,25 @@ pub fn machine_configuration(
 
     for key in SETTING_KEYS {
         if let Some(entry) = record.overrides.get(key) {
-            let pending = entry.applied_rev < entry.desired_rev || entry.conflict.is_some();
-            if pending {
-                pending_settings.push(key.to_owned());
-            }
-            if let Some(conflict) = &entry.conflict {
-                conflicts.push(format!(
-                    "{key}: {} vs {} ({})",
-                    conflict.ours, conflict.theirs, conflict.reason
-                ));
-            }
-            let shown_value = if pending {
-                entry.applied_value.as_deref().map_or_else(
-                    || entry.value.clone(),
-                    |applied| format!("{applied} -> {}", entry.value),
-                )
-            } else {
-                entry.value.clone()
-            };
-            settings.push(EffectiveSettingView {
-                key: key.to_owned(),
-                value: shown_value,
-                source: entry.source.clone(),
-                target: entry.target.clone(),
-                policy_limit: entry.policy_limit.clone(),
-                desired_revision: format!("rev {}", entry.desired_rev),
-                applied_revision: format!("rev {}", entry.applied_rev),
-                pending,
-                conflict: entry.conflict.clone(),
-            });
+            push_override_view(
+                key,
+                entry,
+                true,
+                &mut settings,
+                &mut pending_settings,
+                &mut conflicts,
+            );
         } else {
-            let (value, source) = match key {
-                "Harness" => {
-                    if let Some(p) = worker_profiles.first() {
-                        (p.driver.clone(), "worker report".to_owned())
-                    } else if !discovered_drivers.is_empty() {
-                        (discovered_drivers.join(", "), "driver probe".to_owned())
-                    } else {
-                        ("auto".to_owned(), "defaults".to_owned())
-                    }
-                }
-                "Account" => {
-                    if !worker_profiles.is_empty() {
-                        let accounts: Vec<_> =
-                            worker_profiles.iter().map(|p| p.account.as_str()).collect();
-                        (accounts.join(", "), "account reference".to_owned())
-                    } else if !local_logins.is_empty() {
-                        (local_logins.join(", "), "local custody".to_owned())
-                    } else {
-                        ("unassigned".to_owned(), "defaults".to_owned())
-                    }
-                }
-                "Permission" => {
-                    let level = match profile {
-                        Profile::Personal => "Personal (full project grants)",
-                        Profile::Worker => "Worker (scoped project grants)",
-                        Profile::Restricted => "Restricted (no secrets, task only)",
-                    };
-                    (level.to_owned(), format!("profile.{profile:?}"))
-                }
-                "Routing" => {
-                    let mode = super::participation(home, &node)?;
-                    (format!("{mode:?}"), format!("device.{machine}"))
-                }
-                _ => ("default".to_owned(), "machine default".to_owned()),
-            };
+            let (value, source) = default_setting_value(
+                home,
+                &node,
+                &machine,
+                key,
+                profile,
+                &discovered_drivers,
+                &worker_profiles,
+                &local_logins,
+            )?;
             settings.push(EffectiveSettingView {
                 key: key.to_owned(),
                 value,
@@ -543,30 +603,16 @@ pub fn machine_configuration(
     }
 
     for (key, entry) in &record.overrides {
-        if SETTING_KEYS.contains(&key.as_str()) {
-            continue;
+        if !SETTING_KEYS.contains(&key.as_str()) {
+            push_override_view(
+                key,
+                entry,
+                false,
+                &mut settings,
+                &mut pending_settings,
+                &mut conflicts,
+            );
         }
-        let pending = entry.applied_rev < entry.desired_rev || entry.conflict.is_some();
-        if pending {
-            pending_settings.push(key.clone());
-        }
-        if let Some(conflict) = &entry.conflict {
-            conflicts.push(format!(
-                "{key}: {} vs {} ({})",
-                conflict.ours, conflict.theirs, conflict.reason
-            ));
-        }
-        settings.push(EffectiveSettingView {
-            key: key.clone(),
-            value: entry.value.clone(),
-            source: entry.source.clone(),
-            target: entry.target.clone(),
-            policy_limit: entry.policy_limit.clone(),
-            desired_revision: format!("rev {}", entry.desired_rev),
-            applied_revision: format!("rev {}", entry.applied_rev),
-            pending,
-            conflict: entry.conflict.clone(),
-        });
     }
 
     Ok(MachineConfigurationView {

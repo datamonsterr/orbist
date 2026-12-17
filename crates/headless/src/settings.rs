@@ -495,6 +495,7 @@ pub(crate) fn probe_discovery(home: &mut Coordinator) {
     }
 }
 
+#[allow(clippy::too_many_lines)]
 fn fleet_reply(home: &mut Coordinator, data: &Path, request: &LocalRequest) -> Option<LocalReply> {
     orbist_trace::skip!("Dispatches fleet discovery, pairing, configuration and import requests");
     let now_ms = crate::view::millis();
@@ -618,6 +619,7 @@ fn fleet_reply(home: &mut Coordinator, data: &Path, request: &LocalRequest) -> O
     }
 }
 
+#[allow(clippy::too_many_lines)]
 pub(crate) fn answer(
     home: &mut Coordinator,
     data: &std::path::Path,

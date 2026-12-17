@@ -635,7 +635,6 @@ fn live_n03_per_machine_effective_configuration_conflicts_and_revision_gating(
                 &offline_transport,
                 Timestamp(1_000),
             );
-            coordinator.tick(Timestamp(1_000_000_000));
             assert_eq!(
                 coordinator
                     .status(&node, coordinator.now())

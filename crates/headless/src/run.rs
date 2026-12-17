@@ -1252,6 +1252,7 @@ async fn follow_orders<T: Transport>(
     }
 }
 
+#[allow(clippy::too_many_lines)]
 async fn work<T: Transport>(
     transport: &T,
     directory: &Path,

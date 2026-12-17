@@ -168,6 +168,7 @@ impl State {
         }
         true
     }
+    #[allow(clippy::too_many_lines)]
     pub fn apply(&mut self, action: &Action, sources: &dyn SettingsSources) {
         orbist_trace::skip!("Cloud actions contain private inputs. The service traces requests.");
         self.message = None;

@@ -57,6 +57,7 @@ impl Runtime {
         self.save_inventory(home, &mut view, &memory, data)
     }
 
+    #[allow(clippy::too_many_lines)]
     pub(super) fn inventory_change(
         &mut self,
         home: &mut Coordinator,

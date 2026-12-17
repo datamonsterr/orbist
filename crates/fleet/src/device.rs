@@ -325,37 +325,11 @@ impl Device {
         };
         let greeting = self.greeting(transport, &nonce, poll)?;
         self.send(&mut connection, greeting).await?;
-        let (steps, discovery, execution, busy) = match self.receive(&mut connection).await? {
-            Message::Welcome {
-                advertisement,
-                role,
-                generation,
-                standbys,
-            } => {
-                if !admits_generation(self.generation, generation) {
-                    return Err(SessionError::Refused(Refusal::StaleGeneration));
-                }
-                self.authenticate(
-                    &home.identity.node_key,
-                    &transport.local_identity().node_key,
-                    generation,
-                )?;
-                self.generation = generation;
-                if !standbys.is_empty() {
-                    self.standbys = standbys;
-                }
-                self.remember_homes()?;
-                self.credential = None;
-                self.role = role;
-                (
-                    advertisement.capabilities.contains(PROGRESS_STEPS),
-                    advertisement.capabilities.contains(DRIVER_DISCOVERY),
-                    advertisement.capabilities.contains(EXECUTION),
-                    advertisement.capabilities.contains(BUSY_CHECKOUT),
-                )
-            }
-            other => return Err(SessionError::from_reply(other)),
-        };
+        let (steps, discovery, execution, busy) = self.accept_welcome(
+            self.receive(&mut connection).await?,
+            &home.identity.node_key,
+            &transport.local_identity().node_key,
+        )?;
         let heartbeat = self.heartbeat();
         self.send(&mut connection, heartbeat).await?;
         let mut reported = self.control_report.take();
@@ -415,6 +389,41 @@ impl Device {
                 .await;
         }
         Ok(None)
+    }
+
+    fn accept_welcome(
+        &mut self,
+        reply: Message,
+        home: &NodeKey,
+        local: &NodeKey,
+    ) -> Result<(bool, bool, bool, bool), SessionError> {
+        orbist_trace::skip!("Applies coordinator welcome state and extracts peer capability flags");
+        let Message::Welcome {
+            advertisement,
+            role,
+            generation,
+            standbys,
+        } = reply
+        else {
+            return Err(SessionError::from_reply(reply));
+        };
+        if !admits_generation(self.generation, generation) {
+            return Err(SessionError::Refused(Refusal::StaleGeneration));
+        }
+        self.authenticate(home, local, generation)?;
+        self.generation = generation;
+        if !standbys.is_empty() {
+            self.standbys = standbys;
+        }
+        self.remember_homes()?;
+        self.credential = None;
+        self.role = role;
+        Ok((
+            advertisement.capabilities.contains(PROGRESS_STEPS),
+            advertisement.capabilities.contains(DRIVER_DISCOVERY),
+            advertisement.capabilities.contains(EXECUTION),
+            advertisement.capabilities.contains(BUSY_CHECKOUT),
+        ))
     }
 
     fn greeting(
@@ -544,7 +553,7 @@ impl Device {
     fn advertisement(&self) -> Advertisement {
         orbist_trace::skip!("Constructs a peer capability advertisement for handshake");
         let mut advertisement = Advertisement::new(self.version, CAPABILITIES);
-        advertisement.route = self.route.clone();
+        advertisement.route.clone_from(&self.route);
         if self.version.major < ProtocolVersion::CURRENT.major {
             advertisement.capabilities.remove(PROGRESS_STEPS);
         }

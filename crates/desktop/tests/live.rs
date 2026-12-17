@@ -1445,7 +1445,7 @@ fn live_devices_and_models_name_each_independent_hold(cx: &mut TestAppContext) {
 
 struct TestRecording(orbist_protocol::Capture);
 
-impl orbist_desktop::audio::capture::Recording for TestRecording {
+impl orbist_desktop::audio::local::Recording for TestRecording {
     fn failed(&mut self) -> bool {
         false
     }
@@ -1464,10 +1464,10 @@ fn recorded_ask_survives_restart(cx: &mut TestAppContext) {
         press(cx, "enter");
         cx.update(|_, cx| {
             shell.update(cx, |shell, cx| {
-                shell.begin_recording(Err(orbist_desktop::audio::capture::MIC_ERROR), cx)
+                shell.begin_recording(Err(orbist_desktop::audio::local::MIC_ERROR), cx)
             })
         });
-        assert_seen(cx, &[orbist_desktop::audio::capture::MIC_ERROR]);
+        assert_seen(cx, &[orbist_desktop::audio::local::MIC_ERROR]);
         for (capture, abandon) in [
             (Capture::Spoken("discard".into()), true),
             (Capture::Silence, false),

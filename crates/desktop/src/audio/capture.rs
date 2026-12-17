@@ -1,111 +1,77 @@
-use std::path::Path;
-use std::process::{Child, Command, Stdio};
+use std::{
+    io::Write,
+    process::{Child, ChildStdin, Command, Stdio},
+};
 
-use orbist_protocol::Capture;
+pub(super) const NO_INPUT: &str =
+    "Microphone unavailable. Check the input device and microphone permission.";
 
-pub const MIC_ERROR: &str = "Microphone unavailable. Allow access, check SoX and retry Talk.";
+pub(super) struct Recording(ChildStdin);
 
-pub trait Recording: Send {
-    fn failed(&mut self) -> bool;
-    fn finish(self: Box<Self>, model: &Path) -> Result<Capture, &'static str>;
-}
-
-pub struct Microphone {
-    child: Child,
-    folder: tempfile::TempDir,
-}
-
-impl Drop for Microphone {
+impl Drop for Recording {
     fn drop(&mut self) {
-        orbist_trace::skip!("Always release the recording device on abandon or window close");
-        let _stop = self.child.kill();
-        let _reap = self.child.wait();
+        orbist_trace::event!("dictation.stop");
+        let _stop = self.0.write_all(b"q\n");
     }
 }
 
-const PCM: [&str; 11] = [
-    "-t",
-    "raw",
-    "-r",
-    "16000",
-    "-c",
-    "1",
-    "-b",
-    "16",
-    "-e",
-    "signed-integer",
-    "-L",
-];
-
-pub fn start() -> Result<Box<dyn Recording>, &'static str> {
-    orbist_trace::skip!("The composer records whether capture started");
-    let folder = tempfile::tempdir().map_err(|_| "Cannot create recording. Check disk space.")?;
-    let child = Command::new("sox")
-        .args(["-q", "--buffer", "512", "-d"])
-        .args(PCM)
-        .arg(folder.path().join("input.raw"))
-        .args(["trim", "0", "120"])
-        .stdin(Stdio::null())
+pub(super) fn start() -> Result<(Recording, Child), &'static str> {
+    orbist_trace::event!("dictation.capture");
+    let (format, device) = if cfg!(target_os = "macos") {
+        ("avfoundation", ":default".to_owned())
+    } else if cfg!(windows) {
+        (
+            "dshow",
+            format!(
+                "audio={}",
+                std::env::var("ORBIST_MICROPHONE")
+                    .map_err(|_| "Set ORBIST_MICROPHONE to the Windows input device name.")?
+            ),
+        )
+    } else {
+        ("pulse", "default".to_owned())
+    };
+    let mut child = Command::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-stdin",
+            "-f",
+            format,
+            "-i",
+            &device,
+            "-t",
+            "300",
+            "-ac",
+            "1",
+            "-ar",
+            "16000",
+            "-f",
+            "s16le",
+            "pipe:1",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
-        .map_err(|_| MIC_ERROR)?;
-    Ok(Box::new(Microphone { child, folder }))
+        .map_err(|_| "Install FFmpeg to record dictation.")?;
+    Ok((Recording(child.stdin.take().ok_or(NO_INPUT)?), child))
 }
 
-impl Recording for Microphone {
-    fn failed(&mut self) -> bool {
-        orbist_trace::skip!("Frequent device status poll contains no speech");
-        match self.child.try_wait() {
-            Ok(Some(status)) => !status.success(),
-            Ok(None) => false,
-            Err(_) => true,
-        }
+pub(super) fn wav(pcm: &[u8]) -> Result<Vec<u8>, &'static str> {
+    orbist_trace::skip!("Raw microphone samples stay in memory");
+    let size = u32::try_from(pcm.len()).map_err(|_| NO_INPUT)?;
+    if size == 0 || size > 300 * 32000 || !size.is_multiple_of(2) {
+        return Err(NO_INPUT);
     }
-
-    fn finish(mut self: Box<Self>, model: &Path) -> Result<Capture, &'static str> {
-        orbist_trace::skip!("The composer handles transcript outcomes without logging speech");
-        if self.failed() {
-            return Err(MIC_ERROR);
-        }
-        let _stop = self.child.kill();
-        self.child.wait().map_err(|_| MIC_ERROR)?;
-        let raw = self.folder.path().join("input.raw");
-        let wav = self.folder.path().join("input.wav");
-        let bytes = std::fs::read(&raw).map_err(|_| MIC_ERROR)?;
-        if !bytes
-            .chunks_exact(2)
-            .any(|pair| i16::from_le_bytes([pair[0], pair[1]]).unsigned_abs() > 256)
-        {
-            return Ok(Capture::Silence);
-        }
-        let failed = || Capture::FailedTranscription {
-            partial: String::new(),
-        };
-        if !Command::new("sox")
-            .args(PCM)
-            .arg(raw)
-            .arg(&wav)
-            .output()
-            .is_ok_and(|out| out.status.success())
-        {
-            return Ok(failed());
-        }
-        let Ok(output) = Command::new("whisper-cli")
-            .arg("-m")
-            .arg(model)
-            .args(["-l", "auto", "-nt", "-sns", "-f"])
-            .arg(wav)
-            .output()
-        else {
-            return Ok(failed());
-        };
-        let text = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-        Ok(if !output.status.success() {
-            Capture::FailedTranscription { partial: text }
-        } else if text.is_empty() || text == "[BLANK_AUDIO]" {
-            Capture::Silence
-        } else {
-            Capture::Spoken(text)
-        })
-    }
+    let mut bytes = b"RIFF".to_vec();
+    bytes.extend((36 + size).to_le_bytes());
+    bytes.extend(b"WAVEfmt \x10\0\0\0\x01\0\x01\0");
+    bytes.extend(16000_u32.to_le_bytes());
+    bytes.extend(32000_u32.to_le_bytes());
+    bytes.extend(b"\x02\0\x10\0data");
+    bytes.extend(size.to_le_bytes());
+    bytes.extend(pcm);
+    Ok(bytes)
 }

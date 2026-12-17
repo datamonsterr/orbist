@@ -284,7 +284,7 @@ impl Shell {
         crate::locale::choose(&workspace.sources().appearance().language);
         let composer = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder(tr!("give your first mate a task, or hold right ⌥ to talk"))
+                .placeholder(tr!("give your first mate a task, or press Alt+M to talk"))
         });
         let steering = hinted(tr!("Message to crewmate"), window, cx);
         let query = hinted(tr!("Search commands, cards and settings"), window, cx);

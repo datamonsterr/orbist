@@ -6,7 +6,7 @@ use orbist_protocol::Capture;
 
 use super::Shell;
 use super::common::{button, icon, keycap, size_of};
-use crate::audio::capture::{self, Recording};
+use crate::audio::local::{self, Recording};
 use crate::flows::Download;
 use crate::theme;
 
@@ -71,25 +71,25 @@ impl Shell {
             .gap(px(6.))
             .text_size(size_of(12.));
         if self.talk.processing {
-            return controls.child("Transcribing…").into_any_element();
+            return controls.child(tr!("Transcribing…")).into_any_element();
         }
         if self.talk.recording.is_some() {
-            controls = controls.child("Recording").child(
-                button("abandon", "Abandon recording, Alt+B")
-                    .child("Abandon")
+            controls = controls.child(tr!("Recording")).child(
+                button("abandon", tr!("Abandon recording, Alt+B"))
+                    .child(tr!("Abandon"))
                     .on_click(cx.listener(|shell, _, _, cx| shell.abandon(cx))),
             );
         }
         let toggle = if self.talk.recording.is_some() {
-            button("talk", "Accept recording, Alt+M").child("Accept")
+            button("talk", tr!("Accept recording, Alt+M")).child(tr!("Accept"))
         } else {
-            button("talk", "Talk, Alt+M")
+            button("talk", tr!("Talk, Alt+M"))
                 .size(px(32.))
                 .rounded_full()
                 .child(icon("mic", 16., theme::muted()))
         };
         controls
-            .child(keycap("Alt M".to_owned()))
+            .child(keycap(tr!("Alt M").to_owned()))
             .child(
                 toggle.on_click(cx.listener(|shell, _, window, cx| shell.toggle_talk(window, cx))),
             )
@@ -106,7 +106,7 @@ impl Shell {
         orbist_trace::skip!("Check for early recorder exit including denied permissions");
         if self.talk.recording.as_mut().is_some_and(|mic| mic.failed()) {
             self.talk.recording = None;
-            self.set_notice(Some(capture::MIC_ERROR.to_owned()), cx);
+            self.set_notice(Some(local::MIC_ERROR.to_owned()), cx);
         }
     }
 
@@ -136,12 +136,14 @@ impl Shell {
         let Some(mic) = self.talk.recording.take() else {
             if !model.exists() {
                 self.set_notice(
-                    Some("Download the voice model in Settings → Appearance first.".to_owned()),
+                    Some(
+                        tr!("Download the voice model in Settings → Appearance first.").to_owned(),
+                    ),
                     cx,
                 );
                 return;
             }
-            self.begin_recording(capture::start(), cx);
+            self.begin_recording(local::start(), cx);
             return;
         };
         let mate = self.session.active().to_owned();
@@ -155,7 +157,7 @@ impl Shell {
                 cx.notify();
                 if shell.session.active() != mate {
                     shell.set_notice(
-                        Some("Conversation changed. Recording discarded.".to_owned()),
+                        Some(tr!("Conversation changed. Recording discarded.").to_owned()),
                         cx,
                     );
                     return;
@@ -176,14 +178,14 @@ impl Shell {
                 self.talk.spoken = true;
                 (
                     text.as_str(),
-                    "Review the recording and press Enter to submit.",
+                    tr!("Review the recording and press Enter to submit."),
                 )
             }
             Capture::FailedTranscription { partial } => (
                 partial.as_str(),
-                "Transcription failed. Check whisper-cli and retry Talk.",
+                tr!("Transcription failed. Check whisper-cli and retry Talk."),
             ),
-            _ => ("", "No speech detected. Retry Talk or type your ask."),
+            _ => ("", tr!("No speech detected. Retry Talk or type your ask.")),
         };
         let mut draft = self.composer_text(cx);
         if !text.trim().is_empty() {

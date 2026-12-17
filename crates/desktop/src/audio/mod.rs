@@ -1,4 +1,5 @@
-pub mod capture;
+mod capture;
+pub mod local;
 
 use crate::flows::Download;
 use sha2::{Digest, Sha256};
@@ -100,10 +101,12 @@ pub fn download(path: std::path::PathBuf) -> Receiver<Download> {
     receive
 }
 
-fn synth() -> Command {
+fn synth(volume: u8) -> Command {
     orbist_trace::skip!("Notice and music share local device gain");
-    let mut cmd = Command::new("sox");
-    cmd.args(["-q", "-n", "-d", "synth"])
+    let mut cmd = Command::new("ffplay");
+    cmd.args(["-nodisp", "-autoexit", "-loglevel", "error", "-volume"])
+        .arg(volume.min(100).to_string())
+        .args(["-f", "lavfi", "-i"])
         .stdin(Stdio::null())
         .stderr(Stdio::null());
     cmd
@@ -112,9 +115,8 @@ fn synth() -> Command {
 pub fn chime(volume: u8) {
     orbist_trace::skip!("The notice watcher filters mute before playback");
     std::thread::spawn(move || {
-        let played = synth()
-            .args(["0.24", "sine", "880", "fade", "0.01", "0.24", "0.18", "vol"])
-            .arg((f32::from(volume) / 400.).to_string())
+        let played = synth(volume)
+            .arg("sine=frequency=880:duration=0.24,afade=t=out:st=0.06:d=0.18")
             .status()
             .is_ok_and(|status| status.success());
         orbist_trace::event!("desktop.notice_playback","ok":played,"volume":volume);
@@ -142,16 +144,11 @@ impl Music {
             return;
         };
         let sound = match style {
-            1 => ["sine", "110", "sine", "164.81"],
-            2 => ["pinknoise", "", "", ""],
-            _ => ["sine", "220", "sine", "329.63"],
+            1 => "aevalsrc=0.025*(sin(691.15*t)+sin(1035.53*t)),tremolo=f=0.15:d=0.6",
+            2 => "anoisesrc=color=pink:amplitude=0.08",
+            _ => "aevalsrc=0.025*(sin(1382.3*t)+sin(2071.06*t)),tremolo=f=0.2:d=0.6",
         };
-        self.child = synth()
-            .args(sound.into_iter().filter(|s| !s.is_empty()))
-            .args(["tremolo", "0.15", "60", "vol"])
-            .arg((f32::from(volume) / 2000.).to_string())
-            .spawn()
-            .ok();
+        self.child = synth(volume).arg(sound).spawn().ok();
     }
 }
 

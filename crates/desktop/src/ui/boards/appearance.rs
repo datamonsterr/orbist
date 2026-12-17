@@ -380,16 +380,19 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
     let voice = shell.model_status();
     let mut model = vec![value(tr!("Voice model"), &voice.notice())];
     let action = match &voice.download {
-        crate::flows::Download::Missing => Some("Download"),
-        crate::flows::Download::Failed { .. } => Some("Retry"),
+        crate::flows::Download::Missing => Some(tr!("Download")),
+        crate::flows::Download::Failed { .. } => Some(tr!("Retry")),
         _ => None,
     };
     if let Some(action) = action {
         model.push(
-            button("download-model", format!("{action} voice model"))
-                .child(action)
-                .on_click(cx.listener(|shell, _, _, cx| shell.download_model(cx)))
-                .into_any_element(),
+            button(
+                "download-model",
+                tr!("{action} voice model", action = action),
+            )
+            .child(action)
+            .on_click(cx.listener(|shell, _, _, cx| shell.download_model(cx)))
+            .into_any_element(),
         );
     }
     let language = language(&now, cx);

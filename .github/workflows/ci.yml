@@ -51,7 +51,7 @@ jobs:
         run: python3 scripts/ci_tests.py --scope >> "$GITHUB_OUTPUT"
 
   lint:
-    runs-on: &linux-large ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.ORBIST_RUNNER_LINUX_LARGE || 'ubuntu-24.04' }}
+    runs-on: &linux-large ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.ORBIST_RUNNER_LINUX_LARGE || 'blacksmith-16vcpu-ubuntu-2404') || 'ubuntu-24.04' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -144,7 +144,7 @@ jobs:
   platform:
     needs: scope
     if: needs.scope.outputs.run_platform == 'true'
-    runs-on: ${{ matrix.os != 'macos-15' && 'windows-2025' || (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'blacksmith-12vcpu-macos-15' || 'macos-15' }}
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (matrix.os == 'macos-15' && 'blacksmith-12vcpu-macos-15' || 'blacksmith-16vcpu-windows-2025') || matrix.os }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -158,7 +158,7 @@ jobs:
   windows-desktop:
     needs: scope
     if: needs.scope.outputs.run_windows == 'true'
-    runs-on: windows-2025
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'blacksmith-16vcpu-windows-2025' || 'windows-2025' }}
     timeout-minutes: 60
     env:
       AWS_LC_SYS_PREBUILT_NASM: '1'

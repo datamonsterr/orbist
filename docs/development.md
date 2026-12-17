@@ -83,13 +83,13 @@ Expected elapsed times below use that warm baseline, excluding queueing. Scope a
 
 | Job | Default runner | Warm estimate per job | Paid minutes per run |
 | --- | --- | ---: | ---: |
-| Scope / lint / check | ubuntu-24.04 | 10–20s / 2m / 2s | 0 |
-| Linux core / app | ubuntu-24.04 | 4m09 / 4m07 | 0 |
-| Boundary-only build / boundary | ubuntu-24.04 | 3m12 / 3m35 | 0 |
-| Model three voters / two machines / witness + equal | ubuntu-24.04 | 3m34 / 2m44 / 3m14 | 0 |
+| Scope / lint / check | ubuntu-24.04 / blacksmith-16vcpu-ubuntu-2404 / ubuntu-24.04 | 10–20s / 2m / 2s | ~2 |
+| Linux core / app | blacksmith-16vcpu-ubuntu-2404 (hosted warm 3m48–5m48 / 4m12–4m54) | measure | ~5 |
+| Boundary-only build / boundary | ubuntu-24.04 / blacksmith-16vcpu-ubuntu-2404 | 1m24 / measure | ~2 |
+| Model three voters / two machines / witness + equal | blacksmith-16vcpu-ubuntu-2404 (hosted warm up to 3m34 / 2m44 / 5m00) | measure | ~6 |
 | Platform core / app | blacksmith-12vcpu-macos-15 (forks: macos-15) | hosted 4m30–6m48 / 4m12–4m42 | ~3–4 |
-| Platform core / app / fleet | windows-2025 | 4m02 / 3m27 / 3m10 | 0 |
-| Windows desktop | windows-2025 | 3m25 | 0 |
+| Platform core / app / fleet | blacksmith-16vcpu-windows-2025 (hosted warm up to 4m36 / 4m24 / 4m48) | measure | ~8 |
+| Windows desktop | blacksmith-16vcpu-windows-2025 (hosted warm 3m18–3m54) | measure | ~3 |
 | Shared journey and boundary build | blacksmith-16vcpu-ubuntu-2404 | 2–3m | 2–3 |
 | Journeys desktop / each of three rotations | ubuntu-24.04 | 2m40 / 2–3m | 0 |
 | Mobile reuse checks, iOS result | ubuntu-24.04 | <30 s | 0 |

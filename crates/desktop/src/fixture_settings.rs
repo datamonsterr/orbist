@@ -29,6 +29,7 @@ pub struct FixtureSettings {
     pub(crate) devices: RefCell<DeviceBoard>,
     pub models: RefCell<ModelBoard>,
     intelligence: RefCell<IntelligenceBoard>,
+    forge: RefCell<crate::sources::ForgeBoard>,
     secrets: RefCell<SecretBoard>,
     integrations: RefCell<Vec<Integration>>,
     panels: RefCell<Vec<PanelEntry>>,
@@ -623,6 +624,7 @@ impl Default for FixtureSettings {
             reference: false,
             models: RefCell::new(models()),
             intelligence: RefCell::new(intelligence()),
+            forge: RefCell::default(),
             secrets: RefCell::new(SecretBoard {
                 keyring: "system keyring".to_owned(),
                 unlocked: true,
@@ -1400,6 +1402,10 @@ impl IntegrationSource for FixtureSettings {
             google_content: "1.2 GB".to_owned(),
         }
     }
+    fn forge(&self) -> crate::sources::ForgeBoard {
+        orbist_trace::skip!("Fixture forge projection with no live sign-in");
+        self.forge.borrow().clone()
+    }
     fn set_paused(&self, name: &str, paused: bool) {
         for integration in self.integrations.borrow_mut().iter_mut() {
             if integration.name == name {
@@ -1502,9 +1508,57 @@ fn intelligence() -> IntelligenceBoard {
     }
 }
 
+impl FixtureSettings {
+    fn forge_sign_in(&self, request: &SignIn) -> bool {
+        orbist_trace::skip!("Simulated forge sign-in never contacts a forge");
+        let mut board = self.forge.borrow_mut();
+        match request {
+            SignIn::Forge { forge, existing } => {
+                let signed = *existing;
+                board.sign_ins = vec![orbist_protocol::AccountSignInView {
+                    session: format!("{forge}-1"),
+                    provider: forge.clone(),
+                    account: if signed {
+                        "octo-example".to_owned()
+                    } else {
+                        String::new()
+                    },
+                    state: if signed {
+                        orbist_protocol::AccountSignInState::SignedIn
+                    } else {
+                        orbist_protocol::AccountSignInState::Waiting
+                    },
+                    url: (!signed).then(|| "https://github.com/login/device".to_owned()),
+                    device_code: (!signed).then(|| "DEMO-1234".to_owned()),
+                    needs_code: false,
+                    detail: String::new(),
+                    recovery: String::new(),
+                    install: String::new(),
+                    existing: !signed,
+                }];
+                if signed {
+                    board.connected = Some("octo-example".to_owned());
+                }
+            }
+            SignIn::CancelForge(session) => {
+                board.sign_ins.retain(|login| &login.session != session);
+            }
+            SignIn::Disconnect(_) => {
+                board.connected = None;
+                board.sign_ins.clear();
+            }
+            SignIn::Start { .. } | SignIn::Submit(..) | SignIn::Cancel(_) => return false,
+        }
+        true
+    }
+}
+
 impl IntelligenceSource for FixtureSettings {
     fn account_sign_in(&self, request: SignIn) -> Result<(), String> {
         orbist_trace::skip!("Simulated sign-in never contacts a provider");
+        if self.forge_sign_in(&request) {
+            return Ok(());
+        }
         let mut board = self.intelligence.borrow_mut();
         match request {
             SignIn::Start {
@@ -1528,6 +1582,7 @@ impl IntelligenceSource for FixtureSettings {
                     detail: String::new(),
                     recovery: String::new(),
                     install: String::new(),
+                    existing: false,
                 });
             }
             SignIn::Cancel(session) => board.sign_ins.retain(|login| login.session != session),
@@ -1541,6 +1596,7 @@ impl IntelligenceSource for FixtureSettings {
                     login.state = orbist_protocol::AccountSignInState::SignedIn;
                 }
             }
+            SignIn::Forge { .. } | SignIn::CancelForge(_) | SignIn::Disconnect(_) => {}
         }
         Ok(())
     }

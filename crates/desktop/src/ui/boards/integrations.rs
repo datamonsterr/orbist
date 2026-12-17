@@ -5,14 +5,17 @@ use gpui::{
 use super::super::Shell;
 use super::super::common::mark;
 use super::super::common::{icon, mono, size_of};
+use super::intelligence::{provider_name, sheet};
 use super::{
-    Head, act, card, divided, item, label, link, outline, popup, row, section, switch, tile, titled,
+    Head, act, card, divided, item, label, link, outline, popup, quiet, row, section, switch, tile,
+    titled,
 };
 use crate::card::mask;
 use crate::cues::{Cue, Health};
 use crate::pages::{Intent, PageState};
-use crate::sources::{Identity, Integration, Server};
+use crate::sources::{ForgeBoard, Identity, Integration, Server, SignIn};
 use crate::theme;
+use orbist_protocol::AccountSignInState;
 
 const CONNECT: [(&str, &str); 10] = [
     ("GitHub", "branch"),
@@ -313,25 +316,53 @@ fn connected(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> AnyEl
     divided(rows).into_any_element()
 }
 
-fn connect(cx: &mut Context<Shell>) -> AnyElement {
+fn unavailable(name: &str, board: &ForgeBoard) -> Option<&'static str> {
+    orbist_trace::skip!("Pure tile availability lookup");
+    match name {
+        "GitHub" if board.remote => Some(tr!("Connect on the host computer")),
+        "GitHub" if board.connected.is_some() => Some(tr!("Connected")),
+        "GitLab" => Some(tr!("No device sign-in")),
+        "GitHub Enterprise" => Some(tr!("Needs a server address")),
+        "Bitbucket" => Some(tr!("No CLI sign-in")),
+        _ => None,
+    }
+}
+
+fn connect(board: &ForgeBoard, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Renders connect tiles without starting a sign-in");
     let tiles = CONNECT.map(|(name, glyph)| {
-        act(
-            tr!("Connect: {name}", name = name),
-            Intent::Ask(tr!("Connect {name}", name = name)),
-            cx,
-        )
-        .justify_start()
-        .gap(px(10.0))
-        .w(px(145.6))
-        .h(px(40.0))
-        .px(px(12.0))
-        .rounded(px(10.0))
-        .border_1()
-        .border_color(theme::hairline())
-        .bg(theme::surface())
-        .text_size(size_of(12.5))
-        .child(icon(glyph, 14.0, theme::muted()))
-        .child(name)
+        let spoken = tr!("Connect: {name}", name = name);
+        let tile = if let Some(reason) = unavailable(name, board) {
+            label(spoken)
+                .flex()
+                .items_center()
+                .text_color(theme::muted())
+                .child(icon(glyph, 14.0, theme::muted()))
+                .child(name)
+                .child(quiet(reason))
+        } else {
+            let intent = if name == "GitHub" {
+                Intent::SignIn(SignIn::Forge {
+                    forge: "github".to_owned(),
+                    existing: false,
+                })
+            } else {
+                Intent::Ask(tr!("Connect {name}", name = name))
+            };
+            act(spoken, intent, cx)
+                .child(icon(glyph, 14.0, theme::muted()))
+                .child(name)
+        };
+        tile.justify_start()
+            .gap(px(10.0))
+            .min_w(px(145.6))
+            .h(px(40.0))
+            .px(px(12.0))
+            .rounded(px(10.0))
+            .border_1()
+            .border_color(theme::hairline())
+            .bg(theme::surface())
+            .text_size(size_of(12.5))
     });
     div()
         .flex()
@@ -339,6 +370,67 @@ fn connect(cx: &mut Context<Shell>) -> AnyElement {
         .gap(px(8.0))
         .children(tiles)
         .into_any_element()
+}
+
+fn forges(board: &ForgeBoard, cx: &mut Context<Shell>) -> Vec<AnyElement> {
+    orbist_trace::skip!("Forge sign-in render contains private links and codes");
+    let mut sections = Vec::new();
+    if let Some(user) = board.connected.as_ref().filter(|_| !board.remote) {
+        let disconnect = tr!("Disconnect");
+        sections.push(section(
+            tr!("GitHub"),
+            card().child(
+                row(tr!("GitHub: connected as {user}", user = user))
+                    .child(icon("branch", 16.0, theme::muted()))
+                    .child(titled(tr!("GitHub"), tr!("as {user}", user = user)))
+                    .child(
+                        outline(
+                            tr!("GitHub: Disconnect"),
+                            disconnect,
+                            Intent::SignIn(SignIn::Disconnect("github".to_owned())),
+                            cx,
+                        )
+                        .text_color(theme::lava()),
+                    ),
+            ),
+        ));
+    }
+    for login in board.sign_ins.iter().filter(|_| !board.remote) {
+        let mut rows = sheet(
+            login,
+            Intent::SignIn(SignIn::CancelForge(login.session.clone())),
+            cx,
+        );
+        let retry = login.state == AccountSignInState::Failed;
+        if login.existing || retry {
+            let mut actions = row(tr!("Sign-in options"));
+            for (show, label, existing) in [
+                (login.existing, tr!("Use existing gh login"), true),
+                (retry, tr!("Try again"), false),
+            ] {
+                if show {
+                    actions = actions.child(outline(
+                        label,
+                        label,
+                        Intent::SignIn(SignIn::Forge {
+                            forge: login.provider.clone(),
+                            existing,
+                        }),
+                        cx,
+                    ));
+                }
+            }
+            rows.push(actions.into_any_element());
+        }
+        let name = provider_name(&login.provider);
+        let title = if login.account.is_empty() {
+            name.to_owned()
+        } else {
+            format!("{name} · {}", login.account)
+        };
+        sections.push(section(&title, divided(rows)));
+    }
+    sections
 }
 
 fn identity(who: &Identity, cx: &mut Context<Shell>) -> AnyElement {
@@ -413,17 +505,20 @@ fn data(who: &Identity, cx: &mut Context<Shell>) -> AnyElement {
 }
 
 pub fn view(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
+    orbist_trace::skip!("Renders the integrations board; sign-in intents record changes");
     let who = shell.sources().identity();
+    let board = shell.sources().forge();
+    let mut body = vec![
+        section(tr!("Connected"), connected(shell, state, cx)),
+        section(tr!("Connect"), connect(&board, cx)),
+    ];
+    body.extend(forges(&board, cx));
+    body.extend([identity(&who, cx), section(tr!("Data"), data(&who, cx))]);
     (
         Head::new(
             tr!("Integrations"),
             tr!("What Orbist can reach, and what it may do there."),
         ),
-        vec![
-            section(tr!("Connected"), connected(shell, state, cx)),
-            section(tr!("Connect"), connect(cx)),
-            identity(&who, cx),
-            section(tr!("Data"), data(&who, cx)),
-        ],
+        body,
     )
 }

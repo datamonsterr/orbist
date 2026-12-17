@@ -419,11 +419,12 @@ fn add_accounts(remote: bool, cx: &mut Context<Shell>) -> AnyElement {
         .into_any_element()
 }
 
-fn provider_name(provider: &str) -> &str {
+pub(super) fn provider_name(provider: &str) -> &str {
     orbist_trace::skip!("Display name lookup for service provider IDs");
     match provider {
         "claude" => tr!("Claude"),
         "codex" => tr!("Codex"),
+        "github" => tr!("GitHub"),
         _ => provider,
     }
 }
@@ -454,13 +455,12 @@ fn code_entry(
         .into_any_element()
 }
 
-fn sign_in(
+pub(super) fn sheet(
     login: &AccountSignInView,
-    window: &mut gpui::Window,
+    cancel: Intent,
     cx: &mut Context<Shell>,
-) -> AnyElement {
+) -> Vec<AnyElement> {
     orbist_trace::skip!("Sign-in render contains private links and codes");
-    let title = format!("{} · {}", provider_name(&login.provider), login.account);
     let state = match login.state {
         AccountSignInState::Waiting => tr!("Waiting for sign-in…"),
         AccountSignInState::SignedIn => tr!("Signed in"),
@@ -475,12 +475,7 @@ fn sign_in(
     let mut rows = vec![
         row(state)
             .child(titled(state, login.detail.clone()))
-            .child(outline(
-                close,
-                close,
-                Intent::SignIn(SignIn::Cancel(login.session.clone())),
-                cx,
-            ))
+            .child(outline(close, close, cancel, cx))
             .into_any_element(),
     ];
     if let Some(url) = &login.url {
@@ -519,6 +514,21 @@ fn sign_in(
             );
         }
     }
+    rows
+}
+
+fn sign_in(
+    login: &AccountSignInView,
+    window: &mut gpui::Window,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
+    orbist_trace::skip!("Sign-in render contains private links and codes");
+    let title = format!("{} · {}", provider_name(&login.provider), login.account);
+    let mut rows = sheet(
+        login,
+        Intent::SignIn(SignIn::Cancel(login.session.clone())),
+        cx,
+    );
     if login.needs_code {
         rows.push(code_entry(login, window, cx));
     }

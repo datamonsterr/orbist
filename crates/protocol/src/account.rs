@@ -1,10 +1,11 @@
-const VENDOR_DOMAINS: [&str; 6] = [
+const VENDOR_DOMAINS: [&str; 7] = [
     "claude.ai",
     "claude.com",
     "anthropic.com",
     "openai.com",
     "chatgpt.com",
     "auth.openai.com",
+    "github.com",
 ];
 
 #[must_use]
@@ -65,10 +66,12 @@ mod tests {
     fn only_whole_vendor_links_may_be_opened() {
         assert!(is_vendor_url("https://claude.ai/oauth/authorize?x=1"));
         assert!(is_vendor_url("https://auth.openai.com/codex/device"));
+        assert!(is_vendor_url("https://github.com/login/device"));
         for refused in [
             "http://claude.ai/oauth",
             "https://claude.ai.evil.example/oauth",
             "https://claude.ai@evil.example/oauth",
+            "https://github.com.evil.example/login/device",
             "file:///etc/passwd https://claude.ai/",
             "https://claude.ai/ x",
             "javascript:alert(1)//https://claude.ai/",

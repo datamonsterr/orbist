@@ -159,6 +159,7 @@ impl Session {
             } else {
                 String::new()
             },
+            existing: false,
         }
     }
 }
@@ -651,6 +652,8 @@ fn attach(command: &mut Command) -> io::Result<Attached> {
         .stderr(writer);
     Ok((Box::new(reader), None))
 }
+
+pub(crate) mod forge;
 
 #[cfg(test)]
 mod tests;

@@ -110,6 +110,36 @@ fn integrations_tell_programs_from_servers(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn github_tile_opens_the_forge_sign_in_without_prefilling_the_composer(cx: &mut TestAppContext) {
+    let (shell, cx) = open_settings(cx, FixtureWorkspace::sample(), SettingsTab::Integrations);
+    click(cx, "Connect: GitHub");
+    assert_seen(
+        cx,
+        &[
+            "Waiting for sign-in…",
+            "Sign-in link",
+            "Device code",
+            "Copy Device code",
+            "Use existing gh login",
+        ],
+    );
+    assert_eq!(
+        shell.read_with(cx, orbist_desktop::ui::Shell::composer_text),
+        ""
+    );
+    click(cx, "Use existing gh login");
+    assert_seen(cx, &["GitHub: connected as octo-example", "Signed in"]);
+    click(cx, "GitHub: Disconnect");
+    assert!(!seen(cx, "GitHub: connected as octo-example"));
+    click(cx, "Connect: GitLab");
+    assert_eq!(
+        shell.read_with(cx, orbist_desktop::ui::Shell::composer_text),
+        "",
+        "an unsupported forge is not handed to First Mate"
+    );
+}
+
+#[gpui::test]
 fn panels_cycle_their_visibility(cx: &mut TestAppContext) {
     let (_, cx) = open_settings(cx, FixtureWorkspace::sample(), SettingsTab::Panels);
     assert_seen(cx, &["Standup notes: right rail, Hidden"]);

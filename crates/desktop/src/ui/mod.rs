@@ -1567,9 +1567,7 @@ impl Shell {
     }
 
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        orbist_trace::skip!(
-            "Shortcut dispatch delegates scale changes to run_setting, which records the action"
-        );
+        orbist_trace::skip!("Key dispatch leaves scale tracing to run_setting");
         let keystroke = &event.keystroke;
         if self.session.in_first_run() && !self.connects_first_run() && !event.is_held {
             for (key, choice) in [("1", SignInChoice::GitHub), ("2", SignInChoice::Google)] {
@@ -1607,22 +1605,8 @@ impl Shell {
             return;
         }
         let stroke = spelled(keystroke);
-        for (command, delta) in [
-            (Command::ZoomIn, 10),
-            (Command::ZoomOut, -10),
-            (Command::ResetZoom, 0),
-        ] {
-            if self.keymap.matches(command, &stroke) {
-                let Scale::Percent(current) = self.scale;
-                let Scale::Percent(size) = Scale::clamped(if delta == 0 {
-                    100
-                } else {
-                    current.saturating_add_signed(delta)
-                });
-                self.run_setting(&Intent::Size(size), window, cx);
-                cx.stop_propagation();
-                return;
-            }
+        if self.handle_zoom_shortcut(&stroke, window, cx) {
+            return;
         }
         if matches!(self.session.stage(), Stage::Record(_)) && self.session.overlay().is_none() {
             if let Ok(number @ 1..=7) = keystroke.key.parse::<usize>() {
@@ -1683,6 +1667,35 @@ impl Shell {
             }
         }
         self.press_primary_key(&stroke, window, cx);
+    }
+
+    fn handle_zoom_shortcut(
+        &mut self,
+        stroke: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        orbist_trace::skip!(
+            "Shortcut dispatch delegates scale changes to run_setting, which records the action"
+        );
+        for (command, delta) in [
+            (Command::ZoomIn, 10),
+            (Command::ZoomOut, -10),
+            (Command::ResetZoom, 0),
+        ] {
+            if self.keymap.matches(command, stroke) {
+                let Scale::Percent(current) = self.scale;
+                let Scale::Percent(size) = Scale::clamped(if delta == 0 {
+                    100
+                } else {
+                    current.saturating_add_signed(delta)
+                });
+                self.run_setting(&Intent::Size(size), window, cx);
+                cx.stop_propagation();
+                return true;
+            }
+        }
+        false
     }
 
     fn invite_intent(&self, stroke: &str) -> Option<Intent> {

@@ -70,8 +70,17 @@ class ReleaseTest(unittest.TestCase):
         self.assertIn("scripts/install_test.py CleanHost Resolution Replacement", installers)
         self.assertIn("name: unsigned-windows-arm64-desktop", installers)
         self.assertIn("./target/release/orbist.exe --version", installers)
-        self.assertIn("os: windows, arch: arm64, target: aarch64-pc-windows-msvc", builds)
-        self.assertIn("os: macos, arch: x86_64, target: x86_64-apple-darwin", builds)
+        self.assertEqual(builds.count("blacksmith-"), 2)
+        for route in (
+            "linux, arch: x86_64, runner: ubuntu-24.04",
+            "linux, arch: arm64, runner: ubuntu-24.04-arm",
+            "macos, arch: arm64, runner: macos-15",
+            "macos, arch: x86_64, target: x86_64-apple-darwin, runner: blacksmith-6vcpu-macos-15",
+            "windows, arch: x86_64, runner: blacksmith-8vcpu-windows-2025",
+            "windows, arch: arm64, target: aarch64-pc-windows-msvc, runner: windows-2025",
+        ):
+            self.assertIn("os: " + route + " }", builds)
+        self.assertIn("export DEVELOPER_DIR=/Applications/Xcode_16.4.app/Contents/Developer", builds)
         self.assertIn("arch -x86_64 target/release/orbist --version", builds)
         self.assertIn("arch -x86_64 target/release/orbist-headless --headless --help", builds)
         self.assertIn("needs: [identity, installers, build]", archive)

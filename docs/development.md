@@ -61,6 +61,12 @@ The container round covers J01, J01b and J02 to J10 over three coordinator rotat
 Use `cargo xtask snapshot [STATE ...]` for focused iteration. Before UI handoff, capture full evidence with `cargo xtask snapshot`, which renders every state in [visual-states.toml](../design/gpui-redesign/visual-states.toml) offscreen to `target/visual/<state>.png` and its canvas boards to `<state>.reference.png`.
 It needs a GPU adapter and Chromium; set `CHROMIUM` to use another browser binary.
 
+### Live testing with dev-watch
+
+On Linux (kernel 5.3+, Python 3.9+), run `scripts/dev-watch -- --debug` to build and launch immediately, then rebuild after saves under `crates/`, `src/` or either root Cargo file. The default incremental dev build **replaces your installed `~/.local/bin/orbist`**. Use `--prefix DIR` for a custom installer prefix or `--release` for optimized builds. Put watcher options before `--`.
+
+The watcher reuses the running desktop's arguments unless you supply new ones. Run with the same data directory settings as your desktop. The desktop restarts its own local service on the first build and after changes outside `crates/desktop/`. Independent headless services stay running. Failed builds leave the app running. Ctrl+C stops watching and leaves the last build installed and running.
+
 ### Personal cloud
 
 The desktop reads the optional cloud view from the local service. An older home can omit this view. The default service starts on Local without account credentials. A host with configured providers can call [`start_with_cloud`](../crates/headless/src/lib.rs) and supply a factory that opens [`CloudRuntime`](../crates/headless/src/service/cloud.rs) for its state directory. Supply only resources authorized for that workspace. Reopen durable stores on restart and keep unlocked proof material in the host process. Unconfigured services refuse operations that need external authorization.

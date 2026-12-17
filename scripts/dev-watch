@@ -1,0 +1,173 @@
+#!/usr/bin/env python3
+"""Build, install and relaunch Orbist on Linux after each batch of saves."""
+
+import argparse
+from contextlib import ExitStack
+import json
+import os
+from pathlib import Path
+import select
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def arguments(argv):
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False,
+                                     epilog="Pass desktop arguments after -- (e.g. -- --debug).")
+    parser.add_argument("--release", action="store_true")
+    parser.add_argument("--prefix", type=Path, default=Path.home() / ".local")
+    options, extra = parser.parse_known_args(argv)
+    if extra[:1] == ["--"]:
+        extra = extra[1:]
+    if "--headless" in extra or "--snapshot" in extra:
+        parser.error("dev-watch runs the desktop only")
+    return options, extra
+
+
+def snapshot(root):
+    files = [root / "Cargo.toml", root / "Cargo.lock"]
+    for tree in ("crates", "src"):
+        for directory, dirs, names in os.walk(root / tree):
+            dirs[:] = [d for d in dirs if d not in {"target", ".git"}]
+            files.extend(Path(directory) / name for name in names)
+    result = {}
+    for path in files:
+        try:
+            result[path.relative_to(root)] = path.stat().st_mtime_ns
+        except FileNotFoundError:
+            pass  # Atomic saves can rename a file during the scan.
+    return result
+
+
+def build(release):
+    command = ["cargo", "build", "-p", "orbist-desktop", "--bin", "orbist",
+               "--message-format=json-render-diagnostics"]
+    if release:
+        command.append("--release")
+    if shutil.which("heavy"):
+        command.insert(0, "heavy")
+    # Cargo reports the executable even for fresh builds and custom target dirs.
+    result = subprocess.run(command, cwd=ROOT, stdout=subprocess.PIPE)
+    if result.returncode:
+        raise RuntimeError(f"build failed ({result.returncode}), keeping current app")
+    for line in result.stdout.splitlines():
+        if line.startswith(b"{"):
+            item = json.loads(line)
+            if (item.get("reason") == "compiler-artifact" and item["target"]["name"] == "orbist"
+                    and item.get("executable")):
+                return Path(item["executable"])
+    raise RuntimeError("Cargo did not report an orbist executable")
+
+
+def role(args, data):
+    if args in ([], ["--debug"]):
+        return "desktop"
+    # Match live/service.rs spawn, including the state directory. Independent
+    # headless nodes and user services must not be stopped.
+    if (args[:2] in (["--headless", "coordinator"], ["--headless", "remote"])
+            and args[-4:] == ["--name", "This computer", "--state", str(data)]):
+        return "service"
+    return None
+
+
+def running(target, stack):
+    base = Path(os.getenv("XDG_DATA_HOME", Path.home() / ".local/share"))
+    data = Path(os.getenv("ORBIST_DATA_DIR", base / "orbist"))
+    found = {}
+    for proc in Path("/proc").glob("[0-9]*"):
+        try:
+            if proc.stat().st_uid != os.getuid():
+                continue
+            exe = proc / "exe"
+            if os.readlink(exe).removesuffix(" (deleted)") != str(target):
+                continue
+            fd = os.pidfd_open(int(proc.name))
+            stack.callback(os.close, fd)
+            # Recheck after pinning the PID in case the original process exited.
+            if os.readlink(exe).removesuffix(" (deleted)") != str(target):
+                continue
+            args = [os.fsdecode(a) for a in (proc / "cmdline").read_bytes().split(b"\0")[1:-1]]
+        except (FileNotFoundError, ProcessLookupError, PermissionError):
+            continue
+        kind = role(args, data)
+        if kind:
+            if kind in found:
+                raise RuntimeError(f"multiple installed {kind} processes, skipping restart")
+            found[kind] = fd, args
+    return found
+
+
+def stop(fd):
+    try:
+        signal.pidfd_send_signal(fd, signal.SIGTERM)
+    except ProcessLookupError:
+        return
+    poll = select.poll()
+    poll.register(fd, select.POLLIN)
+    if not poll.poll(10000):
+        raise RuntimeError("Orbist did not stop within 10 seconds, skipping relaunch")
+
+
+def install(binary, target, extra, restart_service):
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=target.parent) as staging, ExitStack() as stack:
+        staged = Path(staging) / "orbist"
+        shutil.copyfile(binary, staged)
+        staged.chmod(0o755)
+        processes = running(target, stack)
+        staged.replace(target)
+        if "desktop" in processes:
+            fd, previous = processes["desktop"]
+            stop(fd)
+            extra = extra or previous
+        if restart_service and "service" in processes:
+            stop(processes["service"][0])
+        # The desktop starts its local service if needed.
+        return subprocess.Popen([target, *extra], start_new_session=True)
+
+
+def main():
+    options, extra = arguments(sys.argv[1:])
+    if not sys.platform.startswith("linux") or not hasattr(signal, "pidfd_send_signal"):
+        sys.exit("dev-watch requires Linux with pidfd support and Python 3.9+")
+    target = (options.prefix.expanduser() / "bin").resolve() / "orbist"
+    print(f"Watching {ROOT} and installing to {target}", flush=True)
+    installed = None
+    pending = snapshot(ROOT)
+    app = None
+    while True:
+        restart_service = installed is None or any(
+            path.parts[:2] != ("crates", "desktop") and installed.get(path) != pending.get(path)
+            for path in installed.keys() | pending.keys()
+        )
+        try:
+            app = install(build(options.release), target, extra, restart_service)
+            installed = pending
+        except (OSError, RuntimeError, ValueError) as error:
+            print(f"dev-watch: {error}. Watching for changes.", file=sys.stderr)
+        # Compare against the pre-build scan to catch saves during compilation.
+        changed = False
+        while True:
+            if app:
+                app.poll()
+            time.sleep(0.4)
+            current = snapshot(ROOT)
+            if current != pending:
+                pending = current
+                changed = True
+            elif changed:
+                break
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        pass

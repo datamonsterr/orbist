@@ -466,6 +466,7 @@ fn choose_media_providers() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn configure_invoke_and_withdraw_media_providers() {
     use std::io::{Read, Write};
     use std::net::TcpListener;

@@ -234,7 +234,7 @@ fn sign_in(cx: &mut gpui::TestAppContext, issuer: orbist_cloud::Issuer, name: &s
     assert!(signed_out.skipped);
     assert_eq!(signed_out.issuer, None);
     assert_eq!(signed_out.display_name, None);
-    assert!(signed_out.locked.is_empty());
+    assert_eq!(signed_out.locked, Vec::<orbist_cloud::Id>::new());
 }
 
 #[gpui::test]

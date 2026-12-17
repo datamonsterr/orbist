@@ -160,6 +160,16 @@ fn store_system1_token(state: Option<PathBuf>, name: &str, remove: bool) -> Resu
     )?)
 }
 
+fn store_oidc_secret(state: Option<PathBuf>, provider: &str, remove: bool) -> Result<(), RunError> {
+    orbist_trace::skip!("Stores a provider credential without logging its value");
+    let directory = state::directory(state, "coordinator")?;
+    Ok(crate::service::cloud::oidc::store(
+        &directory,
+        provider,
+        read_token(remove)?,
+    )?)
+}
+
 fn read_token(remove: bool) -> io::Result<Option<String>> {
     use std::io::{IsTerminal, Read};
     orbist_trace::skip!("Secret input must stay out of traces");
@@ -198,14 +208,7 @@ pub(crate) async fn run(
             state,
             provider,
             remove,
-        } => {
-            let directory = state::directory(state, "coordinator")?;
-            return Ok(crate::service::cloud::oidc::store(
-                &directory,
-                &provider,
-                read_token(remove)?,
-            )?);
-        }
+        } => return store_oidc_secret(state, &provider, remove),
         Command::System1Token {
             state,
             name,

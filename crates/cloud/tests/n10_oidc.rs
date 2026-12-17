@@ -345,7 +345,7 @@ fn forged_or_mismatched_sign_ins_are_denied() -> Test {
     let view = Profile::default()
         .sign_in(SignIn::Provider(Issuer::Google), &local, "g-client", 1_000)?
         .expect("verified without directory");
-    assert!(view.locked.is_empty());
+    assert_eq!(view.locked, Vec::<Id>::new());
     Ok(())
 }
 

@@ -1531,6 +1531,7 @@ fn completion_card_opens_automatically_and_notification_focuses_it(cx: &mut Test
         let (posted, clicks) = (Rc::clone(&posted), Rc::clone(&clicks));
         shell.update(cx, |shell, cx| {
             shell.watch_notices(
+                |_| {},
                 move |notice| posted.borrow_mut().push(notice.clone()),
                 move || clicks.borrow_mut().pop(),
                 window,

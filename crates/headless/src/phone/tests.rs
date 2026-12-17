@@ -2355,6 +2355,9 @@ async fn pin_and_unpin_notes_persist_across_restart_and_sync_to_phone() {
     let LocalReply::View(unpinned) = call(&state, &LocalRequest::View).await.unwrap() else {
         panic!("expected view after unpin");
     };
-    assert!(unpinned.pinned_notes.is_empty());
+    assert_eq!(
+        unpinned.pinned_notes,
+        [] as [orbist_protocol::PinnedNoteView; 0]
+    );
     drop(restarted);
 }

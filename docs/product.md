@@ -351,6 +351,19 @@ In desktop Devices, select a computer to open its setup session from history. In
 
 Orbist never schedules host sleep or wake. Reject legacy sleep and wake requests. Discard queued power actions on upgrade. Queue work inside and outside allowed hours, unplug a laptop and simulate thermal pressure. Verify power policy, concurrency reductions and deferred maintenance. Drain new dispatch without terminating active work. Record update attempts and actual cleanup outcomes per computer. Reclaim only safe unused caches. Preserve active builds and unrelated processes.
 
+<a id="n13"></a>
+### N13 · Proof cards
+
+A proof lets the user trust finished work without running it. A verifier crewmate other than the implementer turns the task's spec into claims, checks each claim against the result and marks it Matches, Mismatch or Unproven. It records what fits the change: a GPUI app journey, a terminal or test cast, a browser walkthrough or the implementer's session. Routing and budgets follow [N07](#n07).
+
+The trigger is a user setting with a per-project override. The default, Ask, offers **Prove it** on a card that needs proof. Other modes prove automatically at PR-ready, only on request, or gate merge until the proof passes or the user waives it.
+
+A proof is a task artifact of kind `proof`: a small video with idle time cut, terminal casts kept as text, and a manifest with each claim's status, start and end time and evidence. The journal holds metadata and digests under [ADR 0018](adr/0018-proof-artifacts.md). Bytes stay on the recording peer by default and reach other devices in verified chunks over direct or relayed connections under [N02](#n02). Optionally they go to the user's own Cloudflare R2 bucket in a private bucket behind expiring signed URLs. Every backend verifies the digest on read. Delete proofs from every backend N days after the PR merges or closes unless pinned.
+
+The desktop viewer shows the video beside the claim steps. Selecting a step seeks to it and playback highlights the current step, at 1×, 2× or 4×. Accept, reject or dispute a claim from the viewer and return the decision to the card. A comment at a time point carries a frame, the claim and the time to the implementer's durable inbox, and the verifier re-proves only the affected claims. The project's autonomy decides whether a Mismatch or Unproven claim starts a fix or raises an attention card.
+
+Verify Ask mode, a different verifier, playback on a second paired device over relay without internet, digest refusal, no public R2 URL, deletion after expiry, seeking, inbox delivery of a timed comment with partial re-proof, both autonomy outcomes, bounded recording overhead and a few-megabyte typical proof. Interrupt recording and upload, then resume or present an explicit recovery state under [N06](#n06). Android recording, the phone viewer, Google Drive storage, automatic PR uploads and redaction are later slices.
+
 <a id="r01"></a>
 ### R01 · Delivery and reuse
 

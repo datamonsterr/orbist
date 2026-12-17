@@ -322,10 +322,12 @@ fn a_worker_keeps_its_session_on_the_standby_that_takes_over() {
         .arg(dir.join("third.programs"));
     let worker = start(worker);
     worker.line_starting("enrolled");
+    assert_eq!(home.line_starting("session box: "), "ok");
 
     drop(home);
     let [spare, third] = followers;
     assert!(generation(&spare, "leading") > 1);
+    spare.line_starting("listening ");
     for _ in 0..2 {
         assert_eq!(spare.line_starting("session box: "), "ok");
     }

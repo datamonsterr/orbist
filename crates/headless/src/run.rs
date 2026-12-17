@@ -60,7 +60,7 @@ const SESSION_TIMEOUT: Duration = Duration::from_secs(30);
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5);
 const REPLICATION_DEADLINE: Duration = Duration::from_secs(5);
 const ELECTION_POLL: Duration = Duration::from_millis(200);
-const PIN_TIMEOUT: Duration = Duration::from_secs(2);
+const PIN_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Debug, thiserror::Error, strum_macros::IntoStaticStr)]
 #[strum(serialize_all = "snake_case")]

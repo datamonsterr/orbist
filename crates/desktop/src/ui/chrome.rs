@@ -593,12 +593,14 @@ fn docked_right(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
 }
 
 pub fn main_view(shell: &Shell, _: &mut Window, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("The main view only renders current workspace and release state");
     let docked = shell.session.panel().is_some();
     div()
         .size_full()
         .flex()
         .flex_col()
         .child(title_bar(shell, cx))
+        .children(shell.update_banner(cx))
         .child(
             div()
                 .flex_1()

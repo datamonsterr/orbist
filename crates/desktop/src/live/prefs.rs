@@ -7,6 +7,7 @@ use crate::sources::{Appearance, PanelEntry, default_panels};
 #[allow(clippy::struct_excessive_bools)]
 pub struct Prefs {
     pub first_run_done: bool,
+    pub updates: crate::updates::Preferences,
     pub recent: Vec<String>,
     pub appearance: Appearance,
     pub muted: bool,
@@ -22,8 +23,10 @@ pub struct Prefs {
 
 impl Default for Prefs {
     fn default() -> Self {
+        orbist_trace::skip!("Default local preferences contain no user actions");
         Self {
             first_run_done: false,
+            updates: crate::updates::Preferences::default(),
             recent: Vec::new(),
             appearance: Appearance {
                 theme: 0,

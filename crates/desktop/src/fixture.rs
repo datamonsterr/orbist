@@ -290,6 +290,7 @@ fn everyday() -> SettingsSection {
 }
 
 fn general() -> Vec<SettingsSection> {
+    orbist_trace::skip!("Static General settings fixture for visual tests");
     let value = |text: &str| Control::Value(text.to_owned());
     let button = |action: &str| Control::Button {
         action: action.to_owned(),
@@ -368,7 +369,7 @@ fn general() -> Vec<SettingsSection> {
                 row(
                     "automation",
                     "Update channel",
-                    segmented(&["Stable", "Alpha"], 1),
+                    segmented(&["Stable", "Nightly"], 0),
                 ),
             ],
         ),

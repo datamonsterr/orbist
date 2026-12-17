@@ -87,3 +87,39 @@ fn switch_codex_to_device_code_and_cancel(cx: &mut TestAppContext) {
     click(cx, "Cancel");
     assert!(!common::seen(cx, "Device code"));
 }
+
+#[cfg(unix)]
+#[gpui::test]
+#[allow(clippy::expect_used)]
+fn intelligence_projects_a_bound_key_without_its_credential(cx: &mut TestAppContext) {
+    use orbist_desktop::{live::LiveWorkspace, sources::IntelligenceSource};
+    use orbist_engine::{
+        desktop,
+        execution::{Lease, Programs, store_lease},
+    };
+    use orbist_store::{Change, Record, Scope};
+    use std::rc::Rc;
+
+    let folder = tempfile::tempdir().expect("temporary home");
+    let home = common::served::Served::new(folder.path(), Programs::none());
+    let machine=home.seed(|coordinator|{
+        let holder=coordinator.identity().device_name.clone();
+        coordinator.commit_with(None,&[Change::Put(Record{
+            scope: Scope::Engine,key:"sign-in/1/key".into(),updated_at:1,
+            value:serde_json::json!({"harness":"Codex","method":"Key","identity":"sk-private-account","version":""}),
+        })]).expect("legacy sign-in");
+        store_lease(&mut desktop::Journal(coordinator),&Lease{account:"sk-private-account".into(),holder:holder.clone(),epoch:1,bound:true,refreshing:false}).expect("bind");
+        holder
+    });
+    let board = home.intelligence();
+    assert!(!format!("{board:?}").contains("sk-private-account"));
+    let (shell, cx) = common::open_with(cx, Rc::new(LiveWorkspace::new(Rc::clone(&home))));
+    common::press(cx, "enter");
+    show_settings(&shell, cx, SettingsTab::Intelligence);
+    assert_seen(
+        cx,
+        &[&format!(
+            "Key · CLI unknown · Held by {machine} · Use on {machine}"
+        )],
+    );
+}

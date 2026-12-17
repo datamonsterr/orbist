@@ -65,7 +65,7 @@ SUITES = {
             n03_configuration n03_personal_cloud n03_service n03_system1 n04_context n05_failover
             n05_personal_cloud n06_personal_cloud n06_recovery n06_service n07_accounts n07_proxy
             n07_routing n07_system1 n08_updates n09_personal_cloud n10_personal_cloud n11_personal_cloud
-            n12_personal_cloud r01_reuse r01_system1 r02_gates
+            n12_personal_cloud n13_proof r01_reuse r01_system1 r02_gates
         """,
         "orbist-store": """
             lib:orbist_store i01_delegation i03_accounts i04_delivery i08_compatibility i09_diagnostics

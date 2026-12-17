@@ -67,8 +67,14 @@ def turn(provider: Provider, state, prompt):
     args = provider.command(session, prompt)
     if not session:
         state.touch(mode=0o600, exist_ok=False)
-    with sp.Popen(args, env=clean_env(), stdin=sp.DEVNULL, stdout=sp.PIPE,
-                  stderr=sp.DEVNULL, text=True) as proc:
+    try:
+        child = sp.Popen(args, env=clean_env(), stdin=sp.DEVNULL, stdout=sp.PIPE,
+                         stderr=sp.DEVNULL, text=True)
+    except OSError:
+        if not session:
+            state.unlink()
+        raise
+    with child as proc:
         for line in proc.stdout:
             try:
                 event = json.loads(line)
@@ -103,13 +109,16 @@ def relay(action, data):
         raise ValueError()
     request = urllib.request.Request(url + "/" + action, json.dumps(data).encode(),
                                      {"Authorization": "Bearer " + token})
-    with urllib.request.build_opener(NoRedirect()).open(request, timeout=8) as response:
+    with urllib.request.build_opener(NoRedirect()).open(request, timeout=25 if action == "gate" else 8) as response:
         return json.load(response)
 
 
 def collect():
     for event in relay("read", {}):
         name = event["name"]
+        if name == "gate":
+            print(f"Approval requested · /allow {int(event['id'])} within 20s")
+            continue
         if name == "post_result":
             verify(event["value"])
         elif name in ("report_progress", "ask_coordinator"):
@@ -132,7 +141,11 @@ def main():
                 print("session confirmed")
             collect()
             return
-        if prompt in ("/allow", "/continue", "/stop"):
+        if prompt.startswith("/allow "):
+            answer = relay("answer", {"value":"allow", "id":int(prompt[7:])})
+            print("Approved" if answer.get("approved") else "Expired")
+            return
+        if prompt in ("/continue", "/stop"):
             relay("answer", {"value": prompt[1:]})
             print("Answer queued")
             return

@@ -24,3 +24,24 @@ env.SESSION_TOKEN="c".repeat(64);
 assert.deepEqual(await read(),[]);
 env.EXPIRES="2000-01-01";
 assert.equal((await call("report_progress","Testing")).status,403);
+env.EXPIRES="2099-01-01";
+const approve = async id => (await relay.fetch(new Request("https://example.invalid/answer",{
+  method:"POST",headers:{authorization:"Bearer "+env.COORDINATOR_TOKEN},
+  body:JSON.stringify({id,value:"allow"})
+}),env)).json();
+const timer = globalThis.setTimeout;
+try {
+  globalThis.setTimeout = resolve => resolve();
+  assert.equal((await (await call("","",env.SESSION_TOKEN,"gate")).json()).allow,false);
+  let approved;
+  globalThis.setTimeout = async resolve => {
+    const [pending] = await read();
+    approved = pending.id;
+    await approve(approved);
+    resolve();
+  };
+  assert.equal((await (await call("","",env.SESSION_TOKEN,"gate")).json()).allow,true);
+  assert.equal((await approve(approved)).approved,false);
+} finally {
+  globalThis.setTimeout = timer;
+}

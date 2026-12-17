@@ -18,7 +18,7 @@ def install():
     mcp.write_text(json.dumps(config))
     config = json.loads(settings.read_text()) if settings.exists() else {}
     hooks = config.setdefault("hooks", {})
-    for kind, matcher in [("PreToolUse", os.getenv("ORBIST_GATED", "Bash")),
+    for kind, matcher in [("PreToolUse", os.getenv("ORBIST_GATED", "WebFetch|WebSearch")),
                           ("PostToolUse", ".*")]:
         hooks.setdefault(kind, []).append({"matcher": matcher, "hooks": [{
             "type": "command", "command": "python3 -I \"$CLAUDE_PROJECT_DIR/scripts/cloud/setup.py\" " + kind}]})

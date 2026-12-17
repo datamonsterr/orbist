@@ -24,17 +24,29 @@ export default {
     if (!coordinator && await query(closed).first()) return reply({}, 403);
     const body = await request.json();
     if (path === "/read") return reply((await query(
-      "SELECT id,name,value FROM events WHERE scope=? AND seen=0 AND name!='answer' ORDER BY id LIMIT 50"
+      "SELECT id,name,value FROM events WHERE scope=? AND seen=0 AND name NOT IN ('answer','approved') ORDER BY id LIMIT 50"
     ).all()).results);
     if (path === "/ack") {
       await query("UPDATE events SET seen=1 WHERE scope=? AND id=?", body.id).run();
       return reply({});
     }
     if (path === "/gate") {
+      const nonce = crypto.randomUUID();
+      await query("INSERT INTO events(scope,name,value) VALUES (?,'gate',?)", nonce).run();
+      // A bounded rendezvous. Delayed approvals cannot authorize a later call.
+      await new Promise(resolve => setTimeout(resolve, 20000));
       const permission = await query(
-        "UPDATE events SET seen=1 WHERE scope=? AND name='answer' AND seen=0 AND value='allow' AND created>=unixepoch()-30 RETURNING id"
+        "DELETE FROM events WHERE scope=? AND name='approved' AND value=? RETURNING id", nonce
       ).first();
-      return reply({allow: !!permission});
+      await query("DELETE FROM events WHERE scope=? AND name='gate' AND value=?", nonce).run();
+      return reply({allow: !!permission && Date.now() < Date.parse(env.EXPIRES) && !await query(closed).first()});
+    }
+    if (path === "/answer" && body.value === "allow") {
+      const row = await query(
+        "UPDATE events SET name='approved',seen=1 WHERE scope=? AND name='gate' AND id=? AND created>=unixepoch()-20 RETURNING id",
+        body.id
+      ).first();
+      return reply({approved: !!row});
     }
     if (path !== "/mcp" && path !== "/answer") return reply({}, 404);
     const result = data => reply({jsonrpc:"2.0", id:body.id, result:data});
@@ -52,10 +64,10 @@ export default {
     const name = coordinator ? "answer" : body.params?.name;
     const value = coordinator ? body.value : body.params?.arguments?.value;
     if (name === "check_inbox") {
-      const row = await query("UPDATE events SET seen=1 WHERE scope=? AND name='answer' AND seen=0 AND value!='allow' RETURNING value").first();
+      const row = await query("UPDATE events SET seen=1 WHERE scope=? AND name='answer' AND seen=0 RETURNING value").first();
       return content(row?.value ?? "Empty");
     }
-    if (typeof value !== "string" || !(coordinator ? ["allow","continue","stop"].includes(value) :
+    if (typeof value !== "string" || !(coordinator ? ["continue","stop"].includes(value) :
         name === "post_result" ? /^[a-zA-Z0-9][a-zA-Z0-9_./-]{0,180}$/.test(value) :
         Object.hasOwn(tools,name) && tools[name].includes(value))) return reply({},400);
     const write = await query("INSERT INTO events(scope,name,value) SELECT ?,?,? WHERE NOT EXISTS ("+closed+")",

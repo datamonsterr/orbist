@@ -78,6 +78,7 @@ body{margin:0;background:#05070d}*{box-sizing:border-box}
                 <sc-if value="{{r.isVal}}" hint-placeholder-val="{{ false }}"><span style="font: 400 12px 'JetBrains Mono',monospace; color: #98a4bd">{{r.val}}</span></sc-if>
                 <sc-if value="{{r.isSeg}}" hint-placeholder-val="{{ false }}"><div class="seg"><sc-for list="{{r.opts}}" as="o" hint-placeholder-count="3"><button style="background: {{o.bg}}; color: {{o.fg}}" onClick="{{o.pick}}">{{o.name}}</button></sc-for></div></sc-if>
                 <sc-if value="{{r.isBtn}}" hint-placeholder-val="{{ false }}"><button class="btn" style="color: {{r.btnFg}}; border-color: {{r.btnBd}}">{{r.btn}}</button></sc-if>
+                <sc-if value="{{r.isSw}}" hint-placeholder-val="{{ true }}"><button class="sw" role="switch" aria-checked="{{r.on}}" aria-label="{{r.label}}" onClick="{{r.flip}}" style="background: {{r.swBg}}; border-color: {{r.swBd}}; justify-content: {{r.swJ}}"><span style="width: 14px; height: 14px; border-radius: 50%; background: {{r.knob}}"></span></button></sc-if>
                 <sc-if value="{{r.isLink}}" hint-placeholder-val="{{ false }}"><button class="lnk">{{r.link}}<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M9 6l6 6-6 6"></path></svg></button></sc-if>
               </div>
             </sc-for>
@@ -129,6 +130,10 @@ class Component extends DCLogic {
       const id = r.label;
       const o = { ...r, d: I[r.i] || r.i, ic: r.danger ? '#ff6b52' : '#7a86a0', fg: r.danger ? '#ff6b52' : '#e9eef8', hint: r.hint || '' };
       o.isSw = r.t === 'sw'; o.isSeg = r.t === 'seg'; o.isBtn = r.t === 'btn'; o.isLink = r.t === 'link' || !!r.link; o.isRange = r.t === 'range'; o.isVal = r.t === 'val' || !!r.val || o.isRange; o.isKey = !!r.key;
+      if (o.isSw) {
+        const on = st.on[id] ?? r.on;
+        Object.assign(o, { on: on ? 'true' : 'false', swBg: on ? 'rgba(127,220,255,.22)' : '#161c30', swBd: on ? '#7fdcff' : 'rgba(150,180,255,.2)', swJ: on ? 'flex-end' : 'flex-start', knob: on ? '#7fdcff' : '#7a86a0', flip: () => this.setState({ on: { ...st.on, [id]: !on } }) });
+      }
       if (o.isSeg) {
         const cur = st.seg[id] ?? r.pick;
         o.opts = r.opts.map((n) => ({ name: n, bg: n === cur ? '#161c30' : 'transparent', fg: n === cur ? '#e9eef8' : '#7a86a0', pick: () => this.setState({ seg: { ...st.seg, [id]: n } }) }));
@@ -148,6 +153,7 @@ class Component extends DCLogic {
       ['Details', [
         { i: 'user', label: 'Name', val: 'orbist', t: 'val' },
         { i: 'scope', label: 'Scope', t: 'link', link: 'Edit', val: 'Desktop app and phone apps' },
+        { i: 'doc', label: 'Maintain living spec', t: 'sw', on: true },
         { i: 'folder', label: 'Folder', t: 'val', val: '~/code/orbist' },
         { i: 'globe', label: 'Where it lives', t: 'val', val: 'github.com/acme/orbist' },
         { i: 'branch', label: 'Working branch', t: 'val', val: 'orbist/work' },

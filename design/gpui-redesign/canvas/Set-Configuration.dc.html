@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Devices — Configuration</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&amp;family=Space+Grotesk:wght@300;400;500;600&amp;display=swap">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#05070d}
+main{width:880px;height:760px;padding:24px 60px;color:#e9eef8;background:#05070d;font:14px 'Space Grotesk',sans-serif}
+h1{font-size:28px;font-weight:400;letter-spacing:-.01em;margin:0 0 6px}
+p{margin:0;color:#98a4bd;font-size:13px;line-height:1.5}
+button{display:inline-flex;align-items:center;justify-content:center;gap:8px;border:1px solid rgba(150,180,255,.2);border-radius:8px;background:none;color:inherit;height:30px;padding:0 12px;font:500 12.5px 'Space Grotesk',sans-serif}
+kbd,code,time{font:400 11.5px 'JetBrains Mono',monospace;color:#98a4bd}
+kbd{font-size:10.5px;border:1px solid rgba(150,180,255,.2);border-radius:4px;padding:1px 5px}
+nav{display:flex;align-items:center;gap:10px;color:#7fdcff;font-size:13px;margin-bottom:24px}
+h2{font:500 10.5px 'Space Grotesk',sans-serif;letter-spacing:.09em;text-transform:uppercase;color:#7a86a0;margin:16px 0 8px 4px}
+section{background:#0a0e18;border:1px solid rgba(150,180,255,.14);border-radius:16px}
+.row{display:flex;align-items:center;gap:14px;padding:8px 16px;min-height:44px}
+.row+.row{border-top:1px solid rgba(150,180,255,.1)}
+.row>div{flex:1}small{display:block;font-size:12px;color:#98a4bd;margin-top:2px}
+</style>
+</helmet>
+<main>
+<nav>‹ Settings / Devices / Health and history <kbd>Esc</kbd></nav>
+<h1>Configuration</h1>
+<p>Studio · Local coordinator · Orbist project</p>
+<h2>Codex · Drift detected</h2>
+<section>
+  <div class="row">
+    <div>Managed files missing<small>Desired 18 · Applied 18</small></div>
+    <button>Repair</button><button>Roll back</button>
+  </div>
+</section>
+<h2>Effective settings · Studio · Codex</h2>
+<section>
+  <div class="row">
+    <div>settings.model<small>.orbist/config.toml:project.orbist · Project layer</small></div>
+    <code>gpt-5</code>
+  </div>
+  <div class="row">
+    <div>Current project<small>Managed accounts</small></div>
+    <button>Check configuration</button>
+  </div>
+</section>
+</main>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":880,"height":760}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

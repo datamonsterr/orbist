@@ -1433,9 +1433,9 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   const cloud = state.cloud ??= { primary: "Local", history: [] };
   const providers = ["Local", "Orbist Managed", "Cloudflare", "Docker"];
   function openWelcome(managed = false) {
-    modal("Welcome to Orbist", `<div class="stack">
+    modal("Keep your work within reach", `<div class="stack">
       <p>Find locked workspaces, set up encrypted sync and recover on another computer. Sign-in alone grants no device access. Agent logins stay separate.</p>
-      <p class="muted small">Signing in grants no device trust. Start locally either way. Turn on encrypted sync later in Settings → Devices.</p>
+      <p class="muted small">Sign in later in Settings → Devices.</p>
       <button class="button" id="github">Continue with GitHub <kbd>${keyPrefix}1</kbd></button>
       <button class="button" id="google">Continue with Google <kbd>${keyPrefix}2</kbd></button>
       <div class="row spread wrap"><span class="quiet small">Preview only · No real sign-in</span>
@@ -1551,7 +1551,9 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         setting("devices", label + " · " + items.length + " / " + max,
           items.length >= max ? "Limit reached. Remove a device before pairing another." :
           index === 0 ? "One workspace holds many projects." : "Across your account",
-          `<button class="button" data-resource="${index}">Show ${label.toLowerCase()}</button>`)).join("") : "") +
+          `<button class="button" data-resource="${index}">Show ${label.toLowerCase()}</button>`)).join("") +
+        setting("shield", "Storage in bytes · 24000000 / 100000000", "Encrypted storage", "") +
+        setting("pulse", "Monthly webhooks · 180 / 1000", "Resets next month", "") : "") +
       (local ? "" : setting("orbit", "Last confirmed copy · " + escape(copy),
         cloud.stalled ? "Upload stalled · Provider unavailable" : "Checkpoint #1842 · End-to-end encrypted",
         '<button class="button" id="sync-test">' + (cloud.stalled ? "Retry" : "Simulate outage") + '</button>')) +
@@ -1581,7 +1583,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       const destination = { "Orbist Managed": "Orbist Managed", Cloudflare: "Cloudflare · studio.example", Docker: "Docker · vault.example" }[provider];
       modal("Use " + provider + "?", `<div class="stack">
         <p>${destination ? "Sync encrypted project settings, conversations and checkpoints from Studio to " + destination + ". Credentials, build artifacts and caches stay local." : "Stop cloud sync for Studio. Previous backups stay with their provider."}</p>
-        <p class="muted small">${provider === "Orbist Managed" ? "Per account · 3 workspaces, 10 computers and 2 phones. " : ""}Overrides reset to the new primary.</p>
+        <p class="muted small">${provider === "Orbist Managed" ? "Per account · 3 workspaces, 10 computers, 2 phones, 100 MB encrypted storage and 1,000 monthly webhooks. " : ""}Overrides reset to the new primary.</p>
         <div class="row spread wrap">${closeButton}<button class="button primary" id="apply-cloud">${destination ? "Enable encrypted sync" : "Use Local"} <kbd>Enter</kbd></button></div>
       </div>`, { label: "Personal cloud · Simulation", focus: "apply-cloud" });
       $("apply-cloud").onclick = () => {

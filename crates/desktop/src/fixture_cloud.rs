@@ -238,6 +238,7 @@ pub fn request(
     usage: &[Usage],
     request: LocalRequest,
 ) -> Result<LocalReply, String> {
+    orbist_trace::skip!("Simulated cloud replies for desktop fixtures");
     let rev = view.revision;
     let response = match request {
         LocalRequest::SignIn(change) if change.expected == rev => {
@@ -270,15 +271,6 @@ pub fn request(
                 view.identity.issuer = issuer;
             }
             LocalReply::Done
-        }
-        LocalRequest::SetPower(change) if change.expected == rev => {
-            let host = view
-                .health
-                .iter_mut()
-                .find(|h| h.device == change.value.device)
-                .ok_or_else(String::new)?;
-            host.policy = change.value;
-            LocalReply::Health(host.clone())
         }
         LocalRequest::RetrySync(change) if change.expected == rev => {
             view.sync.stalled = None;

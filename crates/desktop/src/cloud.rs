@@ -2,8 +2,7 @@ use crate::pages::SettingsTab;
 use crate::sources::SettingsSources;
 use orbist_protocol::cloud::{
     ApprovedPlan, Capability, Change, CloudView, Destination, HistoryPage, HistoryQuery, Id,
-    MovePlan, PowerChange, Preview, Profile, ProviderKind, Resource, RestoreRequest, SetupRequest,
-    SignInChoice,
+    MovePlan, Preview, Profile, ProviderKind, Resource, RestoreRequest, SetupRequest, SignInChoice,
 };
 use orbist_protocol::{LocalReply, LocalRequest};
 
@@ -34,7 +33,6 @@ pub enum Action {
     Steps,
     Resume(Id),
     Start(Id),
-    Power(PowerChange),
 }
 
 #[derive(Clone, Debug, Default)]
@@ -134,6 +132,7 @@ impl State {
         true
     }
     pub fn apply(&mut self, action: &Action, sources: &dyn SettingsSources) {
+        orbist_trace::skip!("Cloud actions contain private inputs. The service traces requests.");
         self.message = None;
         if self.navigate(action) {
             return;
@@ -154,7 +153,6 @@ impl State {
                 ))
             }
 
-            Action::Power(power) => LocalRequest::SetPower(Change::new(&view, power.clone())),
             Action::Resume(id) => LocalRequest::ResumeSetup(Change::new(&view, *id)),
             Action::SignIn(choice) => LocalRequest::SignIn(Change::new(&view, choice.clone())),
             Action::Select(kind) => {

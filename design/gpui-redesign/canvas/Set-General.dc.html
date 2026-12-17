@@ -24,7 +24,7 @@ body{margin:0;background:#05070d}*{box-sizing:border-box}
 .tab:focus-visible,.sw:focus-visible,.btn:focus-visible,.lnk:focus-visible,.seg button:focus-visible{outline:none;box-shadow:0 0 0 1px rgba(150,180,255,.24),0 0 12px rgba(127,220,255,.35)}
 </style>
 </helmet>
-<div style="width: 1280px; min-height: 1560px; background: #05070d; color: #e9eef8; font-family: 'Space Grotesk', sans-serif; display: flex; flex-direction: column">
+<div style="width: 1280px; min-height: 1840px; background: #05070d; color: #e9eef8; font-family: 'Space Grotesk', sans-serif; display: flex; flex-direction: column">
   <!-- top bar -->
   <div style="height: 40px; display: flex; align-items: center; gap: 8px; padding: 0 8px 0 10px; border-bottom: 1px solid rgba(150,180,255,.12); flex: none">
     <button class="ib" style="width: auto; padding: 0 10px; gap: 6px; display: flex; align-items: center; font: 500 13px 'Space Grotesk'; color: #e9eef8" aria-label="Back to the first mate"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M15 6l-6 6 6 6"></path></svg>Settings</button>
@@ -88,7 +88,7 @@ body{margin:0;background:#05070d}*{box-sizing:border-box}
   </div>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":1560}}'>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":1840}}'>
 class Component extends DCLogic {
   constructor(p) { super(p); this.state = { on: {}, seg: {} }; }
   renderVals() {
@@ -172,7 +172,7 @@ class Component extends DCLogic {
       ]],
       ['Start over', [
         { i: 'trash', label: 'Purge task data', t: 'btn', btn: 'Purge', danger: true },
-        { i: 'refresh', label: 'Reset Orbist', t: 'btn', btn: 'Reset', danger: true }
+        { i: 'trash', label: 'Delete all local data', t: 'btn', btn: 'Delete', danger: true }
       ]]
     ];
     const sections = SECTIONS.map(([name, rows]) => ({ name, rows: rows.map(row) }));

@@ -1,3 +1,10 @@
+# Reference-only boards without a standalone desktop capture
+# Brand.dc.html, Marks.dc.html and Gpui.dc.html are asset and implementation guides.
+# Pan-Anatomy.dc.html and Pan-Details.dc.html compare components across panel states.
+# Stg-Input.dc.html shows several mutually exclusive composer states together.
+# Mobile-Shell.dc.html, Mobile-Conversation.dc.html, Mobile-Offline.dc.html and
+# Mobile-TaskRecord.dc.html belong to the phone preview outside GPUI.
+
 [[state]]
 name = "main-rest"
 width = 1440
@@ -95,7 +102,7 @@ design = "Settings"
 [[state.board]]
 file = "Set-General.dc.html"
 width = 1280
-height = 1560
+height = 1840
 
 [[state]]
 name = "cards-list"
@@ -609,6 +616,11 @@ file = "Set-DeviceHealth.dc.html"
 width = 880
 height = 760
 
+[[state.board]]
+file = "Set-Configuration.dc.html"
+width = 880
+height = 760
+
 [[state]]
 name = "card-machine-setup"
 width = 880
@@ -632,3 +644,8 @@ width = 1440
 height = 900
 props = {showKey=false}
 state = {sel=""}
+
+[[state.board]]
+file = "Stg-TopBar.dc.html"
+width = 1440
+height = 1010

@@ -82,7 +82,7 @@ jobs:
       - uses: ./.github/actions/ci-rust-cache
         with:
           family: lint
-          save-if: ${{ (github.ref == 'refs/heads/main' || github.head_ref == 'datamonsterr/ci-under-5m') }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install desktop build libraries
         uses: ./.github/actions/desktop-libs
@@ -125,7 +125,7 @@ jobs:
       - uses: ./.github/actions/ci-rust-cache
         with:
           family: tests-${{ matrix.suite }}
-          save-if: ${{ (github.ref == 'refs/heads/main' || github.head_ref == 'datamonsterr/ci-under-5m') }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install desktop build libraries
         if: runner.os == 'Linux' && matrix.suite == 'app'
@@ -194,7 +194,7 @@ jobs:
       - uses: ./.github/actions/ci-rust-cache
         with:
           family: windows-desktop
-          save-if: ${{ (github.ref == 'refs/heads/main' || github.head_ref == 'datamonsterr/ci-under-5m') }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - uses: ./.github/actions/ci-tool
         with:
@@ -221,7 +221,7 @@ jobs:
         if: &boundary-only needs.scope.outputs.run_journeys == 'false'
         with:
           family: release-build
-          save-if: ${{ (github.ref == 'refs/heads/main' || github.head_ref == 'datamonsterr/ci-under-5m') }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install desktop build libraries
         if: *boundary-only
@@ -245,7 +245,7 @@ jobs:
           export SCCACHE_GHA_VERSION="orbist-release-$locales"
 
           # Leave room for a full workspace write. Incomplete usage data stays read-only.
-          if [[ $GITHUB_REF == refs/heads/main || $GITHUB_HEAD_REF == datamonsterr/ci-under-5m ]] &&
+          if [[ $GITHUB_REF == refs/heads/main ]] &&
               curl -fsS --max-time 10 "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/caches?ref=refs/heads/main&per_page=100" |
               jq -e '.total_count == (.actions_caches | length) and
                 (([.actions_caches[] | select(.key | contains("sccache")) | .size_in_bytes] | add // 0) < 350000000)' >/dev/null; then
@@ -338,7 +338,7 @@ jobs:
         if: runner.environment == 'github-hosted'
         with:
           family: model
-          save-if: ${{ (github.ref == 'refs/heads/main' || github.head_ref == 'datamonsterr/ci-under-5m') && matrix.first == 'three_data_voters' }}
+          save-if: ${{ github.ref == 'refs/heads/main' && matrix.first == 'three_data_voters' }}
 
       - name: Search the fleet model to its extended bounds
         env:

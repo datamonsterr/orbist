@@ -84,7 +84,7 @@ jobs:
           pnpm --dir site build
           cargo test --locked -p xtask --test n08_pages
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        if: ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.head_ref == 'datamonsterr/ci-under-5m') && steps.site.outputs.ready == 'true' && steps.store.outputs.cache-hit != 'true'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.site.outputs.ready == 'true' && steps.store.outputs.cache-hit != 'true'
         with:
           path: ${{ steps.pnpm.outputs.store }}
           key: ${{ steps.store.outputs.cache-primary-key }}

@@ -46,7 +46,7 @@ runs:
         rustc -Vv
         if [[ -n $TARGET ]]; then rustup target add "$TARGET"; fi
     - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      if: inputs.persistent != 'true' && (github.ref == 'refs/heads/main' || github.head_ref == 'datamonsterr/ci-under-5m') && steps.cache.outputs.cache-hit != 'true'
+      if: inputs.persistent != 'true' && github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
       with:
         key: rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ inputs.targets }}
         path: ${{ steps.pin.outputs.path }}

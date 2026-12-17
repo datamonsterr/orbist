@@ -155,7 +155,7 @@ jobs:
         with:
           shared-key: ios-host-headless-v1
           cache-bin: false
-          save-if: ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.head_ref == 'datamonsterr/ci-under-5m') }}
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       - name: Build phone and coordinator hosts
         env:
           CARGO_PROFILE_DEV_DEBUG: '0'
@@ -176,11 +176,11 @@ jobs:
           ORBIST_HEADLESS: ${{ github.workspace }}/target/debug/orbist-headless
         run: scripts/test-ios-coordinator --skip-build
       - name: Exclude the Swift index from the build cache
-        if: ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.head_ref == 'datamonsterr/ci-under-5m') && steps.swiftpm.outputs.cache-hit != 'true'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.swiftpm.outputs.cache-hit != 'true'
         working-directory: ios/Infinitary/InfinitaryKit/.build/debug
         run: rm -rf index
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.head_ref == 'datamonsterr/ci-under-5m') && steps.swiftpm.outputs.cache-hit != 'true'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.swiftpm.outputs.cache-hit != 'true'
         with:
           path: ios/Infinitary/InfinitaryKit/.build
           key: ${{ steps.swiftpm.outputs.cache-primary-key }}
@@ -262,7 +262,7 @@ jobs:
           fi
           scripts/build-phone-tailscale.sh --target ios --out "$RUNNER_TEMP/libtailscale"
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.head_ref == 'datamonsterr/ci-under-5m') && github.job == 'device' && steps.tailscale.outputs.cache-hit != 'true'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.job == 'device' && steps.tailscale.outputs.cache-hit != 'true'
         with:
           path: ${{ runner.temp }}/libtailscale
           key: ${{ steps.tailscale.outputs.cache-primary-key }}
@@ -278,16 +278,16 @@ jobs:
       - name: Build unsigned iOS device app with embedded Tailscale
         run: scripts/ci-ios-device
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        if: ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.head_ref == 'datamonsterr/ci-under-5m') && github.job == 'device' && steps.packages.outputs.cache-hit != 'true'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.job == 'device' && steps.packages.outputs.cache-hit != 'true'
         with:
           path: ${{ runner.temp }}/SourcePackages
           key: ${{ steps.packages.outputs.cache-primary-key }}
       - name: Recreate the app bundle on every device build
-        if: ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.head_ref == 'datamonsterr/ci-under-5m') && github.job == 'device' && steps.derived.outputs.cache-hit != 'true'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.job == 'device' && steps.derived.outputs.cache-hit != 'true'
         working-directory: ${{ runner.temp }}/DerivedData/Build
         run: rm -rf Products/Release-iphoneos/Infinitary.app
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.head_ref == 'datamonsterr/ci-under-5m') && github.job == 'device' && steps.derived.outputs.cache-hit != 'true'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.job == 'device' && steps.derived.outputs.cache-hit != 'true'
         with:
           path: ${{ runner.temp }}/DerivedData
           key: ${{ steps.derived.outputs.cache-primary-key }}

@@ -92,6 +92,7 @@ fn project(
 }
 
 fn device(name: &str, role: &str, address: &str, status: &str, accounts: &[&str]) -> Device {
+    orbist_trace::skip!("Fixture device constructor for preview data");
     Device {
         name: name.to_owned(),
         role: role.to_owned(),
@@ -101,6 +102,7 @@ fn device(name: &str, role: &str, address: &str, status: &str, accounts: &[&str]
         phone: false,
         restricted: false,
         progress: None,
+        control_unavailable: None,
     }
 }
 
@@ -818,6 +820,7 @@ impl DeviceSource for FixtureSettings {
         self.devices.borrow_mut().enrollment = enrollment;
     }
     fn device_action(&self, name: &str, action: DeviceAction) {
+        orbist_trace::skip!("Fixture device action mutates in-memory preview state only");
         let mut board = self.devices.borrow_mut();
         match action {
             DeviceAction::Remove => board.devices.retain(|device| device.name != name),
@@ -831,6 +834,20 @@ impl DeviceSource for FixtureSettings {
                         };
                         status.clone_into(&mut device.status);
                         device.progress = (action == DeviceAction::Update).then_some(0);
+                    }
+                }
+            }
+            DeviceAction::Rename(new_name) => {
+                for device in &mut board.devices {
+                    if device.name == name {
+                        device.name.clone_from(&new_name);
+                    }
+                }
+            }
+            DeviceAction::ChangeAddress(address) => {
+                for device in &mut board.devices {
+                    if device.name == name {
+                        device.address.clone_from(&address);
                     }
                 }
             }

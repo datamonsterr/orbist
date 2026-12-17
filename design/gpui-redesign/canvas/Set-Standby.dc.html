@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Devices — Standby, witness and election</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&amp;family=Space+Grotesk:wght@300;400;500;600&amp;display=swap">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#05070d}
+main{width:880px;height:760px;padding:44px 60px;color:#e9eef8;background:#05070d;font:14px 'Space Grotesk',sans-serif}
+h1{font-size:28px;font-weight:400;letter-spacing:-.01em;margin:0 0 6px}
+p{margin:0;color:#98a4bd;font-size:13px;line-height:1.5}
+kbd,code{font:400 11.5px 'JetBrains Mono',monospace;color:#98a4bd}
+kbd{font-size:10.5px;border:1px solid rgba(150,180,255,.2);border-radius:4px;padding:1px 5px}
+nav{display:flex;align-items:center;gap:10px;color:#7fdcff;font-size:13px;margin-bottom:24px}
+h2{font:500 10.5px 'Space Grotesk',sans-serif;letter-spacing:.09em;text-transform:uppercase;color:#7a86a0;margin:28px 0 10px 4px}
+section{background:#0a0e18;border:1px solid rgba(150,180,255,.14);border-radius:16px}
+.row{display:flex;align-items:center;gap:14px;padding:12px 16px;min-height:46px}
+.row+.row{border-top:1px solid rgba(150,180,255,.1)}
+.label{width:150px;color:#7a86a0;font-size:13px}
+.value{flex:1;font-size:13px}
+.ember{color:#f2a65a}
+</style>
+</helmet>
+<main>
+<nav>‹ Settings / Devices <kbd>Esc</kbd></nav>
+<h1>Standby and failover</h1>
+<p>Active coordinator, standby readiness, voting-only witness and blocked election remedy. Successful failover stays quiet.</p>
+<h2>Blocked election · home unreachable</h2>
+<section>
+  <div class="row"><div class="label">Active</div><div class="value">none</div></div>
+  <div class="row"><div class="label">Last checkpoint</div><div class="value"><code>14:02, event 812</code></div></div>
+  <div class="row"><div class="label">Standby gap</div><div class="value ember">home-server is 3 events behind</div></div>
+  <div class="row"><div class="label">Witness</div><div class="value">cloud-witness, voting only</div></div>
+  <div class="row"><div class="label">Election</div><div class="value ember">blocked: only one vote is reachable</div></div>
+  <div class="row"><div class="label">Remedy</div><div class="value">Wake home-server or cloud-witness</div></div>
+</section>
+<h2>After successful failover · quiet</h2>
+<section>
+  <div class="row"><div class="label">Active</div><div class="value">home-server</div></div>
+  <div class="row"><div class="label">Last checkpoint</div><div class="value"><code>14:05, event 815</code></div></div>
+  <div class="row"><div class="label">Witness</div><div class="value">cloud-witness, voting only</div></div>
+</section>
+</main>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":880,"height":760}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

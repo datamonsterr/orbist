@@ -162,7 +162,7 @@ Separate what a machine may access from how much work it accepts. Show Dedicated
 For each setting, show the effective tool, skill, environment reference or MCP revision, its source and where it runs. Mark pending changes while offline. Resolve conflicts with a comparison before applying either version.
 On the local coordinator, open **Health and history → Configuration** ([Set-Configuration](canvas/Set-Configuration.dc.html)) to compare desired and applied revisions per managed account for the selected project. List each effective value with its winning module and layer under the target computer and account. Show drift and interrupted deployments separately. Offer Repair for missing managed files, Apply for a pending revision and Roll back when a previous snapshot exists. Leave edited files for review. Show the selected operation and its effect before confirmation. Cancel returns to inspection. Recheck after each action. Never show local recovery actions on a remote device.
 
-In the device detail show the active coordinator, standby readiness, last confirmed checkpoint and any voting-only witness. If no current standby can safely take over, show what is waiting and how to restore authority. Successful failover is quiet.
+In the device detail show the active coordinator, standby readiness, last confirmed checkpoint and any voting-only witness (`Set-Standby`). If no current standby can safely take over, show what is waiting and how to restore authority. Successful failover is quiet.
 
 ## Stage views and functions
 

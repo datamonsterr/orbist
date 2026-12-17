@@ -9,9 +9,9 @@ use orbist_domain::{
     projects::{NavigationTarget, ProjectId},
     tasks::{AttemptId, AttemptRef, TaskId},
 };
-use orbist_fleet::{Coordinator, Execution, Liveness, ReplicaError};
+use orbist_fleet::{ControlState, Coordinator, Execution, Liveness, ReplicaError};
 use orbist_protocol::{
-    AttemptState, NodeKey, Refusal, Timestamp,
+    AttemptState, DeviceControl, NodeKey, Refusal, Timestamp,
     fleet::{self, Participation, Placement},
     workload::{Order, Profile},
 };
@@ -718,6 +718,110 @@ pub fn apply(home: &mut Coordinator, action: &fleet::Action, now_ms: u64) -> Res
     }
 }
 
+#[must_use]
+pub fn resolve_member(home: &Coordinator, target: &str) -> Option<NodeKey> {
+    orbist_trace::skip!("Read-only lookup mapping a device name or node key to a fleet member");
+    let exact = NodeKey(target.to_owned());
+    if home.member_nodes().any(|node| *node == exact) {
+        return Some(exact);
+    }
+    home.member_nodes()
+        .find(|node| home.member_name(node) == Some(target))
+        .cloned()
+}
+
+fn device_control(
+    controlled: Option<orbist_fleet::Controlled>,
+) -> Option<fleet::DeviceControlView> {
+    orbist_trace::skip!("Pure conversion of stored control state for display");
+    let controlled = controlled?;
+    Some(match (controlled.order.action, controlled.state) {
+        (DeviceControl::Update { version }, ControlState::Waiting) => {
+            fleet::DeviceControlView::UpdateWaiting { version }
+        }
+        (DeviceControl::Update { version }, ControlState::Sent) => {
+            fleet::DeviceControlView::UpdateSent { version }
+        }
+        (DeviceControl::Update { version }, ControlState::Done) => {
+            fleet::DeviceControlView::UpdateDone { version }
+        }
+        (DeviceControl::Update { version }, ControlState::Failed(reason)) => {
+            fleet::DeviceControlView::UpdateFailed { version, reason }
+        }
+        (DeviceControl::Restart, ControlState::Waiting) => fleet::DeviceControlView::RestartWaiting,
+        (DeviceControl::Restart, ControlState::Sent) => fleet::DeviceControlView::RestartSent,
+        (DeviceControl::Restart, ControlState::Done) => fleet::DeviceControlView::RestartDone,
+        (DeviceControl::Restart, ControlState::Failed(reason)) => {
+            fleet::DeviceControlView::RestartFailed { reason }
+        }
+    })
+}
+
+fn device_views(home: &Coordinator, now: u64) -> Result<Vec<fleet::DeviceView>, ReplicaError> {
+    orbist_trace::skip!("Read-only assembly of device rows for the Devices board");
+    let discoveries = crate::execution::discoveries(home).unwrap_or_default();
+    let profiles: BTreeMap<NodeKey, Vec<String>> = home
+        .worker_profiles()
+        .map(|(node, items, _, _)| {
+            let mut names = Vec::new();
+            for item in items {
+                let label = if item.account.is_empty() {
+                    item.driver.clone()
+                } else {
+                    item.account.clone()
+                };
+                if !label.is_empty() && !names.contains(&label) {
+                    names.push(label);
+                }
+            }
+            (node.clone(), names)
+        })
+        .collect();
+    let mut views = Vec::new();
+    for node in home.member_nodes() {
+        let Some(status) = home.status(node, orbist_protocol::Timestamp(now)) else {
+            continue;
+        };
+        if status.liveness == orbist_fleet::Liveness::Revoked {
+            continue;
+        }
+        let name = home
+            .member_name(node)
+            .filter(|name| !name.is_empty())
+            .unwrap_or(&node.0)
+            .to_owned();
+        let address = home.member_address(node).unwrap_or(&node.0).to_owned();
+        let mut accounts = profiles.get(node).cloned().unwrap_or_default();
+        if accounts.is_empty()
+            && let Some((_, found)) = discoveries
+                .iter()
+                .find(|(machine, _)| *machine == name || *machine == node.0)
+        {
+            for report in crate::execution::reports(found) {
+                if !accounts.contains(&report.command) {
+                    accounts.push(report.command);
+                }
+            }
+        }
+        let capabilities = home.capabilities(node);
+        let control_supported = capabilities.contains(orbist_protocol::DEVICE_CONTROL);
+        let control = device_control(home.control(node)?);
+        views.push(fleet::DeviceView {
+            node: node.clone(),
+            name,
+            role: status.role,
+            address,
+            online: status.liveness == orbist_fleet::Liveness::Online,
+            accounts,
+            control_supported,
+            restart_supported: control_supported
+                && capabilities.contains(orbist_protocol::DEVICE_RESTART),
+            control,
+        });
+    }
+    Ok(views)
+}
+
 pub fn view(home: &Coordinator, now: u64) -> Result<fleet::View, ReplicaError> {
     orbist_trace::skip!("Read-only assembly of the fleet view");
     let (last_confirmed_ms, waiting_for_copy) = home.copy_status();
@@ -729,6 +833,9 @@ pub fn view(home: &Coordinator, now: u64) -> Result<fleet::View, ReplicaError> {
         attempts: attempts(home)?,
         proposals: moves::proposals(home, now)?,
         authority: home.authority_generation(),
+        home_address: home.address().to_string(),
+        devices: device_views(home, now)?,
+        standby: home.standby_status(),
         ..fleet::View::default()
     };
     for project in projects(home)? {

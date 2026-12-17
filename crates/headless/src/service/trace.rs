@@ -72,6 +72,10 @@ macro_rules! operation_only {
             | Request::RunHeavy { .. }
             | Request::RunServiceAction { .. }
             | Request::Revoke { .. }
+            | Request::DeviceUpdate { .. }
+            | Request::DeviceRestart { .. }
+            | Request::RenameDevice { .. }
+            | Request::ChangeDeviceAddress { .. }
             | Request::SaveSecret { .. }
             | Request::RemoveSecret { .. }
             | Request::ChangeAccount { .. }

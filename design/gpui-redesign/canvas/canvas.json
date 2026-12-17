@@ -486,6 +486,14 @@
    "title": "Devices — Health and history",
    "page": "v1"
   },
+  "Set-Standby.dc.html": {
+   "x": 0,
+   "y": 1680,
+   "w": 880,
+   "h": 760,
+   "title": "Devices — Standby, witness and election",
+   "page": "v1"
+  },
   "Mobile-Shell.dc.html": {
    "x": 0,
    "y": 0,
@@ -579,6 +587,7 @@
   "Set-PersonalCloud.dc.html",
   "Crd-MachineSetup.dc.html",
   "Set-DeviceHealth.dc.html",
+  "Set-Standby.dc.html",
   "Mobile-Shell.dc.html",
   "Mobile-Conversation.dc.html",
   "Mobile-Offline.dc.html",

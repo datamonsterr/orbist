@@ -7,7 +7,7 @@ use std::{
 };
 
 use orbist_engine::execution::Programs;
-use orbist_fleet::Coordinator;
+use orbist_fleet::{Coordinator, Durable};
 use orbist_protocol::{NodeKey, PeerIdentity, TailnetId};
 use orbist_store::Store;
 use tokio::sync::mpsc;
@@ -46,20 +46,21 @@ pub struct Embedded {
     thread: Option<JoinHandle<()>>,
 }
 
-async fn serve(
+async fn serve_with<S: Durable + 'static>(
     directory: PathBuf,
     programs: Programs,
     mut jobs: mpsc::UnboundedReceiver<Job>,
     phones: Phones,
     ready: Ready,
     cloud: crate::CloudRuntime,
+    store: S,
 ) -> io::Result<()> {
+    orbist_trace::skip!("Test harness helper running an embedded service over custom storage");
     let identity = PeerIdentity {
         node_key: NodeKey("loopback-embedded".to_owned()),
         tailnet_id: TailnetId("local".to_owned()),
         device_name: "embedded".to_owned(),
     };
-    let store = Store::open(&directory.join("orbist.redb")).map_err(io::Error::other)?;
     let store = Staged::new(store);
     let batch = store.batch();
     let address = SocketAddr::from(([127, 0, 0, 1], 0));
@@ -119,6 +120,17 @@ impl Embedded {
         Self::launch(directory, programs, Phones::default(), cloud).map(|(service, _)| service)
     }
 
+    pub fn start_durable<S: Durable + 'static>(
+        directory: &Path,
+        programs: Programs,
+        store: S,
+    ) -> io::Result<Self> {
+        orbist_trace::skip!("Test harness helper launching Embedded with custom durable storage");
+        let cloud = crate::CloudRuntime::open(directory)?;
+        Self::launch_with(directory, programs, Phones::default(), cloud, store)
+            .map(|(service, _)| service)
+    }
+
     #[cfg(all(test, unix))]
     pub(crate) fn start_with_phone(
         directory: &Path,
@@ -146,6 +158,21 @@ impl Embedded {
         cloud: crate::CloudRuntime,
     ) -> io::Result<(Self, Option<SocketAddr>)> {
         std::fs::create_dir_all(directory)?;
+        orbist_trace::skip!("Opens the embedded service store for desktop tests");
+        let store = Store::open(&directory.join("orbist.redb"))
+            .map_err(|error| not_started(&error.to_string()))?;
+        Self::launch_with(directory, programs, phones, cloud, store)
+    }
+
+    fn launch_with<S: Durable + 'static>(
+        directory: &Path,
+        programs: Programs,
+        phones: Phones,
+        cloud: crate::CloudRuntime,
+        store: S,
+    ) -> io::Result<(Self, Option<SocketAddr>)> {
+        orbist_trace::skip!("Starts the test service thread with the supplied store");
+        std::fs::create_dir_all(directory)?;
         let directory = directory.to_owned();
         let (jobs, received) = mpsc::unbounded_channel();
         let (ready, started) = channel();
@@ -154,9 +181,9 @@ impl Embedded {
             .build()?;
         let failed = ready.clone();
         let thread = thread::spawn(move || {
-            if let Err(error) =
-                runtime.block_on(serve(directory, programs, received, phones, ready, cloud))
-                && let Err(unsent) = failed.send(Err(error))
+            if let Err(error) = runtime.block_on(serve_with(
+                directory, programs, received, phones, ready, cloud, store,
+            )) && let Err(unsent) = failed.send(Err(error))
                 && let Err(error) = unsent.0
             {
                 eprintln!("embedded service: {error}");

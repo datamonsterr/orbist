@@ -5,6 +5,7 @@ use orbist_engine::desktop;
 use orbist_engine::execution::{self, Allowance, Harness, Model};
 use orbist_engine::work;
 use orbist_fleet::Liveness;
+use orbist_protocol::fleet::DeviceControlView;
 use orbist_protocol::{
     AccountAction, LocalReply, LocalRequest, MediaKind, PhoneSystem, ProjectEdit, RuleEdit,
 };
@@ -373,6 +374,7 @@ impl PanelSource for Home {
 }
 
 fn device(name: String, role: String, status: &str) -> Device {
+    orbist_trace::skip!("Pure Device row constructor");
     Device {
         name,
         role,
@@ -382,7 +384,149 @@ fn device(name: String, role: String, status: &str) -> Device {
         phone: false,
         restricted: false,
         progress: None,
+        control_unavailable: None,
     }
+}
+
+fn control_status(
+    online: bool,
+    control: Option<&orbist_protocol::fleet::DeviceControlView>,
+) -> (String, Option<u8>) {
+    orbist_trace::skip!("Pure presentation mapping from device control state to row status");
+    match control {
+        Some(DeviceControlView::UpdateWaiting { .. }) => (tr!("Updating 0%").to_owned(), Some(0)),
+        Some(DeviceControlView::UpdateSent { .. }) => (tr!("Updating 50%").to_owned(), Some(50)),
+        Some(DeviceControlView::UpdateDone { version }) => {
+            (tr!("Updated to {version}", version = version), None)
+        }
+        Some(DeviceControlView::UpdateFailed { reason, .. }) => {
+            (tr!("Update failed: {reason}", reason = reason), None)
+        }
+        Some(DeviceControlView::RestartWaiting | DeviceControlView::RestartSent) => {
+            (tr!("Restarting").to_owned(), None)
+        }
+        Some(DeviceControlView::RestartDone) => (tr!("Restarted").to_owned(), None),
+        Some(DeviceControlView::RestartFailed { reason }) => {
+            (tr!("Restart failed: {reason}", reason = reason), None)
+        }
+        None if online => (tr!("Up to date").to_owned(), None),
+        None => (tr!("offline").to_owned(), None),
+    }
+}
+
+fn format_checkpoint(commit_index: u64, last_confirmed_ms: Option<u64>) -> String {
+    orbist_trace::skip!("Pure formatting of standby checkpoint timestamp and index");
+    match last_confirmed_ms.filter(|ms| *ms > 0) {
+        Some(ms) => {
+            let secs = (ms / 1000) % 86_400;
+            let hours = secs / 3600;
+            let minutes = (secs % 3600) / 60;
+            format!("{hours:02}:{minutes:02}, event {commit_index}")
+        }
+        None => format!("event {commit_index}"),
+    }
+}
+
+fn live_standby(computer: &str, fleet: &orbist_protocol::fleet::View) -> Standby {
+    orbist_trace::skip!("Pure projection of fleet standby view for the Devices board");
+    let Some(view) = &fleet.standby else {
+        let checkpoint = match fleet.last_confirmed_ms.filter(|ms| *ms > 0) {
+            Some(ms) => format_checkpoint(0, Some(ms)),
+            None => "Standalone".to_owned(),
+        };
+        return Standby {
+            active: computer.to_owned(),
+            checkpoint,
+            gap: None,
+            witness: None,
+            election: None,
+            remedy: None,
+        };
+    };
+    let active = if view.active.is_empty() {
+        "none".to_owned()
+    } else {
+        view.active.clone()
+    };
+    let checkpoint = format_checkpoint(
+        view.commit_index,
+        view.last_confirmed_ms.or(fleet.last_confirmed_ms),
+    );
+    let gap =
+        (view.standby_behind > 0 || view.election.as_ref().is_some_and(|e| !e.won)).then(|| {
+            if view.standby_behind == 0 {
+                return "0 events behind".to_owned();
+            }
+            let name = view.standby.as_deref().unwrap_or("standby");
+            let unit = if view.standby_behind == 1 {
+                "event"
+            } else {
+                "events"
+            };
+            format!("{name} is {} {unit} behind", view.standby_behind)
+        });
+    let witness = view
+        .witness
+        .as_ref()
+        .map(|name| format!("{name}, voting only"));
+    let quiet_failover = view.election.as_ref().is_some_and(|e| e.won)
+        && fleet.authority.is_some()
+        && !view.contested;
+    let (election, remedy) = if view.contested {
+        (
+            Some("blocked: authority is contested".to_owned()),
+            Some("Choose one home and fence the other".to_owned()),
+        )
+    } else if let Some(election) = &view.election
+        && !election.won
+    {
+        if election.stale {
+            (
+                Some("blocked: standby is behind acknowledged state".to_owned()),
+                Some(
+                    "Reconnect the previous home or a current standby to restore authority"
+                        .to_owned(),
+                ),
+            )
+        } else {
+            let reason = if election.votes.len() == 1 {
+                "blocked: only one vote is reachable".to_owned()
+            } else {
+                format!(
+                    "blocked: only {} of {} votes reachable",
+                    election.votes.len(),
+                    election.required
+                )
+            };
+            let fix = match (&view.standby, &view.witness) {
+                (Some(standby), Some(witness)) => format!("Wake {standby} or {witness}"),
+                (Some(standby), None) => format!("Wake {standby}, or keep {computer} on"),
+                (None, Some(witness)) => format!("Wake {witness} to restore quorum"),
+                (None, None) => "Reconnect another voter to restore authority".to_owned(),
+            };
+            (Some(reason), Some(fix))
+        }
+    } else if fleet.authority.is_none() && !quiet_failover {
+        (
+            Some("blocked: waiting for authority".to_owned()),
+            Some("Reconnect a majority of voters to restore authority".to_owned()),
+        )
+    } else {
+        (None, None)
+    };
+    Standby {
+        active,
+        checkpoint,
+        gap,
+        witness,
+        election,
+        remedy,
+    }
+}
+
+#[derive(Deserialize)]
+struct AllowedDesktop {
+    role: orbist_protocol::Role,
 }
 
 #[derive(Deserialize)]
@@ -393,6 +537,96 @@ struct Paired {
 }
 
 impl Home {
+    fn device_rows(
+        &self,
+        fleet: &orbist_protocol::fleet::View,
+        tailscale: &TailscaleState,
+        view_logins: Vec<String>,
+    ) -> Vec<Device> {
+        orbist_trace::skip!("Renders private account and address labels from the current snapshot");
+        let home_address = match tailscale {
+            TailscaleState::Joined(address) | TailscaleState::Unused(address)
+                if !address.is_empty() =>
+            {
+                address.clone()
+            }
+            _ if !fleet.home_address.is_empty() && fleet.home_address != "127.0.0.1:0" => {
+                fleet.home_address.clone()
+            }
+            _ => "localhost".to_owned(),
+        };
+        let mut home_accounts: Vec<String> = self
+            .accounts()
+            .into_iter()
+            .map(|account| account.sign_in.identity)
+            .collect();
+        if home_accounts.is_empty() {
+            home_accounts = view_logins;
+        }
+        let mut devices = vec![Device {
+            address: home_address,
+            accounts: home_accounts,
+            ..device(
+                self.computer.clone(),
+                tr!("Home").to_owned(),
+                tr!("Up to date"),
+            )
+        }];
+        if fleet.devices.is_empty() {
+            let members = report(desktop::members(&self.coordinator()), "list the computers");
+            devices.extend(members.into_iter().map(|member| {
+                let status = if member.status.liveness == Liveness::Online {
+                    tr!("Up to date")
+                } else {
+                    tr!("offline")
+                };
+                let phone = member.status.role == orbist_protocol::Role::Phone;
+                Device {
+                    address: member.node.0.clone(),
+                    phone,
+                    restricted: member.status.role == orbist_protocol::Role::Witness,
+                    control_unavailable: (!phone)
+                        .then(|| tr!("Peer does not support remote update or restart").to_owned()),
+                    ..device(member.node.0, format!("{:?}", member.status.role), status)
+                }
+            }));
+        } else {
+            devices.extend(fleet.devices.iter().map(|member| {
+                let (status, progress) = control_status(member.online, member.control.as_ref());
+                let phone = member.role == orbist_protocol::Role::Phone;
+                let address = if member.address.is_empty() {
+                    member.node.0.clone()
+                } else {
+                    member.address.clone()
+                };
+                Device {
+                    name: member.name.clone(),
+                    role: format!("{:?}", member.role),
+                    address,
+                    status,
+                    accounts: member.accounts.clone(),
+                    phone,
+                    restricted: member.role == orbist_protocol::Role::Witness,
+                    progress,
+                    control_unavailable: (!member.control_supported && !phone)
+                        .then(|| tr!("Peer does not support remote update or restart").to_owned()),
+                }
+            }));
+        }
+        devices.extend(self.paired_phones().into_iter().map(|(label, phone)| {
+            let system = match phone.system {
+                PhoneSystem::Ios => "iPhone",
+                PhoneSystem::Android => "Android",
+            };
+            Device {
+                address: "paired".to_owned(),
+                phone: true,
+                ..device(label, tr!("Phone").to_owned(), system)
+            }
+        }));
+        devices
+    }
+
     fn engine_records(&self) -> Vec<Record> {
         report(
             self.coordinator().records(Scope::Engine),
@@ -593,60 +827,45 @@ impl DeviceSource for Home {
 
     fn devices(&self) -> DeviceBoard {
         orbist_trace::skip!("Per-render board builder; the probe thread records Tailscale changes");
-        let members = report(desktop::members(&self.coordinator()), "list the computers");
-        let mut devices = vec![device(
-            self.computer.clone(),
-            tr!("Home").to_owned(),
-            tr!("online"),
-        )];
-        devices.extend(members.into_iter().map(|member| {
-            let status = if member.status.liveness == Liveness::Online {
-                tr!("online")
-            } else {
-                tr!("offline")
-            };
-            Device {
-                phone: member.status.role == orbist_protocol::Role::Phone,
-                ..device(member.node.0, format!("{:?}", member.status.role), status)
-            }
-        }));
-        devices.extend(self.paired_phones().into_iter().map(|(label, phone)| {
-            let system = match phone.system {
-                PhoneSystem::Ios => "iPhone",
-                PhoneSystem::Android => "Android",
-            };
-            Device {
-                phone: true,
-                ..device(label, tr!("Phone").to_owned(), system)
-            }
-        }));
-        let (remote, tailscale) = {
+        let fleet = self.fleet();
+        let (remote, tailscale, view_logins) = {
             let mirror = self.link.mirror();
+            let logins = mirror.view.as_ref().map_or_default(|view| {
+                view.logins
+                    .iter()
+                    .map(|login| login.account.clone())
+                    .collect::<Vec<_>>()
+            });
             (
                 mirror.remote,
                 tailscale_state(&mirror.tailscale, mirror.fallback.as_deref()),
+                logins,
             )
         };
+        let devices = self.device_rows(&fleet, &tailscale, view_logins);
+        let records = self.engine_records();
         let requests = if remote {
             Vec::new()
         } else {
-            self.engine_records()
-                .into_iter()
+            records
+                .iter()
                 .filter(|record| record.key.starts_with("remote/request/"))
-                .filter_map(|record| serde_json::from_value(record.value).ok())
+                .filter_map(|record| serde_json::from_value(record.value.clone()).ok())
                 .collect()
         };
+        let connections = records
+            .iter()
+            .filter_map(|record| {
+                let fingerprint = record.key.strip_prefix("remote/desktop/")?;
+                let desktop =
+                    serde_json::from_value::<AllowedDesktop>(record.value.clone()).ok()?;
+                Some((fingerprint.to_owned(), format!("{:?}", desktop.role)))
+            })
+            .collect();
         DeviceBoard {
             requests,
             devices,
-            standby: Standby {
-                active: self.computer.clone(),
-                checkpoint: String::new(),
-                gap: None,
-                witness: None,
-                election: None,
-                remedy: None,
-            },
+            standby: live_standby(&self.computer, &fleet),
             placement: Placement {
                 recommended: Workload::Balanced,
                 chosen: None,
@@ -657,7 +876,7 @@ impl DeviceSource for Home {
             refusals: Vec::new(),
             mates: Vec::new(),
             update: None,
-            connections: Vec::new(),
+            connections,
             tailscale,
             invite: self.invitation(),
         }
@@ -668,23 +887,73 @@ impl DeviceSource for Home {
     fn retry_move(&self) {}
 
     fn device_action(&self, name: &str, action: DeviceAction) {
-        if action != DeviceAction::Remove {
-            return;
+        orbist_trace::skip!("Forwards a device action to the local service, which records it");
+        let fleet = self.fleet();
+        let matched = fleet
+            .devices
+            .iter()
+            .find(|device| device.name == name || device.node.0 == name);
+        let node = matched.map_or_else(|| name.to_owned(), |device| device.node.0.clone());
+        match action {
+            DeviceAction::Remove => {
+                let phone = self
+                    .paired_phones()
+                    .into_iter()
+                    .find(|(label, _)| label == name);
+                let request = match phone {
+                    Some((_, phone)) => LocalRequest::RemovePhone { device: phone.pin },
+                    None => LocalRequest::Revoke { node },
+                };
+                report(self.send(&request), "remove the device");
+            }
+            DeviceAction::Update => {
+                if matched.is_some_and(|device| !device.control_supported) {
+                    return;
+                }
+                report(
+                    self.send(&LocalRequest::DeviceUpdate {
+                        node,
+                        version: None,
+                    }),
+                    "update the device",
+                );
+            }
+            DeviceAction::Restart => {
+                if matched.is_some_and(|device| !device.restart_supported) {
+                    return;
+                }
+                report(
+                    self.send(&LocalRequest::DeviceRestart { node }),
+                    "restart the device",
+                );
+            }
+            DeviceAction::Rename(new_name) => {
+                report(
+                    self.send(&LocalRequest::RenameDevice {
+                        node,
+                        name: new_name,
+                    }),
+                    "rename the device",
+                );
+            }
+            DeviceAction::ChangeAddress(address) => {
+                report(
+                    self.send(&LocalRequest::ChangeDeviceAddress { node, address }),
+                    "change the device address",
+                );
+            }
         }
-        let phone = self
-            .paired_phones()
-            .into_iter()
-            .find(|(label, _)| label == name);
-        let request = match phone {
-            Some((_, phone)) => LocalRequest::RemovePhone { device: phone.pin },
-            None => LocalRequest::Revoke {
-                node: name.to_owned(),
-            },
-        };
-        report(self.send(&request), "remove the device");
     }
 
-    fn end_connection(&self, _address: &str) {}
+    fn end_connection(&self, address: &str) {
+        orbist_trace::skip!("Forwards connection revocation to the local service");
+        report(
+            self.send(&LocalRequest::ForgetDesktop {
+                fingerprint: address.to_owned(),
+            }),
+            "end the connection",
+        );
+    }
 }
 
 const fn decision_target(target: orbist_system1::Target) -> DecisionTarget {

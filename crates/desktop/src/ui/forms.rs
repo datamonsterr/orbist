@@ -134,7 +134,17 @@ impl Shell {
     }
 
     pub(super) fn drafted(&self, intent: &Intent, cx: &Context<Self>) -> Option<Intent> {
+        orbist_trace::skip!("Drafted field contents remain private until submission");
         match intent {
+            Intent::RenameDevice(name, field) | Intent::AddressDevice(name, field) => {
+                let value = field.read(cx).value().trim().to_owned();
+                let action = if matches!(intent, Intent::RenameDevice(..)) {
+                    crate::sources::DeviceAction::Rename(value.clone())
+                } else {
+                    crate::sources::DeviceAction::ChangeAddress(value.clone())
+                };
+                (!value.is_empty()).then_some(Intent::Device(name.clone(), action))
+            }
             Intent::RenameProject(index) => {
                 let name = self.forms.rename.read(cx).value().trim().to_owned();
                 (!name.is_empty()).then_some(Intent::Project(*index, ProjectChange::Rename(name)))

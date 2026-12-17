@@ -32,6 +32,8 @@ pub(crate) struct Member {
     pub capabilities: BTreeSet<String>,
     #[serde(default)]
     pub name: String,
+    #[serde(default)]
+    pub address: String,
 }
 
 #[derive(Serialize, Deserialize)]

@@ -16,7 +16,7 @@ mod version;
 pub mod workload;
 
 pub use command::{Capture, Command, Order, RequestId};
-pub use control::{ControlOrder, DEVICE_CONTROL, DeviceControl};
+pub use control::{ControlOrder, DEVICE_CONTROL, DEVICE_RESTART, DeviceControl};
 pub use error::{ProtocolError, Refusal};
 pub use identity::{DeviceKey, IdentityProof, NodeKey, PeerIdentity, TailnetId, Transcript, nonce};
 pub use local::{

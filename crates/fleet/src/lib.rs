@@ -61,4 +61,5 @@ const CAPABILITIES: &[&str] = &[
     orbist_protocol::STEERING,
     orbist_protocol::QUOTA_READER,
     orbist_protocol::DEVICE_CONTROL,
+    orbist_protocol::DEVICE_RESTART,
 ];

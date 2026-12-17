@@ -131,10 +131,13 @@ def dmg(args, stage, output):
     if args.signed:
         sign(args, app)
     (image / "Applications").symlink_to("/Applications")
-    # hdiutil intermittently fails with "Resource busy" on hosted macOS runners.
+    # hdiutil can underestimate the image size ("No space left on device") and
+    # intermittently fails with "Resource busy" on hosted macOS runners.
+    staged = sum(path.lstat().st_size for path in image.rglob("*") if path.is_file() and not path.is_symlink())
+    size = f"{staged * 3 // 2 // 2**20 + 64}m"
     for attempt in range(5):
         made = subprocess.run(["hdiutil", "create", "-volname", "Orbist", "-srcfolder", image,
-                               "-format", "UDZO", "-ov", output])
+                               "-size", size, "-format", "UDZO", "-ov", output])
         if made.returncode == 0:
             break
         if attempt == 4:

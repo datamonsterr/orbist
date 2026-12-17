@@ -139,6 +139,11 @@ impl<S: Durable> Durable for Staged<S> {
         self.inner.copy_status()
     }
 
+    fn standby_status(&self) -> Option<orbist_protocol::fleet::StandbyView> {
+        orbist_trace::skip!("Read-only standby status forwarded through staged storage");
+        self.inner.standby_status()
+    }
+
     fn authority(&self) -> Option<u64> {
         self.inner.authority()
     }

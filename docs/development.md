@@ -8,9 +8,30 @@ Use Git, Bash, Python 3 and rustup. Cargo reads [the toolchain pin](../rust-tool
 
 [Android](../.github/workflows/mobile-android.yml) and [iOS](../.github/workflows/mobile-ios.yml) populate caches only on pushes to main. A first run or eviction can exceed five minutes. Compare warm job durations in Actions after a successful main run. Check cache hits, Gradle task timings and Xcode package compile steps before attributing a slowdown to tests.
 
-Android caches the three JNI libraries together. `scripts/build-android-tailscale.sh --print-cache-key` fingerprints the Go toolchain, module tree and script, including NDK and ABI settings. Gradle still checks the stamp and every library. Both test tasks rerun even with a warm Gradle build cache.
+PR updates cancel superseded mobile and Pages runs. Android device PRs still require the same-repository `device-test` label. Keep phone cleanup serialized. Main rebuilds changed cache inputs. Otherwise [mobile_reuse.py](../scripts/mobile_reuse.py) checks the merged PR, latest successful workflow attempt and required jobs. The PR head, tested merge SHA recorded in the run title, and main commit must resolve to the same Git tree. Run 49959498520 illustrates why both SHAs matter. Actions reported head `2eae9b6` but checked out `56289e4`. Missing evidence, including an unavailable merge commit, means rebuild. Tags and manual releases always run.
 
-iOS runs host tests and device builds concurrently on PRs and main. SwiftPM and Xcode restore incremental builds for matching toolchains, paths and package pins. Each cache key includes the source tree. When a previous tree seeds the build, only files with unchanged contents, path and mode recover their timestamps. Xcode relinks the app and SwiftPM runs the full suite. PR and main device builds keep [Xcode’s compilation cache](https://developer.apple.com/documentation/xcode/build-settings-reference#Enable-Compilation-Caching) in DerivedData. If a runner image change invalidates the SDK stat cache, check the compiler cache diagnostics and build timing summary for actual reuse. A cache miss after a successful save with the same key can indicate eviction. Check repository cache usage before tuning compiler flags. The iOS archive key includes the builder that pins the complete upstream Git tree. Tags and manual runs wait for host tests before building the device app from scratch and packaging it. See [mobile verification](mobile.md#verification) for local commands.
+[Android setup](../scripts/ci-android/action.yml) uses preinstalled packages when available, otherwise restores API 37.2 and the script-pinned NDK or installs them with sdkmanager. setup-gradle handles the wrapper distribution and Gradle caches. Go caches contain the versioned toolchain and module downloads. Rust uses the repository pin per OS and architecture. Pages uses the pnpm store keyed by Node version, package manifest and lockfile. Frozen installs, both site builds, browser checks and deploy permissions are unchanged.
+
+Android caches the three JNI libraries together. `scripts/build-android-tailscale.sh --print-cache-key` fingerprints the Go toolchain, module tree and script, including NDK and ABI settings. Gradle still checks the stamp and every library. Both test tasks rerun even with a warm Gradle build cache. Three 1 GiB app test workers reduced local execution from 73 to 61 seconds across 306 tests and 161 screenshots. Gradle limits forks to available workers. Keep configuration caching opt-in for repeated debug invocations. CI runs the combined graph once per checkout.
+
+iOS runs host tests and device builds concurrently on PRs and main. SwiftPM and Xcode restore incremental builds for matching toolchains, paths and package pins. The [device builder](../scripts/ci-ios-device) and host test script fingerprint build options independently of workflow edits. The device build uses one build job per logical CPU. Simulator tests and device verification share pinned SourcePackages checkouts. Keep simulator tests serial and preserve the XCTest pass checks for the phone interaction. Each incremental build key includes its source tree. When a previous tree seeds the build, only files with unchanged contents, path and mode recover their timestamps. Xcode relinks the app and SwiftPM runs the full suite. PR and main device builds keep [Xcode’s compilation cache](https://developer.apple.com/documentation/xcode/build-settings-reference#Enable-Compilation-Caching) in DerivedData. If a runner image change invalidates the SDK stat cache, check the compiler cache diagnostics and build timing summary for actual reuse. A cache miss after a successful save with the same key can indicate eviction. Check repository cache usage before tuning compiler flags. The iOS archive key includes the builder that pins the complete upstream Git tree. Tags and manual runs wait for host tests before building the device app from scratch and packaging it. See [mobile verification](mobile.md#verification) for local commands.
+
+### Runner budget
+
+Times exclude queueing. Estimates use Android runs 49959498508 and 49954643149 (222 and 218 seconds in Gradle) and iOS runs 49959498520 and 49954643203 (551/698 seconds cold and 61/82 seconds warm in host tests/device build). The warm iOS sample predates PR-only coordinator and simulator work. Measure those separately. The five shared macOS slots can queue busy PRs.
+
+| Job | Default runner | Expected warm wall time | Paid Blacksmith minutes |
+| --- | --- | --- | --- |
+| Mobile reuse checks, iOS result | ubuntu-24.04 | <30 s | 0 |
+| Mobile Android | ubuntu-24.04 | 3–5 min | 0 |
+| iOS host / device | xcode-27 | ~2.2 / ~1.9 min plus PR-only tests | 0 |
+| iOS device-after-host | xcode-27 | clean build, allow 10–15 min | 0 |
+| Android device build / phone | ubuntu-24.04 / android-phone | unmeasured, 60 / 30 min limits | 0 |
+| Mobile release preflight / Android / iOS | ubuntu-24.04 / ubuntu-24.04 / xcode-27 | signed builds unmeasured | 0 |
+| Pages build / deploy | ubuntu-24.04 | ~65 / 14 s | 0 |
+| System 1 evaluate | ubuntu-24.04 | ~8 s | 0 |
+
+For a paid Android comparison set `ORBIST_RUNNER_ANDROID` to `blacksmith-8vcpu-ubuntu-2404` or `blacksmith-16vcpu-ubuntu-2404` and compare warmed Gradle timings and billed minutes on the same revision. Forks always use GitHub-hosted Ubuntu. Keep Xcode on GitHub until a hosted probe confirms `/Applications/Xcode_27.1.app`, SDKs and simulator availability on an alternative runner.
 
 ## Debug trace coverage
 
@@ -63,13 +84,13 @@ The required `check` job verifies every result. Gates (including licenses), lint
 
 The [CI cache action](../.github/actions/ci-rust-cache/action.yml) keeps one Cargo index and crate archive cache per OS and lockfile. The app job populates it. Compiled dependencies and timestamp-sensitive native sources stay separate by OS, package selection and build profile. Bump the shared key when changing a selection because rust-cache ignores `key` when `shared-key` is set. Windows mounts Cargo home and build output on a ReFS Dev Drive outside the checkout.
 
-Linux attempts desktop dependency installation up to three times. After the org move, set repository variables `ORBIST_RUNNER_LINUX` for ordinary Linux jobs and `ORBIST_RUNNER_LINUX_LARGE` for lint, Linux tests, both release jobs, model sweep and Android builds to their Blacksmith runner labels. Each defaults independently to `ubuntu-24.04`. Fork PRs always use GitHub-hosted Linux and skip self-hosted iOS jobs. CI keeps GitHub-hosted `macos-15` and `windows-2025`.
+Linux attempts desktop dependency installation up to three times. After the org move, set repository variables `ORBIST_RUNNER_LINUX` for ordinary Linux jobs and `ORBIST_RUNNER_LINUX_LARGE` for lint, Linux tests, both release jobs, model sweep to their Blacksmith runner labels. Each defaults independently to `ubuntu-24.04`. Fork PRs always use GitHub-hosted Linux and skip iOS jobs. CI keeps GitHub-hosted `macos-15` and `windows-2025`.
 
 ## Desktop and source releases
 
 [Release](../.github/workflows/release.yml) owns the `v*` tag trigger. On tags and manual dispatch it resolves version, channel and signing mode alongside a call to the full CI workflow. CI retains the caller event, so PR filters never apply and tag pushes leave `CHECK_BASE` empty. CI concurrency uses the workflow name, event and ref, separate from the release lock on the ref.
 
-After both jobs succeed, dry runs (`preview`) and signed tags (`release`) run ten clean builds on paid Blacksmith runners because cold builds exceeded five minutes. Only version tags and manual dispatch can start this workflow. Never run fork PR code on paid runners. Keep GitHub-hosted fallbacks for PR workflows and skip self-hosted iOS jobs on forks.
+After both jobs succeed, dry runs (`preview`) and signed tags (`release`) run ten clean builds on paid Blacksmith runners because cold builds exceeded five minutes. Only version tags and manual dispatch can start this workflow. Never run fork PR code on paid runners. Keep GitHub-hosted fallbacks for PR workflows and skip iOS jobs on forks.
 
 Linux uses `blacksmith-16vcpu-ubuntu-2404` for x86_64 and `blacksmith-16vcpu-ubuntu-2404-arm` for arm64. Windows uses `blacksmith-16vcpu-windows-2025` for both architectures. macOS uses `blacksmith-12vcpu-macos-15` with Xcode 16.4 and the macOS 15.5 SDK from the previous hosted images. The minimum macOS deployment targets remain 10.12 on Intel and 11.0 on Apple Silicon.
 

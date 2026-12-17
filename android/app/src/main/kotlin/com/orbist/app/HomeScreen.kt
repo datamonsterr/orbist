@@ -111,6 +111,7 @@ import com.orbist.kit.PhoneDraftSync
 import com.orbist.kit.PhoneError
 import com.orbist.kit.PhoneIntent
 import com.orbist.kit.PhoneJson
+import com.orbist.kit.PhoneRequest
 import com.orbist.kit.PhoneMessages
 import com.orbist.kit.PhoneNewWalk
 import com.orbist.kit.PhoneReach
@@ -1257,6 +1258,7 @@ internal fun ComputerPanel(home: PhoneHome, session: PhoneSession, onClose: () -
                 onClose(); home.addAnother()
             }
             TailscaleSection(home)
+            if (inReach) CoordinatorSettings(session)
             val progress by session.homeMoveProgress.collectAsState()
             if (progress.isNotEmpty()) Text(progress.joinToString("\n"))
             val outbox by remember(session) { home.outboxFlow(session) }.collectAsState(initial = null)
@@ -1365,4 +1367,43 @@ private fun KeptRow(
         }
         Icon(PhoneIcons.chevronRight, contentDescription = null, tint = palette.muted, modifier = Modifier.size(20.dp))
     }
+}
+
+@Composable
+private fun CoordinatorSettings(session: PhoneSession) {
+    val scope = rememberCoroutineScope()
+    var rules by remember(session) { mutableStateOf<JsonElement?>(null) }
+    var integrations by remember(session) { mutableStateOf<JsonElement?>(null) }
+    var failed by remember(session) { mutableStateOf(false) }
+    LaunchedEffect(session) {
+        rules = runCatching { session.ask(PhoneRequest.automations) }.getOrNull()
+        integrations = runCatching { session.ask(PhoneRequest.integrations) }.getOrNull()
+    }
+    Text("Automation", style = PhoneFonts.headline)
+    if (rules == null) Text("Unavailable on this computer. Check access or update Orbist.")
+    rules["rules"].list.forEach { rule -> Text("${rule["name"].text} · ${rule["state"].text}") }
+    if (rules["rules"].list.any { it["state"].text == "enabled" }) {
+        androidx.compose.material3.TextButton(onClick = {
+            scope.launch {
+                failed = runCatching {
+                    val key = PhoneJson.obj("key" to JsonPrimitive(java.util.UUID.randomUUID().toString()))
+                    session.ask(PhoneRequest.automationPauseAll, listOf(key))
+                    rules = session.ask(PhoneRequest.automations)
+                }.isFailure
+            }
+        }) { Text("Pause all") }
+    }
+    Text("Integrations", style = PhoneFonts.headline)
+    if (integrations == null) Text("Unavailable on this computer. Check access or update Orbist.")
+    integrations["integrations"].list.forEach { row ->
+        val id = row["id"].text ?: return@forEach
+        androidx.compose.material3.TextButton(onClick = {
+            scope.launch {
+                failed = runCatching {
+                    integrations = session.ask(PhoneRequest.integrationCheck, listOf(JsonPrimitive(id)))
+                }.isFailure
+            }
+        }) { Text("Check $id · ${row["health"].text}") }
+    }
+    if (failed) Text("Request unavailable. Check access and try again.")
 }

@@ -917,6 +917,25 @@ fn standby(board: &DeviceBoard, state: &PageState, cx: &mut Context<Shell>) -> A
         );
     } else if standby.handoff.is_some() || standby.can_take_over {
         let button = if let Some(target) = &standby.handoff {
+            if board
+                .home_move
+                .as_ref()
+                .is_none_or(|moving| moving.status != "active")
+            {
+                let label = tr!("Move home to {target}", target = target);
+                rows.push(
+                    row(label.clone())
+                        .min_h(px(36.0))
+                        .child(div().flex_1())
+                        .child(outline(
+                            label.clone(),
+                            label,
+                            Intent::Device(target.clone(), DeviceAction::MoveHome),
+                            cx,
+                        ))
+                        .into_any_element(),
+                );
+            }
             let spoken = tr!("Hand off to {target}", target = target);
             outline(
                 spoken.clone(),

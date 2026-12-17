@@ -390,7 +390,6 @@ impl Service {
         self.cloud.auto_sync(home);
         self.sign_ins.settle(home);
         self.forges.settle(home);
-        self.advance_home_moves(home);
         self.poll_quota(home);
         self.refresh(home);
     }
@@ -451,7 +450,7 @@ impl Service {
         LocalReply::Done
     }
 
-    fn advance_home_moves(&mut self, home: &mut Coordinator) {
+    pub(crate) fn advance_home_moves(&mut self, home: &mut Coordinator) {
         orbist_trace::skip!(
             "Periodic home move advancement; individual transitions trace in Coordinator"
         );

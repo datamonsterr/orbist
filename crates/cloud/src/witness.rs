@@ -123,6 +123,9 @@ impl WitnessVote {
 impl SignedVote {
     pub fn decode(&self, expected_key: Option<&[u8]>) -> Result<WitnessVote, Reason> {
         orbist_trace::skip!("Decodes and verifies SignedVote");
+        if expected_key.is_none_or(<[u8]>::is_empty) {
+            return Err(Reason::Denied);
+        }
         let vote: WitnessVote = verify_payload(&self.0, expected_key)?;
         if !valid_workspace(&vote.workspace) || vote.witness.trim().is_empty() {
             return Err(Reason::Invalid);
@@ -173,22 +176,6 @@ impl WitnessBook {
         orbist_trace::skip!("Reads stored cloud witness vote state for a workspace");
         let db = self.0.lock().map_err(|_| Reason::Unavailable)?;
         read_state(&db, workspace)
-    }
-
-    pub fn record_watermark(&self, workspace: &str, watermark: u64) -> Result<(), Reason> {
-        orbist_trace::event!("cloud.witness_watermark", "watermark": watermark);
-        if !valid_workspace(workspace) {
-            return Err(Reason::Invalid);
-        }
-        let db = self.0.lock().map_err(|_| Reason::Unavailable)?;
-        db.execute(
-            "UPDATE witness_state SET watermark = MAX(watermark, ?2) WHERE workspace = ?1",
-            params![
-                workspace,
-                i64::try_from(watermark).map_err(|_| Reason::Invalid)?
-            ],
-        )?;
-        Ok(())
     }
 
     pub fn vote(
@@ -383,14 +370,6 @@ impl FakeProvider {
     pub fn state(&self, workspace: &str) -> Result<Option<WitnessState>, Reason> {
         orbist_trace::skip!("Exposes persisted witness state for verification");
         self.book.state(workspace)
-    }
-
-    pub fn record_watermark(&self, workspace: &str, watermark: u64) -> Result<(), Reason> {
-        orbist_trace::skip!("Updates fake witness watermark");
-        if self.offline.load(Ordering::SeqCst) {
-            return Err(Reason::Offline);
-        }
-        self.book.record_watermark(workspace, watermark)
     }
 }
 

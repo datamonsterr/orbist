@@ -343,27 +343,18 @@ impl<F: Follower + Send> Durable for Replicated<F> {
         if !confirmed {
             return Err(ReplicaError::Unconfirmed);
         }
-        let (generation, prior) = {
+        let (request, prior) = {
             let replica = self.home.lock();
-            if replica.authority().is_some()
-                || !replica
-                    .topology()
-                    .data_voters
-                    .iter()
-                    .any(|v| v == replica.id())
-            {
-                return Err(ReplicaError::NotLeader);
-            }
             (
-                replica.generation().saturating_add(1),
+                replica.standby_fence().ok_or(ReplicaError::Unconfirmed)?,
                 replica.leader().to_owned(),
             )
         };
         let fence = self
             .peers
             .iter()
-            .filter(|peer| peer.id() == prior)
-            .find_map(|peer| match peer.call(Request::Fence { generation }) {
+            .find(|peer| peer.id() == prior)
+            .and_then(|peer| match peer.call(request) {
                 Some(Reply::Fenced(Some(receipt))) => Some(crate::Fence::Receipt(receipt)),
                 _ => None,
             });

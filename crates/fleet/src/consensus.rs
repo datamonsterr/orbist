@@ -706,6 +706,28 @@ impl<T: Clone> Node<T> {
         })
     }
 
+    pub(crate) fn fence_standby(
+        &mut self,
+        generation: u64,
+        successor: String,
+        position: (u64, u64),
+    ) -> Option<FenceReceipt> {
+        orbist_trace::skip!("Replica step records durable changes of authority");
+        if self.topology().witness.is_some()
+            || self.topology().data_voters.len() != 2
+            || successor == self.id
+            || !self.topology().holds_data(&successor)
+            || self.position() != position
+            || self.check_writable().is_err()
+        {
+            return None;
+        }
+        let receipt = self.fence(generation).ok()?;
+        self.state.leader = successor;
+        self.volatile.redirect = None;
+        Some(receipt)
+    }
+
     pub fn take_over(
         &mut self,
         takeover: Takeover,

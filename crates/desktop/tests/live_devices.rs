@@ -500,7 +500,7 @@ fn live_home_move_mid_move_reopen_fallback_cancel_retry_and_takeover(cx: &mut Te
     let folder = tempfile::tempdir().expect("temp folder");
     let topology = Topology {
         data_voters: vec!["home".to_owned(), "standby".to_owned()],
-        witness: Some("cloud-witness".to_owned()),
+        witness: None,
     };
     let home_link = Link::new(
         Replica::open(
@@ -518,45 +518,53 @@ fn live_home_move_mid_move_reopen_fallback_cancel_retry_and_takeover(cx: &mut Te
         )
         .unwrap(),
     );
-    let witness_link = Link::new(
-        Replica::open(
-            "cloud-witness",
-            Store::open(&folder.path().join("witness-replica.redb")).unwrap(),
-            topology,
-        )
-        .unwrap(),
-    );
     home_link
         .lock()
-        .submit(&[], &mut [standby_link.clone(), witness_link.clone()])
+        .submit(&[], &mut [standby_link.clone()])
         .expect("replicate initial commit");
 
     standby_link
         .lock()
         .accept_moves_into(folder.path().join("stage"));
-    assert!(home_link.confirm(&[standby_link.clone(), witness_link.clone()]));
+    assert!(home_link.confirm(std::slice::from_ref(&standby_link)));
     let home_dir = folder.path().join("home-service");
-    let home_service = Embedded::start_durable(
-        &home_dir,
-        Programs::none(),
-        Replicated::new(
-            home_link.clone(),
-            vec![standby_link.clone(), witness_link.clone()],
-        ),
-    )
-    .expect("start primary service");
+    let launch = || {
+        Embedded::start_durable(
+            &home_dir,
+            Programs::none(),
+            Replicated::new(home_link.clone(), vec![standby_link.clone()]),
+        )
+        .expect("start primary service")
+    };
+    let home_service = launch();
+    let original = {
+        let live = Home::connect(&home_dir, &home_dir).expect("connect to home");
+        live.settle();
+        let (shell, cx) = window(cx, &live);
+        press(cx, "enter");
+        show_settings(&shell, cx, SettingsTab::Devices);
+        click(cx, "Move home to standby");
+        live.settle();
+        let started = live.devices().home_move.expect("started move");
+        assert_eq!(started.steps.len(), 6);
+        drop(shell);
+        cx.update(|window, _| window.remove_window());
+        cx.run_until_parked();
+        started.id
+    };
+    let moving = original.clone();
     home_service
-        .run(|coordinator| {
-            coordinator
-                .start_home_move("mv-1", "standby", &[], 100)
-                .expect("start home move");
-            coordinator
-                .advance_home_move("mv-1", &[], 101)
-                .expect("advance home move");
+        .run(move |home| {
+            for now in 101..105 {
+                home.advance_home_move(&moving, &[], now)
+                    .expect("copy and stage");
+            }
         })
-        .expect("seed active move");
-
+        .expect("advance move to receiver checks");
+    drop(home_service);
+    let home_service = launch();
     let live_home = Home::connect(&home_dir, &home_dir).expect("connect to primary service");
+    live_home.settle();
     {
         let (shell, cx) = window(cx, &live_home);
         press(cx, "enter");
@@ -567,30 +575,40 @@ fn live_home_move_mid_move_reopen_fallback_cancel_retry_and_takeover(cx: &mut Te
             .home_move
             .as_ref()
             .expect("recovered active home move");
-        assert_eq!(mv.id, "mv-1");
+        assert_eq!(mv.id, original);
+        assert_eq!(mv.receiver.as_deref(), Some("checking"));
         assert_eq!(mv.target, "standby");
-        assert!(mv.step >= 2);
+        assert_eq!(mv.steps.len(), 6);
         assert_seen(cx, &["Cancel move"]);
 
         click(cx, "Cancel move");
         cx.run_until_parked();
+        live_home.settle();
         let cancelled = live_home.devices();
         assert_eq!(
             cancelled.home_move.as_ref().map(|m| m.status.as_str()),
             Some("cancelled")
         );
         assert_seen(cx, &["Move to standby: Retry the move"]);
+        click(cx, "Move to standby: Retry the move");
+        live_home.settle();
+        let retried = live_home.devices().home_move.expect("retried move");
+        assert_eq!(retried.status, "active");
+        assert_ne!(retried.id, original);
+        live_home.cancel_home_move(&retried.id);
+        live_home.settle();
+        drop(shell);
+        cx.update(|window, _| window.remove_window());
+        cx.run_until_parked();
     }
+    drop(live_home);
     drop(home_service);
 
     let standby_dir = folder.path().join("standby-service");
     let standby_service = Embedded::start_durable(
         &standby_dir,
         Programs::none(),
-        Replicated::new(
-            standby_link.clone(),
-            vec![home_link.clone(), witness_link.clone()],
-        ),
+        Replicated::new(standby_link.clone(), vec![home_link.clone()]),
     )
     .expect("start standby service");
     standby_service
@@ -604,6 +622,7 @@ fn live_home_move_mid_move_reopen_fallback_cancel_retry_and_takeover(cx: &mut Te
 
     let live_standby =
         Home::connect(&standby_dir, &standby_dir).expect("connect to standby service");
+    live_standby.settle();
     let (standby_shell, standby_cx) = window(cx, &live_standby);
     press(standby_cx, "enter");
     show_settings(&standby_shell, standby_cx, SettingsTab::Devices);
@@ -617,6 +636,8 @@ fn live_home_move_mid_move_reopen_fallback_cancel_retry_and_takeover(cx: &mut Te
     );
     click(standby_cx, "Confirm take over");
     standby_cx.run_until_parked();
+    live_standby.settle();
+    assert_eq!(home_link.lock().redirect(), "standby");
 
     assert!(
         standby_link.lock().authority().is_some(),
@@ -683,19 +704,35 @@ fn live_standby_panel_shows_witness_reachable_and_unreachable(cx: &mut TestAppCo
     .expect("start standby service");
 
     let live = Home::connect(&standby_dir, &standby_dir).expect("connect to standby");
-    let (shell, cx) = window(cx, &live);
-    press(cx, "enter");
-    show_settings(&shell, cx, SettingsTab::Devices);
-    assert_seen(cx, &["Witness: cloud-witness, voting only (unreachable)"]);
+    live.settle();
+    {
+        let (shell, cx) = window(cx, &live);
+        press(cx, "enter");
+        show_settings(&shell, cx, SettingsTab::Devices);
+        assert_seen(cx, &["Witness: cloud-witness, voting only (unreachable)"]);
 
+        drop(shell);
+        cx.update(|window, _| window.remove_window());
+        cx.run_until_parked();
+    }
+    drop(live);
+    drop(standby_service);
     provider.set_offline(false);
     standby_link
         .lock()
         .campaign(&mut [&witness_follower as &dyn orbist_fleet::Follower])
         .expect("cloud witness grants one vote");
+    let promoted_dir = folder.path().join("promoted");
+    let _promoted = Embedded::start_durable(
+        &promoted_dir,
+        Programs::none(),
+        Replicated::new(standby_link, vec![witness_follower]),
+    )
+    .unwrap();
+    let live = Home::connect(&promoted_dir, &promoted_dir).unwrap();
     live.settle();
-    show_settings(&shell, cx, SettingsTab::General);
+    let (shell, cx) = window(cx, &live);
+    press(cx, "enter");
     show_settings(&shell, cx, SettingsTab::Devices);
     assert_seen(cx, &["Witness: cloud-witness, voting only (reachable)"]);
-    drop(standby_service);
 }

@@ -340,6 +340,74 @@ fn offer(
 }
 
 #[test]
+fn phone_management_requires_opt_in_and_replays_one_revoke() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut runtime = Runtime::open(folder.path()).unwrap();
+    let device = Id::new(7).unwrap();
+    let (challenge, recipient, _) = offer(&mut runtime, device, "phone-1", "reader");
+    let (mut home, mut service) = open_with(folder.path(), runtime);
+    let mut phone = crate::phone::Phone {
+        pin: "pin".into(),
+        grant: "grant".into(),
+        name: "manager".into(),
+        system: orbist_protocol::PhoneSystem::Android,
+        node: None,
+        push: None,
+        approve_identity: false,
+    };
+    let approval = [
+        json!({"key":"approve-once","challenge":challenge.get().to_string(),"device":"7","revision":current(&service).revision}),
+    ];
+    assert!(
+        service
+            .phone_devices(&mut home, &phone, "inf:devices:approve", &approval)
+            .is_err()
+    );
+    phone.approve_identity = true;
+    service
+        .phone_devices(&mut home, &phone, "inf:devices:approve", &approval)
+        .unwrap();
+    assert!(
+        service
+            .cloud
+            .sync
+            .as_ref()
+            .unwrap()
+            .1
+            .lease(recipient, 1)
+            .is_ok()
+    );
+    let revoke = [json!({"key":"lost-once","device":"7","revision":current(&service).revision})];
+    let receipt = service
+        .phone_devices(&mut home, &phone, "inf:devices:revoke", &revoke)
+        .unwrap();
+    let epoch = service.cloud.sync.as_ref().unwrap().1.epoch();
+    assert_eq!(
+        service
+            .phone_devices(&mut home, &phone, "inf:devices:revoke", &revoke)
+            .unwrap(),
+        receipt
+    );
+    assert_eq!(service.cloud.sync.as_ref().unwrap().1.epoch(), epoch);
+    assert!(
+        service
+            .cloud
+            .sync
+            .as_ref()
+            .unwrap()
+            .1
+            .lease(recipient, 1)
+            .is_err()
+    );
+    assert!(
+        service
+            .phone_devices(&mut home, &phone, "inf:devices:approve", &approval)
+            .is_ok()
+    );
+    assert!(!service.cloud.phones.contains_key(&device));
+}
+
+#[test]
 fn stock_service_approves_wraps_keys_and_revokes_devices() {
     let folder = tempfile::tempdir().unwrap();
     let mut runtime = Runtime::open(folder.path()).unwrap();

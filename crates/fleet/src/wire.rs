@@ -66,6 +66,11 @@ pub enum Request {
     Fence {
         generation: u64,
     },
+    FenceStandby {
+        generation: u64,
+        successor: String,
+        position: (u64, u64),
+    },
     AcceptHandoff(FenceReceipt),
     Stage {
         moving: String,
@@ -202,9 +207,11 @@ async fn converse(mut connection: impl Connection, replica: Link, admits: Admits
 }
 
 async fn answer(connection: &mut impl Connection, replica: Link, request: Request) {
+    orbist_trace::skip!("Authenticated peer dispatch, replica step records changes of authority");
     let from = connection.peer().device_name.clone();
     let answered = tokio::task::spawn_blocking(move || match request {
         Request::Vote(vote) if vote.candidate != from => None,
+        Request::FenceStandby { ref successor, .. } if successor != &from => None,
         Request::Watermark(mark) if mark.leader != from => None,
         Request::Member(body) => Some(Reply::Member(replica.member(from, &body))),
         request => replica.lock().answer(request).ok(),
@@ -251,6 +258,7 @@ impl<T> Remote<T> {
         address: SocketAddr,
         deadline: Duration,
     ) -> Self {
+        orbist_trace::skip!("Constructs a peer descriptor before any network request");
         Self {
             id: name.into(),
             relay,
@@ -265,7 +273,7 @@ impl<T> Remote<T> {
     #[must_use]
     pub fn voting_only(mut self, witness: crate::RemoteWitness) -> Self {
         orbist_trace::skip!("Bind a provider instead of dialing a replica socket");
-        self.id = witness.id().to_owned();
+        witness.id().clone_into(&mut self.id);
         self.witness = Some(witness);
         self
     }

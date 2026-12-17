@@ -137,6 +137,24 @@ impl Replica {
     }
 
     #[must_use]
+    pub(crate) fn standby_fence(&self) -> Option<Request> {
+        orbist_trace::skip!("Read-only standby eligibility and local log position");
+        (self.authority().is_none()
+            && self.leader() != self.id()
+            && self.topology().witness.is_none()
+            && self.topology().data_voters.len() == 2
+            && self.topology().data_voters.iter().any(|n| n == self.id())
+            && self.node.behind() == 0
+            && self.confirmed_ms != 0
+            && !self.contested())
+        .then(|| Request::FenceStandby {
+            generation: self.generation().saturating_add(1),
+            successor: self.id().to_owned(),
+            position: self.node.position(),
+        })
+    }
+
+    #[must_use]
     pub fn holds(&self, peer: &str) -> bool {
         self.node.holds(peer)
     }
@@ -428,6 +446,13 @@ impl Replica {
             Request::Fence { generation } => {
                 Reply::Fenced(self.step(|node| node.fence(generation))?.ok())
             }
+            Request::FenceStandby {
+                generation,
+                successor,
+                position,
+            } => Reply::Fenced(
+                self.step(|node| node.fence_standby(generation, successor, position))?,
+            ),
             Request::AcceptHandoff(receipt) => {
                 Reply::Accepted(self.step(|node| node.accept_handoff(&receipt))?.is_ok())
             }

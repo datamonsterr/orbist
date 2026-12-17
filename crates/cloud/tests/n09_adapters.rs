@@ -417,6 +417,26 @@ fn fake_provider_and_managed_witness_vote_endpoint() -> Test {
     assert!(outcome.granted);
     assert_eq!(outcome.promised, 2);
 
+    let key = Some(b"witness-hmac-key".as_slice());
+    assert_eq!(fake.vote(&authed_ballot)?.decode(key)?, outcome);
+    assert_eq!(
+        fake.vote(&authed_ballot)?.decode(Some(b"wrong")),
+        Err(Reason::Denied)
+    );
+    let mut request = authed_ballot.decode(key)?;
+    assert_eq!(
+        fake.vote(&request.into_signed(Some(b"wrong"))?),
+        Err(Reason::Denied)
+    );
+    request.generation = 3;
+    request.candidate = "cloud-witness".into();
+    assert!(!fake.vote(&request.into_signed(key)?)?.decode(key)?.granted);
+    request.candidate = "b".into();
+    request.watermark = 9;
+    assert!(!fake.vote(&request.into_signed(key)?)?.decode(key)?.granted);
+    request.watermark = 10;
+    request.topology[0] = "other".into();
+    assert!(!fake.vote(&request.into_signed(key)?)?.decode(key)?.granted);
     drop(fake);
     let reopened = FakeProvider::open("cloud-witness", &db_path)?.with_key(b"witness-hmac-key");
     let saved = reopened.state("ws-1")?.expect("persisted witness state");

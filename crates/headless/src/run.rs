@@ -1263,6 +1263,7 @@ async fn coordinate<T: Transport>(
             Some(report) = reports.recv() => service.take(&mut coordinator, report),
             _ = beat.tick() => {
                 heartbeat = true;
+                service.advance_home_moves(&mut coordinator);
                 coordinate_heartbeat(
                     transport,
                     &mut coordinator,

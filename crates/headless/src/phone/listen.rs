@@ -254,7 +254,7 @@ fn standby_handle(
                 },
                 "homeNumber": home_number,
                 "copies": [],
-                "ready": copy_at.is_some(),
+                "ready": contact == "lost" && copy_at.is_some() && standby.is_some_and(|s| s.witness.is_none() && !s.contested && s.standby_behind==0),
                 "asked": asked,
             }))
         }
@@ -298,13 +298,14 @@ fn standby_handle(
                     "text": error.to_string(),
                 }),
             };
-            let mut changes = vec![
+            if answer["state"] != "started" {
+                return Ok(answer);
+            }
+            let changes = vec![
                 super::put(receipt_key, &answer)?,
                 super::put(STANDBY_ASKED_KEY.to_owned(), &answer)?,
+                super::put(STANDBY_TAKEOVER_ID_KEY.to_owned(), &id)?,
             ];
-            if answer["state"] == "started" {
-                changes.push(super::put(STANDBY_TAKEOVER_ID_KEY.to_owned(), &id)?);
-            }
             super::commit(home, &changes)?;
             Ok(answer)
         }

@@ -351,12 +351,7 @@ fn retry_home_move(home: &mut Coordinator, id: &str) -> Outcome {
     let prior = moves
         .iter()
         .find(|moving| moving.id == id)
-        .or_else(|| {
-            moves
-                .iter()
-                .rev()
-                .find(|moving| moving.status == MoveStatus::Cancelled)
-        })
+        .filter(|moving| moving.status != MoveStatus::Completed)
         .ok_or("no interrupted move to retry")?;
     if prior.status == MoveStatus::Active {
         let projects = desktop::fleet::home_move_projects(home).map_err(text)?;

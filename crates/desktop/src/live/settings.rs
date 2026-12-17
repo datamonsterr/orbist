@@ -558,7 +558,11 @@ fn live_standby(computer: &str, fleet: &orbist_protocol::fleet::View) -> Standby
         } else {
             None
         },
-        can_take_over: fleet.authority.is_none() && view.last_confirmed_ms.is_some(),
+        can_take_over: fleet.authority.is_none()
+            && view.witness.is_none()
+            && !view.contested
+            && view.standby_behind == 0
+            && view.last_confirmed_ms.is_some(),
         active,
         checkpoint,
         gap,

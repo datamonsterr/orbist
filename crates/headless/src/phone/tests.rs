@@ -2373,8 +2373,20 @@ async fn standby_phone_route_checks_auth_offer_and_idempotent_takeover() {
     drop(home);
 
     let dir = tempfile::tempdir().unwrap();
-    let [a, b, w] = voters(dir.path());
-    a.confirm(&[b.clone(), w.clone()]);
+    let [a, b] = ["a", "b"].map(|id| {
+        Link::new(
+            Replica::open(
+                id,
+                Store::open(&dir.path().join(id)).unwrap(),
+                Topology {
+                    data_voters: vec!["a".into(), "b".into()],
+                    witness: None,
+                },
+            )
+            .unwrap(),
+        )
+    });
+    assert!(a.confirm(std::slice::from_ref(&b)));
     let primary_dir = dir.path().join("primary-phone");
     let primary_whois: super::Whois = Arc::new(|_| Box::pin(async { None }));
     let (primary_service, primary_addr) = Embedded::start_with_phone_durable(
@@ -2382,7 +2394,7 @@ async fn standby_phone_route_checks_auth_offer_and_idempotent_takeover() {
         Programs::none(),
         primary_whois.clone(),
         None,
-        Replicated::new(a.clone(), vec![b.clone(), w.clone()]),
+        Replicated::new(a.clone(), vec![b.clone()]),
     )
     .unwrap();
     let invited = call(&primary_dir, &LocalRequest::InvitePhone)
@@ -2412,7 +2424,7 @@ async fn standby_phone_route_checks_auth_offer_and_idempotent_takeover() {
         Programs::none(),
         primary_whois,
         None,
-        Replicated::new(b.clone(), vec![a.clone(), w.clone()]),
+        Replicated::new(b.clone(), vec![a.clone()]),
     )
     .unwrap();
     let (_, standby_pin) = super::tls::load(&standby_dir).unwrap();
@@ -2453,6 +2465,34 @@ async fn standby_phone_route_checks_auth_offer_and_idempotent_takeover() {
 #[tokio::test]
 async fn advertised_phone_channels_check_grants_and_pause_durably() {
     let home = Home::start(None);
+    home.service
+        .run(|coordinator| {
+            desktop::save_rule(
+                coordinator,
+                &desktop::Rule {
+                    id: 0,
+                    name: "Morning".into(),
+                    project: None,
+                    when: "hourly".into(),
+                    what: "private".into(),
+                    only_if: String::new(),
+                    minutes: 60,
+                    zone: "UTC".into(),
+                    approved: None,
+                },
+            )
+            .unwrap();
+            work::configure_integration(
+                coordinator,
+                &work::Integration {
+                    name: "calendar".into(),
+                    external: true,
+                    actions: vec![],
+                },
+            )
+            .unwrap();
+        })
+        .unwrap();
     let mut ws = Handset::new().native(&home).await;
     for channel in ["inf:knowledge:list", "inf:unknown"] {
         assert_eq!(
@@ -2464,14 +2504,15 @@ async fn advertised_phone_channels_check_grants_and_pause_durably() {
         invoke(&mut ws, 2, "inf:devices:trust", json!([])).await["ok"],
         false
     );
+    let list = invoke(&mut ws, 3, "inf:integrations:list", json!([])).await;
+    assert_eq!(list["value"]["integrations"][0]["id"], "calendar");
     assert_eq!(
-        invoke(&mut ws, 3, "inf:integrations:list", json!([])).await["value"]["integrations"],
-        json!([])
+        invoke(&mut ws, 4, "inf:integrations:check", json!(["calendar"])).await["value"],
+        list["value"]
     );
-    assert_eq!(
-        invoke(&mut ws, 4, "inf:integrations:check", json!(["missing"])).await["ok"],
-        false
-    );
+    let rules = invoke(&mut ws, 9, "inf:automation:list", json!([])).await;
+    assert_eq!(rules["value"]["rules"][0]["name"], "Morning");
+    assert!(!rules.to_string().contains("private"));
     for id in [5, 6] {
         assert_eq!(
             invoke(

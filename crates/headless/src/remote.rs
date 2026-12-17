@@ -381,6 +381,11 @@ fn allowed(role: Role, request: &LocalRequest) -> bool {
         | LocalRequest::SetProviderMode { .. }
         | LocalRequest::DecideRoute { .. }
         | LocalRequest::RefreshQuota
+        | LocalRequest::StoreCredential { .. }
+        | LocalRequest::CustomEndpoint { .. }
+        | LocalRequest::CheckSecret { .. }
+        | LocalRequest::RemoveSecret { .. }
+        | LocalRequest::SaveSecret { .. }
         | LocalRequest::StartAccountSignIn { .. }
         | LocalRequest::AccountSignInCode { .. }
         | LocalRequest::CancelAccountSignIn { .. }
@@ -3313,6 +3318,16 @@ fn remote_roles_cannot_use_local_task_controls_or_read_lessons_and_command_recor
 #[test]
 fn remote_roles_cannot_run_or_see_account_sign_in() {
     let requests = [
+        LocalRequest::StoreCredential {
+            name: "KEY".into(),
+            value: orbist_protocol::Credential("private".into()),
+        },
+        LocalRequest::CustomEndpoint {
+            base: "https://example.org".into(),
+            key: orbist_protocol::Credential("private".into()),
+        },
+        LocalRequest::CheckSecret { name: "KEY".into() },
+        LocalRequest::RemoveSecret { name: "KEY".into() },
         LocalRequest::StartAccountSignIn {
             provider: "claude".into(),
             device: false,

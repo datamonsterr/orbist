@@ -106,7 +106,6 @@ fn live_devices_rows_and_control_actions_over_a_two_computer_fleet(cx: &mut Test
         let home_transport = network.bind(coordinator.identity().clone(), coordinator.address());
         let studio_transport = bind(&network, "studio", 2);
         let legacy_transport = bind(&network, "legacy", 3);
-        let studio_node = studio_transport.local_identity().node_key.clone();
         let legacy_node = legacy_transport.local_identity().node_key.clone();
 
         let mut studio = Device::new(DeviceKey::generate().unwrap(), Role::Worker);
@@ -139,12 +138,6 @@ fn live_devices_rows_and_control_actions_over_a_two_computer_fleet(cx: &mut Test
         );
 
         coordinator
-            .set_member_address(&studio_node, "100.64.4.2:4100")
-            .expect("studio address");
-        coordinator
-            .set_member_address(&legacy_node, "100.64.4.3:4100")
-            .expect("legacy address");
-        coordinator
             .withdraw_capability(&legacy_node, DEVICE_CONTROL)
             .expect("withdraw capability");
         (home_transport, studio_transport, studio, legacy_node)
@@ -154,7 +147,6 @@ fn live_devices_rows_and_control_actions_over_a_two_computer_fleet(cx: &mut Test
     press(cx, "enter");
     show_settings(&shell, cx, SettingsTab::Devices);
 
-    // AC 1: Every live computer row has non-blank address, accounts, and status.
     let board = served.devices();
     assert!(board.devices.len() >= 3);
     for computer in board.devices.iter().filter(|d| !d.phone) {
@@ -194,7 +186,6 @@ fn live_devices_rows_and_control_actions_over_a_two_computer_fleet(cx: &mut Test
         "unsupported peer must report unavailable reason"
     );
 
-    // AC 2 (unsupported peer): menu shows unavailable reason and sends no request.
     click(cx, "legacy: More");
     assert_seen(
         cx,
@@ -214,7 +205,6 @@ fn live_devices_rows_and_control_actions_over_a_two_computer_fleet(cx: &mut Test
         "must not send control order to unsupported peer"
     );
 
-    // AC 2 (supported peer): Update app changes status & progress and reports outcome.
     click(cx, "studio: More");
     click(cx, "studio: Update app");
     served.settle();
@@ -265,7 +255,6 @@ fn live_devices_rows_and_control_actions_over_a_two_computer_fleet(cx: &mut Test
     );
     assert_eq!(studio_row.progress, None);
 
-    // AC 2 (supported peer): Restart Orbist changes status and reports outcome.
     click(cx, "studio: More");
     click(cx, "studio: Restart Orbist");
     served.settle();
@@ -308,7 +297,6 @@ fn live_devices_rows_and_control_actions_over_a_two_computer_fleet(cx: &mut Test
         .expect("studio row");
     assert_eq!(studio_row.status, "Restarted");
 
-    // Rename & Change address persist durably on the live coordinator.
     served.device_action("studio", DeviceAction::Rename("studio-pro".to_owned()));
     served.settle();
     served.device_action(
@@ -359,7 +347,6 @@ fn live_standby_shows_blocked_election_and_goes_quiet_after_failover(cx: &mut Te
         .unwrap(),
     );
 
-    // Home commits a real replicated entry to standby and witness.
     {
         let mut home_peers = [standby_link.clone(), witness_link.clone()];
         home_link
@@ -368,7 +355,6 @@ fn live_standby_shows_blocked_election_and_goes_quiet_after_failover(cx: &mut Te
             .expect("replicate initial commit");
     }
 
-    // Home dies; standby campaigns while witness is unreachable -> blocked election (N05-E18).
     {
         let mut isolated: [Link; 0] = [];
         let blocked = standby_link.lock().campaign(&mut isolated);
@@ -385,40 +371,42 @@ fn live_standby_shows_blocked_election_and_goes_quiet_after_failover(cx: &mut Te
     let live_home = Home::connect(&service_dir, &service_dir).expect("connect to standby service");
     live_home.settle();
 
-    let (shell, cx) = window(cx, &live_home);
-    press(cx, "enter");
-    show_settings(&shell, cx, SettingsTab::Devices);
+    {
+        let (shell, cx) = window(cx, &live_home);
+        press(cx, "enter");
+        show_settings(&shell, cx, SettingsTab::Devices);
 
-    let board = live_home.devices();
-    assert!(
-        board.standby.checkpoint.contains("event "),
-        "checkpoint should include real event index: {}",
-        board.standby.checkpoint
-    );
-    assert_eq!(
-        board.standby.witness.as_deref(),
-        Some("cloud-witness, voting only")
-    );
-    assert_eq!(
-        board.standby.election.as_deref(),
-        Some("blocked: only one vote is reachable")
-    );
-    assert!(
-        board.standby.remedy.is_some(),
-        "blocked election must show a remedy"
-    );
-    assert_seen(
-        cx,
-        &[
-            "Witness: cloud-witness, voting only",
-            "Election: blocked: only one vote is reachable",
-        ],
-    );
+        let board = live_home.devices();
+        assert!(
+            board.standby.checkpoint.contains("event "),
+            "checkpoint should include real event index: {}",
+            board.standby.checkpoint
+        );
+        assert_eq!(board.standby.gap.as_deref(), Some("0 events behind"));
+        assert_eq!(
+            board.standby.witness.as_deref(),
+            Some("cloud-witness, voting only")
+        );
+        assert_eq!(
+            board.standby.election.as_deref(),
+            Some("blocked: only one vote is reachable")
+        );
+        assert!(
+            board.standby.remedy.is_some(),
+            "blocked election must show a remedy"
+        );
+        assert_seen(
+            cx,
+            &[
+                "Witness: cloud-witness, voting only",
+                "Election: blocked: only one vote is reachable",
+            ],
+        );
 
-    // Witness reconnects; standby campaigns and wins failover -> Standby section goes quiet!
-    drop(shell);
-    cx.update(|window, _| window.remove_window());
-    cx.run_until_parked();
+        drop(shell);
+        cx.update(|window, _| window.remove_window());
+        cx.run_until_parked();
+    }
     drop(live_home);
     drop(_service);
 

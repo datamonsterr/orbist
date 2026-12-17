@@ -450,15 +450,19 @@ fn live_standby(computer: &str, fleet: &orbist_protocol::fleet::View) -> Standby
         view.commit_index,
         view.last_confirmed_ms.or(fleet.last_confirmed_ms),
     );
-    let gap = (view.standby_behind > 0).then(|| {
-        let name = view.standby.as_deref().unwrap_or("standby");
-        let unit = if view.standby_behind == 1 {
-            "event"
-        } else {
-            "events"
-        };
-        format!("{name} is {} {unit} behind", view.standby_behind)
-    });
+    let gap =
+        (view.standby_behind > 0 || view.election.as_ref().is_some_and(|e| !e.won)).then(|| {
+            if view.standby_behind == 0 {
+                return "0 events behind".to_owned();
+            }
+            let name = view.standby.as_deref().unwrap_or("standby");
+            let unit = if view.standby_behind == 1 {
+                "event"
+            } else {
+                "events"
+            };
+            format!("{name} is {} {unit} behind", view.standby_behind)
+        });
     let witness = view
         .witness
         .as_ref()

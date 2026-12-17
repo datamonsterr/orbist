@@ -76,6 +76,8 @@ impl Access {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Advertisement {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<std::net::SocketAddr>,
     pub version: ProtocolVersion,
     pub capabilities: BTreeSet<String>,
 }
@@ -83,7 +85,9 @@ pub struct Advertisement {
 impl Advertisement {
     #[must_use]
     pub fn new(version: ProtocolVersion, capabilities: &[&str]) -> Self {
+        orbist_trace::skip!("Creates an unbound protocol advertisement");
         Self {
+            address: None,
             version,
             capabilities: capabilities.iter().map(ToString::to_string).collect(),
         }

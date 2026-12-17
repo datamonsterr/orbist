@@ -98,6 +98,8 @@ pub enum Intent {
     Revoke,
     RetryMove,
     Device(String, DeviceAction),
+    RenameDevice(String, gpui::Entity<gpui_component::input::InputState>),
+    AddressDevice(String, gpui::Entity<gpui_component::input::InputState>),
     EndConnection(String),
     RoutingMode(usize),
     Menu(String),
@@ -533,6 +535,8 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         | Intent::TurnOn(_)
         | Intent::CopySecret(_)
         | Intent::ReadCode(..)
+        | Intent::RenameDevice(..)
+        | Intent::AddressDevice(..)
         | Intent::OpenSignInUrl(_)
         | Intent::CopySignIn(_)
         | Intent::CopyInvite(_)

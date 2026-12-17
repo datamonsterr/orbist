@@ -266,7 +266,7 @@ fn device_menu(device: &Device, fleet: &View, cx: &mut Context<Shell>) -> AnyEle
         "device_menu only builds view elements from current state and changes nothing"
     );
     let name = device.name.clone();
-    let ask = |text: &str| Intent::Ask(format!("{text} {name}"));
+    let edit = |label: &str| Intent::Menu(format!("{label}: {name}"));
     let act_on = |action| Intent::Device(name.clone(), action);
     let phone = device.phone;
     let unavailable = device.control_unavailable.as_deref();
@@ -290,12 +290,8 @@ fn device_menu(device: &Device, fleet: &View, cx: &mut Context<Shell>) -> AnyEle
                 tr!("Restart Orbist"),
                 act_on(DeviceAction::Restart),
             ),
-            ("pencil", tr!("Rename"), ask(tr!("Rename the computer"))),
-            (
-                "globe",
-                tr!("Change address"),
-                ask(tr!("Change the address of")),
-            ),
+            ("pencil", tr!("Rename"), edit(tr!("Rename"))),
+            ("globe", tr!("Change address"), edit(tr!("Change address"))),
             remove,
         ]
         .into_iter()
@@ -343,14 +339,14 @@ fn device_row(
     if !device.status.is_empty() {
         parts.push(device.status.clone());
     }
-    if !device.phone {
-        let accounts = if device.accounts.is_empty() {
+    let accounts = (!device.phone).then(|| {
+        if device.accounts.is_empty() {
             tr!("no accounts").to_owned()
         } else {
             device.accounts.join(", ")
-        };
-        parts.push(accounts);
-    }
+        }
+    });
+    parts.extend(accounts.clone());
     row(format!("{}: {}", device.name, parts.join(", ")))
         .child(icon(
             if device.phone { "phone" } else { "monitor" },
@@ -380,7 +376,13 @@ fn device_row(
                 cx,
             )
         }))
-        .child(mono(device.address.clone(), 12.0).text_color(theme::quiet()))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .child(mono(device.address.clone(), 12.0).text_color(theme::quiet()))
+                .children(accounts.map(|labels| mono(labels, 12.0).text_color(theme::quiet()))),
+        )
         .child(
             div()
                 .w(px(130.0))
@@ -796,7 +798,12 @@ fn in_effect(board: &DeviceBoard) -> AnyElement {
     .into_any_element()
 }
 
-pub fn view(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
+pub fn view(
+    shell: &Shell,
+    state: &PageState,
+    window: &mut Window,
+    cx: &mut Context<Shell>,
+) -> (Head, Vec<AnyElement>) {
     orbist_trace::skip!("Render only; device actions and probes record state changes");
     let board = shell.sources().devices();
     shell.desktop_request.set(board.requests.first().cloned());
@@ -840,6 +847,30 @@ pub fn view(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head,
         tr!("Your devices"),
         yours(&board, &fleet, state, cx),
     ));
+    for device in board.devices.iter().filter(|device| !device.phone) {
+        for label in [tr!("Rename"), tr!("Change address")] {
+            let key = format!("{label}: {}", device.name);
+            if state.menu.as_deref() != Some(&key) {
+                continue;
+            }
+            let input =
+                window.use_keyed_state(SharedString::from(key.clone()), cx, |window, cx| {
+                    gpui_component::input::InputState::new(window, cx).placeholder(label)
+                });
+            let save = if label == tr!("Rename") {
+                Intent::RenameDevice(device.name.clone(), input.clone())
+            } else {
+                Intent::AddressDevice(device.name.clone(), input.clone())
+            };
+            body.push(
+                row(key.clone())
+                    .child(super::field(label, &input).flex_1())
+                    .child(outline(tr!("Cancel"), tr!("Cancel"), Intent::Menu(key), cx))
+                    .child(outline(format!("{label} {}", device.name), label, save, cx))
+                    .into_any_element(),
+            );
+        }
+    }
     body.extend(super::fleet::devices(&fleet, cx));
     body.push(adders(shell, board.invite.as_ref(), cx));
     body.extend(pairing(board.enrollment, cx));

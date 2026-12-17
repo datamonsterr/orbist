@@ -70,7 +70,7 @@ pub fn view(
         SettingsTab::DeviceHealth(index) | SettingsTab::MachineSetup(index) => {
             Some(cloud::health(shell, index, cx))
         }
-        SettingsTab::Devices => Some(devices::view(shell, state, cx)),
+        SettingsTab::Devices => Some(devices::view(shell, state, window, cx)),
         SettingsTab::Projects => Some(projects::list(shell, state, cx)),
         SettingsTab::ProjectPage(index) => projects::page(shell, index, state, cx),
         SettingsTab::Panels => Some(panels::view(shell, cx)),
@@ -102,6 +102,9 @@ pub fn act(
         &intent,
         Intent::SignIn(_)
             | Intent::ReadCode(..)
+            | Intent::RenameDevice(..)
+            | Intent::AddressDevice(..)
+            | Intent::Device(..)
             | Intent::OpenSignInUrl(_)
             | Intent::CopySignIn(_)
             | Intent::System1(_)

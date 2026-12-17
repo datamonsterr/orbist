@@ -616,7 +616,7 @@ impl Coordinator {
             .filter(|member| !member.revoked)
             .ok_or(Refusal::OutOfScope)?
             .clone();
-        member.name = name.to_owned();
+        name.clone_into(&mut member.name);
         let change = member.change(node, self.clock).map_err(unavailable)?;
         self.commit(&[change]).map_err(unavailable)?;
         self.members.insert(node.clone(), member);
@@ -635,27 +635,12 @@ impl Coordinator {
             .filter(|member| !member.revoked)
             .ok_or(Refusal::OutOfScope)?
             .clone();
-        member.address = address.to_owned();
+        address.clone_into(&mut member.address);
         let change = member.change(node, self.clock).map_err(unavailable)?;
         self.commit(&[change]).map_err(unavailable)?;
         self.members.insert(node.clone(), member);
         orbist_trace::event!("fleet.member_address_changed");
         Ok(())
-    }
-
-    pub fn record_member_address(
-        &mut self,
-        node: &NodeKey,
-        address: SocketAddr,
-    ) -> Result<(), Refusal> {
-        orbist_trace::skip!("Delegates to set_member_address when the member has no saved address");
-        let Some(member) = self.members.get(node).filter(|member| !member.revoked) else {
-            return Ok(());
-        };
-        if !member.address.is_empty() {
-            return Ok(());
-        }
-        self.set_member_address(node, &address.to_string())
     }
 
     pub(crate) fn workers(&self) -> Vec<(NodeKey, String)> {
@@ -725,7 +710,11 @@ impl Coordinator {
             running: Vec::new(),
             capabilities: advertisement.capabilities.clone(),
             name: session.peer.device_name.clone(),
-            address: String::new(),
+            address: accept
+                .advertisement
+                .address
+                .map(|address| address.to_string())
+                .unwrap_or_default(),
         };
         let changes = vec![
             offer.change(now).map_err(unavailable)?,
@@ -758,6 +747,7 @@ impl Coordinator {
             return Err(Refusal::InvalidProof);
         }
         let assigned = member.role;
+        let address = advertisement.address;
         let advertisement = Self::verify(session, role, advertisement, proof)?;
         assigned
             .access()
@@ -769,7 +759,13 @@ impl Coordinator {
             orbist_trace::event!("fleet.reconnected", "role": assigned);
         }
         member.last_seen = now;
-        let changed = member.capabilities != advertisement.capabilities;
+        let mut changed = member.capabilities != advertisement.capabilities;
+        if member.address.is_empty()
+            && let Some(address) = address
+        {
+            member.address = address.to_string();
+            changed = true;
+        }
         member.capabilities.clone_from(&advertisement.capabilities);
         let change = changed.then(|| member.change(&session.peer.node_key, now));
         if let Some(change) = change {
@@ -786,6 +782,7 @@ impl Coordinator {
         remote: &Advertisement,
         proof: &IdentityProof,
     ) -> Result<Advertisement, Refusal> {
+        orbist_trace::skip!("Authentication proofs stay out of device traces");
         let transcript = Transcript {
             nonce: &session.nonce,
             identity: &session.peer,
@@ -797,6 +794,7 @@ impl Coordinator {
         let local = Advertisement::new(ProtocolVersion::CURRENT, CAPABILITIES);
         let negotiated = negotiate(&local, remote, role).map_err(|_| Refusal::MajorOutOfWindow)?;
         Ok(Advertisement {
+            address: None,
             version: negotiated.version,
             capabilities: negotiated.capabilities,
         })

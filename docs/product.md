@@ -93,6 +93,7 @@ Recheck the approving device’s enrollment before sending queued diagnostics, i
 <a id="i07"></a>
 ### I07 · Devices, phones and recovery
 
+In Settings → Devices, show each computer’s address, accounts, role and update progress. Report remote update and restart outcomes. Allow renaming a computer and editing its recorded address without changing its pinned identity. List approved desktop connections and end access by revoking the corresponding desktop key.
 Exercise the window, headless helper, command entry points, remote views and native iOS and Android client journeys at their documented parity levels.
 On each phone start with the local sample and verify that actions stay isolated from real work. In the installed app, scan a single-use pairing QR code once and confirm the computer. Keep [store links](#n08) separate from pairing.
 Use the [Unix companion](mobile.md#pair-with-a-computer) to exchange text with a human operator, answer questions, annotate notes and revoke a phone. Keep the composer, cards and annotations usable on narrow screens and in landscape. Offer generic new-card alerts only by opt-in while connected. Verify background push separately.
@@ -240,6 +241,7 @@ Submit a simple fix within existing grants and verify it is completed, checked a
 <a id="n05"></a>
 ### N05 · One active coordinator and v1 failover
 
+In Devices show the active coordinator, confirmed checkpoint, standby gap and voting witness. Explain blocked elections and how to restore authority. Clear the warning after promotion.
 Run standalone with one coordinator. For continuous operation, place the active coordinator and replicated standbys on always-on machines. Close the laptop while work runs and reconnect to the same task, conversation and progress.
 In a two-machine fleet, test planned handoff and manual recovery. Fence the old coordinator before the standby takes authority. A former home that returns rejoins as a follower and never takes authority back automatically. If fencing cannot be established, keep promotion blocked.
 With three data-bearing voters or two data-bearing machines plus an independent witness, kill the coordinator and verify automatic failover in v1. A majority must authorize a new coordinator and fence the prior coordinator. Only a standby current through the acknowledged task state, requests and approvals may take authority. An independent Cloud witness may cast one vote only. Disconnect it and verify quorum rules still hold. It cannot lead, execute, store task replicas or count as a recoverable copy. Additional workers contribute capacity without increasing the voter count.

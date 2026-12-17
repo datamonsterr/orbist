@@ -319,7 +319,12 @@ impl Device {
             Message::Challenge { nonce } => nonce,
             other => return Err(SessionError::from_reply(other)),
         };
-        let greeting = self.greeting(transport.local_identity(), &nonce, poll)?;
+        let greeting = self.greeting(
+            transport.local_identity(),
+            transport.local_address(),
+            &nonce,
+            poll,
+        )?;
         self.send(&mut connection, greeting).await?;
         let (steps, discovery, execution, busy) = match self.receive(&mut connection).await? {
             Message::Welcome {
@@ -412,6 +417,7 @@ impl Device {
     fn greeting(
         &self,
         local: &orbist_protocol::PeerIdentity,
+        address: std::net::SocketAddr,
         nonce: &[u8; 32],
         poll: Option<&Poll>,
     ) -> Result<Message, SessionError> {
@@ -422,6 +428,9 @@ impl Device {
             role: self.role,
         })?;
         let mut advertisement = self.advertisement();
+        if !address.ip().is_unspecified() {
+            advertisement.address = Some(address);
+        }
         if poll.is_none() || !self.role.runs_work() {
             advertisement.capabilities.remove(EXECUTION);
         }

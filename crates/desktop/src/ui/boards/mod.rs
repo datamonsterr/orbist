@@ -105,6 +105,7 @@ pub fn act(
             | Intent::OpenSignInUrl(_)
             | Intent::CopySignIn(_)
             | Intent::System1(_)
+            | Intent::Update(_)
             | Intent::Fleet(_)
             | Intent::SavingsSource(_)
             | Intent::Cloud(_)

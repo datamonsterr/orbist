@@ -50,6 +50,7 @@ class Installer(unittest.TestCase):
         self.env = dict(os.environ, HOME=str(self.root), LOCALAPPDATA=str(self.root))
         self.env.pop("ORBIST_MANIFEST_URL", None)
         self.env.pop("ORBIST_INSTALL_ARCH", None)
+        self.env.pop("ORBIST_UPDATE_KEY", None)
         if WINDOWS:
             # Let powershell.exe build its default module path even when launched from pwsh.
             self.env.pop("PSMODULEPATH", None)
@@ -400,17 +401,22 @@ class CleanHost(Installer):
 class Resolution(Installer):
     def test_release_routes(self):
         root = self.root.as_uri() + "/releases/"
-        dry = self.install("--dry-run")
-        self.assertEqual(dry.returncode, 0, dry)
-        self.assertIn("https://github.com/datamonsterr/orbist/releases/latest/download/update-manifest.json", dry.stdout)
         mirror = os.environ.get("ORBIST_INSTALLER_MIRROR")
-        for version, channel in [("", "stable"), ("v1.2.3", "stable"), ("v1.3.0-alpha.1", "alpha")]:
-            route = f"download/{version}" if version else "latest/download"
+        nightly = "v1.3.0-nightly.20261217.1"
+        for version, channel in [("", "stable"), ("", "nightly"), ("v1.2.3", "stable"),
+                                 (nightly, "nightly"), ("v1.3.0-alpha.1", "alpha")]:
+            route = f"download/{version}" if version else f"updates/{channel}"
             path = f"{route}/update-manifest.json"
             options = ["--channel", channel]
+            base = "https://orbister.github.io/orbist"
             if version:
                 options += ["--version", version]
-            data = self.release(route.encode(), version or "v2.0.0", channel)
+                base = "https://github.com/orbister/orbist/releases"
+            dry = self.install("--dry-run", *options)
+            self.assertEqual(dry.returncode, 0, dry)
+            self.assertIn(f"Manifest: {base}/{path}", dry.stdout)
+            latest = nightly if channel == "nightly" else "v2.0.0"
+            data = self.release(route.encode(), version or latest, channel)
             data["artifacts"].insert(0, {"os": "other", "arch": "other"})
             url = self.manifest(data, "releases/" + path)
             result = self.install("--yes", "--base-url", root, *options)
@@ -424,6 +430,24 @@ class Resolution(Installer):
                 self.assertIn(f"Manifest: {mirror.rstrip('/')}/{path}", live.stdout)
                 self.assertGreater(self.target.stat().st_size, 0)
 
+    def test_channel_eligibility(self):
+        for sidecar in ([False] if WINDOWS else [False, True]):
+            if sidecar:
+                self.without_python()
+            for channel, version in [("stable", "v1.3.0"), ("nightly", "v1.3.0-nightly.20261217.2"),
+                                     ("alpha", "v1.3.0-alpha.1")]:
+                manifest = self.manifest(self.release(version=version, channel=channel))
+                self.installed(self.install("--yes", "--channel", "nightly", manifest=manifest))
+                if channel != "stable":
+                    self.assertNotEqual(self.install("--yes", manifest=manifest).returncode, 0)
+                    self.assertNotEqual(self.install("--dry-run", "--version", version).returncode, 0)
+            for channel, version in [("nightly", "v1.2.3-nightly.123.1"), ("other", "v1.2.3"),
+                                     ("stable", "v1.2.3-nightly.20261217.1")]:
+                manifest = self.manifest(self.release(version=version, channel=channel))
+                result = self.install("--yes", "--channel", "nightly", manifest=manifest)
+                self.assertNotEqual(result.returncode, 0, result)
+                self.assertIn("schema, channel or version", result.stderr)
+
     def test_exact_override_and_refusals(self):
         data = self.release()
         result = self.install("--yes", "--base-url", self.root.as_uri(), manifest=self.manifest(data))
@@ -433,7 +457,6 @@ class Resolution(Installer):
             ([], [], "exactly one matching artifact"),
             ([dict(data["artifacts"][0], arch="other")], [], "exactly one matching artifact"),
             (data["artifacts"], ["--version", "v1.2.4"], "schema, channel or version"),
-            (data["artifacts"], ["--channel", "alpha", "--version", "v1.2.3"], "schema, channel or version"),
         ]:
             result = self.install("--yes", *args, manifest=self.manifest(dict(data, artifacts=artifacts)))
             self.assertNotEqual(result.returncode, 0, result)
@@ -451,6 +474,36 @@ class Replacement(Installer):
         self.assertNotEqual(result.returncode, 0, result)
         self.assertEqual(self.target.read_bytes(), b"old build")
         self.assertEqual(list(self.target.parent.iterdir()), [self.target])
+
+    def test_missing_signature(self):
+        self.env["ORBIST_UPDATE_KEY"] = "test"
+        self.assert_kept(self.install("--yes", manifest=self.manifest(self.release())))
+
+    @unittest.skipUnless(shutil.which("minisign"), "requires minisign")
+    def test_signatures(self):
+        def minisign(*args):
+            subprocess.run(["minisign", *args], cwd=self.root, check=True, capture_output=True, timeout=10)
+
+        minisign("-G", "-W", "-s", "secret", "-p", "public")
+        self.env["ORBIST_UPDATE_KEY"] = (self.root / "public").read_text().splitlines()[1]
+        manifest = self.manifest(self.release())
+        minisign("-S", "-s", "secret", "-m", self.artifact)
+        manifests = [self.root / "trusted.json"]
+        if not WINDOWS:
+            manifests.append(self.sidecar)
+        for path in manifests:
+            minisign("-S", "-s", "secret", "-m", path)
+            if path.suffix == ".txt":
+                tools = self.without_python()
+                (tools / "minisign").symlink_to(shutil.which("minisign"))
+            for signed in [self.artifact, path]:
+                signature = Path(str(signed) + ".minisig")
+                valid = signature.read_bytes()
+                signature.write_bytes(b"bad signature")
+                self.assert_kept(self.install("--yes", manifest=manifest))
+                signature.write_bytes(valid)
+            self.installed(self.install("--yes", manifest=manifest))
+            self.target.write_bytes(b"old build")
 
     @unittest.skipIf(WINDOWS, "shell installer")
     def test_sidecar_refusals(self):

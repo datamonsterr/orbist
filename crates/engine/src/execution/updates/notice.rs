@@ -19,7 +19,8 @@ pub struct Upgrade {
 }
 
 impl Upgrade {
-    pub(super) fn from_manifest(manifest: &ReleaseManifest) -> Self {
+    #[must_use]
+    pub fn from_manifest(manifest: &ReleaseManifest) -> Self {
         let highlights = manifest
             .highlights
             .iter()

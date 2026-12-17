@@ -1,0 +1,195 @@
+use std::{env, path::PathBuf};
+
+use anyhow::{Context, ensure};
+use orbist_engine::execution::{
+    Installation, Phase, ReleaseChannel, ReleaseHost, ReleaseManifest, Upgrade, dismiss_whats_new,
+    offer_release, register_install, release_version, update_now, update_state, whats_new,
+};
+use orbist_store::Store;
+use serde::{Deserialize, Serialize};
+
+const DESKTOP: &str = "desktop";
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Action {
+    Channel(ReleaseChannel),
+    Automatic,
+    Check,
+    Install,
+    Later,
+    Notes,
+    Restart,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct Preferences {
+    pub channel: ReleaseChannel,
+    pub automatic: bool,
+    pub dismissed: Option<String>,
+}
+
+impl Preferences {
+    fn visible(&self, version: &str) -> bool {
+        orbist_trace::skip!("Pure comparison against a previously dismissed version");
+        self.dismissed
+            .as_deref()
+            .and_then(release_version)
+            .is_none_or(|previous| {
+                release_version(version).is_some_and(|next| next.cmp_precedence(&previous).is_gt())
+            })
+    }
+}
+
+pub(crate) enum Banner {
+    Available(Upgrade, bool),
+    Installed(PathBuf),
+    Changed(Upgrade),
+}
+
+pub(crate) struct Offer {
+    version: String,
+    raw: String,
+    program: PathBuf,
+    host: ReleaseHost,
+}
+
+impl Preferences {
+    pub fn banner(
+        &self,
+        manifest: &ReleaseManifest,
+        packaged: bool,
+        keyed: bool,
+    ) -> Option<Banner> {
+        orbist_trace::skip!("Pure channel, dismissal and install policy for a fetched release");
+        (manifest.eligible(VERSION, self.channel) && self.visible(&manifest.version))
+            .then(|| Banner::Available(Upgrade::from_manifest(manifest), !packaged && keyed))
+    }
+}
+
+fn journal() -> anyhow::Result<Store> {
+    orbist_trace::skip!("The update operation records its outcome without local paths");
+    Ok(Store::open(
+        &crate::live::data_dir()?.join("desktop-updates.redb"),
+    )?)
+}
+
+pub(crate) fn changed() -> anyhow::Result<Option<Banner>> {
+    let mut store = journal()?;
+    let notice = whats_new(&store, DESKTOP, DESKTOP)?
+        .filter(|upgrade| release_version(&upgrade.version) == release_version(VERSION));
+    if notice.is_some() {
+        dismiss_whats_new(&mut store, DESKTOP, DESKTOP)?;
+    }
+    orbist_trace::event!("desktop.upgrade_notice", "available": notice.is_some());
+    Ok(notice.map(Banner::Changed))
+}
+
+pub(crate) fn check(prefs: &Preferences) -> anyhow::Result<Option<(Banner, Offer)>> {
+    orbist_trace::event!("desktop.update_check", "channel": prefs.channel.name());
+    let program = env::current_exe()?;
+    let key = ReleaseHost::configured_key();
+    let mut host = ReleaseHost::for_updates(&program, key.as_deref())?;
+    let raw = host
+        .channel_latest(prefs.channel, None)
+        .context("No valid update feed")?;
+    let manifest: ReleaseManifest = serde_json::from_str(&raw)?;
+    Ok(prefs
+        .banner(&manifest, ReleaseHost::packaged(&program), key.is_some())
+        .map(|banner| {
+            (
+                banner,
+                Offer {
+                    version: manifest.version,
+                    raw,
+                    program,
+                    host,
+                },
+            )
+        }))
+}
+
+pub(crate) fn install(offer: Offer, channel: ReleaseChannel) -> anyhow::Result<Banner> {
+    let Offer {
+        version,
+        raw,
+        program,
+        mut host,
+    } = offer;
+    ensure!(
+        !ReleaseHost::packaged(&program) && ReleaseHost::configured_key().is_some(),
+        "Notification only"
+    );
+    let mut store = journal()?;
+    register_install(
+        &mut store,
+        DESKTOP,
+        Installation {
+            version: VERSION.into(),
+            channel,
+            ..Installation::default()
+        },
+    )?;
+    offer_release(&mut store, DESKTOP, &raw)?;
+    update_now(&mut store, DESKTOP, &mut host)?;
+    let state = update_state(&store, DESKTOP)?;
+    ensure!(
+        state.phase == Phase::Admitting && state.installation.version == version,
+        "Upgrade failed"
+    );
+    orbist_trace::event!("desktop.update_installed");
+    Ok(Banner::Installed(program))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn manifest(version: &str) -> anyhow::Result<ReleaseManifest> {
+        Ok(serde_json::from_value(serde_json::json!({
+            "version":version,"channel":"nightly","schemaVersion":1,"minSupportedVersion":"0.0.0",
+            "releaseNotesUrl":"https://orbister.github.io/orbist/docs/whats-new/"
+        }))?)
+    }
+
+    #[test]
+    fn dismissed_release_stays_hidden_until_newer() -> anyhow::Result<()> {
+        let mut prefs: Preferences = serde_json::from_str("{}")?;
+        assert_eq!(prefs.channel, ReleaseChannel::Stable);
+        assert!(!prefs.automatic);
+        prefs.channel = ReleaseChannel::Nightly;
+        let version = "v999.2.0-nightly.20261217.2";
+        assert!(matches!(
+            prefs.banner(&manifest(version)?, false, true),
+            Some(Banner::Available(_, true))
+        ));
+        prefs.dismissed = Some(version.into());
+        let saved: Preferences = serde_json::from_str(&serde_json::to_string(&prefs)?)?;
+        assert!(saved.banner(&manifest(version)?, false, true).is_none());
+        assert!(!saved.visible("999.2.0-nightly.20261217.1"));
+        assert!(matches!(
+            saved.banner(&manifest("999.2.0-nightly.20261217.10")?, false, true),
+            Some(Banner::Available(_, true))
+        ));
+        assert!(saved.visible("999.2.0"));
+        Ok(())
+    }
+
+    #[test]
+    fn packaged_or_missing_key_only_notifies() -> anyhow::Result<()> {
+        let prefs = Preferences {
+            channel: ReleaseChannel::Nightly,
+            automatic: true,
+            dismissed: None,
+        };
+        let next = manifest("999.0.0-nightly.20261217.1")?;
+        for (packaged, keyed) in [(true, true), (false, false), (true, false)] {
+            assert!(matches!(
+                prefs.banner(&next, packaged, keyed),
+                Some(Banner::Available(_, false))
+            ));
+        }
+        Ok(())
+    }
+}

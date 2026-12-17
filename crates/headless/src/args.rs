@@ -388,10 +388,13 @@ pub(crate) struct NodeArgs {
 
 #[derive(Args, Clone)]
 pub(crate) struct UpdateArgs {
-    #[arg(help = "URL of the signed update manifest; turns update checks on")]
+    #[arg(help = "Check stable releases or both nightly and stable releases")]
+    #[arg(long = "update-channel", default_value = "stable", value_parser = ["stable", "nightly"])]
+    pub channel: String,
+    #[arg(help = "Override the channel's update manifest URL")]
     #[arg(long = "update-manifest", value_name = "URL")]
     pub manifest: Option<String>,
-    #[arg(help = "Minisign public key that verifies updates (required with --update-manifest)")]
+    #[arg(help = "Override the built-in minisign public key")]
     #[arg(
         long = "update-key",
         value_name = "MINISIGN_KEY",

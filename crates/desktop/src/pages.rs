@@ -60,6 +60,7 @@ pub enum Flag {
 #[derive(Clone, Debug, PartialEq, Eq, strum_macros::AsRefStr)]
 #[strum(serialize_all = "snake_case")]
 pub enum Intent {
+    Update(crate::updates::Action),
     Open(SettingsTab),
     Cloud(crate::cloud::Action),
     ReviewConfiguration(String, crate::configuration::Operation),
@@ -520,6 +521,7 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         | Intent::CopyInvite(_)
         | Intent::ReviewConfiguration(..)
         | Intent::Configuration(..)
+        | Intent::Update(_)
         | Intent::SaveSecret => {}
     }
     Effect::None

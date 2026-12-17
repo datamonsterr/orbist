@@ -53,10 +53,12 @@ Terms and decisions settled during implementation. The [product spec](docs/produ
 - **Lease**: the one machine allowed to use an imported login, at a given epoch.
 - **Release manifest**: the signed description of one version with its channel, minimum supported version, changes and per-target artifacts.
 - **Drain**: the wait before an update swaps the executable, while no new work is admitted and running work finishes or saves a checkpoint.
+- **Release channel**: `stable` (`vX.Y.Z`) or `nightly` (`vX.Y.Z-nightly.YYYYMMDD.N`); promotion retags a nightly's commit as stable.
 - **Attestation**: a worker's fresh, authenticated report of its installed version and channel.
 
 ## Decisions
 
+- [ADR 0017](docs/adr/0017-release-channels.md): stable and nightly channels, promotion, feeds and update checks.
 - [ADR 0001](docs/adr/0001-build-plan.md): crate layout, test pyramid and code-enforced gates.
 - [ADR 0002](docs/adr/0002-tailscale-transport.md): system `tailscaled` LocalAPI transport and pinned identity.
 - [ADR 0003](docs/adr/0003-store.md): single-writer `redb` store, migration and reset rules.

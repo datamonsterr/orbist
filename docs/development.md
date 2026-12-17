@@ -47,7 +47,7 @@ On PRs, changes limited to `docs/`, `site/`, `design/`, `release-notes/` and roo
 
 Windows splits the nextest suite across two 25-minute jobs. macOS retries failed nextest tests once and reports flaky passes. Both run doctests separately. Linux retries desktop dependency installation up to three attempts. Rust caches are shared per OS and job profile. Only main saves them.
 
-After the org move, set repository variables `ORBIST_RUNNER_LINUX` for ordinary Linux jobs and `ORBIST_RUNNER_LINUX_LARGE` for workspace, release boundary, model sweep and Android builds to their Blacksmith runner labels. Each defaults independently to `ubuntu-24.04`. Fork PRs always use GitHub-hosted Linux and skip self-hosted iOS jobs. CI keeps GitHub-hosted `macos-15` and `windows-2025`.
+Set repository variables `ORBIST_RUNNER_LINUX` and `ORBIST_RUNNER_LINUX_LARGE` to `blacksmith-4vcpu-ubuntu-2404` for ordinary and build jobs respectively. Both default to `ubuntu-24.04`. The release matrix also uses `ORBIST_RUNNER_LINUX_ARM` = `blacksmith-4vcpu-ubuntu-2404-arm` (fallback `ubuntu-24.04-arm`), `ORBIST_RUNNER_MACOS_ARM` = `blacksmith-6vcpu-macos-27` (fallback `macos-15`) and `ORBIST_RUNNER_WINDOWS` = `blacksmith-4vcpu-windows-2025` (fallback `windows-2025`). Intel macOS and Windows arm64 stay on GitHub-hosted `macos-15-intel` and `windows-11-arm`. Fork PRs always use GitHub-hosted Linux and skip self-hosted iOS jobs. CI keeps GitHub-hosted `macos-15` and `windows-2025`.
 
 ### CI journeys
 

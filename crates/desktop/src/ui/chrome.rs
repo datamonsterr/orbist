@@ -646,7 +646,7 @@ mod project_tests {
                     assert_eq!(tabs(shell, cx).len(), shell.workspace.first_mates().len());
                     drop(stage::view(shell, cx));
                 }
-            })
+            });
         });
     }
 }

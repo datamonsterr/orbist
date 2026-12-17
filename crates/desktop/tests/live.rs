@@ -1517,7 +1517,7 @@ fn workspaces_isolate_global_search_and_projects_expose_live_fields(cx: &mut Tes
 
     let found_isolated =
         orbist_desktop::search::search(&LiveWorkspace::new(Rc::clone(&first)), "global", "needle");
-    assert!(found_isolated.is_empty());
+    assert_eq!(found_isolated, []);
 
     first.switch_workspace("default").expect("switch back");
     first.settle();
@@ -1632,5 +1632,5 @@ fn living_spec_instructions_recall_and_suggestions_roundtrip_in_live_ui(cx: &mut
     assert!(first.active_preferences()[0].personal);
     first.undo_preference("r-live-1");
     first.settle();
-    assert!(first.active_preferences().is_empty());
+    assert_eq!(first.active_preferences(), []);
 }

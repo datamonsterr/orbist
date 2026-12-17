@@ -150,7 +150,7 @@ fn multi_repo_workspaces_knowledge_artifacts_and_context_work_end_to_end() {
     assert_eq!(switched_view.workspace, "client");
     assert_eq!(switched_view.workspaces.len(), 2);
     assert_eq!(switched_view.mates.len(), 1);
-    assert!(switched_view.mates[0].history.is_empty());
+    assert_eq!(switched_view.mates[0].history, []);
 
     assert_eq!(
         client.call(&LocalRequest::SwitchWorkspace {
@@ -191,7 +191,7 @@ fn multi_repo_workspaces_knowledge_artifacts_and_context_work_end_to_end() {
     let LocalReply::Output(disabled_list) = client.call(&LocalRequest::ListKnowledge) else {
         panic!("expected knowledge output");
     };
-    assert!(disabled_list["entries"].as_array().unwrap().is_empty());
+    assert_eq!(disabled_list["entries"], serde_json::json!([]));
     assert_eq!(
         client.call(&LocalRequest::EnableKnowledgeCollection {
             collection: "style".into(),
@@ -267,7 +267,7 @@ fn multi_repo_workspaces_knowledge_artifacts_and_context_work_end_to_end() {
         client.call(&LocalRequest::PublishSpec {
             project: 1,
             update: "u-spec-1".into(),
-            base: "".into(),
+            base: String::new(),
             content: "# Custom Spec\nUpdated content.\n".into(),
         }),
         LocalReply::Done
@@ -317,8 +317,8 @@ fn multi_repo_workspaces_knowledge_artifacts_and_context_work_end_to_end() {
             project: 1,
             spec: "spec/overview.md".into(),
             documentation: "docs/guide.md".into(),
-            code: "".into(),
-            tests: "".into(),
+            code: String::new(),
+            tests: String::new(),
             settings: vec!["timeout".into()],
         }),
         LocalReply::Done
@@ -408,7 +408,7 @@ fn multi_repo_workspaces_knowledge_artifacts_and_context_work_end_to_end() {
         LocalReply::Done
     );
     let undone_view = client.view_after(&LocalRequest::View);
-    assert!(undone_view.preferences.is_empty());
+    assert_eq!(undone_view.preferences, []);
 
     drop((client, home));
     let (_home, _) = coordinator(&state, &bin, &[]);

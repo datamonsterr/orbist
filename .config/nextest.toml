@@ -11,5 +11,5 @@ filter = 'binary(=n03_accounts)'
 test-group = "accounts"
 
 [[profile.ci.overrides]]
-filter = 'binary(=enrollment)'
+filter = 'binary(=enrollment) | binary(=sealed)'
 priority = 100

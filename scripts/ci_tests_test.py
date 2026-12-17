@@ -17,28 +17,29 @@ class Shards(unittest.TestCase):
                     ci_tests.SUITES["one"]["p"] = inventory
                     ci_tests.check(packages)
 
-    def test_platform_packages_match_doctests(self):
-        packages = set()
-        for name, suite in ci_tests.SUITES.items():
-            if ci_tests.PLATFORM.intersection(suite):
-                args = ci_tests.command(name, False)
-                packages.update(args[i + 1] for i, arg in enumerate(args) if arg == "-p")
-        self.assertEqual(packages, ci_tests.PLATFORM)
-        self.assertEqual(set(ci_tests.command("docs", False)[5:]), packages | {"-p"})
-        self.assertIn("--workspace", ci_tests.command("docs", True))
+    def test_both_matrices_cover_each_package_once(self):
+        self.assertEqual(set(ci_tests.SUITES), {"core", "app"})
+        for linux in (True, False):
+            selected = []
+            for suite in ci_tests.SUITES:
+                tests, docs = ci_tests.commands(suite, linux)
+                self.assertEqual(tests[:6], ["cargo", "nextest", "run", "--locked", "--profile", "ci"])
+                self.assertEqual(docs[:5], ["cargo", "test", "--locked", "--no-fail-fast", "--doc"])
+                self.assertEqual(tests[6:6 + len(docs[5:])], docs[5:])
+                selected.extend(docs[i + 1] for i, arg in enumerate(docs) if arg == "-p")
+                if not linux and suite == "core":
+                    self.assertEqual(tests[-2:], ["-E", "not package(=xtask) | binary(=n08_installers)"])
+                else:
+                    self.assertNotIn("-E", tests)
+            expected = [p for suite in ci_tests.SUITES.values() for p in suite] if linux else ci_tests.PLATFORM | {"xtask"}
+            self.assertCountEqual(selected, expected)
+            self.assertEqual(len(selected), len(set(selected)))
 
-    def test_split_binaries_selected_at_build_time(self):
-        for name, suite in ci_tests.SUITES.items():
-            if not {"orbist-desktop", "orbist-headless"}.intersection(suite):
-                continue
-            self.assertEqual(len(suite), 1)
-            args = ci_tests.command(name, True)
-            targets = next(iter(suite.values())).split()
-            self.assertEqual("--lib" in args, any(t.startswith("lib:") for t in targets))
-            self.assertEqual([args[i + 1] for i, arg in enumerate(args) if arg == "--bin"],
-                             [t[4:] for t in targets if t.startswith("bin:")])
-            self.assertEqual([args[i + 1] for i, arg in enumerate(args) if arg == "--test"],
-                             [t for t in targets if ":" not in t])
+    def test_live_journeys_reuse_the_build_and_select_only_one_binary(self):
+        for linux in (True, False):
+            live = "package(=orbist-engine) & binary(=n03_accounts)"
+            tests, docs = ci_tests.commands("core", linux, live)
+            self.assertEqual(tests[6:], docs[5:] + ["-E", live, "--test-threads=1"])
 
 
 if __name__ == "__main__":

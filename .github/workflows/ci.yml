@@ -31,8 +31,7 @@ jobs:
     outputs:
       run_heavy: ${{ steps.scope.outputs.run_heavy }}
       run_release: ${{ steps.scope.outputs.run_release }}
-      linux: ${{ steps.tests.outputs.linux }}
-      platform: ${{ steps.tests.outputs.platform }}
+      suites: ${{ steps.tests.outputs.suites }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -85,6 +84,13 @@ jobs:
           cargo --locked xtask scenarios --require-all
           cargo --locked xtask verdicts
 
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: cargo-deny@0.22.3
+
+      - name: Check dependency licenses
+        run: cargo deny --locked --all-features check licenses
+
   lint:
     needs: gates
     runs-on: &linux-large ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.ORBIST_RUNNER_LINUX_LARGE || 'ubuntu-24.04' }}
@@ -123,7 +129,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: ${{ fromJSON(needs.gates.outputs.linux) }}
+        suite: ${{ fromJSON(needs.gates.outputs.suites) }}
     steps: &test-steps
       - name: Keep line endings as committed
         if: runner.os == 'Windows'
@@ -135,38 +141,34 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          shared-key: tests
-          save-if: ${{ (github.ref == 'refs/heads/main' || github.head_ref == 'datamonsterr/ci-under-5m') && matrix.suite == 'docs' }}
+          shared-key: tests-${{ matrix.suite }}
+          save-if: ${{ (github.ref == 'refs/heads/main' || github.head_ref == 'datamonsterr/ci-under-5m') }}
 
       - name: Install desktop build libraries
-        if: runner.os == 'Linux' && (startsWith(matrix.suite, 'desktop-') || matrix.suite == 'docs')
+        if: runner.os == 'Linux' && matrix.suite == 'app'
         run: *install-libraries
 
       - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
-        if: matrix.suite != 'docs'
         with:
           tool: cargo-nextest@0.9.152
 
       - name: Account, enrollment and update platform journeys
-        if: matrix.suite == 'docs'
+        if: matrix.suite == 'core' && github.event_name == 'workflow_dispatch'
         env:
           ORBIST_ACCOUNT_FIXTURE: ${{ github.event_name == 'workflow_dispatch' && vars.ORBIST_ACCOUNT_FIXTURE || '' }}
           ORBIST_UI_SESSION: ${{ github.event_name == 'workflow_dispatch' && vars.ORBIST_UI_SESSION || '' }}
           ORBIST_KEYRING: ${{ github.event_name == 'workflow_dispatch' && vars.ORBIST_KEYRING || '' }}
-        run: cargo test --locked -p orbist-engine --test n03_accounts -- --test-threads=1
+        shell: bash
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} scripts/ci_tests.py core 'package(=orbist-engine) & binary(=n03_accounts)'
 
       - name: Live worker enrollment
-        if: runner.os == 'Linux' && matrix.suite == 'docs' && github.event_name == 'workflow_dispatch' && vars.ORBIST_TAILNET == '1'
+        if: runner.os == 'Linux' && matrix.suite == 'core' && github.event_name == 'workflow_dispatch' && vars.ORBIST_TAILNET == '1'
         env:
           ORBIST_TAILNET: '1'
-        run: cargo test --locked -p orbist-sim --test n02_enrollment -- --test-threads=1
-
-      - name: Exercise native installers
-        if: runner.os != 'Linux' && matrix.suite == 'docs'
-        run: cargo test --locked -p xtask --test n08_installers
+        run: python3 scripts/ci_tests.py core 'package(=orbist-sim) & binary(=n02_enrollment)'
 
       - name: Exercise the shell installer in WSL
-        if: runner.os == 'Windows' && matrix.suite == 'docs' && github.event_name == 'workflow_dispatch' && vars.ORBIST_WSL == '1'
+        if: runner.os == 'Windows' && matrix.suite == 'core' && github.event_name == 'workflow_dispatch' && vars.ORBIST_WSL == '1'
         run: wsl.exe --exec python3 -B scripts/install_test.py
 
       - name: Test
@@ -184,7 +186,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos-15, windows-2025]
-        suite: ${{ fromJSON(needs.gates.outputs.platform) }}
+        suite: ${{ fromJSON(needs.gates.outputs.suites) }}
     env:
       AWS_LC_SYS_PREBUILT_NASM: ${{ matrix.os == 'windows-2025' && '1' || '' }}
     steps: *test-steps
@@ -209,57 +211,12 @@ jobs:
           shared-key: windows-desktop
           save-if: ${{ (github.ref == 'refs/heads/main' || github.head_ref == 'datamonsterr/ci-under-5m') }}
 
-      - name: Check desktop
-        run: cargo check --locked -p orbist-desktop --all-targets
-
-      - name: Desktop pipe timeouts
-        run: cargo test --locked -p orbist-desktop --lib live::link
-
-  licenses:
-    needs: gates
-    runs-on: *linux
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
       - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
-          tool: cargo-deny@0.22.3
+          tool: cargo-nextest@0.9.152
 
-      - name: Check dependency licenses
-        run: cargo deny --locked --all-features check licenses
-
-  package:
-    needs: [lint, linux, licenses]
-    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
-    runs-on: *linux
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Package and verify source
-        shell: bash
-        run: |
-          archive="orbist-${GITHUB_SHA}.tar.gz"
-          mkdir -p "$RUNNER_TEMP/orbist-source"
-          cd "$RUNNER_TEMP/orbist-source"
-          git -C "$GITHUB_WORKSPACE" archive --format=tar.gz \
-            --prefix="orbist-${GITHUB_SHA}/" --output="$PWD/$archive" "$GITHUB_SHA"
-          tar -tzf "$archive" > /dev/null
-          sha256sum "$archive" > SHA256SUMS
-          sha256sum --check SHA256SUMS
-
-      - name: Upload source and checksum
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: orbist-source-${{ github.sha }}
-          path: ${{ runner.temp }}/orbist-source/
-          if-no-files-found: error
-          compression-level: 0
+      - name: Build all desktop targets and test pipe timeouts
+        run: cargo nextest run --locked --profile ci -p orbist-desktop --all-targets -E 'kind(lib) & test(live::link)'
 
   release-build:
     needs: gates
@@ -302,8 +259,9 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          shared-key: release-boundary-dev
-          save-if: ${{ (github.ref == 'refs/heads/main' || github.head_ref == 'datamonsterr/ci-under-5m') }}
+          # The Linux app job owns this test-profile cache, including GPUI.
+          shared-key: tests-app
+          save-if: 'false'
 
       - name: Install desktop build libraries
         run: *install-libraries
@@ -334,7 +292,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        cluster: [three_data_voters, two_data_voters_and_a_witness, two_machines, equal_generation_claimants]
+        include:
+          - first: three_data_voters
+            second: two_machines
+          - first: two_data_voters_and_a_witness
+            second: equal_generation_claimants
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -343,17 +305,18 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: model
-          save-if: ${{ (github.ref == 'refs/heads/main' || github.head_ref == 'datamonsterr/ci-under-5m') && matrix.cluster == 'three_data_voters' }}
+          save-if: ${{ (github.ref == 'refs/heads/main' || github.head_ref == 'datamonsterr/ci-under-5m') && matrix.first == 'three_data_voters' }}
 
       - name: Search the fleet model to its extended bounds
         run: |
-          test_name=extended_bounds_keep_the_safety_properties_for_${{ matrix.cluster }}
-          cargo test --locked --release -p orbist-fleet --test model -- --ignored --exact "$test_name" --nocapture | tee result
-          grep -q '^test result: ok. 1 passed;' result
+          prefix=extended_bounds_keep_the_safety_properties_for_
+          cargo test --locked --release -p orbist-fleet --test model -- --ignored --exact --nocapture --test-threads=1 \
+            "${prefix}${{ matrix.first }}" "${prefix}${{ matrix.second }}" | tee result
+          grep -q '^test result: ok. 2 passed;' result
         shell: bash
 
   check:
-    needs: [gates, lint, linux, licenses, package, release-build, release-boundary, platform, windows-desktop, model-sweep]
+    needs: [gates, lint, linux, release-build, release-boundary, platform, windows-desktop, model-sweep]
     if: always()
     runs-on: *linux
     timeout-minutes: 5
@@ -363,7 +326,6 @@ jobs:
           test "${{ needs.gates.result }}" = success
           test "${{ needs.lint.result }}" = success
           test "${{ needs.linux.result }}" = success
-          test "${{ needs.licenses.result }}" = success
           test "${{ needs.model-sweep.result }}" = success
           verify_result() {
             case "$1" in
@@ -376,4 +338,30 @@ jobs:
           verify_result "${{ needs.gates.outputs.run_heavy }}" "${{ needs.windows-desktop.result }}"
           verify_result "${{ needs.gates.outputs.run_release }}" "${{ needs.release-build.result }}"
           verify_result "${{ needs.gates.outputs.run_release }}" "${{ needs.release-boundary.result }}"
-          verify_result "${{ github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v') }}" "${{ needs.package.result }}"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: &source github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+        with:
+          persist-credentials: false
+
+      - name: Package and verify source
+        if: *source
+        shell: bash
+        run: |
+          archive="orbist-${GITHUB_SHA}.tar.gz"
+          mkdir -p "$RUNNER_TEMP/orbist-source"
+          cd "$RUNNER_TEMP/orbist-source"
+          git -C "$GITHUB_WORKSPACE" archive --format=tar.gz \
+            --prefix="orbist-${GITHUB_SHA}/" --output="$PWD/$archive" "$GITHUB_SHA"
+          tar -tzf "$archive" > /dev/null
+          sha256sum "$archive" > SHA256SUMS
+          sha256sum --check SHA256SUMS
+
+      - name: Upload source and checksum
+        if: *source
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: orbist-source-${{ github.sha }}
+          path: ${{ runner.temp }}/orbist-source/
+          if-no-files-found: error
+          compression-level: 0

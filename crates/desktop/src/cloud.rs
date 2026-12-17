@@ -108,7 +108,7 @@ impl State {
             {
                 self.preview = Some(Change::new(view, preview));
             }
-            Ok(LocalReply::Conflicts(conflicts)) => {
+            Ok(LocalReply::SyncConflicts(conflicts)) => {
                 self.conflicts = Some(conflicts);
                 self.choices.clear();
             }

@@ -294,8 +294,8 @@ pub fn request(
             view.sync.stalled = None;
             LocalReply::Sync(view.sync.clone())
         }
-        LocalRequest::SyncConflicts(workspace) if *workspace == view.workspace => {
-            return Ok(LocalReply::Conflicts(SyncConflicts {
+        LocalRequest::SyncConflicts(workspace) if workspace == view.workspace => {
+            return Ok(LocalReply::SyncConflicts(SyncConflicts {
                 version: view.version,
                 workspace: view.workspace,
                 revision: view.revision,
@@ -307,7 +307,7 @@ pub fn request(
             view.sync.stalled = None;
             LocalReply::Sync(view.sync.clone())
         }
-        LocalRequest::RequestKitExport(workspace) if *workspace == view.workspace => {
+        LocalRequest::RequestKitExport(workspace) if workspace == view.workspace => {
             return Ok(LocalReply::KitRequest(id(11)));
         }
         LocalRequest::ExportAccountKit(change)

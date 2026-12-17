@@ -498,7 +498,7 @@ fn live_privacy_and_offline_modes_block_network_and_survive_restart(
     assert!(
         home.cloud_request(LocalRequest::StartAccountSignIn {
             provider: "google".into(),
-            device: None,
+            device: false,
         })
         .is_err()
     );

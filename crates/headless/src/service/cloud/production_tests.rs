@@ -1342,10 +1342,17 @@ fn strict_offline_and_privacy_modes_block_expected_network_paths() {
         service.network_gate().allow_diagnostics(),
         Err(Why::Denied)
     );
-    assert!(service.network_gate().send(ProviderKind::Docker, || Ok::<(), Why>(())).is_ok());
+    assert!(
+        service
+            .network_gate()
+            .mode()
+            .send(ProviderKind::Docker, || Ok::<(), Why>(()))
+            .is_ok()
+    );
     assert_eq!(
         service
             .network_gate()
+            .mode()
             .send(ProviderKind::OrbistManaged, || Ok::<(), Why>(())),
         Err(Why::Denied)
     );
@@ -1371,12 +1378,16 @@ fn strict_offline_and_privacy_modes_block_expected_network_paths() {
         Err(Why::Offline)
     );
     assert_eq!(
-        service.network_gate().send(ProviderKind::Docker, || Ok::<(), Why>(())),
+        service
+            .network_gate()
+            .mode()
+            .send(ProviderKind::Docker, || Ok::<(), Why>(())),
         Err(Why::Offline)
     );
     assert_eq!(
         service
             .network_gate()
+            .mode()
             .send(ProviderKind::OrbistManaged, || Ok::<(), Why>(())),
         Err(Why::Offline)
     );
@@ -1386,7 +1397,7 @@ fn strict_offline_and_privacy_modes_block_expected_network_paths() {
             &mut service,
             LocalRequest::StartAccountSignIn {
                 provider: "github".into(),
-                device: None,
+                device: false,
             }
         ),
         Reply::Refused { .. }
@@ -1397,7 +1408,7 @@ fn strict_offline_and_privacy_modes_block_expected_network_paths() {
             &mut service,
             LocalRequest::StartForgeSignIn {
                 forge: "github".into(),
-                existing: None,
+                existing: false,
             }
         ),
         Reply::Refused { .. }

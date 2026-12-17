@@ -91,9 +91,6 @@ jobs:
           persist-credentials: false
       - &toolchain
         id: toolchain
-        env:
-          DEVICE_INPUTS: ${{ hashFiles('ios/Infinitary/Infinitary.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'ios/Infinitary/InfinitaryKit/Package.resolved', 'ios/Infinitary/InfinitaryKit/Package.swift', 'ios/Infinitary/Infinitary.xcodeproj/project.pbxproj', 'ios/Infinitary/Infinitary.xcodeproj/xcshareddata/xcschemes/*.xcscheme', 'scripts/ci-ios-device', 'scripts/build-phone-tailscale.sh') }}
-          SWIFTPM_INPUTS: ${{ hashFiles('ios/Infinitary/InfinitaryKit/Package.*', 'scripts/test-ios-phone') }}
         run: |
           test -d "$DEVELOPER_DIR"
           {
@@ -106,10 +103,15 @@ jobs:
           fingerprint="$(shasum -a 256 "$RUNNER_TEMP/toolchain")"
           kit="$(git rev-parse HEAD:ios/Infinitary/InfinitaryKit)"
           app="$(git rev-parse HEAD:ios/Infinitary)"
+          # hashFiles can exceed its 120 second limit on a stalled macOS runner.
+          digest() { for file in "$@"; do shasum -a 256 "$file"; done | shasum -a 256 | cut -c1-64; }
           {
             echo "id=${fingerprint%% *}"
-            echo "swiftpm=$SWIFTPM_INPUTS"
-            echo "device=$GO_VERSION-$DEVICE_INPUTS"
+            echo "swiftpm=$(digest ios/Infinitary/InfinitaryKit/Package.* scripts/test-ios-phone)"
+            echo "device=$GO_VERSION-$(digest ios/Infinitary/Infinitary.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved ios/Infinitary/InfinitaryKit/Package.resolved ios/Infinitary/InfinitaryKit/Package.swift ios/Infinitary/Infinitary.xcodeproj/project.pbxproj ios/Infinitary/Infinitary.xcodeproj/xcshareddata/xcschemes/*.xcscheme scripts/ci-ios-device scripts/build-phone-tailscale.sh)"
+            echo "packages=$(digest ios/Infinitary/Infinitary.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved ios/Infinitary/InfinitaryKit/Package.resolved ios/Infinitary/InfinitaryKit/Package.swift)"
+            echo "simulator=$(digest ios/Infinitary/Infinitary.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved ios/Infinitary/InfinitaryKit/Package.resolved ios/Infinitary/InfinitaryKit/Package.swift ios/Infinitary/Infinitary.xcodeproj/project.pbxproj ios/Infinitary/Infinitary.xcodeproj/xcshareddata/xcschemes/*.xcscheme ios/Infinitary/SimulatorTests.xcconfig scripts/test-ios-workspace)"
+            echo "tailscale=$(digest scripts/build-phone-tailscale.sh)"
             echo "kit=$kit"
             echo "app=$app"
           } >> "$GITHUB_OUTPUT"
@@ -212,13 +214,13 @@ jobs:
         if: github.job != 'device-after-host'
         with:
           path: ${{ runner.temp }}/SourcePackages
-          key: xcode-packages-${{ runner.arch }}-${{ steps.toolchain.outputs.id }}-${{ hashFiles('ios/Infinitary/Infinitary.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'ios/Infinitary/InfinitaryKit/Package.resolved', 'ios/Infinitary/InfinitaryKit/Package.swift') }}
+          key: xcode-packages-${{ runner.arch }}-${{ steps.toolchain.outputs.id }}-${{ steps.toolchain.outputs.packages }}
       # Keep a single incremental baseline per simulator SDK and build configuration.
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         id: derived
         with:
           path: ${{ runner.temp }}/DerivedData-simulator-tests
-          key: simulator-${{ runner.arch }}-${{ steps.toolchain.outputs.id }}-${{ steps.simulator.outputs.sdk }}-${{ hashFiles('ios/Infinitary/Infinitary.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'ios/Infinitary/InfinitaryKit/Package.resolved', 'ios/Infinitary/InfinitaryKit/Package.swift', 'ios/Infinitary/Infinitary.xcodeproj/project.pbxproj', 'ios/Infinitary/Infinitary.xcodeproj/xcshareddata/xcschemes/*.xcscheme', 'ios/Infinitary/SimulatorTests.xcconfig', 'scripts/test-ios-workspace') }}
+          key: simulator-${{ runner.arch }}-${{ steps.toolchain.outputs.id }}-${{ steps.simulator.outputs.sdk }}-${{ steps.toolchain.outputs.simulator }}
       - *timestamps
       - name: Test InfinitaryUI on iOS Simulator
         env:
@@ -249,7 +251,7 @@ jobs:
         if: github.job == 'device'
         with:
           path: ${{ runner.temp }}/libtailscale
-          key: ios-arm64-${{ runner.arch }}-${{ steps.toolchain.outputs.id }}-${{ env.GO_VERSION }}-${{ hashFiles('scripts/build-phone-tailscale.sh') }}
+          key: ios-arm64-${{ runner.arch }}-${{ steps.toolchain.outputs.id }}-${{ env.GO_VERSION }}-${{ steps.toolchain.outputs.tailscale }}
       - uses: ./scripts/ci-go
         if: steps.tailscale.outputs.cache-hit != 'true'
         with:

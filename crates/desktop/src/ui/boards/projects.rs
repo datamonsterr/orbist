@@ -676,15 +676,21 @@ fn runs(
     if settings.cost_limit == 1 {
         rows.push(detail(
             "coin",
-            "Ledger units",
+            tr!("Ledger units"),
             &settings
                 .cap
-                .map_or_else(|| "Set cap to run".into(), |value| value.to_string()),
+                .map_or_else(|| tr!("Set cap to run").into(), |value| value.to_string()),
             vec![
-                field("Project cap", &shell.forms.cap)
+                field(tr!("Project cap"), &shell.forms.cap)
                     .w(px(120.))
                     .into_any_element(),
-                outline("Save project cap", "Save", Intent::SetCap(index), cx).into_any_element(),
+                outline(
+                    tr!("Save project cap"),
+                    tr!("Save"),
+                    Intent::SetCap(index),
+                    cx,
+                )
+                .into_any_element(),
             ],
         ));
     }
@@ -752,11 +758,11 @@ pub fn page(
             deliveries(index, settings.delivery, cx),
         ));
         let grants = [
-            ("pr", "Open PR"),
-            ("check", "Check"),
-            ("review", "Independent review"),
-            ("merge", "Merge"),
-            ("deploy", "Deploy"),
+            ("pr", tr!("Open PR")),
+            ("check", tr!("Check")),
+            ("review", tr!("Independent review")),
+            ("merge", tr!("Merge")),
+            ("deploy", tr!("Deploy")),
         ]
         .map(|(key, name)| {
             let on = settings.grants.iter().any(|grant| grant == key);
@@ -773,17 +779,17 @@ pub fn page(
             )
         });
         body.push(section(
-            "Standing grants",
+            tr!("Standing grants"),
             divided(grants).into_any_element(),
         ));
         if settings.delivery == 2 || !settings.batch.is_empty() {
             let paused = settings.grants.iter().any(|a| a == "batch-paused");
             let mut rows = vec![setting(
                 "batch",
-                "Pause batch",
-                format!("Pause batch, {paused}"),
+                tr!("Pause batch"),
+                tr!(tr!("Pause batch, {paused}"), paused = paused),
                 super::switch(
-                    "Pause batch",
+                    tr!("Pause batch"),
                     paused,
                     Intent::Project(index, ProjectChange::Grant("batch-paused".into(), !paused)),
                     cx,
@@ -793,9 +799,9 @@ pub fn page(
                 settings
                     .batch
                     .iter()
-                    .map(|member| detail("pr", "Task", member, vec![])),
+                    .map(|member| detail("pr", tr!("Task"), member, vec![])),
             );
-            body.push(section("Batch", divided(rows).into_any_element()));
+            body.push(section(tr!("Batch"), divided(rows).into_any_element()));
         }
     }
     body.push(section(tr!("Rigor"), rigor(index, &settings, cx)));

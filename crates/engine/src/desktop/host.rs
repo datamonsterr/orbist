@@ -193,7 +193,8 @@ impl Order {
     }
 }
 
-fn now() -> u64 {
+pub(super) fn now() -> u64 {
+    orbist_trace::skip!("Reads wall time for quota and run projections");
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| since.as_secs())
@@ -793,6 +794,7 @@ struct LocalStamp<'a> {
     harness: Harness,
     driver: Option<&'a execution::Installed>,
     snapshot: Option<&'a orbist_system1::Snapshot>,
+    model: String,
     mode: String,
     run: &'a Run,
     resume: Option<String>,
@@ -824,7 +826,7 @@ fn record_local_attempt(
             instance_id: home.identity().node_key.0.clone(),
             display_name: None,
             cli_version: info.driver.map(|d| d.version.clone()),
-            model: String::new(),
+            model: info.model,
             model_options: serde_json::Map::new(),
             environment_id: home.identity().node_key.0.clone(),
             machine_label: Some(home.identity().device_name.clone()),
@@ -1034,6 +1036,87 @@ fn launch_login(
     Ok(Some(chosen))
 }
 
+fn route_launch(
+    home: &mut Coordinator,
+    setup: Setup<'_>,
+    run: &Run,
+    mode: &str,
+) -> Result<Option<(execution::AgentLaunch, Option<execution::Decision>)>, ReplicaError> {
+    orbist_trace::skip!("The agent and refusal paths record the selected login or hold");
+    let Some(chosen) = launch_login(home, &run.task, mode)? else {
+        return refuse(home, run.clone(), "Account exhausted. No eligible sibling.").map(|()| None);
+    };
+    let decision = if mode == "Auto" && chosen == "Auto" {
+        execution::decide_route(&Journal(home), &run.task)?
+    } else {
+        None
+    };
+    let chosen = if let Some(route) = &decision {
+        let journal = Journal(home);
+        if !execution::in_scope(&journal, &route.account, &run.task)? {
+            return refuse(home, run.clone(), "Account not allowed for this project")
+                .map(|()| None);
+        }
+        if let Ok(login) = execution::resolve_mode(&journal, &route.account)
+            && (!execution::available(&journal, &login.account, &login.provider, now())?
+                || matches!(
+                    execution::standing(&journal, &login.account, now().saturating_mul(1000))?
+                        .allowance,
+                    execution::Allowance::Fresh(0)
+                ))
+        {
+            return refuse(home, run.clone(), "Account exhausted. No eligible sibling.")
+                .map(|()| None);
+        }
+        route.account.clone()
+    } else {
+        chosen
+    };
+    let launched = execution::launch_agent(&mut Journal(home), &setup.logins(), &run.task, &chosen);
+    let launch = match launched {
+        Ok(launch) => launch,
+        Err(AgentError::Queued) => return Ok(None),
+        Err(AgentError::Journal(error)) => return Err(error),
+        Err(error) => return refuse(home, run.clone(), &error.to_string()).map(|()| None),
+    };
+    Ok(Some((launch, decision)))
+}
+
+fn apply_route_model(
+    home: &mut Coordinator,
+    run: &Run,
+    native: &mut NativeLaunch,
+    harness: Harness,
+    decision: Option<execution::Decision>,
+) -> Result<String, ReplicaError> {
+    orbist_trace::skip!("The attempt stamp records the native model selection");
+    let selected = match decision {
+        Some(route) => Some(route.model),
+        None if execution::routing_mode(&Journal(home))?
+            .as_deref()
+            .unwrap_or("Active")
+            == "Active" =>
+        {
+            super::routes::local_model(home, run)?
+        }
+        None => None,
+    };
+    let Some(model) = selected else {
+        return Ok(String::new());
+    };
+    match harness {
+        Harness::Claude => native
+            .arguments
+            .extend(["--model".to_owned(), model.clone()]),
+        Harness::Codex => native.arguments.extend([
+            "-c".to_owned(),
+            format!("model={}", serde_json::Value::String(model.clone())),
+        ]),
+        _ => return Ok(String::new()),
+    }
+    Ok(model)
+}
+
 fn prepare(
     home: &mut Coordinator,
     setup: Setup<'_>,
@@ -1057,15 +1140,8 @@ fn prepare(
     }
     let prompt = task_prompt(home, &task)?;
     let mode = login_mode(home, &task.target.conversation().0)?;
-    let Some(chosen) = launch_login(home, &run.task, &mode)? else {
-        return refuse(home, run, "Account exhausted. No eligible sibling.").map(|()| None);
-    };
-    let launched = execution::launch_agent(&mut Journal(home), &setup.logins(), &run.task, &chosen);
-    let launch = match launched {
-        Ok(launch) => launch,
-        Err(AgentError::Queued) => return Ok(None),
-        Err(AgentError::Journal(error)) => return Err(error),
-        Err(error) => return refuse(home, run, &error.to_string()).map(|()| None),
+    let Some((launch, decision)) = route_launch(home, setup, &run, &mode)? else {
+        return Ok(None);
     };
     let provider = execution::login(&Journal(home), &launch.account)?
         .map_or_else(String::new, |login| login.provider);
@@ -1084,6 +1160,7 @@ fn prepare(
             return refuse(home, run, &reason).map(|()| None);
         }
     };
+    let model = apply_route_model(home, &run, &mut native, harness, decision)?;
     let mut instructions = launch.instructions;
     let scope = system1_scope(home, &task);
     let snapshot = execution::system1::active(&Journal(home), &scope, setup.data);
@@ -1113,6 +1190,7 @@ fn prepare(
             harness,
             driver,
             snapshot: snapshot.as_ref(),
+            model,
             mode,
             run: &run,
             resume: resume.clone(),

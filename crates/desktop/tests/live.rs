@@ -17,14 +17,16 @@ use orbist_desktop::live::{Home, LiveWorkspace, save_copy};
 use orbist_desktop::model::Workspace;
 use orbist_desktop::pages::SettingsTab;
 use orbist_desktop::sources::{
-    AutomationSource, DeviceSource, IntegrationSource, IntelligenceSource, ModelSource,
-    ObserveSource, ProjectSource, RunbookSource, SecretSource, UsageSource,
+    AppearanceSource, AutomationSource, CostKind, DeviceSource, IntegrationSource,
+    IntelligenceSource, ModelSource, ObserveSource, ProjectSource, RunbookSource, SecretSource,
+    UsageSource,
 };
 use orbist_desktop::ui::Shell;
 use orbist_domain::projects::{NavigationTarget, ProjectId};
 use orbist_engine::execution::{
     Authentication, CommandReader, Harness, Host, Method, Model, Probe, Programs, Scrubber,
-    connect, refresh_models, select_model, set_price, spend, spend_at, take_reading,
+    connect, refresh_models, select_model, set_price, spend, spend_at, spend_reported_at,
+    take_reading,
 };
 use orbist_engine::{desktop, work};
 use secrecy::SecretString;
@@ -305,6 +307,20 @@ fn settings_pages_show_what_the_engine_holds(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_new_question_is_announced_once_and_a_click_opens_its_card(cx: &mut TestAppContext) {
+    notice_playback(cx, false, true, &[30]);
+}
+
+#[gpui::test]
+fn muted_card_still_opens(cx: &mut TestAppContext) {
+    notice_playback(cx, true, true, &[]);
+}
+
+#[gpui::test]
+fn silent_notices_still_open(cx: &mut TestAppContext) {
+    notice_playback(cx, false, false, &[]);
+}
+
+fn notice_playback(cx: &mut TestAppContext, muted: bool, sound: bool, expected: &[u8]) {
     let folder = tempfile::tempdir().expect("a temporary folder");
     let first = home(folder.path());
     let notes = project(folder.path(), &first, "notes");
@@ -315,12 +331,22 @@ fn a_new_question_is_announced_once_and_a_click_opens_its_card(cx: &mut TestAppC
     press(cx, "enter");
     activate(&shell, cx, "global");
 
+    let played = Rc::new(RefCell::new(Vec::new()));
+    let mut voice = first.voice();
+    voice.volume = 30;
+    voice.muted = muted;
+    let mut prefs = first.appearance();
+    prefs.notice_sound = sound;
+    first.set_appearance(prefs);
+    first.set_voice(voice);
     let posted = Rc::new(RefCell::new(Vec::new()));
     let clicks = Rc::new(RefCell::new(Vec::new()));
     cx.update(|window, cx| {
         let (posted, clicks) = (Rc::clone(&posted), Rc::clone(&clicks));
         shell.update(cx, |shell, cx| {
+            let played = Rc::clone(&played);
             shell.watch_notices(
+                move |volume| played.borrow_mut().push(volume),
                 move |notice| posted.borrow_mut().push(notice.clone()),
                 move || clicks.borrow_mut().pop(),
                 window,
@@ -342,6 +368,7 @@ fn a_new_question_is_announced_once_and_a_click_opens_its_card(cx: &mut TestAppC
         .map(|notice| notice.id.clone())
         .collect();
     assert_eq!(announced, ["Which key?"]);
+    assert_eq!(played.borrow().as_slice(), expected);
     assert_eq!(active(&shell, cx), "global");
 
     clicks.borrow_mut().push("Which key?".to_owned());
@@ -548,7 +575,7 @@ fn signed_in(first: &Served, harnesses: &[Harness]) {
         arguments: vec![
             "-c".into(),
             format!(
-                "printf '%s' '{{\"window\":1,\"remaining\":250,\"limit\":1000,\"resets_at\":{resets}}}'"
+                "printf '%s' '{{\"window\":1,\"remaining\":250,\"limit\":1000,\"window_ms\":18000000,\"resets_at\":{resets}}}'"
             ),
         ],
     };
@@ -570,12 +597,88 @@ fn account_allowance_reaches_the_status_bar_meter(cx: &mut TestAppContext) {
     signed_in(&first, &[Harness::Claude, Harness::Codex]);
     let accounts = first.intelligence().accounts;
     let claude = &accounts[0];
-    assert_eq!((claude.used, claude.expected), (75, 75));
+    assert_eq!((claude.used, claude.expected), (Some(75), Some(56)));
     assert_eq!(claude.reset.as_deref(), Some("in 2h 10m"));
-    assert_eq!((accounts[1].used, accounts[1].reset.as_deref()), (0, None));
-    let (_shell, cx) = window(cx, &first);
+    assert_eq!(
+        (accounts[1].used, accounts[1].reset.as_deref()),
+        (None, None)
+    );
+    assert_eq!(first.usage(7, 0).shortages, []);
+    let (shell, cx) = window(cx, &first);
     press(cx, "enter");
     assert_seen(cx, &["Claude quota 75% used"]);
+    common::show_settings(&shell, cx, SettingsTab::Intelligence);
+    assert_seen(
+        cx,
+        &[
+            "Codex · Codex-team quota unknown",
+            "Claude · Claude-team pace: 75% used, 56% expected, behind, resets in 2h 10m",
+        ],
+    );
+    assert_eq!(claude.method, "Subscription");
+    assert_eq!(claude.version, "2");
+    assert_eq!(claude.machines, ["embedded"]);
+    let as_of = first.intelligence().as_of;
+    assert!(as_of.ends_with(" UTC"));
+    click(cx, "Refresh");
+    first.settle();
+    let refreshed = first.intelligence();
+    assert_eq!(refreshed.accounts[0].used, Some(75));
+    assert_eq!(refreshed.as_of, format!("{as_of} · Refresh failed"));
+}
+
+#[gpui::test]
+fn a_late_read_cannot_undo_a_live_shortage(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let first = home(folder.path());
+    signed_in(&first, &[Harness::Claude]);
+    first.seed(|engine| {
+        spend(&mut desktop::Journal(engine), "Claude-team", "spent", 250).expect("deplete");
+    });
+    signed_in(&first, &[Harness::Claude]);
+    assert_eq!(first.intelligence().accounts[0].used, Some(100));
+    let (shell, cx) = window(cx, &first);
+    press(cx, "enter");
+    common::show_settings(&shell, cx, SettingsTab::Usage);
+    assert_seen(
+        cx,
+        &[
+            "Affected: Claude-team",
+            "Resets: in 2h 10m",
+            "Remedy: Wait for reset or switch accounts",
+        ],
+    );
+    first.seed(|engine| {
+        orbist_engine::execution::mark_stale(&mut desktop::Journal(engine), "Claude-team")
+            .expect("stale");
+    });
+    assert_eq!(first.usage(7, 0).shortages, []);
+    first.seed(|engine| {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_millis();
+        let reading = orbist_engine::execution::Reading {
+            window: 2,
+            remaining: 0,
+            limit: Some(100),
+            resets_at: None,
+            window_ms: None,
+            percentage: true,
+        };
+        orbist_engine::execution::apply_reading(
+            &mut desktop::Journal(engine),
+            "Claude-team",
+            Ok(Some(reading)),
+            u64::try_from(now).expect("clock"),
+        )
+        .expect("unknown reset");
+    });
+    common::show_settings(&shell, cx, SettingsTab::Usage);
+    assert_seen(
+        cx,
+        &["Resets: time unknown", "Remedy: Choose another account"],
+    );
 }
 
 #[cfg(unix)]
@@ -1048,4 +1151,364 @@ fn keyboard_preferences_survive_restart(cx: &mut TestAppContext) {
         assert_eq!(shell.keymap().keystroke(Command::Board), None);
         assert!(!shell.keymap().changed(Command::Cards));
     });
+}
+
+#[gpui::test]
+fn refresh_reads_the_connected_codex_window(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt;
+    let folder = tempfile::tempdir().expect("temporary home");
+    let program = folder.path().join("codex");
+    let reset = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_secs()
+        + 7200;
+    let script = r#"#!/bin/sh
+if [ "$1" = --version ]; then echo "codex 2"; exit 0; fi
+while read -r line; do
+  case "$line" in
+    *account/rateLimits/read*) echo '{"id":2,"result":{"rateLimits":{"primary":{"usedPercent":73,"windowDurationMins":300,"resetsAt":RESET}}}}' ;;
+    *model/list*) echo '{"id":3,"result":{"data":[{"id":"current","model":"current"}]}}' ;;
+    *initialized*) ;;
+    *initialize*) echo '{"id":1,"result":{}}' ;;
+  esac
+done
+"#;
+    fs::write(&program, script.replace("RESET", &reset.to_string())).expect("write CLI");
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).expect("executable");
+    let first = Served::new(
+        folder.path(),
+        Programs::confined(folder.path(), folder.path()),
+    );
+    signed_in(&first, &[Harness::Codex]);
+    let (shell, cx) = window(cx, &first);
+    press(cx, "enter");
+    common::show_settings(&shell, cx, SettingsTab::Intelligence);
+    assert_seen(cx, &["Codex · Codex-team quota unknown"]);
+    click(cx, "Refresh");
+    first.settle();
+    let board = first.intelligence();
+    assert!(board.as_of.ends_with(" UTC"), "{board:?}");
+    assert_eq!(board.accounts[0].used, Some(73));
+    assert_eq!(board.accounts[0].expected, Some(60));
+    assert!(board.accounts[0].behind());
+}
+
+#[gpui::test]
+fn usage_labels_reported_estimated_and_unknown_receipt_costs_separately(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let first = home(folder.path());
+    let day = 86_400_000;
+    let now = u64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("after 1970")
+            .as_millis(),
+    )
+    .expect("a time");
+    let today = now / day * day;
+    first.seed(move |engine| {
+        let journal = &mut desktop::Journal(engine);
+        spend_reported_at(journal, "pro", "reported-task", 500_000, 1_250_000, today)
+            .expect("reported charge");
+        set_price(journal, "priced", 4_000_000).expect("a price");
+        spend_at(journal, "priced", "estimated-task", 500_000, today).expect("estimated charge");
+        spend_at(journal, "free", "unpriced-task", 100_000, today).expect("unpriced charge");
+    });
+
+    let board = first.usage(30, 0);
+    assert_eq!(board.total.cost, "$3.25");
+    assert_eq!(board.total.cost_kind, CostKind::Estimated);
+
+    let (shell, cx) = window(cx, &first);
+    press(cx, "enter");
+    common::show_settings(&shell, cx, SettingsTab::Usage);
+    click(cx, "Show usage as: Cost");
+    assert_seen(
+        cx,
+        &[
+            "Spent: $3.25, estimated in 30 days",
+            "pro: $1.25, reported",
+            "priced: $2.00, estimated",
+            "free: —",
+            "reported-task: $1.25, reported",
+            "estimated-task: $2.00, estimated",
+            "unpriced-task: —",
+        ],
+    );
+    assert!(!common::seen(cx, "Spent: $3.25, reported in 30 days"));
+    assert!(!common::seen(cx, "pro: $1.25, estimated"));
+    assert!(!common::seen(cx, "priced: $2.00, reported"));
+    assert!(!common::seen(cx, "reported-task: $1.25, estimated"));
+    assert!(!common::seen(cx, "estimated-task: $2.00, reported"));
+    assert!(!common::seen(cx, "unpriced-task: —, reported"));
+    assert!(!common::seen(cx, "unpriced-task: —, estimated"));
+}
+
+#[gpui::test]
+fn usage_totals_stay_reported_when_all_receipts_are_provider_reported(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let first = home(folder.path());
+    let day = 86_400_000;
+    let now = u64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("after 1970")
+            .as_millis(),
+    )
+    .expect("a time");
+    let today = now / day * day;
+    first.seed(move |engine| {
+        let journal = &mut desktop::Journal(engine);
+        spend_reported_at(journal, "pro", "reported-one", 400_000, 1_250_000, today)
+            .expect("first reported charge");
+        spend_reported_at(journal, "pro", "reported-two", 200_000, 750_000, today)
+            .expect("second reported charge");
+    });
+
+    let board = first.usage(30, 0);
+    assert_eq!(board.total.cost, "$2.00");
+    assert_eq!(board.total.cost_kind, CostKind::Reported);
+    assert!(
+        board
+            .recent
+            .iter()
+            .all(|task| task.amount.cost_kind == CostKind::Reported)
+    );
+
+    let (shell, cx) = window(cx, &first);
+    press(cx, "enter");
+    common::show_settings(&shell, cx, SettingsTab::Usage);
+    click(cx, "Show usage as: Cost");
+    assert_seen(
+        cx,
+        &[
+            "Spent: $2.00, reported in 30 days",
+            "Per task: $1.00, reported",
+            "pro: $2.00, reported",
+            "reported-one: $1.25, reported",
+            "reported-two: $0.75, reported",
+        ],
+    );
+    assert!(!common::seen(cx, "Spent: $2.00, estimated in 30 days"));
+    assert!(!common::seen(cx, "Per task: $1.00, estimated"));
+    assert!(!common::seen(cx, "pro: $2.00, estimated"));
+    assert!(!common::seen(cx, "reported-one: $1.25, estimated"));
+    assert!(!common::seen(cx, "reported-two: $0.75, estimated"));
+}
+
+#[gpui::test]
+fn live_route_preview_keeps_upstream_and_provider_mode_persists(cx: &mut TestAppContext) {
+    use orbist_engine::execution::{
+        RouteJob, RouteOption, Withdrawal, add_route_option, keep_route_job, withdraw_account,
+    };
+    let folder = tempfile::tempdir().expect("temporary home");
+    let first = home(folder.path());
+    signed_in(&first, &[Harness::Claude, Harness::Codex]);
+    first.seed(|engine| {
+        let journal = &mut desktop::Journal(engine);
+        for (account, model, local) in [
+            ("disabled", "retired", true),
+            ("Claude-team", "local-model", true),
+            ("Codex-team", "baseline", false),
+        ] {
+            add_route_option(
+                journal,
+                RouteOption {
+                    account: account.into(),
+                    model: model.into(),
+                    local,
+                },
+            )
+            .expect("option");
+        }
+        withdraw_account(journal, "disabled", Withdrawal::Disabled).expect("disabled");
+        keep_route_job(
+            journal,
+            "route-1",
+            &RouteJob {
+                mode: "Active".into(),
+                level: "high".into(),
+                stage: "build".into(),
+                budget: Some(500),
+                estimate: 10,
+            },
+        )
+        .expect("route");
+    });
+    let (shell, cx) = window(cx, &first);
+    press(cx, "enter");
+    cx.simulate_resize(gpui::size(gpui::px(1440.), gpui::px(2400.)));
+    common::show_settings(&shell, cx, SettingsTab::Intelligence);
+    click(cx, "Claude placement: One at a time");
+    first.settle();
+    assert_eq!(
+        first.intelligence().provider_modes.get("Claude"),
+        Some(&true)
+    );
+    common::show_settings(&shell, cx, SettingsTab::Routing);
+    assert_seen(
+        cx,
+        &[
+            "Model: local-model",
+            "Account: Claude-team",
+            "Allowance: Known",
+            "Skipped: disabled",
+            "Waiting: No",
+        ],
+    );
+    click(cx, "Routing mode: Preview");
+    first.settle();
+    common::show_settings(&shell, cx, SettingsTab::Models);
+    assert_seen(
+        cx,
+        &[
+            "Model: baseline",
+            "Account: Codex-team",
+            "Allowance: Unknown",
+            "Preview: local-model · Claude-team",
+            "Tier: high · build",
+        ],
+    );
+    let before = first.models();
+    assert_eq!(before.routing_mode, 1);
+    assert_eq!(before.route, first.models().route);
+    assert!(
+        before
+            .tasks
+            .iter()
+            .all(|row| !row.model.is_empty() && !row.reasoning.is_empty())
+    );
+    click(cx, "Routing mode: Upstream");
+    first.settle();
+    assert_eq!(first.models().routing_mode, 2);
+    assert!(
+        first
+            .models()
+            .route
+            .iter()
+            .all(|(name, _)| name != "Preview")
+    );
+}
+
+#[gpui::test]
+fn live_devices_and_models_name_each_independent_hold(cx: &mut TestAppContext) {
+    use orbist_store::{Change, Record, Scope};
+    let folder = tempfile::tempdir().expect("temporary home");
+    let first = home(folder.path());
+    let (shell, cx) = window(cx, &first);
+    press(cx, "enter");
+    cx.simulate_resize(gpui::size(gpui::px(1440.), gpui::px(2400.)));
+    for (reason, constraint) in [
+        ("Offline. Reconnect the worker.", "Availability"),
+        ("The project folder is unavailable.", "Locality"),
+        ("no sign-in for this account", "Capability"),
+        ("Account exhausted. No eligible sibling.", "Quota"),
+        ("over budget", "Policy"),
+        ("All worker slots are reserved.", "Capacity"),
+    ] {
+        first.seed(move |engine| {
+            let run = desktop::Run {
+                task: "one".into(),
+                state: desktop::RunState::Failed,
+                detail: reason.into(),
+                account: String::new(),
+                provider: String::new(),
+                directory: Path::new("").into(),
+                started: 1,
+                ended: 2,
+            };
+            engine
+                .commit_with(
+                    None,
+                    &[Change::Put(Record {
+                        scope: Scope::Engine,
+                        key: "desktop/run/one".into(),
+                        value: serde_json::to_value(run).expect("run"),
+                        updated_at: 0,
+                    })],
+                )
+                .expect("hold");
+        });
+        common::show_settings(&shell, cx, SettingsTab::Devices);
+        assert_seen(cx, &[&format!("one · {constraint}: {reason}")]);
+        common::show_settings(&shell, cx, SettingsTab::Routing);
+        assert_seen(
+            cx,
+            &[
+                &format!("Constraint: {constraint}"),
+                &format!("Waiting: {reason}"),
+            ],
+        );
+    }
+}
+
+struct TestRecording(orbist_protocol::Capture);
+
+impl orbist_desktop::audio::local::Recording for TestRecording {
+    fn failed(&mut self) -> bool {
+        false
+    }
+    fn finish(self: Box<Self>, _: &Path) -> Result<orbist_protocol::Capture, &'static str> {
+        Ok(self.0)
+    }
+}
+
+#[gpui::test]
+fn recorded_ask_survives_restart(cx: &mut TestAppContext) {
+    use orbist_protocol::Capture;
+    let folder = tempfile::tempdir().expect("home");
+    {
+        let first = home(folder.path());
+        let (shell, cx) = window(cx, &first);
+        press(cx, "enter");
+        cx.update(|_, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.begin_recording(Err(orbist_desktop::audio::local::MIC_ERROR), cx);
+            });
+        });
+        assert_seen(cx, &[orbist_desktop::audio::local::MIC_ERROR]);
+        for (capture, abandon) in [
+            (Capture::Spoken("discard".into()), true),
+            (Capture::Silence, false),
+            (Capture::Spoken(" ".into()), false),
+            (
+                Capture::FailedTranscription {
+                    partial: "check".into(),
+                },
+                false,
+            ),
+            (Capture::Spoken("the notes".into()), false),
+        ] {
+            cx.update(|_, cx| {
+                shell.update(cx, |shell, cx| {
+                    shell.begin_recording(Ok(Box::new(TestRecording(capture))), cx);
+                });
+            });
+            cx.run_until_parked();
+            assert_seen(cx, &["Abandon recording, Alt+B", "Accept recording, Alt+M"]);
+            click(
+                cx,
+                if abandon {
+                    "Abandon recording, Alt+B"
+                } else {
+                    "Accept recording, Alt+M"
+                },
+            );
+            first.settle();
+            assert_eq!(asks(&first, NavigationTarget::Global), Vec::<String>::new());
+        }
+        assert_eq!(shell.read_with(cx, Shell::composer_text), "check the notes");
+        press(cx, "enter");
+        first.settle();
+        assert_eq!(asks(&first, NavigationTarget::Global), ["check the notes"]);
+        drop(shell);
+        cx.update(|window, _| window.remove_window());
+        cx.run_until_parked();
+    }
+    cx.run_until_parked();
+    assert_eq!(
+        asks(&home(folder.path()), NavigationTarget::Global),
+        ["check the notes"]
+    );
 }

@@ -14,7 +14,7 @@ use super::super::{
     Shell,
 };
 use super::{Head, act, card, divided, floating, item, outline, row, section, segmented, titled};
-use crate::flows::{Constraint, Enrollment, Pairing, Profile};
+use crate::flows::{Enrollment, Pairing, Profile};
 use crate::keys::keycap_for;
 use crate::pages::{Intent, PageState};
 use crate::sources::{Device, DeviceAction, DeviceBoard, Mate, PhoneInvite, TailscaleState};
@@ -762,6 +762,7 @@ fn standby(board: &DeviceBoard) -> AnyElement {
 }
 
 fn workload(board: &DeviceBoard, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Displays current placement constraints");
     let placement = &board.placement;
     let order = placement.order();
     let picked = order
@@ -788,8 +789,6 @@ fn workload(board: &DeviceBoard, cx: &mut Context<Shell>) -> AnyElement {
         board
             .refusals
             .iter()
-            .copied()
-            .map(Constraint::refusal)
             .map(|(route, reason)| fact(route, reason)),
     );
     divided(rows).into_any_element()

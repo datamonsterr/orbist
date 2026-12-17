@@ -36,7 +36,7 @@ pub mod service;
 mod settings;
 
 pub use cards::{CardCursor, CardProjection, SourceCursor};
-use link::{Link, Records, State};
+use link::{Link, State};
 use prefs::Prefs;
 
 const GLOBAL: &str = "global";
@@ -115,14 +115,21 @@ pub fn save_copy(folder: &Path, name: &str, into: &Path) -> Result<PathBuf, Stri
     }
 }
 
-fn restore(records: Records) -> Result<Coordinator, ReplicaError> {
+fn restore(link: &Link) -> Result<Coordinator, ReplicaError> {
+    orbist_trace::skip!("Restores the read-only desktop mirror with the service lease identity");
+    let (node_key, device_name) = link
+        .mirror()
+        .view
+        .as_ref()
+        .and_then(|view| view.fleet.home_device.clone())
+        .unwrap_or_else(|| (NodeKey("local".to_owned()), "This computer".to_owned()));
     let identity = PeerIdentity {
-        node_key: NodeKey("local".to_owned()),
+        node_key,
         tailnet_id: TailnetId("local".to_owned()),
-        device_name: "This computer".to_owned(),
+        device_name,
     };
     let address = SocketAddr::from(([127, 0, 0, 1], 0));
-    Coordinator::restore(identity, address, records)
+    Coordinator::restore(identity, address, link.records())
 }
 
 pub struct Home {
@@ -179,7 +186,7 @@ impl Home {
             .context("the saved desktop settings are unreadable")?
             .unwrap_or_default();
         let link = Link::new(start, folder.join("outbox.json"))?;
-        let coordinator = restore(link.records())?;
+        let coordinator = restore(&link)?;
         Ok(Rc::new(Self {
             link,
             folder: folder.to_owned(),
@@ -258,7 +265,8 @@ impl Home {
     }
 
     fn reload(&self) {
-        match restore(self.link.records()) {
+        orbist_trace::skip!("Rebuilds the read-only desktop mirror after service updates");
+        match restore(&self.link) {
             Ok(coordinator) => *self.coordinator.borrow_mut() = coordinator,
             Err(error) => eprintln!("Cannot read what the Orbist service holds: {error}"),
         }
@@ -656,16 +664,26 @@ impl LiveWorkspace {
                 copy_path,
             };
             let byline = format!("{key} · {}", mate.machine);
+            let mut route = None;
             for (_, row) in self
                 .projected_cards
                 .iter()
                 .filter(|(_, row)| row.task == key)
             {
-                if row.kind == CardKind::Outcome {
-                    cards.push(crew_card(&mate));
+                let mut card = if row.kind == CardKind::Outcome {
+                    crew_card(&mate)
                 } else {
-                    cards.push(cards::render(row, &mate.title, &byline));
-                }
+                    cards::render(row, &mate.title, &byline)
+                };
+                let details = route.get_or_insert_with(|| {
+                    desktop::route_details(&mut self.home.coordinator(), &key).unwrap_or_default()
+                });
+                card.facts.extend(
+                    details
+                        .iter()
+                        .map(|(name, value)| crate::card::fact(name, value)),
+                );
+                cards.push(card);
                 self.updates.insert(row.id.clone(), row.update.clone());
             }
             crew.push(mate);
@@ -766,7 +784,17 @@ impl Workspace for LiveWorkspace {
         })
     }
 
-    fn ask(&self, mate: &str, text: &str) -> bool {
+    fn voice_model(&self) -> Option<PathBuf> {
+        orbist_trace::skip!("Local model paths are private");
+        Some(self.home.folder.join("ggml-tiny.bin"))
+    }
+
+    fn capture(&self, mate: &str, capture: Capture) -> bool {
+        let text = match &capture {
+            Capture::Typed(text) | Capture::Spoken(text) => text.clone(),
+            Capture::Silence | Capture::FailedTranscription { .. } => String::new(),
+        };
+        let typed = matches!(capture, Capture::Typed(_));
         if self.store_recovery().is_some() {
             return false;
         }
@@ -786,9 +814,9 @@ impl Workspace for LiveWorkspace {
         let command = Command::Ask {
             request: RequestId(request_id.clone()),
             target,
-            capture: Capture::Typed(text.to_owned()),
+            capture,
         };
-        let draft = Some((mate.to_owned(), text.to_owned()));
+        let draft = (!text.is_empty()).then(|| (mate.to_owned(), text.clone()));
         let result = self.home.link.send(LocalRequest::Submit(command), draft);
         orbist_trace::event!(
             "desktop.ask",
@@ -796,7 +824,7 @@ impl Workspace for LiveWorkspace {
             "request": request_id,
             "remote": remote,
             "length": text.len(),
-            "text": (remote && result.is_ok()).then_some(text),
+            "text": (typed && remote && result.is_ok()).then_some(text),
             "ok": result.is_ok()
         );
         if let Err(error) = &result {

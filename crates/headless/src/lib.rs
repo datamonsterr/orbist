@@ -14,6 +14,8 @@ mod service;
 mod settings;
 mod staged;
 mod standalone;
+#[cfg(unix)]
+pub use local::socket::local_socket;
 mod status;
 pub use service::cloud::{Runtime as CloudRuntime, recovery::Unlocked as UnlockedRecovery};
 pub use standalone::dispatch;

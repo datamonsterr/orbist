@@ -849,11 +849,7 @@ impl Runtime {
         Ok(Reply::Identity(view.identity.clone()))
     }
 
-    fn set_sync(
-        &mut self,
-        view: &mut CloudView,
-        change: &Change<orbist_protocol::cloud::SyncPolicy>,
-    ) -> Result<Reply> {
+    fn set_sync(&mut self, view: &mut CloudView, change: &Change<PolicyChange>) -> Result<Reply> {
         orbist_trace::skip!("Updates sync policy without tracing secret recipient details");
         let policy = checked(view, change)?;
         if self

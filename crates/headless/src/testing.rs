@@ -242,7 +242,7 @@ pub fn prompt_hook(
 ) -> Option<serde_json::Value> {
     let event = crate::standalone::decode(harness, "UserPromptSubmit", input)?;
     let orbist_protocol::LocalReply::System1Hook(result) =
-        crate::system1::Deliveries::default().hook(home, data, &event)
+        crate::system1::Deliveries::default().hook_with(home, data, &event, true)
     else {
         return None;
     };

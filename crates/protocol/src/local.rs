@@ -424,6 +424,10 @@ mod card_kind {
         card_kind: Option<CardKind>,
     }
 
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "Serde passes fields by reference"
+    )]
     pub fn serialize<S: serde::Serializer>(
         kind: &CardKind,
         serializer: S,

@@ -39,7 +39,7 @@ def verified(repo, sha, platform):
         return False
     jobs = api(f"actions/runs/{run['id']}/attempts/{run['run_attempt']}/jobs")["jobs"]
     passed = {job["name"] for job in jobs if job["conclusion"] == "success"}
-    return ({"host", "device", "ios"} if platform == "ios" else {"android"}) <= passed
+    return ({"host", "device", "simulator", "ios"} if platform == "ios" else {"android"}) <= passed
 
 
 def main(platform):

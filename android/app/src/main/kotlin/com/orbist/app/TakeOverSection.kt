@@ -49,7 +49,7 @@ private sealed interface StandbyRead {
 }
 
 /**
- * Take over on Your computer while the home is out of reach (docs/devices.md, "Taking over from a phone"), the iPhone's
+ * Take over on Your computer while the home is out of reach (docs/product.md#i07, "Taking over from a phone"), the iPhone's
  * `PhoneTakeOverSection`. Each computer that keeps a copy is read live: when its copy is from, where the home stands as
  * it hears it, and every other copy with whether it may be newer, as its own window shows them. Take over asks once in
  * place, then the fingerprint, face or screen lock, and that computer takes over as its own window would; the phone then

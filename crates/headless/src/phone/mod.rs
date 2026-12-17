@@ -58,6 +58,8 @@ pub(crate) struct Phone {
     pub system: PhoneSystem,
     pub node: Option<String>,
     pub push: Option<PushRegistration>,
+    #[serde(default)]
+    pub approve_identity: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -280,6 +282,16 @@ pub(crate) fn remove(home: &mut Coordinator, pin: &str) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
+pub(crate) fn set_approver(home: &mut Coordinator, pin: &str, enabled: bool) -> Result<(), String> {
+    orbist_trace::event!("phone.set_approver", "enabled": enabled);
+    let mut known = phone(home, pin)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "unknown phone".to_owned())?;
+    known.approve_identity = enabled;
+    let record = put(format!("{DEVICES}{pin}"), &known).map_err(|e| e.to_string())?;
+    commit(home, &[record])
+}
+
 fn refusal(code: PhoneRefusal, reason: &(impl ToString + ?Sized)) -> PhoneReply {
     PhoneReply::Refused {
         code,
@@ -329,6 +341,7 @@ fn moves(home: &Coordinator) -> Result<Vec<PhoneMove>, ReplicaError> {
     let word = |value: serde_json::Value| value.as_str().map(ToOwned::to_owned);
     home.records(Scope::Moves)?
         .into_iter()
+        .filter(|record| !record.key.starts_with("task-move/"))
         .map(|record| {
             let held: HomeMove = serde_json::from_value(record.value)?;
             Ok(PhoneMove {
@@ -504,6 +517,10 @@ pub(crate) fn serve(
 ) -> PhoneReply {
     if !service.may_publish(home) {
         orbist_trace::event!("phone.reply_fenced");
+        let redirect = home.redirect();
+        if !redirect.is_empty() {
+            return request_refused(&orbist_fleet::SessionError::NotLeader { leader: redirect });
+        }
         return request_refused(&orbist_protocol::Refusal::StaleGeneration);
     }
     let mut known = match phone(home, pin) {

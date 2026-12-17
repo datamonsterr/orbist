@@ -10,6 +10,7 @@ mod provider;
 mod remote;
 mod secrets;
 mod wire;
+mod witness;
 pub use cloudflare::*;
 pub use docker::*;
 pub use http::*;
@@ -22,6 +23,7 @@ pub use provider::*;
 pub use secrets::*;
 use serde::{Deserialize, Serialize};
 pub use wire::*;
+pub use witness::*;
 
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, thiserror::Error, serde::Serialize, serde::Deserialize,

@@ -15,7 +15,8 @@ use serde::{Deserialize, Serialize};
 use subtle::ConstantTimeEq;
 
 use crate::{
-    ATTEMPT_WITHDRAWAL, CAPABILITIES, Durable, PROGRESS_STEPS, ReplicaError,
+    ATTEMPT_WITHDRAWAL, CAPABILITIES, Durable, HomeMove, MoveError, PROGRESS_STEPS, Project,
+    ReplicaError,
     persisted::{self, Member, OfferRecord},
 };
 
@@ -368,6 +369,96 @@ impl Coordinator {
         self.store
             .as_ref()
             .map_or((None, false), |store| store.copy_status())
+    }
+
+    #[must_use]
+    pub fn redirect(&self) -> String {
+        orbist_trace::skip!("Read-only successor redirect for the fleet view");
+        self.store
+            .as_ref()
+            .map_or_else(String::new, |store| store.redirect())
+    }
+
+    pub fn home_moves(&self) -> Result<Vec<HomeMove>, ReplicaError> {
+        orbist_trace::skip!("Read-only listing of stored home moves");
+        match self.store.as_deref() {
+            Some(store) => HomeMove::list(store),
+            None => Ok(Vec::new()),
+        }
+    }
+
+    pub fn start_home_move(
+        &mut self,
+        id: &str,
+        target: &str,
+        projects: &[Project],
+        now: u64,
+    ) -> Result<HomeMove, MoveError> {
+        orbist_trace::event!("coordinator.home_move_started", "id": id, "target": target);
+        let source = self.identity.device_name.clone();
+        match self.store.as_deref_mut() {
+            Some(store) => store.start_home_move(id, &source, target, projects, now),
+            None => Err(MoveError::Refused(
+                "home move requires durable storage".to_owned(),
+            )),
+        }
+    }
+
+    pub fn advance_home_move(
+        &mut self,
+        id: &str,
+        projects: &[Project],
+        now: u64,
+    ) -> Result<HomeMove, MoveError> {
+        orbist_trace::event!("coordinator.home_move_advanced", "id": id);
+        match self.store.as_deref_mut() {
+            Some(store) => store.advance_home_move(id, projects, now),
+            None => Err(MoveError::Refused(
+                "home move requires durable storage".to_owned(),
+            )),
+        }
+    }
+
+    pub fn cancel_home_move(&mut self, id: &str) -> Result<(), MoveError> {
+        orbist_trace::event!("coordinator.home_move_cancelled", "id": id);
+        match self.store.as_deref_mut() {
+            Some(store) => store.cancel_home_move(id),
+            None => Err(MoveError::Refused(
+                "home move requires durable storage".to_owned(),
+            )),
+        }
+    }
+
+    pub fn manual_takeover(&mut self, confirmed: bool) -> Result<u64, ReplicaError> {
+        orbist_trace::event!("coordinator.manual_takeover", "confirmed": confirmed);
+        match self.store.as_deref_mut() {
+            Some(store) => store.manual_takeover(confirmed),
+            None => Err(ReplicaError::NotLeader),
+        }
+    }
+
+    pub fn planned_takeover(&mut self, target: &str) -> Result<(), ReplicaError> {
+        orbist_trace::event!("coordinator.planned_takeover", "target": target);
+        match self.store.as_deref_mut() {
+            Some(store) => store.planned_takeover(target),
+            None => Err(ReplicaError::NotLeader),
+        }
+    }
+
+    pub fn appoint_standby(&mut self, node: &str) -> Result<(), ReplicaError> {
+        orbist_trace::event!("coordinator.standby_appointed", "node": node);
+        match self.store.as_deref_mut() {
+            Some(store) => store.appoint_standby(node),
+            None => Err(ReplicaError::NotLeader),
+        }
+    }
+
+    pub fn appoint_witness(&mut self, node: &str) -> Result<(), ReplicaError> {
+        orbist_trace::event!("coordinator.witness_appointed", "node": node);
+        match self.store.as_deref_mut() {
+            Some(store) => store.appoint_witness(node),
+            None => Err(ReplicaError::NotLeader),
+        }
     }
 
     #[must_use]

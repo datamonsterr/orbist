@@ -158,6 +158,21 @@ pub struct ElectionView {
     pub stale: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HomeMoveView {
+    pub id: String,
+    pub source: String,
+    pub target: String,
+    pub step: u8,
+    pub stage: String,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub receiver: Option<String>,
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<crate::ProgressStep>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StandbyView {
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -172,6 +187,8 @@ pub struct StandbyView {
     pub standby_behind: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub witness: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub witness_reachable: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub election: Option<ElectionView>,
     #[serde(default)]
@@ -197,6 +214,12 @@ pub struct View {
     pub devices: Vec<DeviceView>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub standby: Option<StandbyView>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home_move: Option<HomeMoveView>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub successor: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub takeover_id: Option<String>,
 }
 
 impl View {

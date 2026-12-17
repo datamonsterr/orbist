@@ -6196,6 +6196,7 @@ name = "orbist-fleet"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "orbist-cloud",
  "orbist-domain",
  "orbist-net",
  "orbist-protocol",

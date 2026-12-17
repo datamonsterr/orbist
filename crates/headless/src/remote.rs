@@ -402,7 +402,15 @@ fn allowed(role: Role, request: &LocalRequest) -> bool {
         | LocalRequest::ExportData { .. }
         | LocalRequest::PreviewRetain { .. }
         | LocalRequest::ConfirmRetain { .. }
-        | LocalRequest::ResetData { .. } => false,
+        | LocalRequest::ResetData { .. }
+        | LocalRequest::StartHomeMove { .. }
+        | LocalRequest::CancelHomeMove { .. }
+        | LocalRequest::RetryHomeMove { .. }
+        | LocalRequest::ManualTakeover { .. }
+        | LocalRequest::PlannedTakeover { .. }
+        | LocalRequest::AppointStandby { .. }
+        | LocalRequest::AppointWitness { .. }
+        | LocalRequest::SetPhoneApprover { .. } => false,
         _ => role.access() == Access::Work,
     }
 }
@@ -3462,6 +3470,53 @@ fn remote_roles_cannot_refresh_quota_or_access_local_routing() {
         ] {
             assert!(!allowed(role, &request), "{role:?} {request:?}");
             assert!(!allowed(role, &request.clone().keyed("nested".into())));
+        }
+    }
+}
+
+#[test]
+fn remote_roles_cannot_move_home_take_over_or_appoint_voters() {
+    let requests = [
+        LocalRequest::StartHomeMove {
+            target: "standby".into(),
+        },
+        LocalRequest::CancelHomeMove {
+            id: "move-1".into(),
+        },
+        LocalRequest::RetryHomeMove {
+            id: "move-1".into(),
+        },
+        LocalRequest::ManualTakeover { confirmed: true },
+        LocalRequest::PlannedTakeover {
+            target: "standby".into(),
+        },
+        LocalRequest::AppointStandby {
+            node: "standby".into(),
+        },
+        LocalRequest::AppointWitness {
+            node: "witness".into(),
+        },
+        LocalRequest::SetPhoneApprover {
+            pin: "mobile".into(),
+            enabled: true,
+        },
+    ];
+    for role in [
+        Role::Worker,
+        Role::Standby,
+        Role::Phone,
+        Role::Witness,
+        Role::Coordinator,
+    ] {
+        for request in &requests {
+            assert!(
+                !allowed(role, request),
+                "{role:?} must be refused {request:?}"
+            );
+            assert!(
+                !allowed(role, &request.clone().keyed("remote-key".into())),
+                "{role:?} must be refused keyed {request:?}"
+            );
         }
     }
 }

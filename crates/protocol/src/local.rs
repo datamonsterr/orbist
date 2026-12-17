@@ -282,6 +282,31 @@ pub enum LocalRequest {
     RemoveIntegration {
         name: String,
     },
+    StartHomeMove {
+        target: String,
+    },
+    CancelHomeMove {
+        id: String,
+    },
+    RetryHomeMove {
+        id: String,
+    },
+    ManualTakeover {
+        confirmed: bool,
+    },
+    PlannedTakeover {
+        target: String,
+    },
+    AppointStandby {
+        node: String,
+    },
+    AppointWitness {
+        node: String,
+    },
+    SetPhoneApprover {
+        pin: String,
+        enabled: bool,
+    },
     ExpireSession {
         task: String,
     },

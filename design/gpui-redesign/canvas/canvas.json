@@ -494,6 +494,14 @@
    "title": "Devices — Standby, witness and election",
    "page": "v1"
   },
+  "Set-HomeMove.dc.html": {
+   "x": 0,
+   "y": 2540,
+   "w": 880,
+   "h": 780,
+   "title": "Devices — Home move and manual takeover",
+   "page": "v1"
+  },
   "Mobile-Shell.dc.html": {
    "x": 0,
    "y": 0,
@@ -588,6 +596,7 @@
   "Crd-MachineSetup.dc.html",
   "Set-DeviceHealth.dc.html",
   "Set-Standby.dc.html",
+  "Set-HomeMove.dc.html",
   "Mobile-Shell.dc.html",
   "Mobile-Conversation.dc.html",
   "Mobile-Offline.dc.html",

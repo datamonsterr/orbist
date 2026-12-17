@@ -71,6 +71,7 @@ pub struct Replica {
     confirmed: Option<(u64, Instant)>,
     staging: Option<PathBuf>,
     election: Option<Election>,
+    witness_reachable: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -108,6 +109,7 @@ impl Replica {
             confirmed: None,
             staging: None,
             election: None,
+            witness_reachable: None,
         };
         replica.step(|_| ())?;
         Ok(replica)
@@ -220,10 +222,18 @@ impl Replica {
         let request = self.step(|node| node.campaign(floor))??;
         let mut votes = vec![request.candidate.clone()];
         let mut behind = false;
+        if let Some(witness) = self.node.topology().witness.as_deref()
+            && peers.iter().any(|peer| peer.id() == witness)
+        {
+            self.witness_reachable = Some(false);
+        }
         for peer in peers.iter() {
             let Some(Reply::Vote(reply)) = peer.call(Request::Vote(request.clone())) else {
                 continue;
             };
+            if self.node.topology().witness.as_deref() == Some(peer.id()) {
+                self.witness_reachable = Some(true);
+            }
             if !self.node.verified_reply(peer.id(), &reply) {
                 continue;
             }
@@ -312,7 +322,10 @@ impl Replica {
     fn send(&mut self, peers: &mut [impl Follower]) -> Result<(), ReplicaError> {
         for peer in peers {
             if let Some(mark) = self.node.watermark_for(peer.id()) {
-                let _reply = peer.call(Request::Watermark(mark));
+                let replied = matches!(peer.call(Request::Watermark(mark)), Some(Reply::Witnessed));
+                if self.node.topology().witness.as_deref() == Some(peer.id()) {
+                    self.witness_reachable = Some(replied);
+                }
                 continue;
             }
             let mut mismatches = 0;
@@ -498,9 +511,15 @@ impl Replica {
             standby,
             standby_behind,
             witness: topology.witness.clone(),
+            witness_reachable: topology.witness.as_ref().and(self.witness_reachable),
             election,
             contested: self.node.contested(),
         }
+    }
+
+    pub fn set_witness_reachable(&mut self, reachable: Option<bool>) {
+        orbist_trace::skip!("Records observed witness reachability for StandbyView");
+        self.witness_reachable = reachable;
     }
 
     fn persist(&mut self, applied: u64) -> Result<(), ReplicaError> {

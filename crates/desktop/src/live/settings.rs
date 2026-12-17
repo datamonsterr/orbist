@@ -472,6 +472,7 @@ fn live_standby(computer: &str, fleet: &orbist_protocol::fleet::View) -> Standby
             witness: None,
             election: None,
             remedy: None,
+            successor: fleet.successor.clone(),
         };
     };
     let active = if view.active.is_empty() {
@@ -499,7 +500,11 @@ fn live_standby(computer: &str, fleet: &orbist_protocol::fleet::View) -> Standby
     let witness = view
         .witness
         .as_ref()
-        .map(|name| format!("{name}, voting only"));
+        .map(|name| match view.witness_reachable {
+            Some(true) => format!("{name}, voting only (reachable)"),
+            Some(false) => format!("{name}, voting only (unreachable)"),
+            None => format!("{name}, voting only"),
+        });
     let quiet_failover = view.election.as_ref().is_some_and(|e| e.won)
         && fleet.authority.is_some()
         && !view.contested;
@@ -552,6 +557,7 @@ fn live_standby(computer: &str, fleet: &orbist_protocol::fleet::View) -> Standby
         witness,
         election,
         remedy,
+        successor: fleet.successor.clone(),
     }
 }
 
@@ -908,19 +914,48 @@ impl DeviceSource for Home {
                 Some((format!("{} · {constraint}", r.task), r.detail))
             })
             .collect();
+        let moving = fleet.home_move.as_ref().map(|mv| {
+            let percent = if mv.status == "completed" {
+                100
+            } else {
+                u8::try_from((u16::from(mv.step) * 100) / 6).unwrap_or(0)
+            };
+            (mv.target.clone(), percent)
+        });
+        let standby_info = live_standby(&self.computer, &fleet);
+        let mut mates = Vec::new();
+        if let Some(standby_name) = &standby_info.standby {
+            mates.push(Mate {
+                name: tr!("First mate").to_owned(),
+                computer: standby_name.clone(),
+                here: false,
+                action: tr!("Take over").to_owned(),
+            });
+        }
+        mates.push(Mate {
+            name: tr!("First mate").to_owned(),
+            computer: self.computer.clone(),
+            here: fleet.authority.is_some(),
+            action: if fleet.authority.is_some() {
+                tr!("Active").to_owned()
+            } else {
+                tr!("Take over").to_owned()
+            },
+        });
         DeviceBoard {
             requests,
             devices,
-            standby: live_standby(&self.computer, &fleet),
+            standby: standby_info,
             placement: Placement {
                 recommended: Workload::Balanced,
                 chosen: None,
             },
             configuration: Configuration::machine_default(&self.computer),
             enrollment: None,
-            moving: None,
+            moving,
+            home_move: fleet.home_move,
             refusals,
-            mates: Vec::new(),
+            mates,
             update: None,
             connections,
             tailscale,
@@ -930,7 +965,40 @@ impl DeviceSource for Home {
 
     fn set_preset(&self, _preset: Workload) {}
     fn set_enrollment(&self, _enrollment: Option<Enrollment>) {}
-    fn retry_move(&self) {}
+    fn retry_move(&self) {
+        orbist_trace::skip!("Forwards retry move to the local service, which records it");
+        let id = self.fleet().home_move.map(|mv| mv.id).unwrap_or_default();
+        report(
+            self.send(&LocalRequest::RetryHomeMove { id }),
+            "retry the home move",
+        );
+    }
+
+    fn cancel_home_move(&self, id: &str) {
+        orbist_trace::skip!("Forwards cancel move to the local service, which records it");
+        report(
+            self.send(&LocalRequest::CancelHomeMove { id: id.to_owned() }),
+            "cancel the home move",
+        );
+    }
+
+    fn take_over(&self, confirmed: bool) {
+        orbist_trace::skip!("Forwards manual takeover to the local service, which records it");
+        report(
+            self.send(&LocalRequest::ManualTakeover { confirmed }),
+            "take over as home",
+        );
+    }
+
+    fn planned_takeover(&self, target: &str) {
+        orbist_trace::skip!("Forwards planned takeover to the local service, which records it");
+        report(
+            self.send(&LocalRequest::PlannedTakeover {
+                target: target.to_owned(),
+            }),
+            "hand off to standby",
+        );
+    }
 
     fn device_action(&self, name: &str, action: DeviceAction) {
         orbist_trace::skip!("Forwards a device action to the local service, which records it");
@@ -986,6 +1054,24 @@ impl DeviceSource for Home {
                 report(
                     self.send(&LocalRequest::ChangeDeviceAddress { node, address }),
                     "change the device address",
+                );
+            }
+            DeviceAction::MoveHome => {
+                report(
+                    self.send(&LocalRequest::StartHomeMove { target: node }),
+                    "move home to the device",
+                );
+            }
+            DeviceAction::AppointStandby => {
+                report(
+                    self.send(&LocalRequest::AppointStandby { node }),
+                    "appoint the standby",
+                );
+            }
+            DeviceAction::AppointWitness => {
+                report(
+                    self.send(&LocalRequest::AppointWitness { node }),
+                    "appoint the witness",
                 );
             }
         }

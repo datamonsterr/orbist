@@ -8,7 +8,7 @@ use orbist_engine::{
     desktop::{self, Journal},
     execution, work,
 };
-use orbist_fleet::Coordinator;
+use orbist_fleet::{Coordinator, MoveStatus};
 use orbist_protocol::{
     AccountAction, DEVICE_CONTROL, DeviceControl, LocalReply, LocalRequest, NodeKey, ProjectEdit,
     RuleEdit,
@@ -325,6 +325,67 @@ fn change_device_address(home: &mut Coordinator, target: &str, address: &str) ->
     Ok(())
 }
 
+fn start_home_move(home: &mut Coordinator, target: &str) -> Outcome {
+    orbist_trace::skip!(
+        "Delegates to Coordinator::start_home_move which records fleet.home_move_started"
+    );
+    let target = desktop::fleet::resolve_member(home, target)
+        .map(|node| {
+            home.member_name(&node)
+                .filter(|name| !name.is_empty())
+                .unwrap_or(&node.0)
+                .to_owned()
+        })
+        .unwrap_or_else(|| target.to_owned());
+    let projects = desktop::fleet::home_move_projects(home).map_err(text)?;
+    let now = crate::view::millis();
+    let id = format!("move-{now}");
+    home.start_home_move(&id, &target, &projects, now)
+        .map(drop)
+        .map_err(text)
+}
+
+fn retry_home_move(home: &mut Coordinator, id: &str) -> Outcome {
+    orbist_trace::skip!("Delegates to Coordinator home move helpers which record the transition");
+    let moves = home.home_moves().map_err(text)?;
+    let prior = moves
+        .iter()
+        .find(|moving| moving.id == id)
+        .or_else(|| {
+            moves
+                .iter()
+                .rev()
+                .find(|moving| moving.status == MoveStatus::Cancelled)
+        })
+        .ok_or("no interrupted move to retry")?;
+    if prior.status == MoveStatus::Active {
+        let projects = desktop::fleet::home_move_projects(home).map_err(text)?;
+        return home
+            .advance_home_move(&prior.id, &projects, crate::view::millis())
+            .map(drop)
+            .map_err(text);
+    }
+    let target = prior.target.clone();
+    start_home_move(home, &target)
+}
+
+fn appoint_node(home: &mut Coordinator, node: &str, witness: bool) -> Outcome {
+    orbist_trace::skip!("Delegates to Coordinator appoint helpers which record the transition");
+    let resolved = desktop::fleet::resolve_member(home, node)
+        .map(|key| {
+            home.member_name(&key)
+                .filter(|name| !name.is_empty())
+                .unwrap_or(&key.0)
+                .to_owned()
+        })
+        .unwrap_or_else(|| node.to_owned());
+    if witness {
+        home.appoint_witness(&resolved).map_err(text)
+    } else {
+        home.appoint_standby(&resolved).map_err(text)
+    }
+}
+
 fn output(outcome: Result<Value, String>) -> LocalReply {
     orbist_trace::skip!("Reply formatting helper; callers already trace the request");
     outcome.map_or_else(|reason| LocalReply::Refused { reason }, LocalReply::Output)
@@ -504,6 +565,28 @@ pub(crate) fn answer(
             desktop::remove_integration(home, &name).map_err(text)
         }
         LocalRequest::Fleet(action) => desktop::fleet::apply(home, &action, crate::view::millis()),
+        LocalRequest::StartHomeMove { target } => start_home_move(home, &target),
+        LocalRequest::CancelHomeMove { id } => home.cancel_home_move(&id).map_err(text),
+        LocalRequest::RetryHomeMove { id } => retry_home_move(home, &id),
+        LocalRequest::ManualTakeover { confirmed } => {
+            home.manual_takeover(confirmed).map(drop).map_err(text)
+        }
+        LocalRequest::PlannedTakeover { target } => {
+            let resolved = desktop::fleet::resolve_member(home, &target)
+                .map(|key| {
+                    home.member_name(&key)
+                        .filter(|name| !name.is_empty())
+                        .unwrap_or(&key.0)
+                        .to_owned()
+                })
+                .unwrap_or(target);
+            home.planned_takeover(&resolved).map_err(text)
+        }
+        LocalRequest::AppointStandby { node } => appoint_node(home, &node, false),
+        LocalRequest::AppointWitness { node } => appoint_node(home, &node, true),
+        LocalRequest::SetPhoneApprover { pin, enabled } => {
+            crate::phone::set_approver(home, &pin, enabled)
+        }
         other => return work_request(home, data, other),
     };
     done.map_or_else(

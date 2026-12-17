@@ -41,6 +41,18 @@ impl MoveStep {
             Self::Startup => "starting on the new computer",
         }
     }
+
+    #[must_use]
+    pub fn index(self) -> u8 {
+        match self {
+            Self::Tasks => 0,
+            Self::Projects => 1,
+            Self::Files => 2,
+            Self::LiveCopy => 3,
+            Self::FinalCopy => 4,
+            Self::Startup => 5,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -49,6 +61,18 @@ pub enum StartupPhase {
     Installing,
     Cloning,
     Starting,
+}
+
+impl StartupPhase {
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Checking => "checking",
+            Self::Installing => "installing",
+            Self::Cloning => "cloning",
+            Self::Starting => "starting",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -97,12 +121,15 @@ pub struct HomeMove {
 
 impl HomeMove {
     pub fn start(
-        log: &mut impl Durable,
+        log: &mut (impl Durable + ?Sized),
         id: &str,
         source: &str,
         target: &str,
     ) -> Result<Self, MoveError> {
         for record in log.records(Scope::Moves)? {
+            if record.key.starts_with("task-move/") {
+                continue;
+            }
             let mut other: Self =
                 serde_json::from_value(record.value).map_err(ReplicaError::from)?;
             if other.status != MoveStatus::Active {
@@ -125,13 +152,25 @@ impl HomeMove {
         Ok(moving)
     }
 
-    pub fn load(log: &impl Durable, id: &str) -> Result<Option<Self>, ReplicaError> {
+    pub fn load(log: &(impl Durable + ?Sized), id: &str) -> Result<Option<Self>, ReplicaError> {
         find(log, Scope::Moves, id)
+    }
+
+    pub fn list(log: &(impl Durable + ?Sized)) -> Result<Vec<Self>, ReplicaError> {
+        orbist_trace::skip!("Read-only listing of stored home moves");
+        let mut moves = Vec::new();
+        for record in log.records(Scope::Moves)? {
+            if record.key.starts_with("task-move/") {
+                continue;
+            }
+            moves.push(serde_json::from_value(record.value).map_err(ReplicaError::from)?);
+        }
+        Ok(moves)
     }
 
     pub fn advance(
         &mut self,
-        log: &mut impl Durable,
+        log: &mut (impl Durable + ?Sized),
         step: MoveStep,
         receiver: Option<StartupPhase>,
     ) -> Result<(), MoveError> {
@@ -149,7 +188,7 @@ impl HomeMove {
         })
     }
 
-    pub fn complete(&mut self, log: &mut impl Durable) -> Result<(), MoveError> {
+    pub fn complete(&mut self, log: &mut (impl Durable + ?Sized)) -> Result<(), MoveError> {
         self.check_active()?;
         if self.step != MoveStep::Startup {
             return Err(MoveError::Backwards);
@@ -157,7 +196,7 @@ impl HomeMove {
         self.commit(log, |moving| moving.status = MoveStatus::Completed)
     }
 
-    pub fn cancel(&mut self, log: &mut impl Durable) -> Result<(), MoveError> {
+    pub fn cancel(&mut self, log: &mut (impl Durable + ?Sized)) -> Result<(), MoveError> {
         self.check_active()?;
         self.commit(log, |moving| moving.status = MoveStatus::Cancelled)
     }
@@ -244,7 +283,7 @@ impl HomeMove {
         }
     }
 
-    pub fn finish(&mut self, log: &mut impl Durable) -> Result<(), MoveError> {
+    pub fn finish(&mut self, log: &mut (impl Durable + ?Sized)) -> Result<(), MoveError> {
         for phase in [
             StartupPhase::Installing,
             StartupPhase::Cloning,
@@ -293,7 +332,7 @@ impl HomeMove {
 
     fn commit(
         &mut self,
-        log: &mut impl Durable,
+        log: &mut (impl Durable + ?Sized),
         change: impl FnOnce(&mut Self),
     ) -> Result<(), MoveError> {
         let mut next = self.clone();
@@ -303,7 +342,7 @@ impl HomeMove {
         Ok(())
     }
 
-    fn save(&self, log: &mut impl Durable) -> Result<(), ReplicaError> {
+    fn save(&self, log: &mut (impl Durable + ?Sized)) -> Result<(), ReplicaError> {
         log.record(&[put(Scope::Moves, &self.id, self, 0)?])
     }
 }

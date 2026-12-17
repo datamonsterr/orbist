@@ -151,6 +151,28 @@ impl Embedded {
         Ok((service, door))
     }
 
+    #[cfg(all(test, unix))]
+    pub(crate) fn start_with_phone_durable<S: Durable + 'static>(
+        directory: &Path,
+        programs: Programs,
+        whois: Whois,
+        relay: Option<Posting>,
+        store: S,
+    ) -> io::Result<(Self, SocketAddr)> {
+        orbist_trace::skip!("Starts test service with phone listener over custom durable storage");
+        let mut phones = Phones {
+            eager: true,
+            ..Phones::default()
+        };
+        phones.gate.whois = whois;
+        phones.gate.relay = relay;
+        phones.gate.announce = false;
+        let cloud = crate::CloudRuntime::open(directory)?;
+        let (service, door) = Self::launch_with(directory, programs, phones, cloud, store)?;
+        let door = door.ok_or_else(|| io::Error::other("no phone listener"))?;
+        Ok((service, door))
+    }
+
     fn launch(
         directory: &Path,
         programs: Programs,

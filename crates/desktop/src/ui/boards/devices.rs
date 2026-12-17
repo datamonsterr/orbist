@@ -56,31 +56,115 @@ fn banners(board: &DeviceBoard, cx: &mut Context<Shell>) -> Vec<AnyElement> {
         let text = tr!("An update waits on {computer}", computer = computer);
         banner("download", format!("{text}: {version}"), text, go)
     });
-    let moving = board.moving.as_ref().map(|(to, progress)| {
-        if *progress >= 100 {
-            let spoken = tr!("Move to {to}: arrived", to = to);
-            banner("check", spoken.clone(), spoken, div().into_any_element())
-        } else {
-            let spoken = tr!(
-                "Move to {to}: sending files, {progress}%, stalled",
-                to = to,
-                progress = progress
-            );
-            let retry = outline(
-                tr!("Move to {to}: Retry the move", to = to),
+    let moving = if let Some(mv) = &board.home_move {
+        let aside = if mv.status == "cancelled" {
+            outline(
+                tr!("Move to {to}: Retry the move", to = mv.target),
                 tr!("Retry the move"),
                 Intent::RetryMove,
                 cx,
             )
-            .into_any_element();
-            banner("alert", spoken.clone(), spoken, retry)
+            .into_any_element()
+        } else if mv.status == "active" {
+            outline(
+                tr!("Cancel move"),
+                tr!("Cancel move"),
+                Intent::CancelHomeMove(mv.id.clone()),
+                cx,
+            )
+            .into_any_element()
+        } else {
+            div().into_any_element()
+        };
+        let glyph = match mv.status.as_str() {
+            "completed" => "check",
+            "cancelled" => "alert",
+            _ => "refresh",
+        };
+        let header = format!("{} — {}", mv.text, mv.stage);
+        let mut details = div().flex().flex_col().gap(px(4.0)).child(
+            row(header.clone())
+                .min_h(px(36.0))
+                .child(icon(glyph, 15.0, theme::ember()))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(150.0))
+                        .text_size(size_of(13.0))
+                        .child(header),
+                )
+                .child(aside),
+        );
+        if !mv.steps.is_empty() {
+            for (index, step) in mv.steps.iter().enumerate() {
+                let marker = if step.done {
+                    "check"
+                } else if index == usize::from(mv.step) && mv.status == "active" {
+                    "refresh"
+                } else {
+                    "circle"
+                };
+                let color = if step.done {
+                    theme::accent()
+                } else if index == usize::from(mv.step) && mv.status == "active" {
+                    theme::ember()
+                } else {
+                    theme::quiet()
+                };
+                let label = format!("{}. {}", index + 1, step.name);
+                details = details.child(
+                    row(label.clone())
+                        .min_h(px(24.0))
+                        .child(icon(marker, 12.0, color))
+                        .child(div().text_size(size_of(12.5)).child(label)),
+                );
+            }
         }
-    });
+        if let Some(phase) = &mv.receiver {
+            let line = tr!("Receiver: {phase}", phase = phase);
+            details = details.child(
+                row(line.clone())
+                    .min_h(px(24.0))
+                    .child(mono(line, 12.0).text_color(theme::quiet())),
+            );
+        }
+        Some(card().child(details).into_any_element())
+    } else {
+        board.moving.as_ref().map(|(to, progress)| {
+            if *progress >= 100 {
+                let spoken = tr!("Move to {to}: arrived", to = to);
+                banner("check", spoken.clone(), spoken, div().into_any_element())
+            } else {
+                let spoken = tr!(
+                    "Move to {to}: sending files, {progress}%, stalled",
+                    to = to,
+                    progress = progress
+                );
+                let retry = outline(
+                    tr!("Move to {to}: Retry the move", to = to),
+                    tr!("Retry the move"),
+                    Intent::RetryMove,
+                    cx,
+                )
+                .into_any_element();
+                banner("alert", spoken.clone(), spoken, retry)
+            }
+        })
+    };
     update.into_iter().chain(moving).collect()
 }
 
 fn mates(mates: &[Mate], cx: &mut Context<Shell>) -> AnyElement {
     divided(mates.iter().map(|mate| {
+        let intent = if mate.action == tr!("Take over") {
+            if mate.here {
+                Intent::PromptTakeover
+            } else {
+                Intent::PlannedTakeover(mate.computer.clone())
+            }
+        } else {
+            Intent::Ask(format!("{} {}", mate.action, mate.name))
+        };
         row(format!("{}: {}", mate.name, mate.computer))
             .child(icon(
                 "brand",
@@ -98,7 +182,7 @@ fn mates(mates: &[Mate], cx: &mut Context<Shell>) -> AnyElement {
             .child(outline(
                 format!("{}: {}", mate.name, mate.action),
                 mate.action.clone(),
-                Intent::Ask(format!("{} {}", mate.action, mate.name)),
+                intent,
                 cx,
             ))
             .into_any_element()
@@ -292,10 +376,35 @@ fn device_menu(device: &Device, fleet: &View, cx: &mut Context<Shell>) -> AnyEle
             ),
             ("pencil", tr!("Rename"), edit(tr!("Rename"))),
             ("globe", tr!("Change address"), edit(tr!("Change address"))),
+            (
+                "arrow-right",
+                tr!("Move home here"),
+                act_on(DeviceAction::MoveHome),
+            ),
+            (
+                "shield",
+                tr!("Appoint standby"),
+                act_on(DeviceAction::AppointStandby),
+            ),
+            (
+                "eye",
+                tr!("Appoint witness"),
+                act_on(DeviceAction::AppointWitness),
+            ),
             remove,
         ]
         .into_iter()
-        .filter(|(_, entry, _)| !phone || *entry == tr!("Remove"))
+        .filter(|(_, entry, _)| {
+            if phone {
+                return *entry == tr!("Remove");
+            }
+            if device.role == tr!("Home") {
+                return *entry != tr!("Move home here")
+                    && *entry != tr!("Appoint standby")
+                    && *entry != tr!("Appoint witness");
+            }
+            true
+        })
         .map(|(glyph, entry, intent)| {
             let controlled = entry == tr!("Update app") || entry == tr!("Restart Orbist");
             let restart_only = entry == tr!("Restart Orbist")
@@ -744,19 +853,79 @@ fn fact(name: &str, value: &str) -> AnyElement {
         .into_any_element()
 }
 
-fn standby(board: &DeviceBoard) -> AnyElement {
+fn standby(board: &DeviceBoard, state: &PageState, cx: &mut Context<Shell>) -> AnyElement {
     let standby = &board.standby;
     let mut rows = vec![
         fact(tr!("Active"), &standby.active),
         fact(tr!("Last checkpoint"), &standby.checkpoint),
     ];
     for (name, value) in [
+        (tr!("Following successor"), &standby.successor),
         (tr!("Standby gap"), &standby.gap),
         (tr!("Witness"), &standby.witness),
         (tr!("Election"), &standby.election),
         (tr!("Remedy"), &standby.remedy),
     ] {
         rows.extend(value.as_ref().map(|value| fact(name, value)));
+    }
+    if state.confirming_takeover {
+        rows.push(
+            row(tr!("Confirm takeover of the active home on this standby?"))
+                .min_h(px(36.0))
+                .child(
+                    div()
+                        .flex_1()
+                        .text_size(size_of(13.0))
+                        .child(tr!("Confirm takeover of the active home on this standby?")),
+                )
+                .child(outline(
+                    tr!("Cancel"),
+                    tr!("Cancel"),
+                    Intent::CancelTakeover,
+                    cx,
+                ))
+                .child(
+                    outline(
+                        tr!("Confirm take over"),
+                        tr!("Confirm take over"),
+                        Intent::ConfirmTakeover,
+                        cx,
+                    )
+                    .text_color(theme::lava()),
+                )
+                .into_any_element(),
+        );
+    } else if standby.standby.is_some()
+        || standby.successor.is_some()
+        || standby.active != "this computer"
+    {
+        let button = if let Some(target) = standby
+            .standby
+            .as_ref()
+            .filter(|_| standby.active == "this computer")
+        {
+            let spoken = tr!("Hand off to {target}", target = target);
+            outline(
+                spoken.clone(),
+                spoken,
+                Intent::PlannedTakeover(target.clone()),
+                cx,
+            )
+        } else {
+            outline(
+                tr!("Take over"),
+                tr!("Take over"),
+                Intent::PromptTakeover,
+                cx,
+            )
+        };
+        rows.push(
+            row(tr!("Take over"))
+                .min_h(px(36.0))
+                .child(div().flex_1())
+                .child(button)
+                .into_any_element(),
+        );
     }
     divided(rows).into_any_element()
 }
@@ -891,7 +1060,7 @@ pub fn view(
         tr!("Tailscale on this computer"),
         tailscale(&board.tailscale),
     ));
-    body.push(section(tr!("Standby"), standby(&board)));
+    body.push(section(tr!("Standby"), standby(&board, state, cx)));
     body.push(section(
         tr!("How much work this computer takes"),
         workload(&board, cx),

@@ -130,6 +130,9 @@ pub enum DeviceAction {
     Restart,
     Rename(String),
     ChangeAddress(String),
+    MoveHome,
+    AppointStandby,
+    AppointWitness,
     Remove,
 }
 
@@ -141,6 +144,7 @@ pub struct Standby {
     pub witness: Option<String>,
     pub election: Option<String>,
     pub remedy: Option<String>,
+    pub successor: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -162,6 +166,7 @@ pub struct DeviceBoard {
     pub enrollment: Option<Enrollment>,
     pub moving: Option<(String, u8)>,
     pub refusals: Vec<(String, String)>,
+    pub home_move: Option<orbist_protocol::fleet::HomeMoveView>,
     pub mates: Vec<Mate>,
     pub update: Option<(String, String)>,
     pub connections: Vec<(String, String)>,
@@ -195,6 +200,9 @@ pub trait DeviceSource {
     fn set_preset(&self, preset: Workload);
     fn set_enrollment(&self, enrollment: Option<Enrollment>);
     fn retry_move(&self);
+    fn cancel_home_move(&self, _id: &str) {}
+    fn take_over(&self, _confirmed: bool) {}
+    fn planned_takeover(&self, _target: &str) {}
     fn device_action(&self, name: &str, action: DeviceAction);
     fn end_connection(&self, address: &str);
     fn decide_desktop(&self, request: &orbist_protocol::DesktopRequest, allow: bool);

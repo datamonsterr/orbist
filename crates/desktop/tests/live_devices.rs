@@ -484,3 +484,209 @@ fn live_standby_shows_blocked_election_and_goes_quiet_after_failover(cx: &mut Te
     );
     assert!(!seen(cx, "Election: blocked: only one vote is reachable"));
 }
+
+#[gpui::test]
+fn live_home_move_mid_move_reopen_fallback_cancel_retry_and_takeover(cx: &mut TestAppContext) {
+    use orbist_headless::testing::Embedded;
+    use orbist_protocol::HomeMoveView;
+
+    // Older peer fallback: missing `receiver` and `phases` still deserializes into stage/text view.
+    let older_peer_move: HomeMoveView = serde_json::from_str(
+        r#"{"id":"mv-legacy","source":"home","target":"studio","step":3,"stage":"Copying files","text":"Step 3 of 6","status":"active"}"#,
+    )
+    .expect("deserialize older-peer HomeMoveView without receiver");
+    assert_eq!(older_peer_move.receiver, None);
+    assert!(older_peer_move.phases.is_empty());
+
+    let folder = tempfile::tempdir().expect("temp folder");
+    let topology = Topology {
+        data_voters: vec!["home".to_owned(), "standby".to_owned()],
+        witness: Some("cloud-witness".to_owned()),
+    };
+    let home_link = Link::new(
+        Replica::open(
+            "home",
+            Store::open(&folder.path().join("home-replica.redb")).unwrap(),
+            topology.clone(),
+        )
+        .unwrap(),
+    );
+    let standby_link = Link::new(
+        Replica::open(
+            "standby",
+            Store::open(&folder.path().join("standby-replica.redb")).unwrap(),
+            topology.clone(),
+        )
+        .unwrap(),
+    );
+    let witness_link = Link::new(
+        Replica::open(
+            "cloud-witness",
+            Store::open(&folder.path().join("witness-replica.redb")).unwrap(),
+            topology,
+        )
+        .unwrap(),
+    );
+    home_link
+        .lock()
+        .submit(&[], &mut [standby_link.clone(), witness_link.clone()])
+        .expect("replicate initial commit");
+
+    let home_dir = folder.path().join("home-service");
+    let home_service = Embedded::start_durable(
+        &home_dir,
+        Programs::none(),
+        Replicated::new(
+            home_link.clone(),
+            vec![standby_link.clone(), witness_link.clone()],
+        ),
+    )
+    .expect("start primary service");
+    home_service
+        .run(|coordinator| {
+            coordinator
+                .start_home_move("mv-1", "standby", &[], 100)
+                .expect("start home move");
+            coordinator
+                .advance_home_move("mv-1", &[], 101)
+                .expect("advance home move");
+        })
+        .expect("seed active move");
+
+    let live_home = Home::connect(&home_dir, &home_dir).expect("connect to primary service");
+    let (shell, cx) = window(cx, &live_home);
+    press(cx, "enter");
+    show_settings(&shell, cx, SettingsTab::Devices);
+
+    let board = live_home.devices();
+    let mv = board
+        .home_move
+        .as_ref()
+        .expect("recovered active home move");
+    assert_eq!(mv.id, "mv-1");
+    assert_eq!(mv.target, "standby");
+    assert!(mv.step >= 2);
+    assert_seen(cx, &["Cancel move"]);
+
+    // Cancelling via the live UI button leaves the source home intact and offers Retry.
+    click(cx, "Cancel move");
+    cx.run_until_parked();
+    let cancelled = live_home.devices();
+    assert_eq!(
+        cancelled.home_move.as_ref().map(|m| m.status.as_str()),
+        Some("cancelled")
+    );
+    assert_seen(cx, &["Move to standby: Retry the move"]);
+    drop(home_service);
+
+    // Standby requires confirmation before taking over and fences the returning old home.
+    let standby_dir = folder.path().join("standby-service");
+    let standby_service = Embedded::start_durable(
+        &standby_dir,
+        Programs::none(),
+        Replicated::new(
+            standby_link.clone(),
+            vec![home_link.clone(), witness_link.clone()],
+        ),
+    )
+    .expect("start standby service");
+    standby_service
+        .run(|coordinator| {
+            assert!(
+                coordinator.manual_takeover(false).is_err(),
+                "unconfirmed manual takeover must be refused"
+            );
+        })
+        .expect("verify unconfirmed refusal");
+
+    let live_standby =
+        Home::connect(&standby_dir, &standby_dir).expect("connect to standby service");
+    let (standby_shell, standby_cx) = window(cx, &live_standby);
+    press(standby_cx, "enter");
+    show_settings(&standby_shell, standby_cx, SettingsTab::Devices);
+    click(standby_cx, "Take over");
+    assert_seen(
+        standby_cx,
+        &[
+            "Confirm takeover of the active home on this standby?",
+            "Confirm take over",
+        ],
+    );
+    click(standby_cx, "Confirm take over");
+    standby_cx.run_until_parked();
+
+    assert!(
+        standby_link.lock().authority().is_some(),
+        "confirmed manual takeover must promote standby"
+    );
+    assert!(
+        home_link.lock().authority().is_none(),
+        "standby takeover must fence returning old home"
+    );
+}
+
+#[gpui::test]
+fn live_standby_panel_shows_witness_reachable_and_unreachable(cx: &mut TestAppContext) {
+    use orbist_headless::testing::Embedded;
+
+    let folder = tempfile::tempdir().expect("temp folder");
+    let topology = Topology {
+        data_voters: vec!["home".to_owned(), "standby".to_owned()],
+        witness: Some("cloud-witness".to_owned()),
+    };
+    let home_link = Link::new(
+        Replica::open(
+            "home",
+            Store::open(&folder.path().join("home-replica.redb")).unwrap(),
+            topology.clone(),
+        )
+        .unwrap(),
+    );
+    let standby_link = Link::new(
+        Replica::open(
+            "standby",
+            Store::open(&folder.path().join("standby-replica.redb")).unwrap(),
+            topology.clone(),
+        )
+        .unwrap(),
+    );
+    let provider = std::sync::Arc::new(
+        orbist_cloud::FakeProvider::managed("cloud-witness").expect("fake witness provider"),
+    );
+    let witness_follower =
+        orbist_fleet::SharedWitness::new("ws-live", "cloud-witness", &topology, provider.clone());
+    // Start with offline witness so `standby` campaign records `witness_reachable = Some(false)`.
+    provider.set_offline(true);
+    {
+        let mut init_peers: Vec<&dyn orbist_fleet::Follower> =
+            vec![&standby_link, &witness_follower];
+        home_link
+            .lock()
+            .submit(&[], &mut init_peers)
+            .expect("replicate initial state");
+    }
+    let _ = standby_link
+        .lock()
+        .campaign(&mut [&witness_follower as &dyn orbist_fleet::Follower]);
+
+    let standby_dir = folder.path().join("standby-witness-view");
+    let standby_service = Embedded::start_durable(
+        &standby_dir,
+        Programs::none(),
+        Replicated::new(standby_link.clone(), vec![]),
+    )
+    .expect("start standby service");
+
+    let live = Home::connect(&standby_dir, &standby_dir).expect("connect to standby");
+    let (shell, cx) = window(cx, &live);
+    press(cx, "enter");
+    show_settings(&shell, cx, SettingsTab::Devices);
+    assert_seen(cx, &["Witness: cloud-witness, voting only (unreachable)"]);
+
+    // When witness reachability is confirmed, Settings -> Devices reflects `(reachable)`.
+    standby_link.lock().set_witness_reachable(Some(true));
+    show_settings(&shell, cx, SettingsTab::General);
+    show_settings(&shell, cx, SettingsTab::Devices);
+    assert_seen(cx, &["Witness: cloud-witness, voting only (reachable)"]);
+    drop(standby_service);
+}

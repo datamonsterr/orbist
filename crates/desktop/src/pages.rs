@@ -97,6 +97,11 @@ pub enum Intent {
     CancelPairing,
     Revoke,
     RetryMove,
+    CancelHomeMove(String),
+    PromptTakeover,
+    ConfirmTakeover,
+    CancelTakeover,
+    PlannedTakeover(String),
     Device(String, DeviceAction),
     RenameDevice(String, gpui::Entity<gpui_component::input::InputState>),
     AddressDevice(String, gpui::Entity<gpui_component::input::InputState>),
@@ -183,6 +188,7 @@ pub struct PageState {
     pub observe: Observe,
     pub menu: Option<String>,
     pub confirming_retry: bool,
+    pub confirming_takeover: bool,
     pub recovery_guide: bool,
     pub destructive: Option<DestructivePrompt>,
     pub usage: UsageView,
@@ -243,6 +249,7 @@ impl Default for PageState {
             observe: Observe::default(),
             menu: None,
             confirming_retry: false,
+            confirming_takeover: false,
             recovery_guide: false,
             destructive: None,
             usage: UsageView::default(),
@@ -483,6 +490,17 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         | Intent::ShowCommand(..)
         | Intent::ShowActions(..) => view(intent, state),
         Intent::RetryMove => sources.retry_move(),
+        Intent::CancelHomeMove(id) => sources.cancel_home_move(id),
+        Intent::PromptTakeover => state.confirming_takeover = true,
+        Intent::CancelTakeover => state.confirming_takeover = false,
+        Intent::ConfirmTakeover => {
+            state.confirming_takeover = false;
+            sources.take_over(true);
+        }
+        Intent::PlannedTakeover(target) => {
+            state.confirming_takeover = false;
+            sources.planned_takeover(target);
+        }
         Intent::Device(name, action) => sources.device_action(name, action.clone()),
         Intent::EndConnection(address) => sources.end_connection(address),
         Intent::ProviderMode(provider, one_active) => {

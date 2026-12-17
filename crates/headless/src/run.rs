@@ -505,7 +505,9 @@ fn open_replica<T: Transport>(
         witness: None,
     };
     let name = &transport.local_identity().device_name;
-    Ok(Link::new(Replica::open(name, store, topology)?))
+    let mut replica = Replica::open(name, store, topology)?;
+    replica.accept_moves_into(directory.join("staging"));
+    Ok(Link::new(replica))
 }
 
 fn remotes<T>(relay: &Relay, transport: &Arc<T>, peers: &[Peer]) -> Vec<Remote<T>> {
@@ -772,7 +774,7 @@ where
                 serve_replica(Arc::clone(&transport), replica.clone(), admitted(&others));
             tokio::select! {
                 () = replication => return Ok(()),
-                term = elected(&replica, &mut calls) => term,
+                term = elected(Arc::clone(&transport), &relay, &replica, &others, &mut calls) => term,
             }
         };
         orbist_trace::event!("fleet.leading", "generation": term);
@@ -808,16 +810,90 @@ where
     }
 }
 
-async fn elected(replica: &Link, calls: &mut tokio::sync::mpsc::Receiver<local::Call>) -> u64 {
+async fn elected<T: Transport>(
+    transport: Arc<T>,
+    relay: &Relay,
+    replica: &Link,
+    others: &[Peer],
+    calls: &mut tokio::sync::mpsc::Receiver<local::Call>,
+) -> u64 {
+    orbist_trace::skip!(
+        "Follower control loop handling status views and explicit confirmed takeover"
+    );
     loop {
         if let Some(term) = replica.lock().authority() {
             return term;
         }
         tokio::select! {
             () = tokio::time::sleep(ELECTION_POLL) => {}
-            Some((_, reply, _)) = calls.recv() => {
-                let reason = SessionError::NotLeader { leader: replica.lock().redirect().to_owned() }.to_string();
-                reply.send(LocalReply::Refused { reason }).ok();
+            Some((request, reply, _)) = calls.recv() => {
+                let inner = match request {
+                    LocalRequest::Keyed { request, .. } => *request,
+                    other => other,
+                };
+                match inner {
+                    LocalRequest::View => {
+                        let view_reply = Coordinator::restore(
+                            transport.local_identity().clone(),
+                            transport.local_address(),
+                            Replicated::new(replica.clone(), Vec::<Link>::new()),
+                        )
+                        .and_then(|mut follower_home| view::read(&mut follower_home))
+                        .map_or_else(
+                            |error| LocalReply::Refused { reason: error.to_string() },
+                            |view| LocalReply::View(Box::new(view)),
+                        );
+                        reply.send(view_reply).ok();
+                    }
+                    LocalRequest::ManualTakeover { confirmed } => {
+                        if !confirmed {
+                            reply
+                                .send(LocalReply::Refused {
+                                    reason: orbist_fleet::ReplicaError::Unconfirmed.to_string(),
+                                })
+                                .ok();
+                            continue;
+                        }
+                        let generation = replica.lock().generation().saturating_add(1);
+                        let peers = others
+                            .iter()
+                            .map(|peer| {
+                                Remote::new(
+                                    relay.clone(),
+                                    Arc::clone(&transport),
+                                    peer.name.clone(),
+                                    peer.address,
+                                    REPLICATION_DEADLINE,
+                                )
+                            })
+                            .collect::<Vec<_>>();
+                        let fence = peers.into_iter().find_map(|peer| {
+                            match peer.call(orbist_fleet::Request::Fence { generation }) {
+                                Some(orbist_fleet::Reply::Fenced(Some(receipt))) => {
+                                    Some(orbist_fleet::Fence::Receipt(receipt))
+                                }
+                                _ => None,
+                            }
+                        });
+                        let result = replica.lock().take_over(
+                            orbist_fleet::Takeover::Manual { confirmed: true },
+                            fence.as_ref(),
+                        );
+                        match result {
+                            Ok(term) => {
+                                reply.send(LocalReply::Done).ok();
+                                return term;
+                            }
+                            Err(error) => {
+                                reply.send(LocalReply::Refused { reason: error.to_string() }).ok();
+                            }
+                        }
+                    }
+                    _ => {
+                        let reason = SessionError::NotLeader { leader: replica.lock().redirect().to_owned() }.to_string();
+                        reply.send(LocalReply::Refused { reason }).ok();
+                    }
+                }
             }
         }
     }

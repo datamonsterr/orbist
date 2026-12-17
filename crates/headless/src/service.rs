@@ -228,7 +228,12 @@ impl Service {
                 if self.may_publish(home) || (self.term.is_none() && read_only) {
                     answer
                 } else {
-                    refused(&Refusal::StaleGeneration)
+                    let redirect = home.redirect();
+                    if redirect.is_empty() {
+                        refused(&Refusal::StaleGeneration)
+                    } else {
+                        refused(&orbist_fleet::SessionError::NotLeader { leader: redirect })
+                    }
                 },
             )
             .ok();
@@ -317,6 +322,7 @@ impl Service {
         self.cloud.auto_sync(home);
         self.sign_ins.settle(home);
         self.forges.settle(home);
+        self.advance_home_moves(home);
         self.poll_quota(home);
         self.refresh(home);
     }
@@ -375,6 +381,37 @@ impl Service {
         apply_quota_results(home, results, view::millis());
         self.quota_polled = Some(Instant::now());
         LocalReply::Done
+    }
+
+    fn advance_home_moves(&mut self, home: &mut Coordinator) {
+        orbist_trace::skip!(
+            "Periodic home move advancement; individual transitions trace in Coordinator"
+        );
+        let Ok(moves) = home.home_moves() else {
+            return;
+        };
+        let local_name = home.identity().device_name.clone();
+        let now = view::millis();
+        for mut moving in moves {
+            if moving.status != orbist_fleet::MoveStatus::Active {
+                continue;
+            }
+            if moving.target == local_name
+                && moving.step == orbist_fleet::MoveStep::Startup
+                && home.authority_generation().is_some()
+            {
+                if let Err(error) = moving.finish(home) {
+                    orbist_trace::event!("fleet.home_move_finish_failed");
+                    eprintln!("cannot finish home move: {error}");
+                }
+            } else if moving.source == local_name && home.authority_generation().is_some() {
+                let projects = desktop::fleet::home_move_projects(home).unwrap_or_default();
+                if let Err(error) = home.advance_home_move(&moving.id, &projects, now) {
+                    orbist_trace::event!("fleet.home_move_step_failed");
+                    eprintln!("home move interrupted: {error}");
+                }
+            }
+        }
     }
 
     fn refresh(&mut self, home: &mut Coordinator) {

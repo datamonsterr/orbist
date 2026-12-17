@@ -364,4 +364,25 @@ pub struct CloudView {
     pub inventory: InventoryView,
     pub sessions: Vec<SessionView>,
     pub health: Vec<HealthView>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub challenges: Vec<ChallengeView>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub devices: Vec<CloudDeviceView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChallengeView {
+    pub id: Id,
+    pub device: Id,
+    pub target: String,
+    pub role: String,
+    pub expires: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CloudDeviceView {
+    pub id: Id,
+    pub name: String,
 }

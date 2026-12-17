@@ -2309,3 +2309,142 @@ fn re_elected_home_publishes_only_through_a_service_started_for_its_new_term() {
         LocalReply::Refused { .. }
     ));
 }
+
+#[tokio::test]
+async fn standby_phone_route_checks_auth_offer_and_idempotent_takeover() {
+    use futures_util::{SinkExt as _, StreamExt as _};
+    use tokio_tungstenite::tungstenite::Message;
+
+    async fn ask_phone(ws: &mut Socket, id: u64, channel: &str, args: Value) -> Value {
+        ws.send(Message::text(
+            json!({"t": "ask", "id": id, "channel": channel, "args": args}).to_string(),
+        ))
+        .await
+        .unwrap();
+        let reply = tokio::time::timeout(Duration::from_secs(10), ws.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        serde_json::from_str(reply.to_text().unwrap()).unwrap()
+    }
+
+    // 1. Unpaired device cannot upgrade `/phone`; paired phone gets `in-reach` offer & active refusal.
+    let home = Home::start(None);
+    let (pin, code) = home.link().await;
+    let rogue = Handset::new();
+    let rogue_err = tokio_tungstenite::client_async(
+        format!("wss://{}/phone", home.address),
+        rogue.dial(home.address, &pin).await.unwrap(),
+    )
+    .await
+    .expect_err("unpaired phone must be rejected on /phone");
+    assert!(
+        rogue_err.to_string().contains("403"),
+        "expected HTTP 403 on unpaired /phone upgrade: {rogue_err}"
+    );
+
+    let paired_handset = Handset::new();
+    let paired_reply = paired_handset
+        .pair(home.address, &pin, &code)
+        .await
+        .unwrap();
+    assert!(paired_reply.starts_with("HTTP/1.1 201"));
+    let (mut phone_ws, _) = tokio_tungstenite::client_async(
+        format!("wss://{}/phone", home.address),
+        paired_handset.dial(home.address, &pin).await.unwrap(),
+    )
+    .await
+    .expect("paired phone connects to /phone");
+    let offer = ask_phone(&mut phone_ws, 1, "inf:standby:offer", json!([])).await;
+    assert_eq!(offer["t"], "answer");
+    assert_eq!(offer["value"]["home"]["contact"], "in-reach");
+    let refused = ask_phone(
+        &mut phone_ws,
+        2,
+        "inf:standby:take-over",
+        json!([{"id": "takeover-active-1"}]),
+    )
+    .await;
+    assert_eq!(refused["value"]["state"], "refused");
+    drop(home);
+
+    // 2. Pair a phone while `a` leads (replicated to standby `b`), then let `b` take over on `/phone`.
+    let dir = tempfile::tempdir().unwrap();
+    let [a, b, w] = voters(dir.path());
+    a.confirm(&[b.clone(), w.clone()]);
+    let primary_dir = dir.path().join("primary-phone");
+    let primary_whois: super::super::listen::Whois = Arc::new(|_| Box::pin(async { None }));
+    let (primary_service, primary_addr) = Embedded::start_with_phone_durable(
+        &primary_dir,
+        Programs::none(),
+        primary_whois.clone(),
+        None,
+        Replicated::new(a.clone(), vec![b.clone(), w.clone()]),
+    )
+    .unwrap();
+    let invited = call(&primary_dir, &LocalRequest::InvitePhone)
+        .await
+        .unwrap();
+    let LocalReply::Output(invite_out) = invited else {
+        panic!("expected InvitePhone output: {invited:?}");
+    };
+    let link = invite_out["link"].as_str().unwrap().to_owned();
+    let part = |name: &str| {
+        link.split(['?', '&'])
+            .find_map(|p| p.strip_prefix(name))
+            .unwrap()
+            .to_owned()
+    };
+    let phone2 = Handset::new();
+    let pair2 = phone2
+        .pair(primary_addr, &part("key="), &part("code="))
+        .await
+        .unwrap();
+    assert!(pair2.starts_with("HTTP/1.1 201"));
+    drop(primary_service);
+
+    let standby_dir = dir.path().join("standby-phone");
+    let (standby_service, standby_addr) = Embedded::start_with_phone_durable(
+        &standby_dir,
+        Programs::none(),
+        primary_whois,
+        None,
+        Replicated::new(b.clone(), vec![a.clone(), w.clone()]),
+    )
+    .unwrap();
+    let (_, standby_pin) = super::tls::load(&standby_dir).unwrap();
+    let (mut standby_ws, _) = tokio_tungstenite::client_async(
+        format!("wss://{standby_addr}/phone"),
+        phone2.dial(standby_addr, &standby_pin).await.unwrap(),
+    )
+    .await
+    .expect("replicated paired phone connects to standby /phone");
+
+    let standby_offer = ask_phone(&mut standby_ws, 10, "inf:standby:offer", json!([])).await;
+    assert_eq!(standby_offer["value"]["home"]["contact"], "lost");
+    assert_eq!(standby_offer["value"]["ready"], true);
+
+    let first = ask_phone(
+        &mut standby_ws,
+        11,
+        "inf:standby:take-over",
+        json!([{"id": "takeover-key-1"}]),
+    )
+    .await;
+    assert_eq!(first["t"], "answer");
+    assert_eq!(first["value"]["state"], "started");
+    assert!(b.lock().authority().is_some());
+    assert!(a.lock().authority().is_none());
+
+    // Idempotent replay with the same key returns the exact stored result without refusing.
+    let replayed = ask_phone(
+        &mut standby_ws,
+        12,
+        "inf:standby:take-over",
+        json!([{"id": "takeover-key-1"}]),
+    )
+    .await;
+    assert_eq!(replayed["value"], first["value"]);
+    drop(standby_service);
+}

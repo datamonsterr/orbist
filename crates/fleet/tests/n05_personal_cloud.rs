@@ -80,3 +80,65 @@ fn replacing_a_witness_requires_both_data_voters() -> Result<(), Box<dyn std::er
     assert_eq!(b.topology().witness.as_deref(), Some("new"));
     Ok(())
 }
+
+#[test]
+fn two_data_voters_and_cloud_witness_failover_through_provider_trait()
+-> Result<(), Box<dyn std::error::Error>> {
+    use orbist_cloud::FakeProvider;
+    use orbist_fleet::{Link, RemoteWitness, Replica, Topology};
+
+    let dir = common::scratch("provider");
+    let topology = Topology {
+        data_voters: vec!["a".into(), "b".into()],
+        witness: Some("cloud-witness".into()),
+    };
+    let a = Link::new(Replica::open(
+        "a",
+        Store::open(&dir.join("a.redb"))?,
+        topology.clone(),
+    )?);
+    let b = Link::new(Replica::open(
+        "b",
+        Store::open(&dir.join("b.redb"))?,
+        topology.clone(),
+    )?);
+    let provider = FakeProvider::managed("cloud-witness")?.with_key(b"test-key");
+    let witness =
+        RemoteWitness::new("ws-1", "cloud-witness", &topology, &provider).with_key(b"test-key");
+
+    // Primary commits and replicates to standby + watermark to cloud witness.
+    {
+        let mut peers: Vec<&dyn Follower> = vec![&b, &witness];
+        a.lock().submit(&[], &mut peers)?;
+    }
+    assert_eq!(b.lock().standby_status().witness_reachable, None);
+
+    // Offline witness blocks failover when only one data voter (`b`) is reachable.
+    provider.set_offline(true);
+    {
+        let mut peers: Vec<&dyn Follower> = vec![&witness];
+        let blocked = b.lock().campaign(&mut peers);
+        assert!(
+            blocked.is_err(),
+            "offline witness must block single-data-voter campaign"
+        );
+        assert_eq!(b.lock().standby_status().witness_reachable, Some(false));
+    }
+
+    // Restoring witness connectivity grants the quorum vote through `admit_promotion` and promotes `b`.
+    provider.set_offline(false);
+    {
+        let mut peers: Vec<&dyn Follower> = vec![&witness];
+        let generation = b.lock().campaign(&mut peers)?;
+        assert!(generation >= 2);
+        assert!(b.lock().authority().is_some());
+        assert_eq!(b.lock().standby_status().witness_reachable, Some(true));
+    }
+
+    // Witness itself persists only vote/topology state and cannot hold data or lead.
+    let saved = provider.state("ws-1")?.ok_or("missing witness state")?;
+    assert!(saved.promised >= 2);
+    assert_eq!(saved.candidate.as_deref(), Some("b"));
+    assert!(witness.call(Request::Member("dispatch".into())).is_none());
+    Ok(())
+}

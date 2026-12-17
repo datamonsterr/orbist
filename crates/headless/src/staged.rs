@@ -1,6 +1,6 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use orbist_fleet::{Durable, ReplicaError};
+use orbist_fleet::{Durable, HomeMove, MoveError, Project, ReplicaError};
 use orbist_store::{Change, Record, Scope};
 
 #[derive(Clone, Default)]
@@ -146,6 +146,59 @@ impl<S: Durable> Durable for Staged<S> {
 
     fn authority(&self) -> Option<u64> {
         self.inner.authority()
+    }
+
+    fn redirect(&self) -> String {
+        orbist_trace::skip!("Read-only successor redirect forwarded through staged storage");
+        self.inner.redirect()
+    }
+
+    fn start_home_move(
+        &mut self,
+        id: &str,
+        source: &str,
+        target: &str,
+        projects: &[Project],
+        now: u64,
+    ) -> Result<HomeMove, MoveError> {
+        orbist_trace::skip!("Forwards home move start to the underlying replicated store");
+        self.inner
+            .start_home_move(id, source, target, projects, now)
+    }
+
+    fn advance_home_move(
+        &mut self,
+        id: &str,
+        projects: &[Project],
+        now: u64,
+    ) -> Result<HomeMove, MoveError> {
+        orbist_trace::skip!("Forwards home move advancement to the underlying replicated store");
+        self.inner.advance_home_move(id, projects, now)
+    }
+
+    fn cancel_home_move(&mut self, id: &str) -> Result<(), MoveError> {
+        orbist_trace::skip!("Forwards home move cancellation to the underlying replicated store");
+        self.inner.cancel_home_move(id)
+    }
+
+    fn manual_takeover(&mut self, confirmed: bool) -> Result<u64, ReplicaError> {
+        orbist_trace::skip!("Forwards manual takeover to the underlying replicated store");
+        self.inner.manual_takeover(confirmed)
+    }
+
+    fn planned_takeover(&mut self, target: &str) -> Result<(), ReplicaError> {
+        orbist_trace::skip!("Forwards planned takeover to the underlying replicated store");
+        self.inner.planned_takeover(target)
+    }
+
+    fn appoint_standby(&mut self, node: &str) -> Result<(), ReplicaError> {
+        orbist_trace::skip!("Forwards standby appointment to the underlying replicated store");
+        self.inner.appoint_standby(node)
+    }
+
+    fn appoint_witness(&mut self, node: &str) -> Result<(), ReplicaError> {
+        orbist_trace::skip!("Forwards witness appointment to the underlying replicated store");
+        self.inner.appoint_witness(node)
     }
 }
 

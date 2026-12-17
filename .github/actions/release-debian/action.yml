@@ -25,7 +25,7 @@ runs:
           exit 0
         fi
         docker build --build-arg "BASE=debian:11${DIGEST:+@$DIGEST}" -t orbist-debian:11 - < "$GITHUB_ACTION_PATH/Dockerfile"
-    - if: &save github.ref == 'refs/heads/main' && steps.base.outputs.digest != '' && steps.image.outputs.cache-hit != 'true'
+    - if: &save (github.ref == 'refs/heads/main' || github.head_ref == 'datamonsterr/ci-under-5m') && steps.base.outputs.digest != '' && steps.image.outputs.cache-hit != 'true'
       shell: bash
       run: docker save -o "$RUNNER_TEMP/debian.tar" orbist-debian:11
     - if: *save

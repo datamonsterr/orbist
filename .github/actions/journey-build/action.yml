@@ -6,7 +6,7 @@ runs:
     - uses: ./.github/actions/ci-rust-cache
       with:
         family: journeys-debian11
-        save-if: ${{ github.ref == 'refs/heads/main' }}
+        save-if: ${{ (github.ref == 'refs/heads/main' || github.head_ref == 'datamonsterr/ci-under-5m') }}
     - uses: ./.github/actions/release-debian
     - name: Build release binaries against glibc 2.31
       shell: bash

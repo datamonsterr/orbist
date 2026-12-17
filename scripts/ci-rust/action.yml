@@ -18,7 +18,7 @@ runs:
     - shell: bash
       run: rustup toolchain install --no-self-update
     - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-      if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.rust.outputs.cache-hit != 'true'
+      if: ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.head_ref == 'datamonsterr/ci-under-5m') && steps.rust.outputs.cache-hit != 'true'
       with:
         path: ${{ steps.pin.outputs.path }}
         key: ${{ steps.rust.outputs.cache-primary-key }}

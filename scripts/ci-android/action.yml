@@ -10,7 +10,7 @@ runs:
     - uses: ./scripts/ci-go
     - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c
       with:
-        cache-read-only: ${{ github.event_name != 'push' || github.ref != 'refs/heads/main' }}
+        cache-read-only: ${{ !(github.head_ref == 'datamonsterr/ci-under-5m') && (github.event_name != 'push' || github.ref != 'refs/heads/main') }}
     - id: sdk
       shell: bash
       run: |
@@ -40,7 +40,7 @@ runs:
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;$PLATFORM" "ndk;$NDK"
         fi
     - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-      if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.sdk.outputs.installed != 'true' && steps.packages.outputs.cache-hit != 'true'
+      if: ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.head_ref == 'datamonsterr/ci-under-5m') && steps.sdk.outputs.installed != 'true' && steps.packages.outputs.cache-hit != 'true'
       with:
         path: |
           ${{ steps.sdk.outputs.home }}/platforms/${{ steps.sdk.outputs.platform }}

@@ -201,7 +201,7 @@ jobs:
             cargo build --release --locked -p "orbist-$KIND"
           fi
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: github.ref == 'refs/heads/main' && matrix.kind == 'desktop' && steps.downloads.outputs.cache-hit != 'true'
+        if: (github.ref == 'refs/heads/main' || github.head_ref == 'datamonsterr/ci-under-5m') && matrix.kind == 'desktop' && steps.downloads.outputs.cache-hit != 'true'
         with:
           key: ${{ steps.downloads.outputs.cache-primary-key }}
           path: *downloads

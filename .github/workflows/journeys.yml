@@ -88,7 +88,7 @@ jobs:
       - uses: ./.github/actions/ci-rust-cache
         with:
           family: desktop-walk
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ (github.ref == 'refs/heads/main' || github.head_ref == 'datamonsterr/ci-under-5m') }}
 
       - uses: ./.github/actions/desktop-libs
         with:

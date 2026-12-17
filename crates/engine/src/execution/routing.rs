@@ -121,6 +121,29 @@ pub struct Capacity {
     pub hours: Option<(u8, u8)>,
 }
 
+impl Capacity {
+    pub(crate) fn agent_slots(&self, active: u32) -> Slots {
+        orbist_trace::skip!("Read preset and configured concurrency before dispatch");
+        let default = match self.preset {
+            Preset::Dedicated => 4,
+            Preset::Balanced => 3,
+            Preset::Background => 2,
+            Preset::Paused => 0,
+        };
+        Slots {
+            active,
+            capacity: if self.preset == Preset::Paused {
+                0
+            } else if self.agents == u32::MAX {
+                default
+            } else {
+                self.agents
+            },
+            interactive_reserve: self.reserve,
+        }
+    }
+}
+
 impl Default for Capacity {
     fn default() -> Self {
         Self {
@@ -770,7 +793,7 @@ fn worker(
             online: station.online,
             tailscale_connected: station.online,
         },
-        agent_slots: slots(agents, capacity.agents),
+        agent_slots: capacity.agent_slots(agents),
         build_slots: slots(builds, capacity.builds),
         admission: admission(&reading, &limits),
         quality: u32::from(!telemetry.on_battery),

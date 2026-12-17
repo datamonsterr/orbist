@@ -69,14 +69,8 @@ fn stall_recovery_budget() -> Result<(), Box<dyn std::error::Error>> {
             ))),
         )?;
         let run = &desktop::runs(&home)?[0];
-        assert_eq!(
-            run.state,
-            if n == 4 {
-                RunState::WaitingOnUser
-            } else {
-                RunState::Failed
-            }
-        );
+        assert_eq!(run.state, RunState::Failed);
+        assert_eq!(run.detail.contains("Review"), n == 4);
         assert!(run.detail.contains("Stalled"));
         assert_eq!(
             execution::attempts(&Journal(&mut home))?[0].consecutive_recoveries,

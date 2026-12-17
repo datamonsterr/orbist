@@ -350,7 +350,8 @@ fn lease_holders(home: &mut Coordinator) -> Result<BTreeMap<String, String>, Rep
 }
 
 fn task_order(
-    home: &mut Coordinator,
+    home: &Coordinator,
+    policy: &execution::limits::Limits,
     task: &work::Task,
     node: &NodeKey,
     profile: &Profile,
@@ -362,9 +363,8 @@ fn task_order(
     applied.grants.retain(|g| allowed.contains(g));
     let origin =
         origin(home, &task.id.0)?.map_or_else(|| task.target.conversation().0, |o| o.parent);
-    let policy = execution::limits::policy(&Journal(home), &task.id.0)?;
     Ok(Order {
-        limits: (policy != execution::limits::Limits::default()).then_some(
+        limits: (*policy != execution::limits::Limits::default()).then_some(
             orbist_protocol::workload::RunLimits {
                 silence: policy.silence,
                 no_progress: policy.no_progress,
@@ -574,6 +574,7 @@ pub(super) fn place(
     let mode = super::login_mode(home, &task.target.conversation().0)?;
     let workers = workers(home, now)?;
     let holders = lease_holders(home)?;
+    let policy = execution::limits::policy(&Journal(home), &task.id.0)?;
     let mut choices = BTreeMap::new();
     let mut best_blocker: Option<(Blocker, &str)> = None;
     for worker in &workers {
@@ -624,7 +625,14 @@ pub(super) fn place(
         return hold(home, run, &message);
     };
     let attempt = next_attempt(home, &task.id).ok_or(ReplicaError::Contested)?;
-    let order = task_order(home, &task, node, choices[node.0.as_str()], attempt)?;
+    let order = task_order(
+        home,
+        &policy,
+        &task,
+        node,
+        choices[node.0.as_str()],
+        attempt,
+    )?;
     let assigned = Run {
         detail: "Assigned. Waiting for the provider to start.".into(),
         ..run.clone()

@@ -151,7 +151,7 @@ mod recovery {
             let mut coord = reopen(setup);
             assert!(desktop::prepare_runs(&mut coord, setup).unwrap().is_empty());
             let held = &desktop::runs(&coord).unwrap()[0];
-            assert_eq!(held.state, RunState::WaitingOnUser);
+            assert_eq!(held.state, RunState::Failed);
             assert!(held.detail.contains("Context ceiling"));
         });
     }

@@ -1162,6 +1162,38 @@ fn apply_route_model(
     Ok(model)
 }
 
+fn local_slot(home: &mut Coordinator, busy: usize) -> Result<bool, ReplicaError> {
+    orbist_trace::skip!("Read available agent slots before admitting a local run");
+    let machine = home.identity().node_key.0.clone();
+    let capacity = execution::capacity(&Journal(home), &machine)?;
+    let slots = capacity.agent_slots(u32::try_from(busy).unwrap_or(u32::MAX));
+    Ok(slots.active < slots.capacity)
+}
+
+fn launch_limits(
+    home: &mut Coordinator,
+    run: &Run,
+    resuming: bool,
+    started: u64,
+) -> Result<limits::Limits, ReplicaError> {
+    orbist_trace::skip!("Cold starts are recorded in the usage ledger");
+    let limits = limits::policy(&Journal(home), &run.task)?;
+    if resuming
+        && let Some(cache) = limits::cache(&Journal(home), &run.task)?
+        && !cache.warm(&limits, started)
+    {
+        limits::observe(
+            &mut Journal(home),
+            &run.task,
+            &run.account,
+            &run.provider,
+            started,
+            &Observation::Cold(cache.input),
+        )?;
+    }
+    Ok(limits)
+}
+
 fn prepare(
     home: &mut Coordinator,
     setup: Setup<'_>,
@@ -1170,15 +1202,7 @@ fn prepare(
 ) -> Result<Option<Order>, ReplicaError> {
     orbist_trace::event!("run.prepared", "task": run.task);
     let busy = local_busy(home)?;
-    let machine = home.identity().node_key.0.clone();
-    let capacity = execution::capacity(&Journal(home), &machine)?;
-    let slots = match capacity.preset {
-        execution::Preset::Dedicated => 4,
-        execution::Preset::Balanced => 3,
-        execution::Preset::Background => 2,
-        execution::Preset::Paused => 0,
-    };
-    if busy.len() >= capacity.agents.min(slots) as usize {
+    if !local_slot(home, busy.len())? {
         return Ok(None);
     }
     let Some(task) = task_of(home, &run.task)? else {
@@ -1250,20 +1274,7 @@ fn prepare(
             started,
         },
     )?;
-    let limits = limits::policy(&Journal(home), &run.task)?;
-    if resume.is_some()
-        && let Some(cache) = limits::cache(&Journal(home), &run.task)?
-        && !cache.warm(&limits, started)
-    {
-        limits::observe(
-            &mut Journal(home),
-            &run.task,
-            &run.account,
-            &run.provider,
-            started,
-            &Observation::Cold(cache.input),
-        )?;
-    }
+    let limits = launch_limits(home, &run, resume.is_some(), started)?;
     let working = Run {
         state: RunState::Working,
         started,
@@ -1478,7 +1489,8 @@ fn interrupt(
     }
     run.detail = reason;
     run.ended = now();
-    run.state = RunState::WaitingOnUser;
+    run.state = RunState::Failed;
+    let mut retry = false;
     if timeout {
         let state = recovery_state(home, &task)?;
         if !execution::unreconciled(&Journal(home), &task)?
@@ -1486,14 +1498,14 @@ fn interrupt(
             && let Ok(attempt) = execution::recovery_change(&Journal(home), &task, state)?
         {
             changes.push(attempt);
-            changes.push(journal::put(format!("retry-limit/{task}"), &true)?);
-            run.state = RunState::Failed;
+            retry = true;
         } else {
             run.detail
                 .push_str(". Automatic recovery held. Review before retrying.");
         }
     }
     changes.push(journal::put(format!("{RUNS}{task}"), &run)?);
+    changes.push(journal::put(format!("retry-limit/{task}"), &retry)?);
     changes.push(journal::put(format!("limit-notice/{task}"), &run.detail)?);
     commit(home, &changes)?;
     finish_agent(home, setup, &task)?;

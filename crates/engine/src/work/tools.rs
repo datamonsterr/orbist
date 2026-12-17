@@ -34,6 +34,25 @@ impl Default for CommandLimits {
 }
 
 impl CommandLimits {
+    fn requested(self, request: &Request<'_>) -> Result<(Self, bool), Refusal> {
+        orbist_trace::skip!("Validate requested values against the existing command grant");
+        let requested = |name, ceiling| {
+            request.operation.inputs.get(name).map_or(Ok(ceiling), |n| {
+                n.parse::<u64>().map_err(|_| Refusal::OutOfScope)
+            })
+        };
+        let timeout = requested("timeout", self.timeout)?;
+        let max_rss = requested("max_rss", self.max_rss)?;
+        let limits = Self {
+            timeout: timeout.min(self.timeout),
+            max_rss: max_rss.min(self.max_rss),
+        };
+        Ok((
+            limits,
+            timeout != limits.timeout || max_rss != limits.max_rss,
+        ))
+    }
+
     fn exceeded(self, seconds: u64, peak: u64) -> Option<String> {
         orbist_trace::skip!("Pure comparison on each process sample");
         if peak > self.max_rss {
@@ -286,20 +305,10 @@ pub fn run_command(
         peer: request.peer,
         now: request.now,
     };
-    let requested = |name, ceiling| {
-        request.operation.inputs.get(name).map_or(Ok(ceiling), |n| {
-            n.parse::<u64>().map_err(|_| Refusal::OutOfScope)
-        })
-    };
-    let timeout = requested("timeout", record.limits.timeout)?;
-    let max_rss = requested("max_rss", record.limits.max_rss)?;
-    let limits = CommandLimits {
-        timeout: timeout.min(record.limits.timeout),
-        max_rss: max_rss.min(record.limits.max_rss),
-    };
+    let (limits, clamped) = record.limits.requested(request)?;
     let recorded = perform(journal, home, &scrubbed_request, || {
         let mut ran = shell.run(command, limits);
-        if timeout != limits.timeout || max_rss != limits.max_rss {
+        if clamped {
             ran.output = format!(
                 "Command limits clamped to {} seconds, {} bytes\n{}",
                 limits.timeout, limits.max_rss, ran.output

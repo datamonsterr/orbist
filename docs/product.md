@@ -177,6 +177,8 @@ Configure once and override only differences. [Git-backed Orbist home](adr/0016-
 
 On sign-in provision each account automatically. Generate private writable configuration, state and credential paths. Share eligible immutable assets from independently owned, verified local snapshots. Select links or copies automatically. Never link a live checkout or depend on another login directory. Opt in separately to manage standalone harness homes. Preserve local edits on upgrade, repair, removal and rollback.
 
+On the first successful paired home sync, record the approved revision locally. Subsequent syncs accept the same revision or a descendant, including skipped approvals. Use `config sync --trust --once --allow-rollback` to accept an older or divergent history explicitly. Approval history is unsigned. A trusted publisher can still author new content.
+
 Expose `validate`, `explain`, `diff`, `apply`, `doctor`, `repair` and `rollback` with machine-readable output. One instruction to First Mate previews affected settings and targets and produces one PR. A single device override changes only that machine. Permit a one-device trial before fleet rollout.
 
 From one Devices or project surface, inspect and change machine defaults and per-project settings for harness/account references, credentials, environment, MCP servers, skills, tool versions, permission rules and routing constraints.

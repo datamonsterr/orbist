@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     Attestation, Census, Peers, Proposal, ProposalRefusal, UpdateConsent, UpdateHost,
-    accept_proposal, load,
+    accept_proposal, load, release_version,
 };
 
 const RETURN_POLL: Duration = Duration::from_millis(200);
@@ -101,11 +101,15 @@ impl<F: Follower> FleetPeers<F> {
     }
 
     fn returned(&mut self, name: &str, version: &str) -> bool {
+        orbist_trace::skip!("Poll fresh version attestations until the peer restarts");
+        let Some(expected) = release_version(version) else {
+            return false;
+        };
         let deadline = Instant::now() + RETURN_PATIENCE;
         while Instant::now() < deadline {
-            let back = self
-                .attest(name)
-                .is_some_and(|seen| seen.fresh && seen.version == version);
+            let back = self.attest(name).is_some_and(|seen| {
+                seen.fresh && release_version(&seen.version).as_ref() == Some(&expected)
+            });
             if back {
                 return true;
             }

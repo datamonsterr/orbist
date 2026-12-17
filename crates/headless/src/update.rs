@@ -13,10 +13,10 @@ use std::{
 };
 
 use orbist_engine::execution::{
-    ArtifactKind, FleetPeers, HostError, Installation, MemberStanding, Phase, ReleaseHost,
-    UpdateError, UpdateState, answer_member, check_updates, is_proposal, offer_release,
-    recheck_fleet, recover_update, register_install, roll_fleet, scheduled_check, set_automatic,
-    update_state,
+    ArtifactKind, FleetPeers, HostError, Installation, MemberStanding, Phase, ReleaseChannel,
+    ReleaseHost, UpdateError, UpdateState, answer_member, check_updates, is_proposal,
+    offer_release, recheck_fleet, recover_update, register_install, release_version, roll_fleet,
+    scheduled_check, select_channel, set_automatic, update_state,
 };
 use orbist_fleet::{Caller, ControlState, Coordinator, Follower, Link, ReplicaError};
 use orbist_store::{Store, StoreError};
@@ -43,8 +43,6 @@ pub(crate) enum CheckError {
     ManualRecovery,
     #[error("the release manifest could not be fetched")]
     Unreachable,
-    #[error("--update-manifest needs --update-key or ORBIST_UPDATE_KEY")]
-    MissingKey,
 }
 
 #[derive(Clone)]
@@ -91,8 +89,9 @@ impl Restart {
 }
 
 pub(crate) struct Updater {
-    manifest: String,
-    key: String,
+    channel: ReleaseChannel,
+    manifest: Option<String>,
+    key: Option<String>,
     automatic: bool,
     installed: String,
     journal: PathBuf,
@@ -123,7 +122,8 @@ pub(crate) struct Fleet<F> {
 
 impl Updater {
     fn host(&self) -> Result<ReleaseHost, CheckError> {
-        let mut host = ReleaseHost::new(&self.program, &self.key)?;
+        orbist_trace::skip!("Host configuration includes key and private executable path");
+        let mut host = ReleaseHost::for_updates(&self.program, self.key.as_deref())?;
         let probe: Vec<&str> = self.restart.probe.iter().map(String::as_str).collect();
         host.set_probe(&probe);
         if self.restart.standalone {
@@ -133,45 +133,72 @@ impl Updater {
     }
 
     fn open(&self, install: &str) -> Result<Store, CheckError> {
+        orbist_trace::skip!("Reopen saved installation for each poll or peer request");
         let mut journal = Store::open(&self.journal)?;
         register_install(
             &mut journal,
             install,
             Installation {
                 version: self.installed.clone(),
+                channel: if release_version(&self.installed).is_some_and(|v| !v.pre.is_empty()) {
+                    ReleaseChannel::Nightly
+                } else {
+                    ReleaseChannel::Stable
+                },
                 ..Installation::default()
             },
         )?;
+        select_channel(&mut journal, install, self.channel)?;
         set_automatic(&mut journal, install, self.automatic)?;
         Ok(journal)
     }
 
     fn fetch(&self, install: &str, host: &mut ReleaseHost) -> Result<Store, CheckError> {
+        orbist_trace::skip!("ReleaseHost records feed lookup without exposing its URL");
+        let manifest = host
+            .channel_latest(self.channel, self.manifest.as_deref())
+            .ok_or(CheckError::Unreachable)?;
         let mut journal = self.open(install)?;
-        let manifest = host.latest(&self.manifest).ok_or(CheckError::Unreachable)?;
-        recover_update(&mut journal, install, host)?;
+        if self.key.is_some() && !ReleaseHost::packaged(&self.program) {
+            recover_update(&mut journal, install, host)?;
+        }
         offer_release(&mut journal, install, &manifest)?;
         Ok(journal)
     }
 
+    fn report(state: &UpdateState) {
+        orbist_trace::event!("update.checked", "available": state.phase == Phase::Available);
+        println!("update {}", state.status.join(" "));
+        if state.phase == Phase::Available
+            && let Some(version) = state.status.get(1)
+        {
+            println!(
+                "https://github.com/orbister/orbist/releases/tag/v{}",
+                version.trim_start_matches('v')
+            );
+        }
+    }
+
     fn check(&self) -> Result<bool, CheckError> {
+        orbist_trace::skip!("Update polling and peer requests share the traced feed lookup");
         let _held = self.gate.lock().unwrap_or_else(PoisonError::into_inner);
         let mut host = self.host()?;
         let mut journal = self.fetch(INSTALL, &mut host)?;
         scheduled_check(&mut journal, INSTALL, &mut host)?;
         let state = update_state(&journal, INSTALL)?;
-        println!("update {}", state.status.join(" "));
+        Self::report(&state);
         Ok(state.phase == Phase::Admitting)
     }
 
     fn check_fleet<F: Follower>(&self, fleet: &Fleet<F>) -> Result<bool, CheckError> {
+        orbist_trace::skip!("Update polling and peer requests share the traced feed lookup");
         let _held = self.gate.lock().unwrap_or_else(PoisonError::into_inner);
         let name = fleet.name.as_str();
         let mut host = self.host()?;
         let mut journal = self.fetch(name, &mut host)?;
         check_updates(&mut journal, name)?;
         let state = update_state(&journal, name)?;
-        println!("update {}", state.status.join(" "));
+        Self::report(&state);
         let (authority, voters) = {
             let replica = fleet.link.lock();
             let topology = replica.topology();
@@ -212,11 +239,12 @@ impl Updater {
         caller: &Caller,
         body: &str,
     ) -> Option<String> {
+        orbist_trace::skip!("Update polling and peer requests share the traced feed lookup");
         let _held = self.gate.lock().unwrap_or_else(PoisonError::into_inner);
         let mut host = self.host().ok()?;
         let mut journal = self.open(name).ok()?;
-        if is_proposal(body) {
-            host.latest(&self.manifest)?;
+        if self.automatic && is_proposal(body) {
+            host.channel_latest(self.channel, self.manifest.as_deref())?;
         }
         let standing = MemberStanding {
             opted_in: self.automatic,
@@ -266,18 +294,21 @@ impl Updater {
     }
 
     fn bring_to(&self, version: &str) -> Result<Followed, CheckError> {
+        orbist_trace::skip!("Update polling and peer requests share the traced feed lookup");
         let _held = self.gate.lock().unwrap_or_else(PoisonError::into_inner);
         let mut journal = self.open(INSTALL)?;
         let mut installed = update_state(&journal, INSTALL)?.installation.version;
         let mut failure = None;
-        if installed != version {
+        let version = version.strip_prefix('v').unwrap_or(version);
+        if installed.strip_prefix('v').unwrap_or(&installed) != version {
             if self.automatic {
                 drop(journal);
                 let mut host = self.host()?;
                 journal = self.fetch(INSTALL, &mut host)?;
                 scheduled_check(&mut journal, INSTALL, &mut host)?;
                 installed = update_state(&journal, INSTALL)?.installation.version;
-                failure = (installed != version).then(|| NOT_BROUGHT.to_owned());
+                failure = (installed.strip_prefix('v').unwrap_or(&installed) != version)
+                    .then(|| NOT_BROUGHT.to_owned());
             } else {
                 failure = Some(NOT_AUTOMATIC.to_owned());
             }
@@ -340,18 +371,27 @@ pub(crate) fn configure(
     {
         return Err(CheckError::ManualRecovery);
     }
-    let Some(manifest) = settings.manifest else {
-        return Ok(None);
-    };
+    let program = env::current_exe().map_err(|_| CheckError::Unreachable)?;
+    let key = settings
+        .key
+        .or_else(ReleaseHost::configured_key)
+        .filter(|key| !key.trim().is_empty());
+    let automatic = settings.automatic && key.is_some() && !ReleaseHost::packaged(&program);
+    orbist_trace::event!("update.configured", "automatic": automatic);
     Ok(Some(Arc::new(Updater {
-        manifest,
-        key: settings.key.ok_or(CheckError::MissingKey)?,
-        automatic: settings.automatic,
+        channel: if settings.channel == "nightly" {
+            ReleaseChannel::Nightly
+        } else {
+            ReleaseChannel::Stable
+        },
+        manifest: settings.manifest,
+        key,
+        automatic,
         installed: settings
             .installed
             .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_owned()),
         journal,
-        program: env::current_exe().map_err(|_| CheckError::Unreachable)?,
+        program,
         restart,
         interval: Duration::from_secs(settings.interval.max(1)),
         gate: Mutex::new(()),

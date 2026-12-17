@@ -211,6 +211,7 @@ fn settings_state(name: &str) -> Option<State> {
 }
 
 fn state(name: &str) -> anyhow::Result<State> {
+    orbist_trace::skip!("Selects a static snapshot fixture without network access");
     if let Some(state) = card_state(name)
         .or_else(|| desktop_state(name))
         .or_else(|| settings_state(name))
@@ -219,6 +220,7 @@ fn state(name: &str) -> anyhow::Result<State> {
     }
     Ok(match name {
         "main-rest" => main_state(),
+        "update-available" => prepared(|shell, _, _| shell.preview_update()),
         "main-rest-light" => prepared(light),
         "service-notice" => State {
             workspace: FixtureWorkspace::every_state().with_service(ServiceNotice {

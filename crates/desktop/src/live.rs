@@ -261,6 +261,16 @@ impl Home {
         self.link.send(request.clone(), None)
     }
 
+    pub(crate) fn update_preferences(&self) -> crate::updates::Preferences {
+        orbist_trace::skip!("Reads local preferences for startup");
+        self.prefs.borrow().updates.clone()
+    }
+
+    pub(crate) fn save_updates(&self, settings: crate::updates::Preferences) {
+        orbist_trace::event!("desktop.update_preferences", "channel": settings.channel.name(), "automatic": settings.automatic);
+        self.change(|prefs| prefs.updates = settings);
+    }
+
     fn change<T>(&self, edit: impl FnOnce(&mut Prefs) -> T) -> T {
         let mut prefs = self.prefs.borrow_mut();
         let outcome = edit(&mut prefs);

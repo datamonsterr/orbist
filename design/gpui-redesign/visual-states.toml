@@ -89,7 +89,7 @@ height = 900
 [[state]]
 name = "settings-general"
 width = 1280
-height = 1560
+height = 1840
 design = "Settings"
 
 [[state.board]]
@@ -619,3 +619,16 @@ design = "Personal cloud and devices · v1"
 file = "Crd-MachineSetup.dc.html"
 width = 880
 height = 760
+
+[[state]]
+name = "update-available"
+width = 1440
+height = 900
+design = "The main screen"
+
+[[state.board]]
+file = "Main.dc.html"
+width = 1440
+height = 900
+props = {showKey=false}
+state = {sel=""}

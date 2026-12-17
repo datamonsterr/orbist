@@ -41,7 +41,6 @@ fn relay_fixture() {
                 saved.push(delivery.id.to_owned());
             },
         ));
-    // The server inherits stderr. Wait for it to exit so writes cannot interleave.
     for id in saved {
         eprintln!("saved {id}");
     }

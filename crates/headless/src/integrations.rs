@@ -88,9 +88,14 @@ fn request(endpoint: &Integration, method: &str, params: &Value) -> Option<Value
 
 fn pin(data: &Path, integration: &Integration) -> PathBuf {
     use sha2::{Digest, Sha256};
+    use std::fmt::Write;
     orbist_trace::skip!("Local authorization key contains only a digest");
     let key = json!([integration.name, integration.command, integration.url]).to_string();
-    data.join("mcp").join(format!("{:x}", Sha256::digest(key)))
+    let hex = Sha256::digest(key).iter().fold(String::new(), |mut out, byte| {
+        let _ = write!(out, "{byte:02x}");
+        out
+    });
+    data.join("mcp").join(hex)
 }
 
 fn discover(integration: &Integration) -> Option<(Vec<String>, Option<String>)> {

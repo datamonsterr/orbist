@@ -1052,13 +1052,7 @@ fn prepare(
     let delivery = snapshot
         .as_ref()
         .and_then(|s| append_context(home, setup, &task, &run, s, &mut instructions));
-    append_inventory(
-        home,
-        setup.data,
-        &run.account,
-        task.target,
-        &mut instructions,
-    )?;
+    append_inventory(home, setup.data, &run.account, task.target, &mut instructions)?;
     let (switched, resume) = session_target(home, &run)?;
     apply_native_env(
         &mut native,

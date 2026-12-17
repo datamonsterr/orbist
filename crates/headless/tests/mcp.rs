@@ -233,7 +233,11 @@ fn a_launched_codex_agent_is_configured_with_the_actions() {
     fs::create_dir_all(&bin).unwrap();
     let program = bin.join("codex");
     let script = format!(
-        "#!/bin/sh\n[ \"$1\" = --version ] && echo 9.9 && exit 0\nprintf '%s\\n' \"$@\" > '{}'\n",
+        r#"#!/bin/sh
+[ "$1" = --version ] && echo 9.9 && exit 0
+record='{}'
+printf '%s\n' "$@" > "$record.$$" && /bin/mv "$record.$$" "$record"
+"#,
         arguments.display()
     );
     fs::write(&program, script).unwrap();

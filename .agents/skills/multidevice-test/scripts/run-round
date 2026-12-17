@@ -833,7 +833,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Run preflight + journey resolution and print plan without touching hosts or GitHub.",
     )
     parser.add_argument("--round-id", help="Unique output directory name for linked verification actions.")
-    parser.add_argument(
+    rotation = parser.add_mutually_exclusive_group()
+    rotation.add_argument("--container-coordinator", choices=CONTAINER_ROTATIONS,
+                          help="Run just this coordinator's rotation on an isolated CI host.")
+    rotation.add_argument(
         "--rotations",
         type=int,
         choices=(1, 2, 3),
@@ -846,6 +849,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Exit non-zero unless every selected journey passed (for CI).",
     )
     args = parser.parse_args(argv)
+    if args.container_coordinator and args.tier != "containers":
+        parser.error("--container-coordinator requires --tier containers")
     if args.artifacts == "ci" and args.scp is not None:
         parser.error("--scp bypasses CI archives and requires local artifacts")
     if args.round_id is not None and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,180}", args.round_id):
@@ -998,6 +1003,8 @@ def main(argv: list[str] | None = None) -> int:
         else None
     )
 
+    coordinators = ([args.container_coordinator] if args.container_coordinator
+                    else list(CONTAINER_ROTATIONS[:args.rotations]))
     if args.dry_run:
         dry_output = {
             "mode": "dry-run",
@@ -1006,7 +1013,7 @@ def main(argv: list[str] | None = None) -> int:
             "tier": args.tier,
             "artifacts": artifacts_mode,
             "seed": seed,
-            "container_rotations": list(CONTAINER_ROTATIONS),
+            "container_rotations": coordinators,
             "real_rotation": real_rotation,
             "readiness": {
                 "status": readiness["status"],
@@ -1107,17 +1114,18 @@ def main(argv: list[str] | None = None) -> int:
         rotations = (
             [
                 {"coordinator": c, "standby": CONTAINER_ROTATIONS[(i + 1) % 3], "worker": CONTAINER_ROTATIONS[(i + 2) % 3], "witness": CONTAINER_ROTATIONS[(i + 2) % 3]}
-                for i, c in enumerate(CONTAINER_ROTATIONS)
+                for i, c in enumerate(CONTAINER_ROTATIONS) if c in coordinators
             ]
             if tier_name == "containers"
             else [real_rotation]
-        )[: args.rotations]
+        )
 
         tier_journeys = [p for p in planned if tier_name in p["tiers"]]
         auto_journeys = [p for p in tier_journeys if tier_name not in p["human_tiers"]]
         human_journeys = [p for p in tier_journeys if tier_name in p["human_tiers"]]
 
-        for rot_idx, rot in enumerate(rotations):
+        for rot in rotations:
+            rot_idx = CONTAINER_ROTATIONS.index(rot["coordinator"]) if tier_name == "containers" else 0
             rotation_start = len(journey_results)
             for p in auto_journeys:
                 stop, reason = budget.check_stop()
@@ -1148,6 +1156,7 @@ def main(argv: list[str] | None = None) -> int:
                     )
                     continue
 
+                started = time.monotonic()
                 step_results: list[dict[str, Any]] = []
                 journey_status = "pass"
                 ports = allocate_journey_ports(
@@ -1268,6 +1277,7 @@ def main(argv: list[str] | None = None) -> int:
                 if netfault_errors:
                     journey_entry["failure_class"] = FAILURE_INFRA
                 journey_results.append(journey_entry)
+                _log(f"{tier_name} {rot['coordinator']} {p['id']} {journey_status} {time.monotonic() - started:.1f}s")
                 if leftover_fault_error:
                     break
             if budget_stop_reason or leftover_fault_error:
@@ -1309,7 +1319,7 @@ def main(argv: list[str] | None = None) -> int:
             if c and c not in container_coords:
                 container_coords.append(c)
     if not container_coords and args.tier in ("containers", "both"):
-        container_coords = list(CONTAINER_ROTATIONS)
+        container_coords = coordinators
 
     if args.tier == "containers":
         coordinators_list = list(container_coords)
@@ -1343,7 +1353,7 @@ def main(argv: list[str] | None = None) -> int:
             "coordinator": coordinator_summary,
             "coordinators": coordinators_list,
             "real_rotation": real_rotation,
-            "container_rotations": list(CONTAINER_ROTATIONS),
+            "container_rotations": coordinators,
             "overall_result": overall,
             "budget_stop_reason": budget_stop_reason,
             "readiness": {

@@ -1,0 +1,44 @@
+name: Journey base images
+description: Resolve Dockerfile bases by digest and cache their layers for the three isolated hosts.
+runs:
+  using: composite
+  steps:
+    - id: bases
+      shell: bash
+      run: |
+        cd .agents/skills/multidevice-test/docker
+        awk '$1 == "FROM" {print $2}' Dockerfile* | sort -u > "$RUNNER_TEMP/images"
+        while read -r image; do
+          digest=$(docker buildx imagetools inspect "$image" | awk '$1 == "Digest:" {print $2}') || exit 0
+          [[ $digest =~ ^sha256:[a-f0-9]{64}$ ]] || exit 0
+          echo "$image $digest" >> "$RUNNER_TEMP/bases"
+        done < "$RUNNER_TEMP/images"
+        key=$(sha256sum "$RUNNER_TEMP/bases")
+        echo "key=journeys-${RUNNER_ARCH}-${key%% *}" >> "$GITHUB_OUTPUT"
+    - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      id: cache
+      if: steps.bases.outputs.key != ''
+      with:
+        key: ${{ steps.bases.outputs.key }}
+        path: ${{ runner.temp }}/journey-images.tar
+    - shell: bash
+      if: steps.bases.outputs.key != ''
+      run: |
+        if [[ -f $RUNNER_TEMP/journey-images.tar ]] && docker load -i "$RUNNER_TEMP/journey-images.tar"; then
+          exit 0
+        fi
+        images=()
+        while read -r image digest; do
+          ref="${image%:*}@$digest"
+          docker pull "$ref"
+          docker tag "$ref" "$image"
+          images+=("$image")
+        done < "$RUNNER_TEMP/bases"
+        if [[ $GITHUB_REF == refs/heads/main && $MDT_COORDINATOR == c1 ]]; then
+          docker save -o "$RUNNER_TEMP/journey-images.tar" "${images[@]}"
+        fi
+    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      if: github.ref == 'refs/heads/main' && env.MDT_COORDINATOR == 'c1' && steps.bases.outputs.key != '' && steps.cache.outputs.cache-hit != 'true'
+      with:
+        key: ${{ steps.bases.outputs.key }}
+        path: ${{ runner.temp }}/journey-images.tar

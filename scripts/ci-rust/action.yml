@@ -1,0 +1,24 @@
+name: Install pinned Rust
+description: Share the pinned toolchain across jobs, keeping Cargo build caches job-specific
+runs:
+  using: composite
+  steps:
+    - id: pin
+      shell: bash
+      run: |
+        version=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
+        home=$(rustup show home)
+        triple=$(cd / && rustup show | sed -n 's/^Default host: //p')
+        echo "path=${home:?}/toolchains/${version:?}-${triple:?}" >> "$GITHUB_OUTPUT"
+    - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      id: rust
+      with:
+        path: ${{ steps.pin.outputs.path }}
+        key: rustup-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}
+    - shell: bash
+      run: rustup toolchain install --no-self-update
+    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.rust.outputs.cache-hit != 'true'
+      with:
+        path: ${{ steps.pin.outputs.path }}
+        key: ${{ steps.rust.outputs.cache-primary-key }}

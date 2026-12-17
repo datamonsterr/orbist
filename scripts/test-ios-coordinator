@@ -109,6 +109,9 @@ class Host:
 
 
 def main() -> int:
+    if sys.argv[1:] not in ([], ["--skip-build"]):
+        print("Usage: scripts/test-ios-coordinator [--skip-build]", file=sys.stderr)
+        return 2
     target = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target"))
     binary = Path(os.environ.get("ORBIST_HEADLESS") or target / "debug/orbist-headless").resolve()
     if not (binary.is_file() and os.access(binary, os.X_OK)):
@@ -131,7 +134,7 @@ def main() -> int:
             file.write(link)
         env = {**os.environ, "ORBIST_WORKSPACE_INVITE_FILE": str(invite)}
         swift = subprocess.Popen(["swift", "test", "--package-path", str(ROOT / "ios/Infinitary/InfinitaryKit"),
-                                  "--filter", "OrbistWorkspaceHostTests"],
+                                  *sys.argv[1:], "--filter", "OrbistWorkspaceHostTests"],
                                  cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         passed = False
         for line in swift.stdout:

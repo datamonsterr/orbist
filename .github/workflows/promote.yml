@@ -19,7 +19,7 @@ concurrency: orbist-channel-release
 jobs:
   tag:
     if: github.ref == 'refs/heads/main'
-    runs-on: ${{ vars.ORBIST_RUNNER_LINUX || 'ubuntu-24.04' }}
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
     outputs:
@@ -45,6 +45,7 @@ jobs:
   release:
     needs: tag
     permissions:
+      actions: read
       contents: write
       pages: write
       id-token: write

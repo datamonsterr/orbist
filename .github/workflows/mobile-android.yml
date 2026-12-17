@@ -1,17 +1,26 @@
 name: Mobile Android
 
+run-name: "${{ github.event_name == 'pull_request' && format('PR #{0} {1}', github.event.number, github.sha) || github.ref_name }}"
+
 on:
   pull_request:
     paths: &android
       - 'android/**'
-      - '!android/**/*.md'
-      - '!android/app/src/main/assets/licenses/**'
+      - '!android/app/src/androidTest/**'
+      - 'scripts/ci-android/**'
       - 'ios/Infinitary/InfinitaryKit/Tests/InfinitaryKitTests/Fixtures/**'
       - 'src/shared/i18n/messages/**'
-      - 'crates/mobile/Cargo.toml'
-      - 'crates/mobile/src/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.cargo/**'
       - 'rust-toolchain.toml'
-      - 'scripts/test-phone'
+      - 'crates/*/Cargo.toml'
+      - 'crates/mobile/src/**'
+      - 'crates/trace/src/**'
+      - 'crates/*/build.rs'
+      - 'scripts/ci-rust/**'
+      - 'scripts/mobile_reuse.py'
+      - 'scripts/ci-go/**'
       - 'scripts/build-android-tailscale.sh'
       - '.github/workflows/mobile-android.yml'
   push:
@@ -33,8 +42,35 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  reuse:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    outputs:
+      verified: ${{ steps.check.outputs.verified }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          # Main owns cache writes. Seed changed dependencies and build settings.
+          if git diff --quiet "$BEFORE" HEAD -- Cargo.lock rust-toolchain.toml scripts/ci-* scripts/mobile_reuse.py \
+              .github/workflows/mobile-android.yml android/tailscale android/gradle android/gradle.properties android/*.kts android/*/*.kts scripts/build-android-tailscale.sh; then
+            python3 scripts/mobile_reuse.py android >> "$GITHUB_OUTPUT"
+          fi
+
   android:
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.ORBIST_RUNNER_LINUX_LARGE || 'ubuntu-24.04' }}
+    needs: reuse
+    if: ${{ !cancelled() && needs.reuse.outputs.verified != 'true' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     # Restrict android-signing to main with required reviewers. Store both secrets there only.
     environment: ${{ inputs.sign && github.ref == 'refs/heads/main' && 'android-signing' || '' }}
@@ -42,32 +78,29 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
-        with:
-          distribution: temurin
-          java-version: '21'
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
-        with:
-          go-version-file: android/tailscale/go.mod
-          cache-dependency-path: android/tailscale/go.sum
-      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c
-        with:
-          cache-read-only: ${{ github.event_name != 'push' || github.ref != 'refs/heads/main' }}
-      - name: Install Android platform and pinned NDK
+      - uses: ./scripts/ci-android
+      - id: native
         run: |
-          ndk="$(scripts/build-android-tailscale.sh --print-ndk-version)"
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-37.2" "ndk;$ndk"
-      - name: Build phone host with the repository Rust toolchain
-        run: |
-          rustup toolchain install --no-self-update
-          cargo build --locked -p orbist-mobile --target-dir "$RUNNER_TEMP/host"
+          key="$(scripts/build-android-tailscale.sh --print-cache-key)"
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: tailscale
+        with:
+          path: android/tailscale/build/jniLibs
+          key: android-jni-${{ steps.native.outputs.key }}
+      - uses: ./scripts/ci-rust
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-bin: false
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+      - run: cargo build --locked -p orbist-mobile --target-dir target
       - name: Run JVM and Robolectric tests and build debug APK
         working-directory: android
         env:
-          ORBIST_PHONE_HOST: ${{ runner.temp }}/host/debug/orbist-mobile
+          ORBIST_PHONE_HOST: ${{ github.workspace }}/target/debug/orbist-mobile
           ORBIST_ANDROID_REQUEST_MIRROR: "true"
         run: |
-          ./gradlew --stacktrace :kit:test --rerun :app:testDebugUnitTest :app:assembleDebug
+          ./gradlew --stacktrace --parallel :kit:test --rerun :app:testDebugUnitTest --rerun :app:assembleDebug
           python3 - <<'PY'
           import xml.etree.ElementTree as ET
           report = ET.parse("kit/build/test-results/test/TEST-com.orbist.kit.PhoneHostTest.xml")
@@ -75,6 +108,11 @@ jobs:
           if case is None or case.find("skipped") is not None:
               raise SystemExit("Phone host roundtrip did not run")
           PY
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.tailscale.outputs.cache-hit != 'true'
+        with:
+          path: android/tailscale/build/jniLibs
+          key: ${{ steps.tailscale.outputs.cache-primary-key }}
 
       - name: Build release APK and app bundle
         if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'

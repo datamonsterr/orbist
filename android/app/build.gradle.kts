@@ -79,6 +79,9 @@ android {
         unitTests.isIncludeAndroidResources = true
         // The words tests read the catalog itself, the source every language's strings.xml is written from.
         unitTests.all {
+            // Run screen tests alongside other classes, bounding the cost of each Robolectric sandbox.
+            it.maxParallelForks = 3
+            it.maxHeapSize = "1g"
             it.systemProperty("infinitary.catalog", rootDir.resolve("../src/shared/i18n/messages").absolutePath)
             // The screen tests' stand-in computer holds the iPhone kit's own Home fixture, as the kit's tests do.
             it.systemProperty("infinitary.iosFixtures", rootDir.resolve("../ios/Infinitary/InfinitaryKit/Tests/InfinitaryKitTests/Fixtures").absolutePath)
@@ -104,12 +107,14 @@ val tailscaleLibs = rootDir.resolve("tailscale/build/jniLibs")
 val tailscaleLibrary = tasks.register<Exec>("tailscaleLibrary") {
     description = "Builds the Tailscale library for every ABI the app ships, or keeps the one already built."
     val sdk = androidComponents.sdkComponents.sdkDirectory
+    val script = rootDir.resolve("../scripts/build-android-tailscale.sh")
+    val output = tailscaleLibs
     inputs.files(fileTree(rootDir.resolve("tailscale")) { exclude("build/**") })
-    inputs.file(rootDir.resolve("../scripts/build-android-tailscale.sh"))
-    outputs.dir(tailscaleLibs)
+    inputs.file(script)
+    outputs.dir(output)
     executable("bash")
     argumentProviders.add(CommandLineArgumentProvider {
-        listOf(rootDir.resolve("../scripts/build-android-tailscale.sh").path, "--out", tailscaleLibs.path, "--sdk", sdk.get().asFile.path)
+        listOf(script.path, "--out", output.path, "--sdk", sdk.get().asFile.path)
     })
 }
 androidComponents.onVariants { variant ->

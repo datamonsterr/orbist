@@ -165,6 +165,14 @@ impl Registry {
         )
     }
 
+    fn acquire_turn(&self, directory: &Path, run: &str, wait: Wait<'_>) -> io::Result<Reservation> {
+        orbist_trace::skip!(
+            "Maps checkout conflicts to turn errors after acquire records the outcome"
+        );
+        acquire(self, directory, Some(run), None, wait)?
+            .map_err(|busy| io::Error::new(io::ErrorKind::WouldBlock, busy))
+    }
+
     fn gate(&self, until: Instant, wait: Wait<'_>) -> io::Result<(File, &Path, Vec<Lease>)> {
         orbist_trace::skip!("Admission gate polling inside acquire; acquire records the outcome");
         let root = match self {
@@ -309,8 +317,7 @@ impl Reservation {
                 "missing run ID",
             ));
         }
-        acquire(&Registry::ambient(), directory, Some(run), None, *wait)?
-            .map_err(|busy| io::Error::new(io::ErrorKind::WouldBlock, busy))
+        Registry::ambient().acquire_turn(directory, run, *wait)
     }
 
     pub fn restore(directory: &Path, except_run: Option<&str>) -> Result<Self, CheckpointError> {
@@ -649,9 +656,7 @@ mod tests {
                 thread::sleep(POLL);
                 stop.store(true, Ordering::SeqCst);
             });
-            let error = acquire(&registry, &work, Some("t"), None, wait)
-                .err()
-                .unwrap();
+            let error = registry.acquire_turn(&work, "t", wait).err().unwrap();
             assert_eq!(error.kind(), io::ErrorKind::Interrupted);
         });
         assert!(started.elapsed() < Duration::from_secs(5));
@@ -659,9 +664,9 @@ mod tests {
             timeout: Duration::from_millis(60),
             stop: None,
         };
-        let error = acquire(&registry, &work, Some("t"), None, wait)
-            .err()
-            .unwrap();
+        let started = Instant::now();
+        let error = registry.acquire_turn(&work, "t", wait).err().unwrap();
         assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
+        assert!(started.elapsed() >= wait.timeout);
     }
 }

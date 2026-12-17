@@ -5,7 +5,12 @@ on:
     branches: [main, datamonsterr/build-everything]
   push:
     branches: [main]
-    tags: ['v*']
+  # Promotions can target an older commit than the caller.
+  workflow_call:
+    inputs:
+      release_sha:
+        type: string
+        default: ''
   schedule:
     - cron: '17 3 * * *'
   workflow_dispatch:
@@ -20,67 +25,50 @@ env:
   CARGO_PROFILE_TEST_DEBUG: '0'
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  gates:
-    runs-on: &linux ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.ORBIST_RUNNER_LINUX || 'ubuntu-24.04' }}
+  scope:
+    runs-on: &linux ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && github.event_name != 'workflow_dispatch' && github.ref_type != 'tag' && vars.ORBIST_RUNNER_DAT_1 == 'dat-1' && 'dat-1' || 'ubuntu-24.04' }}
     timeout-minutes: 15
     outputs:
-      run_heavy: ${{ steps.scope.outputs.run_heavy }}
+      suites: ${{ steps.scope.outputs.suites }}
+      platform: ${{ steps.scope.outputs.platform }}
+      run_linux: ${{ steps.scope.outputs.run_linux }}
+      run_platform: ${{ steps.scope.outputs.run_platform }}
+      run_windows: ${{ steps.scope.outputs.run_windows }}
+      run_model: ${{ steps.scope.outputs.run_model }}
+      run_journeys: ${{ steps.scope.outputs.run_journeys }}
       run_release: ${{ steps.scope.outputs.run_release }}
-      run_model: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'model-sweep') }}
     steps:
+      - &prerequisites
+        name: Check local runner tools
+        if: runner.environment == 'self-hosted'
+        shell: bash
+        run: |
+          for tool in python3 git curl; do
+            command -v "$tool" >/dev/null || { echo "::error::Missing $tool on $RUNNER_NAME"; exit 1; }
+          done
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # The recorded PR base can lag a moved main, so the merge commit's parents may not include it.
-          # Fetch full history for PRs and main pushes so CHECK_BASE always resolves.
-          fetch-depth: ${{ (github.event_name == 'pull_request' && '0') || (github.event_name == 'push' && github.ref == 'refs/heads/main' && '0') || 1 }}
+          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || 1 }}
+          clean: true
+          ref: ${{ inputs.release_sha || github.sha }}
           persist-credentials: false
 
-      - name: Determine heavy job scope
-        id: scope
-        run: |
-          run_heavy=true
-          run_release=true
-          if [[ $GITHUB_EVENT_NAME == pull_request && -n $CHECK_BASE && ! $CHECK_BASE =~ ^0+$ ]]; then
-            if git diff --quiet --no-renames "$CHECK_BASE" HEAD -- . \
-                ':(exclude)docs/' ':(exclude)site/' ':(exclude)design/' ':(exclude)release-notes/' ':(glob,exclude)*.md'; then
-              run_heavy=false
-            fi
-            if git diff --quiet --no-renames "$CHECK_BASE" HEAD -- crates/ packaging/ Cargo.toml Cargo.lock \
-                rust-toolchain rust-toolchain.toml .github/workflows/ci.yml; then
-              run_release=false
-            fi
-          fi
-          echo "run_heavy=$run_heavy" >> "$GITHUB_OUTPUT"
-          echo "run_release=$run_release" >> "$GITHUB_OUTPUT"
-
-      - name: Test CI scripts and spec references
-        run: |
-          scripts/check-test
-          python3 -B scripts/pr_cycle_test.py
-          python3 scripts/check-spec
-
-      - name: Check Rust formatting
-        run: cargo fmt --all --check
-
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: ./.github/actions/rust-toolchain
         with:
-          shared-key: ${{ runner.os }}-gates
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          persistent: ${{ runner.environment == 'self-hosted' }}
 
-      - name: Run cheap xtask gates
-        run: |
-          cargo --locked xtask no-comments
-          cargo --locked xtask trace-coverage
-          cargo --locked xtask scenarios --require-all
-          cargo --locked xtask verdicts
+      - name: Validate inventory and select affected suites
+        id: scope
+        run: python3 scripts/ci_tests.py --scope >> "$GITHUB_OUTPUT"
 
-  linux:
-    needs: gates
-    runs-on: &linux-large ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.ORBIST_RUNNER_LINUX_LARGE || 'ubuntu-24.04' }}
+  lint:
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -88,116 +76,223 @@ jobs:
           # The recorded PR base can lag a moved main, so the merge commit's parents may not include it.
           # Fetch full history for PRs and main pushes so CHECK_BASE always resolves.
           fetch-depth: ${{ (github.event_name == 'pull_request' && '0') || (github.event_name == 'push' && github.ref == 'refs/heads/main' && '0') || 1 }}
+          ref: ${{ inputs.release_sha || github.sha }}
           persist-credentials: false
 
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: ./.github/actions/ci-rust-cache
         with:
-          shared-key: ${{ runner.os }}-linux
+          family: lint
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install desktop build libraries
+        uses: ./.github/actions/desktop-libs
+
+      - name: Test CI scripts
         run: |
-          for attempt in 1 2 3; do
-            if sudo apt-get update -o APT::Update::Error-Mode=any &&
-                sudo apt-get install --yes libfontconfig-dev libfreetype-dev libwayland-dev \
-                  libx11-xcb-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev; then
-              break
-            fi
-            if (( attempt == 3 )); then exit 1; fi
-            sleep "$((attempt * 10))"
-          done
+          scripts/check-test
+          python3 -B scripts/pr_cycle_test.py
+          python3 -B scripts/ci_tests_test.py
 
-      - name: Account, enrollment and update platform journeys
-        env:
-          ORBIST_ACCOUNT_FIXTURE: ${{ github.event_name == 'workflow_dispatch' && vars.ORBIST_ACCOUNT_FIXTURE || '' }}
-          ORBIST_UI_SESSION: ${{ github.event_name == 'workflow_dispatch' && vars.ORBIST_UI_SESSION || '' }}
-          ORBIST_KEYRING: ${{ github.event_name == 'workflow_dispatch' && vars.ORBIST_KEYRING || '' }}
-        run: cargo test --locked -p orbist-engine --test n03_accounts -- --test-threads=1
-
-      - name: Live worker enrollment
-        if: github.event_name == 'workflow_dispatch' && vars.ORBIST_TAILNET == '1'
-        env:
-          ORBIST_TAILNET: '1'
-        run: cargo test --locked -p orbist-sim --test n02_enrollment -- --test-threads=1
-
-      - name: Check workspace
-        run: scripts/check --skip-gates
-
-  licenses:
-    needs: gates
-    runs-on: *linux
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+      - uses: ./.github/actions/ci-tool
         with:
           tool: cargo-deny@0.22.3
 
       - name: Check dependency licenses
         run: cargo deny --locked --all-features check licenses
 
-  package:
-    needs: [linux, licenses]
-    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
-    runs-on: *linux
-    timeout-minutes: 10
-    steps:
+      - name: Check workspace except the separate test matrix
+        run: scripts/check --ci-lint
+
+  linux:
+    needs: scope
+    if: needs.scope.outputs.run_linux == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: ${{ fromJSON(needs.scope.outputs.suites) }}
+    steps: &test-steps
+      - name: Keep line endings as committed
+        if: runner.os == 'Windows'
+        run: git config --global core.autocrlf false
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.release_sha || github.sha }}
           persist-credentials: false
 
-      - name: Package and verify source
-        shell: bash
-        run: |
-          archive="orbist-${GITHUB_SHA}.tar.gz"
-          mkdir -p "$RUNNER_TEMP/orbist-source"
-          cd "$RUNNER_TEMP/orbist-source"
-          git -C "$GITHUB_WORKSPACE" archive --format=tar.gz \
-            --prefix="orbist-${GITHUB_SHA}/" --output="$PWD/$archive" "$GITHUB_SHA"
-          tar -tzf "$archive" > /dev/null
-          sha256sum "$archive" > SHA256SUMS
-          sha256sum --check SHA256SUMS
-
-      - name: Upload source and checksum
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - uses: ./.github/actions/ci-rust-cache
         with:
-          name: orbist-source-${{ github.sha }}
-          path: ${{ runner.temp }}/orbist-source/
-          if-no-files-found: error
-          compression-level: 0
+          family: tests-${{ matrix.suite }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
-  release-boundary:
-    needs: gates
-    if: needs.gates.outputs.run_release == 'true'
-    runs-on: *linux-large
+      - name: Install desktop build libraries
+        if: runner.os == 'Linux' && matrix.suite == 'app'
+        uses: ./.github/actions/desktop-libs
+
+      - uses: ./.github/actions/ci-tool
+        with:
+          tool: cargo-nextest@0.9.152
+
+      - name: Account, enrollment and update platform journeys
+        if: matrix.suite == 'core' && github.event_name == 'workflow_dispatch'
+        env:
+          ORBIST_ACCOUNT_FIXTURE: ${{ github.event_name == 'workflow_dispatch' && vars.ORBIST_ACCOUNT_FIXTURE || '' }}
+          ORBIST_UI_SESSION: ${{ github.event_name == 'workflow_dispatch' && vars.ORBIST_UI_SESSION || '' }}
+          ORBIST_KEYRING: ${{ github.event_name == 'workflow_dispatch' && vars.ORBIST_KEYRING || '' }}
+        shell: bash
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} scripts/ci_tests.py core 'package(=orbist-engine) & binary(=n03_accounts)'
+
+      - name: Live worker enrollment
+        if: runner.os == 'Linux' && matrix.suite == 'core' && github.event_name == 'workflow_dispatch' && vars.ORBIST_TAILNET == '1'
+        env:
+          ORBIST_TAILNET: '1'
+        run: python3 scripts/ci_tests.py core 'package(=orbist-sim) & binary(=n02_enrollment)'
+
+      - name: Exercise the shell installer in WSL
+        if: runner.os == 'Windows' && matrix.suite == 'core' && github.event_name == 'workflow_dispatch' && vars.ORBIST_WSL == '1'
+        run: wsl.exe --exec python3 -B scripts/install_test.py
+
+      - name: Test
+        shell: bash
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} scripts/ci_tests.py "$SUITE"
+        env:
+          SUITE: ${{ matrix.suite }}
+
+  platform:
+    needs: scope
+    if: needs.scope.outputs.run_platform == 'true'
+    runs-on: ${{ matrix.os == 'macos-15' && 'macos-15' || 'windows-2025' }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.scope.outputs.platform) }}
+    env:
+      AWS_LC_SYS_PREBUILT_NASM: ${{ matrix.os == 'windows-2025' && '1' || '' }}
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: ${{ matrix.os == 'windows-2025' && 'rust-lld.exe' || '' }}
+    steps: *test-steps
+
+  windows-desktop:
+    needs: scope
+    if: needs.scope.outputs.run_windows == 'true'
+    runs-on: windows-2025
+    timeout-minutes: 60
+    env:
+      AWS_LC_SYS_PREBUILT_NASM: '1'
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: rust-lld.exe
+    steps:
+      - name: Keep line endings as committed
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.release_sha || github.sha }}
+          persist-credentials: false
+
+      - uses: ./.github/actions/ci-rust-cache
+        with:
+          family: windows-desktop
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - uses: ./.github/actions/ci-tool
+        with:
+          tool: cargo-nextest@0.9.152
+
+      - name: Build all desktop targets and test pipe timeouts
+        run: cargo nextest run --locked --profile ci -p orbist-desktop --all-targets -E 'kind(lib) & test(live::link)'
+
+  release-build:
+    needs: scope
+    if: needs.scope.outputs.run_release == 'true'
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.release_sha || github.sha }}
           persist-credentials: false
 
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: ./.github/actions/journey-build
+        if: needs.scope.outputs.run_journeys == 'true'
+
+      - uses: ./.github/actions/ci-rust-cache
+        if: &boundary-only needs.scope.outputs.run_journeys == 'false'
         with:
-          shared-key: ${{ runner.os }}-release-boundary
+          family: release-build
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install desktop build libraries
+        if: *boundary-only
+        uses: ./.github/actions/desktop-libs
+
+      - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+        if: *boundary-only
+        with:
+          version: v0.21.0
+
+      - name: Build the production binary
+        if: *boundary-only
+        shell: bash
+        env:
+          RUSTC_WORKSPACE_WRAPPER: sccache
+          SCCACHE_GHA_ENABLED: 'on'
+          SCCACHE_GHA_RW_MODE: READ_ONLY
         run: |
-          for attempt in 1 2 3; do
-            if sudo apt-get update -o APT::Update::Error-Mode=any &&
-                sudo apt-get install --yes libfontconfig-dev libfreetype-dev libwayland-dev \
-                  libx11-xcb-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev weston xvfb xauth mesa-vulkan-drivers libvulkan1; then
-              break
-            fi
-            if (( attempt == 3 )); then exit 1; fi
-            sleep "$((attempt * 10))"
-          done
+          # rust-i18n reads this directory outside rustc's dependency tracking.
+          locales=$(git rev-parse HEAD:crates/desktop/locales)
+          export SCCACHE_GHA_VERSION="orbist-release-$locales"
+
+          # Leave room for a full workspace write. Incomplete usage data stays read-only.
+          if [[ $GITHUB_REF == refs/heads/main ]] &&
+              curl -fsS --max-time 10 "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/caches?ref=refs/heads/main&per_page=100" |
+              jq -e '.total_count == (.actions_caches | length) and
+                (([.actions_caches[] | select(.key | contains("sccache")) | .size_in_bytes] | add // 0) < 350000000)' >/dev/null; then
+            export SCCACHE_GHA_RW_MODE=READ_WRITE
+          fi
+          cargo build --locked -p orbist-desktop --bin orbist --profile release
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: *boundary-only
+        with:
+          name: release-orbist
+          path: target/release/orbist
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  release-boundary:
+    needs: [scope, release-build]
+    if: needs.scope.outputs.run_release == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.release_sha || github.sha }}
+          persist-credentials: false
+
+      - uses: ./.github/actions/ci-rust-cache
+        with:
+          # The Linux app job owns this test-profile cache, including GPUI.
+          family: tests-app
+          save-if: 'false'
+
+      - name: Install desktop build libraries
+        uses: ./.github/actions/desktop-libs
+        with:
+          display: true
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: release-orbist
+          path: target/release
 
       - name: Check the release binary has no developer tools
-        run: cargo --locked xtask release-boundary
+        run: |
+          chmod +x target/release/orbist
+          cargo --locked xtask release-boundary --release-bin target/release/orbist
 
       - name: Check packaged service and first frame
         env:
@@ -205,142 +300,79 @@ jobs:
           ORBIST_XVFB: '1'
         run: xvfb-run -a cargo test --locked -p orbist-desktop --test packaged -- --ignored
 
-  platform-macos:
-    needs: gates
-    if: needs.gates.outputs.run_heavy == 'true'
-    runs-on: macos-15
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: ${{ runner.os }}-platform-macos
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-
-      - name: Account, enrollment and update platform journeys
-        env:
-          ORBIST_ACCOUNT_FIXTURE: ${{ github.event_name == 'workflow_dispatch' && vars.ORBIST_ACCOUNT_FIXTURE || '' }}
-          ORBIST_UI_SESSION: ${{ github.event_name == 'workflow_dispatch' && vars.ORBIST_UI_SESSION || '' }}
-          ORBIST_KEYRING: ${{ github.event_name == 'workflow_dispatch' && vars.ORBIST_KEYRING || '' }}
-        run: cargo test --locked -p orbist-engine --test n03_accounts -- --test-threads=1
-
-      - name: Exercise native installers
-        run: cargo test --locked -p xtask --test n08_installers
-
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
-        with:
-          tool: cargo-nextest@0.9.152
-
-      # Account journeys run serially above. Nextest does not run doctests.
-      - name: Test
-        run: >-
-          cargo nextest run --locked --no-fail-fast --retries 1
-          -E 'not binary(=n03_accounts)'
-          -p orbist-net -p orbist-engine -p orbist-headless -p orbist-fleet -p orbist-protocol -p orbist-store
-
-      - name: Doctests
-        run: cargo test --locked --doc --no-fail-fast -p orbist-net -p orbist-engine -p orbist-headless -p orbist-fleet -p orbist-protocol -p orbist-store
-
-  platform-windows:
-    needs: gates
-    if: needs.gates.outputs.run_heavy == 'true'
-    runs-on: windows-2025
-    timeout-minutes: 25
+  model-sweep:
+    needs: scope
+    if: needs.scope.outputs.run_model == 'true'
+    runs-on: ${{ matrix.first == 'two_machines' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.ORBIST_RUNNER_DAT_HOME == 'dat-home' && 'dat-home' || 'ubuntu-24.04' }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
-    env:
-      AWS_LC_SYS_PREBUILT_NASM: '1'
+        include:
+          - first: three_data_voters
+          - first: two_machines
+          - first: two_data_voters_and_a_witness
+            second: equal_generation_claimants
     steps:
-      - name: Keep line endings as committed
-        run: git config --global core.autocrlf false
-
+      - *prerequisites
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          clean: true
+          ref: ${{ inputs.release_sha || github.sha }}
           persist-credentials: false
 
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: ./.github/actions/rust-toolchain
+        if: runner.environment == 'self-hosted'
         with:
-          shared-key: ${{ runner.os }}-platform-windows
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          persistent: 'true'
 
-      - name: Account, enrollment and update platform journeys
-        if: matrix.shard == 1
-        env:
-          ORBIST_ACCOUNT_FIXTURE: ${{ github.event_name == 'workflow_dispatch' && vars.ORBIST_ACCOUNT_FIXTURE || '' }}
-          ORBIST_UI_SESSION: ${{ github.event_name == 'workflow_dispatch' && vars.ORBIST_UI_SESSION || '' }}
-          ORBIST_KEYRING: ${{ github.event_name == 'workflow_dispatch' && vars.ORBIST_KEYRING || '' }}
-        run: cargo test --locked -p orbist-engine --test n03_accounts -- --test-threads=1
+      - name: Keep model builds outside the checkout
+        if: runner.environment == 'self-hosted'
+        run: |
+          for tool in gcc pkg-config; do
+            command -v "$tool" >/dev/null || { echo "::error::Missing $tool on $RUNNER_NAME"; exit 1; }
+          done
+          echo "CARGO_TARGET_DIR=$HOME/.cache/orbist/model" >> "$GITHUB_ENV"
 
-      - name: Exercise native installers
-        if: matrix.shard == 1
-        run: cargo test --locked -p xtask --test n08_installers
-
-      - name: Exercise the shell installer in WSL
-        if: matrix.shard == 1 && github.event_name == 'workflow_dispatch' && vars.ORBIST_WSL == '1'
-        run: wsl.exe --exec python3 -B scripts/install_test.py
-
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+      - uses: ./.github/actions/ci-rust-cache
+        if: runner.environment == 'github-hosted'
         with:
-          tool: cargo-nextest@0.9.152
-
-      # Account journeys run serially above. Nextest does not run doctests.
-      - name: Test
-        run: >-
-          cargo nextest run --locked --no-fail-fast --partition count:${{ matrix.shard }}/2
-          -E 'not binary(=n03_accounts)'
-          -p orbist-net -p orbist-engine -p orbist-headless -p orbist-fleet -p orbist-protocol -p orbist-store
-
-      - name: Doctests
-        if: matrix.shard == 1
-        run: cargo test --locked --doc --no-fail-fast -p orbist-net -p orbist-engine -p orbist-headless -p orbist-fleet -p orbist-protocol -p orbist-store
-
-      - name: Check desktop
-        if: matrix.shard == 2
-        run: cargo check --locked -p orbist-desktop --all-targets
-
-      - name: Desktop pipe timeouts
-        if: matrix.shard == 2
-        run: cargo test --locked -p orbist-desktop --lib live::link
-
-  model-sweep:
-    needs: gates
-    if: needs.gates.outputs.run_model == 'true'
-    runs-on: *linux-large
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: ${{ runner.os }}-model-sweep
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          family: model
+          save-if: ${{ github.ref == 'refs/heads/main' && matrix.first == 'three_data_voters' }}
 
       - name: Search the fleet model to its extended bounds
-        run: cargo test --locked --release -p orbist-fleet --test model -- --ignored --nocapture
+        env:
+          SECOND: ${{ matrix.second }}
+        run: |
+          prefix=extended_bounds_keep_the_safety_properties_for_
+          cases=("${prefix}${{ matrix.first }}")
+          if [[ -n $SECOND ]]; then cases+=("${prefix}$SECOND"); fi
+          cargo test --locked --release -p orbist-fleet --test model -- --ignored --exact --nocapture --test-threads=1 \
+            "${cases[@]}" | tee result
+          grep -q "^test result: ok. ${#cases[@]} passed;" result
+        shell: bash
 
   journeys:
-    needs: gates
-    if: needs.gates.outputs.run_heavy == 'true'
+    needs: [scope, release-build]
+    if: >-
+      ${{ !cancelled() && needs.scope.outputs.run_journeys == 'true' &&
+      (needs.release-build.result == 'success' ||
+       (needs.scope.outputs.run_release == 'false' && needs.release-build.result == 'skipped')) }}
     uses: ./.github/workflows/journeys.yml
+    with:
+      release_sha: ${{ inputs.release_sha }}
+      prebuilt: ${{ needs.release-build.result == 'success' }}
 
   check:
-    needs: [gates, linux, licenses, release-boundary, platform-macos, platform-windows, model-sweep, journeys]
+    needs: [scope, lint, linux, release-build, release-boundary, platform, windows-desktop, model-sweep, journeys]
     if: always()
     runs-on: *linux
     timeout-minutes: 5
     steps:
       - name: Verify required job results
         run: |
-          test "${{ needs.gates.result }}" = success
-          test "${{ needs.linux.result }}" = success
-          test "${{ needs.licenses.result }}" = success
+          test "${{ needs.scope.result }}" = success
+          test "${{ needs.lint.result }}" = success
           verify_result() {
             case "$1" in
               true) test "$2" = success ;;
@@ -348,8 +380,19 @@ jobs:
               *) exit 1 ;;
             esac
           }
-          verify_result "${{ needs.gates.outputs.run_heavy }}" "${{ needs.platform-macos.result }}"
-          verify_result "${{ needs.gates.outputs.run_heavy }}" "${{ needs.platform-windows.result }}"
-          verify_result "${{ needs.gates.outputs.run_release }}" "${{ needs.release-boundary.result }}"
-          verify_result "${{ needs.gates.outputs.run_model }}" "${{ needs.model-sweep.result }}"
-          verify_result "${{ needs.gates.outputs.run_heavy }}" "${{ needs.journeys.result }}"
+          verify_result "${{ needs.scope.outputs.run_linux }}" "${{ needs.linux.result }}"
+          verify_result "${{ needs.scope.outputs.run_platform }}" "${{ needs.platform.result }}"
+          verify_result "${{ needs.scope.outputs.run_windows }}" "${{ needs.windows-desktop.result }}"
+          verify_result "${{ needs.scope.outputs.run_model }}" "${{ needs.model-sweep.result }}"
+          verify_result "${{ needs.scope.outputs.run_journeys }}" "${{ needs.journeys.result }}"
+          verify_result "${{ needs.scope.outputs.run_release }}" "${{ needs.release-build.result }}"
+          verify_result "${{ needs.scope.outputs.run_release }}" "${{ needs.release-boundary.result }}"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: &source inputs.release_sha == '' && github.event_name == 'workflow_dispatch'
+        with:
+          ref: ${{ inputs.release_sha || github.sha }}
+          persist-credentials: false
+
+      - uses: ./.github/actions/source
+        if: *source

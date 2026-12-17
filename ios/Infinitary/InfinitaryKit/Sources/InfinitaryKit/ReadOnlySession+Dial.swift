@@ -71,7 +71,10 @@ extension ReadOnlySession {
     /// saved direct addresses start immediately (private first, rest after `privateLead`), and Tailscale proxy
     /// attempts join after `PhoneTailscaleRoutePolicy.tailscaleLead` (1.5 s) — asking for the proxy only when
     /// the Tailscale step starts so a device still starting at t=0 still dials in the same round.
-    func dial(_ addresses: [String], generation current: Int) async -> Dialed? {
+    func dial(
+        _ addresses: [String], generation current: Int,
+        onDirectOpen: (@Sendable () async -> Void)? = nil
+    ) async -> Dialed? {
         guard let phone = dialPhone else { return nil }
         let tailscaleEnabled = tailscaleEnabledProvider?() ?? false
         let schedule = PhoneTailscaleRoutePolicy.attemptSchedule(
@@ -101,7 +104,13 @@ extension ReadOnlySession {
             for transport in createdTailscale.withLock({ $0 }) where transport !== kept { transport.close() }
         }
         return await withTaskGroup(of: Dial.self) { group in
-            for attempt in directAttempts { group.addTask { await Self.open(attempt) } }
+            for attempt in directAttempts {
+                group.addTask {
+                    let outcome = await Self.open(attempt)
+                    if case .opened = outcome { await onDirectOpen?() }
+                    return outcome
+                }
+            }
             for (tsAddresses, delay) in tailscaleSteps {
                 group.addTask {
                     if delay > .zero { try? await Task.sleep(for: delay) }

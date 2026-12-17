@@ -40,13 +40,17 @@ fn read(binary: &Path) -> Result<Vec<u8>, String> {
     fs::read(binary).map_err(|error| format!("Cannot read {}: {error}", binary.display()))
 }
 
-pub(super) fn check(root: &Path) -> Result<bool, String> {
+pub(super) fn check(root: &Path, release: Option<&Path>) -> Result<bool, String> {
     if !holds(&read(&built(root, "dev")?)?) {
         return Err(
             "the development build lost its marker, so the check proves nothing".to_owned(),
         );
     }
-    let clean = !holds(&read(&built(root, "release")?)?);
+    let binary = match release {
+        Some(path) => path.to_owned(),
+        None => built(root, "release")?,
+    };
+    let clean = !holds(&read(&binary)?);
     println!(
         "release binary {} developer tools",
         if clean { "has no" } else { "still has" }

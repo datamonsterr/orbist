@@ -1,0 +1,35 @@
+name: Mobile Go
+description: Restore the pinned SDK and module downloads without reusing compiled Go objects
+inputs:
+  version:
+    description: Exact iOS Go version, or read Android's go.mod
+    default: ''
+runs:
+  using: composite
+  steps:
+    - id: pin
+      shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+      run: |
+        version=${VERSION:-$(awk '$1=="go" {print $2}' android/tailscale/go.mod)}
+        [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+        echo "version=$version" >> "$GITHUB_OUTPUT"
+    - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      if: github.event_name != 'push' || github.ref != 'refs/heads/main'
+      with:
+        path: |
+          ${{ runner.tool_cache }}/go/${{ steps.pin.outputs.version }}
+          ~/go/pkg/mod/cache/download
+        key: mobile-go-${{ runner.os }}-${{ runner.arch }}-${{ steps.pin.outputs.version }}-${{ inputs.version && hashFiles('scripts/build-phone-tailscale.sh') || hashFiles('android/tailscale/go.mod', 'android/tailscale/go.sum') }}
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+      with:
+        path: |
+          ${{ runner.tool_cache }}/go/${{ steps.pin.outputs.version }}
+          ~/go/pkg/mod/cache/download
+        key: mobile-go-${{ runner.os }}-${{ runner.arch }}-${{ steps.pin.outputs.version }}-${{ inputs.version && hashFiles('scripts/build-phone-tailscale.sh') || hashFiles('android/tailscale/go.mod', 'android/tailscale/go.sum') }}
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+      with:
+        go-version: ${{ steps.pin.outputs.version }}
+        cache: false

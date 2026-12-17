@@ -18,3 +18,4 @@
 # ios/README.md archive and Tailscale library
 /Orbist.xcarchive/
 /ts/
+__pycache__/

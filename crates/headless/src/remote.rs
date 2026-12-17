@@ -402,7 +402,31 @@ fn allowed(role: Role, request: &LocalRequest) -> bool {
         | LocalRequest::ExportData { .. }
         | LocalRequest::PreviewRetain { .. }
         | LocalRequest::ConfirmRetain { .. }
-        | LocalRequest::ResetData { .. } => false,
+        | LocalRequest::ResetData { .. }
+        | LocalRequest::CreateWorkspace { .. }
+        | LocalRequest::SwitchWorkspace { .. }
+        | LocalRequest::AddRepository { .. }
+        | LocalRequest::RemoveRepository { .. }
+        | LocalRequest::MoveRepository { .. }
+        | LocalRequest::SelectRepository { .. }
+        | LocalRequest::RunGit { .. }
+        | LocalRequest::SaveKnowledge { .. }
+        | LocalRequest::RemoveKnowledge { .. }
+        | LocalRequest::EnableKnowledgeCollection { .. }
+        | LocalRequest::NoteKnowledgeUsed { .. }
+        | LocalRequest::ShareArtifact { .. }
+        | LocalRequest::OpenArtifact { .. }
+        | LocalRequest::SetSpecLocation { .. }
+        | LocalRequest::PublishSpec { .. }
+        | LocalRequest::SaveInstructions { .. }
+        | LocalRequest::CheckDrift { .. }
+        | LocalRequest::NoteCorrection { .. }
+        | LocalRequest::NoteFailure { .. }
+        | LocalRequest::ApproveSuggestion { .. }
+        | LocalRequest::DismissSuggestion { .. }
+        | LocalRequest::UndoPreference { .. }
+        | LocalRequest::PromotePreference { .. }
+        | LocalRequest::RecordEvidence { .. } => false,
         _ => role.access() == Access::Work,
     }
 }
@@ -413,6 +437,9 @@ fn for_peer(view: &mut LocalView) {
     view.sign_ins.clear();
     view.forge_sign_ins.clear();
     view.forge = None;
+    for mate in &mut view.mates {
+        mate.private_instructions.clear();
+    }
 }
 
 #[derive(Clone)]
@@ -1939,6 +1966,13 @@ mod tests {
             sign_ins: Vec::new(),
             forge_sign_ins: Vec::new(),
             forge: None,
+            workspace: String::new(),
+            workspaces: Vec::new(),
+            knowledge: Vec::new(),
+            collections: Vec::new(),
+            artifacts: Vec::new(),
+            suggestions: Vec::new(),
+            preferences: Vec::new(),
         }
     }
 

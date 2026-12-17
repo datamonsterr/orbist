@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use orbist_domain::{
-    projects::{NavigationTarget, ProjectId},
+    projects::{NavigationTarget, ProjectId, RepositoryId},
     tasks::TaskId,
 };
 use orbist_engine::{
@@ -10,8 +10,8 @@ use orbist_engine::{
 };
 use orbist_fleet::Coordinator;
 use orbist_protocol::{
-    AccountAction, DEVICE_CONTROL, DeviceControl, LocalReply, LocalRequest, NodeKey, ProjectEdit,
-    RuleEdit,
+    AccountAction, DEVICE_CONTROL, DeviceControl, KnowledgeKind, LocalReply, LocalRequest, NodeKey,
+    ProjectEdit, RuleEdit,
 };
 use orbist_store::{Confirmation, Scope};
 use serde::de::DeserializeOwned;
@@ -137,7 +137,7 @@ fn add_project(home: &mut Coordinator, folder: &str, goal: &str) -> Outcome {
 }
 
 fn edit_project(home: &mut Coordinator, id: u64, edit: ProjectEdit) -> Outcome {
-    let mut saved = desktop::projects(home)
+    let mut saved = desktop::all_projects(home)
         .map_err(text)?
         .into_iter()
         .find(|project| project.id == ProjectId(id))
@@ -154,6 +154,11 @@ fn edit_project(home: &mut Coordinator, id: u64, edit: ProjectEdit) -> Outcome {
         ProjectEdit::CostLimit(limit) => settings.cost_limit = limit,
         ProjectEdit::Delivery(delivery) => settings.delivery = delivery,
         ProjectEdit::Autonomy(autonomy) => settings.autonomy = autonomy,
+        ProjectEdit::Priority(priority) => settings.priority = priority,
+        ProjectEdit::SpecPath(path) => {
+            work::set_spec_location(home, saved.id, &path).map_err(text)?;
+            settings.spec_path = path;
+        }
     }
     desktop::save_project(home, saved.id, settings).map_err(text)
 }
@@ -281,6 +286,25 @@ fn data_request(home: &mut Coordinator, request: &LocalRequest) -> Option<LocalR
                 |()| LocalReply::Done,
             ),
         ),
+        LocalRequest::CreateWorkspace { name } => Some(data_reply(
+            work::create_workspace(home, name)
+                .map_err(text)
+                .and_then(|record| {
+                    Ok(LocalReply::Output(
+                        serde_json::to_value(record).map_err(text)?,
+                    ))
+                }),
+        )),
+        LocalRequest::RunGit { target, arguments } => Some(data_reply({
+            let args: Vec<&str> = arguments.iter().map(String::as_str).collect();
+            work::run_git(home, *target, &args)
+                .map_err(text)
+                .map(|output| LocalReply::Output(json!({ "output": output })))
+        })),
+        LocalRequest::ListKnowledge => Some(data_reply(list_knowledge(home))),
+        LocalRequest::OpenArtifact { task, name } => {
+            Some(data_reply(open_artifact(home, task, name)))
+        }
         _ => None,
     }
 }
@@ -406,6 +430,77 @@ fn work_request(home: &mut Coordinator, data: &Path, request: LocalRequest) -> L
     )
 }
 
+fn list_knowledge(home: &Coordinator) -> Result<LocalReply, String> {
+    orbist_trace::skip!("Read-only knowledge list query");
+    let entries = work::recall_entries(home).map_err(text)?;
+    let collections = work::collections(home).map_err(text)?;
+    let items: Vec<Value> = entries
+        .into_iter()
+        .map(|recalled| {
+            json!({
+                "id": recalled.entry.id,
+                "collection": recalled.entry.collection,
+                "kind": match recalled.entry.kind {
+                    work::Kind::Finding => "finding",
+                    work::Kind::Reference => "reference",
+                    work::Kind::Direction => "direction",
+                },
+                "text": recalled.entry.text,
+                "source": recalled.entry.source,
+                "missing": recalled.missing,
+            })
+        })
+        .collect();
+    let collections: Vec<Value> = collections
+        .into_iter()
+        .map(|(name, enabled)| json!({ "name": name, "enabled": enabled }))
+        .collect();
+    Ok(LocalReply::Output(
+        json!({ "entries": items, "collections": collections }),
+    ))
+}
+
+fn open_artifact(home: &Coordinator, task: &str, name: &str) -> Result<LocalReply, String> {
+    let viewer = home.identity().clone();
+    let task_id = TaskId(task.to_owned());
+    let (listed, bytes) = work::open_artifact(home, &viewer, &task_id, name).map_err(text)?;
+    let preview = String::from_utf8(bytes.clone()).ok();
+    orbist_trace::event!("settings.artifact_opened", "task": task, "size": bytes.len());
+    Ok(LocalReply::Output(json!({
+        "task": listed.task,
+        "name": listed.shared.name,
+        "digest": listed.shared.digest,
+        "size": listed.shared.size,
+        "details": listed.details,
+        "content": preview,
+    })))
+}
+
+fn parse_advice_kind(kind: &str) -> Result<work::Advice, String> {
+    orbist_trace::skip!("Pure advice kind parser");
+    match kind {
+        "preference" | "Preference" => Ok(work::Advice::Preference),
+        "guard" | "Guard" => Ok(work::Advice::Guard),
+        _ => Err(format!("unknown suggestion kind: {kind}")),
+    }
+}
+
+fn project_folder(home: &Coordinator, project: ProjectId) -> Result<PathBuf, String> {
+    orbist_trace::skip!("Read-only project folder lookup");
+    work::spec_folder(home, project).map_err(text)
+}
+
+fn task_root(home: &Coordinator, task: &str) -> Result<PathBuf, String> {
+    orbist_trace::skip!("Read-only task workspace root lookup");
+    let found = desktop::task_of(home, task)
+        .map_err(text)?
+        .ok_or_else(|| "no such task".to_owned())?;
+    match found.target {
+        NavigationTarget::Project(project) => project_folder(home, project),
+        NavigationTarget::Global => Err("global tasks have no project folder".to_owned()),
+    }
+}
+
 pub(crate) fn answer(
     home: &mut Coordinator,
     data: &std::path::Path,
@@ -504,6 +599,214 @@ pub(crate) fn answer(
             desktop::remove_integration(home, &name).map_err(text)
         }
         LocalRequest::Fleet(action) => desktop::fleet::apply(home, &action, crate::view::millis()),
+        LocalRequest::SwitchWorkspace { workspace } => {
+            work::switch_workspace(home, &workspace).map_err(text)?;
+            let keep = work::selected(home, PRINCIPAL)
+                .map_err(text)?
+                .is_some_and(|target| match target {
+                    NavigationTarget::Global => true,
+                    NavigationTarget::Project(id) => {
+                        work::project_workspace(home, id).ok().as_deref() == Some(workspace.as_str())
+                    }
+                });
+            if !keep {
+                work::select(home, PRINCIPAL, NavigationTarget::Global)
+                    .map_err(|refusal| format!("{refusal:?}"))?;
+            }
+            Ok(())
+        }
+        LocalRequest::AddRepository { project, folder } => {
+            work::add_repository(home, ProjectId(project), Path::new(&folder)).map_err(text)
+        }
+        LocalRequest::RemoveRepository {
+            project,
+            repository,
+        } => work::remove_repository(home, ProjectId(project), RepositoryId(repository))
+            .map_err(text),
+        LocalRequest::MoveRepository {
+            project,
+            repository,
+            destination,
+        } => work::move_repository(
+            home,
+            ProjectId(project),
+            RepositoryId(repository),
+            Path::new(&destination),
+        )
+        .map_err(text),
+        LocalRequest::SelectRepository {
+            project,
+            repository,
+        } => work::select_repository(home, ProjectId(project), RepositoryId(repository))
+            .map_err(text),
+        LocalRequest::SaveKnowledge {
+            id,
+            collection,
+            kind,
+            text: body,
+            source,
+        } => {
+            let entry = work::Entry {
+                id,
+                collection,
+                kind: match kind {
+                    KnowledgeKind::Finding => work::Kind::Finding,
+                    KnowledgeKind::Reference => work::Kind::Reference,
+                    KnowledgeKind::Direction => work::Kind::Direction,
+                },
+                text: body,
+                source: PathBuf::from(source),
+            };
+            work::save_entry(home, &entry).map_err(text)
+        }
+        LocalRequest::RemoveKnowledge { id } => work::remove_entry(home, &id).map_err(text),
+        LocalRequest::EnableKnowledgeCollection {
+            collection,
+            enabled,
+        } => work::enable_collection(home, &collection, enabled).map_err(text),
+        LocalRequest::NoteKnowledgeUsed { task, entry } => {
+            work::note_knowledge_used(home, &TaskId(task), &entry).map_err(text)
+        }
+        LocalRequest::ShareArtifact { task, name } => {
+            let root = task_root(home, &task)?;
+            work::share_file(home, &TaskId(task), &root, &name).map_err(text)
+        }
+        LocalRequest::SetSpecLocation { project, path } => {
+            let id = ProjectId(project);
+            work::set_spec_location(home, id, &path).map_err(text)?;
+            if let Ok(Some(mut saved)) = desktop::all_projects(home)
+                .map(|list| list.into_iter().find(|known| known.id == id))
+            {
+                saved.settings.spec_path = path;
+                desktop::save_project(home, id, &saved.settings).map_err(text)?;
+            }
+            Ok(())
+        }
+        LocalRequest::PublishSpec {
+            project,
+            update,
+            base,
+            content,
+        } => {
+            let id = ProjectId(project);
+            let folder = project_folder(home, id)?;
+            let file = work::project_layout(home, id, &folder).map_err(text)?.spec;
+            work::publish_spec(home, &update, &file, &base, &content)
+                .map(drop)
+                .map_err(text)
+        }
+        LocalRequest::SaveInstructions {
+            project,
+            shared,
+            private,
+        } => {
+            let id = ProjectId(project);
+            let folder = project_folder(home, id)?;
+            work::save_instructions(home, id, &folder, &shared, &private).map_err(text)
+        }
+        LocalRequest::CheckDrift {
+            project,
+            spec,
+            documentation,
+            code,
+            tests,
+            settings,
+        } => {
+            let id = ProjectId(project);
+            let folder = project_folder(home, id)?;
+            let sources = work::Sources {
+                spec: &spec,
+                documentation: &documentation,
+                code: &code,
+                tests: &tests,
+            };
+            let keys: Vec<&str> = settings.iter().map(String::as_str).collect();
+            let found = work::spec_drift(&folder, &sources, &keys).map_err(text)?;
+            work::store_drift(home, id, &found).map_err(text)
+        }
+        LocalRequest::NoteCorrection {
+            project,
+            correction,
+            evidence,
+        } => work::note_correction(home, ProjectId(project), &correction, &evidence).map_err(text),
+        LocalRequest::NoteFailure {
+            project,
+            failure,
+            evidence,
+            reproducible,
+        } => work::note_failure(home, ProjectId(project), &failure, &evidence, reproducible)
+            .map_err(text),
+        LocalRequest::ApproveSuggestion {
+            project,
+            kind,
+            subject,
+            wording,
+            personal,
+            receipt,
+        } => {
+            let id = ProjectId(project);
+            let parsed = parse_advice_kind(&kind)?;
+            let chosen = wording.as_deref().unwrap_or(&subject);
+            match parsed {
+                work::Advice::Preference => {
+                    let reach = if personal {
+                        work::Reach::Personal
+                    } else {
+                        work::Reach::Project(id)
+                    };
+                    work::approve_preference(home, &receipt, reach, chosen).map_err(text)?;
+                }
+                work::Advice::Guard => {
+                    work::save_runbook(home, id, &format!("guard: {subject}"), chosen)
+                        .map_err(text)?;
+                }
+            }
+            work::dismiss(home, id, parsed, &subject).map_err(text)
+        }
+        LocalRequest::DismissSuggestion {
+            project,
+            kind,
+            subject,
+        } => {
+            let parsed = parse_advice_kind(&kind)?;
+            work::dismiss(home, ProjectId(project), parsed, &subject).map_err(text)
+        }
+        LocalRequest::UndoPreference { receipt } => {
+            work::undo_preference(home, &receipt).map_err(text)
+        }
+        LocalRequest::PromotePreference { receipt } => {
+            work::promote_preference(home, &receipt).map_err(text)
+        }
+        LocalRequest::RecordEvidence {
+            task,
+            criterion,
+            check,
+            finish,
+        } => {
+            let id = TaskId(task);
+            if let Some(criterion) = criterion {
+                work::require(home, &id, &criterion)
+                    .map_err(|refusal| format!("{refusal:?}"))?;
+            }
+            if let Some(check) = check {
+                work::record_check(home, &id, &check)
+                    .map_err(|refusal| format!("{refusal:?}"))?;
+            }
+            if finish {
+                let spec = desktop::task_of(home, &id.0)
+                    .map_err(text)?
+                    .and_then(|found| match found.target {
+                        NavigationTarget::Project(project) => project_folder(home, project)
+                            .ok()
+                            .and_then(|folder| work::project_layout(home, project, &folder).ok())
+                            .map(|layout| layout.spec.to_string_lossy().into_owned()),
+                        NavigationTarget::Global => None,
+                    });
+                work::finish_task(home, &id, spec.as_deref())
+                    .map_err(|refusal| format!("{refusal:?}"))?;
+            }
+            Ok(())
+        }
         other => return work_request(home, data, other),
     };
     done.map_or_else(

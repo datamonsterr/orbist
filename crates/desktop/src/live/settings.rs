@@ -20,14 +20,15 @@ use crate::flows::{
     Build, Configuration, Download, Enrollment, Placement, Project, Voice, Workload,
 };
 use crate::sources::{
-    Account, AccountChange, Action, Amount, Appearance, AppearanceSource, AutomationSource, Call,
-    CostKind, Day, DecisionTarget, Device, DeviceAction, DeviceBoard, DeviceSource, Identity,
-    Integration, IntegrationSource, IntelligenceBoard, IntelligenceSource, Level, ModelBoard,
-    ModelSlot, ModelSource, ModelSpend, ObserveSource, PanelEntry, PanelSource, PhoneInvite,
-    Process, ProjectChange, ProjectSettings, ProjectSource, REASONING, Rule, RuleChoice, RuleDraft,
-    Runbook, RunbookSource, Secret, SecretBoard, SecretSource, Server, Shortage, Standby,
-    System1Config, System1Snapshot, System1Usage, TailscaleState, TaskSpend, Tone, Trace, Turn,
-    UsageBoard, UsageSource, WorkShare, cycle_panel, default_panels, move_panel,
+    Account, AccountChange, Action, ActivePreference, Amount, Appearance, AppearanceSource,
+    AutomationSource, Call, CostKind, Day, DecisionTarget, Device, DeviceAction, DeviceBoard,
+    DeviceSource, Identity, Integration, IntegrationSource, IntelligenceBoard, IntelligenceSource,
+    Level, LiveSuggestion, ModelBoard, ModelSlot, ModelSource, ModelSpend, ObserveSource,
+    PanelEntry, PanelSource, PhoneInvite, Process, ProjectChange, ProjectSettings, ProjectSource,
+    REASONING, Rule, RuleChoice, RuleDraft, Runbook, RunbookSource, Secret, SecretBoard,
+    SecretSource, Server, Shortage, Standby, System1Config, System1Snapshot, System1Usage,
+    TailscaleState, TaskSpend, Tone, Trace, Turn, UsageBoard, UsageSource, WorkShare,
+    WorkspaceInfo, cycle_panel, default_panels, move_panel,
 };
 
 const MATE_SLOT: &str = "mate";
@@ -114,35 +115,111 @@ impl Home {
                 String::new()
             }
         };
-        let repositories: &[&str] = if saved.folder.join(".git").exists() {
-            &[folder.as_str()]
-        } else {
-            &[]
-        };
+        let repo_paths: Vec<String> = saved
+            .repositories
+            .iter()
+            .map(|repo| {
+                repo.strip_prefix(&saved.folder)
+                    .ok()
+                    .filter(|relative| !relative.as_os_str().is_empty())
+                    .unwrap_or(repo.as_path())
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        let repo_refs: Vec<&str> = repo_paths.iter().map(String::as_str).collect();
         let settings = &saved.settings;
-        let mut project = Project::new(&folder, &settings.goal, repositories);
+        let mut project = Project::new(&folder, &settings.goal, &repo_refs);
         project.rename(&settings.name);
         for tag in &settings.tags {
             project.tag(tag);
         }
         let target = NavigationTarget::Project(saved.id);
-        let waiting = work::tasks(&self.coordinator(), target).map_or(0, |tasks| tasks.len());
+        let coordinator = self.coordinator();
+        let mirror_view = self.link.mirror().view.clone();
+        let (waiting, working) = if let Some(view) = &mirror_view {
+            let mate = view.mates.iter().find(|mate| mate.target == target);
+            let working = mate.map_or(0, |mate| {
+                mate.crew
+                    .iter()
+                    .filter(|crew| crew.status == orbist_protocol::CrewStatus::Working)
+                    .count()
+            });
+            let waiting = mate.map_or(0, |mate| {
+                mate.crew
+                    .iter()
+                    .filter(|crew| {
+                        matches!(
+                            crew.status,
+                            orbist_protocol::CrewStatus::Asking | orbist_protocol::CrewStatus::Queued
+                        )
+                    })
+                    .count()
+            });
+            (waiting, working)
+        } else {
+            let waiting = work::tasks(&coordinator, target).map_or(0, |tasks| tasks.len());
+            (waiting, 0)
+        };
+        let selected_repository = saved.selected_repository.unwrap_or(0);
+        let selected_repo = saved
+            .selected_repository
+            .and_then(|index| saved.repositories.get(index))
+            .or_else(|| saved.repositories.first());
+        let repo_info = selected_repo
+            .and_then(|path| work::repository_info(path).ok())
+            .unwrap_or_default();
+        let shared_instructions = work::shared_instructions(&saved.folder).unwrap_or_default();
+        let private_instructions = work::instructions(&coordinator, saved.id).unwrap_or_default();
+        let has_shared = saved.folder.join("AGENTS.md").is_file() || !shared_instructions.is_empty();
+        let instructions = match (has_shared, !private_instructions.is_empty()) {
+            (true, true) => "AGENTS.md + private".to_owned(),
+            (true, false) => "AGENTS.md".to_owned(),
+            (false, true) => "private".to_owned(),
+            (false, false) => String::new(),
+        };
+        let custom_spec = !settings.spec_path.is_empty()
+            || work::spec_location(&coordinator, saved.id)
+                .ok()
+                .flatten()
+                .is_some();
+        let spec = if custom_spec {
+            work::project_layout(&coordinator, saved.id, &saved.folder)
+                .ok()
+                .map_or_else(
+                    || settings.spec_path.clone(),
+                    |layout| {
+                        layout
+                            .spec
+                            .strip_prefix(&saved.folder)
+                            .map_or_else(
+                                |_| layout.spec.to_string_lossy().into_owned(),
+                                |relative| relative.to_string_lossy().into_owned(),
+                            )
+                    },
+                )
+        } else {
+            present("docs/product.md")
+        };
         ProjectSettings {
             project,
-            instructions: present("AGENTS.md"),
-            spec: present("docs/product.md"),
+            instructions,
+            shared_instructions,
+            private_instructions,
+            spec,
             delivery: settings.delivery,
             autonomy: settings.autonomy,
-            priority: String::new(),
+            priority: settings.priority.clone(),
             waiting: u8::try_from(waiting).unwrap_or(u8::MAX),
-            working: 0,
+            working: u8::try_from(working).unwrap_or(u8::MAX),
             rigor: settings.rigor,
             cost_limit: settings.cost_limit,
             id: saved.id.0,
             accounts: u8::try_from(self.accounts().len()).unwrap_or(u8::MAX),
-            remote: String::new(),
-            working_branch: String::new(),
-            default_branch: String::new(),
+            remote: repo_info.remote,
+            working_branch: repo_info.working_branch,
+            default_branch: repo_info.default_branch,
+            selected_repository,
             tag_notes: Vec::new(),
         }
     }
@@ -365,8 +442,147 @@ impl ProjectSource for Home {
             ProjectChange::CostLimit(limit) => {
                 self.edit_project(project, ProjectEdit::CostLimit(*limit));
             }
+            ProjectChange::Priority(priority) => {
+                self.edit_project(project, ProjectEdit::Priority(priority.clone()));
+            }
+            ProjectChange::SpecPath(path) => {
+                if let Some(id) = self.listed_projects().get(project).map(|item| item.id) {
+                    report(
+                        self.send(&LocalRequest::SetSpecLocation {
+                            project: id.0,
+                            path: path.clone(),
+                        }),
+                        "save the spec location",
+                    );
+                }
+            }
             ProjectChange::Remove => report(self.forget(project), "remove the project"),
         }
+    }
+
+    fn workspaces(&self) -> Vec<WorkspaceInfo> {
+        orbist_trace::skip!("Reads workspaces from coordinator state");
+        let coordinator = self.coordinator();
+        let all = desktop::all_projects(&coordinator).unwrap_or_default();
+        report(work::workspaces(&coordinator), "list the workspaces")
+            .into_iter()
+            .map(|record| {
+                let count = all
+                    .iter()
+                    .filter(|project| project.workspace == record.name)
+                    .count();
+                WorkspaceInfo {
+                    name: record.name,
+                    projects: count,
+                }
+            })
+            .collect()
+    }
+
+    fn active_workspace(&self) -> String {
+        orbist_trace::skip!("Reads the active workspace name");
+        work::active_workspace(&self.coordinator()).unwrap_or_else(|_| "default".to_owned())
+    }
+
+    fn create_workspace(&self, name: &str) -> Result<(), String> {
+        orbist_trace::event!("desktop.workspace_create", "name": name);
+        self.send(&LocalRequest::CreateWorkspace {
+            name: name.to_owned(),
+        })
+    }
+
+    fn switch_workspace(&self, name: &str) -> Result<(), String> {
+        orbist_trace::event!("desktop.workspace_switch", "workspace": name);
+        self.send(&LocalRequest::SwitchWorkspace {
+            workspace: name.to_owned(),
+        })
+    }
+
+    fn add_repository(&self, project: usize, folder: &str) -> Result<(), String> {
+        let Some(id) = self.listed_projects().get(project).map(|item| item.id) else {
+            return Ok(());
+        };
+        orbist_trace::event!("desktop.repo_add", "project": id.0);
+        self.send(&LocalRequest::AddRepository {
+            project: id.0,
+            folder: expand(folder).to_string_lossy().into_owned(),
+        })
+    }
+
+    fn remove_repository(&self, project: usize, repository: usize) -> Result<(), String> {
+        let Some(id) = self.listed_projects().get(project).map(|item| item.id) else {
+            return Ok(());
+        };
+        orbist_trace::event!("desktop.repo_remove", "project": id.0, "repository": repository);
+        self.send(&LocalRequest::RemoveRepository {
+            project: id.0,
+            repository: u64::try_from(repository).unwrap_or(u64::MAX),
+        })
+    }
+
+    fn move_repository(
+        &self,
+        project: usize,
+        repository: usize,
+        destination: &str,
+    ) -> Result<(), String> {
+        let Some(id) = self.listed_projects().get(project).map(|item| item.id) else {
+            return Ok(());
+        };
+        orbist_trace::event!("desktop.repo_move", "project": id.0, "repository": repository);
+        self.send(&LocalRequest::MoveRepository {
+            project: id.0,
+            repository: u64::try_from(repository).unwrap_or(u64::MAX),
+            destination: expand(destination).to_string_lossy().into_owned(),
+        })
+    }
+
+    fn select_repository(&self, project: usize, repository: usize) {
+        if let Some(id) = self.listed_projects().get(project).map(|item| item.id) {
+            report(
+                self.send(&LocalRequest::SelectRepository {
+                    project: id.0,
+                    repository: u64::try_from(repository).unwrap_or(u64::MAX),
+                }),
+                "select the repository",
+            );
+        }
+    }
+
+    fn save_instructions(&self, project: usize, shared: &str, private: &str) -> Result<(), String> {
+        let Some(id) = self.listed_projects().get(project).map(|item| item.id) else {
+            return Ok(());
+        };
+        orbist_trace::event!("desktop.instructions_save", "project": id.0);
+        self.send(&LocalRequest::SaveInstructions {
+            project: id.0,
+            shared: shared.to_owned(),
+            private: private.to_owned(),
+        })
+    }
+
+    fn check_drift(&self, project: usize) -> Result<(), String> {
+        let Some(saved) = self.listed_projects().into_iter().nth(project) else {
+            return Ok(());
+        };
+        orbist_trace::event!("desktop.drift_check", "project": saved.id.0);
+        let layout = work::project_layout(&self.coordinator(), saved.id, &saved.folder)
+            .map_err(|error| error.to_string())?;
+        let spec = layout
+            .spec
+            .strip_prefix(&saved.folder)
+            .map_or_else(
+                |_| layout.spec.to_string_lossy().into_owned(),
+                |relative| relative.to_string_lossy().into_owned(),
+            );
+        self.send(&LocalRequest::CheckDrift {
+            project: saved.id.0,
+            spec,
+            documentation: "README.md".to_owned(),
+            code: String::new(),
+            tests: String::new(),
+            settings: Vec::new(),
+        })
     }
 
     fn projects_home(&self) -> String {
@@ -1984,6 +2200,110 @@ impl RunbookSource for Home {
                 "dismiss the proposal",
             );
         }
+    }
+
+    fn suggestions(&self) -> Vec<LiveSuggestion> {
+        orbist_trace::skip!("Reads pending advice suggestions from the local view");
+        self.link
+            .mirror()
+            .view
+            .as_ref()
+            .map_or_else(Vec::new, |view| {
+                view.suggestions
+                    .iter()
+                    .map(|item| LiveSuggestion {
+                        project: item.project,
+                        kind: item.kind.clone(),
+                        subject: item.subject.clone(),
+                        evidence: item.evidence.clone(),
+                        scope: item.scope.clone(),
+                        receipt: item.receipt.clone(),
+                    })
+                    .collect()
+            })
+    }
+
+    fn approve_suggestion(
+        &self,
+        project: u64,
+        kind: &str,
+        subject: &str,
+        wording: Option<&str>,
+        personal: bool,
+        receipt: &str,
+    ) {
+        orbist_trace::event!(
+            "desktop.suggestion_approve",
+            "project": project,
+            "kind": kind,
+            "personal": personal
+        );
+        report(
+            self.send(&LocalRequest::ApproveSuggestion {
+                project,
+                kind: kind.to_owned(),
+                subject: subject.to_owned(),
+                wording: wording.map(str::to_owned),
+                personal,
+                receipt: receipt.to_owned(),
+            }),
+            "approve the suggestion",
+        );
+    }
+
+    fn dismiss_suggestion(&self, project: u64, kind: &str, subject: &str) {
+        orbist_trace::event!(
+            "desktop.suggestion_dismiss",
+            "project": project,
+            "kind": kind
+        );
+        report(
+            self.send(&LocalRequest::DismissSuggestion {
+                project,
+                kind: kind.to_owned(),
+                subject: subject.to_owned(),
+            }),
+            "dismiss the suggestion",
+        );
+    }
+
+    fn active_preferences(&self) -> Vec<ActivePreference> {
+        orbist_trace::skip!("Reads active preferences from the local view");
+        self.link
+            .mirror()
+            .view
+            .as_ref()
+            .map_or_else(Vec::new, |view| {
+                view.preferences
+                    .iter()
+                    .map(|pref| ActivePreference {
+                        receipt: pref.receipt.clone(),
+                        text: pref.text.clone(),
+                        personal: pref.personal,
+                        project: pref.project,
+                    })
+                    .collect()
+            })
+    }
+
+    fn undo_preference(&self, receipt: &str) {
+        orbist_trace::event!("desktop.preference_undo");
+        report(
+            self.send(&LocalRequest::UndoPreference {
+                receipt: receipt.to_owned(),
+            }),
+            "undo the preference",
+        );
+    }
+
+    fn promote_preference(&self, receipt: &str) {
+        orbist_trace::event!("desktop.preference_promote");
+        report(
+            self.send(&LocalRequest::PromotePreference {
+                receipt: receipt.to_owned(),
+            }),
+            "promote the preference",
+        );
     }
 }
 

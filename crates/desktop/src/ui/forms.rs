@@ -17,6 +17,12 @@ pub struct Forms {
     pub rename: Entity<InputState>,
     pub tag: Entity<InputState>,
     pub task_key: Entity<InputState>,
+    pub workspace: Entity<InputState>,
+    pub repo: Entity<InputState>,
+    pub move_repo: Entity<InputState>,
+    pub spec_path: Entity<InputState>,
+    pub shared_instructions: Entity<InputState>,
+    pub private_instructions: Entity<InputState>,
 }
 
 impl Forms {
@@ -36,6 +42,12 @@ impl Forms {
             rename: input(tr!("Project name"), false),
             tag: input(tr!("New tag"), false),
             task_key: input(tr!("INF"), false),
+            workspace: input(tr!("Workspace name"), false),
+            repo: input(tr!("Repository folder"), false),
+            move_repo: input(tr!("Destination folder"), false),
+            spec_path: input("docs/product.md", false),
+            shared_instructions: input(tr!("Shared AGENTS.md rules"), false),
+            private_instructions: input(tr!("Private rules on this computer"), false),
         }
     }
 
@@ -79,6 +91,15 @@ impl Shell {
         {
             self.forms.rename.update(cx, |input, cx| {
                 input.set_value(settings.project.name, window, cx);
+            });
+            self.forms.spec_path.update(cx, |input, cx| {
+                input.set_value(settings.spec, window, cx);
+            });
+            self.forms.shared_instructions.update(cx, |input, cx| {
+                input.set_value(settings.shared_instructions, window, cx);
+            });
+            self.forms.private_instructions.update(cx, |input, cx| {
+                input.set_value(settings.private_instructions, window, cx);
             });
         }
         let SettingsTab::AutomationRule(index) = self.pages.tab else {
@@ -139,6 +160,10 @@ impl Shell {
             Intent::TagProject(index) => {
                 let tag = self.forms.tag.read(cx).value().trim().to_owned();
                 (!tag.is_empty()).then_some(Intent::Project(*index, ProjectChange::Tag(tag)))
+            }
+            Intent::SaveSpecPath(index) => {
+                let path = self.forms.spec_path.read(cx).value().trim().to_owned();
+                (!path.is_empty()).then_some(Intent::Project(*index, ProjectChange::SpecPath(path)))
             }
             Intent::PreviewRule(index) => {
                 let (draft, _) = self.rule_draft(*index, cx)?;

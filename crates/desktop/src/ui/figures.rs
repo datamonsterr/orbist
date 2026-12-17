@@ -410,10 +410,29 @@ pub fn preview(shell: &Shell, controls: &[String], cx: &mut Context<Shell>) -> V
                     ),
             )
             .on_click(cx.listener(move |shell, _, _, cx| {
-                shell.views.speed = index;
+                if shell
+                    .views
+                    .sandbox
+                    .request(crate::flows::Capability::CardAction, "set speed")
+                {
+                    shell.views.speed = index;
+                }
                 cx.notify();
             }))
     });
+    let blocked: Vec<_> = shell
+        .views
+        .sandbox
+        .notice()
+        .into_iter()
+        .map(|notice| {
+            div()
+                .text_size(size_of(11.5))
+                .text_color(theme::lava())
+                .child(notice)
+                .into_any_element()
+        })
+        .collect();
     let end = |index: usize, text: &String| {
         control(("speed-end", index), Role::Label, text.clone())
             .text_size(size_of(11.5))
@@ -454,5 +473,7 @@ pub fn preview(shell: &Shell, controls: &[String], cx: &mut Context<Shell>) -> V
                 .children(controls.get(1).map(|text| end(1, text))),
         )
         .into_any_element();
-    vec![stage, stops, scale]
+    let mut elements = vec![stage, stops, scale];
+    elements.extend(blocked);
+    elements
 }

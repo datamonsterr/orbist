@@ -121,7 +121,11 @@ fn title(card: &CardView, view: &PhoneView) -> String {
         CardKind::Attention => "Attention",
         CardKind::Consent => "Consent",
         CardKind::Merge => "Merge",
-        CardKind::Outcome | CardKind::Evidence | CardKind::WhatsNew | CardKind::Unknown => "Note",
+        CardKind::Outcome
+        | CardKind::Evidence
+        | CardKind::WhatsNew
+        | CardKind::Drift
+        | CardKind::Unknown => "Note",
     };
     let project = view
         .tasks

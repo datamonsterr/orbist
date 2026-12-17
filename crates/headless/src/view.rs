@@ -3,7 +3,7 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use orbist_domain::projects::NavigationTarget;
+use orbist_domain::projects::{NavigationTarget, ProjectId};
 use orbist_engine::{
     desktop::{self, Approval, Journal, Run, RunState},
     execution,
@@ -11,8 +11,10 @@ use orbist_engine::{
 };
 use orbist_fleet::{Coordinator, ReplicaError};
 use orbist_protocol::{
-    ApprovalView, CardKind, CardView, CrewStatus, CrewView, DecisionView, LocalView, LoginView,
-    MachineView, MateView, NoticeView, RecoveryView, RunView, TurnView,
+    ApprovalView, ArtifactView, CardKind, CardView, CrewStatus, CrewView, DecisionView,
+    KnowledgeCollectionView, KnowledgeKind, KnowledgeNodeView, LocalView, LoginView, MachineView,
+    MateView, NoticeView, PreferenceView, RecoveryView, RunView, SuggestionView, TaskTraceView,
+    TurnView, WorkspaceView,
 };
 
 pub(crate) const PRINCIPAL: &str = "local";
@@ -118,18 +120,109 @@ pub(crate) fn read_with(
         sign_ins: Vec::new(),
         forge_sign_ins: Vec::new(),
         forge: None,
+        workspace: work::active_workspace(home)?,
+        workspaces: work::workspaces(home)?
+            .into_iter()
+            .map(|ws| WorkspaceView {
+                id: ws.id,
+                name: ws.name,
+            })
+            .collect(),
+        knowledge: work::recall_entries(home)?
+            .into_iter()
+            .map(|recalled| KnowledgeNodeView {
+                id: recalled.entry.id,
+                collection: recalled.entry.collection,
+                kind: match recalled.entry.kind {
+                    work::Kind::Finding => KnowledgeKind::Finding,
+                    work::Kind::Reference => KnowledgeKind::Reference,
+                    work::Kind::Direction => KnowledgeKind::Direction,
+                },
+                text: recalled.entry.text,
+                source: recalled.entry.source.to_string_lossy().into_owned(),
+                missing: recalled.missing,
+                links: Vec::new(),
+            })
+            .collect(),
+        collections: work::collections(home)?
+            .into_iter()
+            .map(|(name, enabled)| KnowledgeCollectionView { name, enabled })
+            .collect(),
+        artifacts: work::list_all(home)?
+            .into_iter()
+            .map(|listed| ArtifactView {
+                task: listed.task,
+                id: listed.id,
+                name: listed.shared.name,
+                digest: listed.shared.digest,
+                size: listed.shared.size,
+                kind: match listed.shared.kind {
+                    work::artifacts::Kind::File => "file".to_owned(),
+                    work::artifacts::Kind::Proof => "proof".to_owned(),
+                },
+                missing: listed.missing,
+                details: Some(listed.details),
+            })
+            .collect(),
+        suggestions: Vec::new(),
+        preferences: Vec::new(),
     };
     let projects = desktop::projects(home)?;
+    let mut seen_prefs = std::collections::BTreeSet::new();
+    for pref in work::active_preferences(home, ProjectId(0))? {
+        if seen_prefs.insert(pref.receipt.clone()) {
+            view.preferences.push(PreferenceView {
+                receipt: pref.receipt,
+                project: None,
+                preference: pref.preference,
+                personal: pref.reach == work::Reach::Personal,
+            });
+        }
+    }
+    for project in &projects {
+        for suggestion in work::suggestions(home, project.id)? {
+            view.suggestions.push(SuggestionView {
+                project: project.id.0,
+                kind: match suggestion.kind {
+                    work::Advice::Preference => "preference".to_owned(),
+                    work::Advice::Guard => "guard".to_owned(),
+                },
+                subject: suggestion.subject,
+                evidence: suggestion.evidence,
+            });
+        }
+        for pref in work::active_preferences(home, project.id)? {
+            if seen_prefs.insert(pref.receipt.clone()) {
+                view.preferences.push(PreferenceView {
+                    receipt: pref.receipt,
+                    project: match pref.reach {
+                        work::Reach::Project(pid) => Some(pid.0),
+                        work::Reach::Personal => None,
+                    },
+                    preference: pref.preference,
+                    personal: pref.reach == work::Reach::Personal,
+                });
+            }
+        }
+    }
     mate(
         home,
         &snapshot,
         NavigationTarget::Global,
         GLOBAL_NAME,
+        None,
         &mut view,
     )?;
     for project in projects {
         let target = NavigationTarget::Project(project.id);
-        mate(home, &snapshot, target, &project.settings.name, &mut view)?;
+        mate(
+            home,
+            &snapshot,
+            target,
+            &project.settings.name,
+            Some(&project),
+            &mut view,
+        )?;
     }
     for run in &snapshot.runs {
         let metrics = recovery
@@ -196,11 +289,15 @@ fn mate(
     snapshot: &Snapshot,
     target: NavigationTarget,
     name: &str,
+    project: Option<&desktop::Project>,
     view: &mut LocalView,
 ) -> Result<(), ReplicaError> {
     orbist_trace::skip!("Read-only per-mate projection during service refresh");
     let id = target.conversation().0;
     let mut crew = Vec::new();
+    if let NavigationTarget::Project(project_id) = target {
+        view.cards.extend(desktop::project_cards(home, project_id)?);
+    }
     for task in work::tasks(home, target)? {
         let key = task.id.0.clone();
         let question = work::blocked(home, &key)?.into_iter().next();
@@ -251,14 +348,62 @@ fn mate(
             });
         }
         view.cards.extend(desktop::task_cards(home, &task.id, run)?);
+        let criteria = work::criteria(home, &task.id)?;
+        let evidence = work::evidence(home, &task.id)?;
+        let trace = (!criteria.is_empty() || !evidence.is_empty()).then(|| TaskTraceView {
+            outcome: work::task_summary(home, &task.id)
+                .ok()
+                .flatten()
+                .unwrap_or_else(|| task.input.clone()),
+            criteria,
+            evidence,
+            spec: project.and_then(|proj| {
+                let root = work::spec_folder(home, proj.id).unwrap_or_else(|_| proj.folder.clone());
+                work::project_layout(home, proj.id, &root)
+                    .ok()
+                    .map(|layout| {
+                        layout
+                            .spec
+                            .strip_prefix(&root)
+                            .unwrap_or(&layout.spec)
+                            .to_string_lossy()
+                            .into_owned()
+                    })
+            }),
+        });
         crew.push(CrewView {
             review: work::review_view(home, &task.id)?,
             title: task.input.lines().next().unwrap_or_default().to_owned(),
             task: key,
             status,
             note,
+            knowledge_used: work::knowledge_used(home, &task.id)?,
+            trace,
         });
     }
+    let (recalled, shared_instructions, private_instructions, spec_path) = match project {
+        Some(proj) => {
+            let root = work::spec_folder(home, proj.id).unwrap_or_else(|_| proj.folder.clone());
+            let spec_rel = work::project_layout(home, proj.id, &root)
+                .ok()
+                .map(|layout| {
+                    layout
+                        .spec
+                        .strip_prefix(&root)
+                        .unwrap_or(&layout.spec)
+                        .to_string_lossy()
+                        .into_owned()
+                })
+                .unwrap_or_default();
+            (
+                work::recall(home, proj.id)?,
+                work::shared_instructions(&root).unwrap_or_default(),
+                work::private_instructions(home, proj.id)?.unwrap_or_default(),
+                spec_rel,
+            )
+        }
+        None => (Vec::new(), String::new(), String::new(), String::new()),
+    };
     view.mates.push(MateView {
         login_mode: desktop::login_mode(home, &id)?,
         draft: work::draft(home, target)?,
@@ -270,6 +415,10 @@ fn mate(
         target,
         name: name.to_owned(),
         crew,
+        recalled,
+        shared_instructions,
+        private_instructions,
+        spec_path,
     });
     Ok(())
 }

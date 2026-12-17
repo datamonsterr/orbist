@@ -58,8 +58,58 @@ fn maintenance_key(project: ProjectId) -> String {
     format!("maintenance/{}", project.0)
 }
 
+fn spec_location_key(project: ProjectId) -> String {
+    format!("spec-location/{}", project.0)
+}
+
 fn private_key(project: ProjectId) -> String {
     format!("private-instructions/{}", project.0)
+}
+
+pub fn spec_location(home: &Coordinator, project: ProjectId) -> Result<Option<String>, ReplicaError> {
+    orbist_trace::skip!("Read-only configured spec location lookup");
+    Ok(journal::get::<String>(home, &spec_location_key(project))?.filter(|path| !path.trim().is_empty()))
+}
+
+pub fn set_spec_location(
+    home: &mut Coordinator,
+    project: ProjectId,
+    location: &str,
+) -> Result<(), SpecError> {
+    let trimmed = location.trim();
+    if trimmed.is_empty() {
+        home.commit_with(None, &[journal::delete(spec_location_key(project))])?;
+        orbist_trace::event!("spec.location_cleared", "project": project.0);
+        return Ok(());
+    }
+    let candidate = Path::new(trimmed);
+    if candidate.is_absolute()
+        || !candidate
+            .components()
+            .all(|part| matches!(part, std::path::Component::Normal(_)))
+    {
+        return Err(SpecError::Refused(Refusal::OutOfScope));
+    }
+    save(home, spec_location_key(project), &trimmed)?;
+    orbist_trace::event!("spec.location_set", "project": project.0);
+    Ok(())
+}
+
+pub fn project_layout(
+    home: &Coordinator,
+    project: ProjectId,
+    folder: &Path,
+) -> Result<Layout, ReplicaError> {
+    orbist_trace::skip!("Read-only spec layout resolution");
+    let base = layout(folder);
+    if let Some(configured) = spec_location(home, project)? {
+        Ok(Layout {
+            spec: folder.join(configured),
+            criteria: base.criteria,
+        })
+    } else {
+        Ok(base)
+    }
 }
 
 fn save<V: serde::Serialize>(
@@ -289,13 +339,48 @@ pub fn record_outcome(
     folder: &Path,
     note: &str,
 ) -> Result<Vec<PathBuf>, SpecError> {
+    orbist_trace::skip!("Delegates to project_layout and publish_project_outcome");
+    let update = format!("outcome-{}-{}", project.0, content_digest(note.as_bytes()));
+    publish_project_outcome(home, project, folder, &update, note)
+}
+
+pub fn publish_project_outcome(
+    home: &mut Coordinator,
+    project: ProjectId,
+    folder: &Path,
+    update: &str,
+    note: &str,
+) -> Result<Vec<PathBuf>, SpecError> {
     if !maintenance(home, project)? {
         return Ok(Vec::new());
     }
-    let spec = layout(folder).spec;
+    let spec = project_layout(home, project, folder)?.spec;
     let content = current(&spec)?;
-    replace_spec(&spec, &spec_digest(&content), &format!("{content}{note}\n"))?;
-    Ok(vec![spec])
+    let base = spec_digest(&content);
+    let next = format!("{content}{note}\n");
+    let outcome = publish_spec(home, update, &spec, &base, &next)?;
+    orbist_trace::event!(
+        "spec.outcome_published",
+        "project": project.0,
+        "written": outcome == Published::Written
+    );
+    Ok(if outcome == Published::Written {
+        vec![spec]
+    } else {
+        Vec::new()
+    })
+}
+
+pub fn shared_instructions(folder: &Path) -> io::Result<String> {
+    orbist_trace::skip!("Read-only shared instruction block inspection");
+    let content = current(&folder.join(SHARED))?;
+    Ok(content
+        .split_once(OPEN)
+        .and_then(|(_, rest)| {
+            let (block, _) = rest.split_once(CLOSE)?;
+            Some(block.trim_matches('\n').to_owned())
+        })
+        .unwrap_or_default())
 }
 
 fn with_block(content: &str, shared: &str) -> String {

@@ -120,6 +120,27 @@ pub fn title_bar(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                 .child(keycap(Command::Settings.keycap()))
                 .on_click(open(Overlay::Settings, cx)),
         );
+    let sources = shell.workspace.sources();
+    let workspaces = sources.workspaces();
+    let active_workspace = sources.active_workspace();
+    let workspace_badge = (workspaces.len() > 1).then(|| {
+        button(
+            "workspace-badge",
+            tr!("Workspace: {a0}", a0 = active_workspace),
+        )
+        .h(px(28.0))
+        .px(px(8.0))
+        .text_size(size_of(12.0))
+        .text_color(theme::muted())
+        .border_1()
+        .border_color(theme::hairline())
+        .rounded(px(6.0))
+        .child(active_workspace)
+        .on_click(cx.listener(|shell, _, window, cx| {
+            shell.open_overlay(Overlay::Settings, window, cx);
+            shell.run_setting(&Intent::Open(SettingsTab::Projects), window, cx);
+        }))
+    });
     TitleBar::new()
         .h(px(40.0))
         .pl(px(14.0))
@@ -129,6 +150,7 @@ pub fn title_bar(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                 .items_center()
                 .gap(px(8.0))
                 .child(icon("brand", 20.0, theme::accent()))
+                .children(workspace_badge)
                 .children(tabs(shell, cx))
                 .child(tool("add-project", tr!("Add project").to_owned(), "plus"))
                 .child(

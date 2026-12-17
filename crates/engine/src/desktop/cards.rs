@@ -1,4 +1,4 @@
-use orbist_domain::tasks::TaskId;
+use orbist_domain::{projects::ProjectId, tasks::TaskId};
 use orbist_fleet::{Coordinator, ReplicaError};
 use orbist_protocol::{CardKind, CardView};
 
@@ -83,6 +83,27 @@ pub fn task_cards(
     let checks = work::evidence(home, task)?;
     if !checks.is_empty() {
         add(CardKind::Evidence, "evidence", checks.join("\n"));
+    }
+    Ok(cards)
+}
+
+pub fn project_cards(home: &Coordinator, project: ProjectId) -> Result<Vec<CardView>, ReplicaError> {
+    orbist_trace::skip!("Read-only projection of stored project drift cards");
+    let mut cards = Vec::new();
+    for drift in work::drifts(home, project)? {
+        let cited = drift
+            .readings
+            .iter()
+            .map(|reading| format!("{}={}", reading.location, reading.value))
+            .collect::<Vec<_>>()
+            .join(" ");
+        cards.push(CardView {
+            id: format!("drift/{}/{}", project.0, drift.setting),
+            task: format!("project/{}", project.0),
+            kind: CardKind::Drift,
+            lead: format!("Spec drift in {}: {}", drift.setting, cited),
+            update: cited,
+        });
     }
     Ok(cards)
 }

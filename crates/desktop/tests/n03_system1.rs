@@ -208,6 +208,13 @@ mod recorded {
             sign_ins: vec![],
             forge_sign_ins: vec![],
             forge: None,
+            workspace: String::new(),
+            workspaces: Vec::new(),
+            knowledge: Vec::new(),
+            collections: Vec::new(),
+            artifacts: Vec::new(),
+            suggestions: Vec::new(),
+            preferences: Vec::new(),
         }
     }
 

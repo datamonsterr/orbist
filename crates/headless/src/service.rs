@@ -835,7 +835,16 @@ impl Service {
                 card,
                 update,
                 answer,
-            } => done(desktop::record_decision(home, &card, &update, &answer)),
+            } => {
+                if let Some((project, setting)) = card
+                    .strip_prefix("drift/")
+                    .and_then(|rest| rest.split_once('/'))
+                    && let Ok(id) = project.parse::<u64>()
+                {
+                    let _ = work::clear_drift(home, orbist_domain::projects::ProjectId(id), setting);
+                }
+                done(desktop::record_decision(home, &card, &update, &answer))
+            }
             LocalRequest::Approve { approval, allow } => self.approve(home, &approval, allow),
             LocalRequest::Retry { task } => retry(home, &task),
             LocalRequest::Stop { task } => self.stop(home, &task),
@@ -1013,11 +1022,21 @@ fn submit(home: &mut Coordinator, command: &Command) -> LocalReply {
 
 fn steer(home: &mut Coordinator, task: &str, message: &str) -> LocalReply {
     let captain = home.identity().clone();
-    let task = TaskId(task.to_owned());
-    match work::generation(home, &task) {
-        Ok(generation) => done(work::steer(home, &captain, &task, generation, message)),
+    let task_id = TaskId(task.to_owned());
+    let outcome = match work::generation(home, &task_id) {
+        Ok(generation) => {
+            let res = work::steer(home, &captain, &task_id, generation, message);
+            if res.is_ok()
+                && let Ok(Some(found)) = desktop::task_of(home, task)
+                && let orbist_domain::projects::NavigationTarget::Project(project) = found.target
+            {
+                let _ = work::note_correction(home, project, message, task);
+            }
+            done(res)
+        }
         Err(error) => refused(&error),
-    }
+    };
+    outcome
 }
 
 fn retry(home: &mut Coordinator, task: &str) -> LocalReply {

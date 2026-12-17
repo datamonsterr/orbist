@@ -916,6 +916,47 @@ fn plan(crew: &Crewmate) -> AnyElement {
         .into_any_element()
 }
 
+fn verification_trace(trace: &orbist_protocol::TaskTraceView) -> AnyElement {
+    orbist_trace::skip!("Renders outcome-to-criteria-to-evidence links for a task");
+    let criteria: Vec<_> = trace
+        .criteria
+        .iter()
+        .map(|item| {
+            div()
+                .text_size(size_of(12.0))
+                .text_color(theme::muted())
+                .child(format!("• {item}"))
+                .into_any_element()
+        })
+        .collect();
+    let evidence: Vec<_> = trace
+        .evidence
+        .iter()
+        .map(|item| {
+            mono(format!("✓ {item}"), 11.5)
+                .text_color(theme::accent())
+                .into_any_element()
+        })
+        .collect();
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(6.0))
+        .p(px(12.0))
+        .rounded(px(8.0))
+        .border_1()
+        .border_color(theme::hairline())
+        .child(heading(tr!("Verification trace")))
+        .children((!trace.outcome.is_empty()).then(|| {
+            div()
+                .text_size(size_of(12.5))
+                .child(tr!("Outcome: {a0}", a0 = trace.outcome))
+        }))
+        .children(criteria)
+        .children(evidence)
+        .into_any_element()
+}
+
 fn tab_body(
     shell: &Shell,
     crew: &Crewmate,
@@ -923,7 +964,7 @@ fn tab_body(
     cx: &mut Context<Shell>,
 ) -> Vec<AnyElement> {
     if tab == 0 {
-        return vec![
+        let mut items = vec![
             facts(shell, crew, cx),
             plan(crew),
             div()
@@ -932,6 +973,10 @@ fn tab_body(
                 .child(crew.note.clone())
                 .into_any_element(),
         ];
+        if let Some(trace) = shell.workspace.task_trace(&crew.key) {
+            items.push(verification_trace(trace));
+        }
+        return items;
     }
     let name = TABS.get(tab).copied().unwrap_or("Info");
     let text = match name {
@@ -1500,6 +1545,83 @@ fn graph(purpose: &str, members: &[Crewmate]) -> AnyElement {
         .into_any_element()
 }
 
+fn filtered_nodes(
+    nodes: &[orbist_protocol::KnowledgeNodeView],
+    tab: usize,
+) -> Vec<&orbist_protocol::KnowledgeNodeView> {
+    orbist_trace::skip!("Filters live knowledge nodes by the selected stage tab");
+    let kind = match tab {
+        0 => Some(orbist_protocol::KnowledgeKind::Direction),
+        2 => Some(orbist_protocol::KnowledgeKind::Reference),
+        3 => Some(orbist_protocol::KnowledgeKind::Finding),
+        _ => None,
+    };
+    nodes
+        .iter()
+        .filter(|node| kind.is_none_or(|wanted| node.kind == wanted))
+        .collect()
+}
+
+fn live_graph(
+    purpose: &str,
+    nodes: &[&orbist_protocol::KnowledgeNodeView],
+) -> AnyElement {
+    orbist_trace::skip!("Plots live knowledge nodes and connections in the stage canvas");
+    let total = nodes.len();
+    let spots: Vec<_> = (0..total).map(|index| spot(index, total)).collect();
+    let lines = spots.clone();
+    let wires = canvas(
+        |_, _, _| (),
+        move |bounds, (), window, _| {
+            let dim = Brush::solid(bounds.origin, 1.0, theme::hairline_strong());
+            let lit = Brush::solid(bounds.origin, 1.2, theme::accent().opacity(0.7));
+            for (index, spot) in lines.iter().enumerate() {
+                lit.polyline(&[(300.0, 210.0), *spot], false, window);
+                if let Some(next) = lines.get((index + 1) % lines.len()) {
+                    dim.polyline(&[*spot, *next], false, window);
+                }
+                dim.circle(*spot, 4.0, window);
+            }
+            Brush::solid(bounds.origin, 1.0, theme::accent()).disc((300.0, 210.0), 7.0, window);
+        },
+    )
+    .absolute()
+    .size_full();
+    let labels = nodes.iter().zip(spots).map(|(node, (x, y))| {
+        let color = if node.missing {
+            theme::lava()
+        } else {
+            theme::muted()
+        };
+        div()
+            .absolute()
+            .left(px(x + 8.0))
+            .top(px(y - 8.0))
+            .max_w(px(160.0))
+            .truncate()
+            .text_size(size_of(11.5))
+            .text_color(color)
+            .child(node.text.clone())
+    });
+    control("graph", Role::Image, tr!("Knowledge graph"))
+        .relative()
+        .w(px(600.0))
+        .h(px(420.0))
+        .child(wires)
+        .children(labels)
+        .child(
+            div()
+                .absolute()
+                .left(px(312.0))
+                .top(px(198.0))
+                .max_w(px(180.0))
+                .truncate()
+                .text_size(size_of(12.0))
+                .child(purpose.to_owned()),
+        )
+        .into_any_element()
+}
+
 fn inspector_tabs() -> gpui::Div {
     div()
         .flex()
@@ -1557,9 +1679,23 @@ fn description(members: &[Crewmate]) -> gpui::Stateful<gpui::Div> {
         .child(text)
 }
 
-fn inspector(name: &str, purpose: &str, members: &[Crewmate]) -> AnyElement {
+fn inspector(
+    shell: &Shell,
+    name: &str,
+    purpose: &str,
+    members: &[Crewmate],
+    nodes: &[&orbist_protocol::KnowledgeNodeView],
+    collections: &[orbist_protocol::KnowledgeCollectionView],
+    cx: &mut Context<Shell>,
+) -> AnyElement {
+    orbist_trace::skip!("Renders the knowledge inspector with live nodes, sources, and collections");
+    let source_count = if nodes.is_empty() {
+        members.len()
+    } else {
+        nodes.len()
+    };
     let numbers = [
-        (tr!("Sources"), members.len().to_string()),
+        (tr!("Sources"), source_count.to_string()),
         (
             tr!("Used"),
             format!(
@@ -1567,7 +1703,7 @@ fn inspector(name: &str, purpose: &str, members: &[Crewmate]) -> AnyElement {
                 members.iter().filter(|crew| crew.steps_done > 0).count()
             ),
         ),
-        (tr!("Links"), members.len().to_string()),
+        (tr!("Links"), nodes.len().max(members.len()).to_string()),
     ]
     .map(|(label, value)| {
         div()
@@ -1582,6 +1718,62 @@ fn inspector(name: &str, purpose: &str, members: &[Crewmate]) -> AnyElement {
             .child(heading(label))
             .child(mono(value, 16.0))
     });
+    let node_list: Vec<AnyElement> = nodes
+        .iter()
+        .map(|node| {
+            let suffix = if node.missing {
+                tr!("{a0} · missing source", a0 = node.collection)
+            } else {
+                node.collection.clone()
+            };
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(2.0))
+                .p(px(6.0))
+                .rounded(px(6.0))
+                .border_1()
+                .border_color(if node.missing {
+                    theme::lava().opacity(0.5)
+                } else {
+                    theme::hairline()
+                })
+                .child(div().text_size(size_of(12.0)).child(node.text.clone()))
+                .child(mono(suffix, 10.5).text_color(if node.missing {
+                    theme::lava()
+                } else {
+                    theme::quiet()
+                }))
+                .into_any_element()
+        })
+        .collect();
+    let collection_rows: Vec<AnyElement> = collections
+        .iter()
+        .map(|collection| {
+            let col_name = collection.name.clone();
+            let enabled = collection.enabled;
+            let state_text = if enabled { "On" } else { "Off" };
+            button(
+                SharedString::from(format!("collection-{}", collection.name)),
+                tr!("Collection {a0}: {a1}", a0 = collection.name, a1 = state_text),
+            )
+            .justify_between()
+            .h(px(26.0))
+            .px(px(8.0))
+            .border_1()
+            .border_color(theme::hairline())
+            .text_size(size_of(11.5))
+            .child(collection.name.clone())
+            .child(mono(state_text.to_owned(), 11.0))
+            .on_click(cx.listener(move |shell, _, _, cx| {
+                let _ = shell
+                    .workspace
+                    .enable_knowledge_collection(&col_name, !enabled);
+                cx.notify();
+            }))
+            .into_any_element()
+        })
+        .collect();
     control("inspector", Role::Group, tr!("Inspector"))
         .w(px(300.0))
         .flex_none()
@@ -1609,7 +1801,7 @@ fn inspector(name: &str, purpose: &str, members: &[Crewmate]) -> AnyElement {
         )
         .child(
             mono(
-                tr!("{name} · {a0} links", name = name, a0 = members.len()),
+                tr!("{name} · {a0} links", name = name, a0 = source_count),
                 11.0,
             )
             .text_color(theme::quiet()),
@@ -1617,6 +1809,21 @@ fn inspector(name: &str, purpose: &str, members: &[Crewmate]) -> AnyElement {
         .child(inspector_tabs())
         .child(description(members))
         .child(div().flex().gap(px(6.0)).children(numbers))
+        .children((!node_list.is_empty()).then(|| {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.0))
+                .children(node_list)
+        }))
+        .children((!collection_rows.is_empty()).then(|| {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.0))
+                .child(heading(tr!("Collections")))
+                .children(collection_rows)
+        }))
         .child(div().flex_1())
         .child(
             button(
@@ -1634,7 +1841,16 @@ fn inspector(name: &str, purpose: &str, members: &[Crewmate]) -> AnyElement {
         .into_any_element()
 }
 
-fn graph_side(purpose: &str, members: &[Crewmate]) -> AnyElement {
+fn graph_side(
+    purpose: &str,
+    members: &[Crewmate],
+    nodes: &[&orbist_protocol::KnowledgeNodeView],
+) -> AnyElement {
+    let figure = if nodes.is_empty() {
+        graph(purpose, members)
+    } else {
+        live_graph(purpose, nodes)
+    };
     div()
         .flex_1()
         .min_w_0()
@@ -1645,7 +1861,7 @@ fn graph_side(purpose: &str, members: &[Crewmate]) -> AnyElement {
         .items_center()
         .justify_center()
         .overflow_hidden()
-        .child(graph(purpose, members))
+        .child(figure)
         .child(
             div()
                 .w_full()
@@ -1674,10 +1890,15 @@ fn graph_side(purpose: &str, members: &[Crewmate]) -> AnyElement {
 }
 
 pub fn knowledge(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Renders the Knowledge stage from live nodes, collections, and project purpose");
     let mate = shell.workspace.first_mate(shell.session.active());
     let purpose = mate.map_or_else(String::new, |mate| mate.purpose.clone());
     let name = mate.map_or_else(String::new, |mate| mate.name.clone());
     let members = crew(shell);
+    let all_nodes = shell.workspace.knowledge();
+    let collections = shell.workspace.knowledge_collections();
+    let selected_tab = shell.views.knowledge_tab;
+    let shown_nodes = filtered_nodes(all_nodes, selected_tab);
     let tabs = [
         tr!("Directions"),
         tr!("Graph"),
@@ -1687,9 +1908,13 @@ pub fn knowledge(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     .into_iter()
     .enumerate()
     .map(|(index, tab)| {
-        chip(tab, tab.to_owned(), index == 1)
-            .when(index != 1, |tab| tab.border_color(theme::clear()))
+        chip(tab, tab.to_owned(), index == selected_tab)
+            .when(index != selected_tab, |tab| tab.border_color(theme::clear()))
             .child(keycap((index + 1).to_string()))
+            .on_click(cx.listener(move |shell, _, _, cx| {
+                shell.views.knowledge_tab = index;
+                cx.notify();
+            }))
     });
     let tabs = div()
         .flex()
@@ -1739,8 +1964,16 @@ pub fn knowledge(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .flex_1()
         .min_h_0()
         .flex()
-        .child(graph_side(&purpose, &members))
-        .child(inspector(&name, &purpose, &members))
+        .child(graph_side(&purpose, &members, &shown_nodes))
+        .child(inspector(
+            shell,
+            &name,
+            &purpose,
+            &members,
+            &shown_nodes,
+            collections,
+            cx,
+        ))
         .into_any_element();
     frame(vec![header, body])
 }
@@ -2029,12 +2262,22 @@ fn strip_item(
 }
 
 pub fn viewer(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Renders the artifact viewer from card evidence and live artifact metadata");
     let cards = shell.cards();
     let card = shell.deck.current(&cards);
+    let artifacts = shell.workspace.artifacts();
     let files = card.map_or_else(Vec::new, |card| card.evidence.clone());
+    let files = if files.is_empty() && !artifacts.is_empty() {
+        artifacts.iter().map(|item| item.name.clone()).collect()
+    } else {
+        files
+    };
     let from = card.map_or_else(String::new, |card| card.title.clone());
     let name = files.get(index).cloned().unwrap_or_default();
-    let missing = shell.missing.contains(&name);
+    let missing = shell.missing.contains(&name)
+        || artifacts
+            .iter()
+            .any(|item| item.name == name && item.missing);
     let label = if missing {
         tr!("{name} is missing", name = name)
     } else {

@@ -22,7 +22,7 @@ pub use approvals::{
     Approval, Ruled, approve_proxy, decide_approval, decide_waiting, pending_approvals,
     request_approval,
 };
-pub use cards::{task_cards, upgrade_card};
+pub use cards::{project_cards, task_cards, upgrade_card};
 pub use catalog::{
     Account, AccountChange, Listed, Rule, Runbook, Secret, Slot, accounts, change_account,
     integrations, refresh_account_versions, remove_integration, remove_rule, remove_secret, rules,
@@ -40,7 +40,9 @@ pub use host::{
     scrubbed, settle_run, system_logins, task_of,
 };
 pub use journal::Journal;
-pub use projects::{AssignError, Project, Settings, assign, projects, save_project};
+pub use projects::{
+    AssignError, Project, Settings, all_projects, assign, projects, save_project,
+};
 pub use records::{
     Author, Call, Proposal, Turn, approve_proposal, dismiss_proposal, identity_of,
     pending_proposals, propose_runbook, record_turn, save_identity, turns,

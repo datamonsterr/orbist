@@ -416,6 +416,13 @@ mod tests {
             sign_ins: Vec::new(),
             forge_sign_ins: Vec::new(),
             forge: None,
+            workspace: String::new(),
+            workspaces: Vec::new(),
+            knowledge: Vec::new(),
+            collections: Vec::new(),
+            artifacts: Vec::new(),
+            suggestions: Vec::new(),
+            preferences: Vec::new(),
         }
     }
 
@@ -429,6 +436,10 @@ mod tests {
             login_mode: String::default(),
             draft: None,
             history: vec![],
+            recalled: vec![],
+            shared_instructions: String::new(),
+            private_instructions: String::new(),
+            spec_path: String::new(),
             crew: vec![
                 CrewView {
                     review: None,
@@ -436,6 +447,8 @@ mod tests {
                     title: "work".to_owned(),
                     status: CrewStatus::Working,
                     note: "running tool...".to_owned(),
+                    knowledge_used: 0,
+                    trace: None,
                 },
                 CrewView {
                     review: None,
@@ -443,6 +456,8 @@ mod tests {
                     title: "ask".to_owned(),
                     status: CrewStatus::Asking,
                     note: "Approve?".to_owned(),
+                    knowledge_used: 0,
+                    trace: None,
                 },
                 CrewView {
                     review: None,
@@ -450,6 +465,8 @@ mod tests {
                     title: "fail".to_owned(),
                     status: CrewStatus::Failed,
                     note: "crashed".to_owned(),
+                    knowledge_used: 0,
+                    trace: None,
                 },
             ],
         });
@@ -465,6 +482,8 @@ mod tests {
             title: "done 1".to_owned(),
             status: CrewStatus::Landed,
             note: "First landed".to_owned(),
+            knowledge_used: 0,
+            trace: None,
         });
         view.mates[0].crew.push(CrewView {
             review: None,
@@ -472,6 +491,8 @@ mod tests {
             title: "done 2".to_owned(),
             status: CrewStatus::Landed,
             note: "Second landed".to_owned(),
+            knowledge_used: 0,
+            trace: None,
         });
         assert_eq!(
             changed_replies(&view, &HashMap::new()),

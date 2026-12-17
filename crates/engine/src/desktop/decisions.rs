@@ -52,6 +52,7 @@ pub fn answer(
     if waiting.iter().any(|asked| asked == question) {
         record_decision(home, task, question, answer).map_err(|_| Refusal::StorageUnavailable)?;
     }
+    let _ = work::remember_decision(home, &orbist_domain::tasks::TaskId(task.to_owned()), answer);
     work::reply(home, task, question)?;
     super::host::resume_answered(home, task).map_err(|_| Refusal::StorageUnavailable.into())
 }

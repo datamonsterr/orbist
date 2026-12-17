@@ -1,5 +1,11 @@
 use std::{fs, io, path::Path};
 
+use orbist_domain::projects::ProjectId;
+use orbist_fleet::{Coordinator, ReplicaError};
+use serde::{Deserialize, Serialize};
+
+use crate::journal;
+
 #[derive(Debug, Clone, Copy)]
 pub struct Sources<'a> {
     pub spec: &'a str,
@@ -8,13 +14,13 @@ pub struct Sources<'a> {
     pub tests: &'a str,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Reading {
     pub location: String,
     pub value: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Drift {
     pub setting: String,
     pub readings: Vec<Reading>,
@@ -70,4 +76,46 @@ pub fn spec_drift(
         }
     }
     Ok(drift)
+}
+
+fn drift_prefix(project: ProjectId) -> String {
+    format!("drift/{}/", project.0)
+}
+
+pub fn store_drift(
+    home: &mut Coordinator,
+    project: ProjectId,
+    drifts: &[Drift],
+) -> Result<(), ReplicaError> {
+    let prefix = drift_prefix(project);
+    let mut changes: Vec<_> = journal::keys(home, &prefix)?
+        .into_iter()
+        .map(journal::delete)
+        .collect();
+    for item in drifts {
+        changes.push(journal::put(format!("{prefix}{}", item.setting), item)?);
+    }
+    if !changes.is_empty() {
+        home.commit_with(None, &changes)
+            .map_err(|_| ReplicaError::Unreplicated)?;
+    }
+    orbist_trace::event!("spec.drift_checked", "project": project.0, "count": drifts.len());
+    Ok(())
+}
+
+pub fn drifts(home: &Coordinator, project: ProjectId) -> Result<Vec<Drift>, ReplicaError> {
+    orbist_trace::skip!("Read-only listing of stored spec drift findings");
+    journal::list(home, &drift_prefix(project))
+}
+
+pub fn clear_drift(
+    home: &mut Coordinator,
+    project: ProjectId,
+    setting: &str,
+) -> Result<(), ReplicaError> {
+    let key = format!("{}{setting}", drift_prefix(project));
+    home.commit_with(None, &[journal::delete(key)])
+        .map_err(|_| ReplicaError::Unreplicated)?;
+    orbist_trace::event!("spec.drift_cleared", "project": project.0, "setting": setting);
+    Ok(())
 }

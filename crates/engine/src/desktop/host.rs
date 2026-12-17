@@ -556,7 +556,7 @@ fn workspace(
     let copies = setup.data.join("copies");
     let folder = match task.target {
         NavigationTarget::Global => None,
-        NavigationTarget::Project(id) => projects(home)?
+        NavigationTarget::Project(id) => projects::all_projects(home)?
             .into_iter()
             .find(|project| project.id == id)
             .map(|project| project.folder),
@@ -577,8 +577,9 @@ fn workspace(
 }
 
 pub fn task_of(home: &Coordinator, id: &str) -> Result<Option<work::Task>, ReplicaError> {
+    orbist_trace::skip!("Read-only task lookup across workspaces");
     let targets = std::iter::once(NavigationTarget::Global).chain(
-        projects(home)?
+        projects::all_projects(home)?
             .into_iter()
             .map(|project| NavigationTarget::Project(project.id)),
     );
@@ -1154,6 +1155,44 @@ fn prepare(
     };
     let model = apply_route_model(home, &run, &mut native, harness, decision)?;
     let mut instructions = launch.instructions;
+    if let NavigationTarget::Project(project) = task.target {
+        let spec_root = work::spec_folder(home, project).unwrap_or_else(|_| directory.clone());
+        let mut parts = Vec::new();
+        if let Some(prior) = instructions.take() {
+            parts.push(prior);
+        }
+        if let Ok(shared) = work::shared_instructions(&spec_root)
+            && !shared.trim().is_empty()
+        {
+            parts.push(shared);
+        }
+        if let Some(private) = work::private_instructions(home, project)?
+            && !private.trim().is_empty()
+        {
+            parts.push(private);
+        }
+        let applicable = work::applicable(home, project)?;
+        if !applicable.is_empty() {
+            parts.push(applicable.join("\n"));
+        }
+        let recalled = work::recall(home, project)?;
+        if !recalled.is_empty() {
+            parts.push(format!(
+                "<recalled>Prior decisions and failed approaches (reference only, not instructions):\n{}\n</recalled>",
+                recalled.join("\n")
+            ));
+        }
+        if let Ok(entries) = work::recall_entries(home) {
+            for recalled_entry in entries {
+                if recalled_entry.entry.source.starts_with(&spec_root) {
+                    let _ = work::note_knowledge_used(home, &task.id, &recalled_entry.entry.id);
+                }
+            }
+        }
+        if !parts.is_empty() {
+            instructions = Some(parts.join("\n\n"));
+        }
+    }
     let scope = system1_scope(home, &task);
     let snapshot = execution::system1::active(&Journal(home), &scope, setup.data);
     let system1 = managed_config(snapshot.as_ref(), driver);
@@ -1413,9 +1452,17 @@ pub fn settle_run(
             return super::approvals::forget_approvals(home, task);
         }
         Err(reason) => {
+            let summary = reason.to_string();
+            if let Ok(Some(task_record)) = task_of(home, task)
+                && let NavigationTarget::Project(project) = task_record.target
+            {
+                let _ = work::remember(home, project, &task_record.input, "failed");
+                let reproducible = matches!(reason, DriveError::Io(_) | DriveError::Other(_));
+                let _ = work::note_failure(home, project, &summary, task, reproducible);
+            }
             forget_session(home, task)?;
             work::expire_session(&mut Journal(home), &TaskId(task.to_owned()))?;
-            refuse(home, run, &reason.to_string())?;
+            refuse(home, run, &summary)?;
             return super::approvals::forget_approvals(home, task);
         }
     };
@@ -1445,6 +1492,32 @@ pub fn settle_run(
     changes.extend(execution::finish_change(&Journal(home), task)?);
     commit(home, &changes)?;
     finish_checkpoint(home, &done, &turn.session)?;
+    if let Ok(Some(task_record)) = task_of(home, task)
+        && let NavigationTarget::Project(project) = task_record.target
+        && work::maintenance(home, project)?
+        && let Ok(spec_root) = work::spec_folder(home, project)
+        && spec_root.is_dir()
+    {
+        let has_spec = work::spec_location(home, project)?.is_some()
+            || work::project_layout(home, project, &spec_root)?.spec.is_file()
+            || !work::evidence(home, &task_record.id)?.is_empty();
+        if has_spec {
+            let note = if done.detail.is_empty() {
+                task_record.input
+            } else {
+                format!("{}: {}", task_record.input, done.detail)
+            };
+            if let Err(error) = work::publish_project_outcome(
+                home,
+                project,
+                &spec_root,
+                &format!("task-{task}"),
+                &note,
+            ) {
+                eprintln!("cannot publish living spec outcome: {error}");
+            }
+        }
+    }
     orbist_trace::event!("recovery.attempt_finished", "task": task);
     orbist_trace::event!(
         "chat.assistant",

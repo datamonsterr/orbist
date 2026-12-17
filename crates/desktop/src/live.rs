@@ -657,6 +657,17 @@ impl LiveWorkspace {
         if let Some(mate) = seen {
             order_cards(&mut cards, &self.projected_cards, mate);
         }
+        let branch = project.and_then(|project| {
+            let repo = project
+                .selected_repository
+                .and_then(|index| project.repositories.get(index))
+                .or_else(|| project.repositories.first())?;
+            orbist_engine::work::repository_info(repo)
+                .ok()
+                .map(|info| info.working_branch)
+                .filter(|name| !name.is_empty())
+        });
+        let recalled = seen.map_or_else(Vec::new, |mate| mate.recalled.clone());
         self.add_notices(&id);
         self.cards.insert(id.clone(), cards);
         self.first_mates.push(FirstMate {
@@ -666,13 +677,14 @@ impl LiveWorkspace {
                 |project| project.settings.name.clone(),
             ),
             folder: project.map(|project| project.folder.to_string_lossy().into_owned()),
-            branch: None,
+            branch,
             purpose: project.map_or_else(
                 || tr!("Everything that belongs to no one project").to_owned(),
                 |project| project.settings.goal.clone(),
             ),
             crew,
             history,
+            recalled,
         });
     }
 }
@@ -881,6 +893,108 @@ impl Workspace for LiveWorkspace {
     fn finish_first_run(&self) {
         orbist_trace::event!("desktop.first_run_finished");
         self.home.change(|prefs| prefs.first_run_done = true);
+    }
+
+    fn knowledge_used(&self, key: &str) -> usize {
+        orbist_trace::skip!("Reads projected knowledge count for one task");
+        self.shown
+            .as_ref()
+            .and_then(|view| {
+                view.mates
+                    .iter()
+                    .flat_map(|mate| &mate.crew)
+                    .find(|crew| crew.task == key)
+                    .map(|crew| crew.knowledge_used)
+            })
+            .unwrap_or(0)
+    }
+
+    fn picture_details(&self, name: &str) -> Option<String> {
+        orbist_trace::skip!("Reads projected artifact metadata without disk reads");
+        let detail = self
+            .shown
+            .as_ref()?
+            .artifacts
+            .iter()
+            .find(|artifact| artifact.name == name)
+            .map(|artifact| artifact.details.clone())?;
+        (!detail.is_empty()).then_some(detail)
+    }
+
+    fn knowledge(&self) -> &[orbist_protocol::KnowledgeNodeView] {
+        orbist_trace::skip!("Reads projected knowledge entries from the local view");
+        self.shown
+            .as_ref()
+            .map_or(&[][..], |view| &view.knowledge)
+    }
+
+    fn knowledge_collections(&self) -> &[orbist_protocol::KnowledgeCollectionView] {
+        orbist_trace::skip!("Reads projected knowledge collections from the local view");
+        self.shown
+            .as_ref()
+            .map_or(&[][..], |view| &view.collections)
+    }
+
+    fn artifacts(&self) -> &[orbist_protocol::ArtifactView] {
+        orbist_trace::skip!("Reads projected artifacts from the local view");
+        self.shown
+            .as_ref()
+            .map_or(&[][..], |view| &view.artifacts)
+    }
+
+    fn task_trace(&self, key: &str) -> Option<&orbist_protocol::TaskTraceView> {
+        orbist_trace::skip!("Reads projected task verification trace");
+        self.shown
+            .as_ref()?
+            .mates
+            .iter()
+            .flat_map(|mate| &mate.crew)
+            .find(|crew| crew.task == key)?
+            .trace
+            .as_ref()
+    }
+
+    fn save_knowledge(
+        &self,
+        id: &str,
+        collection: &str,
+        kind: orbist_protocol::KnowledgeKind,
+        text: &str,
+        source: &str,
+    ) -> Result<(), String> {
+        let result = self.home.send(&LocalRequest::SaveKnowledge {
+            id: id.to_owned(),
+            collection: collection.to_owned(),
+            kind,
+            text: text.to_owned(),
+            source: source.to_owned(),
+        });
+        orbist_trace::event!("desktop.knowledge_save", "id": id, "ok": result.is_ok());
+        result
+    }
+
+    fn remove_knowledge(&self, id: &str) -> Result<(), String> {
+        let result = self
+            .home
+            .send(&LocalRequest::RemoveKnowledge { id: id.to_owned() });
+        orbist_trace::event!("desktop.knowledge_remove", "id": id, "ok": result.is_ok());
+        result
+    }
+
+    fn enable_knowledge_collection(&self, collection: &str, enabled: bool) -> Result<(), String> {
+        let result = self
+            .home
+            .send(&LocalRequest::EnableKnowledgeCollection {
+                collection: collection.to_owned(),
+                enabled,
+            });
+        orbist_trace::event!(
+            "desktop.knowledge_collection",
+            "collection": collection,
+            "enabled": enabled,
+            "ok": result.is_ok()
+        );
+        result
     }
 
     fn save_artifact(&self, mate: &str, name: &str) -> Result<PathBuf, String> {
@@ -1157,6 +1271,10 @@ mod tests {
             login_mode: "Auto".to_owned(),
             draft: None,
             history: Vec::new(),
+            recalled: Vec::new(),
+            shared_instructions: String::new(),
+            private_instructions: String::new(),
+            spec_path: String::new(),
             crew: vec![
                 CrewView {
                     review: None,
@@ -1164,6 +1282,8 @@ mod tests {
                     title: "Question one".to_owned(),
                     status: CrewStatus::Asking,
                     note: String::new(),
+                    knowledge_used: 0,
+                    trace: None,
                 },
                 CrewView {
                     review: None,
@@ -1171,6 +1291,8 @@ mod tests {
                     title: "Outcome two".to_owned(),
                     status: CrewStatus::Landed,
                     note: String::new(),
+                    knowledge_used: 0,
+                    trace: None,
                 },
                 CrewView {
                     review: None,
@@ -1178,6 +1300,8 @@ mod tests {
                     title: "Approval three".to_owned(),
                     status: CrewStatus::Working,
                     note: String::new(),
+                    knowledge_used: 0,
+                    trace: None,
                 },
             ],
         };

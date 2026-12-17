@@ -84,6 +84,29 @@ pub enum Intent {
     Project(usize, ProjectChange),
     RenameProject(usize),
     TagProject(usize),
+    WorkspaceCreate,
+    WorkspaceSwitch(String),
+    AddRepository(usize),
+    RemoveRepository(usize, usize),
+    MoveRepository(usize, usize),
+    SelectRepository(usize, usize),
+    SaveSpecPath(usize),
+    SaveInstructions(usize),
+    CheckDrift(usize),
+    ApproveSuggestion {
+        project: u64,
+        kind: String,
+        subject: String,
+        personal: bool,
+        receipt: String,
+    },
+    DismissSuggestion {
+        project: u64,
+        kind: String,
+        subject: String,
+    },
+    UndoPreference(String),
+    PromotePreference(String),
     Delivery(usize, usize),
     Autonomy(usize, usize),
     Preset(Workload),
@@ -523,11 +546,39 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
             sources.delete_rule(*rule);
             state.tab = SettingsTab::Automation;
         }
+        Intent::WorkspaceSwitch(workspace) => {
+            state.settings_error = sources.switch_workspace(workspace).err();
+            state.tab = SettingsTab::Projects;
+        }
+        Intent::RemoveRepository(project, repository) => {
+            state.settings_error = sources.remove_repository(*project, *repository).err();
+        }
+        Intent::SelectRepository(project, repository) => {
+            sources.select_repository(*project, *repository);
+        }
+        Intent::CheckDrift(project) => {
+            state.settings_error = sources.check_drift(*project).err();
+        }
+        Intent::DismissSuggestion {
+            project,
+            kind,
+            subject,
+        } => {
+            sources.dismiss_suggestion(*project, kind, subject);
+        }
+        Intent::UndoPreference(receipt) => sources.undo_preference(receipt),
+        Intent::PromotePreference(receipt) => sources.promote_preference(receipt),
         Intent::CheckProcess(name) => sources.check_process(name),
         Intent::RemoveProcess(name) => sources.remove_process(name),
         Intent::Watch(key, index) => watch(sources, state, key, *index),
         Intent::PauseWatching => state.observe.paused = !state.observe.paused,
         Intent::Menu(_)
+        | Intent::WorkspaceCreate
+        | Intent::AddRepository(_)
+        | Intent::MoveRepository(..)
+        | Intent::SaveSpecPath(_)
+        | Intent::SaveInstructions(_)
+        | Intent::ApproveSuggestion { .. }
         | Intent::Login { .. }
         | Intent::AddProject
         | Intent::Close

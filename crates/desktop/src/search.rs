@@ -46,11 +46,21 @@ fn commands(workspace: &dyn Workspace, active: &str) -> Vec<SearchEntry> {
 
 #[must_use]
 pub fn search(workspace: &dyn Workspace, active: &str, query: &str) -> Vec<SearchGroup> {
-    let cards = workspace
-        .cards(active)
-        .into_iter()
-        .map(|crew| entry(&crew.title, &crew.key))
-        .collect();
+    orbist_trace::skip!("Read-only search over the active workspace projection");
+    let cards: Vec<SearchEntry> = if active == "global" {
+        workspace
+            .first_mates()
+            .iter()
+            .flat_map(|mate| workspace.cards(&mate.id))
+            .map(|crew| entry(&crew.title, &crew.key))
+            .collect()
+    } else {
+        workspace
+            .cards(active)
+            .into_iter()
+            .map(|crew| entry(&crew.title, &crew.key))
+            .collect()
+    };
     let shown = if query.trim().is_empty() {
         2
     } else {
@@ -63,12 +73,21 @@ pub fn search(workspace: &dyn Workspace, active: &str, query: &str) -> Vec<Searc
         .map(|row| entry(&row.label, "General"))
         .take(shown)
         .collect();
-    let tasks = workspace.first_mate(active).map_or_else(Vec::new, |mate| {
-        mate.crew
+    let tasks: Vec<SearchEntry> = if active == "global" {
+        workspace
+            .first_mates()
             .iter()
+            .flat_map(|mate| mate.crew.iter())
             .map(|crew| entry(&crew.title, &crew.key))
             .collect()
-    });
+    } else {
+        workspace.first_mate(active).map_or_else(Vec::new, |mate| {
+            mate.crew
+                .iter()
+                .map(|crew| entry(&crew.title, &crew.key))
+                .collect()
+        })
+    };
     let query = query.trim().to_lowercase();
     [
         ("Commands", commands(workspace, active)),

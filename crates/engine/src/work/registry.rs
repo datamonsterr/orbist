@@ -1,4 +1,5 @@
 use std::{
+    fs,
     path::{Path, PathBuf},
     process::Command,
 };
@@ -10,6 +11,28 @@ use serde::{Deserialize, Serialize};
 
 use crate::journal;
 
+const DEFAULT_WORKSPACE: &str = "default";
+const WORKSPACES: &str = "workspace/";
+const ACTIVE_WORKSPACE: &str = "active-workspace";
+
+fn default_workspace() -> String {
+    orbist_trace::skip!("Pure serde default for legacy registrations");
+    DEFAULT_WORKSPACE.to_owned()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkspaceRecord {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RepositoryInfo {
+    pub remote: String,
+    pub working_branch: String,
+    pub default_branch: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Registration {
     id: u64,
@@ -17,6 +40,8 @@ struct Registration {
     repositories: Vec<PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     folder_owner: Option<orbist_protocol::NodeKey>,
+    #[serde(default = "default_workspace")]
+    workspace: String,
     selection: GitSelection,
     ready: bool,
 }
@@ -88,13 +113,94 @@ fn git(directory: &Path, arguments: &[&str]) -> Result<String, RegistryError> {
     }
 }
 
+pub fn workspaces(home: &Coordinator) -> Result<Vec<WorkspaceRecord>, ReplicaError> {
+    orbist_trace::skip!("Read-only listing of configured workspaces");
+    let mut found = vec![WorkspaceRecord {
+        id: DEFAULT_WORKSPACE.to_owned(),
+        name: "Default".to_owned(),
+    }];
+    for record in journal::list::<WorkspaceRecord>(home, WORKSPACES)? {
+        if record.id != DEFAULT_WORKSPACE {
+            found.push(record);
+        }
+    }
+    Ok(found)
+}
+
+pub fn active_workspace(home: &Coordinator) -> Result<String, ReplicaError> {
+    orbist_trace::skip!("Read-only lookup of the active workspace");
+    Ok(journal::get::<String>(home, ACTIVE_WORKSPACE)?.unwrap_or_else(default_workspace))
+}
+
+pub fn project_workspace(home: &Coordinator, project: ProjectId) -> Result<String, ReplicaError> {
+    orbist_trace::skip!("Read-only lookup of a project's workspace");
+    Ok(journal::get::<Registration>(home, &key(project.0))?
+        .map_or_else(default_workspace, |registration| registration.workspace))
+}
+
+pub fn create_workspace(
+    home: &mut Coordinator,
+    name: &str,
+) -> Result<WorkspaceRecord, RegistryError> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return Err(RegistryError::Refused(Refusal::OutOfScope));
+    }
+    let existing = workspaces(home)?;
+    if existing
+        .iter()
+        .any(|ws| ws.name.eq_ignore_ascii_case(trimmed))
+    {
+        return Err(RegistryError::Refused(Refusal::OutOfScope));
+    }
+    let mut slug: String = trimmed
+        .chars()
+        .filter_map(|c| {
+            if c.is_ascii_alphanumeric() {
+                Some(c.to_ascii_lowercase())
+            } else if c == ' ' || c == '-' || c == '_' {
+                Some('-')
+            } else {
+                None
+            }
+        })
+        .collect();
+    if slug.is_empty() || existing.iter().any(|ws| ws.id == slug) {
+        slug = format!("ws-{}", existing.len() + 1);
+    }
+    let record = WorkspaceRecord {
+        id: slug.clone(),
+        name: trimmed.to_owned(),
+    };
+    let change = journal::put(format!("{WORKSPACES}{slug}"), &record)?;
+    home.commit_with(None, &[change])?;
+    orbist_trace::event!("workspace.created", "workspace": record.id);
+    Ok(record)
+}
+
+pub fn switch_workspace(home: &mut Coordinator, workspace: &str) -> Result<(), RegistryError> {
+    let valid = workspace == DEFAULT_WORKSPACE
+        || journal::get::<WorkspaceRecord>(home, &format!("{WORKSPACES}{workspace}"))?.is_some();
+    if !valid {
+        return Err(RegistryError::Refused(Refusal::OutOfScope));
+    }
+    let change = journal::put(ACTIVE_WORKSPACE.to_owned(), &workspace.to_owned())?;
+    home.commit_with(None, &[change])?;
+    orbist_trace::event!("workspace.switched", "workspace": workspace);
+    Ok(())
+}
+
 pub fn register(
     home: &mut Coordinator,
     folder: &Path,
     repositories: &[PathBuf],
 ) -> Result<ProjectId, RegistryError> {
-    orbist_trace::event!("project.register_requested", "repositories": repositories.len());
-    if let Some(existing) = all(home)?.into_iter().find(|known| known.folder == folder) {
+    let ws = active_workspace(home)?;
+    orbist_trace::event!("project.register_requested", "repositories": repositories.len(), "workspace": ws);
+    if let Some(existing) = all(home)?
+        .into_iter()
+        .find(|known| known.folder == folder && known.workspace == ws)
+    {
         return Ok(ProjectId(existing.id));
     }
     let id = journal::get::<u64>(home, SEQUENCE)?.unwrap_or_default() + 1;
@@ -105,6 +211,7 @@ pub fn register(
         folder_owner: repositories
             .is_empty()
             .then(|| home.identity().node_key.clone()),
+        workspace: ws,
         selection: GitSelection::default(),
         ready: false,
     };
@@ -211,6 +318,157 @@ pub fn remove_project(
         return Err(RegistryError::ScopeChanged);
     }
     forget(home, id)
+}
+
+pub fn add_repository(
+    home: &mut Coordinator,
+    id: ProjectId,
+    folder: &Path,
+) -> Result<(), RegistryError> {
+    let canonical = folder
+        .canonicalize()
+        .map_err(|error| RegistryError::Git(error.to_string()))?;
+    if !canonical.is_dir() || !canonical.join(".git").exists() {
+        return Err(RegistryError::Git("Select a Git repository folder.".to_owned()));
+    }
+    let mut registration = load(home, id)?;
+    if !registration.repositories.contains(&canonical) {
+        registration.repositories.push(canonical);
+        registration.folder_owner = None;
+        save(home, &registration)?;
+    }
+    orbist_trace::event!("project.repository_added", "project": id.0, "repositories": registration.repositories.len());
+    Ok(())
+}
+
+pub fn remove_repository(
+    home: &mut Coordinator,
+    id: ProjectId,
+    repository: RepositoryId,
+) -> Result<(), RegistryError> {
+    let mut registration = load(home, id)?;
+    let index = usize::try_from(repository.0).map_err(|_| RegistryError::NoRepository)?;
+    if index >= registration.repositories.len() {
+        return Err(RegistryError::NoRepository);
+    }
+    registration.repositories.remove(index);
+    registration.selection = registration.selection.clear();
+    if registration.repositories.is_empty() {
+        registration.folder_owner = Some(home.identity().node_key.clone());
+    }
+    save(home, &registration)?;
+    orbist_trace::event!("project.repository_removed", "project": id.0, "repositories": registration.repositories.len());
+    Ok(())
+}
+
+pub fn move_repository(
+    home: &mut Coordinator,
+    id: ProjectId,
+    repository: RepositoryId,
+    destination: &Path,
+) -> Result<(), RegistryError> {
+    let mut registration = load(home, id)?;
+    let index = usize::try_from(repository.0).map_err(|_| RegistryError::NoRepository)?;
+    let Some(existing) = registration.repositories.get(index).cloned() else {
+        return Err(RegistryError::NoRepository);
+    };
+    let next = if destination.exists() {
+        let canonical = destination
+            .canonicalize()
+            .map_err(|error| RegistryError::Git(error.to_string()))?;
+        if !canonical.is_dir() || !canonical.join(".git").exists() {
+            return Err(RegistryError::Git(
+                "Select a Git repository destination.".to_owned(),
+            ));
+        }
+        canonical
+    } else if existing.exists() {
+        if let Some(parent) = destination.parent() {
+            fs::create_dir_all(parent).map_err(|error| RegistryError::Git(error.to_string()))?;
+        }
+        fs::rename(&existing, destination).map_err(|error| RegistryError::Git(error.to_string()))?;
+        destination
+            .canonicalize()
+            .map_err(|error| RegistryError::Git(error.to_string()))?
+    } else {
+        return Err(RegistryError::Git(
+            "Destination repository does not exist.".to_owned(),
+        ));
+    };
+    registration.repositories[index] = next;
+    if registration.selection.repository() == Some(repository) {
+        registration.selection = registration.selection.select(repository);
+    }
+    save(home, &registration)?;
+    orbist_trace::event!("project.repository_moved", "project": id.0, "repository": repository.0);
+    Ok(())
+}
+
+pub fn spec_folder(home: &Coordinator, id: ProjectId) -> Result<PathBuf, RegistryError> {
+    orbist_trace::skip!("Read-only resolution of the folder holding the project spec");
+    let registration = load(home, id)?;
+    let chosen = registration
+        .selection
+        .repository()
+        .and_then(|repo| usize::try_from(repo.0).ok())
+        .and_then(|index| registration.repositories.get(index))
+        .or_else(|| registration.repositories.first());
+    Ok(chosen.cloned().unwrap_or(registration.folder))
+}
+
+pub fn repository_info(directory: &Path) -> RepositoryInfo {
+    orbist_trace::skip!("Read-only Git metadata inspection without tracing paths");
+    if !directory.join(".git").exists() {
+        return RepositoryInfo::default();
+    }
+    let working_branch = git(directory, &["symbolic-ref", "--short", "HEAD"])
+        .or_else(|_| git(directory, &["rev-parse", "--abbrev-ref", "HEAD"]))
+        .map(|text| text.trim().to_owned())
+        .unwrap_or_default();
+    let default_branch = git(
+        directory,
+        &["symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
+    )
+    .ok()
+    .map(|text| {
+        let trimmed = text.trim();
+        trimmed.strip_prefix("origin/").unwrap_or(trimmed).to_owned()
+    })
+    .filter(|branch| !branch.is_empty())
+    .or_else(|| {
+        ["main", "master"]
+            .into_iter()
+            .find(|branch| {
+                git(
+                    directory,
+                    &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}")],
+                )
+                .is_ok()
+            })
+            .map(str::to_owned)
+    })
+    .unwrap_or_else(|| working_branch.clone());
+    let remote = git(directory, &["remote", "get-url", "origin"])
+        .or_else(|_| {
+            let first = git(directory, &["remote"])?
+                .lines()
+                .next()
+                .unwrap_or_default()
+                .trim()
+                .to_owned();
+            if first.is_empty() {
+                Ok(String::new())
+            } else {
+                git(directory, &["remote", "get-url", &first])
+            }
+        })
+        .map(|text| text.trim().to_owned())
+        .unwrap_or_default();
+    RepositoryInfo {
+        remote,
+        working_branch,
+        default_branch,
+    }
 }
 
 pub fn select_repository(

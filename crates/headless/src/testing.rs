@@ -202,6 +202,7 @@ impl Embedded {
     }
 
     #[cfg(target_os = "linux")]
+    #[must_use]
     pub fn before_sleep(&self) -> bool {
         orbist_trace::skip!("The service records the suspend transition");
         self.run_with_service(|home, service| {

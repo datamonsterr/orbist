@@ -678,7 +678,7 @@ fn killed_writer_is_reconciled_without_a_second_write() {
             destination: destination.display().to_string(),
             policy_revision: execution::policy_revision(&journal, "file.write").expect("revision"),
             config_revision: 1,
-            secrets: Default::default(),
+            secrets: std::collections::BTreeMap::new(),
         };
         let request = execution::Request {
             effect: "save",

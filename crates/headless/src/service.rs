@@ -888,6 +888,15 @@ impl Service {
             LocalRequest::Retry { task } => retry(home, &task),
             LocalRequest::Stop { task } => self.stop(home, &task),
             LocalRequest::Steer { task, message } => steer(home, &task, &message),
+            request => self.answer_device(home, request),
+        }
+    }
+
+    fn answer_device(&mut self, home: &mut Coordinator, request: LocalRequest) -> LocalReply {
+        orbist_trace::skip!(
+            "The request trace already records device operations without sign-in data"
+        );
+        match request {
             LocalRequest::DecideDesktop { request, allow } => match &self.desktops {
                 Some(desktops) => done(desktops.decide(home, &request, allow)),
                 None => refused(&"the listener for other computers is off"),

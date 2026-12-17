@@ -50,6 +50,7 @@ impl Head {
 pub fn view(
     shell: &Shell,
     state: &PageState,
+    window: &mut gpui::Window,
     cx: &mut Context<Shell>,
 ) -> Option<(Head, Vec<AnyElement>)> {
     orbist_trace::skip!("view only builds view elements from current state and changes nothing");
@@ -58,7 +59,7 @@ pub fn view(
         SettingsTab::Intelligence
         | SettingsTab::Models
         | SettingsTab::Routing
-        | SettingsTab::Limits => Some(intelligence::view(shell, state, cx)),
+        | SettingsTab::Limits => Some(intelligence::view(shell, state, window, cx)),
         SettingsTab::Usage => Some(usage::view(shell, state, cx)),
         SettingsTab::Runbooks => Some(runbooks::view(shell, cx)),
         SettingsTab::Automation => Some(automation::list(shell, cx)),
@@ -99,7 +100,11 @@ pub fn act(
     let label: SharedString = label.into();
     let keyboard = matches!(
         &intent,
-        Intent::System1(_)
+        Intent::SignIn(_)
+            | Intent::ReadCode(..)
+            | Intent::OpenSignInUrl(_)
+            | Intent::CopySignIn(_)
+            | Intent::System1(_)
             | Intent::Fleet(_)
             | Intent::SavingsSource(_)
             | Intent::Cloud(_)

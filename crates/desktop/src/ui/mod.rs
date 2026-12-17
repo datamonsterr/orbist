@@ -1468,7 +1468,10 @@ impl Shell {
                 }
             }
         }
-        if let Intent::CopyInvite(link) = intent {
+        if let Intent::OpenSignInUrl(url) = intent {
+            cx.open_url(url);
+        }
+        if let Intent::CopyInvite(link) | Intent::CopySignIn(link) = intent {
             cx.write_to_clipboard(gpui::ClipboardItem::new_string(link.clone()));
         }
         if let Intent::Login { mode, account } = intent {

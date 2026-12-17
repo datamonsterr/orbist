@@ -87,12 +87,8 @@ fn run_exchange(
     });
 }
 
-#[gpui::test]
-fn live_devices_rows_and_control_actions_over_a_two_computer_fleet(cx: &mut TestAppContext) {
-    let folder = tempfile::tempdir().expect("a temporary folder");
-    let served = Served::new(folder.path(), Programs::none());
-
-    let (home_transport, studio_transport, studio, legacy_node) = served.seed(move |coordinator| {
+fn enroll(served: &Served) -> (MemoryTransport, MemoryTransport, Device, NodeKey) {
+    served.seed(move |coordinator| {
         let scrubber =
             Scrubber::new([SecretString::from("unused-secret".to_owned())]).expect("scrubber");
         let journal = &mut orbist_engine::desktop::Journal(coordinator);
@@ -144,12 +140,10 @@ fn live_devices_rows_and_control_actions_over_a_two_computer_fleet(cx: &mut Test
             .withdraw_capability(&legacy_node, DEVICE_CONTROL)
             .expect("withdraw capability");
         (home_transport, studio_transport, studio, legacy_node)
-    });
+    })
+}
 
-    let (shell, cx) = window(cx, &served);
-    press(cx, "enter");
-    show_settings(&shell, cx, SettingsTab::Devices);
-
+fn verify_rows(served: &Served, cx: &mut VisualTestContext, legacy_node: NodeKey) {
     let board = served.devices();
     assert!(board.devices.len() >= 3);
     for computer in board.devices.iter().filter(|d| !d.phone) {
@@ -199,13 +193,112 @@ fn live_devices_rows_and_control_actions_over_a_two_computer_fleet(cx: &mut Test
     );
     served.device_action("legacy", DeviceAction::Update);
     served.settle();
-    let legacy_order = served
-        .seed({ move |coordinator| coordinator.control(&legacy_node).expect("control lookup") });
+    let legacy_order =
+        served.seed(move |coordinator| coordinator.control(&legacy_node).expect("control lookup"));
     assert!(
         legacy_order.is_none(),
         "must not send control order to unsupported peer"
     );
+}
 
+fn verify_edits(served: &Served) {
+    served.seed(|coordinator| {
+        coordinator
+            .withdraw_capability(
+                &NodeKey("node-studio".to_owned()),
+                orbist_protocol::DEVICE_RESTART,
+            )
+            .expect("update-only worker");
+    });
+    served.device_action("studio", DeviceAction::Restart);
+    served.settle();
+    assert_eq!(
+        served
+            .devices()
+            .devices
+            .iter()
+            .find(|row| row.name == "studio")
+            .unwrap()
+            .status,
+        "Restarted"
+    );
+
+    served.device_action("studio", DeviceAction::Rename("studio-pro".to_owned()));
+    served.settle();
+    served.device_action(
+        "studio-pro",
+        DeviceAction::ChangeAddress("100.64.4.99:4100".to_owned()),
+    );
+    served.settle();
+
+    let renamed_board = served.devices();
+    let renamed = renamed_board
+        .devices
+        .iter()
+        .find(|d| d.name == "studio-pro")
+        .expect("renamed studio row");
+    assert_eq!(renamed.address, "100.64.4.99:4100");
+}
+
+fn isolated_standby(folder: &tempfile::TempDir) -> (Link, Link) {
+    let topology = Topology {
+        data_voters: vec!["home".to_owned(), "standby".to_owned()],
+        witness: Some("cloud-witness".to_owned()),
+    };
+
+    let home_link = Link::new(
+        Replica::open(
+            "home",
+            Store::open(&folder.path().join("home-replica.redb")).unwrap(),
+            topology.clone(),
+        )
+        .unwrap(),
+    );
+    let standby_link = Link::new(
+        Replica::open(
+            "standby",
+            Store::open(&folder.path().join("standby-replica.redb")).unwrap(),
+            topology.clone(),
+        )
+        .unwrap(),
+    );
+    let witness_link = Link::new(
+        Replica::open(
+            "cloud-witness",
+            Store::open(&folder.path().join("witness-replica.redb")).unwrap(),
+            topology,
+        )
+        .unwrap(),
+    );
+
+    {
+        let mut home_peers = [standby_link.clone(), witness_link.clone()];
+        home_link
+            .lock()
+            .submit(&[], &mut home_peers)
+            .expect("replicate initial commit");
+    }
+
+    {
+        let mut isolated: [Link; 0] = [];
+        let blocked = standby_link.lock().campaign(&mut isolated);
+        assert!(blocked.is_err(), "isolated standby must be blocked");
+    }
+
+    (standby_link, witness_link)
+}
+
+#[gpui::test]
+fn live_devices_rows_and_control_actions_over_a_two_computer_fleet(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let served = Served::new(folder.path(), Programs::none());
+
+    let (home_transport, studio_transport, studio, legacy_node) = enroll(&served);
+    let (shell, cx) = window(cx, &served);
+    press(cx, "enter");
+    show_settings(&shell, cx, SettingsTab::Devices);
+
+    verify_rows(&served, cx, legacy_node);
     click(cx, "studio: More");
     click(cx, "studio: Update app");
     served.settle();
@@ -298,91 +391,13 @@ fn live_devices_rows_and_control_actions_over_a_two_computer_fleet(cx: &mut Test
         .expect("studio row");
     assert_eq!(studio_row.status, "Restarted");
 
-    served.seed(|coordinator| {
-        coordinator
-            .withdraw_capability(
-                &NodeKey("node-studio".to_owned()),
-                orbist_protocol::DEVICE_RESTART,
-            )
-            .expect("update-only worker");
-    });
-    served.device_action("studio", DeviceAction::Restart);
-    served.settle();
-    assert_eq!(
-        served
-            .devices()
-            .devices
-            .iter()
-            .find(|row| row.name == "studio")
-            .unwrap()
-            .status,
-        "Restarted"
-    );
-
-    served.device_action("studio", DeviceAction::Rename("studio-pro".to_owned()));
-    served.settle();
-    served.device_action(
-        "studio-pro",
-        DeviceAction::ChangeAddress("100.64.4.99:4100".to_owned()),
-    );
-    served.settle();
-
-    let renamed_board = served.devices();
-    let renamed = renamed_board
-        .devices
-        .iter()
-        .find(|d| d.name == "studio-pro")
-        .expect("renamed studio row");
-    assert_eq!(renamed.address, "100.64.4.99:4100");
+    verify_edits(&served);
 }
 
 #[gpui::test]
 fn live_standby_shows_blocked_election_and_goes_quiet_after_failover(cx: &mut TestAppContext) {
     let folder = tempfile::tempdir().expect("a temporary folder");
-    let topology = Topology {
-        data_voters: vec!["home".to_owned(), "standby".to_owned()],
-        witness: Some("cloud-witness".to_owned()),
-    };
-
-    let home_link = Link::new(
-        Replica::open(
-            "home",
-            Store::open(&folder.path().join("home-replica.redb")).unwrap(),
-            topology.clone(),
-        )
-        .unwrap(),
-    );
-    let standby_link = Link::new(
-        Replica::open(
-            "standby",
-            Store::open(&folder.path().join("standby-replica.redb")).unwrap(),
-            topology.clone(),
-        )
-        .unwrap(),
-    );
-    let witness_link = Link::new(
-        Replica::open(
-            "cloud-witness",
-            Store::open(&folder.path().join("witness-replica.redb")).unwrap(),
-            topology,
-        )
-        .unwrap(),
-    );
-
-    {
-        let mut home_peers = [standby_link.clone(), witness_link.clone()];
-        home_link
-            .lock()
-            .submit(&[], &mut home_peers)
-            .expect("replicate initial commit");
-    }
-
-    {
-        let mut isolated: [Link; 0] = [];
-        let blocked = standby_link.lock().campaign(&mut isolated);
-        assert!(blocked.is_err(), "isolated standby must be blocked");
-    }
-
+    let (standby_link, witness_link) = isolated_standby(&folder);
     let service_dir = folder.path().join("standby-service");
     let service = orbist_headless::testing::Embedded::start_durable(
         &service_dir,

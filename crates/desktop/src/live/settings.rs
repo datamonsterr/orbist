@@ -887,9 +887,7 @@ impl DeviceSource for Home {
             .devices
             .iter()
             .find(|device| device.name == name || device.node.0 == name);
-        let node = matched
-            .map(|device| device.node.0.clone())
-            .unwrap_or_else(|| name.to_owned());
+        let node = matched.map_or_else(|| name.to_owned(), |device| device.node.0.clone());
         match action {
             DeviceAction::Remove => {
                 let phone = self

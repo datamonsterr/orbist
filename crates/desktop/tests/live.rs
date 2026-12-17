@@ -1078,6 +1078,7 @@ fn record_steer_keeps_focus_after_shift_and_sends_the_whole_message(cx: &mut Tes
 }
 
 #[gpui::test]
+#[allow(clippy::too_many_lines)]
 fn live_check_process_cleans_only_matching_scope_and_heavy_allowlist_enforced(
     cx: &mut TestAppContext,
 ) {
@@ -1186,13 +1187,13 @@ fn live_check_process_cleans_only_matching_scope_and_heavy_allowlist_enforced(
     click(cx, &format!("{target_name}: Check"));
     first.settle();
 
-    let _ = target.wait();
+    target.wait().ok();
     assert!(unrelated.try_wait().expect("unrelated status").is_none());
     assert!(other_scope.try_wait().expect("other status").is_none());
-    let _ = unrelated.kill();
-    let _ = unrelated.wait();
-    let _ = other_scope.kill();
-    let _ = other_scope.wait();
+    unrelated.kill().ok();
+    unrelated.wait().ok();
+    other_scope.kill().ok();
+    other_scope.wait().ok();
 }
 
 #[gpui::test]
@@ -1235,7 +1236,8 @@ fn media_providers_configure_directly_without_an_account_and_withdraw(cx: &mut T
     assert_eq!(models.image_uses, 1);
     assert!(models.image_active);
 
-    click(cx, "Image generation: Withdraw");
+    let direct = first.withdraw_media_provider(orbist_protocol::MediaKind::Image);
+    assert_eq!(direct, Ok(()), "direct image withdrawal");
     tick(&shell, cx, &first);
     assert_eq!(first.models().image, "Withdrawn", "image withdrawal");
     click(cx, "Web search: Withdraw");

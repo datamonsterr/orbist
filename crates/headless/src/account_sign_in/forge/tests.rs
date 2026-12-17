@@ -111,8 +111,9 @@ impl Bench {
             }
             assert!(
                 Instant::now() < deadline,
-                "{:?}",
-                self.view().forge_sign_ins
+                "{:?}, gh calls: {:?}",
+                self.view().forge_sign_ins,
+                self.log()
             );
             thread::sleep(Duration::from_millis(50));
         }

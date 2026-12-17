@@ -318,6 +318,33 @@ fn target(mate: &str) -> Option<NavigationTarget> {
     Some(NavigationTarget::Project(ProjectId(number)))
 }
 
+fn append_review(note: &mut String, key: &str, review: &orbist_protocol::local::ReviewView) {
+    use std::fmt::Write as _;
+    orbist_trace::skip!("Format untrusted reports for the record without tracing their content");
+    let state = if review.evidence.is_some() {
+        "Reviewed"
+    } else if review.ready {
+        "Ready for review"
+    } else {
+        "Waiting for reports"
+    };
+    write!(
+        note,
+        "\n{state} · revision {} · {}",
+        review.revision, review.brief
+    )
+    .ok();
+    for report in &review.reports {
+        write!(note, "\n{} · {}", report.task, report.body).ok();
+        for item in &report.evidence {
+            write!(note, "\n{item}").ok();
+        }
+    }
+    if let Some(evidence) = &review.evidence {
+        write!(note, "\nReviewer {key} · {evidence}").ok();
+    }
+}
+
 fn order_cards(cards: &mut [Card], source: &[(u64, CardView)], mate: &MateView) {
     orbist_trace::skip!(
         "order_cards is a pure decision or conversion and the caller records the outcome"
@@ -492,17 +519,21 @@ impl LiveWorkspace {
             let key = task.task.clone();
             let run = view.and_then(|view| view.runs.iter().find(|run| run.task == key));
             let state = runs::state_of(task.status);
+            let mut note = if task.status == CrewStatus::Asking {
+                task.note.clone()
+            } else {
+                runs::note_of(state, run)
+            };
+            if let Some(review) = &task.review {
+                append_review(&mut note, &key, review);
+            }
             let mate = Crewmate {
                 key: key.clone(),
                 title: task.title.clone(),
                 provider: run.map_or(Provider::Claude, runs::provider_of),
                 state,
                 size: PodSize::Small,
-                note: if task.status == CrewStatus::Asking {
-                    task.note.clone()
-                } else {
-                    runs::note_of(state, run)
-                },
+                note,
                 machine: self.home.computer.clone(),
                 elapsed: run.map_or_else(String::new, runs::elapsed_of),
                 files: String::new(),
@@ -918,6 +949,39 @@ mod tests {
     use crate::card::{Card, Chip};
 
     #[test]
+    fn record_appends_review_evidence_in_report_order() {
+        use orbist_protocol::local::{ReportView, ReviewView};
+        let mut note = String::from("Done");
+        let review = ReviewView {
+            revision: 1,
+            brief: "Check changes".into(),
+            ready: false,
+            reports: ["t2", "t1"]
+                .map(|task| ReportView {
+                    task: task.into(),
+                    revision: 1,
+                    body: "Changes".into(),
+                    evidence: vec!["Checks passed".into()],
+                })
+                .into(),
+            evidence: Some("Diff inspected".into()),
+        };
+        super::append_review(&mut note, "t3", &review);
+        assert_eq!(
+            note.lines().collect::<Vec<_>>(),
+            [
+                "Done",
+                "Reviewed · revision 1 · Check changes",
+                "t2 · Changes",
+                "Checks passed",
+                "t1 · Changes",
+                "Checks passed",
+                "Reviewer t3 · Diff inspected",
+            ]
+        );
+    }
+
+    #[test]
     fn order_cards_prioritizes_urgent_approvals_and_excludes_unauthorized_tasks() {
         let mate = MateView {
             id: "global".to_owned(),
@@ -928,18 +992,21 @@ mod tests {
             history: Vec::new(),
             crew: vec![
                 CrewView {
+                    review: None,
                     task: "t1".to_owned(),
                     title: "Question one".to_owned(),
                     status: CrewStatus::Asking,
                     note: String::new(),
                 },
                 CrewView {
+                    review: None,
                     task: "t2".to_owned(),
                     title: "Outcome two".to_owned(),
                     status: CrewStatus::Landed,
                     note: String::new(),
                 },
                 CrewView {
+                    review: None,
                     task: "t3".to_owned(),
                     title: "Approval three".to_owned(),
                     status: CrewStatus::Working,

@@ -251,3 +251,58 @@ printf '%s\n' "$@" > "$record.$$" && /bin/mv "$record.$$" "$record"
     assert!(launched.contains("mcp_servers.orbist.command=\""));
     assert!(launched.contains(&format!("\"--agent\",\"{task}\"]")));
 }
+
+#[test]
+fn ordered_review_handoff_over_stdio() {
+    let dir = scratch("ordered-review");
+    let bin = agent(&dir, HOLDS);
+    let state = dir.join("home");
+    let (_home, _) = coordinator(&state, &bin, &[]);
+    let reviewer = asked(&state);
+    let mut review = Actions::start(&state, &reviewer);
+    let first = said(&review.call("task_create", &json!({"text":"prepare"})))["task"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let second = said(&review.call("task_create", &json!({"text":"verify"})))["task"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let mut prepare = Actions::start(&state, &first);
+    let mut verify = Actions::start(&state, &second);
+    let publish = "report_publish";
+    let opened = said(&review.call(
+        publish,
+        &json!({"review_order":format!("{first},{second}"),"body":"Check the change"}),
+    ));
+    let mut report = json!({"reviewer":reviewer,"revision":opened["revision"],"body":"verified","evidence":"checks passed"});
+    assert_eq!(said(&verify.call(publish, &report))["released"], false);
+    let waiting = said(&review.call("task_status", &json!({})));
+    assert_eq!(waiting["review"]["reports"], json!([]));
+    assert_eq!(waiting["review"]["ready"], false);
+    report.as_object_mut().unwrap().remove("evidence");
+    assert_eq!(review.call(publish, &report)["isError"], true);
+    report["body"] = json!("prepared");
+    report["revision"] = json!("2");
+    assert_eq!(prepare.call(publish, &report)["isError"], true);
+    report["revision"] = opened["revision"].clone();
+    assert_eq!(said(&prepare.call(publish, &report))["released"], true);
+    let status = said(&review.call("task_status", &json!({})));
+    let handoff = &status["review"];
+    assert_eq!(handoff["ready"], true);
+    assert_eq!(handoff["reports"][0]["task"], first);
+    assert_eq!(handoff["reports"][0]["body"], "prepared");
+    assert_eq!(handoff["reports"][1]["task"], second);
+    assert_eq!(handoff["reports"][1]["evidence"][0], "checks passed");
+    report["body"] = json!("Inspected the diff");
+    said(&review.call(publish, &report));
+    let view = Client::connect(&state).view_after(&LocalRequest::View);
+    assert!(
+        view.cards
+            .iter()
+            .any(|card| card.kind == orbist_protocol::CardKind::Merge
+                && card.task == reviewer
+                && card.lead.contains("Inspected the diff")
+                && card.lead.contains(&reviewer))
+    );
+}

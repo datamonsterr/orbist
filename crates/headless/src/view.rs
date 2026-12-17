@@ -229,6 +229,7 @@ fn mate(
         }
         view.cards.extend(desktop::task_cards(home, &task.id, run)?);
         crew.push(CrewView {
+            review: work::review_view(home, &task.id)?,
             title: task.input.lines().next().unwrap_or_default().to_owned(),
             task: key,
             status,

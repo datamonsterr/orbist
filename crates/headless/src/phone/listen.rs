@@ -431,18 +431,21 @@ mod tests {
             history: vec![],
             crew: vec![
                 CrewView {
+                    review: None,
                     task: "t-work".to_owned(),
                     title: "work".to_owned(),
                     status: CrewStatus::Working,
                     note: "running tool...".to_owned(),
                 },
                 CrewView {
+                    review: None,
                     task: "t-ask".to_owned(),
                     title: "ask".to_owned(),
                     status: CrewStatus::Asking,
                     note: "Approve?".to_owned(),
                 },
                 CrewView {
+                    review: None,
                     task: "t-fail".to_owned(),
                     title: "fail".to_owned(),
                     status: CrewStatus::Failed,
@@ -457,12 +460,14 @@ mod tests {
         assert_eq!(changed_replies(&view, &HashMap::new()), Vec::new());
 
         view.mates[0].crew.push(CrewView {
+            review: None,
             task: "t-done-1".to_owned(),
             title: "done 1".to_owned(),
             status: CrewStatus::Landed,
             note: "First landed".to_owned(),
         });
         view.mates[0].crew.push(CrewView {
+            review: None,
             task: "t-done-2".to_owned(),
             title: "done 2".to_owned(),
             status: CrewStatus::Landed,

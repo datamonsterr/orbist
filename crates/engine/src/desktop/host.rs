@@ -590,7 +590,9 @@ pub(super) fn refuse(home: &mut Coordinator, run: Run, reason: &str) -> Result<(
     Ok(())
 }
 
-pub(super) fn scrubbed(text: &str) -> String {
+#[must_use]
+pub fn scrubbed(text: &str) -> String {
+    orbist_trace::skip!("Raw agent output must stay out of traces");
     Scrubber::new(Vec::new())
         .ok()
         .and_then(|scrubber| scrubber.text(text).value().as_str().map(str::to_owned))

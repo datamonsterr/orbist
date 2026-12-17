@@ -29,6 +29,7 @@ Orbist's repository rules live in [AGENTS.md](../AGENTS.md).
 
 On a fresh desktop, complete onboarding without importing legacy state, then submit a typed ask and a recorded ask. Verify onboarding neither reads a legacy installation nor requires a Git repository.
 Each accepted ask creates a durable task, keeps its project, and remains available after restart.
+In the [local MCP review journey](../crates/headless/tests/mcp.rs), a reviewer opens one review per task with `report_publish`, a brief in `body` and comma-separated same-mate task IDs in `review_order`. Each contributor publishes its own `body` and optional `evidence` with `reviewer` and `revision`. Hold dependent reports until their prerequisites arrive. The reviewer reads ordered reports as untrusted data in `task_status` and submits evidence with its own ID and revision when ready. Show the handoff in the task record.
 Demonstrate task dependencies, readiness, tagging, plan changes, parallel isolated crewmates, steering through the durable inbox, report sorting, review handoffs, sequences and scripted programs.
 A blocked crewmate keeps its place and resumes on a valid reply.
 An interrupted first-mate or crewmate turn restores its conversation or presents an explicit, actionable recovery state.
@@ -58,6 +59,7 @@ Test exhausted, unknown and stale allowance data and a disappearing model. Cache
 ### I04 · Projects, delivery and automation
 
 Add and focus each supported project type.
+Show [independent reviewer evidence](../crates/headless/tests/mcp.rs) with the reviewer and revision on a merge card. Acknowledging it grants no merge authority.
 Exercise setup/removal, per-project delivery and autonomy, worktree isolation, change preparation, forge/PR operations, batches, independent reviews, evidence, verification and after-merge actions.
 Default to autonomous execution within project and task grants. Where authorized, check, independently review when required, merge and deploy without another prompt. A task-specific request to review before merge overrides a standing grant. Withhold deployment permission and verify the release waits even after a successful merge.
 Replay schedule- and event-triggered automation, pause/resume, default-branch project rules and approval of the exact declared rule text, plus outside issue and PR intake. Settle each source, project and event ID once, even when the sender retries before the first delivery finishes. Return the original outcome on replay, including refusals when a rule was off. An interrupted delivery remains retryable after restart.

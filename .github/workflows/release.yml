@@ -2,17 +2,26 @@ name: Desktop and source release
 run-name: ${{ inputs.dry_run && 'Desktop and source release (dry run)' || 'Desktop and source release' }}
 
 on:
-  push:
-    tags: ['v*']
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+      channel:
+        type: string
+        required: true
+      dry_run:
+        type: boolean
+        default: true
   workflow_dispatch:
     inputs:
       channel:
         type: choice
-        options: [stable, alpha]
+        options: [stable, nightly]
         default: stable
         required: true
       dry_run:
-        description: Build artifacts only (publication requires a version tag)
+        description: Preview only (use Nightly or Promote to publish)
         type: boolean
         default: true
         required: true
@@ -20,7 +29,7 @@ on:
 permissions:
   contents: read
 
-concurrency: release-${{ github.ref }}
+concurrency: release-${{ inputs.tag || github.ref }}
 
 jobs:
   check:
@@ -28,22 +37,39 @@ jobs:
       CARGO_INCREMENTAL: "0"
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_PROFILE_TEST_DEBUG: "0"
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.ORBIST_RUNNER_LINUX_LARGE || 'ubuntu-24.04' }}
     outputs:
+      sha: ${{ steps.identity.outputs.sha }}
       version: ${{ steps.identity.outputs.version }}
       channel: ${{ steps.identity.outputs.channel }}
       signed: ${{ steps.identity.outputs.signed }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.sha }}
           persist-credentials: false
       - name: Resolve release identity
         id: identity
         env:
           CHANNEL: ${{ inputs.channel }}
-          DRY_RUN: ${{ inputs.dry_run || false }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          VERSION: ${{ inputs.tag }}
           SIGNING: ${{ vars.DESKTOP_SIGNING }}
-        run: bash scripts/release-identity
+        run: |
+          if [[ -z $VERSION && $DRY_RUN == true ]]; then
+            VERSION=v0.0.0
+            if [[ $CHANNEL == nightly ]]; then VERSION+=-nightly.19700101.1; fi
+          elif [[ $CHANNEL == nightly ]]; then
+            [[ $VERSION =~ ^v[0-9]+\.[0-9]+\.[0-9]+-nightly\.[0-9]{8}\.[0-9]+$ ]]
+          else
+            [[ $CHANNEL == stable && $VERSION =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          fi
+          signed=false
+          if [[ $DRY_RUN == false && $SIGNING == true ]]; then signed=true; fi
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "channel=$CHANNEL" >> "$GITHUB_OUTPUT"
+          echo "signed=$signed" >> "$GITHUB_OUTPUT"
       - name: Install desktop build libraries
         run: |
           sudo apt-get update
@@ -58,11 +84,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { runner: ubuntu-24.04, os: linux, arch: x86_64 }
-          - { runner: ubuntu-24.04-arm, os: linux, arch: arm64 }
+          - { runner: "${{ vars.ORBIST_RUNNER_LINUX_LARGE || 'ubuntu-24.04' }}", os: linux, arch: x86_64 }
+          - { runner: "${{ vars.ORBIST_RUNNER_LINUX_ARM || 'ubuntu-24.04-arm' }}", os: linux, arch: arm64 }
           - { runner: macos-15-intel, os: macos, arch: x86_64 }
-          - { runner: macos-15, os: macos, arch: arm64 }
-          - { runner: windows-2025, os: windows, arch: x86_64 }
+          - { runner: "${{ vars.ORBIST_RUNNER_MACOS_ARM || 'macos-15' }}", os: macos, arch: arm64 }
+          - { runner: "${{ vars.ORBIST_RUNNER_WINDOWS || 'windows-2025' }}", os: windows, arch: x86_64 }
           - { runner: windows-11-arm, os: windows, arch: arm64 }
     runs-on: ${{ matrix.runner }}
     defaults:
@@ -75,7 +101,30 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          ref: ${{ needs.check.outputs.sha }}
           persist-credentials: false
+      - name: Stamp workspace versions and locked package records
+        run: |
+          python=$(command -v python3 || command -v python)
+          "$python" - "${VERSION#v}" <<'PYTHON'
+          from pathlib import Path
+          import re
+          import sys
+
+          lock = Path("Cargo.lock")
+          records = lock.read_text()
+          for path in Path("crates").glob("*/Cargo.toml"):
+              manifest = path.read_text()
+              name = re.search(r'^name = "([^"]+)"', manifest, re.M)[1]
+              old = re.search(r'^version = "[^"]+"', manifest, re.M)[0]
+              new = f'version = "{sys.argv[1]}"'
+              header = f'name = "{name}"\n'
+              if records.count(header + old) != 1:
+                  raise SystemExit(f"Missing lock entry for {name}")
+              records = records.replace(header + old, header + new)
+              path.write_text(manifest.replace(old, new, 1))
+          lock.write_text(records)
+          PYTHON
       - name: Build against glibc 2.31
         if: matrix.os == 'linux'
         run: |
@@ -169,13 +218,14 @@ jobs:
   package:
     needs: [check, binaries]
     if: ${{ !cancelled() && needs.check.result == 'success' && (needs.binaries.result == 'success' || needs.binaries.result == 'skipped') }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.ORBIST_RUNNER_LINUX || 'ubuntu-24.04' }}
     env:
       VERSION: ${{ needs.check.outputs.version }}
       CHANNEL: ${{ needs.check.outputs.channel }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          ref: ${{ needs.check.outputs.sha }}
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         if: needs.binaries.result == 'success'
@@ -183,10 +233,18 @@ jobs:
           pattern: binary-*
           path: dist
           merge-multiple: true
+      - name: Load published ledger pins
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pins=(--pins-only)
+          if [[ $CHANNEL == stable ]]; then pins+=(--stable-only); fi
+          python3 site/releases.py "${pins[@]}"
       - name: Assemble the release
         run: |
           mkdir -p dist
           python3 scripts/release-notes.py validate
+          python3 scripts/release-notes.py pin --version "$VERSION" --out dist/release-entries.json
           python3 scripts/release-notes.py changelog --version "$VERSION" --out dist/RELEASE_NOTES.md
           targets=()
           shopt -s nullglob
@@ -199,7 +257,7 @@ jobs:
           fi
           python3 scripts/release-notes.py manifest --version "$VERSION" --channel "$CHANNEL" \
             "${targets[@]}" --out dist/update-manifest.json --sidecar-out dist/update-manifest.txt
-          git archive --format=tar.gz --prefix="orbist-$VERSION/" --output="dist/orbist-$VERSION-source.tar.gz" "$GITHUB_SHA"
+          git archive --format=tar.gz --prefix="orbist-$VERSION/" --output="dist/orbist-$VERSION-source.tar.gz" HEAD
           cd dist
           tar -tzf "orbist-$VERSION-source.tar.gz" > /dev/null
           sha256sum orbist-* update-manifest.json update-manifest.txt > SHA256SUMS
@@ -216,9 +274,13 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: package
-    if: ${{ !cancelled() && needs.package.result == 'success' && !inputs.dry_run && github.ref_type == 'tag' }}
-    runs-on: ubuntu-24.04
+    needs: [check, package]
+    environment: release
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      RELEASE_SHA: ${{ needs.check.outputs.sha }}
+    if: ${{ !cancelled() && needs.package.result == 'success' && !inputs.dry_run && inputs.tag != '' }}
+    runs-on: ${{ vars.ORBIST_RUNNER_LINUX || 'ubuntu-24.04' }}
     permissions:
       contents: write
     steps:
@@ -237,19 +299,28 @@ jobs:
           if [[ -n $MINISIGN_SECRET_KEY ]]; then
             sudo apt-get update -q && sudo apt-get install -y -q minisign
             key=$(mktemp)
+            trap 'rm -f "$key"' EXIT
             printf '%s\n' "$MINISIGN_SECRET_KEY" > "$key"
             for file in ./*.tar.gz ./*.zip update-manifest.json update-manifest.txt; do
               printf '%s\n' "$MINISIGN_PASSWORD" | minisign -S -s "$key" -m "$file"
               signatures+=("$file.minisig")
             done
-            rm -f "$key"
           fi
-          flags=()
-          if [[ $(jq -r .channel update-manifest.json) == alpha ]]; then
-            flags+=(--prerelease)
+          flags=(--latest)
+          if [[ $(jq -r .channel update-manifest.json) == nightly ]]; then
+            flags=(--prerelease)
           fi
-          current=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)
-          [[ $current == "$GITHUB_SHA" ]] || { echo "::error::Release tag moved"; exit 1; }
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "$GITHUB_REF_NAME" --notes-file RELEASE_NOTES.md "${flags[@]}" \
-            ./*.tar.gz ./*.zip SHA256SUMS update-manifest.json update-manifest.txt "${signatures[@]}"
+          current=$(gh api "repos/$GITHUB_REPOSITORY/commits/$VERSION" --jq .sha)
+          [[ $current == "$RELEASE_SHA" ]] || { echo "::error::Release tag moved"; exit 1; }
+          gh release create "$VERSION" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "$VERSION" --notes-file RELEASE_NOTES.md "${flags[@]}" \
+            ./*.tar.gz ./*.zip SHA256SUMS update-manifest.json update-manifest.txt release-entries.json "${signatures[@]}"
+
+  pages:
+    needs: publish
+    if: ${{ !cancelled() && needs.publish.result == 'success' }}
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/pages.yml

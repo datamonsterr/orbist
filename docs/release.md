@@ -6,11 +6,16 @@ Keep Infinitary's reviewed change ledger, explicit exclusions, per-release pins,
 
 Track [N08 edge cases](edge-cases/n08.md) against [lane C](engine-plan.md#lane-c--native-execution-recovery-and-distribution). E01–E04 use the [release CLI tests](../scripts/release_notes_test.py). E05–E17 and E34 require platform evidence. E18–E33 and E35 are [updater journeys](../crates/sim/tests/n08_updates.rs) for consent, verification, crew drain, restart, rollback, fleet placement and notices. The [release host](../crates/engine/tests/n08_release_host.rs) and the [headless schedule](../crates/headless/tests/update.rs) exercise download, signature checks and the swap against a local release with test keys.
 
-## Release a source snapshot
+## Ship a nightly or promote to stable
 
-1. Add user-visible changes and reasoned exclusions to [the ledger](../release-notes/changes/). Follow the [pinning rules](../release-notes/releases/README.md) and commit the tag's immutable entry list. Regenerate `CHANGELOG.md` and review the store preview.
-2. Run `scripts/check`. Dispatch [Desktop and source release](../.github/workflows/release.yml) with `dry_run=true`. Branch previews use `v0.0.0`. Inspect the generated notes, manifest and archive. Verify with `sha256sum --check SHA256SUMS` in the downloaded artifact directory.
-3. Push a reviewed `vX.Y.Z` tag for stable or `vX.Y.Z-alpha.N` for an alpha prerelease. A manual real run also needs a tag and matching channel. The workflow verifies the archive and publishes GitHub Release notes, source, manifest and checksums using the publish job's write token. Never move a published tag. Fix forward with a new version.
+Follow [ADR 0017](adr/0017-release-channels.md) and the [release skill](../.agents/skills/release/SKILL.md). Keep reviewed changes and exclusions in [the ledger](../release-notes/changes/). A committed [pin](../release-notes/releases/README.md) wins. Otherwise CI attaches `release-entries.json` with unpublished IDs. Stable includes everything since the previous stable, including changes already in nightlies.
+
+1. Check CI on the exact `main` commit. For a rehearsal dispatch [Desktop and source release](../.github/workflows/release.yml) with `dry_run=true`. Inspect its artifacts with `sha256sum --check SHA256SUMS`.
+2. [Nightly](../.github/workflows/nightly.yml) runs at 02:00 UTC or via `gh workflow run nightly.yml --ref main`. It skips unchanged commits, requires green CI, and tags the next patch (initially `v0.1.0`) with `-nightly.YYYYMMDD.N`. N starts at 1 each UTC day. GitHub marks it as a prerelease.
+3. To ship a tested nightly, use `gh workflow run promote.yml --ref main -f nightly_tag=v0.1.0-nightly.20261217.1 -f bump=auto` with your tag. Omit the tag for newest. [Promotion](../.github/workflows/promote.yml) rebuilds that exact commit as the nightly's base version by default. Explicit patch, minor and major bumps use the last stable tag. Existing or older stable versions are refused.
+4. Watch with `gh run watch --exit-status`. Approve environment deployments as required. Verify GitHub assets, the stable latest marker and Pages feeds. Retry failed jobs on the original run. Never move tags.
+
+The reusable workflow stamps Cargo manifests and lock records only in build checkouts. Configure [runner variables](development.md) for Blacksmith. GitHub-hosted defaults work without variables.
 
 The [identity file](../packaging/release-identity.json) records public identifiers. The release workflow builds Linux, macOS and Windows for x86_64 and arm64. [package.py](../scripts/package.py) signs and notarizes macOS as `dev.orbist.desktop`, signs Windows, archives only the executable and computes digests after signing, with [tests](../scripts/package_test.py) that use a fake signer accepted only for the `v0.0.0` preview. Dry runs build unsigned archives and never publish. No matrix run or real signature has been exercised.
 
@@ -20,7 +25,7 @@ Orbist verifies release signatures itself. Generate one minisign key pair with `
 
 ### What signing needs from the owner
 
-Set the repository variable `DESKTOP_SIGNING=true`, create the `release` environment with required reviewers and a tag rule, and add these secrets to it.
+Protect release tags, create the `release` environment with required reviewers and allow deployments from `main`, and add these secrets to it before setting `DESKTOP_SIGNING=true`. Without desktop signing only source is published. Reviewers must approve scheduled releases too.
 
 | Secret | Value | Account |
 | --- | --- | --- |
@@ -35,15 +40,15 @@ Mobile uploads need the Apple and Android secrets listed in the [App Store](../p
 
 ## Pillar 1 · Public entry point
 
-[Pages CI](../.github/workflows/pages.yml) targets https://datamonsterr.github.io/orbist with GitHub Actions as the Pages source. The in-repository `site/` contains the Astro landing page and Starlight documentation. Its first deployment to GitHub Pages from `main` is still pending. The landing page should show what Global and project first mates do, a real preview, supported platforms, status and links to installation, mobile and docs. Until binaries exist, lead with source and prerequisites.
+[Pages CI](../.github/workflows/pages.yml) targets https://orbister.github.io/orbist with GitHub Actions as the Pages source. The in-repository `site/` contains the Astro landing page and Starlight documentation. Its first deployment to GitHub Pages from `main` is still pending. The landing page should show what Global and project first mates do, a real preview, supported platforms, status and links to installation, mobile and docs. Until binaries exist, lead with source and prerequisites.
 
-PRs build without deploy permissions. A main push or manual dispatch deploys the same static artifact via the github-pages environment. The site pins pnpm via `packageManager` in `site/package.json` and includes its lockfile. For a custom domain configure DNS, Pages and HTTPS, set `SITE_URL` to the new origin and `SITE_BASE=/`, update the identity base URL and regenerate public links and QR codes. Test both root and nested navigation.
+PRs build without deploy permissions. Each published release, main push or manual dispatch deploys the same static artifact via the github-pages environment. The site pins pnpm via `packageManager` in `site/package.json` and includes its lockfile. For a custom domain configure DNS, Pages and HTTPS, set `SITE_URL` to the new origin and `SITE_BASE=/`, update the identity base URL and regenerate public links and QR codes. Test both root and nested navigation.
 
 ## Pillar 2 · Documentation
 
 Use Astro for the landing route and Starlight under `/docs/`, sharing navigation, branding, search and base-aware links. Include principles and consent, headless enrollment and service recovery, effective settings per machine, installation and removal, phone pairing, channels and update recovery. Distinguish planned features on every relevant page. Link to troubleshooting from each install path.
 
-CI runs `scripts/release-notes.py whats-new-md --out site/src/content/docs/docs/whats-new.md` before building. This generated page includes unpublished work separately from version history. Keep ledger IDs stable so highlights, changelog and store notes refer to the same change. Check deep links and accessibility at the deployed base.
+Pages downloads published pins via the GitHub API and rebuilds `CHANGELOG.md` and What's New from those pins and the ledger. It copies each feed's JSON, text and available minisign signatures unchanged. This generated page includes unpublished work separately from version history. Keep ledger IDs stable so highlights, changelog and store notes refer to the same change. Check deep links and accessibility at the deployed base.
 
 ## Pillar 3 · Installation and phones
 
@@ -58,19 +63,19 @@ The installer on macOS, Linux and WSL requires `curl`, Python 3 and either `sha2
 - macOS — `brew install python`
 
 ```sh
-curl -fsSL https://datamonsterr.github.io/orbist/install.sh | sh
-curl -fsSL https://datamonsterr.github.io/orbist/install.sh | sh -s -- --headless
+curl -fsSL https://orbister.github.io/orbist/install.sh | sh
+curl -fsSL https://orbister.github.io/orbist/install.sh | sh -s -- --headless
 ```
 
 Windows requires PowerShell 5.1+.
 
 ```powershell
-irm https://datamonsterr.github.io/orbist/install.ps1 | iex
+irm https://orbister.github.io/orbist/install.ps1 | iex
 ```
 
 Add the prefix's bin directory to PATH. Defaults are `~/.local` and `%LOCALAPPDATA%\Orbist`. On Unix, `--headless` selects a separate archive containing the standalone service as `orbist`. Headless mode prints startup instructions including a Linux systemd user service. Pair separately using [N02](product.md#n02).
 
-Stable resolves GitHub Releases `latest/download/update-manifest.json`. Pin with `--version v1.0.0` or `--channel alpha --version v1.1.0-alpha.1` under `download/<tag>/`. PowerShell uses `-Channel`, `-Version`, `-Headless`, `-Prefix` and `-BaseUrl`. Installer `--base-url` replaces the GitHub releases root. `ORBIST_MANIFEST_URL` selects an exact trusted manifest, including a local `file://` fixture. Verify SHA-256 before extracting the single executable. A digest relies on trust in the manifest host. Require signed metadata and platform signature checks before automatic upgrades.
+Stable uses `https://orbister.github.io/orbist/updates/stable/update-manifest.json`. Use `--channel nightly` or `-Channel nightly` for the highest version on either channel, including promoted stable releases. Pin directly from GitHub release assets with `--version v1.0.0` or `--channel nightly --version v1.0.1-nightly.20261217.1`. Older alpha tags remain readable. PowerShell accepts `-Version`, `-Headless`, `-Prefix` and `-BaseUrl`. The base URL overrides the site root or, for pins, the releases root. `ORBIST_MANIFEST_URL` selects an exact trusted manifest. Installers check SHA-256 and, with `ORBIST_UPDATE_KEY` set to the base64 public key, require minisign signatures on both metadata and archive.
 
 Publish one QR per verified App Store and Google Play listing with a readable HTTPS fallback. Keep previews labeled unavailable until store approval. Never embed pairing credentials. Test both camera paths, wrong OS and a desktop browser.
 
@@ -92,7 +97,7 @@ The [generator](../scripts/release-notes.py) emits UTF-8 JSON. Schema version 1 
 | Field | Contract |
 | --- | --- |
 | schemaVersion | Integer 1. Refuse unknown schemas. |
-| version, channel | Tagged version and stable or alpha. Compare numeric components and prerelease rank. |
+| version, channel | Tagged version and stable or nightly. Compare numeric components and prerelease rank. |
 | publishedAt, minSupportedVersion | UTC timestamp and lowest supported starting version. Foundation uses v0.0.0. Older clients need guided migration. |
 | releaseNotesUrl | HTTPS What's New page under the public base. |
 | changes, highlights | Full selected ledger entries and ordered highlighted entry IDs, lowest rank first. |
@@ -132,6 +137,7 @@ After healthy restart, compare the previous successful version with the installe
 ## Milestone tracker
 
 - [x] M1 · Foundation tooling and site build. Ledger, CLI tests, source release, installer scripts, Pages workflow, mobile readiness checks and in-repository Astro/Starlight build.
+- [x] M1 · Automated nightly, stable promotion, release pins and channel feeds.
 - [ ] M1 · Deploy the site from `main` and verify live navigation and installer URLs. Rehearse a tagged release and inspect checksums.
 - [ ] M2 · Add GPUI desktop and headless crates, signed archives and clean-machine install tests on every target, including checksum failure and WSL.
 - [ ] M3 · Supply native projects, metadata and credentials. Verify TestFlight and Internal, Closed and production releases, then publish and scan QR links.

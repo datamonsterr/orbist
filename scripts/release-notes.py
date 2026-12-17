@@ -4,6 +4,7 @@
 import argparse
 import json
 import re
+import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -36,10 +37,37 @@ def array(value):
     return value
 
 
+TAG = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+(?:-(?:alpha|nightly\.[0-9]{8})\.[0-9]+)?")
+
+
 def version(value):
-    require(re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+(?:-alpha\.[0-9]+)?", string(value)),
-            "expected vX.Y.Z or vX.Y.Z-alpha.N")
+    require(TAG.fullmatch(string(value)),
+            "expected vX.Y.Z or vX.Y.Z-nightly.YYYYMMDD.N")
     return value
+
+
+def order(tag):
+    numbers = list(map(int, re.findall("[0-9]+", tag)))
+    return (*numbers[:3], "-" not in tag, "-nightly." in tag, *numbers[3:])
+
+
+def release_tag(args):
+    tags = subprocess.check_output(["git", "tag", "--list", "v*"], text=True).splitlines()
+    stable = max((t for t in tags if TAG.fullmatch(t) and "-" not in t), key=order, default=None)
+    nightlies = [t for t in tags if TAG.fullmatch(t) and "-nightly." in t]
+    major, minor, patch = order(stable)[:3] if stable else (0, 0, 0)
+    base = f"v{major}.{minor}.{patch + 1}" if stable else "v0.1.0"
+    if args.command == "next-nightly":
+        day = datetime.now(timezone.utc).strftime("%Y%m%d")
+        attempts = [order(t)[-1] for t in nightlies if f"-nightly.{day}." in t]
+        return f"{base}-nightly.{day}.{max(attempts, default=0) + 1}"
+    tag = args.nightly_tag or max(nightlies, key=order, default=None)
+    require(tag in nightlies, "expected an existing nightly tag")
+    target = {"auto": tag.split("-")[0], "patch": base,
+              "minor": f"v{major}.{minor + 1}.0", "major": f"v{major + 1}.0.0"}[args.bump]
+    require(target not in tags, f"{target} already exists")
+    require(not stable or order(target) > order(stable), "cannot move latest backward")
+    return f"{tag} {target}"
 
 
 def unique_fields(pairs):
@@ -57,7 +85,7 @@ def read(path):
         raise ValueError(f"{path}: {error}") from error
 
 
-def ledger():
+def ledger(stable=False):
     entries, pins, seen, published = {}, {}, set(), set()
     for path in sorted((LEDGER / "changes").glob("*.json")):
         record = read(path)
@@ -91,7 +119,8 @@ def ledger():
             require(string(key) in entries, f"unknown entry {key}")
         require(len(ids) == len(set(ids)), f"duplicate ID in {tag}")
         pins[tag] = [entries[key] for key in ids]
-        published.update(ids)
+        if not stable or "-" not in tag:
+            published.update(ids)
     return pins, [item for key, item in entries.items() if key not in published]
 
 
@@ -115,7 +144,7 @@ def https(url):
 
 
 def manifest(args, items):
-    require(args.version == "v0.0.0" or (args.channel == "alpha") == ("-" in args.version),
+    require(args.version == "v0.0.0" or (args.channel == "nightly") == ("-" in args.version),
             "version must match release channel")
     artifacts = array(read(args.artifacts_json)) if args.artifacts_json else []
     seen = set()
@@ -150,11 +179,15 @@ def manifest(args, items):
 
 
 def render(args):
-    pins, pending = ledger()
+    if args.command in ("next-nightly", "promote"):
+        return release_tag(args)
+    tag = getattr(args, "version", None)
+    pins, pending = ledger(stable=bool(tag and "-" not in tag))
     if args.command == "validate":
         return f"Validated {len(pins)} releases and {len(pending)} unpublished entries."
-    tag = getattr(args, "version", None)
     items = pins.get(version(tag), pending) if tag is not None else pending
+    if args.command == "pin":
+        return json.dumps({"version": tag, "entries": [i["id"] for i in items]}, indent=2)
     if args.command == "manifest":
         return manifest(args, items)
     if args.command == "store-notes":
@@ -175,10 +208,8 @@ description: "Orbist release notes and upcoming changes."
     sections = [header]
     if pending:
         sections.append(markdown("Unreleased", pending).rstrip())
-
-    def order(tag):
-        numbers = list(map(int, re.findall("[0-9]+", tag)))
-        return (*numbers[:3], "-" not in tag, *numbers[3:])
+    elif args.command == "whats-new-md":
+        sections.append("## Unreleased\n\nNo unpublished changes.")
 
     sections.extend(markdown(t, pins[t]).rstrip() for t in sorted(pins, key=order, reverse=True))
     return "\n\n".join(sections)
@@ -188,17 +219,22 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("validate")
-    for command in ("changelog", "whats-new-md", "store-notes", "manifest"):
+    commands.add_parser("next-nightly")
+    promote = commands.add_parser("promote")
+    promote.add_argument("--nightly-tag")
+    promote.add_argument("--bump", choices=("auto", "patch", "minor", "major"), default="auto")
+    for command in ("changelog", "whats-new-md", "store-notes", "manifest", "pin"):
         sub = commands.add_parser(command)
         if command != "whats-new-md":
-            sub.add_argument("--version", required=command == "manifest")
+            sub.add_argument("--version", required=command in ("manifest", "pin"))
         if command == "store-notes":
             sub.add_argument("--max-chars", type=int, default=500)
         else:
             sub.add_argument("--out", type=Path)
         if command == "manifest":
             identity = read(ROOT / "packaging/release-identity.json")
-            sub.add_argument("--channel", choices=identity["channels"], required=True)
+            sub.add_argument("--channel", choices=identity["channels"], required=True,
+                             type=lambda value: "nightly" if value == "alpha" else value)
             sub.add_argument("--base-url", default=identity["baseUrl"])
             sub.add_argument("--artifacts-json", type=Path)
             sub.add_argument("--sidecar-out", type=Path)

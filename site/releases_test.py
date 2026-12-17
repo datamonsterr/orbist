@@ -44,6 +44,14 @@ class ReleasesTest(unittest.TestCase):
         self.assertFalse(self.feeds.exists())
 
     @patch("releases.download", side_effect=lambda asset: bytes([asset]))
+    def test_older_promotion_ignores_newer_nightly_entries(self, download):
+        names = ["release-entries.json"]
+        releases.stage([release("v1.0.0", names),
+                        release("v1.0.1-nightly.20261217.1", names)], True, stable_only=True)
+        self.assertEqual(list(self.pins.iterdir()), [self.pins / "v1.0.0.json"])
+        download.assert_called_once()
+
+    @patch("releases.download", side_effect=lambda asset: bytes([asset]))
     def test_numeric_order_and_optional_signatures(self, download):
         signed = [name + suffix for name in releases.MANIFESTS for suffix in ("", ".minisig")]
         releases.stage([

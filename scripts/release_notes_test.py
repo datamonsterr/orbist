@@ -180,4 +180,42 @@ class ReleaseNotesTest(unittest.TestCase):
         self.cli("manifest", "--version", "v1.0.0", "--channel", "alpha", fails=True)
         alpha = ["manifest", "--version", "v1.0.0-alpha.1", "--channel"]
         self.cli(*alpha, "stable", fails=True)
-        self.assertEqual(json.loads(self.cli(*alpha, "alpha"))["channel"], "alpha")
+        self.assertEqual(json.loads(self.cli(*alpha, "alpha"))["channel"], "nightly")
+
+    def test_nightly_and_promotion(self):
+        def git(*args):
+            subprocess.run(["git", *args], cwd=self.root, check=True, capture_output=True)
+
+        git("init")
+        git("-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "--allow-empty", "-m", "init")
+        first = self.cli("next-nightly").strip()
+        self.assertRegex(first, r"^v0\.1\.0-nightly\.[0-9]{8}\.1$")
+        git("tag", first)
+        git("tag", "v1.2.9")
+        git("tag", "v1.2.10")
+        git("tag", "v9.0.0-alpha.1")
+        next_tag = self.cli("next-nightly").strip()
+        self.assertEqual(next_tag, first.replace("v0.1.0", "v1.2.11")[:-1] + "2")
+        git("tag", next_tag)
+        for bump, expected in [("auto", "v1.2.11"), ("patch", "v1.2.11"), ("minor", "v1.3.0"), ("major", "v2.0.0")]:
+            self.assertEqual(self.cli("promote", "--bump", bump).split(), [next_tag, expected])
+        for invalid in ("v1.2.10", "v9.0.0-alpha.1", next_tag + "0"):
+            self.cli("promote", "--nightly-tag", invalid, fails=True)
+        git("tag", "v1.2.11")
+        self.cli("promote", fails=True)
+
+    def test_stable_includes_nightly_changes(self):
+        nightly = "v1.0.1-nightly.20261217.1"
+        self.pin.write_text(json.dumps(dict(version="v1.0.0", entries=["one"])))
+        pin = self.cli("pin", "--version", nightly)
+        self.assertEqual(json.loads(pin)["entries"], ["two"])
+        self.pin.with_name(nightly + ".json").write_text(pin)
+        data = json.loads(self.cli("manifest", "--version", nightly, "--channel", "nightly"))
+        self.assertEqual(data["changes"], [self.other])
+        self.assertEqual(json.loads(self.cli("pin", "--version", nightly[:-1] + "2"))["entries"], [])
+        self.assertEqual(json.loads(self.cli("pin", "--version", "v1.0.1"))["entries"], ["two"])
+        self.assertEqual(json.loads(self.cli("pin", "--version", "v1.0.0"))["entries"], ["one"])
+
+
+if __name__ == "__main__":
+    unittest.main()

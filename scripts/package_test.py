@@ -45,6 +45,10 @@ class PackageTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return Path(result.stdout.strip())
 
+    def test_prerelease_archives(self):
+        for tag in ("v1.2.3-nightly.20261217.12", "v1.2.3-alpha.1"):
+            self.assertIn(tag, self.archive("linux", "arm64", tag).name)
+
     def test_an_archive_holds_one_executable_and_is_reproducible(self):
         first = self.archive("linux", "x86_64")
         os.utime(self.binary, (1, 1))

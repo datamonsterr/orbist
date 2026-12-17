@@ -6,6 +6,7 @@ import subprocess
 import tarfile
 import tempfile
 import unittest
+import textwrap
 import zipfile
 
 DIST = Path("dist")
@@ -13,31 +14,37 @@ DIST = Path("dist")
 
 class ReleaseTest(unittest.TestCase):
     def test_identity(self):
+        workflow = Path(".github/workflows/release.yml").read_text()
+        identity = workflow.split("SIGNING: ${{ vars.DESKTOP_SIGNING }}\n        run: |\n")[1].split("      - name:")[0]
+        nightly = "v2.0.0-nightly.20261217.1"
         with tempfile.TemporaryDirectory() as folder:
             output = Path(folder) / "outputs"
-            for kind, ref, channel, dry, expected in [
-                ("branch", "main", "stable", True, "v0.0.0"),
-                ("branch", "main", "stable", False, None),
-                ("tag", "v2.0.0", "alpha", False, None),
-                ("tag", "v2.0.0-alpha.1", "stable", False, None),
-                ("tag", "v2.0.0-alpha.1", "", False, "v2.0.0-alpha.1"),
-                ("tag", "v2.0.0", "stable", False, "v2.0.0"),
+            for ref, channel, dry, expected in [
+                ("", "stable", True, "v0.0.0"),
+                ("", "nightly", True, "v0.0.0-nightly.19700101.1"),
+                ("", "stable", False, None),
+                ("v2.0.0", "nightly", False, None),
+                ("v2.0.0-alpha.1", "nightly", False, None),
+                (nightly, "stable", False, None),
+                (nightly, "nightly", False, nightly),
+                ("v2.0.0", "stable", False, "v2.0.0"),
             ]:
                 output.write_text("")
-                result = subprocess.run(["bash", "scripts/release-identity"], capture_output=True,
-                    env=dict(os.environ, GITHUB_OUTPUT=str(output), GITHUB_REF_TYPE=kind,
-                             GITHUB_REF_NAME=ref, CHANNEL=channel, DRY_RUN=str(dry).lower(), SIGNING="true"))
+                result = subprocess.run(["bash", "-e", "-c", identity], capture_output=True,
+                    env=dict(os.environ, GITHUB_OUTPUT=str(output), VERSION=ref,
+                             CHANNEL=channel, DRY_RUN=str(dry).lower(), SIGNING="true"))
                 self.assertEqual(result.returncode == 0, bool(expected), ref)
                 if expected:
-                    self.assertEqual(output.read_text().splitlines(), [
-                        f"version={expected}", f"channel={channel or 'alpha'}",
-                        f"signed={str(not dry).lower()}"])
-        workflow = Path(".github/workflows/release.yml").read_text()
+                    self.assertEqual(output.read_text().splitlines()[1:], [
+                        f"version={expected}", f"channel={channel}", f"signed={str(not dry).lower()}"])
         before, publish = workflow.split("\n  publish:")
         self.assertNotIn("contents: write", before)
         self.assertIn("contents: write", publish)
-        self.assertIn("!inputs.dry_run && github.ref_type == 'tag'", publish)
+        self.assertIn("!inputs.dry_run && inputs.tag != ''", publish)
         self.assertIn("--prerelease", publish)
+        self.assertIn("--latest", publish)
+        self.assertIn("release-entries.json", publish)
+        self.assertIn("uses: ./.github/workflows/pages.yml", publish)
         manifests = "update-manifest.json update-manifest.txt"
         self.assertIn("--out dist/update-manifest.json --sidecar-out dist/update-manifest.txt", before)
         self.assertIn(f"sha256sum orbist-* {manifests} > SHA256SUMS", before)
@@ -46,9 +53,52 @@ class ReleaseTest(unittest.TestCase):
         verify = publish[publish.index("current=$(gh api"):publish.index("gh release create")]
         for sha, succeeds in [("reviewed", True), ("moved", False)]:
             result = subprocess.run(["bash", "-e", "-c", 'gh() { echo "$TAG_SHA"; }\n' + verify],
-                                    env=dict(os.environ, GITHUB_SHA="reviewed", TAG_SHA=sha), capture_output=True)
+                                    env=dict(os.environ, RELEASE_SHA="reviewed", TAG_SHA=sha), capture_output=True)
             self.assertEqual(result.returncode == 0, succeeds)
 
+    def test_nightly_gate(self):
+        workflow = Path(".github/workflows/nightly.yml").read_text()
+        gate = workflow.split("        run: |\n")[1].split("\n  release:")[0]
+        mocks = """
+          gh() {
+            case "$*" in
+              */commits/main*) echo "$HEAD_SHA" ;;
+              *ci.yml/runs*head_sha=reviewed*) echo "$CI_RESULT" ;;
+              *POST*refs/tags/v1.0.0-nightly.20261217.1*sha=reviewed) echo created ;;
+              *) exit 1 ;;
+            esac
+          }
+          git() { echo "$EXISTING"; }
+          python3() { echo v1.0.0-nightly.20261217.1; }
+        """
+        for head, existing, ci, allowed in [
+            ("reviewed", "", "success", True),
+            ("reviewed", "tagged", "success", False),
+            ("moved", "", "success", False),
+            ("reviewed", "", "failure", False),
+            ("reviewed", "", "", False),
+        ]:
+            result = subprocess.run(["bash", "-e", "-c", mocks + gate], text=True, capture_output=True,
+                                    env=dict(os.environ, GITHUB_OUTPUT=os.devnull, GITHUB_SHA="reviewed",
+                                             HEAD_SHA=head, EXISTING=existing, CI_RESULT=ci))
+            self.assertEqual("created" in result.stdout, allowed, result)
+            self.assertEqual(result.returncode == 0, ci == "success", result)
+
+    def test_stamp(self):
+        workflow = Path(".github/workflows/release.yml").read_text()
+        stamp = workflow.split("<<'PYTHON'\n")[1].split("          PYTHON")[0]
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            for path in [Path("Cargo.lock"), *Path("crates").glob("*/Cargo.toml")]:
+                (root / path).parent.mkdir(parents=True, exist_ok=True)
+                (root / path).write_bytes(path.read_bytes())
+            value = "1.2.3-nightly.20261217.1"
+            subprocess.run(["python3", "-c", textwrap.dedent(stamp), value], cwd=root, check=True)
+            for crate in ("desktop", "headless"):
+                self.assertIn(f'version = "{value}"', (root / f"crates/{crate}/Cargo.toml").read_text())
+                self.assertIn(f'name = "orbist-{crate}"\nversion = "{value}"', (root / "Cargo.lock").read_text())
+
+    @unittest.skipUnless(os.getenv("ORBIST_RELEASE") == "1", "requires assembled distribution")
     def test_distribution(self):
         version = os.environ["VERSION"]
         manifest = json.loads((DIST / "update-manifest.json").read_text())
@@ -59,6 +109,7 @@ class ReleaseTest(unittest.TestCase):
         with tarfile.open(DIST / f"orbist-{version}-source.tar.gz") as source:
             self.assertIn(f"orbist-{version}/Cargo.lock", source.getnames())
 
+    @unittest.skipUnless(os.getenv("ORBIST_RELEASE") == "1", "requires assembled distribution")
     def test_archives(self):
         manifest = json.loads((DIST / "update-manifest.json").read_text())
         targets = manifest["artifacts"]
@@ -95,3 +146,7 @@ class ReleaseTest(unittest.TestCase):
             unit = subprocess.check_output([binary, "--headless", "service-unit", "--platform",
                                             "linux", "coordinator"], text=True)
             self.assertIn('" "--headless" "coordinator"', unit)
+
+
+if __name__ == "__main__":
+    unittest.main()

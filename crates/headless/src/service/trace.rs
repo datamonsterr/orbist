@@ -73,6 +73,9 @@ macro_rules! operation_only {
             | Request::StartAccountSignIn { .. }
             | Request::AccountSignInCode { .. }
             | Request::CancelAccountSignIn { .. }
+            | Request::StartForgeSignIn { .. }
+            | Request::CancelForgeSignIn { .. }
+            | Request::DisconnectForge { .. }
             | Request::EnableIntegration { .. }
             | Request::EnableAction { .. }
             | Request::RemoveIntegration { .. }

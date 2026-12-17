@@ -380,7 +380,7 @@ fn open_review(
     home: &mut Coordinator,
     agent: &str,
     order: &str,
-    brief: String,
+    brief: &str,
 ) -> Result<Value, String> {
     use orbist_domain::plan::Step;
     let name = format!("review/{agent}");
@@ -401,7 +401,7 @@ fn open_review(
         steps.push(Step {
             id: id.clone(),
             work: if task == agent {
-                brief.clone()
+                brief.to_owned()
             } else {
                 task.to_owned()
             },
@@ -426,7 +426,7 @@ fn publish(home: &mut Coordinator, agent: &str, wanted: Report) -> Result<Value,
             return Ok(json!({"task":agent}));
         }
         (Some(order), None, None) if wanted.evidence.is_none() => {
-            return open_review(home, agent, &order, body);
+            return open_review(home, agent, &order, &body);
         }
         (None, Some(reviewer), Some(revision)) => {
             (reviewer, revision.parse::<u64>().map_err(text)?)

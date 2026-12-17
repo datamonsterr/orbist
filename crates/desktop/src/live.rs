@@ -948,6 +948,39 @@ mod tests {
     use crate::card::{Card, Chip};
 
     #[test]
+    fn record_appends_review_evidence_in_report_order() {
+        use orbist_protocol::local::{ReportView, ReviewView};
+        let mut note = String::from("Done");
+        let review = ReviewView {
+            revision: 1,
+            brief: "Check changes".into(),
+            ready: false,
+            reports: ["t2", "t1"]
+                .map(|task| ReportView {
+                    task: task.into(),
+                    revision: 1,
+                    body: "Changes".into(),
+                    evidence: vec!["Checks passed".into()],
+                })
+                .into(),
+            evidence: Some("Diff inspected".into()),
+        };
+        super::append_review(&mut note, "t3", &review);
+        assert_eq!(
+            note.lines().collect::<Vec<_>>(),
+            [
+                "Done",
+                "Reviewed · revision 1 · Check changes",
+                "t2 · Changes",
+                "Checks passed",
+                "t1 · Changes",
+                "Checks passed",
+                "Reviewer t3 · Diff inspected",
+            ]
+        );
+    }
+
+    #[test]
     fn order_cards_prioritizes_urgent_approvals_and_excludes_unauthorized_tasks() {
         let mate = MateView {
             id: "global".to_owned(),

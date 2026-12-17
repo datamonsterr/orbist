@@ -367,7 +367,11 @@ fn allowed(role: Role, request: &LocalRequest) -> bool {
     match request {
         request if request.is_cloud() => crate::service::cloud::permits(role, request),
         LocalRequest::Keyed { request, .. } => allowed(role, request),
-        LocalRequest::View | LocalRequest::Watch | LocalRequest::Records { .. } => true,
+        LocalRequest::View
+        | LocalRequest::Watch
+        | LocalRequest::Records { .. }
+        | LocalRequest::RecallLessons { .. }
+        | LocalRequest::CommandRecord { .. } => true,
         LocalRequest::Shutdown
         | LocalRequest::RequerySystem1 { .. }
         | LocalRequest::System1Hook { .. }

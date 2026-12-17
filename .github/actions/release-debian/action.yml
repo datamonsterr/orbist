@@ -1,0 +1,35 @@
+name: Debian release builder
+description: Cache Debian 11 with the build dependencies installed, before mounting any source
+runs:
+  using: composite
+  steps:
+    - id: base
+      shell: bash
+      run: |
+        # Debian 11 packages come from the frozen archive. Resolve the mutable image tag separately.
+        if digest=$(docker buildx imagetools inspect debian:11 | awk '$1 == "Digest:" {print $2}') &&
+            [[ $digest =~ ^sha256:[a-f0-9]{64}$ ]]; then
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+        fi
+    - id: image
+      if: steps.base.outputs.digest != ''
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        key: release-debian-${{ runner.arch }}-${{ steps.base.outputs.digest }}-${{ hashFiles('.github/actions/release-debian/Dockerfile') }}
+        path: ${{ runner.temp }}/debian.tar
+    - shell: bash
+      env:
+        DIGEST: ${{ steps.base.outputs.digest }}
+      run: |
+        if [[ -f $RUNNER_TEMP/debian.tar ]] && docker load -i "$RUNNER_TEMP/debian.tar"; then
+          exit 0
+        fi
+        docker build --build-arg "BASE=debian:11${DIGEST:+@$DIGEST}" -t orbist-debian:11 - < "$GITHUB_ACTION_PATH/Dockerfile"
+    - if: github.ref == 'refs/heads/main' && steps.base.outputs.digest != '' && steps.image.outputs.cache-hit != 'true'
+      shell: bash
+      run: docker save -o "$RUNNER_TEMP/debian.tar" orbist-debian:11
+    - if: github.ref == 'refs/heads/main' && steps.base.outputs.digest != '' && steps.image.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        key: ${{ steps.image.outputs.cache-primary-key }}
+        path: ${{ runner.temp }}/debian.tar

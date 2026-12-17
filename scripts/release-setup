@@ -1,21 +1,10 @@
 #!/usr/bin/env bash
 # One-time repository setup for ADR 0017 releases. Safe to rerun.
-# Sets Blacksmith runner variables, creates the nightly and release environments,
+# Creates the nightly and release environments,
 # and creates the update signing key when packaging/minisign.pub is missing.
 set -euo pipefail
 repo=${ORBIST_REPO:-orbister/orbist}
 root=$(git rev-parse --show-toplevel)
-
-declare -A runners=(
-  [ORBIST_RUNNER_LINUX]=blacksmith-4vcpu-ubuntu-2404
-  [ORBIST_RUNNER_LINUX_LARGE]=blacksmith-8vcpu-ubuntu-2404
-  [ORBIST_RUNNER_LINUX_ARM]=blacksmith-4vcpu-ubuntu-2404-arm
-  [ORBIST_RUNNER_MACOS_ARM]=blacksmith-6vcpu-macos-27
-  [ORBIST_RUNNER_WINDOWS]=blacksmith-4vcpu-windows-2025
-)
-for name in "${!runners[@]}"; do
-  gh variable set "$name" --repo "$repo" --body "${runners[$name]}"
-done
 
 me=$(gh api user --jq .id)
 policy='{"protected_branches":false,"custom_branch_policies":true}'

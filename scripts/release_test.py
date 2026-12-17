@@ -2,6 +2,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tarfile
 import tempfile
@@ -38,6 +39,57 @@ class ReleaseTest(unittest.TestCase):
                     self.assertEqual(output.read_text().splitlines()[1:], [
                         f"version={expected}", f"channel={channel}", f"signed={str(not dry).lower()}"])
         before, publish = workflow.split("\n  publish:")
+        identity, ci = before.split("\n  ci:")
+        self.assertIn("if: inputs.tag != ''", identity)
+        self.assertIn("RELEASE_SHA: ${{ steps.identity.outputs.sha }}", identity)
+        if shutil.which("jq"):
+            self.verify_ci_lookup(identity.split("id: main")[1].split("run: |")[1])
+        self.assertIn("if: needs.identity.outputs.reuse != 'true'", ci)
+        self.assertIn("uses: ./.github/workflows/ci.yml", ci)
+        self.assertIn("release_sha: ${{ needs.identity.outputs.sha }}", ci)
+        self.assertIn('run: test "${{ needs.ci.result }}" = success', ci)
+        self.assertIn("uses: ./.github/actions/source", ci)
+        for filename in ("ci.yml", "journeys.yml"):
+            called = Path(".github/workflows", filename).read_text()
+            self.assertEqual(called.count("uses: actions/checkout@"), called.count("ref: ${{ inputs.release_sha || github.sha }}"))
+        source = Path(".github/actions/source/action.yml").read_text()
+        self.assertIn("sha=$(git rev-parse HEAD)", source)
+        self.assertIn("sha256sum --check SHA256SUMS", source)
+        jobs, archive = before.split("\n  binaries:")
+        installers, builds = jobs.split("\n  build:")
+        self.assertNotIn("blacksmith-", installers + archive)
+        self.assertIn("needs: [check, build]", installers)
+        self.assertIn("if: matrix.runner == 'windows-11-arm'", installers)
+        self.assertIn("scripts/install_test.py CleanHost Resolution Replacement", installers)
+        self.assertIn("name: unsigned-windows-arm64-desktop", installers)
+        self.assertIn("./target/release/orbist.exe --version", installers)
+        self.assertEqual(builds.count("blacksmith-"), 2)
+        for route in (
+            "linux, arch: x86_64, runner: ubuntu-24.04",
+            "linux, arch: arm64, runner: ubuntu-24.04-arm",
+            "macos, arch: arm64, runner: macos-15",
+            "macos, arch: x86_64, target: x86_64-apple-darwin, runner: macos-15, stable: blacksmith-6vcpu-macos-15",
+            "windows, arch: x86_64, runner: windows-2025, stable: blacksmith-8vcpu-windows-2025",
+            "windows, arch: arm64, target: aarch64-pc-windows-msvc, runner: windows-2025",
+        ):
+            self.assertIn("os: " + route + " }", builds)
+        self.assertIn("export DEVELOPER_DIR=/Applications/Xcode_16.4.app/Contents/Developer", builds)
+        self.assertIn("arch -x86_64 target/release/orbist --version", builds)
+        self.assertIn("arch -x86_64 target/release/orbist-headless --headless --help", builds)
+        self.assertIn("needs: [check, installers, build]", archive)
+        self.assertIn("pattern: unsigned-${{ matrix.os }}-${{ matrix.arch }}-*", archive)
+        self.assertIn("inputs.channel == 'stable' && matrix.stable || matrix.runner", builds)
+        self.assertIn("uses: samypr100/setup-dev-drive@", builds)
+        self.assertIn("CARGO_TARGET_DIR,{{ DEV_DRIVE }}/target", builds)
+        self.assertNotIn("rust-lld", builds)
+        self.assertIn("if: inputs.dry_run && matrix.os == 'linux'", builds)
+        self.assertIn("if: inputs.dry_run && github.ref == 'refs/heads/main'", builds)
+        self.assertIn("if: inputs.dry_run\n        id: downloads", builds)
+        self.assertIn("actions/rust-toolchain\n        if: inputs.dry_run", builds)
+        self.assertIn("docker build --pull --no-cache", builds)
+        self.assertEqual(before.count("ref: ${{ needs.check.outputs.sha }}"), 5)
+        self.assertIn("cache-disabled: true", archive)
+        self.assertNotIn("secrets.", jobs)
         self.assertNotIn("contents: write", before)
         self.assertIn("contents: write", publish)
         self.assertIn("!inputs.dry_run && inputs.tag != ''", publish)
@@ -61,6 +113,32 @@ class ReleaseTest(unittest.TestCase):
             result = subprocess.run(["bash", "-e", "-c", 'gh() { echo "$TAG_SHA"; }\n' + verify],
                                     env=dict(os.environ, RELEASE_SHA="reviewed", TAG_SHA=sha), capture_output=True)
             self.assertEqual(result.returncode == 0, succeeds)
+
+    def verify_ci_lookup(self, script):
+        run = dict(path=".github/workflows/ci.yml", event="push", head_branch="main",
+                   head_sha="reviewed", head_repository={"full_name": "org/repo"},
+                   status="completed", conclusion="success")
+        with tempfile.TemporaryDirectory() as folder:
+            output = Path(folder) / "outputs"
+
+            def lookup(runs, error=0):
+                output.write_text("")
+                env = dict(os.environ, GITHUB_SHA="caller", RELEASE_SHA="reviewed", GITHUB_REPOSITORY="org/repo",
+                           GITHUB_OUTPUT=str(output), RESPONSE=json.dumps({"workflow_runs": runs}),
+                           ERROR=str(error))
+                stub = 'gh() { [[ $* == *head_sha=reviewed* ]] || return 1; echo "$RESPONSE"; return "$ERROR"; }\n'
+                subprocess.run(["bash", "-eo", "pipefail", "-c", stub + textwrap.dedent(script)],
+                               env=env, capture_output=True, check=True)
+                return output.read_text().strip()
+
+            self.assertEqual(lookup([run]), "reuse=true")
+            self.assertEqual(lookup([]), "")
+            self.assertEqual(lookup([run], error=1), "")
+            for field, value in dict(path="other.yml", event="workflow_dispatch", head_branch="other",
+                                     head_sha="other", head_repository={"full_name": "fork/repo"},
+                                     status="in_progress", conclusion="failure").items():
+                with self.subTest(field=field):
+                    self.assertEqual(lookup([{**run, field: value}, run]), "")
 
     def test_nightly_gate(self):
         workflow = Path(".github/workflows/nightly.yml").read_text()

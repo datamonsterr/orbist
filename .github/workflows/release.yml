@@ -32,13 +32,14 @@ permissions:
 concurrency: release-${{ inputs.tag || github.ref }}
 
 jobs:
-  check:
-    env:
-      CARGO_INCREMENTAL: "0"
-      CARGO_PROFILE_DEV_DEBUG: "0"
-      CARGO_PROFILE_TEST_DEBUG: "0"
-    runs-on: ${{ vars.ORBIST_RUNNER_LINUX_LARGE || 'ubuntu-24.04' }}
+  identity:
+    permissions:
+      contents: read
+      actions: read
+    timeout-minutes: 5
+    runs-on: ubuntu-24.04
     outputs:
+      reuse: ${{ steps.main.outputs.reuse }}
       sha: ${{ steps.identity.outputs.sha }}
       version: ${{ steps.identity.outputs.version }}
       channel: ${{ steps.identity.outputs.channel }}
@@ -70,24 +71,64 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "channel=$CHANNEL" >> "$GITHUB_OUTPUT"
           echo "signed=$signed" >> "$GITHUB_OUTPUT"
-      - name: Install desktop build libraries
+      - name: Look up the latest main push CI run for this commit
+        id: main
+        if: inputs.tag != ''
+        env:
+          RELEASE_SHA: ${{ steps.identity.outputs.sha }}
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
         run: |
-          sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends libfontconfig-dev libfreetype-dev libwayland-dev libx11-xcb-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
-      - run: scripts/check
+          if gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=push&branch=main&head_sha=$RELEASE_SHA&per_page=1" |
+            jq -e --arg sha "$RELEASE_SHA" --arg repo "$GITHUB_REPOSITORY" '
+              .workflow_runs[0] |
+              .path == ".github/workflows/ci.yml" and .event == "push" and .head_branch == "main" and
+              .head_repository.full_name == $repo and .head_sha == $sha and
+              .status == "completed" and .conclusion == "success"' > /dev/null
+          then
+            echo "reuse=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No verified main CI result. Running full CI."
+          fi
 
-  binaries:
-    needs: check
-    environment: ${{ needs.check.outputs.signed != 'true' && 'preview' || inputs.channel == 'stable' && 'release' || 'nightly' }}
-    strategy:
+  ci:
+    needs: identity
+    if: needs.identity.outputs.reuse != 'true'
+    uses: ./.github/workflows/ci.yml
+    with:
+      release_sha: ${{ needs.identity.outputs.sha }}
+
+  check:
+    needs: [identity, ci]
+    if: ${{ !cancelled() && needs.identity.result == 'success' }}
+    runs-on: ubuntu-24.04
+    outputs:
+      sha: ${{ needs.identity.outputs.sha }}
+      channel: ${{ needs.identity.outputs.channel }}
+      version: ${{ needs.identity.outputs.version }}
+      signed: ${{ needs.identity.outputs.signed }}
+    steps:
+      - name: Require full CI unless main already passed
+        if: needs.identity.outputs.reuse != 'true'
+        run: test "${{ needs.ci.result }}" = success
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.identity.outputs.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/source
+
+  installers:
+    needs: [check, build]
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    strategy: &platforms
       fail-fast: false
       matrix:
         include:
-          - { runner: "${{ vars.ORBIST_RUNNER_LINUX_LARGE || 'ubuntu-24.04' }}", os: linux, arch: x86_64 }
-          - { runner: "${{ vars.ORBIST_RUNNER_LINUX_ARM || 'ubuntu-24.04-arm' }}", os: linux, arch: arm64 }
+          - { runner: ubuntu-24.04, os: linux, arch: x86_64 }
+          - { runner: ubuntu-24.04-arm, os: linux, arch: arm64 }
           - { runner: macos-15-intel, os: macos, arch: x86_64 }
-          - { runner: "${{ vars.ORBIST_RUNNER_MACOS_ARM || 'macos-15' }}", os: macos, arch: arm64 }
-          - { runner: "${{ vars.ORBIST_RUNNER_WINDOWS || 'windows-2025' }}", os: windows, arch: x86_64 }
+          - { runner: macos-15, os: macos, arch: arm64 }
+          - { runner: windows-2025, os: windows, arch: x86_64 }
           - { runner: windows-11-arm, os: windows, arch: arm64 }
     runs-on: ${{ matrix.runner }}
     defaults:
@@ -102,6 +143,73 @@ jobs:
         with:
           ref: ${{ needs.check.outputs.sha }}
           persist-credentials: false
+      # n08_installers wraps these Python cases. CI compiles the wrapper.
+      - run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B scripts/install_test.py CleanHost Resolution Replacement
+        env:
+          ORBIST_INSTALLER_MIRROR: ${{ vars.ORBIST_INSTALLER_MIRROR }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: matrix.runner == 'windows-11-arm'
+        with:
+          name: unsigned-windows-arm64-desktop
+          path: target/release
+      - name: Smoke test the Windows ARM64 binary natively
+        if: matrix.runner == 'windows-11-arm'
+        run: ./target/release/orbist.exe --version
+
+  build:
+    needs: check
+    if: ${{ !cancelled() && needs.check.result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [linux, macos, windows]
+        arch: [x86_64, arm64]
+        kind: [desktop, headless]
+        exclude:
+          - { os: windows, kind: headless }
+        include:
+          - { os: linux, arch: x86_64, runner: ubuntu-24.04 }
+          - { os: linux, arch: arm64, runner: ubuntu-24.04-arm }
+          - { os: macos, arch: arm64, runner: macos-15 }
+          - { os: macos, arch: x86_64, target: x86_64-apple-darwin, runner: macos-15, stable: blacksmith-6vcpu-macos-15 }
+          - { os: windows, arch: x86_64, runner: windows-2025, stable: blacksmith-8vcpu-windows-2025 }
+          - { os: windows, arch: arm64, target: aarch64-pc-windows-msvc, runner: windows-2025 }
+    runs-on: ${{ inputs.channel == 'stable' && matrix.stable || matrix.runner }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      KIND: ${{ matrix.kind }}
+      BINARY: ${{ matrix.kind == 'headless' && 'orbist-headless' || matrix.os == 'windows' && 'orbist.exe' || 'orbist' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.check.outputs.sha }}
+          persist-credentials: false
+      - name: Mount Windows Cargo directories on ReFS
+        if: matrix.os == 'windows' && matrix.arch == 'x86_64' && inputs.channel != 'stable'
+        uses: samypr100/setup-dev-drive@562171fe8df7401fdf582d766cd3b6ab80d5b1a0 # v4.1.0
+        with:
+          drive-size: 12GB
+          mount-path: ${{ github.workspace }}/../release-dev
+          env-mapping: |
+            CARGO_HOME,{{ DEV_DRIVE }}/cargo
+            CARGO_TARGET_DIR,{{ DEV_DRIVE }}/target
+
+      - uses: ./.github/actions/rust-toolchain
+        if: inputs.dry_run
+        with:
+          targets: ${{ matrix.target }}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: inputs.dry_run
+        id: downloads
+        with:
+          key: release-downloads-${{ runner.os }}-${{ matrix.arch }}-${{ hashFiles('Cargo.lock') }}
+          path: &downloads |
+            ${{ env.CARGO_HOME || '~/.cargo' }}/registry/cache
+            ${{ env.CARGO_HOME || '~/.cargo' }}/registry/index
+            ${{ env.CARGO_HOME || '~/.cargo' }}/git/db
       - name: Stamp workspace versions and locked package records
         run: |
           python=$(command -v python3 || command -v python)
@@ -124,33 +232,97 @@ jobs:
               path.write_text(manifest.replace(old, new, 1))
           lock.write_text(records)
           PYTHON
+      - uses: ./.github/actions/release-debian
+        if: inputs.dry_run && matrix.os == 'linux'
+      - name: Build clean Debian image for publication
+        if: ${{ !inputs.dry_run && matrix.os == 'linux' }}
+        run: docker build --pull --no-cache -t orbist-debian:11 - < .github/actions/release-debian/Dockerfile
       - name: Build against glibc 2.31
         if: matrix.os == 'linux'
         run: |
-          mkdir -p target/release
-          docker run --rm -v "$(rustc --print sysroot):/rust:ro" \
-            -v "$PWD:/src:ro" -w /src -v "$PWD/target/release:/out" debian:11 bash -ec '
-              sed -i "s/deb.debian.org/archive.debian.org/g; /bullseye-updates/d" /etc/apt/sources.list
-              apt-get update
-              apt-get install -y --no-install-recommends build-essential ca-certificates cmake pkg-config \
-                libfontconfig-dev libfreetype-dev libwayland-dev libx11-xcb-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
+          mkdir -p target/release "$HOME/.cargo/registry" "$HOME/.cargo/git"
+          docker run --rm -e KIND -e BINARY -v "$(rustc --print sysroot):/rust:ro" \
+            -v "$HOME/.cargo/registry:/root/.cargo/registry" -v "$HOME/.cargo/git:/root/.cargo/git" \
+            -v "$PWD:/src:ro" -w /src -v "$PWD/target/release:/out" orbist-debian:11 bash -ec '
               export PATH="/rust/bin:$PATH"
-              cargo build --release --locked -p orbist-desktop --target-dir /tmp/build
-              cargo build --release --locked -p orbist-headless --target-dir /tmp/build
-              /tmp/build/release/orbist --version
-              /tmp/build/release/orbist-headless --headless --help
-              cp /tmp/build/release/{orbist,orbist-headless} /out/
+              cargo build --release --locked -p "orbist-$KIND" --target-dir /tmp/build
+              if [[ $KIND == desktop ]]; then
+                /tmp/build/release/orbist --version
+              else
+                /tmp/build/release/orbist-headless --headless --help
+              fi
+              cp "/tmp/build/release/$BINARY" /out/
             '
-      - run: cargo test --locked -p xtask --test n08_installers
-        env:
-          ORBIST_INSTALLER_MIRROR: ${{ vars.ORBIST_INSTALLER_MIRROR }}
-      - name: Install the Metal toolchain
-        if: matrix.os == 'macos'
-        run: xcrun -f metal > /dev/null 2>&1 || xcodebuild -downloadComponent MetalToolchain
-      - if: matrix.os == 'macos'
-        run: cargo build --release --locked -p orbist-headless
-      - run: cargo build --release --locked -p orbist-desktop
+      - name: Build macOS and Windows binaries
         if: matrix.os != 'linux'
+        env:
+          TARGET: ${{ matrix.target }}
+          PREVIEW: ${{ inputs.dry_run }}
+        run: |
+          if [[ $RUNNER_OS == macOS ]]; then
+            export DEVELOPER_DIR=/Applications/Xcode_16.4.app/Contents/Developer
+            xcodebuild -version
+            xcrun --sdk macosx --show-sdk-version
+            xcrun -f metal > /dev/null 2>&1 || xcodebuild -downloadComponent MetalToolchain
+          fi
+          if [[ -n $TARGET ]]; then
+            if [[ $PREVIEW != true ]]; then rustup target add "$TARGET"; fi
+            cargo build --release --locked -p "orbist-$KIND" --target "$TARGET"
+            mkdir -p target/release
+            cp "target/$TARGET/release/$BINARY" target/release/
+          else
+            cargo build --release --locked -p "orbist-$KIND"
+            if [[ -n ${CARGO_TARGET_DIR:-} ]]; then
+              mkdir -p target/release
+              cp "$CARGO_TARGET_DIR/release/$BINARY" target/release/
+            fi
+          fi
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: inputs.dry_run && github.ref == 'refs/heads/main' && matrix.kind == 'desktop' && steps.downloads.outputs.cache-hit != 'true'
+        with:
+          key: ${{ steps.downloads.outputs.cache-primary-key }}
+          path: *downloads
+      - name: Smoke test Intel binaries under Rosetta
+        if: matrix.target == 'x86_64-apple-darwin'
+        run: |
+          if [[ $KIND == desktop ]]; then
+            arch -x86_64 target/release/orbist --version
+          else
+            arch -x86_64 target/release/orbist-headless --headless --help
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: unsigned-${{ matrix.os }}-${{ matrix.arch }}-${{ matrix.kind }}
+          path: target/release/${{ env.BINARY }}
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  binaries:
+    needs: [check, installers, build]
+    if: ${{ !cancelled() && needs.installers.result == 'success' && needs.build.result == 'success' }}
+    environment: ${{ needs.check.outputs.signed != 'true' && 'preview' || inputs.channel == 'stable' && 'release' || 'nightly' }}
+    strategy: *platforms
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      TARGET_OS: ${{ matrix.os }}
+      TARGET_ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.check.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: unsigned-${{ matrix.os }}-${{ matrix.arch }}-*
+          path: target/release
+          merge-multiple: true
+      - if: matrix.os != 'windows'
+        run: chmod +x target/release/orbist target/release/orbist-headless
       - name: Import the Apple signing identity
         if: needs.check.outputs.signed == 'true' && matrix.os == 'macos'
         env:
@@ -239,7 +411,8 @@ jobs:
 
   android:
     needs: check
-    runs-on: ${{ vars.ORBIST_RUNNER_LINUX_LARGE || 'ubuntu-24.04' }}
+    if: ${{ !cancelled() && needs.check.result == 'success' }}
+    runs-on: ubuntu-24.04
     outputs:
       enabled: ${{ steps.signing.outputs.enabled }}
     env:
@@ -268,11 +441,11 @@ jobs:
         if: steps.signing.outputs.enabled == 'true'
         with:
           go-version-file: android/tailscale/go.mod
-          cache-dependency-path: android/tailscale/go.sum
+          cache: false
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c
         if: steps.signing.outputs.enabled == 'true'
         with:
-          cache-read-only: true
+          cache-disabled: true
       - name: Install Android platform and pinned NDK
         if: steps.signing.outputs.enabled == 'true'
         run: |
@@ -312,7 +485,8 @@ jobs:
 
   package:
     needs: [check, binaries, android]
-    runs-on: ${{ vars.ORBIST_RUNNER_LINUX || 'ubuntu-24.04' }}
+    if: ${{ !cancelled() && needs.check.result == 'success' && needs.binaries.result == 'success' && needs.android.result == 'success' }}
+    runs-on: ubuntu-24.04
     env:
       VERSION: ${{ needs.check.outputs.version }}
       CHANNEL: ${{ needs.check.outputs.channel }}
@@ -373,7 +547,7 @@ jobs:
       VERSION: ${{ needs.check.outputs.version }}
       RELEASE_SHA: ${{ needs.check.outputs.sha }}
     if: ${{ !cancelled() && needs.package.result == 'success' && !inputs.dry_run && inputs.tag != '' }}
-    runs-on: ${{ vars.ORBIST_RUNNER_LINUX || 'ubuntu-24.04' }}
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:

@@ -15,7 +15,7 @@ Releases needed a hand-written pin, a hand-pushed tag and GitHub-hosted runners.
 - **Pins.** The release workflow writes the entry list for each tag as the release asset `release-entries.json`. A committed `release-notes/releases/<tag>.json` still wins when present. A stable pin covers every unpinned entry since the previous stable.
 - **Feeds.** Pages publishes one signed feed per channel at `<site>/updates/<channel>/update-manifest.json` with `.minisig` and the `.txt` form. Each release run redeploys Pages, which also rebuilds the changelog and What's New from release assets. Installers, the desktop and headless nodes read these feeds.
 - **Clients.** The desktop and headless nodes check the feed at start and every six hours. By default they notify only. Installing needs the user's consent, or the automatic-updates setting, and a valid minisign signature from the key built into the binary (`packaging/minisign.pub`). Without that key, clients only notify and link to the release page. Package-managed installs (`.deb`) notify and point to the package.
-- **Runners.** Linux jobs run on Blacksmith (`blacksmith-4vcpu-ubuntu-2404`, `-arm`), macOS arm64 on `blacksmith-6vcpu-macos-27`, and Windows x86_64 on `blacksmith-4vcpu-windows-2025`, each through a repository variable with a GitHub-hosted fallback. macOS x86_64 and Windows arm64 stay on GitHub-hosted runners because Blacksmith has no such runners.
+- **Runners.** Follow the [runner policy](../development.md#desktop-and-source-releases). Only stable Intel Mac and x64 Windows builds use Blacksmith.
 - **Operator.** The `release` skill dispatches nightly or promotion and reports the run. People trigger releases; they never tag by hand.
 
 ## Consequences

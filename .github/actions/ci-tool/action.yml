@@ -1,0 +1,37 @@
+name: CI tool
+description: Restore one versioned Cargo subcommand before running it.
+inputs:
+  tool:
+    description: Binary name and version separated by @
+    required: true
+runs:
+  using: composite
+  steps:
+    - id: cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        key: tool-${{ runner.os }}-${{ runner.arch }}-${{ inputs.tool }}
+        path: ~/.orbist-tools/${{ inputs.tool }}
+    - if: steps.cache.outputs.cache-hit != 'true'
+      uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+      with:
+        tool: ${{ inputs.tool }}
+    - shell: bash
+      env:
+        TOOL: ${{ inputs.tool }}
+        HIT: ${{ steps.cache.outputs.cache-hit }}
+      run: |
+        dir="$HOME/.orbist-tools/$TOOL"
+        if [[ $HIT != true ]]; then
+          mkdir -p "$dir"
+          binary=${TOOL%@*}
+          if [[ $RUNNER_OS == Windows ]]; then binary+=.exe; fi
+          cp "$(command -v "$binary")" "$dir/"
+        fi
+        if [[ $RUNNER_OS == Windows ]]; then dir=$(cygpath -w "$dir"); fi
+        echo "$dir" >> "$GITHUB_PATH"
+    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+      with:
+        key: tool-${{ runner.os }}-${{ runner.arch }}-${{ inputs.tool }}
+        path: ~/.orbist-tools/${{ inputs.tool }}

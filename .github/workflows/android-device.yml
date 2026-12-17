@@ -5,6 +5,11 @@ on:
     branches: [main]
     paths:
       - 'android/**'
+      - '!android/app/src/test/**'
+      - '!android/kit/src/test/**'
+      - 'scripts/build-android-tailscale.sh'
+      - 'scripts/ci-android/**'
+      - 'scripts/ci-go/**'
       - '.github/workflows/android-device.yml'
   schedule:
     - cron: '23 2 * * *'
@@ -15,33 +20,23 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   build-apks:
     if: >-
       github.event_name != 'pull_request' ||
       (github.event.pull_request.head.repo.full_name == github.repository &&
        contains(github.event.pull_request.labels.*.name, 'device-test'))
-    runs-on: ${{ vars.ORBIST_RUNNER_LINUX || 'ubuntu-24.04' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
-        with:
-          distribution: temurin
-          java-version: '21'
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
-        with:
-          go-version-file: android/tailscale/go.mod
-          cache-dependency-path: android/tailscale/go.sum
-      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c
-        with:
-          cache-read-only: ${{ github.event_name != 'push' || github.ref != 'refs/heads/main' }}
-      - name: Install Android platform and pinned NDK
-        run: |
-          ndk="$(scripts/build-android-tailscale.sh --print-ndk-version)"
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-37.2" "ndk;$ndk"
+      - uses: ./scripts/ci-android
       - name: Build debug and instrumentation APKs
         working-directory: android
         env:

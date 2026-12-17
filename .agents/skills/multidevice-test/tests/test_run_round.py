@@ -102,6 +102,21 @@ class RoundTests(unittest.TestCase):
         self.assertEqual(candidate["evidence"], [error])
         self.assertEqual(result["findings"], [])
 
+    def test_ci_rotations_each_run_the_selected_journey(self):
+        for host in ("c1", "c2", "c3"):
+            client = mock.Mock()
+            client.init.return_value = {"hosts": [{"name": host}]}
+            client.install.return_value = {"installed": ["orbist"]}
+            client.exec.return_value = {"exit_code": 1, "stderr": "loader error"}
+            commands = {"orbist": {"options": ["--snapshot"]},
+                        "{headless}": {"options": ["--version"]},
+                        "{headless} service-unit": {"options": ["--help"]}}
+            result, log = self.run_round(client, commands, "--only", "J01", "--strict",
+                                         "--container-coordinator", host)
+            self.assertEqual(result["container_rotations"], [host])
+            self.assertEqual([j["coordinator"] for j in result["journeys"]], [host])
+            self.assertIn(f"containers {host} J01", log)
+
     def test_installed_layout(self):
         for prefix in (["orbist", "--headless"], ["orbist-headless"]):
             client = mock.Mock()

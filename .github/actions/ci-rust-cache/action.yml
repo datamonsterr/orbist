@@ -14,8 +14,9 @@ runs:
     - uses: ./.github/actions/rust-toolchain
 
     # Keep registry sources outside the checkout so rust-cache recognizes dependencies.
+    # Blacksmith Windows has no Hyper-V VHD support and already builds on local NVMe.
     - name: Mount Windows Cargo directories on ReFS
-      if: runner.os == 'Windows'
+      if: runner.os == 'Windows' && runner.environment == 'github-hosted'
       uses: samypr100/setup-dev-drive@562171fe8df7401fdf582d766cd3b6ab80d5b1a0 # v4.1.0
       with:
         drive-size: 12GB

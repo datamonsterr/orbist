@@ -993,18 +993,33 @@ impl ModelSource for Home {
         orbist_trace::skip!(
             "Forwards media provider setup to the local service without tracing credentials"
         );
-        self.send(&LocalRequest::ConfigureMediaProvider {
+        if self.link.mirror().remote {
+            return Err(tr!("Connect on the host computer").to_owned());
+        }
+        match self.link.request(LocalRequest::ConfigureMediaProvider {
             kind,
             name: name.to_owned(),
             model: model.to_owned(),
             endpoint: endpoint.to_owned(),
             api_key: api_key.map(str::to_owned),
-        })
+        })? {
+            LocalReply::Done => Ok(()),
+            _ => Err(tr!("The Orbist service sent an unexpected reply").to_owned()),
+        }
     }
 
     fn withdraw_media_provider(&self, kind: MediaKind) -> Result<(), String> {
         orbist_trace::skip!("Forwards media provider withdrawal to the local service");
-        self.send(&LocalRequest::WithdrawMediaProvider { kind })
+        if self.link.mirror().remote {
+            return Err(tr!("Connect on the host computer").to_owned());
+        }
+        match self
+            .link
+            .request(LocalRequest::WithdrawMediaProvider { kind })?
+        {
+            LocalReply::Done => Ok(()),
+            _ => Err(tr!("The Orbist service sent an unexpected reply").to_owned()),
+        }
     }
 }
 

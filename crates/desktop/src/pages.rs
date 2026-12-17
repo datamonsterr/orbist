@@ -171,7 +171,7 @@ pub enum Intent {
     ConfirmReset,
     CancelDestructive,
     ToggleRecoveryGuide,
-    ToggleSearchServiceForm,
+    MediaForm(Option<orbist_protocol::MediaKind>),
     SaveSearchService,
     ConfigureSearchService {
         name: String,
@@ -202,7 +202,7 @@ pub struct PageState {
     pub confirming_retry: bool,
     pub confirming_fsevents: bool,
     pub recovery_guide: bool,
-    pub adding_search_service: bool,
+    pub media_form: Option<orbist_protocol::MediaKind>,
     pub destructive: Option<DestructivePrompt>,
     pub usage: UsageView,
     pub rule: RuleView,
@@ -234,7 +234,7 @@ impl PageState {
         self.tab = tab;
         self.settings_error = None;
         self.confirming_fsevents = false;
-        self.adding_search_service = false;
+        self.media_form = None;
         self.rule = RuleView::default();
         self.cloud.open(tab, sources);
     }
@@ -270,7 +270,7 @@ impl Default for PageState {
             confirming_retry: false,
             confirming_fsevents: false,
             recovery_guide: false,
-            adding_search_service: false,
+            media_form: None,
             destructive: None,
             usage: UsageView::default(),
             rule: RuleView::default(),
@@ -559,25 +559,32 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         }
         Intent::Watch(key, index) => watch(sources, state, key, *index),
         Intent::PauseWatching => state.observe.paused = !state.observe.paused,
-        Intent::ToggleSearchServiceForm => {
-            state.adding_search_service = !state.adding_search_service;
+        Intent::MediaForm(kind) => {
+            state.media_form = *kind;
         }
         Intent::ConfigureSearchService {
             name,
             endpoint,
             api_key,
         } => {
+            let image_model = sources.models().image;
             state.settings_error = sources
                 .configure_media_provider(
-                    orbist_protocol::MediaKind::Search,
+                    state
+                        .media_form
+                        .unwrap_or(orbist_protocol::MediaKind::Search),
                     name,
-                    "",
+                    if state.media_form == Some(orbist_protocol::MediaKind::Image) {
+                        &image_model
+                    } else {
+                        ""
+                    },
                     endpoint,
                     api_key.as_deref(),
                 )
                 .err();
             if state.settings_error.is_none() {
-                state.adding_search_service = false;
+                state.media_form = None;
             }
         }
         Intent::WithdrawMedia(kind) => {

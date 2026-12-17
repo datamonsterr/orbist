@@ -1685,6 +1685,15 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         orbist_trace::event!("desktop.setting_action", "action": intent.as_ref());
+        if matches!(intent, Intent::MediaForm(_) | Intent::Open(_)) {
+            for field in [
+                &self.forms.search_api_key,
+                &self.forms.search_endpoint,
+                &self.forms.search_provider,
+            ] {
+                field.update(cx, |input, cx| input.set_value("", window, cx));
+            }
+        }
         if self.mcp_setting(intent, window, cx) {
             cx.notify();
             return;

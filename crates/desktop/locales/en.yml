@@ -1369,3 +1369,5 @@ _version: 1
 "Signed-in integrations": "Signed-in integrations"
 "Signed-in integrations: {on} of {all}": "Signed-in integrations: {on} of {all}"
 "The Orbist service sent an unexpected reply": "The Orbist service sent an unexpected reply"
+"Add image service": "Add image service"
+"Save image service": "Save image service"

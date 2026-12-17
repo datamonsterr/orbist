@@ -40,6 +40,8 @@ pub struct MediaProvider {
 
 #[derive(Debug, thiserror::Error)]
 pub enum MediaError {
+    #[error(transparent)]
+    Refused(#[from] Refusal),
     #[error("invalid media provider: {0}")]
     Invalid(&'static str),
     #[error(transparent)]
@@ -91,24 +93,11 @@ fn media_key(kind: MediaKind) -> String {
     format!("{MEDIA_PREFIX}{}", kind_label(kind))
 }
 
-fn slug(name: &str) -> Option<String> {
-    orbist_trace::skip!("Pure identifier normalization for device vault keys");
-    let mut out = String::new();
-    for ch in name.trim().chars() {
-        if ch.is_ascii_alphanumeric() {
-            out.push(ch.to_ascii_lowercase());
-        } else if matches!(ch, '-' | '_' | ' ' | '.') && !out.ends_with('-') {
-            out.push('-');
-        }
-    }
-    let trimmed = out.trim_matches('-').to_owned();
-    (!trimmed.is_empty() && trimmed.len() <= 64).then_some(trimmed)
-}
-
-fn vault_key(kind: MediaKind, name: &str) -> Result<String, MediaError> {
-    orbist_trace::skip!("Pure vault key derivation for media provider credentials");
-    let normalized = slug(name).ok_or(MediaError::Invalid("provider name is required"))?;
-    Ok(format!("media-{}-{normalized}", kind_label(kind)))
+fn vault_key(kind: MediaKind, name: &str, endpoint: &str) -> String {
+    use sha2::{Digest, Sha256};
+    orbist_trace::skip!("Bind credentials to the exact provider name and endpoint");
+    let id = Sha256::digest(json!([name, endpoint]).to_string().as_bytes());
+    format!("media-{}-{id:x}", kind_label(kind))
 }
 
 fn validate_endpoint(raw: &str) -> Result<String, MediaError> {
@@ -117,7 +106,7 @@ fn validate_endpoint(raw: &str) -> Result<String, MediaError> {
     if endpoint.is_empty() {
         return Ok(String::new());
     }
-    if endpoint.contains(['@', '#']) {
+    if endpoint.contains(['@', '#', '?']) {
         return Err(MediaError::Invalid("endpoint URL is not allowed"));
     }
     let uri = endpoint
@@ -169,25 +158,33 @@ pub fn configure_media_provider(
     }
     let endpoint = validate_endpoint(endpoint)?;
     let model = model.trim().to_owned();
-    let secret_key = vault_key(kind, name)?;
+    let secret_key = vault_key(kind, name, &endpoint);
     let vault = DeviceVault::new(data);
-
-    if let Some(previous) = media_provider(home, kind)?
-        && previous.name != name
+    let previous = media_provider(home, kind)?;
+    if previous.as_ref().is_none_or(|p| p.name != name)
+        && crate::desktop::integrations(home)?
+            .iter()
+            .any(|row| row.integration.name == name)
     {
-        if let Ok(old_key) = vault_key(kind, &previous.name) {
-            vault.remove(&old_key).ok();
-        }
-        enable_integration(home, &previous.name, false).ok();
+        return Err(MediaError::Invalid("integration name already in use"));
     }
-
     let provided_key = api_key.map(str::trim).filter(|raw| !raw.is_empty());
     let has_key = if let Some(raw) = provided_key {
         vault.store(&secret_key, &SecretString::from(raw.to_owned()))?;
         true
     } else {
-        vault.contains(&secret_key).unwrap_or(false)
+        previous
+            .as_ref()
+            .is_some_and(|p| p.has_key && p.name == name && p.endpoint == endpoint)
     };
+    if let Some(old) = previous {
+        if old.name != name {
+            enable_integration(home, &old.name, false)?;
+        }
+        if old.has_key && (old.name != name || old.endpoint != endpoint) {
+            vault.remove(&vault_key(kind, &old.name, &old.endpoint))?;
+        }
+    }
 
     let action = kind_label(kind);
     let integration = Integration {
@@ -231,8 +228,8 @@ pub fn withdraw_media_provider(
         return Ok(());
     };
     let vault = DeviceVault::new(data);
-    if let Ok(secret_key) = vault_key(kind, &provider.name) {
-        vault.remove(&secret_key).ok();
+    if provider.has_key {
+        vault.remove(&vault_key(kind, &provider.name, &provider.endpoint))?;
     }
     match enable_integration(home, &provider.name, false) {
         Ok(()) | Err(IntegrationError::Disabled) => {}
@@ -324,10 +321,15 @@ pub fn invoke_media_provider(
     let provider = media_provider(home, kind)?
         .filter(|configured| configured.enabled)
         .ok_or(MediaError::Integration(IntegrationError::Disabled))?;
-    let api_key = DeviceVault::new(data)
-        .load(&vault_key(kind, &provider.name)?)
-        .ok()
-        .flatten();
+    let api_key = if provider.has_key {
+        Some(
+            DeviceVault::new(data)
+                .load(&vault_key(kind, &provider.name, &provider.endpoint))?
+                .ok_or(MediaError::Invalid("provider key unavailable"))?,
+        )
+    } else {
+        None
+    };
     let mut service = HttpMediaService {
         endpoint: provider.endpoint.clone(),
         model: provider.model.clone(),
@@ -346,7 +348,10 @@ pub fn invoke_media_provider_with(
     effect: &str,
 ) -> Result<String, MediaError> {
     let action_name = kind_label(provider.kind);
-    if !provider.enabled || !offers(home, &provider.name, action_name)? {
+    if media_provider(home, provider.kind)?.as_ref() != Some(provider)
+        || !provider.enabled
+        || !offers(home, &provider.name, action_name)?
+    {
         return Err(MediaError::Integration(IntegrationError::Disabled));
     }
     if !service.reachable() {
@@ -384,7 +389,7 @@ pub fn invoke_media_provider_with(
         effect,
         operation: &operation,
         peer: &peer,
-        now,
+        now: now.0,
     };
     let result = match commit(&mut journal, &local, &request).map_err(IntegrationError::from)? {
         Admission::Invoke(committed) => {

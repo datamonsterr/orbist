@@ -927,9 +927,14 @@ fn append_switches(
     }
 }
 
-fn search_service_form(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
+fn search_service_form(shell: &Shell, kind: MediaKind, cx: &mut Context<Shell>) -> AnyElement {
     orbist_trace::skip!("Renders the direct search service setup form without tracing input");
-    let save = act(tr!("Save search service"), Intent::SaveSearchService, cx)
+    let label = if kind == MediaKind::Search {
+        tr!("Save search service")
+    } else {
+        tr!("Save image service")
+    };
+    let save = act(label, Intent::SaveSearchService, cx)
         .flex_none()
         .h(px(34.0))
         .px(px(14.0))
@@ -938,11 +943,11 @@ fn search_service_form(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .border_color(theme::accent())
         .bg(theme::accent_fill())
         .text_size(size_of(13.0))
-        .child(tr!("Save search service"));
+        .child(label);
     let cancel = link(
         tr!("Cancel adding search service"),
         tr!("Cancel"),
-        Intent::ToggleSearchServiceForm,
+        Intent::MediaForm(None),
         cx,
     );
     div()
@@ -975,7 +980,7 @@ fn helpers(
     let search = link(
         tr!("Web search: Add search service"),
         tr!("Add search service"),
-        Intent::ToggleSearchServiceForm,
+        Intent::MediaForm(Some(MediaKind::Search)),
         cx,
     )
     .into_any_element();
@@ -994,7 +999,16 @@ fn helpers(
             .into_any_element(),
         );
     }
-    let mut image_controls = vec![image];
+    let mut image_controls = vec![
+        image,
+        link(
+            tr!("Add image service"),
+            tr!("Add image service"),
+            Intent::MediaForm(Some(MediaKind::Image)),
+            cx,
+        )
+        .into_any_element(),
+    ];
     if board.image_active {
         image_controls.push(
             link(
@@ -1040,8 +1054,8 @@ fn helpers(
         tr!("Web search: {a0}", a0 = board.web_search),
         search_controls,
     ));
-    if state.adding_search_service {
-        rows.push(search_service_form(shell, cx));
+    if let Some(kind) = state.media_form {
+        rows.push(search_service_form(shell, kind, cx));
     }
     rows.push(lined(
         "image",

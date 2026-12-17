@@ -1201,6 +1201,7 @@ fn media_providers_configure_directly_without_an_account_and_withdraw(cx: &mut T
     assert!(first.intelligence().accounts.is_empty());
 
     let (shell, cx) = window(cx, &first);
+    press(cx, "enter");
     common::show_settings(&shell, cx, SettingsTab::Models);
     assert_seen(cx, &["Web search: Not set", "Helper: Image generation"]);
 

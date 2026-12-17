@@ -5,10 +5,14 @@ use notify_rust::Notification;
 use crate::model::Notice;
 
 fn posted(notice: &Notice, clicked: &Sender<String>) {
+    orbist_trace::skip!("Sound is handled separately from the private system notification");
     let notice = notice.clone();
     let clicked = clicked.clone();
     std::thread::spawn(move || {
-        let shown = Notification::new()
+        let mut notification = Notification::new();
+        #[cfg(all(unix, not(target_os = "macos")))]
+        notification.hint(notify_rust::Hint::SuppressSound(true));
+        let shown = notification
             .appname("Orbist")
             .summary("Orbist")
             .body(&notice.text)

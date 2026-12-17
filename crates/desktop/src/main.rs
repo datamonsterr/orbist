@@ -91,7 +91,7 @@ fn run_window(home: Rc<Home>) {
                 shell.watch_runs(window, cx);
                 shell.watch_updates(home, cx);
                 let (post, clicked) = announce::notifier();
-                shell.watch_notices(post, clicked, window, cx);
+                shell.watch_notices(orbist_desktop::audio::chime, post, clicked, window, cx);
             });
             cx.new(|cx| Root::new(shell, window, cx))
         });

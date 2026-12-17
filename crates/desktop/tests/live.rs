@@ -17,8 +17,9 @@ use orbist_desktop::live::{Home, LiveWorkspace, save_copy};
 use orbist_desktop::model::Workspace;
 use orbist_desktop::pages::SettingsTab;
 use orbist_desktop::sources::{
-    AutomationSource, CostKind, DeviceSource, IntegrationSource, IntelligenceSource, ModelSource,
-    ObserveSource, ProjectSource, RunbookSource, SecretSource, UsageSource,
+    AppearanceSource, AutomationSource, CostKind, DeviceSource, IntegrationSource,
+    IntelligenceSource, ModelSource, ObserveSource, ProjectSource, RunbookSource, SecretSource,
+    UsageSource,
 };
 use orbist_desktop::ui::Shell;
 use orbist_domain::projects::{NavigationTarget, ProjectId};
@@ -303,6 +304,20 @@ fn settings_pages_show_what_the_engine_holds(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_new_question_is_announced_once_and_a_click_opens_its_card(cx: &mut TestAppContext) {
+    notice_playback(cx, false, true, &[30]);
+}
+
+#[gpui::test]
+fn muted_card_still_opens(cx: &mut TestAppContext) {
+    notice_playback(cx, true, true, &[]);
+}
+
+#[gpui::test]
+fn silent_notices_still_open(cx: &mut TestAppContext) {
+    notice_playback(cx, false, false, &[]);
+}
+
+fn notice_playback(cx: &mut TestAppContext, muted: bool, sound: bool, expected: &[u8]) {
     let folder = tempfile::tempdir().expect("a temporary folder");
     let first = home(folder.path());
     let notes = project(folder.path(), &first, "notes");
@@ -313,12 +328,22 @@ fn a_new_question_is_announced_once_and_a_click_opens_its_card(cx: &mut TestAppC
     press(cx, "enter");
     activate(&shell, cx, "global");
 
+    let played = Rc::new(RefCell::new(Vec::new()));
+    let mut voice = first.voice();
+    voice.volume = 30;
+    voice.muted = muted;
+    let mut prefs = first.appearance();
+    prefs.notice_sound = sound;
+    first.set_appearance(prefs);
+    first.set_voice(voice);
     let posted = Rc::new(RefCell::new(Vec::new()));
     let clicks = Rc::new(RefCell::new(Vec::new()));
     cx.update(|window, cx| {
         let (posted, clicks) = (Rc::clone(&posted), Rc::clone(&clicks));
         shell.update(cx, |shell, cx| {
+            let played = Rc::clone(&played);
             shell.watch_notices(
+                move |volume| played.borrow_mut().push(volume),
                 move |notice| posted.borrow_mut().push(notice.clone()),
                 move || clicks.borrow_mut().pop(),
                 window,
@@ -340,6 +365,7 @@ fn a_new_question_is_announced_once_and_a_click_opens_its_card(cx: &mut TestAppC
         .map(|notice| notice.id.clone())
         .collect();
     assert_eq!(announced, ["Which key?"]);
+    assert_eq!(played.borrow().as_slice(), expected);
     assert_eq!(active(&shell, cx), "global");
 
     clicks.borrow_mut().push("Which key?".to_owned());
@@ -1467,5 +1493,75 @@ fn assert_vault_after_restart(reopened: &Home, folder: &Path) {
         !stored
             .windows(b"sk-never-stored".len())
             .any(|window| window == b"sk-never-stored")
+    );
+}
+
+struct TestRecording(orbist_protocol::Capture);
+
+impl orbist_desktop::audio::local::Recording for TestRecording {
+    fn failed(&mut self) -> bool {
+        false
+    }
+    fn finish(self: Box<Self>, _: &Path) -> Result<orbist_protocol::Capture, &'static str> {
+        Ok(self.0)
+    }
+}
+
+#[gpui::test]
+fn recorded_ask_survives_restart(cx: &mut TestAppContext) {
+    use orbist_protocol::Capture;
+    let folder = tempfile::tempdir().expect("home");
+    {
+        let first = home(folder.path());
+        let (shell, cx) = window(cx, &first);
+        press(cx, "enter");
+        cx.update(|_, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.begin_recording(Err(orbist_desktop::audio::local::MIC_ERROR), cx);
+            });
+        });
+        assert_seen(cx, &[orbist_desktop::audio::local::MIC_ERROR]);
+        for (capture, abandon) in [
+            (Capture::Spoken("discard".into()), true),
+            (Capture::Silence, false),
+            (Capture::Spoken(" ".into()), false),
+            (
+                Capture::FailedTranscription {
+                    partial: "check".into(),
+                },
+                false,
+            ),
+            (Capture::Spoken("the notes".into()), false),
+        ] {
+            cx.update(|_, cx| {
+                shell.update(cx, |shell, cx| {
+                    shell.begin_recording(Ok(Box::new(TestRecording(capture))), cx);
+                });
+            });
+            cx.run_until_parked();
+            assert_seen(cx, &["Abandon recording, Alt+B", "Accept recording, Alt+M"]);
+            click(
+                cx,
+                if abandon {
+                    "Abandon recording, Alt+B"
+                } else {
+                    "Accept recording, Alt+M"
+                },
+            );
+            first.settle();
+            assert_eq!(asks(&first, NavigationTarget::Global), Vec::<String>::new());
+        }
+        assert_eq!(shell.read_with(cx, Shell::composer_text), "check the notes");
+        press(cx, "enter");
+        first.settle();
+        assert_eq!(asks(&first, NavigationTarget::Global), ["check the notes"]);
+        drop(shell);
+        cx.update(|window, _| window.remove_window());
+        cx.run_until_parked();
+    }
+    cx.run_until_parked();
+    assert_eq!(
+        asks(&home(folder.path()), NavigationTarget::Global),
+        ["check the notes"]
     );
 }

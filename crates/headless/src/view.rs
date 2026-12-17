@@ -193,15 +193,9 @@ fn run_view(home: &mut Coordinator, run: &Run, recovery: Option<RecoveryView>) -
     }
 }
 
-fn crew_status(
-    has_question: bool,
-    has_approval: bool,
-    finished: bool,
-    run: Option<&Run>,
-    blocked: bool,
-) -> CrewStatus {
+fn crew_status(asking: bool, finished: bool, run: Option<&Run>, blocked: bool) -> CrewStatus {
     orbist_trace::skip!("Pure status derivation for a task row");
-    if has_question || has_approval {
+    if asking {
         CrewStatus::Asking
     } else if finished {
         CrewStatus::Landed
@@ -283,8 +277,7 @@ fn mate(
         let plan_info = work::task_plan_info(home, &task.id)?;
         let blocked = plan_info.as_ref().is_some_and(|info| info.blocked);
         let status = crew_status(
-            question.is_some(),
-            approval.is_some(),
+            question.is_some() || approval.is_some(),
             snapshot.finished.contains(&key),
             run,
             blocked,

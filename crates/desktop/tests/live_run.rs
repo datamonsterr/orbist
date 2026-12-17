@@ -433,7 +433,7 @@ fn a_permission_request_waits_on_a_card_and_the_answer_reaches_the_agent() {
                 .find(|card| card.chip == Chip::RequiredAction)?;
             Some((LiveWorkspace::new(Rc::clone(&home)), card))
         });
-        assert_eq!(card.lead, "Bash: cargo publish");
+        assert_eq!(card.lead, "Claude wants to run `cargo publish`");
         assert_eq!(crew(&workspace).state, CrewState::Asking);
         workspace
             .decide(&card, choice, false)

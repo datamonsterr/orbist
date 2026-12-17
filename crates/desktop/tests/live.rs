@@ -1617,6 +1617,7 @@ fn waiting_task_detail_shows_inline_decision_and_resolves_approval(cx: &mut Test
     press(cx, "enter");
     type_into(cx, "Delete old cache");
     press(cx, "enter");
+    first.settle();
 
     first.seed(|engine| {
         for (task, command) in [
@@ -1654,6 +1655,7 @@ fn waiting_task_detail_shows_inline_decision_and_resolves_approval(cx: &mut Test
     first.settle();
     cx.update(|window, cx| {
         shell.update(cx, |shell, cx| {
+            shell.tick(window, cx);
             shell.open_overlay(Overlay::TaskDetail("t1".into()), window, cx);
         });
     });
@@ -1702,6 +1704,7 @@ fn waiting_state_shows_canvas_badge_composer_count_and_cards_count(cx: &mut Test
     press(cx, "enter");
     type_into(cx, "Check local setup");
     press(cx, "enter");
+    first.settle();
 
     first.seed(|engine| {
         let run = desktop::Run {

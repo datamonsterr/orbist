@@ -163,7 +163,10 @@ fn an_agent_uses_the_declared_actions_over_stdio() {
     let asked = json!({ "name": "approval_request", "arguments": { "summary": "push tags" } });
     actions.post("tools/call", &asked);
     let pending = client.until(|view| !view.approvals.is_empty());
-    assert_eq!(pending.approvals[0].summary, "approval_request: push tags");
+    assert_eq!(
+        pending.approvals[0].summary,
+        "Claude wants to use approval_request on push tags"
+    );
     let approve = LocalRequest::Approve {
         approval: pending.approvals[0].id.clone(),
         allow: false,
@@ -236,7 +239,7 @@ fn a_launched_codex_agent_is_configured_with_the_actions() {
         r#"#!/bin/sh
 [ "$1" = --version ] && echo 9.9 && exit 0
 # Only record agent launches. The quota reader also starts app-server.
-[ "$2" = -c ] || exit 0
+printf '%s\n' "$@" | grep -q 'mcp_servers\.orbist\.command=' || exit 0
 record='{}'
 printf '%s\n' "$@" > "$record.$$" && /bin/mv "$record.$$" "$record"
 "#,

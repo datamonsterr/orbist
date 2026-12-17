@@ -865,9 +865,15 @@ impl Shell {
                                 shell.open_overlay(Overlay::Cards, window, cx);
                                 let cards = shell.cards();
                                 let wanted = notice.id.strip_prefix("done/").unwrap_or(&notice.id);
-                                if let Some(index) = cards.iter().position(|known| {
-                                    known.id == wanted || known.task.as_deref() == Some(wanted)
-                                }) {
+                                if let Some(index) = cards
+                                    .iter()
+                                    .position(|known| known.id == wanted)
+                                    .or_else(|| {
+                                        cards
+                                            .iter()
+                                            .position(|known| known.task.as_deref() == Some(wanted))
+                                    })
+                                {
                                     shell.select_card(index, window, cx);
                                 }
                             }
@@ -898,11 +904,15 @@ impl Shell {
         self.activate(&mate, window, cx);
         self.open_overlay(Overlay::Cards, window, cx);
         let cards = self.workspace.deck(&mate);
-        if let Some(index) = self
-            .deck
-            .visible(&cards)
+        let visible = self.deck.visible(&cards);
+        if let Some(index) = visible
             .iter()
-            .position(|known| known.id == card || known.task.as_deref() == Some(card.as_str()))
+            .position(|known| known.id == card)
+            .or_else(|| {
+                visible
+                    .iter()
+                    .position(|known| known.task.as_deref() == Some(card.as_str()))
+            })
         {
             self.select_card(index, window, cx);
         }

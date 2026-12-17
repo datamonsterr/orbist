@@ -628,7 +628,9 @@ impl LiveWorkspace {
                 .iter()
                 .filter(|(_, row)| row.task == key)
             {
-                let mut card = if row.kind == CardKind::Outcome {
+                let mut card = if row.kind == CardKind::Outcome
+                    && mate.state != crate::model::CrewState::Landed
+                {
                     crew_card(&mate)
                 } else {
                     cards::render(row, &mate.title, &byline)

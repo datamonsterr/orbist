@@ -1200,7 +1200,7 @@ fn live_check_process_cleans_only_matching_scope_and_heavy_allowlist_enforced(
 fn media_providers_configure_directly_without_an_account_and_withdraw(cx: &mut TestAppContext) {
     let folder = tempfile::tempdir().expect("temporary home");
     let first = home(folder.path());
-    assert!(first.intelligence().accounts.first().is_none());
+    assert!(matches!(first.intelligence().accounts.as_slice(), []));
 
     let (shell, cx) = window(cx, &first);
     press(cx, "enter");

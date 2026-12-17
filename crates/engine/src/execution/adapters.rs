@@ -112,7 +112,7 @@ pub fn connect(
         .collect();
     changes.push(journal::put(key, &sign_in)?);
     journal.record(&changes)?;
-    orbist_trace::event!("account.connected", "harness": harness, "account": sign_in.identity);
+    orbist_trace::event!("account.connected", "harness": harness, "account": orbist_protocol::account::mask_account(&sign_in.identity));
     Ok(sign_in)
 }
 

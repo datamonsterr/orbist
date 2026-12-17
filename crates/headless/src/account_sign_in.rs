@@ -27,15 +27,6 @@ use orbist_engine::{
 use orbist_fleet::Coordinator;
 use orbist_protocol::{AccountSignInState, AccountSignInView};
 
-/// Only links on these vendor domains are offered to the browser.
-const VENDOR_DOMAINS: [&str; 6] = [
-    "claude.ai",
-    "claude.com",
-    "anthropic.com",
-    "openai.com",
-    "chatgpt.com",
-    "auth.openai.com",
-];
 const KEPT_OUTPUT: usize = 64 * 1024;
 const PATIENCE: Duration = Duration::from_mins(15);
 const STEP: Duration = Duration::from_millis(100);
@@ -584,30 +575,7 @@ pub(crate) fn plain(raw: &[u8]) -> String {
     out
 }
 
-/// The first HTTPS link whose host is a vendor domain or one of its subdomains.
-pub(crate) fn vendor_url(text: &str) -> Option<String> {
-    orbist_trace::skip!("Pure link filter");
-    text.split(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>' | '`'))
-        .filter_map(|token| token.find("https://").map(|at| &token[at..]))
-        .map(|link| link.trim_end_matches(['.', ',', ')', ']', ';']))
-        .find(|link| {
-            let rest = &link["https://".len()..];
-            let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
-            let host = host
-                .split(':')
-                .next()
-                .unwrap_or_default()
-                .to_ascii_lowercase();
-            !host.contains('@')
-                && VENDOR_DOMAINS.iter().any(|domain| {
-                    host == *domain
-                        || host
-                            .strip_suffix(domain)
-                            .is_some_and(|prefix| prefix.ends_with('.'))
-                })
-        })
-        .map(str::to_owned)
-}
+pub(crate) use orbist_protocol::account::vendor_url;
 
 /// A device code such as `ABCD-1234` shown for the user to type elsewhere.
 pub(crate) fn device_code(text: &str) -> Option<String> {

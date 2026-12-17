@@ -228,23 +228,7 @@ pub(super) fn active_profiles(directory: &Path, programs: &Programs) -> io::Resu
     Ok(ready)
 }
 
-pub(super) fn mask_account(account: &str) -> String {
-    orbist_trace::skip!("mask_account is a pure read over its arguments and records nothing");
-    if let Some((local, domain)) = account.split_once('@') {
-        let prefix: String = local.chars().take(1).collect();
-        return format!("{prefix}***@{domain}");
-    }
-    if account.starts_with("system-")
-        && account.len() <= 32
-        && account
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
-    {
-        return account.to_owned();
-    }
-    let prefix: String = account.chars().take(3).collect();
-    format!("{prefix}***")
-}
+pub(super) use orbist_protocol::account::mask_account;
 
 pub(super) fn permission_summary(grants: &[String]) -> String {
     orbist_trace::skip!("permission_summary is a pure read over its arguments and records nothing");

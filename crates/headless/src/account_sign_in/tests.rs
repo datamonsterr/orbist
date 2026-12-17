@@ -224,6 +224,8 @@ fn claude_sign_in_relays_the_pasted_code_and_registers_the_account() {
         "the pasted code stays private"
     );
     assert!(!recorded.contains(&root), "account paths stay private");
+    assert!(!recorded.contains("\"claude-1\""), "accounts are masked");
+    assert!(recorded.contains("\"cla***\""), "the connect event names the masked account");
 
     assert_eq!(
         bench.call(LocalRequest::CancelAccountSignIn { session }),

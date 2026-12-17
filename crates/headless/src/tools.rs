@@ -660,7 +660,7 @@ mod tests {
             desktop::navigation(&home)?.unwrap().destination,
             Destination::Folder
         );
-        assert!(desktop::projects(&home)?.is_empty());
+        assert_eq!(desktop::projects(&home)?, []);
         let create = project(
             &mut home,
             json!({"action":"create","name":"Atlas","folder":folder.path()}),

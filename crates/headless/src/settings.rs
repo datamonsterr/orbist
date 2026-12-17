@@ -167,10 +167,18 @@ pub(crate) fn add_project(
         .settings;
     settings.appearance = Some(appearance);
     if let Some(name) = name {
-        settings.name = name.to_owned();
+        name.clone_into(&mut settings.name);
     }
     desktop::save_project(home, id, &settings).map_err(text)?;
     Ok(id)
+}
+
+fn remove_project(home: &mut Coordinator, id: ProjectId) -> Outcome {
+    orbist_trace::event!("project.removal_requested", "project": id.0);
+    work::removal_scope(home, id)
+        .and_then(|shown| work::remove_project(home, id, &shown))
+        .map(drop)
+        .map_err(text)
 }
 
 fn edit_project(home: &mut Coordinator, id: u64, edit: ProjectEdit) -> Outcome {
@@ -466,13 +474,7 @@ pub(crate) fn answer(
         LocalRequest::AddProject { folder, goal } => {
             add_project(home, &folder, &goal, None).map(|_| ())
         }
-        LocalRequest::RemoveProject { project } => {
-            let id = ProjectId(project);
-            work::removal_scope(home, id)
-                .and_then(|shown| work::remove_project(home, id, &shown))
-                .map(drop)
-                .map_err(text)
-        }
+        LocalRequest::RemoveProject { project } => remove_project(home, ProjectId(project)),
         LocalRequest::EditProject { project, edit } => edit_project(home, project, edit),
         LocalRequest::SelectModel {
             slot,

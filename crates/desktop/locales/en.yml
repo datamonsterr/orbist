@@ -1417,3 +1417,8 @@ _version: 1
 "Check secret": "Check secret"
 "Confirm export": "Confirm export"
 "Secret check passed": "Secret check passed"
+"Color": "Color"
+"Project color": "Project color"
+"Project color {number}": "Project color {number}"
+"Center icon": "Center icon"
+"Center icon {name}": "Center icon {name}"

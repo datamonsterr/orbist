@@ -273,9 +273,13 @@ struct Total {
     tokens: Option<u64>,
 }
 
-fn usage(home: &mut Coordinator, mate: &MateView) -> Result<String, String> {
-    orbist_trace::skip!("Aggregate existing per-task charges without recording account names");
-    let mut totals = BTreeMap::<(String, String), Total>::new();
+type UsageByAccount = BTreeMap<(String, String), Total>;
+
+fn system1_usage(home: &mut Coordinator, mate: &MateView) -> Result<UsageByAccount, String> {
+    orbist_trace::skip!(
+        "Group project receipts by machine and account without logging identifiers"
+    );
+    let mut totals = UsageByAccount::new();
     let project = mate
         .id
         .strip_prefix("project/")
@@ -303,6 +307,12 @@ fn usage(home: &mut Coordinator, mate: &MateView) -> Result<String, String> {
             };
         }
     }
+    Ok(totals)
+}
+
+fn usage(home: &mut Coordinator, mate: &MateView) -> Result<String, String> {
+    orbist_trace::skip!("Aggregate existing per-task charges without recording account names");
+    let mut totals = system1_usage(home, mate)?;
     let runs = desktop::runs(home).map_err(text)?;
     let spends = desktop::spends(home).map_err(text)?;
     let now = SystemTime::now()

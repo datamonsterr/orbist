@@ -1406,7 +1406,7 @@ impl Shell {
                 files: false,
                 directories: true,
                 multiple: false,
-                prompt: Some("Choose project folder".into()),
+                prompt: Some(tr!("Choose folder").into()),
             });
             cx.spawn_in(window, async move |shell, cx| {
                 if let Ok(Ok(Some(paths))) = selected.await

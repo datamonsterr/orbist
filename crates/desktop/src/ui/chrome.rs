@@ -30,14 +30,11 @@ fn tabs(shell: &Shell, cx: &mut Context<Shell>) -> Vec<AnyElement> {
         .map(|mate| {
             let id = mate.id.clone();
             let active = shell.session.active() == mate.id;
-            let (glyph, tint) = mate.appearance.map(super::common::project_mark).unwrap_or((
-                "pin",
-                if active {
-                    theme::accent()
-                } else {
-                    theme::quiet()
-                },
-            ));
+            let (glyph, tint) = match mate.appearance {
+                Some(pair) => super::common::project_mark(pair),
+                None if active => ("pin", theme::accent()),
+                None => ("pin", theme::quiet()),
+            };
             button(
                 gpui::SharedString::from(format!("tab-{}", mate.id)),
                 labelled(&tr!("{a0} first mate", a0 = mate.name), &switch.keycap()),

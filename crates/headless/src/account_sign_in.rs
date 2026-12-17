@@ -230,8 +230,9 @@ impl SignIns {
             .filter(|held| held.settled.is_none())
             .and_then(|held| held.input.as_mut())
             .ok_or("This sign-in is no longer waiting")?;
+        let enter = if cfg!(unix) { '\r' } else { '\n' };
         input
-            .write_all(format!("{code}\r").as_bytes())
+            .write_all(format!("{code}{enter}").as_bytes())
             .and_then(|()| input.flush())
             .map_err(|error| error.to_string())
     }

@@ -18,84 +18,39 @@ use crate::service::{
 
 const PATIENCE: Duration = Duration::from_secs(20);
 
-fn fake(bin: &Path, name: &str, body: &str) {
-    let path = bin.join(name);
-    fs::write(
-        &path,
-        format!("#!/bin/sh\nif [ \"$1\" = --version ]; then echo '9.9.9'; exit 0; fi\n{body}\n"),
-    )
-    .unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
-    }
-}
-
-const CLAUDE: &str = r#"
-case "$1 $2" in
-  "auth login")
-    /usr/bin/env > "$CLAUDE_CONFIG_DIR/env.txt"
-    printf 'Opening browser to sign in\r\n'
-    printf "If the browser didn't open, visit:\r\n"
-    printf '\033]8;;https://claude.ai.evil.example/steal\007https://claude.ai.evil.example/steal\033]8;;\007\r\n'
-    printf '\033]8;;https://claude.ai/oauth/authorize?state=1\007https://claude.ai/oauth/authorize?state=1\033]8;;\007\r\n'
-    printf 'Paste code here if prompted > '
-    read code
-    if [ "$code" = good ]; then : > "$CLAUDE_CONFIG_DIR/ok"; exit 0; fi
-    echo 'OAuth error: Invalid code'
-    exit 1 ;;
-  "auth status")
-    if [ -f "$CLAUDE_CONFIG_DIR/ok" ]; then echo '{"loggedIn":true}'; exit 0; fi
-    echo '{"loggedIn":false}'; exit 1 ;;
-esac
-exit 2
-"#;
-
-const CODEX: &str = r#"
-case "$1 $2" in
-  "login --device-auth")
-    /usr/bin/env > "$CODEX_HOME/env.txt"
-    echo 'Open https://auth.openai.com/codex/device in your browser'
-    echo 'and enter this one-time code: WXYZ-7K2Q'
-    /bin/sleep 1
-    : > "$CODEX_HOME/ok"
-    exit 0 ;;
-  "login ")
-    echo $$ > "$CODEX_HOME/pid"
-    echo 'Starting local login server on http://localhost:1455'
-    echo 'If your browser did not open, navigate to this URL to authenticate:'
-    echo 'https://auth.openai.com/oauth/authorize?response_type=code'
-    /bin/sleep 600
-    exit 0 ;;
-  "login status")
-    if [ -f "$CODEX_HOME/ok" ]; then echo 'Logged in using ChatGPT'; exit 0; fi
-    echo 'Not logged in'; exit 1 ;;
-esac
-exit 2
-"#;
-
 struct Bench {
-    _folder: TempDir,
+    folder: TempDir,
     data: PathBuf,
     home: Coordinator,
     service: Service,
 }
 
 impl Bench {
-    fn new(clis: &[(&str, &str)]) -> Self {
+    fn new(cli: Option<&str>) -> Self {
         let folder = TempDir::new().unwrap();
         let bin = folder.path().join("bin");
         let data = folder.path().join("data");
         fs::create_dir_all(&bin).unwrap();
         fs::create_dir_all(&data).unwrap();
-        for (name, body) in clis {
-            fake(&bin, name, body);
+        if let Some(name) = cli {
+            let executable = bin.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+            assert!(
+                std::process::Command::new("rustc")
+                    .arg(concat!(
+                        env!("CARGO_MANIFEST_DIR"),
+                        "/tests/support/sign_in.rs"
+                    ))
+                    .arg("-o")
+                    .arg(executable)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
         }
         let programs = Programs::confined(&bin, folder.path());
         let (home, service) = open_using(&data, cloud::Runtime::default(), programs);
         Self {
-            _folder: folder,
+            folder,
             data,
             home,
             service,
@@ -159,7 +114,7 @@ fn claude_sign_in_relays_the_pasted_code_and_registers_the_account() {
             }
         }
     });
-    let mut bench = Bench::new(&[("claude", CLAUDE)]);
+    let mut bench = Bench::new(Some("claude"));
     let session = bench.start("claude", false);
     let waiting = bench.until(|view| view.needs_code && view.url.is_some());
     assert_eq!(waiting.state, AccountSignInState::Waiting);
@@ -187,7 +142,7 @@ fn claude_sign_in_relays_the_pasted_code_and_registers_the_account() {
             .any(|login| login.account == "claude-1" && login.harness == "claude")
     );
 
-    let root = bench.data.join("logins/claude-1");
+    let root = bench.data.join("logins").join("claude-1");
     let env = fs::read_to_string(root.join("env.txt")).unwrap();
     let root = root.display().to_string();
     assert!(
@@ -195,6 +150,11 @@ fn claude_sign_in_relays_the_pasted_code_and_registers_the_account() {
             .any(|line| line == format!("CLAUDE_CONFIG_DIR={root}"))
     );
     assert!(env.lines().any(|line| line == format!("HOME={root}")));
+    #[cfg(windows)]
+    assert!(
+        env.lines()
+            .any(|line| line == format!("USERPROFILE={root}"))
+    );
     if let Some(real) = std::env::var_os("HOME") {
         let real = real.to_string_lossy().into_owned();
         assert!(
@@ -234,14 +194,14 @@ fn claude_sign_in_relays_the_pasted_code_and_registers_the_account() {
     );
     assert_eq!(bench.view().sign_ins, [] as [AccountSignInView; 0]);
     assert!(
-        bench.data.join("logins/claude-1").is_dir(),
+        bench.data.join("logins").join("claude-1").is_dir(),
         "dismissing a finished sign-in keeps the account home"
     );
 }
 
 #[test]
 fn a_rejected_code_fails_with_the_cli_reason_and_a_manual_command() {
-    let mut bench = Bench::new(&[("claude", CLAUDE)]);
+    let mut bench = Bench::new(Some("claude"));
     let session = bench.start("claude", false);
     bench.until(|view| view.needs_code);
     bench.call(LocalRequest::AccountSignInCode {
@@ -251,7 +211,7 @@ fn a_rejected_code_fails_with_the_cli_reason_and_a_manual_command() {
     let failed = bench.until(|view| view.state != AccountSignInState::Waiting);
     assert_eq!(failed.state, AccountSignInState::Failed);
     assert!(failed.detail.contains("Invalid code"), "{failed:?}");
-    let root = bench.data.join("logins/claude-1");
+    let root = bench.data.join("logins").join("claude-1");
     assert_eq!(
         failed.recovery,
         format!(
@@ -273,7 +233,7 @@ fn a_rejected_code_fails_with_the_cli_reason_and_a_manual_command() {
 
 #[test]
 fn cancel_stops_the_cli_and_removes_its_home() {
-    let mut bench = Bench::new(&[("codex", CODEX)]);
+    let mut bench = Bench::new(Some("codex"));
     let session = bench.start("codex", false);
     let waiting = bench.until(|view| view.url.is_some());
     assert_eq!(
@@ -281,7 +241,7 @@ fn cancel_stops_the_cli_and_removes_its_home() {
         Some("https://auth.openai.com/oauth/authorize?response_type=code"),
         "the localhost callback is never offered"
     );
-    let root = bench.data.join("logins/codex-1");
+    let root = bench.data.join("logins").join("codex-1");
     let pid = fs::read_to_string(root.join("pid")).unwrap();
     assert_eq!(
         bench.call(LocalRequest::CancelAccountSignIn { session }),
@@ -304,7 +264,7 @@ fn cancel_stops_the_cli_and_removes_its_home() {
 
 #[test]
 fn codex_device_sign_in_shows_the_code_and_checks_status_in_its_home() {
-    let mut bench = Bench::new(&[("codex", CODEX)]);
+    let mut bench = Bench::new(Some("codex"));
     bench.start("codex", true);
     let waiting = bench.until(|view| view.device_code.is_some());
     assert_eq!(waiting.device_code.as_deref(), Some("WXYZ-7K2Q"));
@@ -315,7 +275,7 @@ fn codex_device_sign_in_shows_the_code_and_checks_status_in_its_home() {
     let signed = bench.until(|view| view.state != AccountSignInState::Waiting);
     assert_eq!(signed.state, AccountSignInState::SignedIn, "{signed:?}");
     assert_eq!(bench.accounts(), ["codex-1"]);
-    let root = bench.data.join("logins/codex-1");
+    let root = bench.data.join("logins").join("codex-1");
     let env = fs::read_to_string(root.join("env.txt")).unwrap();
     assert!(
         env.lines()
@@ -333,7 +293,7 @@ fn codex_device_sign_in_shows_the_code_and_checks_status_in_its_home() {
 
 #[test]
 fn a_missing_cli_offers_the_official_install_command() {
-    let mut bench = Bench::new(&[]);
+    let mut bench = Bench::new(None);
     bench.start("claude", false);
     let missing = bench.until(|view| view.state != AccountSignInState::Waiting);
     assert_eq!(missing.state, AccountSignInState::Missing);
@@ -356,10 +316,8 @@ fn a_missing_cli_offers_the_official_install_command() {
 
 #[test]
 fn a_cli_that_exits_cleanly_without_a_sign_in_fails() {
-    let mut bench = Bench::new(&[(
-        "claude",
-        "if [ \"$2\" = status ]; then echo '{\"loggedIn\":false}'; fi\nexit 0",
-    )]);
+    let mut bench = Bench::new(Some("claude"));
+    fs::write(bench.folder.path().join("bin/claude.skip"), "").unwrap();
     bench.start("claude", false);
     let failed = bench.until(|view| view.state != AccountSignInState::Waiting);
     assert_eq!(failed.state, AccountSignInState::Failed);

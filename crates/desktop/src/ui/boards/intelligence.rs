@@ -16,6 +16,7 @@ use crate::sources::{
     ModelSlot, REASONING, ROUTING_MODES, SUMMARIZE, SignIn, System1Config, System1Snapshot,
 };
 use crate::theme;
+use orbist_protocol::local::AccountSetting as Field;
 use orbist_protocol::{AccountSignInState, AccountSignInView};
 
 const TABS: [(&str, SettingsTab); 4] = [
@@ -110,8 +111,6 @@ fn pace(account: &Account) -> AnyElement {
         }))
         .into_any_element()
 }
-
-use orbist_protocol::local::AccountSetting as Field;
 
 const EDITS: [(Field, &str, &str); 11] = [
     (Field::Rename, "Rename", "Public account label"),
@@ -420,8 +419,8 @@ fn add_accounts(remote: bool, cx: &mut Context<Shell>) -> AnyElement {
             None | Some(Provider::Antigravity | Provider::Pi) if remote => {
                 Some(tr!("Sign in on the host computer"))
             }
-            Some(Provider::Claude | Provider::Codex) | None => None,
-            Some(Provider::Antigravity | Provider::Pi) => None,
+            Some(Provider::Claude | Provider::Codex | Provider::Antigravity | Provider::Pi)
+            | None => None,
             _ => Some(tr!("No Orbist driver")),
         };
         let chip = if provider == Some(Provider::Cursor) {
@@ -692,6 +691,38 @@ fn mate(board: &IntelligenceBoard, state: &PageState, cx: &mut Context<Shell>) -
     .into_any_element()
 }
 
+fn connection_form(state: &PageState, shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Rendering endpoint and key entry must not expose field contents");
+    section(
+        state.pi_provider.unwrap_or(tr!("Custom API")),
+        super::card()
+            .when(state.pi_provider.is_none(), |card| {
+                card.child(super::field(tr!("Base URL"), &shell.forms.base))
+            })
+            .when(state.pi_provider.is_some(), |mut card| {
+                for provider in ["OpenRouter", "Grok", "Kimi Code"] {
+                    if state.pi_provider != Some(provider) {
+                        card = card.child(
+                            act(provider, Intent::CustomEndpoint(Some(provider)), cx)
+                                .child(provider),
+                        );
+                    }
+                }
+                card
+            })
+            .child(super::field(tr!("API key"), &shell.forms.api_key))
+            .when(state.pi_provider.is_none(), |card| {
+                card.child(quiet(tr!("Leave key blank to reuse the key for this URL.")))
+            })
+            .child(
+                act(tr!("Cancel"), Intent::CustomEndpoint(state.pi_provider), cx)
+                    .child(tr!("Cancel")),
+            )
+            .child(act(tr!("Connect"), Intent::ConnectEndpoint, cx).child(tr!("Connect")))
+            .child(quiet(state.vault_notice.clone().unwrap_or_default())),
+    )
+}
+
 fn accounts_tab(
     state: &PageState,
     shell: &Shell,
@@ -726,34 +757,7 @@ fn accounts_tab(
     }
     if board.starting.is_none() {
         if state.custom_endpoint && !board.remote {
-            body.push(section(
-                state.pi_provider.unwrap_or(tr!("Custom API")),
-                super::card()
-                    .when(state.pi_provider.is_none(), |card| {
-                        card.child(super::field(tr!("Base URL"), &shell.forms.base))
-                    })
-                    .when(state.pi_provider.is_some(), |mut card| {
-                        for provider in ["OpenRouter", "Grok", "Kimi Code"] {
-                            if state.pi_provider != Some(provider) {
-                                card = card.child(
-                                    act(provider, Intent::CustomEndpoint(Some(provider)), cx)
-                                        .child(provider),
-                                );
-                            }
-                        }
-                        card
-                    })
-                    .child(super::field(tr!("API key"), &shell.forms.api_key))
-                    .when(state.pi_provider.is_none(), |card| {
-                        card.child(quiet(tr!("Leave key blank to reuse the key for this URL.")))
-                    })
-                    .child(
-                        act(tr!("Cancel"), Intent::CustomEndpoint(state.pi_provider), cx)
-                            .child(tr!("Cancel")),
-                    )
-                    .child(act(tr!("Connect"), Intent::ConnectEndpoint, cx).child(tr!("Connect")))
-                    .child(quiet(state.vault_notice.clone().unwrap_or_default())),
-            ));
+            body.push(connection_form(state, shell, cx));
         }
         body.extend(
             board

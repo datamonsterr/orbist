@@ -1908,7 +1908,6 @@ pub(crate) async fn proxy(directory: &Path) -> io::Result<()> {
             tokio::time::sleep(Duration::from_millis(100)).await;
             break;
         }
-        // Reject private operations before serialization or offline queueing.
         if !allowed(Role::Worker, &request) {
             reply
                 .send(LocalReply::Refused {

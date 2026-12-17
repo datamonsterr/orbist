@@ -502,6 +502,9 @@ fn summary(tail: &str, fallback: &str) -> String {
     if tail.contains("OAuth error: Invalid code") {
         return "Invalid code".into();
     }
+    if tail.contains("access_denied") {
+        return "access_denied".into();
+    }
     fallback.to_owned()
 }
 

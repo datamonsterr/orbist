@@ -541,7 +541,6 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
             state.account_edit = None;
             state.settings_error = None;
         }
-        Intent::SaveAccount => {}
         Intent::Account(id, change) => sources.change_account(id, *change),
         Intent::RoutingMode(..)
         | Intent::Model(..)
@@ -587,6 +586,7 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         | Intent::PreviewRule(_)
         | Intent::SaveRule(_)
         | Intent::TurnOn(_)
+        | Intent::SaveAccount
         | Intent::ConnectEndpoint
         | Intent::CopySecret(_)
         | Intent::ReadCode(..)

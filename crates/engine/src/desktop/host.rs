@@ -500,6 +500,9 @@ fn release(home: &mut Coordinator, setup: Setup<'_>, task: &str) -> Result<(), R
 }
 
 fn register_logins(home: &mut Coordinator, installed: &[Harness]) -> Result<(), ReplicaError> {
+    orbist_trace::skip!(
+        "Routine login discovery during recovery and run preparation contains private account labels"
+    );
     let held = accounts(home)?;
     for (harness, provider) in NATIVE {
         let managed: Vec<_> = held
@@ -1180,6 +1183,29 @@ fn apply_route_model(
     Ok(model)
 }
 
+fn task_login(home: &mut Coordinator, task: &work::Task) -> Result<String, ReplicaError> {
+    orbist_trace::skip!("The launch records the selected login without tracing project bindings");
+    let project = match task.target {
+        NavigationTarget::Global => "global".to_owned(),
+        NavigationTarget::Project(id) => id.0.to_string(),
+    };
+    execution::set_task_project(&mut Journal(home), &task.id.0, &project)?;
+    let mut mode = login_mode(home, &task.target.conversation().0)?;
+    if mode == "Auto" {
+        if let Some(binding) =
+            execution::role_binding(&Journal(home), &format!("{project}/first-mate"))?
+        {
+            mode = format!("Pinned:{}", binding.account);
+        } else if let Some(default) = accounts(home)?
+            .into_iter()
+            .find(|a| a.first_mate && !a.paused)
+        {
+            mode = format!("Pinned:{}", default.sign_in.identity);
+        }
+    }
+    Ok(mode)
+}
+
 fn prepare(
     home: &mut Coordinator,
     setup: Setup<'_>,
@@ -1202,24 +1228,7 @@ fn prepare(
         return Ok(None);
     }
     let prompt = task_prompt(home, &task)?;
-    let project = match task.target {
-        NavigationTarget::Global => "global".to_owned(),
-        NavigationTarget::Project(id) => id.0.to_string(),
-    };
-    execution::set_task_project(&mut Journal(home), &run.task, &project)?;
-    let mut mode = login_mode(home, &task.target.conversation().0)?;
-    if mode == "Auto" {
-        if let Some(binding) =
-            execution::role_binding(&Journal(home), &format!("{project}/first-mate"))?
-        {
-            mode = format!("Pinned:{}", binding.account);
-        } else if let Some(default) = accounts(home)?
-            .into_iter()
-            .find(|a| a.first_mate && !a.paused)
-        {
-            mode = format!("Pinned:{}", default.sign_in.identity);
-        }
-    }
+    let mode = task_login(home, &task)?;
     let Some((launch, decision)) = route_launch(home, setup, &run, &mode)? else {
         return Ok(None);
     };

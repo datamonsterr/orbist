@@ -1,6 +1,6 @@
 use std::{
     fs,
-    path::{Path, PathBuf},
+    path::PathBuf,
     thread,
     time::{Duration, Instant},
 };
@@ -256,7 +256,7 @@ fn cancel_stops_the_cli_and_removes_its_home() {
     }
     #[cfg(target_os = "linux")]
     assert!(
-        !Path::new(&format!("/proc/{}", pid.trim())).exists(),
+        !std::path::Path::new(&format!("/proc/{}", pid.trim())).exists(),
         "the CLI was stopped"
     );
     drop(pid);
@@ -448,6 +448,10 @@ fn login_output_never_forwards_failure_text_or_bearer_links() {
     let progress = progress.lock().unwrap();
     assert!(progress.url.is_none());
     assert_eq!(super::summary(&progress.tail, "Failed"), "Failed");
+    assert_eq!(
+        super::summary("access_denied: planted-token", "Failed"),
+        "access_denied"
+    );
 }
 
 #[test]

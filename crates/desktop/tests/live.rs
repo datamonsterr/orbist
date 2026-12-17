@@ -1640,7 +1640,7 @@ esac
     assert_eq!(shell.read_with(cx, Shell::composer_text), "");
     live.seed(|home| {
         orbist_engine::execution::reset_allowance(&mut desktop::Journal(home), "claude-1", 2)
-            .expect("fresh allowance")
+            .expect("fresh allowance");
     });
     live.admit_shared_run("claude-1", "alpha", "run-1")
         .expect("first workspace");

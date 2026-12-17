@@ -488,20 +488,7 @@ impl Service {
         }
         let recorded = match report {
             Report::Authorize(task, answer) => {
-                let permitted = authority.and_then(|()| {
-                    let run = desktop::runs(home)
-                        .map_err(|_| Refusal::Revoked)?
-                        .into_iter()
-                        .find(|r| r.task == task)
-                        .ok_or(Refusal::Revoked)?;
-                    if execution::in_scope(&desktop::Journal(home), &run.account, &task)
-                        .unwrap_or(false)
-                    {
-                        Ok(())
-                    } else {
-                        Err(Refusal::Revoked)
-                    }
-                });
+                let permitted = authority.and_then(|()| authorize_spawn(home, &task));
                 answer.send(permitted).ok();
                 return;
             }
@@ -642,20 +629,7 @@ impl Service {
         }
         let answered = match request {
             LocalRequest::StartAccountSignIn { provider, device } => {
-                let wake = self.sign_in_wake();
-                self.sign_ins
-                    .start(
-                        home,
-                        &self.data,
-                        &self.programs,
-                        &provider,
-                        (device, &caller.name),
-                        wake,
-                    )
-                    .map_or_else(
-                        |error| refused(&error),
-                        |session| LocalReply::Output(json!({ "session": session })),
-                    )
+                self.start_account_login(home, &provider, device, &caller.name)
             }
             LocalRequest::SteerRun { .. } => refused(&"Steering needs a delivery key"),
             LocalRequest::System1Hook { event } if event.harness == "mcp" => self
@@ -885,6 +859,30 @@ impl Service {
         (reply, changes)
     }
 
+    fn start_account_login(
+        &mut self,
+        home: &mut Coordinator,
+        provider: &str,
+        device: bool,
+        owner: &str,
+    ) -> LocalReply {
+        orbist_trace::skip!("SignIns records the start without caller identity or credentials");
+        let wake = self.sign_in_wake();
+        self.sign_ins
+            .start(
+                home,
+                &self.data,
+                &self.programs,
+                provider,
+                (device, owner),
+                wake,
+            )
+            .map_or_else(
+                |error| refused(&error),
+                |session| LocalReply::Output(json!({ "session": session })),
+            )
+    }
+
     fn sign_in_wake(&self) -> crate::account_sign_in::Wake {
         orbist_trace::skip!("The service records sign-in results when handling reports");
         let reports = self.reports.clone();
@@ -976,20 +974,7 @@ impl Service {
             }
             LocalRequest::RefreshQuota => self.refresh_quota(home),
             LocalRequest::StartAccountSignIn { provider, device } => {
-                let wake = self.sign_in_wake();
-                self.sign_ins
-                    .start(
-                        home,
-                        &self.data,
-                        &self.programs,
-                        &provider,
-                        (device, "owner"),
-                        wake,
-                    )
-                    .map_or_else(
-                        |error| refused(&error),
-                        |session| LocalReply::Output(json!({ "session": session })),
-                    )
+                self.start_account_login(home, &provider, device, "owner")
             }
             LocalRequest::AccountSignInCode { session, code } => {
                 done(self.sign_ins.code(&session, &code))
@@ -1083,6 +1068,19 @@ impl Service {
             None => done(desktop::decide_waiting(home, &approval, allow).map(drop)),
         }
     }
+}
+
+fn authorize_spawn(home: &mut Coordinator, task: &str) -> Result<(), Refusal> {
+    orbist_trace::skip!("Recheck project scope just before launch without exposing the login");
+    let run = desktop::runs(home)
+        .map_err(|_| Refusal::Revoked)?
+        .into_iter()
+        .find(|r| r.task == task)
+        .ok_or(Refusal::Revoked)?;
+    execution::in_scope(&desktop::Journal(home), &run.account, task)
+        .unwrap_or(false)
+        .then_some(())
+        .ok_or(Refusal::Revoked)
 }
 
 fn adopt_selection(home: &mut Coordinator) -> Result<(), String> {

@@ -288,7 +288,7 @@ impl Home {
             workspace: workspace.into(),
             run: run.into(),
         })? {
-            LocalReply::Done => {
+            orbist_protocol::LocalReply::Done => {
                 self.settle();
                 Ok(())
             }

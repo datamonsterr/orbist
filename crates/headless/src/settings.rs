@@ -473,6 +473,29 @@ pub(crate) fn answer(
         LocalRequest::ChangeDeviceAddress { node, address } => {
             change_device_address(home, &node, &address)
         }
+        LocalRequest::EnableIntegration { name, enabled } => {
+            work::enable_integration(home, &name, enabled).map_err(text)
+        }
+        LocalRequest::EnableAction {
+            name,
+            action,
+            enabled,
+        } => work::enable_action(home, &name, &action, enabled).map_err(text),
+        LocalRequest::RemoveIntegration { name } => {
+            desktop::remove_integration(home, &name).map_err(text)
+        }
+        LocalRequest::Fleet(action) => desktop::fleet::apply(home, &action, crate::view::millis()),
+        other => return account_request(home, data, other),
+    };
+    done.map_or_else(
+        |reason| LocalReply::Refused { reason },
+        |()| LocalReply::Done,
+    )
+}
+
+fn account_request(home: &mut Coordinator, data: &Path, request: LocalRequest) -> LocalReply {
+    orbist_trace::skip!("Credential and account request payloads stay out of the trace");
+    let done = match request {
         LocalRequest::StoreCredential { name, value } => {
             crate::credentials::store(home, data, name, value.0)
         }
@@ -506,24 +529,71 @@ pub(crate) fn answer(
             };
             desktop::change_account(home, &identity, change).map_err(text)
         }
-        LocalRequest::EnableIntegration { name, enabled } => {
-            work::enable_integration(home, &name, enabled).map_err(text)
-        }
-        LocalRequest::EnableAction {
-            name,
-            action,
-            enabled,
-        } => work::enable_action(home, &name, &action, enabled).map_err(text),
-        LocalRequest::RemoveIntegration { name } => {
-            desktop::remove_integration(home, &name).map_err(text)
-        }
-        LocalRequest::Fleet(action) => desktop::fleet::apply(home, &action, crate::view::millis()),
         other => return work_request(home, data, other),
     };
     done.map_or_else(
         |reason| LocalReply::Refused { reason },
         |()| LocalReply::Done,
     )
+}
+
+fn bind_account(
+    journal: &mut Journal<'_>,
+    account: &execution::SignIn,
+    project: &str,
+    role: &str,
+) -> Outcome {
+    orbist_trace::skip!("The settings handler records the role selection without account details");
+    let model = execution::pool_account(journal, &account.identity)
+        .map_err(text)?
+        .metrics
+        .remove("model")
+        .unwrap_or_default();
+    execution::bind_role(
+        journal,
+        &format!("{project}/{role}"),
+        &execution::RoleBinding {
+            driver: format!("{:?}", account.harness).to_ascii_lowercase(),
+            account: account.identity.clone(),
+            model,
+        },
+    )
+    .map_err(text)
+}
+
+fn validate_workspaces(list: &[&str]) -> Outcome {
+    orbist_trace::skip!("Validate private workspace identifiers before sharing");
+    if list.len() < 2
+        || list.iter().any(|s| {
+            s.is_empty()
+                || !s
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+        })
+        || list.iter().all(|s| *s == list[0])
+    {
+        return Err("Enter at least two different workspace IDs".into());
+    }
+    Ok(())
+}
+
+fn validate_model(journal: &Journal<'_>, account: &execution::SignIn, value: &str) -> Outcome {
+    orbist_trace::skip!("Check the configured model against the reviewed endpoint listing");
+    if !value
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b"-_/.:".contains(&b))
+        || value.starts_with('-')
+    {
+        return Err("Enter a model ID".into());
+    }
+    if account.method == execution::Method::CustomEndpoint
+        && execution::account_models(journal, &account.identity)
+            .map_err(text)?
+            .is_some_and(|models| !models.iter().any(|m| m == value))
+    {
+        return Err("Choose a model listed by this endpoint".into());
+    }
+    Ok(())
 }
 
 fn configure_account(
@@ -568,20 +638,7 @@ fn configure_account(
             ("label", value.to_owned())
         }
         Field::Model => {
-            if !value
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"-_/.:".contains(&b))
-                || value.starts_with('-')
-            {
-                return Err("Enter a model ID".into());
-            }
-            if account.sign_in.method == execution::Method::CustomEndpoint
-                && execution::account_models(&journal, id)
-                    .map_err(text)?
-                    .is_some_and(|models| !models.iter().any(|m| m == value))
-            {
-                return Err("Choose a model listed by this endpoint".into());
-            }
+            validate_model(&journal, &account.sign_in, value)?;
             ("model", value.into())
         }
         Field::Price => {
@@ -605,35 +662,11 @@ fn configure_account(
             } else {
                 "crewmate"
             };
-            let model = execution::pool_account(&journal, id)
-                .map_err(text)?
-                .metrics
-                .remove("model")
-                .unwrap_or_default();
-            execution::bind_role(
-                &mut journal,
-                &format!("{value}/{role}"),
-                &execution::RoleBinding {
-                    driver: format!("{:?}", account.sign_in.harness).to_ascii_lowercase(),
-                    account: id.into(),
-                    model,
-                },
-            )
-            .map_err(text)?;
+            bind_account(&mut journal, &account.sign_in, value, role)?;
             (role, value.into())
         }
         Field::Share => {
-            if list.len() < 2
-                || list.iter().any(|s| {
-                    s.is_empty()
-                        || !s
-                            .bytes()
-                            .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
-                })
-                || list.iter().all(|s| s == &list[0])
-            {
-                return Err("Enter at least two different workspace IDs".into());
-            }
+            validate_workspaces(&list)?;
             ("workspaces", list.join(","))
         }
         Field::Reserve | Field::Cooldown => {

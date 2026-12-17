@@ -185,6 +185,41 @@ impl Home {
         report(desktop::accounts(&self.coordinator()), "list the accounts")
     }
 
+    fn account_summary(&self, login: &execution::SignIn) -> String {
+        use std::fmt::Write as _;
+        orbist_trace::skip!("Read-only settings projection contains workspace and model labels");
+        let settings = report(
+            execution::pool_account(&desktop::Journal(&mut self.coordinator()), &login.identity),
+            "read account settings",
+        )
+        .metrics;
+
+        let mut summary = match login.method {
+            execution::Method::Subscription => tr!("Subscription"),
+            execution::Method::Key => tr!("Key"),
+            execution::Method::CustomEndpoint => tr!("Custom endpoint"),
+        }
+        .to_owned();
+        for (key, value) in settings {
+            if matches!(
+                key.as_str(),
+                "budget"
+                    | "price"
+                    | "cap"
+                    | "reserve"
+                    | "cooldown"
+                    | "projects"
+                    | "first-mate"
+                    | "crewmate"
+                    | "workspaces"
+                    | "model"
+            ) {
+                write!(summary, " · {key} {value}").ok();
+            }
+        }
+        summary
+    }
+
     fn slots(&self) -> Vec<desktop::Slot> {
         report(desktop::slots(&self.coordinator()), "list the models")
     }
@@ -1930,33 +1965,6 @@ impl IntelligenceSource for Home {
             accounts: accounts
                 .into_iter()
                 .map(|account| {
-                    let settings = report(
-                        execution::pool_account(
-                            &desktop::Journal(&mut self.coordinator()),
-                            &account.sign_in.identity,
-                        ),
-                        "read account settings",
-                    )
-                    .metrics;
-                    let summary = settings
-                        .iter()
-                        .filter(|(key, _)| {
-                            matches!(
-                                key.as_str(),
-                                "budget"
-                                    | "price"
-                                    | "cap"
-                                    | "reserve"
-                                    | "cooldown"
-                                    | "projects"
-                                    | "first-mate"
-                                    | "crewmate"
-                                    | "workspaces"
-                                    | "model"
-                            )
-                        })
-                        .map(|(k, v)| format!(" · {k} {v}"))
-                        .collect::<String>();
                     let meter = self.meter(&account.sign_in.identity);
                     let standing = meter.standing;
                     latest = latest.max(standing.and_then(|value| value.read_at));
@@ -1964,13 +1972,7 @@ impl IntelligenceSource for Home {
                     Account {
                         provider: format!("{:?}", account.sign_in.harness),
                         name: account.label,
-                        method: match account.sign_in.method {
-                            execution::Method::Subscription => tr!("Subscription"),
-                            execution::Method::Key => tr!("Key"),
-                            execution::Method::CustomEndpoint => tr!("Custom endpoint"),
-                        }
-                        .to_owned()
-                            + &summary,
+                        method: self.account_summary(&account.sign_in),
                         version: account.cli_version.unwrap_or_default(),
                         holder: account.holder,
                         first_mate: account.first_mate,

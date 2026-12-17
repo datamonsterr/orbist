@@ -42,6 +42,7 @@ pub fn desktop_key(directory: &Path) -> io::Result<String> {
     remote::fingerprint(directory)
 }
 
+#[must_use]
 pub fn linked_to(directory: &Path, host: &Path) -> bool {
     orbist_trace::skip!("Compare pinned host identity without logging device keys");
     remote::saved_routes(directory)

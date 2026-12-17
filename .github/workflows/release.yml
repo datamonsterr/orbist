@@ -144,6 +144,9 @@ jobs:
       - run: cargo test --locked -p xtask --test n08_installers
         env:
           ORBIST_INSTALLER_MIRROR: ${{ vars.ORBIST_INSTALLER_MIRROR }}
+      - name: Install the Metal toolchain
+        if: matrix.os == 'macos'
+        run: xcrun -f metal > /dev/null 2>&1 || xcodebuild -downloadComponent MetalToolchain
       - if: matrix.os == 'macos'
         run: cargo build --release --locked -p orbist-headless
       - run: cargo build --release --locked -p orbist-desktop

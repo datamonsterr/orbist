@@ -1,13 +1,30 @@
 name: Pinned Rust toolchain
 description: Cache the pinned compiler and components independently of compiled dependencies.
 inputs:
+  persistent:
+    description: Use the local Linux runner user's private Rust installation instead of Actions caches
+    default: 'false'
   targets:
     description: Optional additional compilation target
     default: ''
 runs:
   using: composite
   steps:
+    - name: Bootstrap pinned Rust in the runner account
+      if: inputs.persistent == 'true'
+      shell: bash
+      run: |
+        export CARGO_HOME="$HOME/.local/share/orbist/cargo"
+        export RUSTUP_HOME="$HOME/.local/share/orbist/rustup"
+        if [[ ! -x $CARGO_HOME/bin/rustup ]]; then
+          python3 "$GITHUB_ACTION_PATH/bootstrap.py"
+        fi
+        echo "CARGO_HOME=$CARGO_HOME" >> "$GITHUB_ENV"
+        echo "RUSTUP_HOME=$RUSTUP_HOME" >> "$GITHUB_ENV"
+        echo "$CARGO_HOME/bin" >> "$GITHUB_PATH"
+        "$CARGO_HOME/bin/rustc" -Vv
     - id: pin
+      if: inputs.persistent != 'true'
       shell: bash
       run: |
         version=$(sed -n 's/^channel = "\([0-9.]*\)"$/\1/p' rust-toolchain.toml)
@@ -17,17 +34,19 @@ runs:
         echo "path=$home/toolchains/$version-*" >> "$GITHUB_OUTPUT"
     - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       id: cache
+      if: inputs.persistent != 'true'
       with:
         key: rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ inputs.targets }}
         path: ${{ steps.pin.outputs.path }}
     - shell: bash
+      if: inputs.persistent != 'true'
       env:
         TARGET: ${{ inputs.targets }}
       run: |
         rustc -Vv
         if [[ -n $TARGET ]]; then rustup target add "$TARGET"; fi
     - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      if: (github.ref == 'refs/heads/main' || github.head_ref == 'datamonsterr/ci-under-5m') && steps.cache.outputs.cache-hit != 'true'
+      if: inputs.persistent != 'true' && (github.ref == 'refs/heads/main' || github.head_ref == 'datamonsterr/ci-under-5m') && steps.cache.outputs.cache-hit != 'true'
       with:
         key: rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ inputs.targets }}
         path: ${{ steps.pin.outputs.path }}

@@ -26,7 +26,7 @@ concurrency:
 
 jobs:
   scope:
-    runs-on: &linux ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.ORBIST_RUNNER_LINUX || 'ubuntu-24.04' }}
+    runs-on: &linux ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && github.event_name != 'workflow_dispatch' && github.ref_type != 'tag' && vars.ORBIST_RUNNER_LINUX == 'dat-1' && 'dat-1' || 'ubuntu-24.04' }}
     timeout-minutes: 15
     outputs:
       suites: ${{ steps.scope.outputs.suites }}
@@ -38,20 +38,32 @@ jobs:
       run_journeys: ${{ steps.scope.outputs.run_journeys }}
       run_release: ${{ steps.scope.outputs.run_release }}
     steps:
+      - &prerequisites
+        name: Check local runner tools
+        if: runner.environment == 'self-hosted'
+        shell: bash
+        run: |
+          for tool in python3 git curl; do
+            command -v "$tool" >/dev/null || { echo "::error::Missing $tool on $RUNNER_NAME"; exit 1; }
+          done
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # The recorded PR base can lag a moved main, so the merge commit's parents may not include it.
           fetch-depth: ${{ github.event_name == 'pull_request' && '0' || 1 }}
+          clean: true
           persist-credentials: false
 
       - uses: ./.github/actions/rust-toolchain
+        with:
+          persistent: ${{ runner.environment == 'self-hosted' }}
 
       - name: Validate inventory and select affected suites
         id: scope
         run: python3 scripts/ci_tests.py --scope >> "$GITHUB_OUTPUT"
 
   lint:
-    runs-on: &linux-large ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.ORBIST_RUNNER_LINUX_LARGE || 'blacksmith-16vcpu-ubuntu-2404') || 'ubuntu-24.04' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -88,7 +100,7 @@ jobs:
   linux:
     needs: scope
     if: needs.scope.outputs.run_linux == 'true'
-    runs-on: *linux-large
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
       fail-fast: false
@@ -144,7 +156,7 @@ jobs:
   platform:
     needs: scope
     if: needs.scope.outputs.run_platform == 'true'
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (matrix.os == 'macos-15' && 'blacksmith-12vcpu-macos-15' || 'blacksmith-16vcpu-windows-2025') || matrix.os }}
+    runs-on: ${{ matrix.os == 'macos-15' && 'macos-15' || 'windows-2025' }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -158,7 +170,7 @@ jobs:
   windows-desktop:
     needs: scope
     if: needs.scope.outputs.run_windows == 'true'
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'blacksmith-16vcpu-windows-2025' || 'windows-2025' }}
+    runs-on: windows-2025
     timeout-minutes: 60
     env:
       AWS_LC_SYS_PREBUILT_NASM: '1'
@@ -186,7 +198,7 @@ jobs:
   release-build:
     needs: scope
     if: needs.scope.outputs.run_release == 'true'
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.ORBIST_RUNNER_LINUX_LARGE || (needs.scope.outputs.run_journeys == 'true' && 'blacksmith-16vcpu-ubuntu-2404')) || 'ubuntu-24.04' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -244,7 +256,7 @@ jobs:
   release-boundary:
     needs: [scope, release-build]
     if: needs.scope.outputs.run_release == 'true'
-    runs-on: *linux-large
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -281,7 +293,7 @@ jobs:
   model-sweep:
     needs: scope
     if: needs.scope.outputs.run_model == 'true'
-    runs-on: *linux-large
+    runs-on: ${{ matrix.first == 'two_machines' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.ORBIST_RUNNER_DAT_HOME == 'dat-home' && 'dat-home' || 'ubuntu-24.04' }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -292,11 +304,27 @@ jobs:
           - first: two_data_voters_and_a_witness
             second: equal_generation_claimants
     steps:
+      - *prerequisites
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          clean: true
           persist-credentials: false
 
+      - uses: ./.github/actions/rust-toolchain
+        if: runner.environment == 'self-hosted'
+        with:
+          persistent: 'true'
+
+      - name: Keep model builds outside the checkout
+        if: runner.environment == 'self-hosted'
+        run: |
+          for tool in gcc pkg-config; do
+            command -v "$tool" >/dev/null || { echo "::error::Missing $tool on $RUNNER_NAME"; exit 1; }
+          done
+          echo "CARGO_TARGET_DIR=$HOME/.cache/orbist/model" >> "$GITHUB_ENV"
+
       - uses: ./.github/actions/ci-rust-cache
+        if: runner.environment == 'github-hosted'
         with:
           family: model
           save-if: ${{ (github.ref == 'refs/heads/main' || github.head_ref == 'datamonsterr/ci-under-5m') && matrix.first == 'three_data_voters' }}

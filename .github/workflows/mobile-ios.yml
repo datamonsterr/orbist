@@ -225,7 +225,7 @@ jobs:
           SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
         run: scripts/test-ios-workspace
       - name: Exclude simulator results and indexes
-        if: &save-simulator github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.derived.outputs.cache-hit != 'true'
+        if: &save-simulator ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.head_ref == 'datamonsterr/ci-under-5m') && steps.derived.outputs.cache-hit != 'true'
         working-directory: ${{ runner.temp }}/DerivedData-simulator-tests
         run: rm -rf Index.noindex Logs
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9

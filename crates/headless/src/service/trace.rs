@@ -79,6 +79,7 @@ macro_rules! operation_only {
             | Request::ChangeAccount { .. }
             | Request::RefreshQuota
             | Request::StartAccountSignIn { .. }
+            | Request::Browser { .. }
             | Request::AccountSignInCode { .. }
             | Request::CancelAccountSignIn { .. }
             | Request::StartForgeSignIn { .. }

@@ -31,6 +31,7 @@ use crate::{
     view::{self, EARLIER_PRINCIPAL, PRINCIPAL},
 };
 
+mod browser;
 pub mod cloud;
 mod steering;
 pub(crate) mod trace;
@@ -116,6 +117,7 @@ pub(crate) struct Service {
     quota_refreshing: bool,
     recovery: view::Recovery,
     cloud: cloud::Runtime,
+    browsers: browser::Sessions,
     sign_ins: crate::account_sign_in::SignIns,
     forges: crate::account_sign_in::forge::Forges,
 }
@@ -180,6 +182,7 @@ impl Service {
             quota_refreshing: false,
             recovery,
             cloud,
+            browsers: browser::Sessions::default(),
             sign_ins,
             forges: crate::account_sign_in::forge::Forges::default(),
         };
@@ -584,6 +587,19 @@ impl Service {
             return;
         }
         let answered = match request {
+            LocalRequest::Browser { task, action } => {
+                if self
+                    .views
+                    .borrow()
+                    .mates
+                    .iter()
+                    .any(|mate| mate.crew.iter().any(|crew| crew.task == task))
+                {
+                    self.browsers.handle(home, &self.data, task, action)
+                } else {
+                    refused(&"Unknown browser task")
+                }
+            }
             LocalRequest::SteerRun { .. } => refused(&"Steering needs a delivery key"),
             LocalRequest::System1Hook { event } if event.harness == "mcp" => self
                 .proxies
@@ -685,6 +701,7 @@ impl Service {
         if matches!(
             request,
             LocalRequest::Keyed { .. }
+                | LocalRequest::Browser { .. }
                 | LocalRequest::DecideDesktop { .. }
                 | LocalRequest::System1Hook { .. }
                 | LocalRequest::RequerySystem1 { .. }

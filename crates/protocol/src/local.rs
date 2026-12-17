@@ -12,6 +12,37 @@ use serde_json::Value;
 
 use crate::{Command, Role};
 
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BrowserAction {
+    Frame,
+    Grant(String),
+    Open(String),
+    Revoke(String),
+    Take,
+    Return,
+    Click(usize),
+    Input(String),
+    SignIn(String),
+    AgentInput(String),
+}
+
+impl std::fmt::Debug for BrowserAction {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        orbist_trace::skip!("Never format private page input or addresses");
+        f.write_str("BrowserAction")
+    }
+}
+
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BrowserFrame {
+    pub address: String,
+    pub text: String,
+    pub controls: Vec<String>,
+    pub grants: Vec<String>,
+    pub held: bool,
+    pub password: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DesktopRequest {
     pub id: String,
@@ -23,6 +54,10 @@ pub struct DesktopRequest {
 #[serde(tag = "type", content = "body", rename_all = "snake_case")]
 #[strum(serialize_all = "snake_case")]
 pub enum LocalRequest {
+    Browser {
+        task: String,
+        action: BrowserAction,
+    },
     Fleet(crate::fleet::Action),
     CloudStatus(Id),
     PlanCloud(Change<RouteChange>),

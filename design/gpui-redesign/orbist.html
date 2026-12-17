@@ -1068,6 +1068,26 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     const mate = project();
     modal(mate.name + " conversation", '<div class="stack">' + historyEntries(mate.history) + `<button class="button" type="button" data-action="compose">${icon("arrow")} Back to composer</button></div>`, { label: "First mate", wide: true });
   }
+  const browserTasks = new Map();
+  function openBrowser(key) {
+    const page = browserTasks.get(key) || {site:"", held:false, text:""};
+    browserTasks.set(key, page);
+    modal("Browser", `<div class="stack"><form id="grant" class="row"><input required type="url" aria-label="Site URL" value="${escape(page.site)}"><button class="button">Grant site</button></form>
+      ${page.site ? `<div class="row"><span class="grow mono">${escape(page.site)}</span><button class="button" id="take">${page.held ? "Return control":"Take control"}</button><button class="button" id="revoke">Revoke site</button></div><input id="page-input" aria-label="Page input" ${page.held?"":"disabled"}>` : ""}
+      </div>`, {label:key});
+    $("grant").onsubmit = event => {
+      event.preventDefault();
+      const url = new URL(event.target.elements[0].value);
+      if (["http:", "https:"].includes(url.protocol)) {
+        page.site = url.origin; page.text = ""; openBrowser(key);
+      }
+    };
+    if (!page.site) return;
+    $("take").onclick = () => { page.held = !page.held; openBrowser(key); };
+    $("revoke").onclick = () => { browserTasks.delete(key); openBrowser(key); };
+    $("page-input").value = page.text;
+    $("page-input").oninput = event => { page.text = event.target.value; };
+  }
   function openTask(key) {
     if (key === "ORB-24" && !state.decision) return openDecision();
     const item = task(key);
@@ -1084,8 +1104,9 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       ${state.runs[key] ? '<div id="run" class="stack"></div>' : ""}
       ${working ? '<form class="row" id="steer"><input aria-label="Message to crewmate" required pattern=".*\\S.*"><button class="button primary">Steer</button><output></output></form>' : ""}
       <details><summary>Placement and activity</summary><p class="muted small">${escape(item.machine)} · ${states[item.state]}. ${escape(item.note)}</p></details>
-      <div class="row"><button class="button primary" type="button" data-action="board">Open crew board ${icon("arrow")}</button></div>
+      <div class="row"><button class="button" id="task-browser">Browser</button><button class="button primary" type="button" data-action="board">Open crew board ${icon("arrow")}</button></div>
     </div>`, { label: key });
+    $("task-browser").onclick = () => openBrowser(key);
     if (working) $("steer").onsubmit = event => {
       event.preventDefault();
       const form = event.currentTarget;

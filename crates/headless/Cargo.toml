@@ -27,6 +27,8 @@ tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc
 clap = { version = "4", features = ["derive", "env"] }
 orbist-domain = { path = "../domain" }
 orbist-trace = { path = "../trace" }
+url = "2"
+orbist-policy = { path = "../policy" }
 orbist-engine = { path = "../engine" }
 orbist-fleet = { path = "../fleet" }
 orbist-net = { path = "../net" }

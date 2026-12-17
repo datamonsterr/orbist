@@ -614,11 +614,11 @@ fn live_kit_export_and_unlock_keeps_isolated_workspaces_locked(cx: &mut gpui::Te
 
     let sealed_acct =
         std::fs::read(path.join("personal-cloud/account-kit.sealed")).expect("sealed");
-    assert!(!sealed_acct.is_empty());
+    assert_ne!(sealed_acct, [] as [u8; 0]);
 
     runtime.login = Some(Box::new(provider_with(Issuer::Google, &[2, 3])));
 
-    let _service = Embedded::start_with_cloud(path, Programs::none(), runtime).expect("service");
+    let service = Embedded::start_with_cloud(path, Programs::none(), runtime).expect("service");
     let home = Home::connect(path, path).expect("home");
     home.settle();
 
@@ -659,7 +659,7 @@ fn live_kit_export_and_unlock_keeps_isolated_workspaces_locked(cx: &mut gpui::Te
     let locked_isolated = make_locked(isolated_ws, &iso_key, "iso", true);
     drop(shell);
     drop(home);
-    drop(_service);
+    drop(service);
 
     let mut rt2 = CloudRuntime::open(path).expect("rt2");
     rt2.locked_workspaces.insert(default_ws, locked_default);

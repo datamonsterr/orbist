@@ -21,13 +21,13 @@ use crate::flows::{
 };
 use crate::sources::{
     Account, AccountChange, Action, Amount, Appearance, AppearanceSource, AutomationSource, Call,
-    Day, DecisionTarget, Device, DeviceAction, DeviceBoard, DeviceSource, Identity, Integration,
-    IntegrationSource, IntelligenceBoard, IntelligenceSource, Level, ModelBoard, ModelSlot,
-    ModelSource, ModelSpend, ObserveSource, PanelEntry, PanelSource, PhoneInvite, Process,
-    ProjectChange, ProjectSettings, ProjectSource, REASONING, Rule, RuleChoice, RuleDraft, Runbook,
-    RunbookSource, Secret, SecretBoard, SecretSource, Server, Shortage, Standby, System1Config,
-    System1Snapshot, System1Usage, TailscaleState, TaskSpend, Tone, Trace, Turn, UsageBoard,
-    UsageSource, WorkShare, cycle_panel, default_panels, move_panel,
+    CostKind, Day, DecisionTarget, Device, DeviceAction, DeviceBoard, DeviceSource, Identity,
+    Integration, IntegrationSource, IntelligenceBoard, IntelligenceSource, Level, ModelBoard,
+    ModelSlot, ModelSource, ModelSpend, ObserveSource, PanelEntry, PanelSource, PhoneInvite,
+    Process, ProjectChange, ProjectSettings, ProjectSource, REASONING, Rule, RuleChoice, RuleDraft,
+    Runbook, RunbookSource, Secret, SecretBoard, SecretSource, Server, Shortage, Standby,
+    System1Config, System1Snapshot, System1Usage, TailscaleState, TaskSpend, Tone, Trace, Turn,
+    UsageBoard, UsageSource, WorkShare, cycle_panel, default_panels, move_panel,
 };
 
 const MATE_SLOT: &str = "mate";
@@ -1171,36 +1171,69 @@ const DAY: u64 = 86_400_000;
 #[derive(Clone, Copy, Default)]
 struct Used {
     tokens: u64,
-    money: Option<u64>,
+    reported_money: Option<u64>,
+    estimated_money: Option<u64>,
 }
 
 impl Used {
     fn of<'a>(spends: impl IntoIterator<Item = &'a desktop::Spend>) -> Self {
-        spends
-            .into_iter()
-            .fold(Self::default(), |used, spend| Self {
+        orbist_trace::skip!("Pure usage aggregation for display");
+        spends.into_iter().fold(Self::default(), |used, spend| {
+            let (reported_money, estimated_money) = match (spend.money, spend.cost_kind) {
+                (Some(money), Some(desktop::CostKind::Reported)) => (
+                    Some(
+                        used.reported_money
+                            .unwrap_or_default()
+                            .saturating_add(money),
+                    ),
+                    used.estimated_money,
+                ),
+                (Some(money), Some(desktop::CostKind::Estimated) | None) => (
+                    used.reported_money,
+                    Some(
+                        used.estimated_money
+                            .unwrap_or_default()
+                            .saturating_add(money),
+                    ),
+                ),
+                (None, _) => (used.reported_money, used.estimated_money),
+            };
+            Self {
                 tokens: used.tokens.saturating_add(spend.cost),
-                money: spend.money.map_or(used.money, |money| {
-                    Some(used.money.unwrap_or_default().saturating_add(money))
-                }),
-            })
+                reported_money,
+                estimated_money,
+            }
+        })
     }
 
     fn split(self, parts: u64) -> Self {
+        orbist_trace::skip!("Pure usage average helper for display");
         let parts = parts.max(1);
         Self {
             tokens: self.tokens / parts,
-            money: self.money.map(|money| money / parts),
+            reported_money: self.reported_money.map(|money| money / parts),
+            estimated_money: self.estimated_money.map(|money| money / parts),
         }
     }
 
     fn amount(self) -> Amount {
+        orbist_trace::skip!("Pure display formatting for usage amounts");
+        let (money, cost_kind) = match (self.reported_money, self.estimated_money) {
+            (Some(reported), None) => (Some(reported), CostKind::Reported),
+            (None, Some(estimated)) => (Some(estimated), CostKind::Estimated),
+            (Some(reported), Some(estimated)) => (
+                Some(reported.saturating_add(estimated)),
+                CostKind::Estimated,
+            ),
+            (None, None) => (None, CostKind::Unknown),
+        };
         Amount {
             tokens: self.tokens.to_string(),
-            cost: self.money.map_or_else(
+            cost: money.map_or_else(
                 || "—".to_owned(),
                 |micros| format!("${}.{:02}", micros / 1_000_000, micros % 1_000_000 / 10_000),
             ),
+            cost_kind,
         }
     }
 }

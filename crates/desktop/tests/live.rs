@@ -17,14 +17,15 @@ use orbist_desktop::live::{Home, LiveWorkspace, save_copy};
 use orbist_desktop::model::Workspace;
 use orbist_desktop::pages::SettingsTab;
 use orbist_desktop::sources::{
-    AutomationSource, DeviceSource, IntegrationSource, IntelligenceSource, ModelSource,
+    AutomationSource, CostKind, DeviceSource, IntegrationSource, IntelligenceSource, ModelSource,
     ObserveSource, ProjectSource, RunbookSource, SecretSource, UsageSource,
 };
 use orbist_desktop::ui::Shell;
 use orbist_domain::projects::{NavigationTarget, ProjectId};
 use orbist_engine::execution::{
     Authentication, CommandReader, Harness, Host, Method, Model, Probe, Programs, Scrubber,
-    connect, refresh_models, select_model, set_price, spend, spend_at, take_reading,
+    connect, refresh_models, select_model, set_price, spend, spend_at, spend_reported_at,
+    take_reading,
 };
 use orbist_engine::{desktop, work};
 use secrecy::SecretString;
@@ -1139,4 +1140,107 @@ done
     assert_eq!(board.accounts[0].used, Some(73));
     assert_eq!(board.accounts[0].expected, Some(60));
     assert!(board.accounts[0].behind());
+}
+
+#[gpui::test]
+fn usage_labels_reported_estimated_and_unknown_receipt_costs_separately(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let first = home(folder.path());
+    let day = 86_400_000;
+    let now = u64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("after 1970")
+            .as_millis(),
+    )
+    .expect("a time");
+    let today = now / day * day;
+    first.seed(move |engine| {
+        let journal = &mut desktop::Journal(engine);
+        spend_reported_at(journal, "pro", "reported-task", 500_000, 1_250_000, today)
+            .expect("reported charge");
+        set_price(journal, "priced", 4_000_000).expect("a price");
+        spend_at(journal, "priced", "estimated-task", 500_000, today).expect("estimated charge");
+        spend_at(journal, "free", "unpriced-task", 100_000, today).expect("unpriced charge");
+    });
+
+    let board = first.usage(30, 0);
+    assert_eq!(board.total.cost, "$3.25");
+    assert_eq!(board.total.cost_kind, CostKind::Estimated);
+
+    let (shell, cx) = window(cx, &first);
+    press(cx, "enter");
+    common::show_settings(&shell, cx, SettingsTab::Usage);
+    click(cx, "Show usage as: Cost");
+    assert_seen(
+        cx,
+        &[
+            "Spent: $3.25, estimated in 30 days",
+            "pro: $1.25, reported",
+            "priced: $2.00, estimated",
+            "free: —",
+            "reported-task: $1.25, reported",
+            "estimated-task: $2.00, estimated",
+            "unpriced-task: —",
+        ],
+    );
+    assert!(!common::seen(cx, "Spent: $3.25, reported in 30 days"));
+    assert!(!common::seen(cx, "pro: $1.25, estimated"));
+    assert!(!common::seen(cx, "priced: $2.00, reported"));
+    assert!(!common::seen(cx, "reported-task: $1.25, estimated"));
+    assert!(!common::seen(cx, "estimated-task: $2.00, reported"));
+    assert!(!common::seen(cx, "unpriced-task: —, reported"));
+    assert!(!common::seen(cx, "unpriced-task: —, estimated"));
+}
+
+#[gpui::test]
+fn usage_totals_stay_reported_when_all_receipts_are_provider_reported(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let first = home(folder.path());
+    let day = 86_400_000;
+    let now = u64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("after 1970")
+            .as_millis(),
+    )
+    .expect("a time");
+    let today = now / day * day;
+    first.seed(move |engine| {
+        let journal = &mut desktop::Journal(engine);
+        spend_reported_at(journal, "pro", "reported-one", 400_000, 1_250_000, today)
+            .expect("first reported charge");
+        spend_reported_at(journal, "pro", "reported-two", 200_000, 750_000, today)
+            .expect("second reported charge");
+    });
+
+    let board = first.usage(30, 0);
+    assert_eq!(board.total.cost, "$2.00");
+    assert_eq!(board.total.cost_kind, CostKind::Reported);
+    assert!(
+        board
+            .recent
+            .iter()
+            .all(|task| task.amount.cost_kind == CostKind::Reported)
+    );
+
+    let (shell, cx) = window(cx, &first);
+    press(cx, "enter");
+    common::show_settings(&shell, cx, SettingsTab::Usage);
+    click(cx, "Show usage as: Cost");
+    assert_seen(
+        cx,
+        &[
+            "Spent: $2.00, reported in 30 days",
+            "Per task: $1.00, reported",
+            "pro: $2.00, reported",
+            "reported-one: $1.25, reported",
+            "reported-two: $0.75, reported",
+        ],
+    );
+    assert!(!common::seen(cx, "Spent: $2.00, estimated in 30 days"));
+    assert!(!common::seen(cx, "Per task: $1.00, estimated"));
+    assert!(!common::seen(cx, "pro: $2.00, estimated"));
+    assert!(!common::seen(cx, "reported-one: $1.25, estimated"));
+    assert!(!common::seen(cx, "reported-two: $0.75, estimated"));
 }

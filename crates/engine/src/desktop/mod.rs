@@ -13,7 +13,8 @@ mod records;
 mod runner;
 
 pub use activity::{
-    DailyUsage, Member, Spend, Trace, jobs, members, remove_job, spends, traces, usage_by_day,
+    CostKind, DailyUsage, Member, Spend, Trace, jobs, members, remove_job, spends, traces,
+    usage_by_day,
 };
 pub use approvals::{
     Approval, Ruled, approve_proxy, decide_approval, decide_waiting, pending_approvals,

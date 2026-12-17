@@ -112,6 +112,26 @@ struct Ledger {
 pub(crate) struct Stamp {
     pub(crate) at: u64,
     pub(crate) money: Option<u64>,
+    #[serde(default)]
+    pub(crate) reported: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) estimated_money: Option<u64>,
+}
+
+impl Stamp {
+    pub(crate) fn reported_money(self) -> Option<u64> {
+        orbist_trace::skip!("Pure accessor for provider-reported receipt cost");
+        self.reported.then_some(self.money).flatten()
+    }
+
+    pub(crate) fn estimated_money(self) -> Option<u64> {
+        orbist_trace::skip!("Pure accessor for estimated receipt cost");
+        if self.reported {
+            None
+        } else {
+            self.estimated_money.or(self.money)
+        }
+    }
 }
 
 const PRICED_TOKENS: u64 = 1_000_000;
@@ -371,6 +391,9 @@ pub fn report_quota(
 }
 
 fn charge_once(ledger: &mut Ledger, charge: &str, amount: u64, at: u64) -> bool {
+    orbist_trace::skip!(
+        "Internal quota ledger helper; callers record quota.spend or usage.recorded"
+    );
     if ledger.charges.iter().any(|known| known == charge) {
         return false;
     }
@@ -379,7 +402,15 @@ fn charge_once(ledger: &mut Ledger, charge: &str, amount: u64, at: u64) -> bool 
     let money = ledger
         .price
         .map(|price| amount.saturating_mul(price) / PRICED_TOKENS);
-    ledger.stamps.insert(charge.to_owned(), Stamp { at, money });
+    ledger.stamps.insert(
+        charge.to_owned(),
+        Stamp {
+            at,
+            money,
+            reported: false,
+            estimated_money: None,
+        },
+    );
     ledger.unresolved.remove(charge);
     if let Some(sample) = &mut ledger.sample {
         sample.remaining = sample.remaining.saturating_sub(amount);
@@ -446,6 +477,38 @@ pub fn spend_at(
     Ok(())
 }
 
+pub fn spend_reported_at(
+    journal: &mut impl Durable,
+    account: &str,
+    charge: &str,
+    amount: u64,
+    usd_micros: u64,
+    at: u64,
+) -> Result<(), ReplicaError> {
+    let mut ledger = ledger(journal, account)?;
+    if charge_once(&mut ledger, charge, amount, at) {
+        ledger.stamps.insert(
+            charge.to_owned(),
+            Stamp {
+                at,
+                money: Some(usd_micros),
+                reported: true,
+                estimated_money: None,
+            },
+        );
+        store(journal, account, &ledger)?;
+        orbist_trace::event!(
+            "quota.spend",
+            "account": account,
+            "charge": charge,
+            "tokens": amount,
+            "reported_micros": usd_micros,
+            "remaining": ledger.sample.as_ref().map(|sample| sample.remaining),
+        );
+    }
+    Ok(())
+}
+
 pub fn record_usage(
     journal: &mut impl Durable,
     account: &str,
@@ -499,6 +562,19 @@ pub fn record_token_usage(
                 Stamp {
                     at,
                     money: Some(reported_pico / PICO_PER_MICRO),
+                    reported: true,
+                    estimated_money: None,
+                },
+            );
+        } else if let Some(estimated_pico) = event.estimated_cost_pico {
+            let existing_money = ledger.stamps.get(id).and_then(|stamp| stamp.money);
+            ledger.stamps.insert(
+                id.to_owned(),
+                Stamp {
+                    at,
+                    money: existing_money,
+                    reported: false,
+                    estimated_money: Some(estimated_pico / PICO_PER_MICRO),
                 },
             );
         }
@@ -554,6 +630,9 @@ pub fn record_system1(
     op: &Operation,
     receipt: &System1Receipt,
 ) -> Result<bool, ReplicaError> {
+    orbist_trace::skip!(
+        "Records System 1 usage receipts under the quota ledger; callers trace delivery"
+    );
     let valid =
         |s: &str| !s.trim().is_empty() && s.len() <= 256 && !s.chars().any(char::is_control);
     let identity = [
@@ -633,6 +712,8 @@ pub fn record_system1(
                 Stamp {
                     at: op.timestamp,
                     money: spend.usd_micros,
+                    reported: spend.usd_micros.is_some(),
+                    estimated_money: None,
                 },
             );
         } else if !ledger.charges.iter().any(|s| s == charge) {
@@ -746,8 +827,36 @@ mod tests {
             Some(25)
         );
         assert_eq!(
+            saved
+                .stamps
+                .get("eff-reported")
+                .and_then(|s| s.reported_money()),
+            Some(25)
+        );
+        assert_eq!(
+            saved
+                .stamps
+                .get("eff-reported")
+                .and_then(|s| s.estimated_money()),
+            None
+        );
+        assert_eq!(
             saved.stamps.get("eff-estimated").and_then(|s| s.money),
             None
+        );
+        assert_eq!(
+            saved
+                .stamps
+                .get("eff-estimated")
+                .and_then(|s| s.reported_money()),
+            None
+        );
+        assert_eq!(
+            saved
+                .stamps
+                .get("eff-estimated")
+                .and_then(|s| s.estimated_money()),
+            Some(40)
         );
         let split = token_breakdown(&reopened, "pro", "eff-reported")?.ok_or("missing split")?;
         assert_eq!(split.input_tokens, 500);
@@ -758,6 +867,22 @@ mod tests {
         assert_eq!(totals.cache_read_tokens, 700);
         assert_eq!(totals.cache_write_tokens, 150);
         assert_eq!(totals.total_tokens(), 1700);
+        Ok(())
+    }
+
+    #[test]
+    fn legacy_stamp_deserializes_as_estimated_without_reported_flag()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let legacy: Stamp = serde_json::from_str(r#"{"at":100,"money":2000000}"#)?;
+        assert_eq!(legacy.at, 100);
+        assert_eq!(legacy.money, Some(2_000_000));
+        assert!(!legacy.reported);
+        assert_eq!(legacy.reported_money(), None);
+        assert_eq!(legacy.estimated_money(), Some(2_000_000));
+
+        let unpriced: Stamp = serde_json::from_str(r#"{"at":200,"money":null}"#)?;
+        assert_eq!(unpriced.reported_money(), None);
+        assert_eq!(unpriced.estimated_money(), None);
         Ok(())
     }
 }

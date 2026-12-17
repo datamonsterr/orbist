@@ -10,7 +10,7 @@ use super::{Head, act, card, divided, dropdown, link, row, section, segmented};
 use crate::cues::Cue;
 use crate::model::Provider;
 use crate::pages::{Intent, PageState, UsageView};
-use crate::sources::{PERIODS, Shortage, TaskSpend, Tone, UsageBoard};
+use crate::sources::{Amount, CostKind, PERIODS, Shortage, TaskSpend, Tone, UsageBoard};
 use crate::theme;
 
 fn part(share: u8) -> gpui::DefiniteLength {
@@ -30,12 +30,30 @@ fn agent(provider: &str) -> AnyElement {
         .into_any_element()
 }
 
+fn cost_tag(kind: CostKind) -> Option<&'static str> {
+    orbist_trace::skip!("Pure label lookup for reported vs estimated cost");
+    match kind {
+        CostKind::Reported => Some(tr!("reported")),
+        CostKind::Estimated => Some(tr!("estimated")),
+        CostKind::Unknown => None,
+    }
+}
+
+fn dollar_label(amount: &Amount) -> String {
+    orbist_trace::skip!("Pure display formatter for a dollar cost with provenance");
+    match cost_tag(amount.cost_kind) {
+        Some(tag) => tr!("{value}, {tag}", value = amount.cost, tag = tag),
+        None => amount.cost.clone(),
+    }
+}
+
 fn controls(
     shell: &Shell,
     state: &PageState,
     board: &UsageBoard,
     cx: &mut Context<Shell>,
 ) -> AnyElement {
+    orbist_trace::skip!("Render-only usage controls bar");
     let labelled = |name: &str, body: AnyElement| {
         div()
             .flex()
@@ -48,7 +66,7 @@ fn controls(
         tr!("Show usage as"),
         vec![
             (tr!("Tokens").to_owned(), Intent::ShowCost(false)),
-            (tr!("Estimated $").to_owned(), Intent::ShowCost(true)),
+            (tr!("Cost").to_owned(), Intent::ShowCost(true)),
         ],
         usize::from(state.usage.dollars),
         cx,
@@ -104,10 +122,11 @@ fn controls(
 }
 
 fn totals(board: &UsageBoard, view: UsageView) -> AnyElement {
+    orbist_trace::skip!("Render-only usage totals card");
     let total = if view.dollars {
         tr!(
             "Spent: {a0} in {a1} days",
-            a0 = board.total.cost,
+            a0 = dollar_label(&board.total),
             a1 = board.days
         )
     } else {
@@ -117,27 +136,31 @@ fn totals(board: &UsageBoard, view: UsageView) -> AnyElement {
             a1 = board.days
         )
     };
+    let per_day_spoken = if view.dollars {
+        tr!("Per day: {a0}", a0 = dollar_label(&board.per_day))
+    } else {
+        tr!("Per day: {a0}", a0 = board.per_day.tokens)
+    };
+    let per_task_spoken = if view.dollars {
+        tr!("Per task: {a0}", a0 = dollar_label(&board.per_task))
+    } else {
+        tr!("Per task: {a0}", a0 = board.per_task.tokens)
+    };
     let figures = [
-        (tr!("Total"), total, board.total.shown(view.dollars)),
-        (
-            tr!("Per day"),
-            tr!("Per day: {a0}", a0 = board.per_day.shown(view.dollars)),
-            board.per_day.shown(view.dollars),
-        ),
-        (
-            tr!("Per task"),
-            tr!("Per task: {a0}", a0 = board.per_task.shown(view.dollars)),
-            board.per_task.shown(view.dollars),
-        ),
+        (tr!("Total"), total, &board.total),
+        (tr!("Per day"), per_day_spoken, &board.per_day),
+        (tr!("Per task"), per_task_spoken, &board.per_task),
     ]
-    .map(|(name, spoken, value)| {
+    .map(|(name, spoken, amount)| {
+        let tag = view.dollars.then(|| cost_tag(amount.cost_kind)).flatten();
         control(SharedString::from(spoken.clone()), Role::Group, spoken)
             .flex_1()
             .flex()
             .flex_col()
             .gap(px(8.0))
             .child(heading(name))
-            .child(mono(value.to_owned(), 24.0))
+            .child(mono(amount.shown(view.dollars).to_owned(), 24.0))
+            .children(tag.map(|tag| super::quiet(tag.to_owned())))
     });
     card()
         .flex_row()
@@ -280,9 +303,15 @@ fn savings(board: &UsageBoard, source: usize, cx: &mut Context<Shell>) -> AnyEle
 }
 
 fn chart(board: &UsageBoard, view: UsageView) -> AnyElement {
+    orbist_trace::skip!("Render-only daily usage bar chart");
     let last = board.daily.len().saturating_sub(1);
     let bars = board.daily.iter().enumerate().map(|(index, day)| {
-        let spoken = format!("{}: {}", day.date, day.amount.shown(view.dollars));
+        let shown = if view.dollars {
+            dollar_label(&day.amount)
+        } else {
+            day.amount.tokens.clone()
+        };
+        let spoken = format!("{}: {shown}", day.date);
         control(("day", index), Role::Image, spoken)
             .flex_1()
             .h_full()
@@ -306,11 +335,16 @@ fn chart(board: &UsageBoard, view: UsageView) -> AnyElement {
         .p(px(16.0))
         .gap(px(8.0))
         .children(ends.map(|(_, newest)| {
+            let shown = if view.dollars {
+                dollar_label(&newest.amount)
+            } else {
+                newest.amount.tokens.clone()
+            };
             div()
                 .flex()
                 .justify_between()
                 .child(mono(newest.date.clone(), 11.0).text_color(theme::muted()))
-                .child(mono(newest.amount.shown(view.dollars).to_owned(), 11.0))
+                .child(mono(shown, 11.0))
         }))
         .child(
             div()
@@ -364,14 +398,24 @@ fn went(board: &UsageBoard) -> AnyElement {
 }
 
 fn models(board: &UsageBoard, view: UsageView, cx: &mut Context<Shell>) -> Vec<AnyElement> {
+    orbist_trace::skip!("Render-only per-model usage breakdown");
     let rows: Vec<_> = board
         .models
         .iter()
         .enumerate()
         .map(|(index, model)| {
             let value = model.amount.shown(view.dollars).to_owned();
+            let spoken_value = if view.dollars {
+                dollar_label(&model.amount)
+            } else {
+                value.clone()
+            };
+            let tag = view
+                .dollars
+                .then(|| cost_tag(model.amount.cost_kind))
+                .flatten();
             act(
-                format!("{}: {value}", model.model),
+                format!("{}: {spoken_value}", model.model),
                 Intent::UsageModel(index),
                 cx,
             )
@@ -401,6 +445,11 @@ fn models(board: &UsageBoard, view: UsageView, cx: &mut Context<Shell>) -> Vec<A
                         },
                     )),
             )
+            .children(tag.map(|tag| {
+                mono(tag.to_owned(), 11.0)
+                    .text_color(theme::quiet())
+                    .flex_none()
+            }))
             .child(mono(value, 12.5).w(px(60.0)).flex_none())
             .into_any_element()
         })
@@ -451,14 +500,27 @@ fn models(board: &UsageBoard, view: UsageView, cx: &mut Context<Shell>) -> Vec<A
 }
 
 fn task_row(task: &TaskSpend, view: UsageView) -> AnyElement {
+    orbist_trace::skip!("Render-only recent task usage row");
     let color = match task.tone {
         Tone::Fine => theme::accent(),
         Tone::Warning => theme::ember(),
         Tone::Failed => theme::lava(),
     };
     let value = task.amount.shown(view.dollars);
+    let tag = view
+        .dollars
+        .then(|| cost_tag(task.amount.cost_kind))
+        .flatten();
     let spoken = if view.dollars {
-        tr!("{a0}: {value}, estimated", a0 = task.title, value = value)
+        match tag {
+            Some(tag) => tr!(
+                "{a0}: {value}, {tag}",
+                a0 = task.title,
+                value = value,
+                tag = tag
+            ),
+            None => tr!("{a0}: {value}", a0 = task.title, value = value),
+        }
     } else {
         tr!("{a0}: {value} tokens", a0 = task.title, value = value)
     };
@@ -482,6 +544,11 @@ fn task_row(task: &TaskSpend, view: UsageView) -> AnyElement {
                 .w(px(70.0))
                 .text_color(theme::quiet()),
         )
+        .children(tag.map(|tag| {
+            mono(tag.to_owned(), 11.0)
+                .text_color(theme::quiet())
+                .flex_none()
+        }))
         .child(mono(value.to_owned(), 12.5).w(px(56.0)))
         .into_any_element()
 }

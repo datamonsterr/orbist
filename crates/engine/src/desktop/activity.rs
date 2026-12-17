@@ -48,6 +48,12 @@ pub fn remove_job(home: &mut Coordinator, scope: &str, pid: u32) -> Result<(), R
         .map_err(|_| ReplicaError::Unreplicated)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CostKind {
+    Reported,
+    Estimated,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Spend {
     pub account: String,
@@ -55,6 +61,7 @@ pub struct Spend {
     pub cost: u64,
     pub at: Option<u64>,
     pub money: Option<u64>,
+    pub cost_kind: Option<CostKind>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,11 +69,14 @@ pub struct DailyUsage {
     pub day: u64,
     pub tokens: u64,
     pub money: Option<u64>,
+    pub reported_money: Option<u64>,
+    pub estimated_money: Option<u64>,
 }
 
 const DAY: u64 = 86_400_000;
 
 pub fn usage_by_day(home: &Coordinator) -> Result<Vec<DailyUsage>, ReplicaError> {
+    orbist_trace::skip!("Read-only daily usage aggregation for desktop views");
     let mut days = BTreeMap::<u64, DailyUsage>::new();
     for spend in spends(home)? {
         let Some(at) = spend.at else { continue };
@@ -74,16 +84,35 @@ pub fn usage_by_day(home: &Coordinator) -> Result<Vec<DailyUsage>, ReplicaError>
             day: at / DAY,
             tokens: 0,
             money: None,
+            reported_money: None,
+            estimated_money: None,
         });
         used.tokens = used.tokens.saturating_add(spend.cost);
         if let Some(money) = spend.money {
             used.money = Some(used.money.unwrap_or_default().saturating_add(money));
+            match spend.cost_kind {
+                Some(CostKind::Reported) => {
+                    used.reported_money = Some(
+                        used.reported_money
+                            .unwrap_or_default()
+                            .saturating_add(money),
+                    );
+                }
+                Some(CostKind::Estimated) | None => {
+                    used.estimated_money = Some(
+                        used.estimated_money
+                            .unwrap_or_default()
+                            .saturating_add(money),
+                    );
+                }
+            }
         }
     }
     Ok(days.into_values().collect())
 }
 
 pub fn spends(home: &Coordinator) -> Result<Vec<Spend>, ReplicaError> {
+    orbist_trace::skip!("Read-only usage spend listing for desktop views");
     Ok(journal::entries::<Ledger>(home, "quota/")?
         .into_iter()
         .flat_map(|(key, ledger)| {
@@ -94,11 +123,20 @@ pub fn spends(home: &Coordinator) -> Result<Vec<Spend>, ReplicaError> {
                 .into_iter()
                 .zip(ledger.costs)
                 .map(move |(charge, cost)| {
-                    let stamp = stamps.get(&charge);
+                    let stamp = stamps.get(&charge).copied();
+                    let (money, cost_kind) = match stamp {
+                        Some(stamp) => match (stamp.reported_money(), stamp.estimated_money()) {
+                            (Some(reported), _) => (Some(reported), Some(CostKind::Reported)),
+                            (None, Some(estimated)) => (Some(estimated), Some(CostKind::Estimated)),
+                            (None, None) => (None, None),
+                        },
+                        None => (None, None),
+                    };
                     Spend {
                         account: account.clone(),
                         at: stamp.map(|stamp| stamp.at),
-                        money: stamp.and_then(|stamp| stamp.money),
+                        money,
+                        cost_kind,
                         charge,
                         cost,
                     }

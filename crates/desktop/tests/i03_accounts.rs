@@ -39,16 +39,16 @@ fn models_and_usage_explain_routes_and_cost(cx: &mut TestAppContext) {
     let mode = shell.read_with(cx, |shell, _| shell.sources().models().routing_mode);
     assert_eq!(mode, 1);
     show_settings(&shell, cx, SettingsTab::Usage);
-    click(cx, "Show usage as: Estimated $");
+    click(cx, "Show usage as: Cost");
     assert_seen(
         cx,
         &[
-            "Spent: $42.10 in 30 days",
+            "Spent: $42.10, estimated in 30 days",
             "Fit routing on one row: $1.84, estimated",
         ],
     );
     click(cx, "Period: 7 days");
-    assert_seen(cx, &["Spent: $42.10 in 7 days"]);
+    assert_seen(cx, &["Spent: $42.10, estimated in 7 days"]);
 }
 
 #[gpui::test]

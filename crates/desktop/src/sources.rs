@@ -312,10 +312,19 @@ pub trait ModelSource {
     fn set_reporting(&self, on: bool);
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CostKind {
+    #[default]
+    Unknown,
+    Reported,
+    Estimated,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Amount {
     pub tokens: String,
     pub cost: String,
+    pub cost_kind: CostKind,
 }
 
 impl Amount {

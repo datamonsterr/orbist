@@ -2,28 +2,34 @@
 
 mod support;
 
+use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 
 use orbist_domain::{projects::ProjectId, tasks::TaskId};
 use orbist_engine::desktop::{
-    AccountChange, Author, Call, Journal, Proposal, Rule, RuleEvent, Secret, Settings, Turn,
-    accounts, answer, approve_proposal, assign, change_account, decisions, dismiss_proposal,
+    AccountChange, Author, Call, CostKind, Journal, Proposal, Rule, RuleEvent, Secret, Settings,
+    Turn, accounts, answer, approve_proposal, assign, change_account, decisions, dismiss_proposal,
     identity_of, integrations, jobs, members, note_run, pause_runner_rule, pending_proposals,
     projects, propose_runbook, record_decision, record_turn, remove_integration, remove_job,
     remove_rule, remove_secret, rule_runs, rules, run_rules, runbooks, save_identity, save_project,
     save_rule, save_secret, secrets, slots, spends, traces, turns, usage_by_day,
 };
 use orbist_engine::execution::{
-    Authentication, Harness, Host, Lease, Method, Model, Probe, Scrubber, bar_device, connect,
-    held_reason, refresh_models, select_model, set_price, spend, spend_at, store_lease,
+    Authentication, Authority, Harness, Host, Lease, Method, Model, Probe, Request, Scrubber,
+    TokenCounts, bar_device, connect, held_reason, perform, permit, policy_revision,
+    record_token_usage, refresh_models, select_model, set_price, spend, spend_at,
+    spend_reported_at, store_lease,
 };
 use orbist_engine::work::{self, Integration};
 use orbist_fleet::{Device, Identity, Job, SessionError, exchange, register_job};
 use orbist_net::{MemoryNetwork, MemoryTransport};
+use orbist_policy::{Operation, Permission};
 use orbist_protocol::{
-    Capture, Command, DeviceKey, NodeKey, PeerIdentity, RequestId, Role, TailnetId, Timestamp,
+    Capture, Command, DeviceKey, NodeKey, PeerIdentity, Refusal, RequestId, Role, TailnetId,
+    Timestamp,
 };
+use orbist_remote::usage::UsageEvent;
 use secrecy::SecretString;
 
 use support::{home, scratch};
@@ -389,6 +395,163 @@ fn usage_carries_time_and_price_by_day_and_task() {
     assert_eq!(
         days,
         [(0, 500_000, Some(2_000_000)), (1, 250_100, Some(1_000_000))]
+    );
+}
+
+#[test]
+fn usage_keeps_reported_and_estimated_costs_separate() {
+    struct LocalAuthority(PeerIdentity);
+
+    impl Authority for LocalAuthority {
+        fn identity(&self) -> &PeerIdentity {
+            &self.0
+        }
+
+        fn confirms(&self, peer: &PeerIdentity) -> Result<(), Refusal> {
+            if peer == &self.0 {
+                Ok(())
+            } else {
+                Err(Refusal::NotEnrolled)
+            }
+        }
+
+        fn now(&self) -> Timestamp {
+            Timestamp(0)
+        }
+    }
+
+    let path = scratch("desktop-reported-vs-estimated");
+    let mut engine = home(&path);
+    let authority = LocalAuthority(engine.identity().clone());
+    let day = 86_400_000;
+
+    let confirm = |engine: &mut orbist_fleet::Coordinator, id: &str| {
+        let action = "model.call";
+        permit(&mut Journal(engine), action, Permission::Allow).unwrap();
+        let revision = policy_revision(&Journal(engine), action).unwrap();
+        let peer = authority.identity().clone();
+        let operation = Operation {
+            actor: "worker".into(),
+            project: "global".into(),
+            task: id.into(),
+            attempt: "1".into(),
+            step: id.into(),
+            pin: peer.node_key.0.clone(),
+            selection: "local".into(),
+            action: action.into(),
+            command_revision: 1,
+            inputs: BTreeMap::new(),
+            data_version: "1".into(),
+            scope: id.into(),
+            destination: "provider".into(),
+            policy_revision: revision,
+            config_revision: 1,
+            secrets: BTreeMap::new(),
+        };
+        let request = Request {
+            effect: id,
+            operation: &operation,
+            peer: &peer,
+            now: 0,
+        };
+        perform(&mut Journal(engine), &authority, &request, || {
+            "ok".to_owned()
+        })
+        .unwrap();
+    };
+
+    confirm(&mut engine, "eff-reported");
+    confirm(&mut engine, "eff-estimated");
+
+    let tokens = TokenCounts {
+        input_tokens: 1_000,
+        output_tokens: 200,
+        ..TokenCounts::default()
+    };
+    assert!(
+        record_token_usage(
+            &mut Journal(&mut engine),
+            "pro",
+            "eff-reported",
+            &UsageEvent {
+                tokens: Some(tokens),
+                reported_cost_pico: Some(1_250_000_000_000),
+                estimated_cost_pico: Some(9_990_000_000_000),
+            },
+            10,
+        )
+        .unwrap()
+    );
+    assert!(
+        record_token_usage(
+            &mut Journal(&mut engine),
+            "budget",
+            "eff-estimated",
+            &UsageEvent {
+                tokens: Some(tokens),
+                reported_cost_pico: None,
+                estimated_cost_pico: Some(400_000_000_000),
+            },
+            20,
+        )
+        .unwrap()
+    );
+    set_price(&mut Journal(&mut engine), "priced", 4_000_000).unwrap();
+    spend_at(&mut Journal(&mut engine), "priced", "t-priced", 500_000, 30).unwrap();
+    spend_reported_at(
+        &mut Journal(&mut engine),
+        "direct",
+        "t-direct",
+        250_000,
+        750_000,
+        day + 10,
+    )
+    .unwrap();
+    spend_at(&mut Journal(&mut engine), "free", "t-free", 100, 40).unwrap();
+
+    let recorded: Vec<_> = spends(&engine)
+        .unwrap()
+        .into_iter()
+        .map(|spend| (spend.charge, spend.money, spend.cost_kind))
+        .collect();
+    assert_eq!(
+        recorded,
+        [
+            (
+                "eff-estimated".to_owned(),
+                Some(400_000),
+                Some(CostKind::Estimated)
+            ),
+            (
+                "t-direct".to_owned(),
+                Some(750_000),
+                Some(CostKind::Reported)
+            ),
+            ("t-free".to_owned(), None, None),
+            (
+                "t-priced".to_owned(),
+                Some(2_000_000),
+                Some(CostKind::Estimated)
+            ),
+            (
+                "eff-reported".to_owned(),
+                Some(1_250_000),
+                Some(CostKind::Reported)
+            ),
+        ]
+    );
+
+    let days: Vec<_> = usage_by_day(&engine)
+        .unwrap()
+        .into_iter()
+        .map(|used| (used.day, used.reported_money, used.estimated_money))
+        .collect();
+    assert_eq!(
+        days,
+        [
+            (0, Some(1_250_000), Some(2_400_000)),
+            (1, Some(750_000), None),
+        ]
     );
 }
 

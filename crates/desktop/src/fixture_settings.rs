@@ -8,13 +8,13 @@ use crate::flows::{
 };
 use crate::sources::{
     Account, AccountChange, Action, Amount, Appearance, AppearanceSource, AutomationSource, Call,
-    Day, Device, DeviceAction, DeviceBoard, DeviceSource, Identity, Integration, IntegrationSource,
-    IntelligenceBoard, IntelligenceSource, Level, Mate, ModelBoard, ModelSlot, ModelSource,
-    ModelSpend, ObserveSource, PanelEntry, PanelSource, PhoneInvite, Process, ProjectChange,
-    ProjectSettings, ProjectSource, REASONING, Rule, RuleChoice, RuleDraft, Runbook, RunbookSource,
-    Secret, SecretBoard, SecretSource, Server, Shortage, SignIn, Standby, System1Config,
-    System1Snapshot, System1Usage, TailscaleState, TaskRoute, TaskSpend, Tone, Trace, Turn,
-    UsageBoard, UsageSource, WorkShare, cycle_panel, default_panels, move_panel,
+    CostKind, Day, Device, DeviceAction, DeviceBoard, DeviceSource, Identity, Integration,
+    IntegrationSource, IntelligenceBoard, IntelligenceSource, Level, Mate, ModelBoard, ModelSlot,
+    ModelSource, ModelSpend, ObserveSource, PanelEntry, PanelSource, PhoneInvite, Process,
+    ProjectChange, ProjectSettings, ProjectSource, REASONING, Rule, RuleChoice, RuleDraft, Runbook,
+    RunbookSource, Secret, SecretBoard, SecretSource, Server, Shortage, SignIn, Standby,
+    System1Config, System1Snapshot, System1Usage, TailscaleState, TaskRoute, TaskSpend, Tone,
+    Trace, Turn, UsageBoard, UsageSource, WorkShare, cycle_panel, default_panels, move_panel,
 };
 
 pub struct FixtureSettings {
@@ -1107,9 +1107,11 @@ impl ModelSource for FixtureSettings {
 const WORKS: [&str; 4] = ["All", "First mate", "orbist", "docs-site"];
 
 fn amount(tokens: &str, cost: &str) -> Amount {
+    orbist_trace::skip!("Fixture helper constructing sample estimated usage amounts");
     Amount {
         tokens: tokens.to_owned(),
         cost: cost.to_owned(),
+        cost_kind: CostKind::Estimated,
     }
 }
 

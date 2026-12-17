@@ -1157,6 +1157,7 @@ pub(super) fn reconcile(home: &mut Coordinator, now_ms: u64) -> Result<(), Repli
                 let turn = Turn {
                     message: run.detail.clone(),
                     tokens: 0,
+                    duration_ms: 0,
                     calls: Vec::new(),
                 };
                 let local = [
@@ -1177,6 +1178,7 @@ pub(super) fn reconcile(home: &mut Coordinator, now_ms: u64) -> Result<(), Repli
         let turn = Turn {
             message,
             tokens: event.tokens,
+            duration_ms: 0,
             calls: Vec::new(),
         };
         let mut updates = vec![

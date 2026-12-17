@@ -5,7 +5,7 @@ mod binding;
 mod comparison;
 mod custody;
 mod debug;
-mod disclosure;
+pub mod disclosure;
 mod drivers;
 mod effects;
 mod endpoints;

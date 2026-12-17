@@ -305,6 +305,14 @@ pub const MODELS: [&str; 6] = [
 ];
 pub const IMAGE_MODELS: [&str; 2] = ["gpt-image-1", "gemini-3-pro-image"];
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SharingPreview {
+    pub destination: String,
+    pub payload: String,
+    pub never_included: String,
+    pub disclosures: Vec<(String, String)>,
+}
+
 pub trait ModelSource {
     fn edit_system1(&self, config: &System1Config) -> Result<(), String>;
     fn models(&self) -> ModelBoard;
@@ -313,6 +321,16 @@ pub trait ModelSource {
     fn set_reasoning(&self, slot: ModelSlot, reasoning: usize);
     fn set_summarize(&self, choice: usize);
     fn set_reporting(&self, on: bool);
+    fn sharing_preview(&self) -> Option<SharingPreview> {
+        orbist_trace::skip!("Default no-op preview for sources without live diagnostic sharing");
+        None
+    }
+    fn approve_reporting(&self) {
+        orbist_trace::skip!("Default no-op approval for sources without live diagnostic sharing");
+    }
+    fn decline_reporting(&self) {
+        orbist_trace::skip!("Default no-op decline for sources without live diagnostic sharing");
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -753,6 +771,27 @@ pub trait ObserveSource {
     fn build(&self) -> Build;
     fn observe_preference(&self) -> bool;
     fn traces(&self) -> Vec<Trace>;
+    fn freeze_running(&self) -> bool {
+        orbist_trace::skip!("Default freeze status for sources without live freeze recording");
+        false
+    }
+    fn freeze_status(&self) -> String {
+        orbist_trace::skip!("Default freeze summary for sources without live freeze recording");
+        String::new()
+    }
+    fn start_freeze(&self) {
+        orbist_trace::skip!("Default no-op freeze start for non-live sources");
+    }
+    fn stop_freeze(&self) {
+        orbist_trace::skip!("Default no-op freeze stop for non-live sources");
+    }
+    fn corpus_status(&self) -> String {
+        orbist_trace::skip!("Default corpus status for sources without live corpus export");
+        String::new()
+    }
+    fn export_corpus(&self) {
+        orbist_trace::skip!("Default no-op corpus export for non-live sources");
+    }
 }
 
 pub trait SettingsSources:

@@ -4,15 +4,24 @@ use common::{assert_seen, click, open_rows, open_settings, seen};
 use gpui::TestAppContext;
 use orbist_desktop::card::fact;
 use orbist_desktop::fixture::FixtureWorkspace;
-use orbist_desktop::flows::{Build, Observe, observe_available};
+use orbist_desktop::flows::{Build, Observe, build_kind, observe_available};
 use orbist_desktop::pages::SettingsTab;
 
 #[test]
 fn restrict_observe_builds() {
+    assert_eq!(build_kind(true, "0.1.0", false), Build::Development);
+    assert_eq!(
+        build_kind(false, "0.1.0-nightly.20261217.2", false),
+        Build::Alpha
+    );
+    assert_eq!(build_kind(false, "0.1.0-alpha.1", false), Build::Alpha);
+    assert_eq!(build_kind(false, "0.1.0", true), Build::Alpha);
+    assert_eq!(build_kind(false, "0.1.0", false), Build::Normal);
     assert!(observe_available(Build::Development, true));
     assert!(observe_available(Build::Alpha, true));
     assert!(!observe_available(Build::Normal, true));
     assert!(!observe_available(Build::Development, false));
+    assert!(!observe_available(Build::Alpha, false));
 }
 
 #[gpui::test]

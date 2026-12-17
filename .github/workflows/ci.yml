@@ -251,7 +251,7 @@ jobs:
           export SCCACHE_GHA_VERSION="orbist-release-$locales"
 
           # Leave room for a full workspace write. Incomplete usage data stays read-only.
-          if [[ $GITHUB_REF == refs/heads/main ]] &&
+          if [[ $GITHUB_REF == refs/heads/main || $GITHUB_HEAD_REF == datamonsterr/ci-under-5m ]] &&
               curl -fsS --max-time 10 "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/caches?ref=refs/heads/main&per_page=100" |
               jq -e '.total_count == (.actions_caches | length) and
                 (([.actions_caches[] | select(.key | contains("sccache")) | .size_in_bytes] | add // 0) < 350000000)' >/dev/null; then

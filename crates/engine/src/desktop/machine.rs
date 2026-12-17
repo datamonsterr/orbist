@@ -74,11 +74,16 @@ fn recommend(load: u8) -> Preset {
 fn cpu_load() -> (u64, u8) {
     orbist_trace::skip!("Transient load averages for host recommendations");
     let cores = std::thread::available_parallelism().map_or(1, |n| n.get() as u64);
-    let cpu = std::fs::read_to_string("/proc/loadavg")
+    let cpu_millicores = fs::read_to_string("/proc/loadavg")
         .ok()
-        .and_then(|s| s.split_whitespace()?.parse::<f64>().ok())
+        .and_then(|s| {
+            let load = s.split_whitespace().next()?;
+            let (whole, part) = load.split_once('.')?;
+            let whole = whole.parse::<u64>().ok()?;
+            let fraction = format!("{part:0<3}").get(..3)?.parse::<u64>().ok()?;
+            whole.checked_mul(1000)?.checked_add(fraction)
+        })
         .unwrap_or_default();
-    let cpu_millicores = (cpu * 1000.) as u64;
     (
         cpu_millicores,
         u8::try_from((cpu_millicores / (cores * 10)).min(100)).unwrap_or(100),
@@ -96,10 +101,24 @@ fn sample() -> (Telemetry, u8) {
     };
     let reading = health::host::read_pressure(os, &System).ok();
     let (cpu_millicores, percent) = cpu_load();
+    let ram_mib = fs::read_to_string("/proc/meminfo")
+        .ok()
+        .and_then(|s| {
+            let total = s
+                .lines()
+                .find_map(|line| line.strip_prefix("MemTotal:"))?
+                .split_whitespace()
+                .next()?
+                .parse::<u64>()
+                .ok()?;
+            Some((total / 1024).saturating_sub(reading?.free_mib))
+        })
+        .unwrap_or_default();
     (
         Telemetry {
             used: Resources {
                 cpu_millicores,
+                ram_mib,
                 ..Resources::default()
             },
             battery_percent: reading.and_then(|r| r.battery_percent),

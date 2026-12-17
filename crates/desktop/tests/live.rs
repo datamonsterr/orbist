@@ -770,8 +770,7 @@ fn a_delayed_click_does_not_open_a_replacement_question(cx: &mut TestAppContext)
 fn live_cards_follow_delivery_holds_and_installed_release() {
     use orbist_desktop::card::Chip;
     use orbist_domain::tasks::TaskId;
-    use orbist_engine::execution::{self, Consent, ReleaseChannel, Upgrade};
-    use orbist_store::{Change, Record, Scope};
+    use orbist_engine::execution::{self, Consent};
 
     let folder = tempfile::tempdir().expect("temporary home");
     let first = home(folder.path());
@@ -810,28 +809,7 @@ fn live_cards_follow_delivery_holds_and_installed_release() {
         execution::select_account(&mut journal, "t2", "pool", "Pinned:a").expect("account");
         execution::cut_off(&mut journal, "t2", 10).expect("cut off");
         execution::next_turn(&mut journal, "t2", "checkpoint").expect("hold pool");
-        let mut installed = execution::update_state(&journal, "desktop").expect("update state");
-        installed.history.push(Upgrade {
-            version: "1.2.3".into(),
-            channel: ReleaseChannel::Stable,
-            highlights: vec![],
-            changes: 1,
-            notes_url: "https://example.org/notes".into(),
-        });
-        engine
-            .commit_with(
-                None,
-                &[Change::Put(Record {
-                    scope: Scope::Engine,
-                    key: "updates/machine/desktop".into(),
-                    updated_at: 1,
-                    value: serde_json::to_value(installed).expect("upgrade history"),
-                })],
-            )
-            .expect("installed release");
-        execution::whats_new(&desktop::Journal(engine), "desktop", "desktop")
-            .expect("notice")
-            .expect("upgrade")
+        installed_notice(engine)
     });
     first.show_upgrade(Some(&notice));
     let workspace = LiveWorkspace::new(Rc::clone(&first));
@@ -873,4 +851,33 @@ fn live_cards_follow_delivery_holds_and_installed_release() {
             .iter()
             .all(|c| c.id != "upgrade/1.2.3")
     );
+}
+
+fn installed_notice(engine: &mut orbist_fleet::Coordinator) -> orbist_engine::execution::Upgrade {
+    use orbist_engine::execution::{self, ReleaseChannel, Upgrade};
+    use orbist_store::{Change, Record, Scope};
+
+    let mut installed =
+        execution::update_state(&desktop::Journal(engine), "desktop").expect("update state");
+    installed.history.push(Upgrade {
+        version: "1.2.3".into(),
+        channel: ReleaseChannel::Stable,
+        highlights: vec![],
+        changes: 1,
+        notes_url: "https://example.org/notes".into(),
+    });
+    engine
+        .commit_with(
+            None,
+            &[Change::Put(Record {
+                scope: Scope::Engine,
+                key: "updates/machine/desktop".into(),
+                updated_at: 1,
+                value: serde_json::to_value(installed).expect("upgrade history"),
+            })],
+        )
+        .expect("installed release");
+    execution::whats_new(&desktop::Journal(engine), "desktop", "desktop")
+        .expect("notice")
+        .expect("upgrade")
 }

@@ -203,7 +203,7 @@ mod tests {
         let note = super::render(&row, "Task", "Here");
         assert_eq!(note.chip, crate::card::Chip::Note);
         assert_eq!(note.lead, "Readable");
-        assert!(note.actions.is_empty());
+        assert_eq!(note.actions, Vec::<crate::card::Action>::new());
         Ok(())
     }
 

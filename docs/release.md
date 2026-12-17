@@ -51,7 +51,7 @@ Mobile uploads need the Apple and Android secrets listed in the [App Store](../p
 
 ## Pillar 1 · Public entry point
 
-[Pages CI](../.github/workflows/pages.yml) targets https://orbister.github.io/orbist with GitHub Actions as the Pages source. The in-repository `site/` contains the Astro landing page and Starlight documentation. Its first deployment to GitHub Pages from `main` is still pending. The landing page should show what Global and project first mates do, a real preview, supported platforms, status and links to installation, mobile and docs. Until binaries exist, lead with source and prerequisites.
+[Pages CI](../.github/workflows/pages.yml) targets https://orbister.github.io/orbist with GitHub Actions as the Pages source. The in-repository `site/` contains the Astro landing page and Starlight documentation. It deploys from `main` and after every release. The landing page should show what Global and project first mates do, a real preview, supported platforms, status and links to installation, mobile and docs. Until binaries exist, lead with source and prerequisites.
 
 PRs build without deploy permissions. Each published release, main push or manual dispatch deploys the same static artifact via the github-pages environment. The site pins pnpm via `packageManager` in `site/package.json` and includes its lockfile. For a custom domain configure DNS, Pages and HTTPS, set `SITE_URL` to the new origin and `SITE_BASE=/`, update the identity base URL and regenerate public links and QR codes. Test both root and nested navigation.
 
@@ -149,7 +149,7 @@ After healthy restart, compare the previous successful version with the installe
 
 - [x] M1 · Foundation tooling and site build. Ledger, CLI tests, source release, installer scripts, Pages workflow, mobile readiness checks and in-repository Astro/Starlight build.
 - [x] M1 · Automated nightly, stable promotion, release pins and channel feeds.
-- [ ] M1 · Deploy the site from `main` and verify live navigation and installer URLs. Rehearse a tagged release and inspect checksums.
+- [x] M1 · Deploy the site from `main` and verify live navigation and installer URLs. First nightly [v0.1.0-nightly.20261217.3](https://github.com/orbister/orbist/releases/tag/v0.1.0-nightly.20261217.3) published with verified checksums, signatures and nightly feed.
 - [ ] M2 · Add GPUI desktop and headless crates, signed archives and clean-machine install tests on every target, including checksum failure and WSL.
 - [ ] M3 · Supply native projects, metadata and credentials. Verify TestFlight and Internal, Closed and production releases, then publish and scan QR links.
 - [ ] M4 · Implement the updater and card. Test opt-in, channel switches, tampering, busy crew, interrupted migration, rollback, offline fleet convergence and notification deduplication.

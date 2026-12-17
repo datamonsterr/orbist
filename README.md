@@ -19,7 +19,7 @@
   <a href="./docs/development.md">Develop</a>
 </p>
 
-> **Foundation stage.** Source builds, library tests, design previews, and the local mobile sample work today. Signed desktop installers, public sites, and App Store / Google Play listings are not published yet.
+> **Early access.** Nightly desktop and headless builds for macOS, Linux and Windows are on [GitHub Releases](https://github.com/orbister/orbist/releases) and [the site](https://orbister.github.io/orbist/). Builds are unsigned for now; the first stable release and App Store / Google Play listings are pending.
 
 ## Table of Contents
 
@@ -28,7 +28,7 @@
 - [Prerequisites](#prerequisites)
 - [Installation](#installation)
   - [Build from source (available now)](#build-from-source-available-now)
-  - [Planned installers (preview)](#planned-installers-preview)
+  - [Install a release](#install-a-release)
   - [Mobile sample (iOS & Android)](#mobile-sample-ios--android)
 - [Quick Start](#quick-start)
   - [Desktop and headless service](#desktop-and-headless-service)
@@ -70,7 +70,7 @@ Give **Global** (for cross-project briefings) or a project's **first mate** a go
 ### Running agents & optional tools
 
 - **Agent harnesses** installed and authenticated as needed: Antigravity (`agy`), Codex, Claude Code, or Pi
-- **Planned installer runtime**: `curl`, `python3`, and `sha256sum` or `shasum` on macOS/Linux/WSL; PowerShell 5.1+ on Windows
+- **Installer runtime**: `curl`, `tar`, `awk`, and `sha256sum` or `shasum` on macOS/Linux/WSL; PowerShell 5.1+ on Windows
 - **Optional**:
   - **Chromium** for [`design/gpui-redesign/orbist.html`](./design/gpui-redesign/orbist.html) and `cargo xtask snapshot`
   - **Node 24** for mobile CSP checks
@@ -88,15 +88,17 @@ cargo build --locked --workspace
 
 Built binaries live in `target/debug/orbist` (desktop + `--headless`) and `target/debug/orbist-headless`.
 
-### Planned installers (preview)
+### Install a release
 
-> **Preview only.** Public release binaries are not published yet. Inspect [`packaging/install/install.sh`](./packaging/install/install.sh) or [`packaging/install/install.ps1`](./packaging/install/install.ps1) locally with `--dry-run` / `-DryRun`.
+Only nightly builds exist until the first stable release, so pass the nightly channel. The installers verify SHA-256 checksums and minisign signatures; review [`install.sh`](./packaging/install/install.sh) or [`install.ps1`](./packaging/install/install.ps1) first if you prefer.
 
-| Target | Planned command |
+| Target | Command |
 | --- | --- |
-| macOS / Linux / WSL (desktop) | `curl -fsSL https://datamonsterr.github.io/orbist/install.sh \| sh` |
-| macOS / Linux / WSL (headless) | `curl -fsSL https://datamonsterr.github.io/orbist/install.sh \| sh -s -- --headless --yes` |
-| Windows (PowerShell 5.1+) | `irm https://datamonsterr.github.io/orbist/install.ps1 \| iex` |
+| macOS / Linux / WSL (desktop) | `curl -fsSL https://orbister.github.io/orbist/install.sh \| sh -s -- --channel nightly` |
+| macOS / Linux / WSL (headless) | `curl -fsSL https://orbister.github.io/orbist/install.sh \| sh -s -- --channel nightly --headless --yes` |
+| Windows (PowerShell 5.1+) | `& ([scriptblock]::Create((irm https://orbister.github.io/orbist/install.ps1))) -Channel nightly` |
+
+Packages are on [GitHub Releases](https://github.com/orbister/orbist/releases): `.deb` (`sudo apt install ./orbist-*.deb`), `.dmg` for macOS and a per-user `.exe` installer for Windows. Builds are unsigned for now: on macOS right-click Orbist and choose Open; Windows SmartScreen may warn. The desktop checks for updates every six hours and offers them from a banner; pick Stable or Nightly in Settings.
 
 ### Mobile sample (iOS & Android)
 

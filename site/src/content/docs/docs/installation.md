@@ -29,9 +29,9 @@ scripts/check
 
 Run `target/debug/orbist` after building. Linux builds need the desktop libraries listed in the [CI workflow](https://github.com/orbister/orbist/blob/main/.github/workflows/ci.yml).
 
-## Planned installers
+## Installers
 
-**Preview only.** Wait for signed releases and published installers before running these commands.
+Nightly prereleases are published; the first stable release is pending. Until then add `--channel nightly` (`-Channel nightly` on Windows) to the commands below. Desktop builds are unsigned for now.
 
 ### macOS, Linux and WSL
 

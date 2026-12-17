@@ -53,6 +53,8 @@ Use the design boards for layout and interaction while preserving inherited acti
 <a id="i03"></a>
 ### I03 · Accounts, routing and usage
 
+In Intelligence, Custom API checks an HTTPS or loopback base URL with GET `/models`. Enter a key to save after success or leave it blank to reuse the credential for that exact base. No First Mate is needed. See the [live restart journey](../crates/desktop/tests/live.rs).
+
 Keep Infinitary UX parity except for Orbist's native drivers and account switching under [N03](#n03), smart distribution under [N07](#n07) and runtime ownership under [R01](#r01).
 Orbist lifts Infinitary's role restriction. Select Antigravity (`agy acp`) as the global first mate, any project's first mate or a crewmate.
 Exercise installed harnesses, subscriptions, keys and custom endpoints on supported hosts. Verify model lists, `Use on` account restrictions, quota reads and resets, usage and reporting.
@@ -97,6 +99,8 @@ Verify supported hooks and reporting for heavy tasks and macOS background servic
 
 <a id="i06"></a>
 ### I06 · Permission, consent and privacy
+
+Settings → Secrets shows the local service keyring status, active provider logins and verified API bases. Check again probes the keyring. Read history lists each stored credential disclosure by name, time and scope, including clipboard, granted child and API reads. Confirm export to write only those fields or confirm deletion to clear history. See the [live vault journey](../crates/desktop/tests/live.rs).
 
 Treat discovery, import, deployment, code execution, publishing and privilege escalation as separate grants. Validate repository identity, revision, paths, hashes and executable content before use. Reject escaping links, unexpected commands, embedded credentials and credentials disguised as configuration. Recheck grants at execution. Never inherit credentials through shared assets or grant a repository authority to raise its own privileges.
 

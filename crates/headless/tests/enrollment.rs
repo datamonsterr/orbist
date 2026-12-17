@@ -594,6 +594,7 @@ fn keyed_home(dir: &Path) -> anyhow::Result<(Running, String)> {
         .args(["--offer", "box=worker"]);
     let home = start(command);
     let token = home.line_starting("offer box ");
+    home.line_starting("listening ");
     Ok((home, token))
 }
 

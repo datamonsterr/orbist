@@ -149,6 +149,7 @@ class PhoneScreensTest {
         changes: List<String> = emptyList(),
         decoding: CoroutineDispatcher = Dispatchers.Default,
         restoration: StateRestorationTester? = null,
+        channels: List<String>? = null,
     ): PhoneSession {
         val session = PhoneSession(mac, { computer }, scope, "1.0.0", now = now, decoding = decoding)
         val host = scene?.invoke(session)
@@ -162,7 +163,7 @@ class PhoneScreensTest {
         if (restoration == null) compose.setContent(content) else restoration.setContent(content)
         session.start()
         until { computer.sent.isNotEmpty() }
-        computer.welcome(seq = 0, catchUp = "reload", changes = changes)
+        computer.welcome(seq = 0, catchUp = "reload", changes = changes, channels = channels)
         // The stand-in answers each first read as it arrives; the reach waits on all of them.
         until { computer.answer(cards); session.reach.value == PhoneReach.InReach }
         return session
@@ -1370,7 +1371,10 @@ class PhoneScreensTest {
                 """{"version":"0.7.2-alpha.585","channel":"alpha","offered":"0.7.2-alpha.590","step":"saving","waitingFor":["Fix the footer"],"stops":{"tasks":["Fix the footer"],"jobs":0},"problem":null}""",
             ),
         ))
-        inReach(computer, changes = listOf(PhoneContract.homeUpdate))
+        inReach(
+            computer, changes = listOf(PhoneContract.homeUpdate),
+            channels = listOf(PhoneContract.cards, PhoneContract.feed) + PhoneRequest.entries.map { it.raw },
+        )
         until { computer.answer(); compose.onAllNodesWithTag("home-update-line").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag("home-update-line").assertTextEquals("Saving work on Studio. Waiting for Fix the footer to finish what is running.")
         compose.onNodeWithTag("home-update-later").assertIsDisplayed()

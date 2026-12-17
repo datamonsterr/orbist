@@ -1,3 +1,5 @@
+#[cfg(unix)]
+pub(crate) mod socket;
 mod trace;
 #[cfg(unix)]
 mod unix;

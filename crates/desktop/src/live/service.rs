@@ -189,7 +189,7 @@ pub fn find_or_start(folder: &Path) -> anyhow::Result<Found> {
 pub fn find_or_start_with(program: &Path, folder: &Path) -> anyhow::Result<Found> {
     if orbist_headless::joined_home(folder) {
         orbist_trace::event!("service.launch", "mode": "remote");
-        link::stop(&folder.join(link::SOCKET));
+        link::stop(&link::socket_in(folder));
         launch(program, &["--headless", "remote"], folder, &[&[]], &[])?;
         return Ok(Found {
             directory: folder.to_owned(),

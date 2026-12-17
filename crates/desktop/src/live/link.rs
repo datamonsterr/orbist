@@ -35,6 +35,18 @@ pub(super) const SOCKET: &str = "local.sock";
 pub(super) const SOCKET: &str = "local.pipe";
 
 #[cfg(unix)]
+pub(super) fn socket_in(directory: &Path) -> PathBuf {
+    orbist_trace::skip!("Pure path resolution; the service launch reports an unusable location");
+    orbist_headless::local_socket(directory).unwrap_or_else(|_| directory.join(SOCKET))
+}
+
+#[cfg(windows)]
+pub(super) fn socket_in(directory: &Path) -> PathBuf {
+    orbist_trace::skip!("Pure path resolution on the named pipe");
+    directory.join(SOCKET)
+}
+
+#[cfg(unix)]
 type Stream = std::os::unix::net::UnixStream;
 #[cfg(windows)]
 type AsyncStream = interprocess::os::windows::named_pipe::tokio::DuplexPipeStream<
@@ -421,7 +433,7 @@ pub(super) fn answers(directory: &Path) -> bool {
     orbist_trace::skip!(
         "liveness probe whose failure is recorded by Worker::step as desktop.connect_failed"
     );
-    reachable(&directory.join(SOCKET), PROBE)
+    reachable(&socket_in(directory), PROBE)
 }
 
 fn drawn(view: Option<&LocalView>) -> Option<LocalView> {
@@ -803,7 +815,7 @@ impl Worker {
         if self.socket.is_none() {
             match (self.start)() {
                 Ok(found) => {
-                    let socket = found.directory.join(SOCKET);
+                    let socket = socket_in(&found.directory);
                     self.watch(socket.clone());
                     self.trace = trace::attach(&socket);
                     self.socket = Some(socket);

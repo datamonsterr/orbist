@@ -38,5 +38,14 @@ fn sign_in_does_not_pair_or_enable_sync(cx: &mut TestAppContext) {
         devices
     );
     show_settings(&shell, cx, SettingsTab::PersonalCloud);
-    assert_seen(cx, &["Orbist account · Google", "Primary · Local"]);
+    assert_seen(
+        cx,
+        &["Orbist account · Google", "Primary · Local", "Sign out"],
+    );
+    show_settings(&shell, cx, SettingsTab::Devices);
+    assert_seen(cx, &["Orbist account · Google", "Sign out"]);
+    click(cx, "Sign out");
+    assert!(!seen(cx, "Orbist account · Google"));
+    show_settings(&shell, cx, SettingsTab::PersonalCloud);
+    assert_seen(cx, &["Sign in", "Primary · Local"]);
 }

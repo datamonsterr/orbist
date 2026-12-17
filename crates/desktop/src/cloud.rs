@@ -67,6 +67,7 @@ impl State {
         }
     }
     fn receive(&mut self, request: LocalRequest, view: &CloudView, sources: &dyn SettingsSources) {
+        orbist_trace::skip!("The service records the operation without exposing account details");
         match sources.cloud_request(request) {
             Ok(LocalReply::CloudPlan(plan)) => self.plan = Some(Change::new(view, plan)),
             Ok(LocalReply::RecoveryPreview(preview))
@@ -88,7 +89,10 @@ impl State {
                 self.selected = None;
                 self.message = Some(tr!("Waiting for confirmation"));
             }
-            Ok(LocalReply::Identity(identity)) if identity.issuer.is_some() => {
+            Ok(LocalReply::Identity(identity)) if identity.issuer.is_none() => {
+                *self = Self::default()
+            }
+            Ok(LocalReply::Identity(_)) => {
                 self.account = false;
                 if self.selected == Some(ProviderKind::OrbistManaged) {
                     self.apply(&Action::Select(ProviderKind::OrbistManaged), sources);

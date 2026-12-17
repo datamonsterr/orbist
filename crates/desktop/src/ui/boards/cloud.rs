@@ -121,14 +121,16 @@ fn headline(name: &str, lede: &str) -> Head {
     head
 }
 pub fn summary(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Renders the local cloud summary without recording account details");
     let title = tr!("Personal cloud");
-    let status = shell.sources().cloud().map_or_else(
+    let cloud = shell.sources().cloud();
+    let status = cloud.as_ref().map_or_else(
         || tr!("Service unavailable").to_owned(),
         |view| {
             format!(
                 "{} · {}",
                 provider(view.routes.primary.kind),
-                confirmed(&view)
+                confirmed(view)
             )
         },
     );
@@ -142,6 +144,12 @@ pub fn summary(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                     Intent::Open(SettingsTab::PersonalCloud),
                     cx,
                 )),
+        )
+        .children(
+            cloud
+                .as_ref()
+                .filter(|view| view.identity.issuer.is_some())
+                .map(|view| account(view, &shell.pages.cloud, cx)),
         )
         .into_any_element()
 }
@@ -300,14 +308,25 @@ fn limits(shell: &Shell, view: &CloudView, cx: &mut Context<Shell>) -> Option<An
     })
 }
 fn account(view: &CloudView, state: &State, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Display names are local identity data");
     let title = tr!("Orbist account");
     let note = match view.identity.issuer {
         Some(Issuer::GitHub) => "GitHub",
         Some(Issuer::Google) => "Google",
         None => tr!("Optional for Local and self-hosting. Sign-in grants no device access."),
     };
+    let note = match (&view.identity.display_name, view.identity.issuer) {
+        (Some(name), Some(_)) => format!("{note} · {name}"),
+        _ => note.to_owned(),
+    };
     let mut line = row(format!("{title} · {note}")).child(titled(title, note));
-    if state.account {
+    if view.identity.issuer.is_some() {
+        line = line.child(action(
+            tr!("Sign out"),
+            Action::SignIn(SignInChoice::Skip),
+            cx,
+        ));
+    } else if state.account {
         line = line
             .child(action(
                 tr!("Continue with GitHub"),
@@ -319,7 +338,7 @@ fn account(view: &CloudView, state: &State, cx: &mut Context<Shell>) -> AnyEleme
                 Action::SignIn(SignInChoice::Google),
                 cx,
             ));
-    } else if view.identity.issuer.is_none() {
+    } else {
         line = line.child(action(tr!("Sign in"), Action::Account, cx));
     }
     line.into_any_element()

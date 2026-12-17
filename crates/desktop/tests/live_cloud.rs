@@ -106,42 +106,98 @@ fn live_recovery_uses_only_handles_and_requires_current_local_contents() -> anyh
     Ok(())
 }
 
-struct Discovery;
+fn provider(issuer: orbist_cloud::Issuer) -> orbist_cloud::HttpOidc {
+    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+    use orbist_cloud::{Directory, HttpOidc, Https, Issuer, Loopback, MemorySecrets, OidcProvider};
+    use serde_json::json;
+    use std::{io::Write, net::TcpStream, sync::Arc, time::Duration};
+    use tiny_http::{Response, Server};
 
-impl orbist_cloud::OidcClient for Discovery {
-    fn authenticate(
-        &self,
-        issuer: orbist_cloud::Issuer,
-        nonce: &[u8; 32],
-    ) -> Result<orbist_cloud::Claims, orbist_cloud::Reason> {
-        Ok(orbist_cloud::Claims {
-            issuer,
-            audience: "orbist".into(),
-            nonce: *nonce,
-            subject: "account".into(),
-            email: String::new(),
-            expires: u64::MAX,
+    let server = Server::http("127.0.0.1:0").expect("fake provider");
+    let base = format!("http://{}", server.server_addr());
+    let server = Arc::new(server);
+    let browser = Loopback::bind(Box::new(move |url| {
+        let url = url::Url::parse(url).expect("authorization URL");
+        let params = url
+            .query_pairs()
+            .collect::<std::collections::HashMap<_, _>>();
+        let redirect = url::Url::parse(&params["redirect_uri"]).expect("redirect URI");
+        let state = &params["state"];
+        let mut socket = TcpStream::connect(redirect.socket_addrs(|| None).expect("loopback")[0])
+            .expect("callback");
+        write!(
+            socket,
+            "GET /callback?code=accepted&state={state} HTTP/1.1\r\nHost: localhost\r\n\r\n"
+        )
+        .expect("authorization response");
+        let nonce = params.get("nonce").map(ToString::to_string);
+        let email = "ada@example.invalid";
+        let claims = json!({"iss":"https://accounts.google.com", "sub":"42",
+            "aud":"desktop-client", "nonce":nonce, "exp":u64::MAX, "email":email});
+        let jwt = format!(
+            "header.{}.signature",
+            URL_SAFE_NO_PAD.encode(claims.to_string())
+        );
+        let responses = match issuer {
+            Issuer::GitHub => vec![
+                ("/login/oauth/access_token", json!({"access_token":"fake"})),
+                ("/user", json!({"id":42,"login":"ada","email":email})),
+            ],
+            Issuer::Google => vec![("/token", json!({"id_token":jwt}))],
+        };
+        let server = Arc::clone(&server);
+        std::thread::spawn(move || {
+            for (path, body) in responses
+                .into_iter()
+                .chain([("/v1/discovery", json!({"workspaces":[2]}))])
+            {
+                let request = server
+                    .recv_timeout(Duration::from_secs(10))
+                    .expect("receive")
+                    .expect("request");
+                assert_eq!(request.url(), path);
+                request
+                    .respond(Response::from_string(body.to_string()))
+                    .expect("response");
+            }
+        });
+        Ok(())
+    }))
+    .expect("loopback");
+    let secrets = MemorySecrets::default();
+    secrets.set("client", "fake").expect("test vault");
+    let endpoint = || Box::new(Https::new(&base).expect("provider transport"));
+    let provider = match issuer {
+        Issuer::GitHub => OidcProvider::github("desktop-client", "client", endpoint(), endpoint()),
+        Issuer::Google => OidcProvider::google("desktop-client", "client", endpoint()),
+    };
+    HttpOidc::new(Box::new(browser), Arc::new(secrets))
+        .with(issuer, provider)
+        .with_directory(Directory {
+            transport: endpoint(),
         })
-    }
-
-    fn discover(
-        &self,
-        _: &orbist_cloud::Subject,
-    ) -> Result<Vec<orbist_cloud::Id>, orbist_cloud::Reason> {
-        Ok(vec![orbist_cloud::Id::new(2)?])
-    }
 }
 
 #[gpui::test]
 fn first_run_sign_in_discovers_locked_work_without_enrollment(cx: &mut gpui::TestAppContext) {
+    sign_in(cx, orbist_cloud::Issuer::GitHub, "ada");
+}
+
+#[gpui::test]
+fn google_sign_in_shows_verified_identity(cx: &mut gpui::TestAppContext) {
+    sign_in(cx, orbist_cloud::Issuer::Google, "ada@example.invalid");
+}
+
+fn sign_in(cx: &mut gpui::TestAppContext, issuer: orbist_cloud::Issuer, name: &str) {
     use orbist_desktop::live::{Home, LiveWorkspace};
+    use orbist_desktop::pages::SettingsTab;
     use orbist_headless::{CloudRuntime, testing::Embedded};
     use std::rc::Rc;
 
     let folder = tempfile::tempdir().expect("profile");
     let path = folder.path();
     let runtime = CloudRuntime {
-        login: Some(Box::new(Discovery)),
+        login: Some(Box::new(provider(issuer))),
         ..CloudRuntime::default()
     };
     let _service = Embedded::start_with_cloud(path, Programs::none(), runtime).expect("home");
@@ -149,10 +205,12 @@ fn first_run_sign_in_discovers_locked_work_without_enrollment(cx: &mut gpui::Tes
     home.settle();
     let before = home.cloud().expect("cloud view");
     let (shell, cx) = common::open_with(cx, Rc::new(LiveWorkspace::new(Rc::clone(&home))));
-    common::click(cx, "Continue with GitHub");
+    common::click(cx, &format!("Continue with {issuer:?}"));
     assert!(!shell.read_with(cx, |shell, _| shell.session().in_first_run()));
     let after = home.cloud().expect("signed in");
-    assert_eq!(after.identity.issuer, Some(orbist_cloud::Issuer::GitHub));
+    assert_eq!(after.identity.issuer, Some(issuer));
+    assert_eq!(after.identity.subject.as_deref(), Some("42"));
+    assert_eq!(after.identity.display_name.as_deref(), Some(name));
     assert_eq!(
         after.identity.locked,
         [orbist_cloud::Id::new(2).expect("id")]
@@ -164,6 +222,19 @@ fn first_run_sign_in_discovers_locked_work_without_enrollment(cx: &mut gpui::Tes
         home.cloud_request(LocalRequest::CloudStatus(after.identity.locked[0]))
             .is_err()
     );
+    for tab in [SettingsTab::Devices, SettingsTab::PersonalCloud] {
+        common::show_settings(&shell, cx, tab);
+        common::assert_seen(
+            cx,
+            &[&format!("Orbist account · {issuer:?} · {name}"), "Sign out"],
+        );
+    }
+    common::click(cx, "Sign out");
+    let signed_out = home.cloud().expect("signed out").identity;
+    assert!(signed_out.skipped);
+    assert_eq!(signed_out.issuer, None);
+    assert_eq!(signed_out.display_name, None);
+    assert!(signed_out.locked.is_empty());
 }
 
 #[gpui::test]

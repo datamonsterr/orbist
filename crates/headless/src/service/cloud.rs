@@ -25,6 +25,7 @@ mod account_tests;
 mod inventory;
 mod machine;
 mod mobile;
+pub(crate) mod oidc;
 #[cfg(test)]
 mod production_tests;
 mod relay;

@@ -151,30 +151,38 @@ fn print_unit(platform: ServicePlatform, arguments: &[String]) -> Result<(), Run
 }
 
 fn store_system1_token(state: Option<PathBuf>, name: &str, remove: bool) -> Result<(), RunError> {
-    use std::io::{IsTerminal, Read};
     orbist_trace::skip!("Stores a system1 credential, so nothing about it may be recorded");
     let directory = state::directory(state, "coordinator")?;
-    let token = if remove {
+    Ok(execution::provider::store_token(
+        &directory,
+        name,
+        read_token(remove)?,
+    )?)
+}
+
+fn read_token(remove: bool) -> io::Result<Option<String>> {
+    use std::io::{IsTerminal, Read};
+    orbist_trace::skip!("Secret input must stay out of traces");
+    Ok(if remove {
         None
     } else {
         let stdin = io::stdin();
         if stdin.is_terminal() {
-            return Err(
-                io::Error::other("Pipe the token through stdin from a secret manager.").into(),
-            );
+            return Err(io::Error::other(
+                "Pipe the token through stdin from a secret manager.",
+            ));
         }
         let mut raw = zeroize::Zeroizing::new(String::new());
         stdin.lock().take(4099).read_to_string(&mut raw)?;
         if raw.len() > 4098 {
-            return Err(io::Error::other("API token too long.").into());
+            return Err(io::Error::other("API token too long."));
         }
         let single = raw
             .strip_suffix("\r\n")
             .or_else(|| raw.strip_suffix('\n'))
             .unwrap_or(&raw);
         Some(single.to_owned())
-    };
-    Ok(execution::provider::store_token(&directory, name, token)?)
+    })
 }
 
 pub(crate) async fn run(
@@ -186,6 +194,18 @@ pub(crate) async fn run(
     orbist_trace::skip!("CLI dispatch that hands off to the traced command handlers");
     let (node, task) = match cli.command {
         Command::Config(options) => return crate::config::run(*options).await.map_err(Into::into),
+        Command::OidcSecret {
+            state,
+            provider,
+            remove,
+        } => {
+            let directory = state::directory(state, "coordinator")?;
+            return Ok(crate::service::cloud::oidc::store(
+                &directory,
+                &provider,
+                read_token(remove)?,
+            )?);
+        }
         Command::System1Token {
             state,
             name,

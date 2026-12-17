@@ -72,6 +72,15 @@ pub(crate) enum Command {
         #[arg(long)]
         remove: bool,
     },
+    #[command(about = "Store an Orbist sign-in client secret from stdin or remove it")]
+    OidcSecret {
+        #[arg(long)]
+        state: Option<PathBuf>,
+        #[arg(value_parser = ["github", "google"])]
+        provider: String,
+        #[arg(long)]
+        remove: bool,
+    },
     #[command(about = "Queue a desktop key and role for approval and print a link")]
     RequestDesktop {
         #[arg(

@@ -540,7 +540,7 @@ fn caller_roles_limit_personal_cloud_requests() {
     let desktop = Caller::remote("desktop-fingerprint", orbist_protocol::Role::Worker);
     let restore = LocalRequest::ConfirmRestore(Change::new(&view, Id::default()));
     let migrate = LocalRequest::ResumeMove(Change::new(&view, Id::default()));
-    let sign = LocalRequest::SignIn(Change::new(&view, SignInChoice::Skip));
+    let sign = LocalRequest::SignIn(Change::new(&view, SignInChoice::GitHub));
     let revoke = LocalRequest::RevokeDevice(Change::new(&view, Id::default()));
     for caller in [&phone, &desktop] {
         for request in [&restore, &migrate, &sign, &revoke] {

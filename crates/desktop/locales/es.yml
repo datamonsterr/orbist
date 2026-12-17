@@ -171,6 +171,7 @@ _version: 1
 "Show {resource}": "Mostrar {resource}"
 "View list": "Ver lista"
 "Orbist Managed · account limits": "Orbist Managed · límites de la cuenta"
+"Sign out": "Cerrar sesión"
 "Orbist account": "Cuenta de Orbist"
 "Optional for Local and self-hosting. Sign-in grants no device access.": "Opcional para uso local y alojamiento propio. Iniciar sesión no otorga acceso al dispositivo."
 "Continue with GitHub": "Continuar con GitHub"

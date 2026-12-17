@@ -1037,6 +1037,7 @@ _version: 1
 "Show {resource}": "Show {resource}"
 "View list": "View list"
 "Orbist Managed · account limits": "Orbist Managed · account limits"
+"Sign out": "Sign out"
 "Orbist account": "Orbist account"
 "Optional for Local and self-hosting. Sign-in grants no device access.": "Optional for Local and self-hosting. Sign-in grants no device access."
 "Continue with GitHub": "Continue with GitHub"

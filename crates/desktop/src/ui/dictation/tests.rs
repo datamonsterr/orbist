@@ -126,10 +126,11 @@ fn editable_draft_and_private_input_stay_out_of_cards_and_cloud_sync(
                 .dictation
                 .key
                 .update(cx, |input, cx| input.set_value(KEY, window, cx));
-            let draft = append("existing", "my idea");
+            let project = shell.session.active().to_owned();
             shell
                 .composer
-                .update(cx, |input, cx| input.set_value(draft, window, cx));
+                .update(cx, |input, cx| input.set_value("existing", window, cx));
+            shell.finish_dictation(&project, Ok("my idea"), window, cx);
             assert_eq!(shell.composer_text(cx), "existing my idea");
             shell
                 .composer

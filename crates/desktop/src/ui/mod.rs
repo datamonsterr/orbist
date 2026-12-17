@@ -441,7 +441,10 @@ impl Shell {
                 self.deck.select(&cards, position);
                 self.load_reply(window, cx);
             }
-            Overlay::Settings => self.pages.tab = SettingsTab::General,
+            Overlay::Settings => {
+                self.fill_dictation(window, cx);
+                self.pages.tab = SettingsTab::General;
+            }
             Overlay::TaskDetail(_) => {}
         }
         orbist_trace::event!(
@@ -1422,7 +1425,6 @@ impl Shell {
     }
 
     pub fn show_settings(&mut self, tab: SettingsTab, window: &mut Window, cx: &mut Context<Self>) {
-        self.fill_dictation(window, cx);
         orbist_trace::event!("desktop.settings_opened", "tab": tab.as_ref());
         if self.session.overlay() != Some(&Overlay::Settings) {
             self.open_overlay(Overlay::Settings, window, cx);

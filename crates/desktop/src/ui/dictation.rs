@@ -162,8 +162,9 @@ impl Shell {
             let result = work.await;
             drop(shell.update(cx, |shell, cx| {
                 shell.dictation.busy = false;
-                shell.dictation.status =
-                    result.map_or_else(|error| error, |()| "Verified and saved on this computer.");
+                shell.dictation.status = result
+                    .err()
+                    .unwrap_or("Verified and saved on this computer.");
                 cx.notify();
             }));
         })
@@ -198,29 +199,51 @@ impl Shell {
         self.set_notice(None, cx);
         let project = self.session.active().to_owned();
         let capture = cx.background_spawn(async move { child.wait_with_output() });
-        cx.spawn_in(window,async move |shell,cx|{
-            let output=capture.await;
-            if shell.update_in(cx,|shell,_,cx|{
-                shell.dictation.recording=None;
-                cx.notify();
-            }).is_err(){return;}
-            let result=cx.background_executor().spawn(async move{
-                let output=output.map_err(|_|"Microphone capture failed.")?;
-                if !output.status.success(){return Err("Microphone unavailable. Check the input device and microphone permission.");}
-                target.post(Some(&capture::wav(&output.stdout)?))
-            }).await;
-            drop(shell.update_in(cx,|shell,window,cx|{
-                shell.dictation.busy=false;
-                match result{
-                    Ok(text) if project==shell.session.active()=>{
-                        let draft=append(&shell.composer_text(cx),&text);
-                        shell.composer.update(cx,|input,cx|input.set_value(draft,window,cx));
-                        shell.set_notice(None,cx);
+        cx.spawn_in(window, async move |shell, cx| {
+            let output = capture.await;
+            if shell
+                .update_in(cx, |shell, _, cx| {
+                    shell.dictation.recording = None;
+                    cx.notify();
+                })
+                .is_err()
+            {
+                return;
+            }
+            let result = cx
+                .background_spawn(async move {
+                    let output = output.map_err(|_| capture::NO_INPUT)?;
+                    if !output.status.success() {
+                        return Err(capture::NO_INPUT);
                     }
-                    Ok(_)=>shell.set_notice(Some("Project changed. Dictation discarded.".into()),cx),
-                    Err(error)=>shell.set_notice(Some(error.into()),cx),
-                }
+                    target.post(Some(&capture::wav(&output.stdout)?))
+                })
+                .await;
+            drop(shell.update_in(cx, |shell, window, cx| {
+                shell.finish_dictation(&project, result.as_deref().map_err(|&err| err), window, cx);
             }));
-        }).detach();
+        })
+        .detach();
+    }
+
+    fn finish_dictation(
+        &mut self,
+        project: &str,
+        result: Result<&str, &'static str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        orbist_trace::event!("dictation.finished", "ok": result.is_ok());
+        self.dictation.busy = false;
+        match result {
+            Ok(text) if project == self.session.active() => {
+                let draft = append(&self.composer_text(cx), text);
+                self.composer
+                    .update(cx, |input, cx| input.set_value(draft, window, cx));
+                self.set_notice(None, cx);
+            }
+            Ok(_) => self.set_notice(Some("Project changed. Dictation discarded.".into()), cx),
+            Err(error) => self.set_notice(Some(error.into()), cx),
+        }
     }
 }

@@ -16,6 +16,11 @@ pub(super) struct Target {
     pub key: SecretString,
 }
 
+#[derive(serde::Deserialize)]
+struct Transcript {
+    text: String,
+}
+
 impl Target {
     pub fn load(vault: &dyn Vault) -> Result<Option<Self>, &'static str> {
         orbist_trace::skip!("The sealed provider includes credentials");
@@ -99,7 +104,8 @@ impl Target {
         // Orca verifies with an empty form. Authenticated endpoints usually reject the missing file.
         let mut body = Vec::new();
         if let Some(wav) = audio {
-            body.extend_from_slice(format!("--OrbistSpeechBoundary\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\n{}\r\n--OrbistSpeechBoundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"dictation.wav\"\r\nContent-Type: audio/wav\r\n\r\n",self.model).as_bytes());
+            body.extend_from_slice(format!("--OrbistSpeechBoundary\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\n{}\r\n\
+                --OrbistSpeechBoundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"dictation.wav\"\r\nContent-Type: audio/wav\r\n\r\n", self.model).as_bytes());
             body.extend_from_slice(wav);
             body.extend_from_slice(b"\r\n");
         }
@@ -126,10 +132,6 @@ impl Target {
             .limit(1024 * 1024)
             .read_to_string()
             .map_err(|_| BAD_RESPONSE)?;
-        #[derive(serde::Deserialize)]
-        struct Transcript {
-            text: String,
-        }
         let transcript: Transcript = serde_json::from_str(&data).map_err(|_| BAD_RESPONSE)?;
         let text = transcript.text.trim();
         if text.is_empty() || (!key.is_empty() && text.contains(key)) {

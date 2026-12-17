@@ -3,7 +3,8 @@ use std::{
     process::{Child, ChildStdin, Command, Stdio},
 };
 
-const NO_INPUT: &str = "Microphone unavailable. Check the input device and microphone permission.";
+pub(super) const NO_INPUT: &str =
+    "Microphone unavailable. Check the input device and microphone permission.";
 
 pub(super) struct Recording(ChildStdin);
 

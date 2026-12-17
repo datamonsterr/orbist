@@ -17,28 +17,40 @@ class Shards(unittest.TestCase):
                     ci_tests.SUITES["one"]["p"] = inventory
                     ci_tests.check(packages)
 
-    def test_both_matrices_cover_each_package_once(self):
+    def test_each_os_covers_every_required_package_once(self):
+        platform_packages = {
+            "orbist-engine", "orbist-fleet", "orbist-net", "orbist-protocol",
+            "orbist-store", "orbist-headless", "xtask",
+        }
         self.assertEqual(set(ci_tests.SUITES), {"core", "app"})
-        for linux in (True, False):
+        self.assertEqual(set(ci_tests.PLATFORM["darwin"]), {"core", "app"})
+        self.assertEqual(set(ci_tests.PLATFORM["win32"]), {"core", "fleet", "app"})
+        for platform in ("linux", "darwin", "win32"):
             selected = []
-            for suite in ci_tests.SUITES:
-                tests, docs = ci_tests.commands(suite, linux)
+            suites = ci_tests.SUITES if platform == "linux" else ci_tests.PLATFORM[platform]
+            for suite in suites:
+                tests, docs = ci_tests.commands(suite, platform)
                 self.assertEqual(tests[:6], ["cargo", "nextest", "run", "--locked", "--profile", "ci"])
                 self.assertEqual(docs[:5], ["cargo", "test", "--locked", "--no-fail-fast", "--doc"])
                 self.assertEqual(tests[6:6 + len(docs[5:])], docs[5:])
                 selected.extend(docs[i + 1] for i, arg in enumerate(docs) if arg == "-p")
-                if not linux and suite == "core":
-                    self.assertEqual(tests[-2:], ["-E", "not package(=xtask) | binary(=n08_installers)"])
+                if platform != "linux" and "xtask" in docs:
+                    self.assertEqual(tests[tests.index("-E") + 1], "not package(=xtask) | binary(=n08_installers)")
                 else:
                     self.assertNotIn("-E", tests)
-            expected = [p for suite in ci_tests.SUITES.values() for p in suite] if linux else ci_tests.PLATFORM | {"xtask"}
+            expected = {p for group in ci_tests.SUITES.values() for p in group} if platform == "linux" else platform_packages
             self.assertCountEqual(selected, expected)
-            self.assertEqual(len(selected), len(set(selected)))
+
+    def test_windows_engine_and_fleet_compile_separately(self):
+        self.assertEqual(ci_tests.PLATFORM["win32"]["core"], {"orbist-engine"})
+        self.assertEqual(ci_tests.PLATFORM["win32"]["fleet"],
+                         {"orbist-fleet", "orbist-net", "orbist-protocol", "orbist-store"})
 
     def test_live_journeys_reuse_the_build_and_select_only_one_binary(self):
-        for linux in (True, False):
+        for platform in ("linux", "darwin", "win32"):
             live = "package(=orbist-engine) & binary(=n03_accounts)"
-            tests, docs = ci_tests.commands("core", linux, live)
+            tests, docs = ci_tests.commands("core", platform, live)
+            self.assertIn("orbist-engine", docs)
             self.assertEqual(tests[6:], docs[5:] + ["-E", live, "--test-threads=1"])
 
 

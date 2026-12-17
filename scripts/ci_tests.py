@@ -5,7 +5,18 @@ import subprocess
 import sys
 from collections import Counter
 
-PLATFORM = {"orbist-engine", "orbist-headless", "orbist-fleet", "orbist-net", "orbist-protocol", "orbist-store"}
+NETWORK = {"orbist-net", "orbist-protocol", "orbist-store"}
+PLATFORM = {
+    "darwin": {
+        "core": {"orbist-engine", "orbist-fleet"},
+        "app": NETWORK | {"orbist-headless", "xtask"},
+    },
+    "win32": {
+        "core": {"orbist-engine"},
+        "fleet": NETWORK | {"orbist-fleet"},
+        "app": {"orbist-headless", "xtask"},
+    },
+}
 
 # Whole-package runs still require inventory review for every new binary.
 SUITES = {
@@ -101,19 +112,21 @@ def check(packages):
         raise SystemExit(f"Unassigned tests: {expected - assigned}; stale or duplicate: {assigned - expected}")
 
 
-def commands(suite, linux, live=None):
-    packages = set(SUITES[suite])
-    if not linux:
-        packages &= PLATFORM | {"xtask"}
+def commands(suite, platform, live=None):
+    packages = SUITES[suite] if platform == "linux" else PLATFORM[platform][suite]
     selection = [arg for p in sorted(packages) for arg in ("-p", p)]
-    if linux and "orbist-cloud" in packages:
+    if "orbist-cloud" in packages:
         selection.extend(["--features", "orbist-cloud/legacy-fixtures"])
 
     tests = ["cargo", "nextest", "run", "--locked", "--profile", "ci", *selection]
     if live:
         tests.extend(["-E", live, "--test-threads=1"])
-    elif not linux and "xtask" in packages:
-        tests.extend(["-E", "not package(=xtask) | binary(=n08_installers)"])
+    else:
+        if platform != "linux" and "xtask" in packages:
+            tests.extend(["-E", "not package(=xtask) | binary(=n08_installers)"])
+        # Overlap enrollment and peer timeouts with shorter tests.
+        if suite == "app" or (suite == "core" and platform != "linux"):
+            tests.append("--test-threads=6")
     # xtask is binary-only. Reuse the identical package and feature selection.
     docs = ["cargo", "test", "--locked", "--no-fail-fast", "--doc", *selection]
     return tests, docs
@@ -125,9 +138,15 @@ if __name__ == "__main__":
         check(json.loads(metadata)["packages"])
         if len(sys.argv) > 1:
             print("suites=" + json.dumps(list(SUITES)))
+            jobs = [
+                {"os": runner, "suite": suite}
+                for platform, runner in (("darwin", "macos-15"), ("win32", "windows-2025"))
+                for suite in PLATFORM[platform]
+            ]
+            print("platform=" + json.dumps(jobs))
     else:
         live = sys.argv[2] if len(sys.argv) == 3 else None
-        tests, docs = commands(sys.argv[1], sys.platform == "linux", live)
+        tests, docs = commands(sys.argv[1], sys.platform, live)
         result = subprocess.run(tests)
         if not live:
             subprocess.run(docs, check=True)

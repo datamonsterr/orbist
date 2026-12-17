@@ -32,6 +32,7 @@ jobs:
       run_heavy: ${{ steps.scope.outputs.run_heavy }}
       run_release: ${{ steps.scope.outputs.run_release }}
       suites: ${{ steps.tests.outputs.suites }}
+      platform: ${{ steps.tests.outputs.platform }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -112,8 +113,8 @@ jobs:
       - name: Install desktop build libraries
         run: &install-libraries |
           for attempt in 1 2 3; do
-            if sudo apt-get update -o APT::Update::Error-Mode=any &&
-                sudo apt-get install --yes libfontconfig-dev libfreetype-dev libwayland-dev \
+            if sudo apt-get update -o APT::Update::Error-Mode=any -o Acquire::Languages=none &&
+                sudo apt-get install --yes --no-install-recommends libfontconfig-dev libfreetype-dev libwayland-dev \
                   libx11-xcb-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev; then
               break
             fi
@@ -144,6 +145,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: tests-${{ matrix.suite }}
+          key: ${{ runner.os != 'Linux' && 'v2' || '' }}
           save-if: ${{ (github.ref == 'refs/heads/main' || github.head_ref == 'datamonsterr/ci-under-5m') }}
 
       - name: Install desktop build libraries
@@ -187,8 +189,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, windows-2025]
-        suite: ${{ fromJSON(needs.gates.outputs.suites) }}
+        include: ${{ fromJSON(needs.gates.outputs.platform) }}
     env:
       AWS_LC_SYS_PREBUILT_NASM: ${{ matrix.os == 'windows-2025' && '1' || '' }}
     steps: *test-steps
@@ -296,7 +297,7 @@ jobs:
       matrix:
         include:
           - first: three_data_voters
-            second: two_machines
+          - first: two_machines
           - first: two_data_voters_and_a_witness
             second: equal_generation_claimants
     steps:
@@ -310,11 +311,15 @@ jobs:
           save-if: ${{ (github.ref == 'refs/heads/main' || github.head_ref == 'datamonsterr/ci-under-5m') && matrix.first == 'three_data_voters' }}
 
       - name: Search the fleet model to its extended bounds
+        env:
+          SECOND: ${{ matrix.second }}
         run: |
           prefix=extended_bounds_keep_the_safety_properties_for_
+          cases=("${prefix}${{ matrix.first }}")
+          if [[ -n $SECOND ]]; then cases+=("${prefix}$SECOND"); fi
           cargo test --locked --release -p orbist-fleet --test model -- --ignored --exact --nocapture --test-threads=1 \
-            "${prefix}${{ matrix.first }}" "${prefix}${{ matrix.second }}" | tee result
-          grep -q '^test result: ok. 2 passed;' result
+            "${cases[@]}" | tee result
+          grep -q "^test result: ok. ${#cases[@]} passed;" result
         shell: bash
 
   check:

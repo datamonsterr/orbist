@@ -11,5 +11,16 @@ filter = 'binary(=n03_accounts)'
 test-group = "accounts"
 
 [[profile.ci.overrides]]
-filter = 'binary(=enrollment) | binary(=sealed)'
+filter = '''binary(=sealed) | test(=every_adapter_is_refused_before_execution)
+    | test(=a_suspended_home_wakes_as_a_follower_and_never_takes_authority_back)
+    | test(=a_worker_keeps_its_session_on_the_standby_that_takes_over)'''
 priority = 100
+
+[[profile.ci.overrides]]
+filter = '''binary(=enrollment) | binary(=n08_fleet_peers)
+    | test(=only_long_work_prefers_worker_history_despite_absent_viewer)'''
+priority = 90
+
+[[profile.ci.overrides]]
+filter = 'binary(=model) | binary(=rollout) | binary(=n06_service_loss)'
+priority = 80

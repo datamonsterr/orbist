@@ -24,7 +24,25 @@ class Scope(unittest.TestCase):
         ]}
 
     def select(self, *paths):
-        return ci_tests.selection(ci_tests.affected_packages(self.metadata, paths))
+        return ci_tests.selection(self.metadata, paths)
+
+    def test_only_journeys_skip_docs_and_native_sources(self):
+        expected = dict(self.select(), run_journeys=False)
+        for path in ("docs/product.md", "docs/infinitary-coverage.md", "docs/adr/example.md",
+                     "ios/Infinitary/InfinitaryApp/CardLogView.swift", "android/app/src/main/App.kt",
+                     "android/kit/src/test/PhoneTest.kt", "scripts/test-ios-phone", "CHANGELOG.md"):
+            with self.subTest(path=path):
+                self.assertEqual(self.select(path), expected)
+                self.assertEqual(self.select(path, "crates/sim/src/lib.rs"), expected)
+                self.assertEqual(self.select(path, "crates/fleet/src/lib.rs"), self.select())
+
+    def test_journey_inputs_override_irrelevant_paths(self):
+        for path in ("docs/acceptance.md", "docs/generate-infinitary-coverage.py", "docs/assets/data.md",
+                     "android/build.gradle.kts", "ios/Infinitary/InfinitaryKit/Package.swift",
+                     ".agents/skills/multidevice-test/scripts/ci-journeys", ".github/workflows/journeys.yml",
+                     "crates/sim/build.rs", "crates/sim/unknown", "unknown.md"):
+            with self.subTest(path=path):
+                self.assertTrue(self.select(path, "README.md")["run_journeys"])
 
     def test_transitive_dependents_and_cycles(self):
         self.assertEqual(self.select("crates/fleet/src/lib.rs"), self.select())
@@ -46,7 +64,7 @@ class Scope(unittest.TestCase):
         self.assertTrue(all(full.values()))
         for path in ("Cargo.lock", "Cargo.toml", "rust-toolchain", "rust-toolchain.toml", ".cargo/config",
                      ".config/nextest.toml", ".github/actions/tool", "scripts/check", "packaging/app",
-                     "fixtures/test", "assets/pic", "unknown", "docs/infinitary-coverage.md",
+                     "fixtures/test", "assets/pic", "unknown", "docs/acceptance.md",
                      "crates/removed/src/lib.rs", "crates/desktop/assets/pic", "crates/sim/tests/fixtures/data",
                      "crates/sim/Cargo.toml"):
             with self.subTest(path=path):
@@ -56,7 +74,7 @@ class Scope(unittest.TestCase):
         workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml").read_text()
         script = workflow.split("Verify required job results\n        run: |\n")[1].split("\n\n")[0]
         script = dedent(script)
-        for path in ("unknown", "docs/development.md", "crates/desktop/src/lib.rs"):
+        for path in ("unknown", "docs/development.md", "docs/product.md", "crates/desktop/src/lib.rs"):
             flags = self.select(path)
             check = script
             for key, value in flags.items():

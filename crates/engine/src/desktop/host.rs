@@ -1290,6 +1290,22 @@ fn finish_checkpoint(
     work::finish_turn(&mut Journal(home), &task_id)
 }
 
+fn advance_task_plans(home: &mut Coordinator, task: &str) -> Result<(), ReplicaError> {
+    orbist_trace::skip!("plan.step_resolved and run.queued record each plan transition");
+    match work::advance_plans_for_task(home, &TaskId(task.to_owned()), work::Outcome::Succeeded) {
+        Ok(released) => {
+            for next in released {
+                if run_of(home, &next.0)?.is_none() {
+                    queue_run(home, &next.0)?;
+                }
+            }
+            Ok(())
+        }
+        Err(work::CrewError::Journal(error)) => Err(error),
+        Err(_) => Ok(()),
+    }
+}
+
 pub fn settle_run(
     home: &mut Coordinator,
     setup: Setup<'_>,
@@ -1375,17 +1391,7 @@ pub fn settle_run(
     changes.extend(execution::finish_change(&Journal(home), task)?);
     commit(home, &changes)?;
     finish_checkpoint(home, &done, &turn.session)?;
-    match work::advance_plans_for_task(home, &TaskId(task.to_owned()), work::Outcome::Succeeded) {
-        Ok(released) => {
-            for next in released {
-                if run_of(home, &next.0)?.is_none() {
-                    queue_run(home, &next.0)?;
-                }
-            }
-        }
-        Err(work::CrewError::Journal(error)) => return Err(error),
-        Err(_) => {}
-    }
+    advance_task_plans(home, task)?;
     orbist_trace::event!("recovery.attempt_finished", "task": task);
     orbist_trace::event!(
         "chat.assistant",

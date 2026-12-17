@@ -533,7 +533,7 @@ impl LiveWorkspace {
         self.shown.as_ref()?.runs.iter().find(|run| run.task == key)
     }
 
-    fn crew_view(&self, key: &str) -> Option<&CrewView> {
+    fn crew_view(&self, key: &str) -> Option<&orbist_protocol::CrewView> {
         orbist_trace::skip!("Read-only lookup of a cached CrewView in the shown snapshot");
         self.shown
             .as_ref()?

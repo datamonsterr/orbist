@@ -229,6 +229,7 @@ fn mark(provider: Provider, broken: bool, size: f32, color: Hsla) -> AnyElement 
 }
 
 fn pod(scene: &Scene, crew: &Crewmate, placed: &Placement, elapsed: f32) -> AnyElement {
+    orbist_trace::skip!("Pure orbit pod rendering per frame");
     let diameter = placed.diameter;
     let color = state_color(placed.state);
     let glyph = match placed.state {
@@ -242,7 +243,7 @@ fn pod(scene: &Scene, crew: &Crewmate, placed: &Placement, elapsed: f32) -> AnyE
     let halo = match placed.state {
         CrewState::Working => Some(glow(theme::ember_glow().opacity(0.14), 12.0)),
         CrewState::Asking => Some(glow(theme::accent_glow().opacity(0.14), 16.0)),
-        CrewState::Queued | CrewState::Failed | CrewState::Landed => None,
+        CrewState::Queued | CrewState::Blocked | CrewState::Failed | CrewState::Landed => None,
     };
     let selected = scene.selected.as_deref() == Some(crew.key.as_str());
     let top = placed.y - diameter / 2.0

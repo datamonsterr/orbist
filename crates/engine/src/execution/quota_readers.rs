@@ -122,8 +122,7 @@ impl HarnessQuotaReader {
             }))?;
             session
                 .answer(3)
-                .map(|result| parse_models_list(&result))
-                .unwrap_or_default()
+                .map_or_else(|_| Vec::new(), |result| parse_models_list(&result))
         } else {
             Vec::new()
         };

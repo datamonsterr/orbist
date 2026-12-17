@@ -369,15 +369,12 @@ pub fn refresh_quota(
     account: &str,
 ) -> Result<(), ReplicaError> {
     let mut ledger = ledger(journal, account)?;
-    match reader.read(account) {
-        Some(sample) => {
-            ledger.failed = false;
-            accept(&mut ledger, sample);
-        }
-        None => {
-            ledger.fresh = false;
-            ledger.failed = true;
-        }
+    if let Some(sample) = reader.read(account) {
+        ledger.failed = false;
+        accept(&mut ledger, sample);
+    } else {
+        ledger.fresh = false;
+        ledger.failed = true;
     }
     store(journal, account, &ledger)?;
     orbist_trace::event!(
@@ -840,42 +837,14 @@ mod tests {
         assert_eq!(allowance(&reopened, "pro")?, Allowance::Fresh(8300));
         assert_eq!(unresolved_usage(&reopened, "pro")?, ["eff-unconfirmed"]);
         let saved = ledger(&reopened, "pro")?;
-        assert_eq!(
-            saved.stamps.get("eff-reported").and_then(|s| s.money),
-            Some(25)
-        );
-        assert_eq!(
-            saved
-                .stamps
-                .get("eff-reported")
-                .and_then(|s| s.reported_money()),
-            Some(25)
-        );
-        assert_eq!(
-            saved
-                .stamps
-                .get("eff-reported")
-                .and_then(|s| s.estimated_money()),
-            None
-        );
-        assert_eq!(
-            saved.stamps.get("eff-estimated").and_then(|s| s.money),
-            None
-        );
-        assert_eq!(
-            saved
-                .stamps
-                .get("eff-estimated")
-                .and_then(|s| s.reported_money()),
-            None
-        );
-        assert_eq!(
-            saved
-                .stamps
-                .get("eff-estimated")
-                .and_then(|s| s.estimated_money()),
-            Some(40)
-        );
+        let reported = saved.stamps["eff-reported"];
+        let estimated = saved.stamps["eff-estimated"];
+        assert_eq!(reported.money, Some(25));
+        assert_eq!(reported.reported_money(), Some(25));
+        assert_eq!(reported.estimated_money(), None);
+        assert_eq!(estimated.money, None);
+        assert_eq!(estimated.reported_money(), None);
+        assert_eq!(estimated.estimated_money(), Some(40));
         let split = token_breakdown(&reopened, "pro", "eff-reported")?.ok_or("missing split")?;
         assert_eq!(split.input_tokens, 500);
         assert_eq!(split.cache_read_tokens, 400);

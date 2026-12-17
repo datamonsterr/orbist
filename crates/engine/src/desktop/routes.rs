@@ -36,28 +36,12 @@ pub fn route_details(home: &mut Coordinator, task: &str) -> Result<RouteDetails,
     let routed = execution::routed(&journal, task)?;
     let binding = execution::assignment(&journal, task)?;
     let hold = execution::held_reason(&journal, task)?;
-    let wait = run
-        .as_ref()
-        .filter(|r| {
-            matches!(
-                r.state,
-                RunState::Failed | RunState::Waiting | RunState::WaitingOnUser
-            ) && !r.detail.is_empty()
-        })
-        .map(|r| r.detail.as_str())
-        .or_else(|| {
-            binding
-                .as_ref()
-                .filter(|a| a.held)
-                .map(|a| a.blocked.as_deref().unwrap_or("Account pool on hold"))
-        })
-        .or(hold.as_deref())
-        .or_else(|| {
-            decision
-                .as_ref()
-                .filter(|d| d.waiting_for_quota && run.is_none())
-                .map(|_| "Waiting for quota")
-        });
+    let wait = wait_reason(
+        run.as_ref(),
+        binding.as_ref(),
+        decision.as_ref(),
+        hold.as_deref(),
+    );
     let account = run
         .as_ref()
         .map(|r| r.account.as_str())
@@ -80,12 +64,7 @@ pub fn route_details(home: &mut Coordinator, task: &str) -> Result<RouteDetails,
         .as_ref()
         .map(|s| s.applied().model.as_str())
         .filter(|m| !m.is_empty())
-        .or_else(|| {
-            routed
-                .as_ref()
-                .and_then(|r| r.model.as_ref())
-                .map(|m| m.name.as_str())
-        })
+        .or_else(|| Some(routed.as_ref()?.model.as_ref()?.name.as_str()))
         .or_else(|| {
             decision
                 .as_ref()
@@ -93,24 +72,11 @@ pub fn route_details(home: &mut Coordinator, task: &str) -> Result<RouteDetails,
                 .map(|d| d.model.as_str())
         })
         .unwrap_or("Unknown");
-    let allowance = if let Some(id) = account {
-        match execution::standing(&journal, id, super::host::now().saturating_mul(1000))?.allowance
-        {
-            Allowance::Unknown => "Unknown",
-            Allowance::Stale(_) => "Stale",
-            Allowance::Fresh(0) => "Exhausted",
-            Allowance::Fresh(_) => "Known",
-        }
-    } else {
-        "Unknown"
-    };
+    let allowance = certainty(&journal, account)?;
     let mut skipped = decision
         .as_ref()
-        .map(|d| d.skipped.clone())
-        .unwrap_or_default();
-    if let Some(binding) = &binding
-        && binding.cut_off
-    {
+        .map_or_else(Vec::new, |d| d.skipped.clone());
+    if binding.as_ref().is_some_and(|a| a.cut_off) {
         skipped.push("Previous account cut off".into());
     }
     let mut details = vec![
@@ -154,4 +120,45 @@ pub fn route_details(home: &mut Coordinator, task: &str) -> Result<RouteDetails,
         .into(),
     ));
     Ok(details)
+}
+
+fn wait_reason<'a>(
+    run: Option<&'a super::Run>,
+    binding: Option<&'a execution::Assignment>,
+    decision: Option<&execution::Decision>,
+    hold: Option<&'a str>,
+) -> Option<&'a str> {
+    orbist_trace::skip!("Selects the applicable reason for an existing route");
+    run.filter(|r| {
+        matches!(
+            r.state,
+            RunState::Failed | RunState::Waiting | RunState::WaitingOnUser
+        ) && !r.detail.is_empty()
+    })
+    .map(|r| r.detail.as_str())
+    .or_else(|| {
+        binding
+            .filter(|a| a.held)
+            .map(|a| a.blocked.as_deref().unwrap_or("Account pool on hold"))
+    })
+    .or(hold)
+    .or_else(|| {
+        decision
+            .filter(|d| d.waiting_for_quota && run.is_none())
+            .map(|_| "Waiting for quota")
+    })
+}
+
+fn certainty(journal: &Journal<'_>, account: Option<&str>) -> Result<&'static str, ReplicaError> {
+    orbist_trace::skip!("Projects time-aware allowance certainty for the account");
+    Ok(if let Some(id) = account {
+        match execution::standing(journal, id, super::host::now().saturating_mul(1000))?.allowance {
+            Allowance::Unknown => "Unknown",
+            Allowance::Stale(_) => "Stale",
+            Allowance::Fresh(0) => "Exhausted",
+            Allowance::Fresh(_) => "Known",
+        }
+    } else {
+        "Unknown"
+    })
 }

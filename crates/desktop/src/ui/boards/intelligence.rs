@@ -174,31 +174,25 @@ fn row_menu(account: &Account, cx: &mut Context<Shell>) -> AnyElement {
     }))
 }
 
-fn account_row(account: &Account, state: &PageState, cx: &mut Context<Shell>) -> AnyElement {
-    let id = account.id();
-    let others = if account.machines.is_empty() {
-        tr!("None").to_owned()
-    } else {
-        account.machines.join(", ")
-    };
+fn account_details(account: &Account, others: &str) -> String {
+    orbist_trace::skip!("Formats account details for the settings row");
     let version = if account.version.trim().is_empty() {
         tr!("unknown")
     } else {
         account.version.as_str()
     };
-    let details = tr!(
+    tr!(
         "{method} · CLI {version} · Held by {holder} · Use on {others}",
         method = account.method,
         version = version,
         holder = account.holder.as_deref().unwrap_or(tr!("None")),
         others = others
-    );
-    let reset = account
-        .reset
-        .clone()
-        .unwrap_or_else(|| tr!("time unknown").to_owned());
-    orbist_trace::skip!("Draws account metadata without recording identities");
-    let spoken = match (account.used, account.expected) {
+    )
+}
+
+fn pace_description(account: &Account, id: &str, reset: &str) -> String {
+    orbist_trace::skip!("Formats the spoken quota reading");
+    match (account.used, account.expected) {
         (Some(used), Some(expected)) => tr!(
             "{id} pace: {a0}% used, {a1}% expected, {standing}, resets {reset}",
             id = id,
@@ -218,7 +212,23 @@ fn account_row(account: &Account, state: &PageState, cx: &mut Context<Shell>) ->
             reset = reset
         ),
         (None, _) => tr!("{a0} quota unknown", a0 = id),
+    }
+}
+
+fn account_row(account: &Account, state: &PageState, cx: &mut Context<Shell>) -> AnyElement {
+    let id = account.id();
+    let others = if account.machines.is_empty() {
+        tr!("None").to_owned()
+    } else {
+        account.machines.join(", ")
     };
+    let details = account_details(account, &others);
+    let reset = account
+        .reset
+        .clone()
+        .unwrap_or_else(|| tr!("time unknown").to_owned());
+    orbist_trace::skip!("Draws account metadata without recording identities");
+    let spoken = pace_description(account, &id, &reset);
     let menu = tr!("menu {id}", id = id);
     let open = state.menu.as_deref() == Some(menu.as_str());
     let dim = account.paused;

@@ -204,9 +204,57 @@ fn data_reply(result: Result<LocalReply, String>) -> LocalReply {
     result.unwrap_or_else(|reason| LocalReply::Refused { reason })
 }
 
+fn settings_reply(result: Result<(), orbist_fleet::ReplicaError>) -> LocalReply {
+    orbist_trace::skip!("Formats the result of a recorded router change");
+    result.map_or_else(
+        |error| LocalReply::Refused {
+            reason: text(error),
+        },
+        |()| LocalReply::Done,
+    )
+}
+
 fn data_request(home: &mut Coordinator, request: &LocalRequest) -> Option<LocalReply> {
     orbist_trace::skip!("Dispatches local data requests to traced handlers");
     match request {
+        LocalRequest::SetRoutingMode { mode } => {
+            if !matches!(mode.as_str(), "Active" | "Preview" | "Upstream") {
+                return Some(LocalReply::Refused {
+                    reason: "Unknown routing mode".into(),
+                });
+            }
+            Some(settings_reply(execution::set_routing_mode(
+                &mut Journal(home),
+                mode,
+            )))
+        }
+        LocalRequest::SetProviderMode {
+            provider,
+            one_active,
+        } => {
+            if !execution::Harness::ALL
+                .iter()
+                .any(|h| format!("{h:?}").eq_ignore_ascii_case(provider))
+            {
+                return Some(LocalReply::Refused {
+                    reason: "Unknown provider".into(),
+                });
+            }
+            Some(settings_reply(execution::set_provider_mode(
+                &mut Journal(home),
+                &provider.to_ascii_lowercase(),
+                if *one_active { "one_active" } else { "spread" },
+            )))
+        }
+        LocalRequest::DecideRoute { task } => Some(data_reply(
+            desktop::route_details(home, task)
+                .map_err(text)
+                .and_then(|rows| {
+                    serde_json::to_value(rows)
+                        .map(LocalReply::Output)
+                        .map_err(text)
+                }),
+        )),
         LocalRequest::Records { scope } => Some(data_reply(records(home, scope.clone()))),
         LocalRequest::ExportData { scopes } => Some(data_reply(export_data(home, scopes.clone()))),
         LocalRequest::PreviewRetain { scope, older_than } => {
@@ -380,42 +428,6 @@ pub(crate) fn answer(
                 .map_err(text)
         }
         LocalRequest::EditProject { project, edit } => edit_project(home, project, edit),
-        LocalRequest::SetRoutingMode { mode } => {
-            if !matches!(mode.as_str(), "Active" | "Preview" | "Upstream") {
-                return LocalReply::Refused {
-                    reason: "Unknown routing mode".into(),
-                };
-            }
-            execution::set_routing_mode(&mut Journal(home), &mode).map_err(text)
-        }
-        LocalRequest::SetProviderMode {
-            provider,
-            one_active,
-        } => {
-            if !execution::Harness::ALL
-                .iter()
-                .any(|h| format!("{h:?}").eq_ignore_ascii_case(&provider))
-            {
-                return LocalReply::Refused {
-                    reason: "Unknown provider".into(),
-                };
-            }
-            execution::set_provider_mode(
-                &mut Journal(home),
-                &provider.to_ascii_lowercase(),
-                if one_active { "one_active" } else { "spread" },
-            )
-            .map_err(text)
-        }
-        LocalRequest::DecideRoute { task } => {
-            return data_reply(desktop::route_details(home, &task).map_err(text).and_then(
-                |rows| {
-                    serde_json::to_value(rows)
-                        .map(LocalReply::Output)
-                        .map_err(text)
-                },
-            ));
-        }
         LocalRequest::SelectModel {
             slot,
             harness,

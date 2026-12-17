@@ -80,6 +80,26 @@ fn expand(folder: &str) -> PathBuf {
 }
 
 impl Home {
+    fn shortage(&self, account: &desktop::Account) -> Option<Shortage> {
+        orbist_trace::skip!("Derives shortage advice only from a confirmed zero");
+
+        let meter = self.meter(&account.sign_in.identity);
+        if meter.standing?.allowance != Allowance::Fresh(0) {
+            return None;
+        }
+        let remedy = if meter.reset.is_some() {
+            tr!("Wait for reset or switch accounts")
+        } else {
+            tr!("Choose another account")
+        };
+        Some(Shortage {
+            affected: account.label.clone(),
+            shortfall: tr!("No allowance left").to_owned(),
+            resets: meter.reset,
+            remedy: remedy.to_owned(),
+        })
+    }
+
     fn listed_projects(&self) -> Vec<desktop::Project> {
         report(desktop::projects(&self.coordinator()), "list the projects")
     }
@@ -1599,23 +1619,7 @@ impl UsageSource for Home {
                 .collect(),
             shortages: providers
                 .iter()
-                .filter_map(|account| {
-                    let meter = self.meter(&account.sign_in.identity);
-                    if meter.standing?.allowance != Allowance::Fresh(0) {
-                        return None;
-                    }
-                    let remedy = if meter.reset.is_some() {
-                        tr!("Wait for reset or switch accounts")
-                    } else {
-                        tr!("Choose another account")
-                    };
-                    Some(Shortage {
-                        affected: account.label.clone(),
-                        shortfall: tr!("No allowance left").to_owned(),
-                        resets: meter.reset,
-                        remedy: remedy.to_owned(),
-                    })
-                })
+                .filter_map(|account| self.shortage(account))
                 .collect(),
         }
     }

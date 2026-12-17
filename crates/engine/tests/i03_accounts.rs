@@ -377,10 +377,7 @@ fn read_quota_pace_and_reset() {
 }
 
 #[test]
-fn expected_pace_as_of_failure_retention_and_legacy_ledger() {
-    use orbist_fleet::Durable;
-    use orbist_store::{Change, Record, Scope};
-
+fn expected_pace_as_of_failure_retention() {
     let scratch = tempfile::tempdir().unwrap();
     let mut journal = Store::open(&scratch.path().join("orbist.redb")).unwrap();
     let hour = 3_600_000_u64;
@@ -455,7 +452,16 @@ fn expected_pace_as_of_failure_retention_and_legacy_ledger() {
     assert_eq!(after_reset.allowance, Allowance::Unknown);
     assert_eq!(after_reset.percent, None);
     assert_eq!(after_reset.expected, None);
+}
 
+#[test]
+fn legacy_ledger_has_no_invented_pace() {
+    use orbist_fleet::Durable;
+    use orbist_store::{Change, Record, Scope};
+    let scratch = tempfile::tempdir().unwrap();
+    let mut journal = Store::open(&scratch.path().join("orbist.redb")).unwrap();
+    let hour = 3_600_000_u64;
+    let resets_at = 10 * hour;
     let legacy = serde_json::json!({
         "sample": { "window": 1, "remaining": 50 },
         "fresh": true,

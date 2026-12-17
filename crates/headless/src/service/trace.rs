@@ -165,6 +165,9 @@ pub(crate) fn begin(caller: &Caller, mut request: &Request) -> Option<Pending> {
                 request!("task": task, "text": message);
             }
             Request::SteerRun { task, .. }
+            | Request::ReconcileEffect { task, .. }
+            | Request::RestoreCheckpoint { task, .. }
+            | Request::RewindConversation { task, .. }
             | Request::Stop { task }
             | Request::Retry { task }
             | Request::Follow { task, .. } => {

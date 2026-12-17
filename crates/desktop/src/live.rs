@@ -916,39 +916,65 @@ impl Workspace for LiveWorkspace {
         }
         let id = card.id.clone();
         let question = self.updates.get(&card.id).filter(|_| replies);
-        let (kind, request) = if card.chip == Chip::Attention && answer == "Retry" {
-            let task = id.strip_prefix("checkpoint/").unwrap_or(&id).to_owned();
-            ("retry", LocalRequest::Retry { task })
-        } else if card.chip == Chip::RequiredAction {
-            let allow = answer == "Allow once";
-            (
-                if allow { "approve" } else { "deny" },
-                LocalRequest::Approve {
-                    approval: id,
-                    allow,
-                },
-            )
-        } else if let Some(question) = question
-            && card.chip == Chip::Decision
-        {
-            (
-                "answer",
-                LocalRequest::Answer {
-                    task: id,
-                    question: question.clone(),
-                    answer: answer.to_owned(),
-                },
-            )
-        } else {
-            (
-                "decide",
-                LocalRequest::Decide {
-                    card: id,
-                    update: self.updates.get(&card.id).cloned().unwrap_or_default(),
-                    answer: answer.to_owned(),
-                },
-            )
-        };
+        let (kind, request) =
+            if card.chip == Chip::Attention && answer == "Rewind conversation only" {
+                let (at, task) = id
+                    .strip_prefix("rewind/")
+                    .and_then(|key| key.split_once('/'))
+                    .ok_or("Unknown checkpoint")?;
+                (
+                    "rewind",
+                    LocalRequest::RewindConversation {
+                        task: task.to_owned(),
+                        at: at.parse().map_err(|_| "Unknown checkpoint")?,
+                    },
+                )
+            } else if card.chip == Chip::Attention && answer == "Reconcile" {
+                let row = self
+                    .projected_cards
+                    .iter()
+                    .find(|(_, row)| row.id == id)
+                    .ok_or("Effect no longer pending")?;
+                let task = row.1.task.clone();
+                let effect = id
+                    .strip_prefix("effect/")
+                    .and_then(|key| key.strip_suffix(&format!("/{task}")))
+                    .ok_or("Unknown effect")?
+                    .to_owned();
+                ("reconcile", LocalRequest::ReconcileEffect { task, effect })
+            } else if card.chip == Chip::Attention && answer == "Retry" {
+                let task = id.strip_prefix("checkpoint/").unwrap_or(&id).to_owned();
+                ("retry", LocalRequest::Retry { task })
+            } else if card.chip == Chip::RequiredAction {
+                let allow = answer == "Allow once";
+                (
+                    if allow { "approve" } else { "deny" },
+                    LocalRequest::Approve {
+                        approval: id,
+                        allow,
+                    },
+                )
+            } else if let Some(question) = question
+                && card.chip == Chip::Decision
+            {
+                (
+                    "answer",
+                    LocalRequest::Answer {
+                        task: id,
+                        question: question.clone(),
+                        answer: answer.to_owned(),
+                    },
+                )
+            } else {
+                (
+                    "decide",
+                    LocalRequest::Decide {
+                        card: id,
+                        update: self.updates.get(&card.id).cloned().unwrap_or_default(),
+                        answer: answer.to_owned(),
+                    },
+                )
+            };
         let result = self.home.send(&request);
         orbist_trace::event!("desktop.decide", "card": &card.id, "kind": kind,
             "replies": replies, "ok": result.is_ok());
@@ -1092,6 +1118,14 @@ impl Workspace for LiveWorkspace {
         });
         orbist_trace::event!("desktop.login_choose", "mate": mate, "mode": mode, "ok": result.is_ok());
         result
+    }
+
+    fn restore_checkpoint(&self, task: &str, at: u64) -> Result<(), String> {
+        orbist_trace::event!("desktop.checkpoint_restore", "task":task);
+        self.home.send(&LocalRequest::RestoreCheckpoint {
+            task: task.to_owned(),
+            at,
+        })
     }
 
     fn recovery(&self, key: &str) -> Option<&orbist_protocol::RecoveryView> {

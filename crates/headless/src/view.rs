@@ -243,7 +243,9 @@ fn mate(
                 update: approval.id.clone(),
             });
         } else if matches!(status, CrewStatus::Landed | CrewStatus::Failed)
-            && !cards.iter().any(|card| card.id.starts_with("checkpoint/"))
+            && !cards
+                .iter()
+                .any(|card| card.id.starts_with("checkpoint/") || card.id.starts_with("effect/"))
         {
             view.cards.push(CardView {
                 id: key.clone(),

@@ -33,6 +33,8 @@ use crate::{
 
 pub mod cloud;
 mod steering;
+#[cfg(target_os = "linux")]
+mod suspend;
 pub(crate) mod trace;
 
 type QuotaResult = (
@@ -53,6 +55,8 @@ pub(crate) enum Report {
     ),
     SignIn,
     Quota(Instant, Vec<QuotaResult>),
+    #[cfg(target_os = "linux")]
+    BeforeSleep(tokio::sync::oneshot::Sender<()>),
 }
 
 struct Reporter {
@@ -141,6 +145,16 @@ impl Service {
     ) -> Result<(Self, mpsc::UnboundedReceiver<Report>), ReplicaError> {
         let term = home.authority_generation();
         let (reports, received) = mpsc::unbounded_channel();
+        #[cfg(target_os = "linux")]
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            let sender = reports.downgrade();
+            runtime.spawn(async move {
+                if let Err(error) = suspend::listen(sender).await {
+                    orbist_trace::event!("recovery.suspend_unavailable");
+                    eprintln!("Cannot watch for sleep: {error}");
+                }
+            });
+        }
         let setup = Setup {
             data: &data,
             programs: &programs,
@@ -445,6 +459,8 @@ impl Service {
                 home.check_caller(task)
             }
             Report::Session(..) | Report::SignIn | Report::Quota(..) => Ok(()),
+            #[cfg(target_os = "linux")]
+            Report::BeforeSleep(_) => Ok(()),
         };
         if !matches!(authority, Ok(()) | Err(Refusal::Revoked)) {
             self.deferred.push(report);
@@ -453,6 +469,13 @@ impl Service {
         let recorded = match report {
             Report::Authorize(_, answer) => {
                 answer.send(authority).ok();
+                return;
+            }
+            #[cfg(target_os = "linux")]
+            Report::BeforeSleep(ready) => {
+                orbist_trace::event!("recovery.before_sleep");
+                self.capture(home);
+                ready.send(()).ok();
                 return;
             }
             Report::SignIn => return,
@@ -837,6 +860,18 @@ impl Service {
                 answer,
             } => done(desktop::record_decision(home, &card, &update, &answer)),
             LocalRequest::Approve { approval, allow } => self.approve(home, &approval, allow),
+            LocalRequest::RestoreCheckpoint { task, at } => done(desktop::restore_checkpoint(
+                home, &self.data, &task, at, false,
+            )),
+            LocalRequest::RewindConversation { task, at } => done(desktop::restore_checkpoint(
+                home, &self.data, &task, at, true,
+            )),
+            LocalRequest::ReconcileEffect { task, effect } => done(execution::reconcile_action(
+                &mut desktop::Journal(home),
+                &self.programs,
+                &task,
+                &effect,
+            )),
             LocalRequest::Retry { task } => retry(home, &task),
             LocalRequest::Stop { task } => self.stop(home, &task),
             LocalRequest::Steer { task, message } => steer(home, &task, &message),

@@ -368,6 +368,7 @@ impl Action<'_> {
     }
 
     fn observe(&self) -> (EffectOutcome, Option<String>) {
+        orbist_trace::skip!("Read-only observation, reconcile records the outcome");
         let applied = |result: Option<String>| match result {
             Some(result) => (EffectOutcome::ConfirmedSuccess, Some(result)),
             None => (EffectOutcome::ConfirmedNotApplied, None),
@@ -411,11 +412,11 @@ impl Action<'_> {
                         .find_map(|found| found["url"].as_str().map(str::to_owned)),
                 )
             }),
-            Target::File { path, contents } => applied(
-                fs::read(path)
-                    .is_ok_and(|found| found == contents.as_bytes())
-                    .then(|| digest(contents)),
-            ),
+            Target::File { path, contents } => match fs::read(path) {
+                Ok(found) if found == contents.as_bytes() => applied(Some(digest(contents))),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => applied(None),
+                _ => unknown,
+            },
             Target::Mcp { .. } | Target::SignIn { .. } => unknown,
         }
     }
@@ -435,6 +436,31 @@ impl ExternalService for Action<'_> {
         let (outcome, result) = self.observe();
         (outcome, result.map(|result| self.masked(&result)))
     }
+}
+
+/// Check the original target without entering the invocation path.
+/// # Errors
+/// Returns an error if the intent is stale or the target cannot confirm its state.
+pub fn reconcile_action(
+    journal: &mut impl Durable,
+    programs: &Programs,
+    task: &str,
+    id: &str,
+) -> Result<(), ActionError> {
+    orbist_trace::event!("effect.review_requested", "task": task);
+    let record = effect(journal, id)?.ok_or(EffectError::Unknown)?;
+    let operation: Operation =
+        serde_json::from_str(&record.operation).map_err(|_| EffectError::Changed)?;
+    if operation.task != task || record.awaits_retry() || record.result.is_some() {
+        return Err(EffectError::Changed.into());
+    }
+    let scrubber = Scrubber::new([]).map_err(|_| malformed("scrubber"))?;
+    let mut action = Action {
+        target: Target::of(programs, &operation)?,
+        scrubber: &scrubber,
+    };
+    reconcile(journal, &mut action, id)?;
+    Ok(())
 }
 
 #[allow(clippy::missing_errors_doc)]

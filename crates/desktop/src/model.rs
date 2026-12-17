@@ -424,6 +424,11 @@ pub trait Workspace {
         Ok(())
     }
 
+    fn restore_checkpoint(&self, _task: &str, _at: u64) -> Result<(), String> {
+        orbist_trace::skip!("Offline workspaces do not offer checkpoint restore");
+        Err("Restore unavailable".into())
+    }
+
     fn recovery(&self, _key: &str) -> Option<&orbist_protocol::RecoveryView> {
         None
     }

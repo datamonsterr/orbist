@@ -6114,6 +6114,7 @@ dependencies = [
  "orbist-fleet",
  "orbist-headless",
  "orbist-net",
+ "orbist-policy",
  "orbist-protocol",
  "orbist-remote",
  "orbist-routing",
@@ -6257,6 +6258,7 @@ dependencies = [
  "tokio-tungstenite",
  "ureq",
  "widestring",
+ "zbus 5.19.0",
  "zeroize",
 ]
 

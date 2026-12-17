@@ -27,7 +27,34 @@ pub fn task_cards(
         });
     };
 
+    if let Some(result) = super::restore::notice(home, &task.0)? {
+        match result {
+            super::restore::Restore::CheckoutBusy { at, runs } => add(
+                CardKind::Attention,
+                &format!("rewind/{at}"),
+                format!(
+                    "Checkout busy. In use by {}. Rewind the conversation only? Files will stay unchanged.",
+                    runs.join(", ")
+                ),
+            ),
+            super::restore::Restore::Copy(path) => add(
+                CardKind::Evidence,
+                "recovered",
+                format!("Checkpoint restored separately to {path}"),
+            ),
+        }
+    }
     let journal = Journal(home);
+    for (id, action) in execution::pending_effects(&journal, &task.0)? {
+        add(
+            CardKind::Attention,
+            &format!("effect/{id}"),
+            format!(
+                "Uncertain outcome for {}. Work is held. Reconcile to check the result without repeating the action.",
+                super::scrubbed(&action)
+            ),
+        );
+    }
     let reason = execution::held_reason(&journal, &task.0)?;
     if reason.as_deref() == Some("spent") {
         add(

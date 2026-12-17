@@ -8,20 +8,38 @@ runs:
         family: journeys-debian11
         save-if: ${{ github.ref == 'refs/heads/main' }}
     - uses: ./.github/actions/release-debian
+    - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+      with:
+        version: v0.21.0
     - name: Build release binaries against glibc 2.31
       shell: bash
       env:
         CARGO_INCREMENTAL: '0'
         CARGO_PROFILE_RELEASE_DEBUG: '0'
+        SCCACHE_GHA_ENABLED: 'on'
+        SCCACHE_GHA_RW_MODE: READ_ONLY
       run: |
+        # Workspace crates otherwise recompile in release mode on every run.
+        # rust-i18n reads the locales outside rustc's dependency tracking.
+        export SCCACHE_GHA_VERSION="orbist-journeys-debian11-$(git rev-parse HEAD:crates/desktop/locales)"
+        if [[ $GITHUB_REF == refs/heads/main ]] &&
+            curl -fsS --max-time 10 "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/caches?ref=refs/heads/main&per_page=100" |
+            jq -e '.total_count == (.actions_caches | length) and
+              (([.actions_caches[] | select(.key | contains("sccache")) | .size_in_bytes] | add // 0) < 500000000)' >/dev/null; then
+          export SCCACHE_GHA_RW_MODE=READ_WRITE
+        fi
         mkdir -p "$HOME/.cargo/registry" "$HOME/.cargo/git" "$RUNNER_TEMP/journey-cargo" target
         docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp \
           -v "$(rustc --print sysroot):/rust:ro" -v "$PWD:/src:ro" -w /src \
           -v "$RUNNER_TEMP/journey-cargo:/cargo" -v "$PWD/target:/src/target" -v "$HOME/.cargo/registry:/cargo/registry" \
           -v "$HOME/.cargo/git:/cargo/git" -e CARGO_HOME=/cargo \
-          -e CARGO_INCREMENTAL -e CARGO_PROFILE_RELEASE_DEBUG orbist-debian:11 bash -ec '
+          -e CARGO_INCREMENTAL -e CARGO_PROFILE_RELEASE_DEBUG \
+          -v "$SCCACHE_PATH:/usr/local/bin/sccache:ro" -e RUSTC_WORKSPACE_WRAPPER=/usr/local/bin/sccache \
+          -e SCCACHE_GHA_ENABLED -e SCCACHE_GHA_RW_MODE -e SCCACHE_GHA_VERSION \
+          -e ACTIONS_CACHE_SERVICE_V2 -e ACTIONS_RESULTS_URL -e ACTIONS_RUNTIME_TOKEN orbist-debian:11 bash -ec '
             export PATH="/rust/bin:$PATH"
             cargo build --release --locked -p orbist-desktop -p orbist-headless
+            sccache --show-stats
           '
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:

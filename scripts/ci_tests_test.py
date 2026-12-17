@@ -60,7 +60,7 @@ class Scope(unittest.TestCase):
 
     def test_shared_unknown_or_unavailable_inputs_run_everything(self):
         full = self.select()
-        self.assertEqual(len(full["platform"]), 5)
+        self.assertEqual(len(full["platform"]), 6)
         self.assertTrue(all(full.values()))
         for path in ("Cargo.lock", "Cargo.toml", "rust-toolchain", "rust-toolchain.toml", ".cargo/config",
                      ".config/nextest.toml", ".github/actions/tool", "scripts/check", "packaging/app",
@@ -125,7 +125,7 @@ class Shards(unittest.TestCase):
             "orbist-store", "orbist-headless", "xtask",
         }
         self.assertEqual(set(ci_tests.SUITES), {"core", "app"})
-        self.assertEqual(set(ci_tests.PLATFORM["darwin"]), {"core", "app"})
+        self.assertEqual(set(ci_tests.PLATFORM["darwin"]), {"core", "fleet", "app"})
         self.assertEqual(set(ci_tests.PLATFORM["win32"]), {"core", "fleet", "app"})
         for platform in ("linux", "darwin", "win32"):
             selected = []
@@ -143,6 +143,10 @@ class Shards(unittest.TestCase):
                     self.assertNotIn("-E", tests)
             expected = {p for group in ci_tests.SUITES.values() for p in group} if platform == "linux" else platform_packages
             self.assertCountEqual(selected, expected)
+
+    def test_macos_engine_has_a_dedicated_runner(self):
+        self.assertEqual(ci_tests.PLATFORM["darwin"]["core"], {"orbist-engine"})
+        self.assertEqual(ci_tests.PLATFORM["darwin"]["fleet"], {"orbist-fleet", "orbist-net", "orbist-protocol"})
 
     def test_windows_fleet_has_a_dedicated_runner(self):
         tests, docs = ci_tests.commands("fleet", "win32")

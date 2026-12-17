@@ -10,7 +10,8 @@ from collections import Counter
 NETWORK = {"orbist-net", "orbist-protocol"}
 PLATFORM = {
     "darwin": {
-        "core": NETWORK | {"orbist-engine", "orbist-fleet"},
+        "core": {"orbist-engine"},
+        "fleet": NETWORK | {"orbist-fleet"},
         "app": {"orbist-headless", "orbist-store", "xtask"},
     },
     "win32": {

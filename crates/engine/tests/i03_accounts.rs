@@ -407,7 +407,9 @@ fn account_methods_masking_and_legacy_version_compatibility() {
     )
     .unwrap();
     assert_eq!(endpoint_sign_in.method, Method::CustomEndpoint);
-    assert!(!endpoint_sign_in.identity.contains("secret"));
+    assert!(
+        !mask_account_label(endpoint_sign_in.method, &endpoint_sign_in.identity).contains("secret")
+    );
 
     let mut leaked_host = host(
         &[Method::Key],
@@ -421,16 +423,19 @@ fn account_methods_masking_and_legacy_version_compatibility() {
         Method::Key,
     )
     .unwrap();
-    assert!(!leaked_sign_in.identity.contains(KEY));
+    assert!(!mask_account_label(leaked_sign_in.method, &leaked_sign_in.identity).contains(KEY));
 
-    assert_eq!(mask_account_label(Method::Key, KEY), "sk-***");
-    assert_eq!(mask_account_label(Method::Key, "team-key"), "tea***");
+    assert!(mask_account_label(Method::Key, KEY).starts_with("•••• "));
+    assert_ne!(
+        mask_account_label(Method::Key, "team-key"),
+        mask_account_label(Method::Key, KEY)
+    );
     assert_eq!(mask_account_label(Method::Key, "   "), "[masked]");
     assert_eq!(
         mask_account_label(Method::Subscription, "Claude-team"),
         "Claude-team"
     );
-    assert_eq!(mask_account_label(Method::Subscription, KEY), "sk-***");
+    assert!(!mask_account_label(Method::Subscription, KEY).contains(KEY));
     assert_eq!(
         mask_account_label(
             Method::CustomEndpoint,
@@ -466,7 +471,7 @@ fn failed_version_probe_is_retried_until_it_succeeds() {
     std::fs::write(
         &script,
         format!(
-            "#!/bin/sh\nif [ ! -f '{}' ]; then\n  touch '{}'\n  exit 1\nfi\necho 'codex 2.4.0'\n",
+            "#!/bin/sh\nif [ ! -f '{}' ]; then\n  : > '{}'\n  exit 1\nfi\necho 'codex 2.4.0'\n",
             marker.display(),
             marker.display()
         ),

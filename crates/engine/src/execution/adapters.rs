@@ -81,7 +81,15 @@ pub fn mask_account_label(method: Method, identity: &str) -> String {
         return "[masked]".to_owned();
     }
     if method == Method::Key || looks_like_credential(&scrubbed) {
-        return orbist_protocol::account::mask_account(&scrubbed);
+        let [a, b, c, d, ..] = crate::setup::sha256_bytes(identity.as_bytes());
+        return format!("•••• {a:02x}{b:02x}{c:02x}{d:02x}");
+    }
+    if method == Method::CustomEndpoint {
+        return scrubbed
+            .split(['?', '#'])
+            .next()
+            .unwrap_or_default()
+            .to_owned();
     }
     scrubbed
 }
@@ -114,19 +122,12 @@ pub fn connect(
         return Err(SignInError::Unsupported);
     }
     let sign_in = match host.authenticate(harness, method) {
-        Authentication::Identity(identity) => {
-            let identity = scrubber
-                .text(&identity)
-                .value()
-                .as_str()
-                .map_or(identity, str::to_owned);
-            SignIn {
-                harness,
-                method,
-                identity,
-                version: probe.version,
-            }
-        }
+        Authentication::Identity(identity) => SignIn {
+            harness,
+            method,
+            identity,
+            version: probe.version,
+        },
         Authentication::Cancelled => return Err(SignInError::Cancelled),
         Authentication::Failed(reason) => {
             return Err(SignInError::Failed(scrubber.text(&reason)));

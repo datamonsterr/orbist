@@ -177,7 +177,9 @@ fn eligible_machines(
         let Some(holder_name) = holder else {
             return Ok(Vec::new());
         };
-        if device_barred(home, lease.holder.trim(), holder_name)? {
+        if !computers.iter().any(|name| name == holder_name)
+            || device_barred(home, lease.holder.trim(), holder_name)?
+        {
             return Ok(Vec::new());
         }
         return Ok(vec![holder_name.to_owned()]);

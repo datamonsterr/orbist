@@ -831,7 +831,7 @@ async fn accounts_report_holder_eligible_machines_methods_and_masked_labels() {
         .find(|account| account.sign_in.harness == Harness::Codex)
         .unwrap();
     assert_eq!(codex.sign_in.method, Method::Key);
-    assert_eq!(codex.label, "sk-***");
+    assert!(codex.label.starts_with("•••• "));
     assert!(!codex.label.contains("secret-4242"));
     assert_eq!(codex.cli_version.as_deref(), Some("2.1.0"));
     assert_eq!(codex.holder.as_deref(), Some("mini"));
@@ -893,7 +893,7 @@ fn refresh_account_versions_retries_unknown_probes_and_persists_recovery() {
     std::fs::write(
         &script,
         format!(
-            "#!/bin/sh\nif [ ! -f '{}' ]; then\n  touch '{}'\n  exit 1\nfi\necho 'codex 2.5.0'\n",
+            "#!/bin/sh\nif [ ! -f '{}' ]; then\n  : > '{}'\n  exit 1\nfi\necho 'codex 2.5.0'\n",
             marker.display(),
             marker.display()
         ),

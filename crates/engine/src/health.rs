@@ -240,6 +240,7 @@ impl<'a> Device<'a> {
                 }
                 Action::LimitConcurrency(limit) => {
                     state.ceiling = Some(limit);
+                    state.drained = limit == 0;
                     Outcome::Applied
                 }
                 _ => {
@@ -267,6 +268,32 @@ impl<'a> Device<'a> {
         );
         self.save(db, &state)?;
         Ok(outcome)
+    }
+
+    pub fn settle_pending(
+        &self,
+        db: &mut impl Durable,
+        reclaim: bool,
+        outcome: Outcome,
+        at: u64,
+    ) -> Result<bool, ReplicaError> {
+        orbist_trace::event!("health.settled", "reclaim": reclaim, "at": at);
+        let mut state = self.history(db, at)?;
+        let Some(record) = state.outcomes.iter_mut().rev().find(|record| {
+            record.outcome == Outcome::Pending
+                && matches!(record.attempt.action, Action::Reclaim) == reclaim
+        }) else {
+            return Ok(false);
+        };
+        record.outcome = outcome;
+        record.at = at;
+        if let (Action::LimitConcurrency(limit), Outcome::Applied) = (record.attempt.action, outcome)
+        {
+            state.ceiling = Some(limit);
+            state.drained = limit == 0;
+        }
+        self.save(db, &state)?;
+        Ok(true)
     }
 }
 
@@ -384,10 +411,27 @@ pub fn project(
         last_contact: history.last_contact(),
         stale: history.stale,
         power: "Unknown".into(),
-        recommendation: history.recommendation().map_or_else(
-            || "No adjustment recommended".to_owned(),
-            |reason| format!("{reason:?}"),
-        ),
+        recommendation: match history.recommendation() {
+            Some(Reason::Pressure) => history
+                .samples
+                .last()
+                .map_or_else(|| "Pressure".to_owned(), |last| {
+                    let p = last.sample.pressure;
+                    if p.celsius > p.max_celsius {
+                        "Thermal pressure · concurrency reduced".to_owned()
+                    } else if p
+                        .battery_percent
+                        .is_some_and(|b| b < p.min_battery || b > 100)
+                    {
+                        "Low battery · concurrency reduced".to_owned()
+                    } else {
+                        "Low memory · concurrency reduced".to_owned()
+                    }
+                }),
+            Some(reason) => format!("{reason:?}"),
+            None if history.drained => "Drained · new dispatch paused".to_owned(),
+            None => "No adjustment recommended".to_owned(),
+        },
         policy: orbist_protocol::cloud::PowerChange {
             device,
             ..orbist_protocol::cloud::PowerChange::default()
@@ -401,9 +445,19 @@ pub fn project(
             || "External power".to_owned(),
             |pct| format!("{pct}% battery"),
         );
-        let limit = history.ceiling.unwrap_or(u32::MAX);
-        host.agent_slots = p.agent_limit.min(limit).saturating_sub(p.agents);
-        host.build_slots = p.build_limit.min(limit).saturating_sub(p.builds);
+        let limit = if history.drained {
+            0
+        } else {
+            history.ceiling.unwrap_or(u32::MAX)
+        };
+        let pressured = history.recommendation() == Some(Reason::Pressure);
+        if pressured {
+            host.agent_slots = 0;
+            host.build_slots = 0;
+        } else {
+            host.agent_slots = p.agent_limit.min(limit).saturating_sub(p.agents);
+            host.build_slots = p.build_limit.min(limit).saturating_sub(p.builds);
+        }
     }
     host
 }

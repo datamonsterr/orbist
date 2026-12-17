@@ -84,6 +84,8 @@ struct WhoisNode {
 struct Status {
     #[serde(rename = "Self")]
     this: StatusNode,
+    #[serde(rename = "Peer", default)]
+    peers: std::collections::BTreeMap<String, StatusNode>,
 }
 
 #[derive(Deserialize)]
@@ -139,6 +141,22 @@ impl LocalApi {
             identity: identity(&status.this.stable_id, &status.this.dns_name)?,
             address,
         })
+    }
+
+    pub async fn peers(&self) -> Result<Vec<LocalStatus>, LocalApiError> {
+        orbist_trace::skip!("Queries Tailscale peers without auto-pairing them");
+        let status: Status = self.get("/localapi/v0/status?peers=true").await?;
+        let mut peers = Vec::new();
+        for peer in status.peers.into_values() {
+            let Some(address) = peer.addresses.first().copied() else {
+                continue;
+            };
+            let Ok(identity) = identity(&peer.stable_id, &peer.dns_name) else {
+                continue;
+            };
+            peers.push(LocalStatus { identity, address });
+        }
+        Ok(peers)
     }
 
     async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, LocalApiError> {

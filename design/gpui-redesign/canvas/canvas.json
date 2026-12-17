@@ -533,6 +533,30 @@
    "h": 760,
    "title": "Devices — Configuration",
    "page": "v1"
+  },
+  "Set-Devices-Discover.dc.html": {
+   "x": 960,
+   "y": 1680,
+   "w": 880,
+   "h": 760,
+   "title": "Devices — Discovery and pairing",
+   "page": "v1"
+  },
+  "Set-DeviceRecommendation.dc.html": {
+   "x": 0,
+   "y": 2520,
+   "w": 880,
+   "h": 760,
+   "title": "Devices — Pressure recommendation and maintenance",
+   "page": "v1"
+  },
+  "Set-MachineMemory.dc.html": {
+   "x": 960,
+   "y": 2520,
+   "w": 880,
+   "h": 760,
+   "title": "Personal Cloud — Machine memory and import",
+   "page": "v1"
   }
  },
  "order": [
@@ -592,7 +616,10 @@
   "Mobile-Conversation.dc.html",
   "Mobile-Offline.dc.html",
   "Mobile-TaskRecord.dc.html",
-  "Set-Configuration.dc.html"
+  "Set-Configuration.dc.html",
+  "Set-Devices-Discover.dc.html",
+  "Set-DeviceRecommendation.dc.html",
+  "Set-MachineMemory.dc.html"
  ],
  "notes": {
   "title": {

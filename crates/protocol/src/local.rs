@@ -235,6 +235,59 @@ pub enum LocalRequest {
         node: String,
         address: String,
     },
+    DiscoverDevices,
+    AuthorizeDevice {
+        name: String,
+        profile: crate::cloud::Profile,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        address: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fingerprint: Option<String>,
+    },
+    CancelPairing {
+        offer_id: String,
+    },
+    RevokePairing {
+        target: String,
+    },
+    MachineConfiguration {
+        node: String,
+    },
+    EditMachineSetting {
+        node: String,
+        key: String,
+        value: String,
+    },
+    ResolveSettingConflict {
+        node: String,
+        key: String,
+        keep_ours: bool,
+    },
+    SetStandaloneHomes {
+        node: String,
+        enabled: bool,
+    },
+    PreviewImportHome {
+        source: String,
+        local: bool,
+    },
+    ImportHome {
+        source: String,
+        destination: String,
+        local: bool,
+        acknowledge: bool,
+        #[serde(default)]
+        open_pr: bool,
+    },
+    CorrectInventory {
+        device: Id,
+        item: Id,
+        value: String,
+    },
+    SetInventoryPush {
+        device: Id,
+        opt_in: bool,
+    },
     SaveSecret {
         name: String,
         use_note: String,
@@ -390,6 +443,10 @@ pub enum LocalReply {
     Output(Value),
     Refused { reason: String },
     Records { records: Vec<Value> },
+    DiscoveredDevices(Vec<crate::fleet::DiscoveredDevice>),
+    Pairing(Box<crate::fleet::PairingView>),
+    MachineConfiguration(Box<crate::fleet::MachineConfigurationView>),
+    ImportPreview(Value),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -702,6 +759,8 @@ impl LocalRequest {
                 | Self::SetPower(_)
                 | Self::Maintain(_)
                 | Self::QueueMobile(_)
+                | Self::CorrectInventory { .. }
+                | Self::SetInventoryPush { .. }
         )
     }
 }

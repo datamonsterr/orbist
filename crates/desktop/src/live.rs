@@ -132,6 +132,16 @@ fn restore(link: &Link) -> Result<Coordinator, ReplicaError> {
     Coordinator::restore(identity, address, link.records())
 }
 
+#[derive(Default)]
+pub(crate) struct LiveFleetUi {
+    pub(crate) discovery_open: bool,
+    pub(crate) chosen_profile: Option<orbist_protocol::cloud::Profile>,
+    pub(crate) selected_candidate: Option<orbist_protocol::fleet::DiscoveredDevice>,
+    pub(crate) discovered: Vec<orbist_protocol::fleet::DiscoveredDevice>,
+    pub(crate) pairing: Option<orbist_protocol::fleet::PairingView>,
+    pub(crate) configurations: Vec<orbist_protocol::fleet::MachineConfigurationView>,
+}
+
 pub struct Home {
     link: Link,
     folder: PathBuf,
@@ -143,6 +153,7 @@ pub struct Home {
     upgrade: RefCell<Option<CardView>>,
     requests: RefCell<u64>,
     custodian: RefCell<Custodian>,
+    fleet_ui: RefCell<LiveFleetUi>,
 }
 
 impl Home {
@@ -198,6 +209,7 @@ impl Home {
             upgrade: RefCell::default(),
             requests: RefCell::new(0),
             custodian: RefCell::new(Custodian::default()),
+            fleet_ui: RefCell::default(),
         }))
     }
 

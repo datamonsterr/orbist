@@ -1,4 +1,6 @@
+pub mod config;
 mod moves;
+pub mod pairing;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -570,6 +572,7 @@ pub(super) fn place(
     let holders = lease_holders(home)?;
     let mut choices = BTreeMap::new();
     let mut best_blocker: Option<(Blocker, &str)> = None;
+    let mut pending_hold: Option<String> = None;
     for worker in &workers {
         if pin.is_some_and(|id| *id != worker.id) {
             continue;
@@ -587,6 +590,17 @@ pub(super) fn place(
                 return hold(home, run, reason);
             }
             record_blocker(&mut best_blocker, blocker_rank(reason), reason.as_str());
+            continue;
+        }
+        if let Some(pending_key) = config::pending_revision_for_task(home, &worker.id, &task)? {
+            let msg = format!(
+                "Waiting for pending revision ({pending_key}) on {}.",
+                worker.name
+            );
+            if pin.is_some() {
+                return hold(home, run, &msg);
+            }
+            pending_hold = Some(msg);
             continue;
         }
         if let Some(profile) = candidate(home, worker, project, &repository, &mode) {
@@ -608,6 +622,9 @@ pub(super) fn place(
         }
     }
     let Some(node) = rank_worker(&workers, &choices) else {
+        if let Some(reason) = pending_hold.as_deref() {
+            return hold(home, run, reason);
+        }
         let message = match best_blocker {
             Some((_, reason)) => format!("No eligible worker. {reason}"),
             None if pin.is_some() => {
@@ -971,6 +988,22 @@ fn device_views(home: &Coordinator, now: u64) -> Result<Vec<fleet::DeviceView>, 
         let capabilities = home.capabilities(node);
         let control_supported = capabilities.contains(orbist_protocol::DEVICE_CONTROL);
         let control = device_control(home.control(node)?);
+        let route = home.member_route(node).map(str::to_owned).or_else(|| {
+            if address.starts_with("100.") {
+                Some("Tailscale".to_owned())
+            } else if !address.is_empty() && address != node.0 {
+                Some("Direct".to_owned())
+            } else {
+                None
+            }
+        });
+        let cfg = config::machine_configuration(home, &node.0)?;
+        let health_history = crate::health::Device::authorized(node, std::slice::from_ref(node))
+            .and_then(|device| device.history(&Journal(home), now / 1000).ok());
+        let last_verified_ms = health_history
+            .as_ref()
+            .and_then(|history| history.last_contact())
+            .map(|secs| secs * 1000);
         views.push(fleet::DeviceView {
             node: node.clone(),
             name,
@@ -982,6 +1015,12 @@ fn device_views(home: &Coordinator, now: u64) -> Result<Vec<fleet::DeviceView>, 
             restart_supported: control_supported
                 && capabilities.contains(orbist_protocol::DEVICE_RESTART),
             control,
+            route,
+            last_contact_ms: (status.last_seen.0 > 0).then_some(status.last_seen.0),
+            desired_revision: Some(cfg.desired_revision.clone()),
+            applied_revision: Some(cfg.applied_revision.clone()),
+            drift: cfg.desired_revision != cfg.applied_revision || !cfg.conflicts.is_empty(),
+            last_verified_ms,
         });
     }
     Ok(views)
@@ -1005,6 +1044,9 @@ pub fn view(home: &Coordinator, now: u64) -> Result<fleet::View, ReplicaError> {
         )),
         devices: device_views(home, now)?,
         standby: home.standby_status(),
+        discovered: home.discovered().to_vec(),
+        pairing: pairing::view(home, now)?,
+        configurations: config::machine_configurations(home)?,
         ..fleet::View::default()
     };
     for project in projects(home)? {

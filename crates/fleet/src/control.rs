@@ -16,6 +16,8 @@ pub enum ControlState {
 pub struct Controlled {
     pub order: ControlOrder,
     pub state: ControlState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,6 +43,7 @@ impl Coordinator {
             &Controlled {
                 order,
                 state: ControlState::Waiting,
+                outcome: None,
             },
         )?;
         Ok(id)
@@ -131,12 +134,21 @@ impl Coordinator {
         node: &NodeKey,
         id: u64,
         failure: Option<String>,
+        outcome: Option<String>,
     ) -> Result<(), ReplicaError> {
+        orbist_trace::event!("fleet.control_settled", "node": node.0.clone(), "id": id, "ok": failure.is_none());
         let Some(known) = self.control(node)?.filter(|known| known.order.id == id) else {
             return Ok(());
         };
         let state = failure.map_or(ControlState::Done, ControlState::Failed);
-        self.save_control(node, &Controlled { state, ..known })
+        self.save_control(
+            node,
+            &Controlled {
+                state,
+                outcome,
+                ..known
+            },
+        )
     }
 
     fn save_control(

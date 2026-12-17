@@ -344,9 +344,36 @@ fn device_row(
     if !device.address.is_empty() {
         parts.push(device.address.clone());
     }
+    if let Some(route) = &device.route
+        && !route.is_empty()
+    {
+        parts.push(route.clone());
+    }
     if !device.status.is_empty() {
         parts.push(device.status.clone());
     }
+    let contact = device.last_contact_ms.and_then(|ms| {
+        i64::try_from(ms)
+            .ok()
+            .and_then(|s| jiff::Timestamp::from_millisecond(s).ok())
+            .map(|ts| ts.strftime("%R UTC").to_string())
+    });
+    let revision_summary = match (&device.desired_revision, &device.applied_revision) {
+        (Some(desired), Some(applied)) if device.drift => {
+            Some(tr!("Pending {applied} -> {desired}", applied = applied, desired = desired))
+        }
+        (_, Some(applied)) => Some(applied.clone()),
+        _ => None,
+    };
+    let meta = [
+        device.route.as_deref(),
+        contact.as_deref(),
+        revision_summary.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(" · ");
     let accounts = (!device.phone).then(|| {
         if device.accounts.is_empty() {
             tr!("no accounts").to_owned()
@@ -389,6 +416,7 @@ fn device_row(
                 .flex()
                 .flex_col()
                 .child(mono(device.address.clone(), 12.0).text_color(theme::quiet()))
+                .children((!meta.is_empty()).then(|| mono(meta, 11.5).text_color(theme::quiet())))
                 .children(accounts.map(|labels| mono(labels, 12.0).text_color(theme::quiet()))),
         )
         .child(
@@ -583,14 +611,41 @@ fn adders(shell: &Shell, invite: Option<&PhoneInvite>, cx: &mut Context<Shell>) 
         .into_any_element()
 }
 
-fn pairing(current: Option<Enrollment>, cx: &mut Context<Shell>) -> Option<AnyElement> {
-    let enrollment = current?;
+fn pairing_countdown(expires_at_ms: u64) -> String {
+    orbist_trace::skip!("Formats remaining pairing countdown from wall clock");
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+    if now_ms >= expires_at_ms {
+        return tr!("Expired").to_owned();
+    }
+    let remaining_secs = (expires_at_ms - now_ms) / 1000;
+    let minutes = remaining_secs / 60;
+    let seconds = remaining_secs % 60;
+    tr!("In {m}m {s}s", m = minutes, s = seconds)
+}
+
+fn pairing(board: &DeviceBoard, cx: &mut Context<Shell>) -> Option<AnyElement> {
+    let enrollment = board.enrollment?;
     let chosen = enrollment.chosen.map(|profile| profile.explain().0);
     let line = |spoken: String, title: String, text: String| row(spoken).child(titled(title, text));
-    let rows: Vec<AnyElement> = match enrollment.state {
-        Pairing::Discovered => Profile::ALL
-            .into_iter()
-            .map(|profile| {
+    let mut rows: Vec<AnyElement> = Vec::new();
+    for candidate in &board.discovered {
+        let subtitle = format!(
+            "{} · {} · {}",
+            candidate.address,
+            candidate.transport,
+            tr!("Untrusted until authorized")
+        );
+        rows.push(line(
+            format!("{}: {subtitle}", candidate.name),
+            candidate.name.clone(),
+            subtitle,
+        ).into_any_element());
+    }
+    match enrollment.state {
+        Pairing::Discovered => {
+            rows.extend(Profile::ALL.into_iter().map(|profile| {
                 let (name, text) = profile.explain();
                 line(format!("{name}: {text}"), name.to_owned(), text.to_owned())
                     .child(outline(
@@ -600,37 +655,69 @@ fn pairing(current: Option<Enrollment>, cx: &mut Context<Shell>) -> Option<AnyEl
                         cx,
                     ))
                     .into_any_element()
-            })
-            .collect(),
-        Pairing::Waiting => vec![
-            line(
-                tr!("Pairing: waiting for the other computer").to_owned(),
-                tr!("Pairing").to_owned(),
-                tr!("Waiting for the other computer").to_owned(),
-            )
-            .child(outline(
-                tr!("Pairing: Authorize"),
-                tr!("Authorize"),
-                Intent::Authorize,
-                cx,
-            ))
-            .child(outline(
-                tr!("Pairing: Cancel"),
-                tr!("Cancel"),
-                Intent::CancelPairing,
-                cx,
-            ))
-            .into_any_element(),
-            line(
-                tr!("Code expires: in 4m 30s").to_owned(),
-                tr!("Code expires").to_owned(),
-                tr!("In 4m 30s").to_owned(),
-            )
-            .into_any_element(),
-        ],
+            }));
+        }
+        Pairing::Waiting => {
+            rows.push(
+                line(
+                    tr!("Pairing: waiting for the other computer").to_owned(),
+                    tr!("Pairing").to_owned(),
+                    board
+                        .pairing
+                        .as_ref()
+                        .map_or_else(
+                            || tr!("Waiting for the other computer").to_owned(),
+                            |pair| pair.progress.clone(),
+                        ),
+                )
+                .child(outline(
+                    tr!("Pairing: Authorize"),
+                    tr!("Authorize"),
+                    Intent::Authorize,
+                    cx,
+                ))
+                .child(outline(
+                    tr!("Pairing: Cancel"),
+                    tr!("Cancel"),
+                    Intent::CancelPairing,
+                    cx,
+                ))
+                .into_any_element(),
+            );
+            if let Some(pair) = &board.pairing {
+                let countdown = pairing_countdown(pair.expires_at_ms);
+                rows.push(
+                    line(
+                        tr!("Code expires: {countdown}", countdown = countdown),
+                        tr!("Code expires").to_owned(),
+                        countdown,
+                    )
+                    .into_any_element(),
+                );
+                if !pair.compare_phrase.is_empty() {
+                    rows.push(fact(tr!("Compare phrase"), &pair.compare_phrase));
+                }
+                if !pair.join_command.is_empty() {
+                    rows.push(
+                        line(
+                            pair.join_command.clone(),
+                            tr!("Join command").to_owned(),
+                            pair.join_command.clone(),
+                        )
+                        .child(outline(
+                            tr!("Copy command"),
+                            tr!("Copy command"),
+                            Intent::CopyInvite(pair.join_command.clone()),
+                            cx,
+                        ))
+                        .into_any_element(),
+                    );
+                }
+            }
+        }
         Pairing::Paired => {
             let text = tr!("paired as {a0}", a0 = chosen.unwrap_or(tr!("Worker")));
-            vec![
+            rows.push(
                 line(
                     tr!("Pairing: {text}", text = text),
                     tr!("Pairing").to_owned(),
@@ -643,23 +730,25 @@ fn pairing(current: Option<Enrollment>, cx: &mut Context<Shell>) -> Option<AnyEl
                     cx,
                 ))
                 .into_any_element(),
-            ]
+            );
         }
-        Pairing::Revoked => vec![
-            line(
-                tr!("Pairing: access revoked").to_owned(),
-                tr!("Pairing").to_owned(),
-                tr!("Access revoked").to_owned(),
-            )
-            .child(outline(
-                tr!("Pairing: Discover again"),
-                tr!("Discover again"),
-                Intent::Discover,
-                cx,
-            ))
-            .into_any_element(),
-        ],
-    };
+        Pairing::Revoked => {
+            rows.push(
+                line(
+                    tr!("Pairing: access revoked").to_owned(),
+                    tr!("Pairing").to_owned(),
+                    tr!("Access revoked").to_owned(),
+                )
+                .child(outline(
+                    tr!("Pairing: Discover again"),
+                    tr!("Discover again"),
+                    Intent::Discover,
+                    cx,
+                ))
+                .into_any_element(),
+            );
+        }
+    }
     Some(divided(rows).into_any_element())
 }
 
@@ -880,7 +969,7 @@ pub fn view(
     }
     body.extend(super::fleet::devices(&fleet, cx));
     body.push(adders(shell, board.invite.as_ref(), cx));
-    body.extend(pairing(board.enrollment, cx));
+    body.extend(pairing(&board, cx));
     if !board.connections.is_empty() {
         body.push(section(
             tr!("Connections from other devices"),
@@ -897,6 +986,78 @@ pub fn view(
         workload(&board, cx),
     ));
     body.push(section(tr!("Settings in effect"), in_effect(&board)));
+    for config in &board.configurations {
+        let mut rows = vec![
+            row(tr!("Standalone harness homes"))
+                .child(titled(
+                    tr!("Manage standalone harness homes"),
+                    tr!("Opt in to manage isolated logins and standalone harness homes"),
+                ))
+                .child(outline(
+                    if config.standalone_homes {
+                        tr!("Enabled")
+                    } else {
+                        tr!("Off")
+                    },
+                    if config.standalone_homes {
+                        tr!("Enabled")
+                    } else {
+                        tr!("Off")
+                    },
+                    Intent::SetStandaloneHomes(config.node.0.clone(), !config.standalone_homes),
+                    cx,
+                ))
+                .into_any_element(),
+        ];
+        for item in &config.settings {
+            let mut detail = format!(
+                "{} · {} · {} / {}",
+                item.source, item.target, item.applied_revision, item.desired_revision
+            );
+            if let Some(limit) = &item.policy_limit {
+                detail.push_str(&format!(" · {limit}"));
+            }
+            if item.pending {
+                detail.push_str(&format!(" · {}", tr!("Pending")));
+            }
+            let mut line = row(format!("{}: {}", item.key, item.value))
+                .child(titled(format!("{} · {}", item.key, item.value), detail));
+            if let Some(conflict) = &item.conflict {
+                line = line
+                    .child(outline(
+                        tr!("Keep desired"),
+                        tr!("Keep desired"),
+                        Intent::ResolveSettingConflict {
+                            node: config.node.0.clone(),
+                            key: item.key.clone(),
+                            keep_ours: true,
+                        },
+                        cx,
+                    ))
+                    .child(outline(
+                        tr!("Keep local"),
+                        tr!("Keep local"),
+                        Intent::ResolveSettingConflict {
+                            node: config.node.0.clone(),
+                            key: item.key.clone(),
+                            keep_ours: false,
+                        },
+                        cx,
+                    ));
+                let _ = conflict;
+            }
+            rows.push(line.into_any_element());
+        }
+        body.push(section(
+            tr!(
+                "{machine} configuration · {applied} / {desired}",
+                machine = config.machine,
+                applied = config.applied_revision,
+                desired = config.desired_revision
+            ),
+            divided(rows),
+        ));
+    }
     (
         Head::new(
             tr!("Devices"),

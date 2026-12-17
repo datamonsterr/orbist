@@ -337,6 +337,32 @@ impl Runtime {
         }
     }
 
+    pub(in crate::service) fn sync_remote_health(&self, home: &mut Coordinator) {
+        orbist_trace::skip!("Ingests remote health reports and settles maintenance controls");
+        for (node, report) in home.take_health_reports() {
+            if let Err(reason) = machine::ingest_remote(home, &node, &report) {
+                eprintln!("Cannot record remote health for {}: {reason}", node.0);
+            }
+        }
+        let verified_now = crate::view::millis();
+        for (node, _) in home.workers() {
+            if let Err(reason) = machine::settle_remote_maintenance(home, &node) {
+                eprintln!("Cannot settle remote maintenance for {}: {reason}", node.0);
+            }
+            let online = home
+                .status(&node, home.now())
+                .is_some_and(|status| status.liveness == orbist_fleet::Liveness::Online);
+            if online {
+                let _ = orbist_engine::desktop::fleet::config::record_worker_revision(
+                    home,
+                    &node,
+                    None,
+                    Some(verified_now),
+                );
+            }
+        }
+    }
+
     pub(super) fn host(
         &self,
     ) -> std::sync::Arc<dyn orbist_engine::inventory::host::HostSource + Send + std::marker::Sync>
@@ -474,7 +500,9 @@ impl Runtime {
             | Request::Maintain(_) => machine::change(self, home, view, request, data),
             Request::ScanMachine(_)
             | Request::ConfigureInventory(_)
-            | Request::EditInventory(_) => self.inventory_change(home, view, request, data),
+            | Request::EditInventory(_)
+            | Request::CorrectInventory { .. }
+            | Request::SetInventoryPush { .. } => self.inventory_change(home, view, request, data),
             Request::ResumeMove(change) | Request::RollbackMove(change) => self.resume(
                 home,
                 view,

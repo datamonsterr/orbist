@@ -402,7 +402,15 @@ fn allowed(role: Role, request: &LocalRequest) -> bool {
         | LocalRequest::ExportData { .. }
         | LocalRequest::PreviewRetain { .. }
         | LocalRequest::ConfirmRetain { .. }
-        | LocalRequest::ResetData { .. } => false,
+        | LocalRequest::ResetData { .. }
+        | LocalRequest::AuthorizeDevice { .. }
+        | LocalRequest::CancelPairing { .. }
+        | LocalRequest::RevokePairing { .. }
+        | LocalRequest::EditMachineSetting { .. }
+        | LocalRequest::ResolveSettingConflict { .. }
+        | LocalRequest::SetStandaloneHomes { .. }
+        | LocalRequest::PreviewImportHome { .. }
+        | LocalRequest::ImportHome { .. } => false,
         _ => role.access() == Access::Work,
     }
 }
@@ -3463,5 +3471,83 @@ fn remote_roles_cannot_refresh_quota_or_access_local_routing() {
             assert!(!allowed(role, &request), "{role:?} {request:?}");
             assert!(!allowed(role, &request.clone().keyed("nested".into())));
         }
+    }
+}
+
+#[test]
+fn remote_roles_cannot_authorize_edit_settings_or_import_home() {
+    let view = orbist_protocol::cloud::CloudView::default();
+    let requests = [
+        LocalRequest::AuthorizeDevice {
+            name: "studio".into(),
+            profile: orbist_protocol::cloud::Profile::Worker,
+            address: None,
+            fingerprint: None,
+        },
+        LocalRequest::CancelPairing {
+            offer_id: "offer-1".into(),
+        },
+        LocalRequest::RevokePairing {
+            target: "studio".into(),
+        },
+        LocalRequest::EditMachineSetting {
+            node: "studio".into(),
+            key: "Harness".into(),
+            value: "codex".into(),
+        },
+        LocalRequest::ResolveSettingConflict {
+            node: "studio".into(),
+            key: "Harness".into(),
+            keep_ours: true,
+        },
+        LocalRequest::SetStandaloneHomes {
+            node: "local".into(),
+            enabled: true,
+        },
+        LocalRequest::PreviewImportHome {
+            source: "/tmp/home".into(),
+            local: false,
+        },
+        LocalRequest::ImportHome {
+            source: "/tmp/home".into(),
+            destination: "/tmp/dest".into(),
+            local: false,
+            acknowledge: true,
+            open_pr: false,
+        },
+        LocalRequest::CorrectInventory {
+            device: view.workspace,
+            item: view.workspace,
+            value: "hx".into(),
+        },
+        LocalRequest::SetInventoryPush {
+            device: view.workspace,
+            opt_in: true,
+        },
+    ];
+    for role in [
+        Role::Worker,
+        Role::Standby,
+        Role::Phone,
+        Role::Witness,
+        Role::Coordinator,
+    ] {
+        for request in &requests {
+            assert!(!allowed(role, request), "{role:?} {request:?}");
+            assert!(!allowed(role, &request.clone().keyed("nested".into())));
+        }
+        assert_eq!(
+            allowed(role, &LocalRequest::DiscoverDevices),
+            role.access() == Access::Work
+        );
+        assert_eq!(
+            allowed(
+                role,
+                &LocalRequest::MachineConfiguration {
+                    node: "studio".into()
+                }
+            ),
+            role.access() == Access::Work
+        );
     }
 }

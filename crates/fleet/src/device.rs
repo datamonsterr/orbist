@@ -8,8 +8,8 @@ use orbist_domain::tasks::AttemptRef;
 use orbist_net::{Connection, NetError, Transport};
 use orbist_protocol::{
     Advertisement, AttemptReport, AttemptState, ControlOrder, DeviceKey, DriverReport, Envelope,
-    Heartbeat, HomePin, Message, NodeKey, PairingAccept, PairingOffer, Progress, ProtocolVersion,
-    Refusal, Role, Transcript,
+    HealthReport, Heartbeat, HomePin, Message, NodeKey, PairingAccept, PairingOffer, Progress,
+    ProtocolVersion, Refusal, Role, Transcript,
 };
 
 use orbist_remote::control::{BrainPermit, permit_of};
@@ -68,10 +68,12 @@ pub struct Device {
     sequence: u64,
     watched: Option<AttemptRef>,
     control: Option<ControlOrder>,
-    control_report: Option<(u64, Option<String>)>,
+    control_report: Option<(u64, Option<String>, Option<String>)>,
     progress: Option<Progress>,
     drivers: Vec<DriverReport>,
     drivers_known_by: Option<HomePin>,
+    health: Option<HealthReport>,
+    route: Option<String>,
 }
 
 pub(crate) fn wall_ms() -> Result<u64, SessionError> {
@@ -110,6 +112,8 @@ impl Device {
             control: None,
             control_report: None,
             progress: None,
+            health: None,
+            route: None,
         }
     }
 
@@ -361,7 +365,11 @@ impl Device {
         loop {
             let reply = match self.receive(&mut connection).await? {
                 Message::Idle => match reported.take() {
-                    Some((id, failure)) => Message::ControlReport { id, failure },
+                    Some((id, failure, outcome)) => Message::ControlReport {
+                        id,
+                        failure,
+                        outcome,
+                    },
                     None => match found.take() {
                         Some(drivers) => {
                             self.drivers_known_by = Some(home.clone());
@@ -495,7 +503,18 @@ impl Device {
                 .filter(|(_, state)| **state == AttemptState::Running)
                 .map(|(attempt, _)| attempt.clone())
                 .collect(),
+            health: self.health.take(),
         })
+    }
+
+    pub fn set_health(&mut self, health: HealthReport) {
+        orbist_trace::skip!("Stages a local host health report for the next heartbeat");
+        self.health = Some(health);
+    }
+
+    pub fn set_route(&mut self, route: impl Into<String>) {
+        orbist_trace::skip!("Records the active transport route label for the next advertisement");
+        self.route = Some(route.into());
     }
 
     pub fn set_drivers(&mut self, drivers: Vec<DriverReport>) {
@@ -508,11 +527,22 @@ impl Device {
     }
 
     pub fn report_control(&mut self, id: u64, failure: Option<String>) {
-        self.control_report = Some((id, failure));
+        self.control_report = Some((id, failure, None));
+    }
+
+    pub fn report_control_outcome(
+        &mut self,
+        id: u64,
+        failure: Option<String>,
+        outcome: Option<String>,
+    ) {
+        orbist_trace::skip!("Stages a control report with outcome for the next coordinator sync");
+        self.control_report = Some((id, failure, outcome));
     }
 
     fn advertisement(&self) -> Advertisement {
         let mut advertisement = Advertisement::new(self.version, CAPABILITIES);
+        advertisement.route = self.route.clone();
         if self.version.major < ProtocolVersion::CURRENT.major {
             advertisement.capabilities.remove(PROGRESS_STEPS);
         }

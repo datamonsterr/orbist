@@ -5,7 +5,9 @@ use orbist_engine::desktop;
 use orbist_engine::execution::{self, Allowance, Harness, Model};
 use orbist_engine::work;
 use orbist_fleet::Liveness;
-use orbist_protocol::fleet::DeviceControlView;
+use orbist_protocol::fleet::{
+    DeviceControlView, DiscoveredDevice, MachineConfigurationView, PairingStatus, PairingView,
+};
 use orbist_protocol::{
     AccountAction, LocalReply, LocalRequest, PhoneSystem, ProjectEdit, RuleEdit,
 };
@@ -416,7 +418,39 @@ fn device(name: String, role: String, status: &str) -> Device {
         restricted: false,
         progress: None,
         control_unavailable: None,
+        route: None,
+        last_contact_ms: None,
+        desired_revision: None,
+        applied_revision: None,
+        drift: false,
+        last_verified_ms: None,
     }
+}
+
+fn live_configuration(
+    fleet: &orbist_protocol::fleet::View,
+    computer: &str,
+) -> Configuration {
+    orbist_trace::skip!("Projects live machine configuration view into desktop rows");
+    let Some(machine) = fleet.configurations.first() else {
+        return Configuration::machine_default(computer);
+    };
+    let settings = machine
+        .settings
+        .iter()
+        .map(|item| crate::flows::Setting {
+            name: item.key.clone(),
+            value: item.value.clone(),
+            source: item.source.clone(),
+            host: item.target.clone(),
+            revision: item
+                .applied_revision
+                .trim_start_matches("rev ")
+                .parse::<u32>()
+                .unwrap_or(1),
+        })
+        .collect();
+    Configuration { settings }
 }
 
 fn control_status(
@@ -594,15 +628,20 @@ impl Home {
         if home_accounts.is_empty() {
             home_accounts = view_logins;
         }
-        let mut devices = vec![Device {
-            address: home_address,
-            accounts: home_accounts,
-            ..device(
-                self.computer.clone(),
-                tr!("Home").to_owned(),
-                tr!("Up to date"),
-            )
-        }];
+        let mut local_device = device(
+            self.computer.clone(),
+            tr!("Home").to_owned(),
+            tr!("Up to date"),
+        );
+        local_device.address = home_address;
+        local_device.accounts = home_accounts;
+        local_device.route = Some("Local".to_owned());
+        if let Some(cfg) = fleet.configurations.first() {
+            local_device.desired_revision = Some(cfg.desired_revision.clone());
+            local_device.applied_revision = Some(cfg.applied_revision.clone());
+            local_device.drift = cfg.desired_revision != cfg.applied_revision;
+        }
+        let mut devices = vec![local_device];
         if fleet.devices.is_empty() {
             let members = report(desktop::members(&self.coordinator()), "list the computers");
             devices.extend(members.into_iter().map(|member| {
@@ -641,6 +680,12 @@ impl Home {
                     progress,
                     control_unavailable: (!member.control_supported && !phone)
                         .then(|| tr!("Peer does not support remote update or restart").to_owned()),
+                    route: member.route.clone(),
+                    last_contact_ms: member.last_contact_ms,
+                    desired_revision: member.desired_revision.clone(),
+                    applied_revision: member.applied_revision.clone(),
+                    drift: member.drift,
+                    last_verified_ms: member.last_verified_ms,
                 }
             }));
         }
@@ -908,6 +953,38 @@ impl DeviceSource for Home {
                 Some((format!("{} · {constraint}", r.task), r.detail))
             })
             .collect();
+        let fleet_ui = self.fleet_ui.borrow();
+        let pairing = fleet.pairing.clone().or_else(|| fleet_ui.pairing.clone());
+        let discovered = if fleet.discovered.is_empty() {
+            fleet_ui.discovered.clone()
+        } else {
+            fleet.discovered.clone()
+        };
+        let configurations = if fleet.configurations.is_empty() {
+            fleet_ui.configurations.clone()
+        } else {
+            fleet.configurations.clone()
+        };
+        let enrollment = if let Some(pair) = &pairing {
+            let state = match pair.status {
+                PairingStatus::Waiting | PairingStatus::Expired => crate::flows::Pairing::Waiting,
+                PairingStatus::Paired => crate::flows::Pairing::Paired,
+                PairingStatus::Revoked => crate::flows::Pairing::Revoked,
+            };
+            Some(Enrollment {
+                state,
+                chosen: Some(pair.profile),
+            })
+        } else {
+            fleet_ui.enrollment.or_else(|| {
+                fleet_ui.discovery_open.then(|| Enrollment {
+                    state: crate::flows::Pairing::Discovered,
+                    chosen: fleet_ui.chosen_profile,
+                })
+            })
+        };
+        let configuration = live_configuration(&fleet, &self.computer);
+        drop(fleet_ui);
         DeviceBoard {
             requests,
             devices,
@@ -916,8 +993,8 @@ impl DeviceSource for Home {
                 recommended: Workload::Balanced,
                 chosen: None,
             },
-            configuration: Configuration::machine_default(&self.computer),
-            enrollment: None,
+            configuration,
+            enrollment,
             moving: None,
             refusals,
             mates: Vec::new(),
@@ -925,11 +1002,197 @@ impl DeviceSource for Home {
             connections,
             tailscale,
             invite: self.invitation(),
+            discovered,
+            pairing,
+            configurations,
         }
     }
 
     fn set_preset(&self, _preset: Workload) {}
-    fn set_enrollment(&self, _enrollment: Option<Enrollment>) {}
+    fn set_enrollment(&self, enrollment: Option<Enrollment>) {
+        let mut ui = self.fleet_ui.borrow_mut();
+        ui.discovery_open = enrollment.is_some();
+        ui.chosen_profile = enrollment.and_then(|item| item.chosen);
+        ui.enrollment = enrollment;
+    }
+
+    fn discover_devices(&self) -> Result<Vec<DiscoveredDevice>, String> {
+        orbist_trace::event!("desktop.discover_devices");
+        let reply = self.link.request(LocalRequest::DiscoverDevices)?;
+        match reply {
+            LocalReply::DiscoveredDevices(devices) => {
+                let mut ui = self.fleet_ui.borrow_mut();
+                ui.discovered.clone_from(&devices);
+                ui.discovery_open = true;
+                if ui.enrollment.is_none() {
+                    ui.enrollment = Some(Enrollment::default());
+                }
+                Ok(devices)
+            }
+            LocalReply::Refused { reason } => Err(reason),
+            _ => Err("Unexpected response from discovery".to_owned()),
+        }
+    }
+
+    fn authorize_pairing(
+        &self,
+        name: &str,
+        profile: orbist_protocol::cloud::Profile,
+        address: Option<&str>,
+        fingerprint: Option<&str>,
+    ) -> Result<PairingView, String> {
+        orbist_trace::event!("desktop.authorize_pairing");
+        let reply = self.link.request(LocalRequest::AuthorizeDevice {
+            name: name.to_owned(),
+            profile,
+            address: address.map(str::to_owned),
+            fingerprint: fingerprint.map(str::to_owned),
+        })?;
+        match reply {
+            LocalReply::Pairing(view) => {
+                let mut ui = self.fleet_ui.borrow_mut();
+                ui.pairing = Some((*view).clone());
+                ui.chosen_profile = Some(profile);
+                ui.enrollment = Some(Enrollment {
+                    state: crate::flows::Pairing::Waiting,
+                    chosen: Some(profile),
+                });
+                Ok(*view)
+            }
+            LocalReply::Refused { reason } => Err(reason),
+            _ => Err("Unexpected pairing response".to_owned()),
+        }
+    }
+
+    fn cancel_pairing(&self, offer_id: &str) -> Result<(), String> {
+        orbist_trace::event!("desktop.cancel_pairing");
+        self.send(&LocalRequest::CancelPairing {
+            offer_id: offer_id.to_owned(),
+        })?;
+        let mut ui = self.fleet_ui.borrow_mut();
+        ui.pairing = None;
+        ui.enrollment = Some(Enrollment::default());
+        Ok(())
+    }
+
+    fn revoke_pairing(&self, target: &str) -> Result<(), String> {
+        orbist_trace::event!("desktop.revoke_pairing");
+        self.send(&LocalRequest::RevokePairing {
+            target: target.to_owned(),
+        })?;
+        let mut ui = self.fleet_ui.borrow_mut();
+        ui.pairing = None;
+        ui.enrollment = Some(Enrollment {
+            state: crate::flows::Pairing::Revoked,
+            chosen: ui.chosen_profile,
+        });
+        Ok(())
+    }
+
+    fn edit_machine_setting(
+        &self,
+        node: &str,
+        key: &str,
+        value: &str,
+    ) -> Result<MachineConfigurationView, String> {
+        orbist_trace::skip!("Forwards setting edit to headless service which traces the change");
+        match self.link.request(LocalRequest::EditMachineSetting {
+            node: node.to_owned(),
+            key: key.to_owned(),
+            value: value.to_owned(),
+        })? {
+            LocalReply::MachineConfiguration(cfg) => {
+                let cfg = *cfg;
+                let mut ui = self.fleet_ui.borrow_mut();
+                ui.configurations.retain(|item| item.node != cfg.node);
+                ui.configurations.push(cfg.clone());
+                Ok(cfg)
+            }
+            LocalReply::Refused { reason } => Err(reason),
+            _ => Err("Unexpected configuration response".to_owned()),
+        }
+    }
+
+    fn resolve_setting_conflict(
+        &self,
+        node: &str,
+        key: &str,
+        keep_ours: bool,
+    ) -> Result<MachineConfigurationView, String> {
+        orbist_trace::skip!("Forwards conflict resolution to headless service");
+        match self.link.request(LocalRequest::ResolveSettingConflict {
+            node: node.to_owned(),
+            key: key.to_owned(),
+            keep_ours,
+        })? {
+            LocalReply::MachineConfiguration(cfg) => {
+                let cfg = *cfg;
+                let mut ui = self.fleet_ui.borrow_mut();
+                ui.configurations.retain(|item| item.node != cfg.node);
+                ui.configurations.push(cfg.clone());
+                Ok(cfg)
+            }
+            LocalReply::Refused { reason } => Err(reason),
+            _ => Err("Unexpected conflict resolution response".to_owned()),
+        }
+    }
+
+    fn set_standalone_homes(
+        &self,
+        node: &str,
+        enabled: bool,
+    ) -> Result<MachineConfigurationView, String> {
+        orbist_trace::event!("desktop.standalone_homes_toggled", "enabled": enabled);
+        match self.link.request(LocalRequest::SetStandaloneHomes {
+            node: node.to_owned(),
+            enabled,
+        })? {
+            LocalReply::MachineConfiguration(cfg) => {
+                let cfg = *cfg;
+                let mut ui = self.fleet_ui.borrow_mut();
+                ui.configurations.retain(|item| item.node != cfg.node);
+                ui.configurations.push(cfg.clone());
+                Ok(cfg)
+            }
+            LocalReply::Refused { reason } => Err(reason),
+            _ => Err("Unexpected configuration response".to_owned()),
+        }
+    }
+
+    fn preview_import_home(&self, source: &str, local: bool) -> Result<serde_json::Value, String> {
+        orbist_trace::event!("desktop.import_home_preview", "local": local);
+        match self.link.request(LocalRequest::PreviewImportHome {
+            source: source.to_owned(),
+            local,
+        })? {
+            LocalReply::ImportPreview(value) => Ok(value),
+            LocalReply::Refused { reason } => Err(reason),
+            _ => Err("Unexpected import preview response".to_owned()),
+        }
+    }
+
+    fn import_home(
+        &self,
+        source: &str,
+        destination: &str,
+        local: bool,
+        acknowledge: bool,
+        open_pr: bool,
+    ) -> Result<serde_json::Value, String> {
+        orbist_trace::event!("desktop.import_home_apply", "local": local, "open_pr": open_pr);
+        match self.link.request(LocalRequest::ImportHome {
+            source: source.to_owned(),
+            destination: destination.to_owned(),
+            local,
+            acknowledge,
+            open_pr,
+        })? {
+            LocalReply::Output(value) => Ok(value),
+            LocalReply::Refused { reason } => Err(reason),
+            _ => Err("Unexpected import response".to_owned()),
+        }
+    }
+
     fn retry_move(&self) {}
 
     fn device_action(&self, name: &str, action: DeviceAction) {

@@ -2,7 +2,8 @@ use crate::pages::SettingsTab;
 use crate::sources::SettingsSources;
 use orbist_protocol::cloud::{
     ApprovedPlan, Capability, Change, CloudView, Destination, HistoryPage, HistoryQuery, Id,
-    MovePlan, Preview, Profile, ProviderKind, Resource, RestoreRequest, SetupRequest, SignInChoice,
+    InventoryEdit, MaintenanceRequest, MovePlan, Preview, Profile, ProviderKind, RepoChoice,
+    Resource, RestoreRequest, ScanMode, ScanRequest, SetupRequest, SignInChoice,
 };
 use orbist_protocol::{LocalReply, LocalRequest};
 
@@ -32,7 +33,17 @@ pub enum Action {
     List(Resource),
     Steps,
     Resume(Id),
+    Rollback(Id),
     Start(Id),
+    Maintain(Id, orbist_protocol::cloud::Action),
+    PromptMaintain(Id, orbist_protocol::cloud::Action),
+    ConfirmMaintain,
+    CancelMaintain,
+    Scan(ScanMode),
+    ForgetMemory(Id),
+    CorrectMemory(Id, String),
+    ChooseRepo(RepoChoice),
+    PushOptIn(bool),
 }
 
 #[derive(Clone, Debug, Default)]
@@ -46,6 +57,8 @@ pub struct State {
     pub history: Option<HistoryPage>,
     pub steps: bool,
     pub message: Option<&'static str>,
+    pub pending_maintenance: Option<(Id, orbist_protocol::cloud::Action)>,
+    pub last_maintenance: Option<String>,
 }
 
 impl State {
@@ -81,6 +94,23 @@ impl State {
                     history.sessions.retain(|s| s.id != session.id);
                     history.sessions.insert(0, session);
                 }
+            }
+            Ok(LocalReply::Maintenance(decision)) => {
+                self.pending_maintenance = None;
+                self.last_maintenance = Some(decision.reason);
+                if let Some(history) = &self.history
+                    && let Ok(LocalReply::History(page)) =
+                        sources.cloud_request(LocalRequest::DeviceHistory(HistoryQuery {
+                            device: history.device,
+                            offset: 0,
+                            limit: 20,
+                        }))
+                {
+                    self.history = Some(page);
+                }
+            }
+            Ok(LocalReply::Inventory(_)) => {
+                self.message = None;
             }
             Ok(LocalReply::Restored(_)) => self.message = Some(tr!("Workspace restored")),
             Ok(LocalReply::Pending(_)) => {
@@ -127,6 +157,12 @@ impl State {
             Action::Steps => {
                 self.steps = true;
             }
+            Action::PromptMaintain(device, act) => {
+                self.pending_maintenance = Some((*device, *act));
+            }
+            Action::CancelMaintain => {
+                self.pending_maintenance = None;
+            }
             _ => return false,
         }
         true
@@ -134,6 +170,12 @@ impl State {
     pub fn apply(&mut self, action: &Action, sources: &dyn SettingsSources) {
         orbist_trace::skip!("Cloud actions contain private inputs. The service traces requests.");
         self.message = None;
+        if let Action::ConfirmMaintain = action {
+            if let Some((device, act)) = self.pending_maintenance.take() {
+                self.apply(&Action::Maintain(device, act), sources);
+            }
+            return;
+        }
         if self.navigate(action) {
             return;
         }
@@ -142,18 +184,51 @@ impl State {
             return;
         };
         let request = match action {
-            Action::Start(device) if *device == Id::default() => {
-                LocalRequest::StartSetup(Change::new(
-                    &view,
-                    SetupRequest {
-                        device: *device,
-                        template: Id::default(),
-                        profile: Profile::Restricted,
-                    },
-                ))
-            }
+            Action::Start(device) => LocalRequest::StartSetup(Change::new(
+                &view,
+                SetupRequest {
+                    device: *device,
+                    template: Id::default(),
+                    profile: Profile::Restricted,
+                },
+            )),
 
             Action::Resume(id) => LocalRequest::ResumeSetup(Change::new(&view, *id)),
+            Action::Rollback(id) => LocalRequest::RollbackSetup(Change::new(&view, *id)),
+            Action::Maintain(device, act) => LocalRequest::Maintain(Change::new(
+                &view,
+                MaintenanceRequest {
+                    device: *device,
+                    action: *act,
+                },
+            )),
+            Action::Scan(mode) => LocalRequest::ScanMachine(Change::new(
+                &view,
+                ScanRequest {
+                    device: view.inventory.device,
+                    mode: *mode,
+                },
+            )),
+            Action::ForgetMemory(item) => LocalRequest::EditInventory(Change::new(
+                &view,
+                InventoryEdit {
+                    device: view.inventory.device,
+                    item: *item,
+                    correction: None,
+                },
+            )),
+            Action::CorrectMemory(item, value) => LocalRequest::CorrectInventory {
+                device: view.inventory.device,
+                item: *item,
+                value: value.clone(),
+            },
+            Action::ChooseRepo(repo) => {
+                LocalRequest::ConfigureInventory(Change::new(&view, repo.clone()))
+            }
+            Action::PushOptIn(opt_in) => LocalRequest::SetInventoryPush {
+                device: view.inventory.device,
+                opt_in: *opt_in,
+            },
             Action::SignIn(choice) => LocalRequest::SignIn(Change::new(&view, choice.clone())),
             Action::Select(kind) => {
                 *self = Self::default();

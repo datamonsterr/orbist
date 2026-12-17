@@ -71,6 +71,16 @@ macro_rules! operation_only {
             | Request::DeviceRestart { .. }
             | Request::RenameDevice { .. }
             | Request::ChangeDeviceAddress { .. }
+            | Request::AuthorizeDevice { .. }
+            | Request::CancelPairing { .. }
+            | Request::RevokePairing { .. }
+            | Request::EditMachineSetting { .. }
+            | Request::ResolveSettingConflict { .. }
+            | Request::SetStandaloneHomes { .. }
+            | Request::PreviewImportHome { .. }
+            | Request::ImportHome { .. }
+            | Request::CorrectInventory { .. }
+            | Request::SetInventoryPush { .. }
             | Request::SaveSecret { .. }
             | Request::RemoveSecret { .. }
             | Request::SetRoutingMode { .. }
@@ -144,7 +154,9 @@ pub(crate) fn begin(caller: &Caller, mut request: &Request) -> Option<Pending> {
             | Request::PreviewRetain { .. }
             | Request::Tools { .. }
             | Request::RecallLessons { .. }
-            | Request::CommandRecord { .. } => {
+            | Request::CommandRecord { .. }
+            | Request::DiscoverDevices
+            | Request::MachineConfiguration { .. } => {
                 orbist_trace::skip!(
                     "Read-only queries and watches repeat without changing service state"
                 );
@@ -250,7 +262,11 @@ pub(crate) fn finish(op: Option<Pending>, reply: Option<&Reply>) {
         | Reply::Tools(_)
         | Reply::Output(_)
         | Reply::Records { .. }
-        | Reply::Maintenance(_) => "ok",
+        | Reply::Maintenance(_)
+        | Reply::DiscoveredDevices(_)
+        | Reply::Pairing(_)
+        | Reply::MachineConfiguration(_)
+        | Reply::ImportPreview(_) => "ok",
     });
     orbist_trace::event!("service.reply", "operation": operation, "request_id": id, "outcome": outcome,
         "duration_ms": started.elapsed().as_millis(),

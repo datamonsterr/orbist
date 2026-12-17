@@ -100,6 +100,12 @@ fn device(name: &str, role: &str, address: &str, status: &str, accounts: &[&str]
         restricted: false,
         progress: None,
         control_unavailable: None,
+        route: None,
+        last_contact_ms: None,
+        desired_revision: None,
+        applied_revision: None,
+        drift: false,
+        last_verified_ms: None,
     }
 }
 
@@ -184,6 +190,9 @@ fn devices() -> DeviceBoard {
         tailscale: TailscaleState::Joined("100.64.0.3".to_owned()),
         requests: Vec::new(),
         invite: None,
+        discovered: Vec::new(),
+        pairing: None,
+        configurations: Vec::new(),
     }
 }
 

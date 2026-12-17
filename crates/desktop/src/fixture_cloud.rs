@@ -174,6 +174,15 @@ pub fn sample() -> CloudView {
                 tr!("Install tools").into(),
             ],
             ready: n != 2,
+            state: if n == 2 {
+                "Paused".into()
+            } else {
+                "Ready".into()
+            },
+            step_details: Vec::new(),
+            blocker: None,
+            next_action: None,
+            can_rollback: false,
         });
     }
     view

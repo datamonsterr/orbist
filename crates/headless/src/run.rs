@@ -1197,6 +1197,7 @@ async fn session<C: Connection>(
 
 async fn follow_orders<T: Transport>(
     transport: &T,
+    directory: &Path,
     device: &mut Device,
     updater: Option<&Updater>,
 ) {
@@ -1231,6 +1232,23 @@ async fn follow_orders<T: Transport>(
                 updater.relaunch();
             }
         }
+        DeviceControl::Reclaim { target } => {
+            orbist_trace::event!("worker.control_reclaim", "target": target);
+            let mut cache = orbist_engine::health::host::DirCache::new(directory.join("cache"));
+            let result = orbist_engine::health::reclaim(&mut cache, [target]);
+            let outcome = format!("reclaimed:{}:{}", result.bytes, result.skipped.len());
+            device.report_control_outcome(order.id, None, Some(outcome));
+            if let Err(error) = device.sync(transport).await {
+                eprintln!("cannot report reclaim outcome: {error}");
+            }
+        }
+        DeviceControl::LimitConcurrency { limit } => {
+            orbist_trace::event!("worker.control_limit", "limit": limit);
+            device.report_control_outcome(order.id, None, Some(format!("limit:{limit}")));
+            if let Err(error) = device.sync(transport).await {
+                eprintln!("cannot report concurrency limit: {error}");
+            }
+        }
     }
 }
 
@@ -1250,6 +1268,12 @@ async fn work<T: Transport>(
     };
     let ledger = Store::open(&directory.join("ledger.redb"))?;
     let mut device = Device::persistent(state::device_key(directory)?, offer.role, ledger)?;
+    let route_label = if offer.home.identity.tailnet_id.0 == "local" {
+        "Direct".to_owned()
+    } else {
+        "Tailscale".to_owned()
+    };
+    device.set_route(Some(route_label));
     device.accept_offer(offer);
     device.set_drivers(execution::reports(&execution::discover(&agents.programs)));
     let root = directory.join("worker");
@@ -1262,7 +1286,39 @@ async fn work<T: Transport>(
         None
     };
     let mut enrolled = false;
+    let boot = now().0 / 1000;
+    let mut health_seq = 0u64;
     loop {
+        health_seq = health_seq.saturating_add(1);
+        let os = if cfg!(windows) {
+            orbist_engine::setup::TargetOs::Windows
+        } else if cfg!(target_os = "macos") {
+            orbist_engine::setup::TargetOs::MacOs
+        } else {
+            orbist_engine::setup::TargetOs::Linux
+        };
+        let cores = std::thread::available_parallelism()
+            .map_or(1, |n| u32::try_from(n.get()).unwrap_or(1));
+        if let Ok(reading) =
+            orbist_engine::health::host::read_pressure(os, &orbist_engine::inventory::host::System)
+        {
+            let ts_ms = now().0;
+            device.set_health(Some(orbist_protocol::HealthReport {
+                boot,
+                sequence: health_seq,
+                observed: ts_ms / 1000,
+                revision: health_seq,
+                free_mib: reading.free_mib,
+                battery_percent: reading.battery_percent,
+                external_power: reading.battery_percent.is_none(),
+                celsius: u16::from(reading.celsius),
+                cores,
+                agents: 0,
+                builds: 0,
+                applied_revision: Some(health_seq.to_string()),
+                last_verified_ms: Some(ts_ms),
+            }));
+        }
         let synced = match worker.as_mut() {
             Some(worker) => {
                 let poll = worker.poll(&mut device, now().0)?;
@@ -1292,7 +1348,7 @@ async fn work<T: Transport>(
                 if once {
                     return Ok(());
                 }
-                follow_orders(transport, &mut device, agents.updater.as_deref()).await;
+                follow_orders(transport, directory, &mut device, agents.updater.as_deref()).await;
             }
             Err(error) => {
                 connection(match error {

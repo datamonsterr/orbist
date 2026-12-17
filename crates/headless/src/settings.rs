@@ -406,6 +406,134 @@ fn work_request(home: &mut Coordinator, data: &Path, request: LocalRequest) -> L
     )
 }
 
+fn fleet_reply(
+    home: &mut Coordinator,
+    data: &Path,
+    request: &LocalRequest,
+) -> Option<LocalReply> {
+    orbist_trace::skip!("Dispatches fleet discovery, pairing, configuration and import requests");
+    let now_ms = crate::view::millis();
+    match request {
+        LocalRequest::DiscoverDevices => {
+            orbist_trace::event!("device.discovered_listed");
+            Some(LocalReply::DiscoveredDevices(home.discovered().to_vec()))
+        }
+        LocalRequest::AuthorizeDevice {
+            name,
+            profile,
+            address: _,
+            fingerprint,
+        } => Some(data_reply(
+            desktop::fleet::pairing::authorize(
+                home,
+                data,
+                name,
+                *profile,
+                fingerprint.as_deref(),
+                now_ms,
+            )
+            .map(|view| {
+                if let Some(fp) = fingerprint.as_deref()
+                    && !fp.trim().is_empty()
+                {
+                    let _ = desktop::fleet::config::set_member_profile(
+                        home,
+                        &NodeKey(fp.trim().to_owned()),
+                        *profile,
+                    );
+                }
+                LocalReply::Pairing(Box::new(view))
+            }),
+        )),
+        LocalRequest::CancelPairing { offer_id } => Some(data_reply(
+            desktop::fleet::pairing::cancel(home, offer_id).map(|()| LocalReply::Done),
+        )),
+        LocalRequest::RevokePairing { target } => Some(data_reply(
+            desktop::fleet::pairing::revoke(home, target).map(|()| LocalReply::Done),
+        )),
+        LocalRequest::MachineConfiguration { node } => Some(data_reply(
+            desktop::fleet::config::machine_configuration(home, node)
+                .map_err(text)
+                .map(|cfg| LocalReply::MachineConfiguration(Box::new(cfg))),
+        )),
+        LocalRequest::EditMachineSetting { node, key, value } => Some(data_reply(
+            desktop::fleet::config::edit_machine_setting(home, node, key, value, now_ms)
+                .map(|cfg| LocalReply::MachineConfiguration(Box::new(cfg))),
+        )),
+        LocalRequest::ResolveSettingConflict {
+            node,
+            key,
+            keep_ours,
+        } => Some(data_reply(
+            desktop::fleet::config::resolve_setting_conflict(home, node, key, *keep_ours, now_ms)
+                .map(|cfg| LocalReply::MachineConfiguration(Box::new(cfg))),
+        )),
+        LocalRequest::SetStandaloneHomes { node, enabled } => Some(data_reply(
+            desktop::fleet::config::set_standalone_homes(home, node, *enabled)
+                .map(|cfg| LocalReply::MachineConfiguration(Box::new(cfg))),
+        )),
+        LocalRequest::PreviewImportHome { source, local } => {
+            orbist_trace::event!("home.import_preview", "local": *local);
+            let unused = data.join(format!("import-preview-{now_ms}"));
+            let preview = orbist_engine::setup::import::migrate(
+                Path::new(source),
+                &unused,
+                *local,
+                false,
+                false,
+            )
+            .map(|mut value| {
+                if let Some(map) = value.as_object_mut()
+                    && map.get("warning").is_none_or(Value::is_null)
+                {
+                    map.insert(
+                        "warning".to_owned(),
+                        json!("Review selection carefully; credentials and runtime secrets are excluded."),
+                    );
+                }
+                LocalReply::ImportPreview(value)
+            });
+            Some(data_reply(preview))
+        }
+        LocalRequest::ImportHome {
+            source,
+            destination,
+            local,
+            acknowledge,
+            open_pr,
+        } => {
+            orbist_trace::event!("home.import_apply", "local": *local, "open_pr": *open_pr);
+            let target = if destination.trim().is_empty() {
+                data.join(format!("imported-home-{now_ms}"))
+            } else {
+                let candidate = PathBuf::from(destination.trim());
+                if candidate.is_absolute() {
+                    candidate
+                } else {
+                    data.join(candidate)
+                }
+            };
+            let result = orbist_engine::setup::import::migrate(
+                Path::new(source),
+                &target,
+                *local,
+                true,
+                *acknowledge,
+            )
+            .map(|mut value| {
+                if *open_pr
+                    && let Some(map) = value.as_object_mut()
+                {
+                    map.insert("pr_requested".to_owned(), json!(true));
+                }
+                LocalReply::Output(value)
+            });
+            Some(data_reply(result))
+        }
+        _ => None,
+    }
+}
+
 pub(crate) fn answer(
     home: &mut Coordinator,
     data: &std::path::Path,
@@ -413,6 +541,9 @@ pub(crate) fn answer(
 ) -> LocalReply {
     orbist_trace::skip!("Carries the user's settings answer, which must stay out of the trace");
     if let Some(reply) = data_request(home, &request) {
+        return reply;
+    }
+    if let Some(reply) = fleet_reply(home, data, &request) {
         return reply;
     }
     let done = match request {

@@ -310,3 +310,63 @@ fn resolve_permissions(
     }
     out
 }
+
+#[must_use]
+pub fn to_effective_settings(
+    plan: &ResolvedPlan,
+    target: &str,
+    desired_revision: &str,
+    applied_revision: &str,
+) -> Vec<orbist_protocol::fleet::EffectiveSettingView> {
+    orbist_trace::skip!("Projects 3-layer onboarding template resolution into the shared effective setting view");
+    let source_name = |source: Option<LayerSource>| match source {
+        Some(LayerSource::Template) => "template",
+        Some(LayerSource::Machine) => "device",
+        Some(LayerSource::Project) => "project",
+        None => "policy",
+    };
+    let pending = !applied_revision.is_empty() && applied_revision != desired_revision;
+    let mut out = Vec::new();
+    for setting in plan.settings.values() {
+        out.push(orbist_protocol::fleet::EffectiveSettingView {
+            key: format!("settings.{}", setting.key),
+            value: setting.value.clone().unwrap_or_else(|| "denied".to_owned()),
+            source: source_name(setting.winner).to_owned(),
+            target: target.to_owned(),
+            policy_limit: setting.held.as_ref().map(|reason| format!("{reason:?}")),
+            desired_revision: desired_revision.to_owned(),
+            applied_revision: applied_revision.to_owned(),
+            pending,
+            conflict: None,
+        });
+    }
+    for tool in plan.tools.values() {
+        out.push(orbist_protocol::fleet::EffectiveSettingView {
+            key: format!("tools.{}", tool.logical_name),
+            value: tool.version.clone(),
+            source: source_name(Some(tool.winner)).to_owned(),
+            target: target.to_owned(),
+            policy_limit: tool.held.as_ref().map(|reason| format!("{reason:?}")),
+            desired_revision: desired_revision.to_owned(),
+            applied_revision: applied_revision.to_owned(),
+            pending,
+            conflict: None,
+        });
+    }
+    for permission in plan.permissions.values() {
+        out.push(orbist_protocol::fleet::EffectiveSettingView {
+            key: format!("permission.{}", permission.capability),
+            value: format!("{:?}", permission.effective),
+            source: source_name(Some(permission.winner)).to_owned(),
+            target: target.to_owned(),
+            policy_limit: permission
+                .policy_clamped
+                .then(|| "Clamped by binding policy ceiling".to_owned()),
+            desired_revision: desired_revision.to_owned(),
+            applied_revision: applied_revision.to_owned(),
+            pending,
+            conflict: None,
+        });
+    }
+    out
+}

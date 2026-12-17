@@ -26,8 +26,8 @@ pub use local::{
     RecoveryView, RuleEdit, RunView, StatusView, TurnView,
 };
 pub use message::{
-    AttemptReport, AttemptState, DriverReport, Envelope, Heartbeat, Message, PairingAccept,
-    Progress, ProgressStep, Timestamp,
+    AttemptReport, AttemptState, DriverReport, Envelope, HealthReport, Heartbeat, Message,
+    PairingAccept, Progress, ProgressStep, Timestamp,
 };
 pub use order::{PROJECT_GRANTS, TaskOrder};
 pub use pairing::{HomePin, PairingOffer};

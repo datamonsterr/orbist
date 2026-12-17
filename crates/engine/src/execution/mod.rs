@@ -44,7 +44,8 @@ mod vault;
 pub use crate::desktop::dispatch_recovery;
 pub use actions::{ACTIONS, ActionError, act};
 pub use adapters::{
-    Authentication, Harness, Host, Method, Probe, SignIn, SignInError, connect, sign_ins,
+    Authentication, Harness, Host, Method, Probe, SignIn, SignInError, connect, mask_account_label,
+    sign_ins,
 };
 pub use agents::{
     AgentError, AgentLaunch, Login, ORBIST_ACTIONS, Toolset, Waiting, agent_launches, disown_login,
@@ -65,8 +66,8 @@ pub use disclosure::{
 pub use drivers::{
     AttemptStampRequest, DiscoveryError, ExecutionLocation, Installed, RuntimeStamp, Workspace,
     attempt_stamp, capture_attempt_stamp, discover, discovered, discoveries, driver_command,
-    driver_name, native_offer, probe_harness_version, record_attempt_stamp, record_discovery,
-    record_reported, reports,
+    driver_name, native_offer, normalize_cli_version, probe_harness_version, record_attempt_stamp,
+    record_discovery, record_reported, reports,
 };
 pub use effects::{
     Admission, Committed, EffectError, EffectPhase, EffectRecord, ExternalService, awaits_outcome,

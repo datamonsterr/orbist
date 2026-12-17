@@ -22,8 +22,8 @@ pub use approvals::{
 pub use cards::{task_cards, upgrade_card};
 pub use catalog::{
     Account, AccountChange, Listed, Rule, Runbook, Secret, Slot, accounts, change_account,
-    integrations, remove_integration, remove_rule, remove_secret, rules, runbooks, save_rule,
-    save_secret, secrets, slots,
+    integrations, refresh_account_versions, remove_integration, remove_rule, remove_secret, rules,
+    runbooks, save_rule, save_secret, secrets, slots,
 };
 pub use checkpoints::{
     CaptureError, RecoveryView, capture_run, capture_runs, recovery_summary, recovery_view,

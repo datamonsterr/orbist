@@ -29,6 +29,7 @@ impl Harness {
 pub enum Method {
     Subscription,
     Key,
+    CustomEndpoint,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -55,7 +56,34 @@ pub struct SignIn {
     pub harness: Harness,
     pub method: Method,
     pub identity: String,
+    #[serde(default)]
     pub version: String,
+}
+
+fn looks_like_credential(text: &str) -> bool {
+    orbist_trace::skip!("Pure credential prefix check over an account label");
+    let trimmed = text.trim();
+    trimmed.starts_with("sk-")
+        || trimmed.starts_with("ghp_")
+        || trimmed.starts_with("gho_")
+        || trimmed.starts_with("AIza")
+        || trimmed.starts_with("xai-")
+        || trimmed
+            .get(..7)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("bearer "))
+}
+
+#[must_use]
+pub fn mask_account_label(method: Method, identity: &str) -> String {
+    orbist_trace::skip!("Pure account label masking; never records credentials");
+    let scrubbed = super::scrub::scrub_unregistered(identity.trim());
+    if scrubbed.is_empty() {
+        return "[masked]".to_owned();
+    }
+    if method == Method::Key || looks_like_credential(&scrubbed) {
+        return orbist_protocol::account::mask_account(&scrubbed);
+    }
+    scrubbed
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -86,12 +114,19 @@ pub fn connect(
         return Err(SignInError::Unsupported);
     }
     let sign_in = match host.authenticate(harness, method) {
-        Authentication::Identity(identity) => SignIn {
-            harness,
-            method,
-            identity,
-            version: probe.version,
-        },
+        Authentication::Identity(identity) => {
+            let identity = scrubber
+                .text(&identity)
+                .value()
+                .as_str()
+                .map_or(identity, str::to_owned);
+            SignIn {
+                harness,
+                method,
+                identity,
+                version: probe.version,
+            }
+        }
         Authentication::Cancelled => return Err(SignInError::Cancelled),
         Authentication::Failed(reason) => {
             return Err(SignInError::Failed(scrubber.text(&reason)));

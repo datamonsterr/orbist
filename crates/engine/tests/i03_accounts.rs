@@ -3,9 +3,9 @@
 use orbist_engine::execution::{
     Allowance, Authentication, Channel, CommandReader, Endpoint, EndpointError, EndpointProfile,
     Harness, Host, Method, Model, Outbound, Probe, QuotaReader, Reporter, Sample, Scrubbed,
-    Scrubber, Settings, SignInError, SlotError, Usage, allowance, charges, connect, launch_model,
-    open_reviewed, refresh_models, refresh_quota, select_model, sign_ins, spend, standing,
-    take_reading,
+    Scrubber, Settings, SignIn, SignInError, SlotError, Usage, allowance, charges, connect,
+    launch_model, mask_account_label, normalize_cli_version, open_reviewed, refresh_models,
+    refresh_quota, select_model, sign_ins, spend, standing, take_reading,
 };
 use orbist_store::Store;
 use secrecy::{ExposeSecret, SecretString};
@@ -371,5 +371,113 @@ fn read_quota_pace_and_reset() {
     assert_eq!(
         standing(&journal, "pro", hour).unwrap().allowance,
         Allowance::Stale(700)
+    );
+}
+
+#[test]
+fn account_methods_masking_and_legacy_version_compatibility() {
+    let directory = TempDir::new().unwrap();
+    let mut journal = Store::open(&directory.path().join("orbist.redb")).unwrap();
+    let scrubber = Scrubber::new([SecretString::from(KEY.to_owned())]).unwrap();
+
+    let mut key_host = host(
+        &[Method::Key, Method::CustomEndpoint],
+        Authentication::Identity("team-key".into()),
+    );
+    let key_sign_in = connect(
+        &mut journal,
+        &mut key_host,
+        &scrubber,
+        Harness::Codex,
+        Method::Key,
+    )
+    .unwrap();
+    assert_eq!(key_sign_in.method, Method::Key);
+
+    let mut endpoint_host = host(
+        &[Method::CustomEndpoint],
+        Authentication::Identity("https://user:secret@models.example.invalid/v1".into()),
+    );
+    let endpoint_sign_in = connect(
+        &mut journal,
+        &mut endpoint_host,
+        &scrubber,
+        Harness::Pi,
+        Method::CustomEndpoint,
+    )
+    .unwrap();
+    assert_eq!(endpoint_sign_in.method, Method::CustomEndpoint);
+    assert!(!endpoint_sign_in.identity.contains("secret"));
+
+    let mut leaked_host = host(
+        &[Method::Key],
+        Authentication::Identity(format!("prod-{KEY}")),
+    );
+    let leaked_sign_in = connect(
+        &mut journal,
+        &mut leaked_host,
+        &scrubber,
+        Harness::Claude,
+        Method::Key,
+    )
+    .unwrap();
+    assert!(!leaked_sign_in.identity.contains(KEY));
+
+    assert_eq!(mask_account_label(Method::Key, KEY), "sk-***");
+    assert_eq!(mask_account_label(Method::Key, "team-key"), "tea***");
+    assert_eq!(mask_account_label(Method::Key, "   "), "[masked]");
+    assert_eq!(
+        mask_account_label(Method::Subscription, "Claude-team"),
+        "Claude-team"
+    );
+    assert_eq!(mask_account_label(Method::Subscription, KEY), "sk-***");
+    assert_eq!(
+        mask_account_label(
+            Method::CustomEndpoint,
+            "https://user:secret@models.example.invalid/v1"
+        ),
+        "https://[masked]@models.example.invalid/v1"
+    );
+
+    let legacy: SignIn = serde_json::from_str(
+        r#"{"harness":"Claude","method":"Subscription","identity":"legacy-1"}"#,
+    )
+    .unwrap();
+    assert_eq!(legacy.version, "");
+    assert_eq!(normalize_cli_version(&legacy.version), None);
+    assert_eq!(normalize_cli_version("   "), None);
+    assert_eq!(normalize_cli_version("unknown"), None);
+    assert_eq!(normalize_cli_version("Unknown"), None);
+    assert_eq!(normalize_cli_version(" 2.1.0 "), Some("2.1.0".to_owned()));
+}
+
+#[cfg(unix)]
+#[test]
+fn failed_version_probe_is_retried_until_it_succeeds() {
+    use std::os::unix::fs::PermissionsExt;
+
+    use orbist_engine::execution::{Programs, probe_harness_version};
+
+    let temp = TempDir::new().unwrap();
+    let bin = temp.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let marker = temp.path().join("flaky-once");
+    let script = bin.join("codex");
+    std::fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\nif [ ! -f '{}' ]; then\n  touch '{}'\n  exit 1\nfi\necho 'codex 2.4.0'\n",
+            marker.display(),
+            marker.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let programs = Programs::confined(&bin, temp.path());
+    assert_eq!(probe_harness_version(&programs, Harness::Codex), None);
+    assert_eq!(
+        probe_harness_version(&programs, Harness::Codex),
+        Some("codex 2.4.0".to_owned())
     );
 }

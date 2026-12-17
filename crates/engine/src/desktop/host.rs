@@ -466,6 +466,11 @@ fn hold_recovery(
 fn release(home: &mut Coordinator, setup: Setup<'_>, task: &str) -> Result<(), ReplicaError> {
     orbist_trace::event!("pool.released", "task": task);
     commit(home, &[execution::release_pool(task)])?;
+    finish_agent(home, setup, task)
+}
+
+fn finish_agent(home: &mut Coordinator, setup: Setup<'_>, task: &str) -> Result<(), ReplicaError> {
+    orbist_trace::skip!("Pool or limit settlement records why the login was released");
     match execution::finish_agent(&mut Journal(home), &setup.logins(), task) {
         Err(AgentError::Journal(error)) => Err(error),
         _ => Ok(()),
@@ -641,7 +646,9 @@ pub fn prepare_runs(home: &mut Coordinator, setup: Setup<'_>) -> Result<Vec<Orde
         if run.state == RunState::Failed
             && journal::get::<bool>(home, &format!("retry-limit/{}", run.task))? == Some(true)
         {
-            if home.check_caller(&run.task).is_ok() {
+            if home.check_caller(&run.task).is_ok()
+                && execution::pending_effects(&Journal(home), &run.task)?.is_empty()
+            {
                 let source = checkpoints::restart_source(home, &run)?;
                 requeue(&mut Journal(home), &run.task, source, None)?;
                 retries.push(Run::waiting(&run.task));
@@ -1489,7 +1496,7 @@ fn interrupt(
     changes.push(journal::put(format!("{RUNS}{task}"), &run)?);
     changes.push(journal::put(format!("limit-notice/{task}"), &run.detail)?);
     commit(home, &changes)?;
-    release(home, setup, &task)?;
+    finish_agent(home, setup, &task)?;
     super::approvals::forget_approvals(home, &task)
 }
 
@@ -1579,6 +1586,7 @@ pub fn settle_run(
     let mut changes = vec![
         super::records::turn_change(home, task, &observed)?,
         journal::delete(super::fleet::pending_prompt(task)),
+        journal::delete(format!("limit-notice/{task}")),
         journal::put(format!("{RUNS}{task}"), &done)?,
     ];
     changes.extend(execution::finish_change(&Journal(home), task)?);

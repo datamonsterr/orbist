@@ -330,15 +330,30 @@ pub fn select_account(
 ) -> Result<Assignment, ReplicaError> {
     orbist_trace::event!("account.selected", "task": task, "pool": pool);
     let weighed = weigh(journal, pool, task)?;
-    let ranked: Vec<String> = rank_accounts(
-        &states(&weighed, pool, None),
-        request(journal, task)?,
-        choice(mode),
-    )
-    .into_iter()
-    .map(str::to_owned)
-    .collect();
+    let mut candidates = states(&weighed, pool, None);
+    let cache = super::limits::cache(journal, task)?;
+    let warm = if let Some(cache) = &cache {
+        let warm = cache.warm(
+            &super::limits::policy(journal, task)?,
+            super::quota::wall_clock() / 1000,
+        );
+        for candidate in &mut candidates {
+            candidate.warm = warm && candidate.id == cache.account;
+        }
+        warm.then_some(cache.account.as_str())
+    } else {
+        None
+    };
+    let mut ranked: Vec<String> = rank_accounts(&candidates, request(journal, task)?, choice(mode))
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
     let mut held = assignment(journal, task)?.unwrap_or_default();
+    if let Some(account) = warm
+        && !held.cut_off
+    {
+        ranked.sort_by_key(|id| id != account);
+    }
     let blocked_switch = held.cut_off && ranked.is_empty();
     held.account = ranked
         .first()

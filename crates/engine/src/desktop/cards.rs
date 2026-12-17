@@ -64,6 +64,16 @@ pub fn task_cards(
         });
     };
 
+    if let Some(reason) = run
+        .filter(|r| r.state == RunState::Working && r.detail.starts_with("Approaching run limit"))
+        .map(|r| r.detail.clone())
+        .or(crate::journal::get(
+            home,
+            &format!("limit-notice/{}", task.0),
+        )?)
+    {
+        add(CardKind::Attention, "run-limit", reason);
+    }
     recovery_cards(home, task, &mut add)?;
     let journal = Journal(home);
     let reason = execution::held_reason(&journal, &task.0)?;
@@ -91,16 +101,6 @@ pub fn task_cards(
     }
     if execution::assignment(&journal, &task.0)?.is_some_and(|assignment| assignment.held) {
         add(CardKind::Attention, "pool", "Account pool on hold.".into());
-    }
-    if let Some(reason) = run
-        .filter(|r| r.state == RunState::Working && r.detail.starts_with("Approaching run limit"))
-        .map(|r| r.detail.clone())
-        .or(crate::journal::get(
-            home,
-            &format!("limit-notice/{}", task.0),
-        )?)
-    {
-        add(CardKind::Attention, "run-limit", reason);
     }
     if let Some(run) = run.filter(|run| run.state == RunState::Failed) {
         if let Some(attempt) = execution::tracked_attempt(&journal, &task.0)?

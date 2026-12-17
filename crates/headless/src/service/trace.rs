@@ -144,7 +144,10 @@ pub(crate) fn begin(caller: &Caller, mut request: &Request) -> Option<Pending> {
             | Request::Steer { task, message } => {
                 request!("task": task, "text": message);
             }
-            Request::Stop { task } | Request::Retry { task } | Request::Follow { task, .. } => {
+            Request::SteerRun { task, .. }
+            | Request::Stop { task }
+            | Request::Retry { task }
+            | Request::Follow { task, .. } => {
                 request!("task": task);
             }
             Request::Decide { card, answer, .. } => {
@@ -310,6 +313,26 @@ mod tests {
                 && fields["task"] == "trace-task"
                 && fields["text"] == "use the other route"
         }));
+    }
+
+    #[test]
+    fn desktop_steering_request_omits_unconfirmed_text() {
+        let mut events = orbist_trace::subscribe();
+        let request = begin(
+            &Caller::owner(),
+            &Request::SteerRun {
+                task: "trace-task".into(),
+                target: "trace-task:42:0".into(),
+                message: "unconfirmed message".into(),
+            }
+            .keyed("trace-key".into()),
+        )
+        .unwrap();
+        let event = std::iter::from_fn(|| events.try_recv().ok())
+            .find(|event| event["fields"]["request_id"] == request.id)
+            .unwrap();
+        assert_eq!(event["fields"]["task"], "trace-task");
+        assert!(!event.to_string().contains("unconfirmed message"));
     }
 
     #[test]

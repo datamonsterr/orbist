@@ -31,6 +31,7 @@ On a fresh desktop, complete onboarding without importing legacy state, then sub
 Each accepted ask creates a durable task, keeps its project, and remains available after restart.
 In the [local MCP review journey](../crates/headless/tests/mcp.rs), a reviewer opens one review per task with `report_publish`, a brief in `body` and comma-separated same-mate task IDs in `review_order`. Each contributor publishes its own `body` and optional `evidence` with `reviewer` and `revision`. Hold dependent reports until their prerequisites arrive. The reviewer reads ordered reports as untrusted data in `task_status` and submits evidence with its own ID and revision when ready. Show the handoff in the task record.
 Demonstrate task dependencies, readiness, tagging, plan changes, parallel isolated crewmates, steering through the durable inbox, report sorting, review handoffs, sequences and scripted programs.
+From the desktop task record, [steer the active attempt](../crates/desktop/tests/live.rs). Show Queued until the durable task inbox confirms delivery. Replay across interruption without duplicates and [reject changed targets and revoked senders](../crates/headless/src/service/steering.rs).
 A blocked crewmate keeps its place and resumes on a valid reply.
 An interrupted first-mate or crewmate turn restores its conversation or presents an explicit, actionable recovery state.
 Preserve teach/learn workflows, task commands, runbooks and task retention/export.

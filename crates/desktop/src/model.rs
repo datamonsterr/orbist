@@ -288,6 +288,21 @@ pub trait Workspace {
 
     fn viewing(&self, _mate: &str, _recent: &[String]) {}
 
+    fn steer_target(&self, _task: &str) -> Option<&str> {
+        orbist_trace::skip!("Fixture workspaces have no live inbox");
+        None
+    }
+
+    fn steer_status(&self, _task: &str) -> Option<&'static str> {
+        orbist_trace::skip!("Fixture workspaces have no delivery receipts");
+        None
+    }
+
+    fn steer(&self, _task: &str, _target: &str, _message: &str) -> Result<(), String> {
+        orbist_trace::skip!("Fixture workspaces cannot enqueue steering");
+        Err(tr!("Steering unavailable").into())
+    }
+
     fn task_tags(&self, _key: &str) -> Vec<String> {
         Vec::new()
     }

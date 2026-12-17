@@ -881,3 +881,112 @@ fn installed_notice(engine: &mut orbist_fleet::Coordinator) -> orbist_engine::ex
         .expect("notice")
         .expect("upgrade")
 }
+
+fn active_steering_run(engine: &mut orbist_fleet::Coordinator) {
+    use orbist_store::{Change, Record, Scope};
+    let run = desktop::Run {
+        task: "t1".into(),
+        state: desktop::RunState::Working,
+        started: 42,
+        ended: 0,
+        provider: "claude".into(),
+        account: String::new(),
+        detail: String::new(),
+        directory: std::path::PathBuf::new(),
+    };
+    engine
+        .commit_with(
+            None,
+            &[Change::Put(Record {
+                scope: Scope::Engine,
+                key: "desktop/run/t1".into(),
+                value: serde_json::to_value(run).expect("run"),
+                updated_at: 0,
+            })],
+        )
+        .expect("active run");
+}
+
+#[test]
+fn desktop_steering_replays_once_across_partition_and_restart() {
+    use orbist_domain::tasks::TaskId;
+    use orbist_headless::testing::Embedded;
+
+    let folder = tempfile::tempdir().expect("temporary home");
+    let directory = folder.path().join("home");
+    let first = home(folder.path());
+    let client = Rc::clone(&first);
+    assert!(LiveWorkspace::new(client.clone()).ask("global", "review the patch"));
+    client.settle();
+    first.seed(active_steering_run);
+    let workspace = LiveWorkspace::new(client);
+    let target = workspace.steer_target("t1").expect("active target");
+    assert!(workspace.steer("t2", target, "wrong task").is_err());
+    drop(first);
+    workspace
+        .steer("t1", target, "check ordering")
+        .expect("queue while offline");
+    assert_eq!(workspace.steer_status("t1"), Some("Queued"));
+    drop(workspace);
+    let outbox = directory.join("outbox.json");
+    let replay = fs::read(&outbox).expect("durable message");
+    {
+        let service = Embedded::start(&directory, Programs::none()).expect("restart recipient");
+        service
+            .run(active_steering_run)
+            .expect("same attempt resumes");
+        let client = Home::connect(&directory, &directory).expect("reconnect");
+        client.settle();
+        assert_eq!(
+            LiveWorkspace::new(client).steer_status("t1"),
+            Some("Delivered")
+        );
+    }
+    fs::write(outbox, replay).expect("simulate lost acknowledgement");
+    let restarted = home(folder.path());
+    restarted.seed(|engine| {
+        let task = TaskId("t1".into());
+        assert_eq!(
+            work::pending(engine, &task).expect("pending"),
+            Vec::<orbist_protocol::Steering>::new()
+        );
+        assert_eq!(
+            work::inbox(&desktop::Journal(engine), &task).expect("inbox"),
+            ["check ordering"]
+        );
+    });
+}
+
+#[gpui::test]
+fn record_steer_keeps_focus_after_shift_and_sends_the_whole_message(cx: &mut TestAppContext) {
+    use orbist_desktop::session::Stage;
+    use orbist_domain::tasks::TaskId;
+
+    let folder = tempfile::tempdir().expect("temporary home");
+    let first = home(folder.path());
+    assert!(LiveWorkspace::new(Rc::clone(&first)).ask("global", "review the patch"));
+    first.settle();
+    first.seed(active_steering_run);
+    let (shell, cx) = window(cx, &first);
+    press(cx, "enter");
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.show_stage(Stage::Record("t1".into()), window, cx);
+        });
+    });
+    click(cx, "Message to crewmate");
+    cx.simulate_modifiers_change(gpui::Modifiers::shift());
+    type_into(cx, "R");
+    cx.simulate_modifiers_change(gpui::Modifiers::none());
+    type_into(cx, "eview step 2");
+    press(cx, "enter");
+    tick(&shell, cx, &first);
+    assert_seen(cx, &["Delivered"]);
+    first.seed(|engine| {
+        let task = TaskId("t1".into());
+        assert_eq!(
+            work::inbox(&desktop::Journal(engine), &task).expect("inbox"),
+            ["Review step 2"]
+        );
+    });
+}

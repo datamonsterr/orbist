@@ -33,10 +33,12 @@ impl Pending {
 
 impl Pending {
     pub(super) fn words(&self) -> String {
+        orbist_trace::skip!("Displays unsent text only to the user");
         if let Some((_, text)) = &self.draft {
             return text.clone();
         }
         match &self.request {
+            LocalRequest::SteerRun { message, .. } => message.clone(),
             LocalRequest::Submit(Command::SaveDraft { text, .. }) => text.clone(),
             LocalRequest::Answer { answer, .. } | LocalRequest::Decide { answer, .. } => {
                 answer.clone()
@@ -100,6 +102,13 @@ impl Outbox {
             failed: false,
         });
         self.save();
+    }
+
+    pub(super) fn steering(&self, task: &str) -> bool {
+        orbist_trace::skip!("Read-only pending status for the task record");
+        self.pending.iter().any(|p| {
+            !p.failed && matches!(&p.request, LocalRequest::SteerRun { task: id, .. } if id == task)
+        })
     }
 
     pub(super) fn first(&self) -> Option<Pending> {

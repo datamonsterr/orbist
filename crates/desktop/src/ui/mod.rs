@@ -252,6 +252,8 @@ pub struct Shell {
     session: Session,
     motion: Motion,
     composer: Entity<InputState>,
+    steering: Entity<InputState>,
+    steer_target: Option<String>,
     joining: Joining,
     query: Entity<InputState>,
     root_focus: FocusHandle,
@@ -337,11 +339,13 @@ impl Shell {
             InputState::new(window, cx)
                 .placeholder(tr!("give your first mate a task, or hold right ⌥ to talk"))
         });
+        let steering = hinted(tr!("Message to crewmate"), window, cx);
         let query = hinted(tr!("Search commands, cards and settings"), window, cx);
         let reply = hinted(tr!("Reply to your first mate…"), window, cx);
         let forms = Forms::new(window, cx);
         let mut subscriptions = forms.watch(window, cx);
         subscriptions.extend([
+            cx.subscribe_in(&steering, window, Self::steer_event),
             cx.observe_window_appearance(window, Shell::apply_theme),
             cx.subscribe_in(
                 &reply,
@@ -384,14 +388,7 @@ impl Shell {
                     cx.notify();
                 }
             }),
-            cx.subscribe_in(&query, window, |shell, _, event, window, cx| match event {
-                InputEvent::Change => {
-                    shell.selected_result = 0;
-                    cx.notify();
-                }
-                InputEvent::PressEnter { .. } => shell.run_selected(window, cx),
-                InputEvent::Focus | InputEvent::Blur => {}
-            }),
+            cx.subscribe_in(&query, window, Self::query_event),
         ]);
         let (session, resumed) = restored(workspace.as_ref(), &composer, window, cx);
         let mut shell = Self {
@@ -401,6 +398,8 @@ impl Shell {
             session,
             motion,
             composer,
+            steering,
+            steer_target: None,
             joining: Joining::new(window, cx),
             query,
             root_focus: cx.focus_handle(),
@@ -1151,12 +1150,64 @@ impl Shell {
         cx.notify();
     }
 
+    fn query_event(
+        &mut self,
+        _: &Entity<InputState>,
+        event: &InputEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        orbist_trace::skip!("Search text stays private while selecting a result");
+        match event {
+            InputEvent::Change => {
+                self.selected_result = 0;
+                cx.notify();
+            }
+            InputEvent::PressEnter { .. } => self.run_selected(window, cx),
+            InputEvent::Focus | InputEvent::Blur => {}
+        }
+    }
+
+    fn steer_event(
+        &mut self,
+        _: &Entity<InputState>,
+        event: &InputEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        orbist_trace::skip!("Typing stays private until the user submits a steer");
+        if matches!(event, InputEvent::PressEnter { .. }) {
+            self.send_steer(window, cx);
+        }
+    }
+
+    fn send_steer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        orbist_trace::skip!("Live workspace records the send outcome without draft text");
+        let (Stage::Record(task), Some(target)) = (self.session.stage(), &self.steer_target) else {
+            return;
+        };
+        let message = self.steering.read(cx).value().to_string();
+        match self.workspace.steer(task, target, &message) {
+            Ok(()) => {
+                self.steering
+                    .update(cx, |field, cx| field.set_value("", window, cx));
+                cx.notify();
+            }
+            Err(reason) => self.set_notice(Some(reason), cx),
+        }
+    }
+
     pub fn show_stage(&mut self, stage: Stage, window: &mut Window, cx: &mut Context<Self>) {
         if self.session.in_first_run() {
             return;
         }
         orbist_trace::event!("desktop.stage_changed", "stage": stage.as_ref());
-        if matches!(stage, Stage::Record(_)) {
+        if let Stage::Record(task) = &stage {
+            if self.session.stage() != &stage {
+                self.steer_target = self.workspace.steer_target(task).map(str::to_owned);
+                self.steering
+                    .update(cx, |field, cx| field.set_value("", window, cx));
+            }
             self.views.record_tab = 0;
         }
         self.session.show_stage(stage);
@@ -1364,6 +1415,10 @@ impl Shell {
     }
 
     fn show_record_tab(&mut self, tab: usize, window: &mut Window, cx: &mut Context<Self>) {
+        orbist_trace::skip!("Record number keys must stay in the focused steering draft");
+        if self.steering.focus_handle(cx).is_focused(window) {
+            return;
+        }
         if tab == stages::BROWSER_TAB {
             self.show_stage(Stage::Browser, window, cx);
         } else {
@@ -1828,7 +1883,8 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !event.modifiers.modified() {
+        orbist_trace::skip!("Releasing Shift during steering leaves focus and draft text private");
+        if !event.modifiers.modified() && !self.steering.focus_handle(cx).is_focused(window) {
             self.session.end_switch();
             self.remember_view();
             self.sync_focus(window, cx);

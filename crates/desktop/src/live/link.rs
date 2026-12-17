@@ -798,6 +798,7 @@ impl Worker {
     }
 
     fn flush(&mut self) -> io::Result<()> {
+        orbist_trace::skip!("Delivery is traced by the service without the queued message");
         let Some(socket) = self.socket.clone() else {
             return Ok(());
         };
@@ -817,7 +818,7 @@ impl Worker {
                 Ok(_) => None,
                 Err(error) => {
                     self.tries += 1;
-                    if self.tries < TRIES {
+                    if self.tries < TRIES || matches!(next.request, LocalRequest::SteerRun { .. }) {
                         return Err(error);
                     }
                     given_up = !matches!(next.request, LocalRequest::Select { .. });
@@ -1127,12 +1128,20 @@ impl Link {
         reply.recv().map_err(|error| error.to_string())?
     }
 
+    pub(super) fn steering(&self, task: &str) -> bool {
+        orbist_trace::skip!("Read-only outbox query during record rendering");
+        queue(&self.outbox).steering(task)
+    }
+
     pub(super) fn send(
         &self,
         request: LocalRequest,
         draft: Option<(String, String)>,
     ) -> Result<(), String> {
-        if self.mirror().state != State::Connected {
+        orbist_trace::skip!("Desktop actions trace their enqueue result without message contents");
+        if !matches!(request, LocalRequest::SteerRun { .. })
+            && self.mirror().state != State::Connected
+        {
             return Err(tr!("The Orbist service is not connected").to_owned());
         }
         queue(&self.outbox).push(request, draft);

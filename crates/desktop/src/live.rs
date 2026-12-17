@@ -753,6 +753,36 @@ impl Workspace for LiveWorkspace {
         result.is_ok()
     }
 
+    fn steer_target(&self, task: &str) -> Option<&str> {
+        orbist_trace::skip!("Reads the attempt shown in the record");
+        self.run(task)?.steer_target.as_deref()
+    }
+
+    fn steer_status(&self, task: &str) -> Option<&'static str> {
+        orbist_trace::skip!("Read-only record receipt projection");
+        if self.home.link.steering(task) {
+            Some(tr!("Queued"))
+        } else {
+            self.run(task)?.steer_delivered.then_some(tr!("Delivered"))
+        }
+    }
+
+    fn steer(&self, task: &str, target: &str, message: &str) -> Result<(), String> {
+        if self.steer_target(task) != Some(target) || message.trim().is_empty() {
+            return Err(tr!("Check the task and steering message").into());
+        }
+        let result = self.home.link.send(
+            LocalRequest::SteerRun {
+                task: task.into(),
+                target: target.into(),
+                message: message.into(),
+            },
+            None,
+        );
+        orbist_trace::event!("desktop.steer", "task": task, "queued": result.is_ok());
+        result
+    }
+
     fn save_draft(&self, mate: &str, text: &str) {
         let Some(target) = target(mate).filter(|_| self.shown.is_some()) else {
             return;

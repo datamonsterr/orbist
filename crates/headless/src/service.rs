@@ -32,6 +32,7 @@ use crate::{
 };
 
 pub mod cloud;
+mod steering;
 pub(crate) mod trace;
 
 pub(crate) enum Report {
@@ -460,6 +461,10 @@ impl Service {
             reply.send(refused(&Refusal::StaleGeneration)).ok();
             return;
         }
+        if steering::is_steer(&request) && !crate::remote::can_steer(home, caller) {
+            reply.send(refused(&Refusal::Revoked)).ok();
+            return;
+        }
         if request == LocalRequest::Watch && self.term.is_some_and(|term| term > 0) {
             reply
                 .send(LocalReply::View(Box::new(self.views.borrow().clone())))
@@ -487,6 +492,7 @@ impl Service {
             return;
         }
         let answered = match request {
+            LocalRequest::SteerRun { .. } => refused(&"Steering needs a delivery key"),
             LocalRequest::System1Hook { event } if event.harness == "mcp" => self
                 .proxies
                 .handle(home, &self.actions, &self.data, &event)
@@ -594,6 +600,14 @@ impl Service {
                 | LocalRequest::ForgetDesktop { .. }
         ) {
             return refused(&"this request must be sent directly");
+        }
+        if let LocalRequest::SteerRun {
+            task,
+            target,
+            message,
+        } = &request
+        {
+            return steering::deliver(home, &self.batch, key, task, target, message);
         }
         let digest = if caller.is_some() {
             let Ok(encoded) = serde_json::to_vec(&request) else {

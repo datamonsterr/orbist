@@ -600,6 +600,16 @@ impl Desktops {
     }
 }
 
+pub(crate) fn can_steer(home: &Coordinator, caller: &Caller) -> bool {
+    orbist_trace::skip!(
+        "Recheck the authenticated desktop grant at commit time without recording pins"
+    );
+    *caller == Caller::owner()
+        || saved(home).into_iter().any(|(pin, role)| {
+            role.access() == Access::Work && Caller::remote(&pin, role) == *caller
+        })
+}
+
 fn saved(home: &Coordinator) -> Vec<(String, Role)> {
     let records = home.records(Scope::Engine).unwrap_or_else(|error| {
         eprintln!("remote: cannot read the allowed desktops: {error}");
@@ -3137,6 +3147,8 @@ mod tests {
     fn observed_run_view() -> LocalView {
         let mut view = test_view("worker-b");
         view.runs.push(orbist_protocol::RunView {
+            steer_target: None,
+            steer_delivered: false,
             task: "ORB-52".to_owned(),
             status: orbist_protocol::CrewStatus::Working,
             detail: "Provider started · worker-b  running tests".to_owned(),

@@ -339,7 +339,7 @@ impl ProjectSource for Home {
         match change {
             ProjectChange::Cap(amount) => self.edit_project(project, ProjectEdit::Cap(*amount)),
             ProjectChange::Grant(action, on) => {
-                self.edit_project(project, ProjectEdit::Grant(action.clone(), *on))
+                self.edit_project(project, ProjectEdit::Grant(action.clone(), *on));
             }
             ProjectChange::Rename(name) => {
                 self.edit_project(project, ProjectEdit::Name(name.clone()));

@@ -88,7 +88,7 @@ impl Shell {
                         .map_or_else(String::new, |amount| amount.to_string()),
                     window,
                     cx,
-                )
+                );
             });
             self.forms.rename.update(cx, |input, cx| {
                 input.set_value(settings.project.name, window, cx);

@@ -1363,7 +1363,23 @@ impl IntegrationSource for Home {
 }
 
 impl IntelligenceSource for Home {
+    fn account_sign_in(&self, request: crate::sources::SignIn) -> Result<(), String> {
+        orbist_trace::skip!("The link records dispatch without sign-in credentials");
+        self.link.account_sign_in(request)
+    }
     fn intelligence(&self) -> IntelligenceBoard {
+        orbist_trace::skip!("Live account projection includes sensitive sign-in data");
+        let (remote, starting, sign_ins) = {
+            let mirror = self.link.mirror();
+            (
+                mirror.remote,
+                mirror.starting.clone(),
+                mirror
+                    .view
+                    .as_ref()
+                    .map_or_else(Vec::new, |view| view.sign_ins.clone()),
+            )
+        };
         let accounts = self.accounts();
         let mate_account = accounts
             .iter()
@@ -1380,6 +1396,9 @@ impl IntelligenceSource for Home {
             .find(|slot| slot.name == MATE_SLOT)
             .map_or_else(String::new, |slot| slot.model.name);
         IntelligenceBoard {
+            remote,
+            starting,
+            sign_ins,
             accounts: accounts
                 .into_iter()
                 .map(|account| {

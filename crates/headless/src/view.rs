@@ -115,6 +115,7 @@ pub(crate) fn read_with(
                     .collect(),
             })
             .collect(),
+        sign_ins: Vec::new(),
     };
     let projects = desktop::projects(home)?;
     mate(

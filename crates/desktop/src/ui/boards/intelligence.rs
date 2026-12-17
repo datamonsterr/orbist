@@ -13,9 +13,10 @@ use crate::model::Provider;
 use crate::pages::{Intent, PageState, SettingsTab};
 use crate::sources::{
     Account, AccountChange, DecisionTarget, IMAGE_MODELS, IntelligenceBoard, MODELS, ModelBoard,
-    ModelSlot, REASONING, ROUTING_MODES, SUMMARIZE, System1Config, System1Snapshot,
+    ModelSlot, REASONING, ROUTING_MODES, SUMMARIZE, SignIn, System1Config, System1Snapshot,
 };
 use crate::theme;
+use orbist_protocol::{AccountSignInState, AccountSignInView};
 
 const TABS: [(&str, SettingsTab); 4] = [
     ("Accounts", SettingsTab::Intelligence),
@@ -343,7 +344,8 @@ fn computers(
         .collect()
 }
 
-fn add_accounts(cx: &mut Context<Shell>) -> AnyElement {
+fn add_accounts(remote: bool, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Renders provider availability without starting sign-in");
     let chips = [
         (tr!("Claude"), Some(Provider::Claude)),
         (tr!("Codex"), Some(Provider::Codex)),
@@ -363,21 +365,51 @@ fn add_accounts(cx: &mut Context<Shell>) -> AnyElement {
                     .into_any_element()
             },
         );
-        act(
-            tr!("Add account: {name}", name = name),
-            Intent::Ask(tr!("Connect a {name} account", name = name)),
-            cx,
-        )
-        .h(px(36.0))
-        .px(px(14.0))
-        .rounded_full()
-        .border_1()
-        .border_color(theme::hairline_strong())
-        .when(provider.is_none(), Styled::border_dashed)
-        .text_size(size_of(13.0))
-        .child(glyph)
-        .child(name)
-        .child(icon("plus", 12.0, theme::quiet()))
+        let spoken = tr!("Add account: {name}", name = name);
+        let reason = match provider {
+            Some(Provider::Claude | Provider::Codex) if remote => {
+                Some(tr!("Sign in on the host computer"))
+            }
+            Some(Provider::Claude | Provider::Codex) => None,
+            Some(Provider::Antigravity | Provider::Pi) => Some(tr!("No CLI login command")),
+            None => Some(tr!("Custom endpoints unsupported")),
+            _ => Some(tr!("No Orbist driver")),
+        };
+        let chip = if let Some(reason) = reason {
+            label(spoken)
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .text_color(theme::muted())
+                .child(glyph)
+                .child(name)
+                .child(quiet(reason))
+        } else {
+            act(
+                spoken,
+                Intent::SignIn(SignIn::Start {
+                    provider: if provider == Some(Provider::Claude) {
+                        "claude"
+                    } else {
+                        "codex"
+                    }
+                    .to_owned(),
+                    device: false,
+                    replace: None,
+                }),
+                cx,
+            )
+            .child(glyph)
+            .child(name)
+            .child(icon("plus", 12.0, theme::quiet()))
+        };
+        chip.h(px(36.0))
+            .px(px(14.0))
+            .rounded_full()
+            .border_1()
+            .border_color(theme::hairline_strong())
+            .when(provider.is_none(), Styled::border_dashed)
+            .text_size(size_of(13.0))
     });
     div()
         .flex()
@@ -385,6 +417,135 @@ fn add_accounts(cx: &mut Context<Shell>) -> AnyElement {
         .gap(px(8.0))
         .children(chips)
         .into_any_element()
+}
+
+fn provider_name(provider: &str) -> &str {
+    orbist_trace::skip!("Display name lookup for service provider IDs");
+    match provider {
+        "claude" => tr!("Claude"),
+        "codex" => tr!("Codex"),
+        _ => provider,
+    }
+}
+
+fn code_entry(
+    login: &AccountSignInView,
+    window: &mut gpui::Window,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
+    orbist_trace::skip!("Masked input belongs only to the requesting session");
+    let code = window.use_keyed_state(
+        gpui::SharedString::from(login.session.clone()),
+        cx,
+        |window, cx| {
+            gpui_component::input::InputState::new(window, cx)
+                .masked(true)
+                .placeholder(tr!("Paste sign-in code"))
+        },
+    );
+    row(tr!("Enter sign-in code"))
+        .child(super::field(tr!("Sign-in code"), &code).flex_1())
+        .child(outline(
+            tr!("Submit"),
+            tr!("Submit"),
+            Intent::ReadCode(login.session.clone(), code),
+            cx,
+        ))
+        .into_any_element()
+}
+
+fn sign_in(
+    login: &AccountSignInView,
+    window: &mut gpui::Window,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
+    orbist_trace::skip!("Sign-in render contains private links and codes");
+    let title = format!("{} · {}", provider_name(&login.provider), login.account);
+    let state = match login.state {
+        AccountSignInState::Waiting => tr!("Waiting for sign-in…"),
+        AccountSignInState::SignedIn => tr!("Signed in"),
+        AccountSignInState::Failed => tr!("Sign-in failed"),
+        AccountSignInState::Missing => tr!("CLI not installed"),
+    };
+    let close = if login.state == AccountSignInState::Waiting {
+        tr!("Cancel")
+    } else {
+        tr!("Done")
+    };
+    let mut rows = vec![
+        row(state)
+            .child(titled(state, login.detail.clone()))
+            .child(outline(
+                close,
+                close,
+                Intent::SignIn(SignIn::Cancel(login.session.clone())),
+                cx,
+            ))
+            .into_any_element(),
+    ];
+    if let Some(url) = &login.url {
+        let open = tr!("Open in browser");
+        let copy = tr!("Copy link");
+        rows.push(
+            row(tr!("Sign-in link"))
+                .child(outline(open, open, Intent::OpenSignInUrl(url.clone()), cx))
+                .child(outline(copy, copy, Intent::CopySignIn(url.clone()), cx))
+                .into_any_element(),
+        );
+    }
+    for (name, value) in [
+        (tr!("Device code"), login.device_code.as_deref()),
+        (
+            tr!("Recovery command"),
+            (login.state == AccountSignInState::Failed).then_some(login.recovery.as_str()),
+        ),
+        (
+            tr!("Install command"),
+            (login.state == AccountSignInState::Missing).then_some(login.install.as_str()),
+        ),
+    ] {
+        if let Some(value) = value.filter(|s| !s.is_empty()) {
+            rows.push(
+                row(name)
+                    .child(quiet(name))
+                    .child(mono(value.to_owned(), 13.0).flex_1().min_w(px(150.0)))
+                    .child(outline(
+                        tr!("Copy {name}", name = name),
+                        tr!("Copy"),
+                        Intent::CopySignIn(value.to_owned()),
+                        cx,
+                    ))
+                    .into_any_element(),
+            );
+        }
+    }
+    if login.needs_code {
+        rows.push(code_entry(login, window, cx));
+    }
+    let retry = login.state == AccountSignInState::Failed;
+    let device = login.provider == "codex" && login.device_code.is_none();
+    if retry || (device && login.state == AccountSignInState::Waiting) {
+        let mut actions = row(tr!("Sign-in options"));
+        for (show, label, device) in [
+            (retry, tr!("Try again"), false),
+            (device, tr!("Use a device code instead"), true),
+        ] {
+            if show {
+                actions = actions.child(outline(
+                    label,
+                    label,
+                    Intent::SignIn(SignIn::Start {
+                        provider: login.provider.clone(),
+                        device,
+                        replace: Some(login.session.clone()),
+                    }),
+                    cx,
+                ));
+            }
+        }
+        rows.push(actions.into_any_element());
+    }
+    section(&title, divided(rows))
 }
 
 fn models_list(names: &[&str], slot: ModelSlot) -> Vec<(String, Intent)> {
@@ -409,6 +570,15 @@ fn lined(
 }
 
 fn mate(board: &IntelligenceBoard, state: &PageState, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("First mate settings reflect current accounts");
+    if board.accounts.is_empty() {
+        return super::card()
+            .child(
+                row(tr!("No accounts"))
+                    .child(quiet(tr!("Add an account above to choose a first mate."))),
+            )
+            .into_any_element();
+    }
     let model = dropdown(
         tr!("First mate model"),
         &board.mate_model,
@@ -455,8 +625,10 @@ fn mate(board: &IntelligenceBoard, state: &PageState, cx: &mut Context<Shell>) -
 fn accounts_tab(
     state: &PageState,
     shell: &Shell,
+    window: &mut gpui::Window,
     cx: &mut Context<Shell>,
 ) -> (Head, Vec<AnyElement>) {
+    orbist_trace::skip!("Renders the latest account and sign-in views");
     let board = shell.sources().intelligence();
     let mut head = Head::new(
         tr!("Intelligence"),
@@ -473,9 +645,27 @@ fn accounts_tab(
             .child(icon("refresh", 13.0, theme::muted()))
             .into_any_element(),
     ];
-    let mut body = vec![tabs(state.tab, cx), legend()];
-    body.extend(computers(&board, state, cx));
-    body.push(section(tr!("Add account"), add_accounts(cx)));
+    let mut body = vec![tabs(state.tab, cx)];
+    if let Some(provider) = &board.starting {
+        body.push(section(
+            provider_name(provider),
+            super::card().child(row(tr!("Starting…")).child(quiet(tr!("Starting…")))),
+        ));
+    } else {
+        body.push(section(tr!("Add account"), add_accounts(board.remote, cx)));
+    }
+    if !board.remote && board.starting.is_none() {
+        body.extend(
+            board
+                .sign_ins
+                .iter()
+                .map(|login| sign_in(login, window, cx)),
+        );
+    }
+    if !board.accounts.is_empty() {
+        body.push(legend());
+        body.extend(computers(&board, state, cx));
+    }
     body.push(section(tr!("First mate"), mate(&board, state, cx)));
     (head, body)
 }
@@ -973,10 +1163,15 @@ fn limits(board: &ModelBoard, cx: &mut Context<Shell>) -> AnyElement {
     .into_any_element()
 }
 
-pub fn view(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
+pub fn view(
+    shell: &Shell,
+    state: &PageState,
+    window: &mut gpui::Window,
+    cx: &mut Context<Shell>,
+) -> (Head, Vec<AnyElement>) {
     orbist_trace::skip!("view only builds view elements from current state and changes nothing");
     if state.tab == SettingsTab::Intelligence {
-        return accounts_tab(state, shell, cx);
+        return accounts_tab(state, shell, window, cx);
     }
     let board = shell.sources().models();
     let head = Head::new(

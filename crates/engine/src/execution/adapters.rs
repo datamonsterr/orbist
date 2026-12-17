@@ -97,8 +97,22 @@ pub fn connect(
             return Err(SignInError::Failed(scrubber.text(&reason)));
         }
     };
-    let key = format!("{PREFIX}{}", harness as u8);
-    journal.record(&[journal::put(key, &sign_in)?])?;
+    // One record per account so a harness can hold several. Replace the same
+    // account's earlier record, including the legacy one-per-harness key.
+    let key = format!("{PREFIX}{}/{}", harness as u8, sign_in.identity);
+    let mut changes: Vec<_> = journal
+        .records_with_prefix(orbist_store::Scope::Engine, PREFIX)?
+        .into_iter()
+        .filter(|record| {
+            record.key != key
+                && serde_json::from_value::<SignIn>(record.value.clone())
+                    .is_ok_and(|held| held.harness == harness && held.identity == sign_in.identity)
+        })
+        .map(|record| journal::delete(record.key))
+        .collect();
+    changes.push(journal::put(key, &sign_in)?);
+    journal.record(&changes)?;
+    orbist_trace::event!("account.connected", "harness": harness, "account": orbist_protocol::account::mask_account(&sign_in.identity));
     Ok(sign_in)
 }
 

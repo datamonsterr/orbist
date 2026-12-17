@@ -784,9 +784,10 @@ fn heading_of(head: Head, cx: &mut Context<Shell>) -> gpui::Div {
         .children(actions)
 }
 
-pub fn view(shell: &Shell, window: &Window, cx: &mut Context<Shell>) -> AnyElement {
+pub fn view(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Settings render only reads current controls");
     let narrow = window.viewport_size().width < px(900.0);
-    let drawn = boards::view(shell, &shell.pages, cx);
+    let drawn = boards::view(shell, &shell.pages, window, cx);
     let (head, body) = drawn.unwrap_or_else(|| match () {
         () if shell.pages.tab == SettingsTab::Keyboard => (
             Head::new(

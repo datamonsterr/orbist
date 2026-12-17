@@ -1480,7 +1480,13 @@ impl Shell {
                 }
             }
         }
-        if let Intent::CopyInvite(link) = intent {
+        // The service filters sign-in links too; never open anything else.
+        if let Intent::OpenSignInUrl(url) = intent
+            && orbist_protocol::account::is_vendor_url(url)
+        {
+            cx.open_url(url);
+        }
+        if let Intent::CopyInvite(link) | Intent::CopySignIn(link) = intent {
             cx.write_to_clipboard(gpui::ClipboardItem::new_string(link.clone()));
         }
         if let Intent::Login { mode, account } = intent {

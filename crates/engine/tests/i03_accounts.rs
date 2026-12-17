@@ -151,6 +151,53 @@ fn supported_sign_ins() {
     assert_eq!(connected, Harness::ALL);
 }
 
+#[test]
+fn several_accounts_share_a_harness_and_replace_their_own_legacy_record() {
+    use orbist_fleet::Durable;
+    use orbist_store::{Change, Record, Scope};
+
+    let directory = TempDir::new().unwrap();
+    let mut journal = Store::open(&directory.path().join("orbist.redb")).unwrap();
+    let scrubber = Scrubber::new([]).unwrap();
+    let legacy = serde_json::json!({
+        "harness": "Claude", "method": "Subscription", "identity": "claude-1", "version": "0.9",
+    });
+    journal
+        .record(&[Change::Put(Record {
+            scope: Scope::Engine,
+            key: "sign-in/0".into(),
+            updated_at: 0,
+            value: legacy,
+        })])
+        .unwrap();
+    for account in ["claude-1", "claude-2", "claude-1"] {
+        let mut signed = host(
+            &[Method::Subscription],
+            Authentication::Identity(account.into()),
+        );
+        connect(
+            &mut journal,
+            &mut signed,
+            &scrubber,
+            Harness::Claude,
+            Method::Subscription,
+        )
+        .unwrap();
+    }
+    let held: Vec<_> = sign_ins(&journal)
+        .unwrap()
+        .into_iter()
+        .map(|sign_in| (sign_in.identity, sign_in.version))
+        .collect();
+    assert_eq!(
+        held,
+        [
+            ("claude-1".into(), "1.0".into()),
+            ("claude-2".into(), "1.0".into())
+        ]
+    );
+}
+
 #[derive(Default)]
 struct Provider {
     calls: Vec<String>,

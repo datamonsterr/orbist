@@ -1,0 +1,406 @@
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    thread,
+    time::{Duration, Instant},
+};
+
+use orbist_engine::{desktop, execution::Programs};
+use orbist_fleet::Coordinator;
+use orbist_protocol::{AccountSignInState, AccountSignInView, LocalReply, LocalRequest, LocalView};
+use tempfile::TempDir;
+
+use super::{device_code, plain, vendor_url};
+use crate::service::{
+    Service, cloud,
+    tests::{call, open_using},
+};
+
+const PATIENCE: Duration = Duration::from_secs(20);
+
+/// A fake vendor CLI. It records the environment it ran with so the test can
+/// prove the login stayed inside the account home.
+fn fake(bin: &Path, name: &str, body: &str) {
+    let path = bin.join(name);
+    fs::write(
+        &path,
+        format!("#!/bin/sh\nif [ \"$1\" = --version ]; then echo '9.9.9'; exit 0; fi\n{body}\n"),
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+}
+
+const CLAUDE: &str = r#"
+case "$1 $2" in
+  "auth login")
+    /usr/bin/env > "$CLAUDE_CONFIG_DIR/env.txt"
+    printf 'Opening browser to sign in\r\n'
+    printf "If the browser didn't open, visit:\r\n"
+    printf '\033]8;;https://claude.ai.evil.example/steal\007https://claude.ai.evil.example/steal\033]8;;\007\r\n'
+    printf '\033]8;;https://claude.ai/oauth/authorize?state=1\007https://claude.ai/oauth/authorize?state=1\033]8;;\007\r\n'
+    printf 'Paste code here if prompted > '
+    read code
+    if [ "$code" = good ]; then : > "$CLAUDE_CONFIG_DIR/ok"; exit 0; fi
+    echo 'OAuth error: Invalid code'
+    exit 1 ;;
+  "auth status")
+    if [ -f "$CLAUDE_CONFIG_DIR/ok" ]; then echo '{"loggedIn":true}'; exit 0; fi
+    echo '{"loggedIn":false}'; exit 1 ;;
+esac
+exit 2
+"#;
+
+const CODEX: &str = r#"
+case "$1 $2" in
+  "login --device-auth")
+    /usr/bin/env > "$CODEX_HOME/env.txt"
+    echo 'Open https://auth.openai.com/codex/device in your browser'
+    echo 'and enter this one-time code: WXYZ-7K2Q'
+    /bin/sleep 1
+    : > "$CODEX_HOME/ok"
+    exit 0 ;;
+  "login ")
+    echo $$ > "$CODEX_HOME/pid"
+    echo 'Starting local login server on http://localhost:1455'
+    echo 'If your browser did not open, navigate to this URL to authenticate:'
+    echo 'https://auth.openai.com/oauth/authorize?response_type=code'
+    /bin/sleep 600
+    exit 0 ;;
+  "login status")
+    if [ -f "$CODEX_HOME/ok" ]; then echo 'Logged in using ChatGPT'; exit 0; fi
+    echo 'Not logged in'; exit 1 ;;
+esac
+exit 2
+"#;
+
+struct Bench {
+    _folder: TempDir,
+    data: PathBuf,
+    home: Coordinator,
+    service: Service,
+}
+
+impl Bench {
+    fn new(clis: &[(&str, &str)]) -> Self {
+        let folder = TempDir::new().unwrap();
+        let bin = folder.path().join("bin");
+        let data = folder.path().join("data");
+        fs::create_dir_all(&bin).unwrap();
+        fs::create_dir_all(&data).unwrap();
+        for (name, body) in clis {
+            fake(&bin, name, body);
+        }
+        let programs = Programs::confined(&bin, folder.path());
+        let (home, service) = open_using(&data, cloud::Runtime::default(), programs);
+        Self {
+            _folder: folder,
+            data,
+            home,
+            service,
+        }
+    }
+
+    fn call(&mut self, request: LocalRequest) -> LocalReply {
+        call(&mut self.home, &mut self.service, request)
+    }
+
+    fn start(&mut self, provider: &str, device: bool) -> String {
+        let reply = self.call(LocalRequest::StartAccountSignIn {
+            provider: provider.into(),
+            device,
+        });
+        let LocalReply::Output(output) = reply else {
+            panic!("the sign-in did not start: {reply:?}");
+        };
+        output["session"].as_str().unwrap().to_owned()
+    }
+
+    fn view(&mut self) -> LocalView {
+        match self.call(LocalRequest::View) {
+            LocalReply::View(view) => *view,
+            other => panic!("expected a view, got {other:?}"),
+        }
+    }
+
+    fn until(&mut self, met: impl Fn(&AccountSignInView) -> bool) -> AccountSignInView {
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            self.service.advance(&mut self.home);
+            if let Some(found) = self.view().sign_ins.into_iter().find(|view| met(view)) {
+                return found;
+            }
+            assert!(Instant::now() < deadline, "{:?}", self.view().sign_ins);
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    fn accounts(&self) -> Vec<String> {
+        desktop::accounts(&self.home)
+            .unwrap()
+            .into_iter()
+            .map(|account| account.sign_in.identity)
+            .collect()
+    }
+}
+
+#[test]
+fn claude_sign_in_relays_the_pasted_code_and_registers_the_account() {
+    let mut events = orbist_trace::subscribe();
+    let collector = thread::spawn(move || {
+        let mut seen = Vec::new();
+        loop {
+            match events.blocking_recv() {
+                Ok(event) if event["event"] == "test.sign_in.done" => return seen,
+                Ok(event) => seen.push(event),
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                Err(_) => return seen,
+            }
+        }
+    });
+    let mut bench = Bench::new(&[("claude", CLAUDE)]);
+    let session = bench.start("claude", false);
+    let waiting = bench.until(|view| view.needs_code && view.url.is_some());
+    assert_eq!(waiting.state, AccountSignInState::Waiting);
+    assert_eq!(waiting.account, "claude-1");
+    assert_eq!(
+        waiting.url.as_deref(),
+        Some("https://claude.ai/oauth/authorize?state=1"),
+        "only a vendor link is offered"
+    );
+    assert_eq!(
+        bench.call(LocalRequest::AccountSignInCode {
+            session: session.clone(),
+            code: "good".into(),
+        }),
+        LocalReply::Done
+    );
+    let signed = bench.until(|view| view.state != AccountSignInState::Waiting);
+    assert_eq!(signed.state, AccountSignInState::SignedIn, "{signed:?}");
+    assert_eq!(signed.url, None);
+    assert_eq!(bench.accounts(), ["claude-1"]);
+    let view = bench.view();
+    assert!(
+        view.logins
+            .iter()
+            .any(|login| login.account == "claude-1" && login.harness == "claude")
+    );
+
+    let root = bench.data.join("logins/claude-1");
+    let env = fs::read_to_string(root.join("env.txt")).unwrap();
+    let root = root.display().to_string();
+    assert!(
+        env.lines()
+            .any(|line| line == format!("CLAUDE_CONFIG_DIR={root}"))
+    );
+    assert!(env.lines().any(|line| line == format!("HOME={root}")));
+    if let Some(real) = std::env::var_os("HOME") {
+        let real = real.to_string_lossy().into_owned();
+        assert!(
+            !env.lines()
+                .any(|line| line.starts_with("HOME=") && line[5..] == real),
+            "the login must not see the user's home"
+        );
+        assert!(!env.contains(&format!("{real}/.claude")));
+    }
+
+    orbist_trace::event!("test.sign_in.done");
+    let events = collector.join().unwrap();
+    assert!(events.iter().any(|event| {
+        event["event"] == "account.sign_in_settled"
+            && event["fields"]["session"] == session.as_str()
+            && event["fields"]["state"] == "signed_in"
+    }));
+    let recorded = serde_json::to_string(&events).unwrap();
+    assert!(
+        !recorded.contains("oauth/authorize"),
+        "the sign-in link stays private"
+    );
+    assert!(
+        !recorded.contains("\"good\""),
+        "the pasted code stays private"
+    );
+    assert!(!recorded.contains(&root), "account paths stay private");
+    assert!(!recorded.contains("\"claude-1\""), "accounts are masked");
+    assert!(recorded.contains("\"cla***\""), "the connect event names the masked account");
+
+    assert_eq!(
+        bench.call(LocalRequest::CancelAccountSignIn { session }),
+        LocalReply::Done
+    );
+    assert_eq!(bench.view().sign_ins, [] as [AccountSignInView; 0]);
+    assert!(
+        bench.data.join("logins/claude-1").is_dir(),
+        "dismissing a finished sign-in keeps the account home"
+    );
+}
+
+#[test]
+fn a_rejected_code_fails_with_the_cli_reason_and_a_manual_command() {
+    let mut bench = Bench::new(&[("claude", CLAUDE)]);
+    let session = bench.start("claude", false);
+    bench.until(|view| view.needs_code);
+    bench.call(LocalRequest::AccountSignInCode {
+        session: session.clone(),
+        code: "bad".into(),
+    });
+    let failed = bench.until(|view| view.state != AccountSignInState::Waiting);
+    assert_eq!(failed.state, AccountSignInState::Failed);
+    assert!(failed.detail.contains("Invalid code"), "{failed:?}");
+    let root = bench.data.join("logins/claude-1");
+    assert_eq!(
+        failed.recovery,
+        format!(
+            "CLAUDE_CONFIG_DIR='{}' claude auth login --claudeai",
+            root.display()
+        )
+    );
+    assert_eq!(bench.accounts(), [] as [String; 0]);
+    bench.call(LocalRequest::CancelAccountSignIn { session });
+    assert!(!root.exists(), "a failed home is removed when dismissed");
+    assert!(matches!(
+        bench.call(LocalRequest::AccountSignInCode {
+            session: "sign-in-1".into(),
+            code: "good".into(),
+        }),
+        LocalReply::Refused { .. }
+    ));
+}
+
+#[test]
+fn cancel_stops_the_cli_and_removes_its_home() {
+    let mut bench = Bench::new(&[("codex", CODEX)]);
+    let session = bench.start("codex", false);
+    let waiting = bench.until(|view| view.url.is_some());
+    assert_eq!(
+        waiting.url.as_deref(),
+        Some("https://auth.openai.com/oauth/authorize?response_type=code"),
+        "the localhost callback is never offered"
+    );
+    let root = bench.data.join("logins/codex-1");
+    let pid = fs::read_to_string(root.join("pid")).unwrap();
+    assert_eq!(
+        bench.call(LocalRequest::CancelAccountSignIn { session }),
+        LocalReply::Done
+    );
+    assert_eq!(bench.view().sign_ins, [] as [AccountSignInView; 0]);
+    let deadline = Instant::now() + PATIENCE;
+    while root.exists() {
+        assert!(Instant::now() < deadline, "the cancelled home stayed");
+        thread::sleep(Duration::from_millis(50));
+    }
+    #[cfg(target_os = "linux")]
+    assert!(
+        !Path::new(&format!("/proc/{}", pid.trim())).exists(),
+        "the CLI was stopped"
+    );
+    drop(pid);
+    assert_eq!(bench.accounts(), [] as [String; 0]);
+}
+
+#[test]
+fn codex_device_sign_in_shows_the_code_and_checks_status_in_its_home() {
+    let mut bench = Bench::new(&[("codex", CODEX)]);
+    bench.start("codex", true);
+    let waiting = bench.until(|view| view.device_code.is_some());
+    assert_eq!(waiting.device_code.as_deref(), Some("WXYZ-7K2Q"));
+    assert_eq!(
+        waiting.url.as_deref(),
+        Some("https://auth.openai.com/codex/device")
+    );
+    let signed = bench.until(|view| view.state != AccountSignInState::Waiting);
+    assert_eq!(signed.state, AccountSignInState::SignedIn, "{signed:?}");
+    assert_eq!(bench.accounts(), ["codex-1"]);
+    let root = bench.data.join("logins/codex-1");
+    let env = fs::read_to_string(root.join("env.txt")).unwrap();
+    assert!(
+        env.lines()
+            .any(|line| line == format!("CODEX_HOME={}", root.display()))
+    );
+
+    bench.start("codex", true);
+    bench.until(|view| view.account == "codex-2" && view.state == AccountSignInState::SignedIn);
+    assert_eq!(
+        bench.accounts(),
+        ["codex-1", "codex-2"],
+        "a second account of the same harness is kept"
+    );
+}
+
+#[test]
+fn a_missing_cli_offers_the_official_install_command() {
+    let mut bench = Bench::new(&[]);
+    bench.start("claude", false);
+    let missing = bench.until(|view| view.state != AccountSignInState::Waiting);
+    assert_eq!(missing.state, AccountSignInState::Missing);
+    assert_eq!(
+        missing.install,
+        "curl -fsSL https://claude.ai/install.sh | bash"
+    );
+    bench.start("codex", false);
+    let missing = bench.until(|view| view.provider == "codex");
+    assert_eq!(missing.install, "npm i -g @openai/codex");
+    assert_eq!(bench.accounts(), [] as [String; 0]);
+    assert!(matches!(
+        bench.call(LocalRequest::StartAccountSignIn {
+            provider: "cursor".into(),
+            device: false,
+        }),
+        LocalReply::Refused { .. }
+    ));
+}
+
+#[test]
+fn a_cli_that_exits_cleanly_without_a_sign_in_fails() {
+    let mut bench = Bench::new(&[(
+        "claude",
+        "if [ \"$2\" = status ]; then echo '{\"loggedIn\":false}'; fi\nexit 0",
+    )]);
+    bench.start("claude", false);
+    let failed = bench.until(|view| view.state != AccountSignInState::Waiting);
+    assert_eq!(failed.state, AccountSignInState::Failed);
+    assert_eq!(bench.accounts(), [] as [String; 0]);
+}
+
+#[test]
+fn only_vendor_links_are_offered() {
+    for (text, offered) in [
+        (
+            "visit https://claude.ai/oauth/authorize?x=1 now",
+            Some("https://claude.ai/oauth/authorize?x=1"),
+        ),
+        (
+            "https://console.anthropic.com/login.",
+            Some("https://console.anthropic.com/login"),
+        ),
+        (
+            "go to https://chatgpt.com/auth",
+            Some("https://chatgpt.com/auth"),
+        ),
+        ("http://claude.ai/oauth", None),
+        ("https://claude.ai.evil.example/oauth", None),
+        ("https://evilclaude.ai/oauth", None),
+        ("https://evil.example/?next=https:", None),
+        ("https://claude.ai@evil.example/oauth", None),
+        ("http://localhost:1455/auth/callback", None),
+    ] {
+        assert_eq!(vendor_url(text).as_deref(), offered, "{text}");
+    }
+}
+
+#[test]
+fn terminal_output_is_read_as_plain_text() {
+    let raw = b"\x1b[1mBold\x1b[0m\r\n\x1b]8;;https://claude.ai/a\x07link\x1b]8;;\x07 \x1b]0;title\x1b\\done";
+    let text = plain(raw);
+    assert!(text.contains("Bold\n"));
+    assert!(text.contains(" https://claude.ai/a link"));
+    assert!(!text.contains("title"));
+    assert_eq!(
+        device_code("enter code: ABCD-12EF."),
+        Some("ABCD-12EF".into())
+    );
+    assert_eq!(device_code("2026-12-17 and abcd-efgh"), None);
+}

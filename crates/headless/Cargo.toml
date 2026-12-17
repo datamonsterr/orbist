@@ -55,7 +55,7 @@ serde_json = "1"
 tar = "0.4"
 
 [target."cfg(unix)".dependencies]
-rustix = { version = "1", features = ["process", "fs"] }
+rustix = { version = "1", features = ["process", "fs", "pty", "termios"] }
 
 [target."cfg(windows)".dependencies]
 interprocess = { version = "2", features = ["tokio"] }

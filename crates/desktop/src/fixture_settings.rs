@@ -12,9 +12,9 @@ use crate::sources::{
     IntelligenceBoard, IntelligenceSource, Level, Mate, ModelBoard, ModelSlot, ModelSource,
     ModelSpend, ObserveSource, PanelEntry, PanelSource, PhoneInvite, Process, ProjectChange,
     ProjectSettings, ProjectSource, REASONING, Rule, RuleChoice, RuleDraft, Runbook, RunbookSource,
-    Secret, SecretBoard, SecretSource, Server, Shortage, Standby, System1Config, System1Snapshot,
-    System1Usage, TailscaleState, TaskRoute, TaskSpend, Tone, Trace, Turn, UsageBoard, UsageSource,
-    WorkShare, cycle_panel, default_panels, move_panel,
+    Secret, SecretBoard, SecretSource, Server, Shortage, SignIn, Standby, System1Config,
+    System1Snapshot, System1Usage, TailscaleState, TaskRoute, TaskSpend, Tone, Trace, Turn,
+    UsageBoard, UsageSource, WorkShare, cycle_panel, default_panels, move_panel,
 };
 
 pub struct FixtureSettings {
@@ -1410,6 +1410,7 @@ impl IntegrationSource for FixtureSettings {
 }
 
 fn intelligence() -> IntelligenceBoard {
+    orbist_trace::skip!("Builds static sample accounts");
     let account = |provider: &str,
                    name: &str,
                    plan: &str,
@@ -1491,6 +1492,9 @@ fn intelligence() -> IntelligenceBoard {
         entry.paused = index == 4;
     }
     IntelligenceBoard {
+        remote: false,
+        starting: None,
+        sign_ins: Vec::new(),
         accounts,
         as_of: "09:40".to_owned(),
         mate_model: "claude-sonnet-5-5".to_owned(),
@@ -1499,11 +1503,55 @@ fn intelligence() -> IntelligenceBoard {
 }
 
 impl IntelligenceSource for FixtureSettings {
+    fn account_sign_in(&self, request: SignIn) -> Result<(), String> {
+        orbist_trace::skip!("Simulated sign-in never contacts a provider");
+        let mut board = self.intelligence.borrow_mut();
+        match request {
+            SignIn::Start {
+                provider,
+                replace,
+                device,
+            } => {
+                board
+                    .sign_ins
+                    .retain(|login| Some(&login.session) != replace.as_ref());
+                board.starting = Some(provider.clone());
+                let account = format!("{provider}-{}", board.sign_ins.len() + 1);
+                board.sign_ins.push(orbist_protocol::AccountSignInView {
+                    session: account.clone(),
+                    account,
+                    needs_code: provider == "claude",
+                    provider,
+                    url: None,
+                    device_code: device.then(|| "DEMO-1234".to_owned()),
+                    state: orbist_protocol::AccountSignInState::Waiting,
+                    detail: String::new(),
+                    recovery: String::new(),
+                    install: String::new(),
+                });
+            }
+            SignIn::Cancel(session) => board.sign_ins.retain(|login| login.session != session),
+            SignIn::Submit(session, _) => {
+                if let Some(login) = board
+                    .sign_ins
+                    .iter_mut()
+                    .find(|login| login.session == session)
+                {
+                    login.needs_code = false;
+                    login.state = orbist_protocol::AccountSignInState::SignedIn;
+                }
+            }
+        }
+        Ok(())
+    }
     fn intelligence(&self) -> IntelligenceBoard {
         self.intelligence.borrow().clone()
     }
     fn refresh_accounts(&self) {
-        "just now".clone_into(&mut self.intelligence.borrow_mut().as_of);
+        orbist_trace::skip!("Refresh delivers the fixture sign-in view");
+        let mut board = self.intelligence.borrow_mut();
+        board.starting = None;
+        "just now".clone_into(&mut board.as_of);
     }
     fn change_account(&self, id: &str, change: AccountChange) {
         let mut board = self.intelligence.borrow_mut();

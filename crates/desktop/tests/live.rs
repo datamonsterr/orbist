@@ -1523,7 +1523,7 @@ fn workspaces_isolate_global_search_and_projects_expose_live_fields(cx: &mut Tes
     first.settle();
     let found_default =
         orbist_desktop::search::search(&LiveWorkspace::new(Rc::clone(&first)), "global", "needle");
-    assert!(!found_default.is_empty());
+    assert_ne!(found_default, []);
 }
 
 #[gpui::test]
@@ -1568,7 +1568,7 @@ fn live_knowledge_stage_and_artifact_viewer_render_stored_data(cx: &mut TestAppC
     assert!(LiveWorkspace::new(Rc::clone(&first)).ask("project/1", "build diagram"));
     first.settle();
     let tasks = asks(&first, NavigationTarget::Project(ProjectId(1)));
-    assert!(!tasks.is_empty());
+    assert_ne!(tasks, Vec::<String>::new());
     let share_dir = proj_dir.clone();
     first.seed(move |engine| {
         let task = work::tasks(engine, NavigationTarget::Project(ProjectId(1)))
@@ -1615,7 +1615,7 @@ fn living_spec_instructions_recall_and_suggestions_roundtrip_in_live_ui(cx: &mut
     assert_eq!(projects[0].spec, "spec/living.md");
     assert_eq!(projects[0].shared_instructions, "Shared rule here");
     assert_eq!(projects[0].private_instructions, "Private rule here");
-    assert!(!first.suggestions().is_empty());
+    assert_ne!(first.suggestions(), []);
 
     first.approve_suggestion(
         1,

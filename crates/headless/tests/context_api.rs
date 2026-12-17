@@ -150,7 +150,7 @@ fn multi_repo_workspaces_knowledge_artifacts_and_context_work_end_to_end() {
     assert_eq!(switched_view.workspace, "client");
     assert_eq!(switched_view.workspaces.len(), 2);
     assert_eq!(switched_view.mates.len(), 1);
-    assert_eq!(switched_view.mates[0].history, []);
+    assert_eq!(switched_view.mates[0].history, Vec::<String>::new());
 
     assert_eq!(
         client.call(&LocalRequest::SwitchWorkspace {

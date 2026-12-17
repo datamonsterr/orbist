@@ -4,14 +4,20 @@ on:
   pull_request:
     paths: &android
       - 'android/**'
-      - '!android/**/*.md'
-      - '!android/app/src/main/assets/licenses/**'
+      - '!android/app/src/androidTest/**'
+      - 'scripts/ci-android/**'
       - 'ios/Infinitary/InfinitaryKit/Tests/InfinitaryKitTests/Fixtures/**'
       - 'src/shared/i18n/messages/**'
-      - 'crates/mobile/Cargo.toml'
-      - 'crates/mobile/src/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.cargo/**'
       - 'rust-toolchain.toml'
-      - 'scripts/test-phone'
+      - 'crates/*/Cargo.toml'
+      - 'crates/mobile/src/**'
+      - 'crates/trace/src/**'
+      - 'crates/*/build.rs'
+      - 'scripts/ci-rust/**'
+      - 'scripts/ci-go/**'
       - 'scripts/build-android-tailscale.sh'
       - '.github/workflows/mobile-android.yml'
   push:
@@ -42,17 +48,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
-        with:
-          distribution: temurin
-          java-version: '21'
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
-        with:
-          go-version-file: android/tailscale/go.mod
-          cache: false
-      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c
-        with:
-          cache-read-only: ${{ github.event_name != 'push' || github.ref != 'refs/heads/main' }}
+      - uses: ./scripts/ci-android
       - id: native
         run: |
           key="$(scripts/build-android-tailscale.sh --print-cache-key)"
@@ -62,20 +58,12 @@ jobs:
         with:
           path: android/tailscale/build/jniLibs
           key: android-jni-${{ steps.native.outputs.key }}
-      - run: rustup toolchain install --no-self-update
+      - uses: ./scripts/ci-rust
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           cache-bin: false
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-      - name: Install Android platform and pinned NDK while building the phone host
-        run: |
-          ndk="$(scripts/build-android-tailscale.sh --print-ndk-version)"
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-37.2" "ndk;$ndk" &
-          sdk_pid=$!
-          host_status=0
-          cargo build --locked -p orbist-mobile --target-dir target || host_status=$?
-          wait "$sdk_pid"
-          exit "$host_status"
+      - run: cargo build --locked -p orbist-mobile --target-dir target
       - name: Run JVM and Robolectric tests and build debug APK
         working-directory: android
         env:

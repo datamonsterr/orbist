@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+set -eo pipefail
+
+lib="$RUNNER_TEMP/libtailscale"
+settings=()
+if [[ "$GITHUB_JOB" == device ]]; then
+  # SDK stat caches can become invalid on a different runner image.
+  # Keep the compiler's content-addressed cache inside the restored tree.
+  settings+=(
+    -jobs "$(sysctl -n hw.logicalcpu)"
+    -showBuildTimingSummary
+    COMPILER_INDEX_STORE_ENABLE=NO
+    COMPILATION_CACHE_ENABLE_CACHING=YES
+    COMPILATION_CACHE_CAS_PATH="$RUNNER_TEMP/DerivedData/CompilationCache.noindex"
+    COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
+  )
+fi
+version="0.0.$GITHUB_RUN_NUMBER"
+if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+  version="${GITHUB_REF_NAME#ios-v}"
+  version="${version%%[-+]*}"
+  [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo 'Use ios-vX.Y.Z'; exit 1; }
+fi
+xcodebuild build -project ios/Infinitary/Infinitary.xcodeproj -scheme Infinitary \
+  -configuration Release -destination 'generic/platform=iOS' \
+  -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+  -onlyUsePackageVersionsFromResolvedFile \
+  "${settings[@]}" CODE_SIGNING_ALLOWED=NO MARKETING_VERSION="$version" CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
+  SWIFT_ACTIVE_COMPILATION_CONDITIONS="\$(inherited) INFINITARY_LIBTAILSCALE" \
+  LIBRARY_SEARCH_PATHS="\$(inherited) \"$lib\"" \
+  OTHER_LDFLAGS="\$(inherited) -ltailscale_ios -lresolv"

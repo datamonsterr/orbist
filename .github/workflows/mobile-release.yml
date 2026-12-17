@@ -50,6 +50,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: ./scripts/ci-rust
       - name: Test mobile release contracts
         run: cargo test --locked -p xtask --test n08_mobile
       - name: Report project and credential readiness
@@ -205,10 +206,9 @@ jobs:
         with:
           ruby-version: '3.3'
           bundler-cache: true
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+      - uses: ./scripts/ci-go
         with:
-          go-version: '1.27.4'
-          cache: false
+          version: '1.27.4'
       - name: Test InfinitaryKit on macOS
         run: |
           xcodebuild -version
@@ -307,21 +307,7 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: mobile-notes
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
-        with:
-          distribution: temurin
-          java-version: '21'
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
-        with:
-          go-version-file: android/tailscale/go.mod
-          cache-dependency-path: android/tailscale/go.sum
-      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c
-        with:
-          cache-read-only: true
-      - name: Install Android platform and pinned NDK
-        run: |
-          ndk="$(scripts/build-android-tailscale.sh --print-ndk-version)"
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-37.2" "ndk;$ndk"
+      - uses: ./scripts/ci-android
       - name: Run JVM and Robolectric tests
         working-directory: android
         run: ./gradlew --no-daemon :kit:test :app:testDebugUnitTest

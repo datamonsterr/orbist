@@ -1,0 +1,43 @@
+name: Android build tools
+description: Prepare Gradle, Go and the Android platform and NDK
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+      with:
+        distribution: temurin
+        java-version: '21'
+    - uses: ./scripts/ci-go
+    - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c
+      with:
+        cache-read-only: ${{ github.event_name != 'push' || github.ref != 'refs/heads/main' }}
+    - id: sdk
+      shell: bash
+      run: |
+        echo "home=${ANDROID_HOME:?}" >> "$GITHUB_OUTPUT"
+        echo "platform=android-37.2" >> "$GITHUB_OUTPUT"
+        ndk=$(scripts/build-android-tailscale.sh --print-ndk-version)
+        echo "ndk=${ndk:?}" >> "$GITHUB_OUTPUT"
+    - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      id: packages
+      with:
+        path: |
+          ${{ steps.sdk.outputs.home }}/platforms/${{ steps.sdk.outputs.platform }}
+          ${{ steps.sdk.outputs.home }}/ndk/${{ steps.sdk.outputs.ndk }}
+        key: sdk-${{ runner.os }}-${{ runner.arch }}-${{ steps.sdk.outputs.platform }}-${{ steps.sdk.outputs.ndk }}
+    - name: Install missing Android packages
+      shell: bash
+      env:
+        PLATFORM: ${{ steps.sdk.outputs.platform }}
+        NDK: ${{ steps.sdk.outputs.ndk }}
+      run: |
+        if [[ ! -f "$ANDROID_HOME/platforms/$PLATFORM/android.jar" || ! -f "$ANDROID_HOME/ndk/$NDK/source.properties" ]]; then
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;$PLATFORM" "ndk;$NDK"
+        fi
+    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.packages.outputs.cache-hit != 'true'
+      with:
+        path: |
+          ${{ steps.sdk.outputs.home }}/platforms/${{ steps.sdk.outputs.platform }}
+          ${{ steps.sdk.outputs.home }}/ndk/${{ steps.sdk.outputs.ndk }}
+        key: ${{ steps.packages.outputs.cache-primary-key }}

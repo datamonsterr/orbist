@@ -3,17 +3,30 @@ name: Mobile iOS
 on:
   pull_request:
     paths: &ios
-      - 'ios/**'
-      - '!ios/**/*.md'
-      - '!ios/Infinitary/InfinitaryApp/Notices/**'
-      - '!ios/Infinitary/InfinitaryApp/Fonts/Font-licenses.txt'
-      - 'crates/mobile/Cargo.toml'
-      - 'crates/mobile/src/**'
-      - 'crates/headless/Cargo.toml'
-      - 'crates/headless/src/phone/**'
-      - 'crates/protocol/Cargo.toml'
-      - 'crates/protocol/src/**'
+      - 'ios/Infinitary/**'
+      - 'scripts/ci-ios-device'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.cargo/**'
       - 'rust-toolchain.toml'
+      - 'crates/*/Cargo.toml'
+      - 'crates/mobile/src/**'
+      - 'crates/trace/src/**'
+      - 'crates/headless/src/**'
+      - 'crates/remote/src/**'
+      - 'crates/cloud/src/**'
+      - 'crates/system1/src/**'
+      - 'crates/domain/src/**'
+      - 'crates/engine/src/**'
+      - 'crates/fleet/src/**'
+      - 'crates/net/src/**'
+      - 'crates/protocol/src/**'
+      - 'crates/store/src/**'
+      - 'crates/policy/src/**'
+      - 'crates/routing/src/**'
+      - 'crates/*/build.rs'
+      - 'scripts/ci-rust/**'
+      - 'scripts/ci-go/**'
       - 'scripts/test-ios-phone'
       - 'scripts/test-ios-workspace'
       - 'scripts/test-ios-coordinator'
@@ -48,9 +61,10 @@ jobs:
       - &toolchain
         id: toolchain
         env:
-          DEVICE_INPUTS: ${{ hashFiles('ios/**/Package.resolved', 'ios/**/Package.swift', 'ios/**/*.xcodeproj/project.pbxproj', 'ios/**/*.xcscheme', '.github/workflows/mobile-ios.yml', 'scripts/build-phone-tailscale.sh') }}
-          SWIFTPM_INPUTS: ${{ hashFiles('ios/Infinitary/InfinitaryKit/Package.*', 'scripts/test-ios-phone', '.github/workflows/mobile-ios.yml') }}
+          DEVICE_INPUTS: ${{ hashFiles('ios/**/Package.resolved', 'ios/**/Package.swift', 'ios/**/*.xcodeproj/project.pbxproj', 'ios/**/*.xcscheme', 'scripts/ci-ios-device', 'scripts/build-phone-tailscale.sh') }}
+          SWIFTPM_INPUTS: ${{ hashFiles('ios/Infinitary/InfinitaryKit/Package.*', 'scripts/test-ios-phone') }}
         run: |
+          test -d "$DEVELOPER_DIR"
           {
             xcodebuild -version
             xcrun --sdk macosx --show-sdk-build-version
@@ -64,7 +78,7 @@ jobs:
           {
             echo "id=${fingerprint%% *}"
             echo "swiftpm=$SWIFTPM_INPUTS"
-            echo "device=$DEVICE_INPUTS"
+            echo "device=$GO_VERSION-$DEVICE_INPUTS"
             echo "kit=$kit"
             echo "app=$app"
           } >> "$GITHUB_OUTPUT"
@@ -100,7 +114,7 @@ jobs:
                   os.utime(path, ns=(stat.st_atime_ns, previous[key]))
               current[key] = previous.get(key, stat.st_mtime_ns)
           manifest.write_text(json.dumps(current))
-      - run: rustup toolchain install --no-self-update
+      - uses: ./scripts/ci-rust
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           cache-bin: false
@@ -145,12 +159,11 @@ jobs:
         if: github.job == 'device'
         with:
           path: ${{ runner.temp }}/libtailscale
-          key: ios-arm64-${{ runner.arch }}-${{ steps.toolchain.outputs.id }}-${{ env.GO_VERSION }}-${{ hashFiles('scripts/build-phone-tailscale.sh', '.github/workflows/mobile-ios.yml') }}
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+          key: ios-arm64-${{ runner.arch }}-${{ steps.toolchain.outputs.id }}-${{ env.GO_VERSION }}-${{ hashFiles('scripts/build-phone-tailscale.sh') }}
+      - uses: ./scripts/ci-go
         if: steps.tailscale.outputs.cache-hit != 'true'
         with:
-          go-version: ${{ env.GO_VERSION }}
-          cache: false
+          version: ${{ env.GO_VERSION }}
       - name: Build embedded Tailscale
         if: steps.tailscale.outputs.cache-hit != 'true'
         run: |
@@ -172,34 +185,7 @@ jobs:
           restore-keys: device-${{ runner.arch }}-${{ steps.toolchain.outputs.id }}-${{ steps.toolchain.outputs.device }}-
       - *timestamps
       - name: Build unsigned iOS device app with embedded Tailscale
-        run: |
-          lib="$RUNNER_TEMP/libtailscale"
-          settings=()
-          if [[ "$GITHUB_JOB" == device ]]; then
-            # SDK stat caches can become invalid on a different runner image.
-            # Keep the compiler's content-addressed cache inside the restored tree.
-            settings+=(
-              -showBuildTimingSummary
-              COMPILER_INDEX_STORE_ENABLE=NO
-              COMPILATION_CACHE_ENABLE_CACHING=YES
-              COMPILATION_CACHE_CAS_PATH="$RUNNER_TEMP/DerivedData/CompilationCache.noindex"
-              COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
-            )
-          fi
-          version="0.0.$GITHUB_RUN_NUMBER"
-          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
-            version="${GITHUB_REF_NAME#ios-v}"
-            version="${version%%[-+]*}"
-            [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo 'Use ios-vX.Y.Z'; exit 1; }
-          fi
-          xcodebuild build -project ios/Infinitary/Infinitary.xcodeproj -scheme Infinitary \
-            -configuration Release -destination 'generic/platform=iOS' \
-            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
-            -onlyUsePackageVersionsFromResolvedFile \
-            "${settings[@]}" CODE_SIGNING_ALLOWED=NO MARKETING_VERSION="$version" CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
-            SWIFT_ACTIVE_COMPILATION_CONDITIONS="\$(inherited) INFINITARY_LIBTAILSCALE" \
-            LIBRARY_SEARCH_PATHS="\$(inherited) \"$lib\"" \
-            OTHER_LDFLAGS="\$(inherited) -ltailscale_ios -lresolv"
+        run: scripts/ci-ios-device
       - name: Recreate the app bundle on every device build
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.job == 'device' && steps.derived.outputs.cache-hit != 'true'
         working-directory: ${{ runner.temp }}/DerivedData/Build
@@ -234,7 +220,7 @@ jobs:
   ios:
     if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     needs: [host, device, device-after-host]
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.ORBIST_RUNNER_LINUX || 'ubuntu-24.04' }}
+    runs-on: ubuntu-24.04
     steps:
       - run: |
           test "${{ needs.host.result }}" = success

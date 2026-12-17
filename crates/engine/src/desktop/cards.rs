@@ -147,6 +147,9 @@ pub fn task_cards(
     if checks.len() > work::criteria(home, task)?.len() {
         add(CardKind::Evidence, "evidence", checks.join("\n"));
     }
+    if let Some(delivery) = execution::forge::live::release(home, task)? {
+        cards.push(delivery.card());
+    }
     Ok(cards)
 }
 

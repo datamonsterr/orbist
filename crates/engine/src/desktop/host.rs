@@ -1071,11 +1071,13 @@ fn route_launch(
         if let Ok(login) = execution::resolve_mode(&Journal(home), mode) {
             let reading =
                 execution::standing(&Journal(home), &login.account, now().saturating_mul(1000))?;
-            if !matches!(reading.allowance, execution::Allowance::Fresh(0))
-                && (reading.read_at.is_some()
-                    || execution::pool_account(&Journal(home), &login.account)?
-                        .metrics
-                        .contains_key("metered"))
+            if matches!(
+                reading.allowance,
+                execution::Allowance::Stale(_) | execution::Allowance::Unknown
+            ) && (reading.read_at.is_some()
+                || execution::pool_account(&Journal(home), &login.account)?
+                    .metrics
+                    .contains_key("metered"))
             {
                 return super::fleet::hold(
                     home,
@@ -1106,6 +1108,14 @@ fn route_launch(
                     execution::Allowance::Fresh(0)
                 ))
         {
+            if route.waiting_for_quota && route.certainty != "exhausted" {
+                return super::fleet::hold(
+                    home,
+                    run,
+                    "Allowance unknown or stale. Waiting for refresh.",
+                )
+                .map(|_| None);
+            }
             return refuse(home, run.clone(), "Account exhausted. No eligible sibling.")
                 .map(|()| None);
         }
@@ -1513,6 +1523,7 @@ pub fn settle_run(
         journal::delete(super::fleet::pending_prompt(task)),
         journal::put(format!("{RUNS}{task}"), &done)?,
     ];
+    changes.extend(super::fleet::local_result(home, &done)?);
     changes.extend(execution::finish_change(&Journal(home), task)?);
     commit(home, &changes)?;
     finish_checkpoint(home, &done, &turn.session)?;

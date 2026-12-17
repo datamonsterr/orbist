@@ -208,9 +208,16 @@ struct Weighed {
 }
 
 fn weigh(journal: &impl Durable, pool: &str, task: &str) -> Result<Vec<Weighed>, ReplicaError> {
+    orbist_trace::skip!("Read-only account filtering for quota-aware pool ranking");
     let mut weighed = Vec::new();
     for account in journal::scan::<PoolAccount>(journal, ACCOUNTS)? {
         if !account.pools.contains_key(pool) {
+            continue;
+        }
+        let reading = super::standing(journal, &account.id, super::quota::wall_clock())?;
+        if (reading.read_at.is_some() || account.metrics.contains_key("metered"))
+            && !matches!(reading.allowance, super::Allowance::Fresh(1..))
+        {
             continue;
         }
         let scoped_elsewhere = account.metrics.contains_key("use_on");

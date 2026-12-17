@@ -924,35 +924,48 @@ impl Service {
         }
     }
 
+    fn confirm_stop(&mut self, task: &str, started: u64, at: u64) -> bool {
+        orbist_trace::skip!(
+            "The enclosing stop request records the task, never the checkpoint path"
+        );
+        let evidence = (task.to_owned(), started, at);
+        if self.stop_confirmation.as_ref() == Some(&evidence) {
+            self.stop_confirmation = None;
+            true
+        } else {
+            self.stop_confirmation = Some(evidence);
+            false
+        }
+    }
+
     fn stop(&mut self, home: &mut Coordinator, task: &str) -> LocalReply {
-        if let Ok(runs) = desktop::runs(home)
-            && let Some(run) = runs.iter().find(|r| {
-                r.task == task
-                    && matches!(
-                        r.state,
-                        RunState::Waiting | RunState::WaitingOnUser | RunState::Working
-                    )
-            })
-            && let Ok(summary) = desktop::recovery_summary(home, run, view::millis())
-            && let Some(at) = summary.confirmed_at
-        {
-            let evidence = (task.to_owned(), run.started, at);
-            if self.stop_confirmation.take() != Some(evidence.clone()) {
-                self.stop_confirmation = Some(evidence);
+        let runs = match desktop::runs(home) {
+            Ok(runs) => runs,
+            Err(error) => return refused(&error),
+        };
+        let Some(run) = runs.iter().find(|r| r.task == task) else {
+            return refused(&"nothing is running");
+        };
+        orbist_trace::event!("run.stop_requested","task":task,"state":run.state);
+        if matches!(
+            run.state,
+            RunState::Waiting | RunState::WaitingOnUser | RunState::Working
+        ) {
+            let summary = match desktop::recovery_summary(home, run, view::millis()) {
+                Ok(summary) => summary,
+                Err(error) => return refused(&error),
+            };
+            if let Some(at) = summary.confirmed_at
+                && !self.confirm_stop(task, run.started, at)
+            {
                 return refused(&format!(
                     "Stop {task} again to confirm discarding work from checkpoint {at} in {}",
                     run.directory.display()
                 ));
             }
         }
-        let held = desktop::runs(home).map(|runs| {
-            runs.into_iter()
-                .find(|run| run.task == task)
-                .map(|run| run.state)
-        });
-        orbist_trace::event!("run.stop_requested", "task": task, "state": held.as_ref().ok());
-        match held {
-            Ok(Some(RunState::Working)) => match self.stops.get(task) {
+        match run.state {
+            RunState::Working => match self.stops.get(task) {
                 Some(stop) => {
                     if let Err(error) = execution::request_stop(&mut desktop::Journal(home), task) {
                         return refused(&error);
@@ -963,14 +976,13 @@ impl Service {
                 }
                 None => refused(&"nothing is running"),
             },
-            Ok(Some(RunState::Waiting | RunState::WaitingOnUser)) => done(desktop::settle_run(
+            RunState::Waiting | RunState::WaitingOnUser => done(desktop::settle_run(
                 home,
                 self.setup(),
                 task,
                 Err(STOPPED.to_owned().into()),
             )),
-            Ok(_) => refused(&"nothing is running"),
-            Err(error) => refused(&error),
+            _ => refused(&"nothing is running"),
         }
     }
 
@@ -1199,6 +1211,15 @@ pub(crate) mod tests {
         (home, service)
     }
 
+    #[test]
+    fn stop_must_confirm_same_checkpoint() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_home, mut service) = open(dir.path());
+        assert!(!service.confirm_stop("t1", 1, 10));
+        assert!(!service.confirm_stop("t1", 1, 20));
+        assert!(service.confirm_stop("t1", 1, 20));
+        assert!(!service.confirm_stop("t1", 1, 20));
+    }
     fn keyed(key: &str, request: LocalRequest) -> LocalRequest {
         LocalRequest::Keyed {
             key: key.to_owned(),
@@ -1574,6 +1595,15 @@ done
             execution::standing(&desktop::Journal(&mut home), "codex-1", view::millis()).unwrap();
         assert_eq!(second.allowance, execution::Allowance::Stale(60));
         assert!(second.failed);
+        assert!(
+            !execution::available(
+                &desktop::Journal(&mut home),
+                "codex-1",
+                "codex",
+                view::millis() / 1000
+            )
+            .unwrap()
+        );
         assert_eq!(second.read_at, first.read_at);
     }
 }

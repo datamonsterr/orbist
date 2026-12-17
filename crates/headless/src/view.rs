@@ -262,6 +262,25 @@ fn project_reminder(
     Ok(())
 }
 
+fn criteria_note(
+    home: &Coordinator,
+    task: &work::Task,
+    note: String,
+) -> Result<String, ReplicaError> {
+    orbist_trace::skip!("Read-only private criteria for the task owner");
+    let criteria = work::criteria(home, &task.id)?;
+    if criteria.is_empty() {
+        return Ok(note);
+    }
+    let label =
+        if criteria.len() == 1 && task.input.trim().lines().next() == Some(criteria[0].as_str()) {
+            "No automated check"
+        } else {
+            "Acceptance criteria"
+        };
+    Ok(format!("{note} · {label} · {}", criteria.join(" · ")))
+}
+
 fn mate(
     home: &mut Coordinator,
     snapshot: &Snapshot,
@@ -331,18 +350,7 @@ fn mate(
             });
         }
         view.cards.extend(desktop::task_cards(home, &task.id, run)?);
-        let criteria = work::criteria(home, &task.id)?;
-        if !criteria.is_empty() {
-            let label = if criteria.len() == 1
-                && task.input.trim().lines().next() == Some(criteria[0].as_str())
-            {
-                "No automated check"
-            } else {
-                "Acceptance criteria"
-            };
-            use std::fmt::Write as _;
-            let _ = write!(note, " · {label} · {}", criteria.join(" · "));
-        }
+        let note = criteria_note(home, &task, note)?;
         crew.push(CrewView {
             review: work::review_view(home, &task.id)?,
             title: task.input.lines().next().unwrap_or_default().to_owned(),
@@ -422,4 +430,76 @@ fn review_age_reaches_threshold() {
         review_age(1, 14401),
         ("Awaiting review · 4h 0m".into(), true)
     );
+}
+
+#[test]
+fn reminders_are_deduplicated_and_bound_to_evidence() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut home, _service) = crate::service::tests::open(dir.path());
+    let mut view = read(&mut home).unwrap();
+    let mut run = Run {
+        task: "t1".into(),
+        state: RunState::Done,
+        detail: String::new(),
+        provider: String::new(),
+        account: String::new(),
+        directory: dir.path().to_path_buf(),
+        started: 1,
+        ended: 2,
+    };
+    let mut note = String::new();
+    for _ in 0..2 {
+        project_reminder(
+            &home,
+            &mut view,
+            Some(&run),
+            false,
+            "t1",
+            "global",
+            &mut note,
+        )
+        .unwrap();
+    }
+    assert_eq!(view.notices.len(), 1);
+    let reminder = view.notices.pop().unwrap();
+    work::settle_notice(&mut home, &reminder.id, NoticeState::Removed).unwrap();
+    project_reminder(
+        &home,
+        &mut view,
+        Some(&run),
+        false,
+        "t1",
+        "global",
+        &mut note,
+    )
+    .unwrap();
+    assert!(view.notices.is_empty());
+    run.ended = 3;
+    project_reminder(
+        &home,
+        &mut view,
+        Some(&run),
+        false,
+        "t1",
+        "global",
+        &mut note,
+    )
+    .unwrap();
+    assert_eq!(view.notices.len(), 1);
+    view.notices.clear();
+    run.state = RunState::Waiting;
+    run.detail = "Parent unavailable · parent".into();
+    for key in ["t1", "t2", "t3"] {
+        project_reminder(
+            &home,
+            &mut view,
+            Some(&run),
+            false,
+            key,
+            "global",
+            &mut note,
+        )
+        .unwrap();
+    }
+    assert_eq!(view.notices.len(), 1);
 }

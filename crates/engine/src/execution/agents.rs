@@ -260,7 +260,12 @@ pub fn launch_agent(
         instructions: journal::read(journal, &format!("instructions/{agent}"))?,
         tools,
     };
+    let counter = format!("launch-count/{}", launch.account);
+    let count = journal::read::<u64>(journal, &counter)?
+        .unwrap_or_default()
+        .saturating_add(1);
     journal.record(&[
+        journal::put(counter, &count)?,
         journal::put(format!("{AGENTS}{agent}"), &launch)?,
         journal::delete(held),
         journal::delete(format!("{QUEUED}{agent}")),

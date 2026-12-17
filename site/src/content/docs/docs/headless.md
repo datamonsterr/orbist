@@ -109,7 +109,7 @@ Adding an offer currently requires restarting the coordinator with the new `--of
 The headless CLI has no submit command. Submit tasks from the desktop app or through MCP.
 
 - Desktop app: connect the desktop to the coordinator (Settings, Devices), open the project and add the task there. Progress and results appear in the task view.
-- MCP: register `orbist --headless mcp --agent TASK --state DIR` as an MCP server in your coding agent's configuration, for example `{"mcpServers": {"orbist": {"command": "orbist", "args": ["--headless", "mcp", "--agent", "TASK", "--state", "DIR"]}}}`. The server talks to the running coordinator that owns `DIR` over its local socket. `task_create` creates a task and queues it, `task_assign` places it on a paired worker, and `crew_launch` starts a new run. Steer a run with `crew_steer`, and let the agent publish a progress report with `report_publish`. Read results with `task_status` or in the desktop task view.
+- MCP: register `orbist --headless mcp --agent TASK --state DIR` as an MCP server in your coding agent's configuration, for example `{"mcpServers": {"orbist": {"command": "orbist", "args": ["--headless", "mcp", "--agent", "TASK", "--state", "DIR"]}}}`. The server talks to the running coordinator that owns `DIR` over its local socket. `task_create` creates a task and queues it, `task_assign` places it on a paired worker, and `crew_launch` starts a new run. Both creation and launch require a nonempty `criteria` string. Use `No automated check` for an explicit waiver. Steer a run with `crew_steer`, and let the agent publish a progress report with `report_publish`. Read results with `task_status` or in the desktop task view.
 
 ## Remove or replace a worker
 

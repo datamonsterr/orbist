@@ -896,18 +896,8 @@ async fn subtree_stop_survives_offline_worker_and_restart_and_cancels_pending_de
     let running = submit_task(&mut coord, git_id, "req-running", "sub one")?;
     let pending = submit_task(&mut coord, git_id, "req-pending", "sub two")?;
     let unrelated = submit_task(&mut coord, git_id, "req-other", "other")?;
-    desktop::fleet::delegate(
-        &mut coord,
-        &parent.0,
-        &running.0,
-        "Deliver requested change",
-    )?;
-    desktop::fleet::delegate(
-        &mut coord,
-        &running.0,
-        &pending.0,
-        "Deliver requested change",
-    )?;
+    desktop::fleet::delegate(&mut coord, &parent.0, &running.0, "Verify")?;
+    desktop::fleet::delegate(&mut coord, &running.0, &pending.0, "Verify")?;
 
     let programs = Programs::none();
     desktop::queue_run(&mut coord, &parent.0)?;

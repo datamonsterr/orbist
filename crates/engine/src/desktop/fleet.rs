@@ -306,6 +306,11 @@ pub fn delegate(
     let Some(source) = super::task_of(home, parent)? else {
         return Err(ReplicaError::NotLeader);
     };
+    if children(home, task)?.contains(parent)
+        || origin(home, task)?.is_some_and(|o| o.parent != parent)
+    {
+        return Err(ReplicaError::Contested);
+    }
     let approved = effective_grants(home, &source)?;
     let origin = Origin {
         parent: parent.to_owned(),
@@ -1259,6 +1264,35 @@ pub(super) fn reconcile(home: &mut Coordinator, now_ms: u64) -> Result<(), Repli
         }
     }
     Ok(())
+}
+
+pub(super) fn local_result(home: &Coordinator, run: &Run) -> Result<Vec<Change>, ReplicaError> {
+    orbist_trace::skip!("Assemble parent wake and inbox entries for atomic local completion");
+    let Some(link) = origin(home, &run.task)? else {
+        return Ok(vec![]);
+    };
+    if home.check_caller(&run.task).is_err() {
+        return Ok(vec![]);
+    }
+    let parent = link.parent;
+    let position = super::turns(home, &run.task)?.len();
+    let id = format!("local-{}-{position}", run.task);
+    let body = orbist_remote::control::Report {
+        scope: orbist_remote::control::RunScope {
+            origin: parent.clone(),
+            task: run.task.clone(),
+            run: id.clone(),
+            worker: home.identity().device_name.clone(),
+        },
+        sequence: 1,
+        status: Status::Completed,
+        summary: run.detail.clone(),
+    }
+    .framed();
+    Ok(vec![
+        journal::put(format!("inbox/{parent}/{id}"), &body)?,
+        journal::put(format!("{}{id}", wake_prefix(&parent)), &body)?,
+    ])
 }
 
 pub(super) fn follow_ups(

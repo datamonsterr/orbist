@@ -318,6 +318,11 @@ mod tests {
 
     #[test]
     fn delegation_requires_definition() {
+        use crate::{
+            desktop::fleet::delegate,
+            work::{criteria, finish_verified, record_check},
+        };
+
         let (_folder, mut home) = test_home();
         let mut ask = |name: &str| {
             submit(
@@ -336,10 +341,6 @@ mod tests {
         let parent = ask("parent");
         let child = ask("child");
         let title = ask("No automated check");
-        use crate::{
-            desktop::fleet::delegate,
-            work::{criteria, finish_verified, record_check},
-        };
         assert_eq!(criteria(&home, &child).unwrap(), ["child"]);
         assert!(delegate(&mut home, &parent.0, &child.0, "  ").is_err());
         delegate(&mut home, &parent.0, &child.0, "No automated check").unwrap();

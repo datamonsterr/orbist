@@ -157,7 +157,17 @@ fn an_agent_uses_the_declared_actions_over_stdio() {
     let reported = client.view_after(&LocalRequest::View);
     assert_eq!(reported.turns[0].message, "half way");
 
-    let other = said(&actions.call("task_create", &json!({ "text": "tag it" })));
+    let missing = actions.call("task_create", &json!({"text":"tag it"}));
+    assert_eq!(missing["isError"], true);
+    assert!(missing.to_string().contains("criteria"));
+    let blank = actions.call("task_create", &json!({"text":"tag it","criteria":"  "}));
+    assert_eq!(blank["isError"], true);
+    let other = said(&actions.call(
+        "task_create",
+        &json!({"text":"tag it","criteria":"Tag exists"}),
+    ));
+    let child = said(&actions.call("task_status", &json!({"task":other["task"]})));
+    assert!(child["note"].as_str().unwrap().contains("Tag exists"));
     assert_ne!(other["task"], task);
 
     let asked = json!({ "name": "approval_request", "arguments": { "summary": "push tags" } });
@@ -262,11 +272,17 @@ fn ordered_review_handoff_over_stdio() {
     let (_home, _) = coordinator(&state, &bin, &[]);
     let reviewer = asked(&state);
     let mut review = Actions::start(&state, &reviewer);
-    let first = said(&review.call("task_create", &json!({"text":"prepare"})))["task"]
+    let first = said(&review.call(
+        "task_create",
+        &json!({"text":"prepare","criteria":"Prepared"}),
+    ))["task"]
         .as_str()
         .unwrap()
         .to_owned();
-    let second = said(&review.call("task_create", &json!({"text":"verify"})))["task"]
+    let second = said(&review.call(
+        "task_create",
+        &json!({"text":"verify","criteria":"Verified"}),
+    ))["task"]
         .as_str()
         .unwrap()
         .to_owned();

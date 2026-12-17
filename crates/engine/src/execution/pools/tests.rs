@@ -381,3 +381,18 @@ fn metered_admission_and_cooldown() -> Result {
     assert!(available(&store, "b", "pool", 123)?);
     Ok(())
 }
+
+#[test]
+fn spread_sequential_launches_after_release() -> Result {
+    let dir = tempfile::tempdir()?;
+    let mut store = Store::open(&dir.path().join("spread.redb"))?;
+    for id in ["c", "b", "a"] {
+        crate::execution::record_login(&mut store, id, "claude")?;
+    }
+    for i in 0..30 {
+        let launch = crate::execution::launch_agent(&mut store, dir.path(), "task", "Auto")?;
+        assert_eq!(launch.account, ["a", "b", "c"][i % 3]);
+        crate::execution::finish_agent(&mut store, dir.path(), "task")?;
+    }
+    Ok(())
+}

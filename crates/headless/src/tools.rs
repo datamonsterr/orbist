@@ -38,8 +38,8 @@ pub(crate) const DECLARED: [Declared; 11] = [
     },
     Declared {
         name: "task_create",
-        description: "Create a task and queue it for a crewmate. mate is global or project/<number>",
-        required: &["text"],
+        description: "Create a task and queue it for a crewmate. mate is global or project/<number>. Provide criteria or explicitly waive with No automated check.",
+        required: &["text", "criteria"],
         optional: &["mate"],
     },
     Declared {
@@ -56,8 +56,8 @@ pub(crate) const DECLARED: [Declared; 11] = [
     },
     Declared {
         name: "crew_launch",
-        description: "Queue a new run for a task that is not running",
-        required: &["task"],
+        description: "Queue a new run with explicit criteria or No automated check",
+        required: &["task", "criteria"],
         optional: &[],
     },
     Declared {
@@ -100,6 +100,7 @@ pub(crate) const DECLARED: [Declared; 11] = [
 
 #[derive(Deserialize)]
 struct Create {
+    criteria: String,
     text: String,
     mate: Option<String>,
 }
@@ -117,6 +118,7 @@ struct Assign {
 
 #[derive(Deserialize)]
 struct Target {
+    criteria: String,
     task: String,
 }
 
@@ -290,7 +292,12 @@ fn known(home: &mut Coordinator, task: &str) -> Result<(NavigationTarget, Value)
         .ok_or_else(|| format!("no task {task}"))
 }
 
-fn launch(home: &mut Coordinator, task: &str) -> Result<Value, String> {
+fn launch(
+    home: &mut Coordinator,
+    agent: &str,
+    task: &str,
+    criteria: &str,
+) -> Result<Value, String> {
     orbist_trace::skip!(
         "Tool launch carrying arguments and environment, so none of it is recorded"
     );
@@ -306,11 +313,16 @@ fn launch(home: &mut Coordinator, task: &str) -> Result<Value, String> {
     }) {
         return Err(format!("{task} is already running"));
     }
+    desktop::fleet::delegate(home, agent, task, criteria).map_err(text)?;
     desktop::queue_run(home, task).map_err(text)?;
     Ok(json!({ "task": task }))
 }
 
 fn create(home: &mut Coordinator, agent: &str, wanted: Create) -> Result<Value, String> {
+    orbist_trace::skip!("Delegate records only parent and task identifiers after validation");
+    if wanted.criteria.trim().is_empty() {
+        return Err("Provide criteria or explicitly waive with No automated check".into());
+    }
     let mate = wanted
         .mate
         .unwrap_or_else(|| NavigationTarget::Global.conversation().0);
@@ -332,7 +344,7 @@ fn create(home: &mut Coordinator, agent: &str, wanted: Create) -> Result<Value, 
     let receipt = work::submit(home, PRINCIPAL, &command)
         .map_err(text)?
         .ok_or_else(|| "nothing was asked".to_owned())?;
-    launch(home, &receipt.task.0)
+    launch(home, agent, &receipt.task.0, &wanted.criteria)
 }
 
 fn assign(home: &mut Coordinator, wanted: &Assign) -> Result<Value, String> {
@@ -488,7 +500,7 @@ pub(crate) fn act(
         "crew_launch" => {
             let wanted: Target = read(arguments)?;
             known(home, &wanted.task)?;
-            launch(home, &wanted.task)
+            launch(home, agent, &wanted.task, &wanted.criteria)
         }
         "crew_steer" => {
             let wanted: Steer = read(arguments)?;

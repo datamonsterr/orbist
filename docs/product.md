@@ -27,7 +27,7 @@ Orbist's repository rules live in [AGENTS.md](../AGENTS.md).
 <a id="i01"></a>
 ### I01 · Ask, delegate and resume
 
-User intake defaults to the title and shows “No automated check”. A delegate must supply a criterion or explicitly waive with “No automated check”. Carry criteria verbatim into prompts and checkpoints. Wait for a notice on busy or Held work without retrying or raising limits. Verification requires a criterion and a passing last check or explicit waiver. [Delegation tests](../crates/engine/src/work/intake.rs).
+User intake defaults to the title and shows “No automated check”. The [MCP task_create and crew_launch tools](../crates/headless/tests/mcp.rs) require a criterion or explicitly waive with “No automated check”. Carry criteria verbatim into prompts and checkpoints. Wait for a notice on busy or Held work without retrying or raising limits. Verification requires a criterion and a passing last check or explicit waiver. [Delegation tests](../crates/engine/src/work/intake.rs).
 
 In desktop Settings → General → Dictation, enter an OpenAI-compatible base URL, model and optional API key. Verify checks the transcription route and saves them together in this computer’s vault. Allow HTTPS and loopback HTTP. Record to cloud then Stop appends text to the editable composer without sending. Report rejected keys, unavailable endpoints and missing microphones without exposing credentials in logs, traces, errors, cards or sync.
 

@@ -71,6 +71,9 @@ macro_rules! operation_only {
             | Request::DeviceRestart { .. }
             | Request::RenameDevice { .. }
             | Request::ChangeDeviceAddress { .. }
+            | Request::StoreCredential { .. }
+            | Request::CustomEndpoint { .. }
+            | Request::CheckSecret { .. }
             | Request::SaveSecret { .. }
             | Request::RemoveSecret { .. }
             | Request::SetRoutingMode { .. }
@@ -390,9 +393,9 @@ mod tests {
         let mut events = orbist_trace::subscribe();
         let op = begin(
             &Caller::owner(),
-            &Request::SaveSecret {
+            &Request::StoreCredential {
                 name: "private-secret-name".into(),
-                use_note: "private-note".into(),
+                value: orbist_protocol::Credential("private-canary".into()),
             },
         )
         .unwrap();
@@ -401,7 +404,7 @@ mod tests {
             .filter(|event| event["fields"]["request_id"] == op.id)
             .collect();
         assert_eq!(records.len(), 2);
-        assert_eq!(records[0]["fields"]["operation"], "save_secret");
+        assert_eq!(records[0]["fields"]["operation"], "store_credential");
         assert_eq!(records[1]["fields"]["outcome"], "interrupted");
         assert!(!json!(records).to_string().contains("private-"));
     }

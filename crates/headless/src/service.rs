@@ -728,6 +728,9 @@ impl Service {
         if matches!(
             request,
             LocalRequest::Keyed { .. }
+                | LocalRequest::StoreCredential { .. }
+                | LocalRequest::CustomEndpoint { .. }
+                | LocalRequest::CheckSecret { .. }
                 | LocalRequest::DecideDesktop { .. }
                 | LocalRequest::System1Hook { .. }
                 | LocalRequest::RequerySystem1 { .. }

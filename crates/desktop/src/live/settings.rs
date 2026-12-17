@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 
+use execution::{TaskVault, Vault};
 use orbist_domain::projects::NavigationTarget;
 use orbist_engine::desktop;
 use orbist_engine::execution::{self, Allowance, Harness, Model};
@@ -10,7 +11,7 @@ use orbist_protocol::{
     AccountAction, LocalReply, LocalRequest, PhoneSystem, ProjectEdit, RuleEdit,
 };
 use orbist_store::{Record, Scope};
-use secrecy::SecretString;
+use secrecy::ExposeSecret;
 use serde::Deserialize;
 
 use super::link::TailscaleProbe;
@@ -1641,12 +1642,71 @@ impl UsageSource for Home {
     }
 }
 
+impl Home {
+    fn task_vault(&self) -> Option<TaskVault> {
+        orbist_trace::skip!("Only local computers may inspect vault data");
+        self.link
+            .mirror()
+            .local_data
+            .as_deref()
+            .map(|data| TaskVault::new(data, "Copy value"))
+    }
+    fn credential(&self, request: LocalRequest) -> Result<(), String> {
+        orbist_trace::skip!("Never enqueue or trace credential requests");
+        if self.link.mirror().remote {
+            return Err("Use the host computer".into());
+        }
+        match self.link.request(request)? {
+            LocalReply::Done => Ok(()),
+            _ => Err("Credential request failed".into()),
+        }
+    }
+}
+
 impl SecretSource for Home {
     fn secrets(&self) -> SecretBoard {
+        orbist_trace::skip!("Displays local access metadata only");
         let secrets = report(desktop::secrets(&self.coordinator()), "list the secrets");
+        let vault = self.task_vault();
+        let (status, unlocked) = vault
+            .as_ref()
+            .map_or(("Use the host computer", false), |vault| {
+                *self
+                    .vault_status
+                    .borrow_mut()
+                    .get_or_insert_with(|| vault.status())
+            });
+        let mut sites = std::collections::BTreeMap::<String, u8>::new();
+        for account in self.accounts().into_iter().filter(|a| !a.paused) {
+            let count = sites
+                .entry(format!("{:?}", account.sign_in.harness))
+                .or_default();
+            *count = count.saturating_add(1);
+        }
+        for secret in &secrets {
+            if secret.name.starts_with("api-") {
+                sites.insert(secret.use_note.clone(), 1);
+            }
+        }
+        let mut reads = vec![0u8; 14];
+        let mut scopes = Vec::new();
+        if let Some(vault) = vault {
+            for read in report(vault.history(), "read access history")
+                .into_iter()
+                .rev()
+            {
+                let age = (now_millis() / 86_400_000).saturating_sub(read.seconds / 86_400);
+                if let Ok(day) = usize::try_from(age)
+                    && let Some(count) = reads.iter_mut().rev().nth(day)
+                {
+                    *count = count.saturating_add(1);
+                }
+                scopes.push(format!("{} · {} · {}", read.name, read.scope, read.seconds));
+            }
+        }
         SecretBoard {
-            keyring: tr!("Memory, until Orbist closes").to_owned(),
-            unlocked: true,
+            keyring: status.to_owned(),
+            unlocked,
             secrets: secrets
                 .into_iter()
                 .map(|secret| Secret {
@@ -1655,39 +1715,69 @@ impl SecretSource for Home {
                     protected: secret.protected,
                 })
                 .collect(),
-            sites: Vec::new(),
-            reads: Vec::new(),
+            sites: sites.into_iter().collect(),
+            reads,
+            scopes,
         }
     }
-
     fn end_access(&self, name: &str) {
+        orbist_trace::skip!("The service records revocation without names");
         report(
-            self.send(&LocalRequest::RemoveSecret {
-                name: name.to_owned(),
-            }),
+            self.credential(LocalRequest::RemoveSecret { name: name.into() }),
             "remove the secret",
         );
     }
-
-    fn add_secret(&self, name: &str, value: &str) {
-        self.custodian
-            .borrow_mut()
-            .hold(name, SecretString::from(value.to_owned()));
-        report(
-            self.send(&LocalRequest::SaveSecret {
-                name: name.to_owned(),
-                use_note: "not in use".to_owned(),
-            }),
-            "keep the secret",
-        );
+    fn add_secret(&self, name: &str, value: &str) -> Result<(), String> {
+        orbist_trace::skip!("Direct credential submission bypasses the outbox");
+        let result = self.credential(LocalRequest::StoreCredential {
+            name: name.into(),
+            value: orbist_protocol::Credential(value.into()),
+        });
+        self.check_keyring();
+        result
     }
-
-    fn secret_value(&self, _name: &str) -> Option<String> {
-        None
+    fn secret_value(&self, name: &str) -> Option<String> {
+        orbist_trace::skip!("Explicit local clipboard disclosure");
+        if name.starts_with("api-") {
+            return None;
+        }
+        Some(
+            self.task_vault()?
+                .load(name)
+                .ok()??
+                .expose_secret()
+                .to_owned(),
+        )
     }
-
-    fn check_keyring(&self) {}
-    fn delete_history(&self) {}
+    fn check_keyring(&self) {
+        orbist_trace::skip!("Refresh only local keyring availability");
+        *self.vault_status.borrow_mut() = self.task_vault().map(|vault| vault.status());
+    }
+    fn delete_history(&self) {
+        orbist_trace::skip!("Vault records the confirmed history deletion");
+        if let Some(vault) = self.task_vault() {
+            report(vault.clear(), "delete access history");
+        }
+    }
+    fn export_history(&self) -> Result<String, String> {
+        orbist_trace::skip!("Do not log the private export path");
+        self.task_vault()
+            .ok_or("Use the host computer")?
+            .export()
+            .map(|p| p.display().to_string())
+            .map_err(|e| e.to_string())
+    }
+    fn check_secret(&self, name: &str) -> Result<(), String> {
+        orbist_trace::skip!("The service records the child check");
+        self.credential(LocalRequest::CheckSecret { name: name.into() })
+    }
+    fn custom_endpoint(&self, base: &str, key: String) -> Result<(), String> {
+        orbist_trace::skip!("Never log endpoint credentials");
+        self.credential(LocalRequest::CustomEndpoint {
+            base: base.into(),
+            key: orbist_protocol::Credential(key),
+        })
+    }
 }
 
 impl IntegrationSource for Home {

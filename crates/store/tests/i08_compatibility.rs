@@ -102,7 +102,36 @@ fn skip_legacy_stores() -> Result {
     Ok(())
 }
 
-const NEXT_UPGRADE: &[Migration] = &[MIGRATIONS[0], upgrade];
+#[allow(clippy::unnecessary_wraps)]
+fn migrate_v1_to_v2(rows: Vec<Record>) -> std::result::Result<Vec<Record>, String> {
+    let mut upgraded = Vec::with_capacity(rows.len());
+    for mut record in rows {
+        if record.scope == Scope::Engine
+            && let Some(object) = record.value.as_object_mut()
+        {
+            if !object.contains_key("tool")
+                && let Some(tool) = object.remove("tool_version")
+            {
+                object.insert("tool".to_owned(), tool);
+            }
+            if !object.contains_key("worktree")
+                && let Some(worktree) = object.remove("worktree_ref")
+            {
+                object.insert("worktree".to_owned(), worktree);
+            }
+            if !object.contains_key("credential")
+                && let Some(credential) = object.remove("credential_ref")
+            {
+                object.insert("credential".to_owned(), credential);
+            }
+        }
+        upgraded.push(record);
+    }
+    Ok(upgraded)
+}
+
+const EXAMPLE_UPGRADE: &[Migration] = &[migrate_v1_to_v2];
+const NEXT_UPGRADE: &[Migration] = &[upgrade];
 
 #[test]
 fn migrate_orbist_links() -> Result {
@@ -110,19 +139,22 @@ fn migrate_orbist_links() -> Result {
     let path = dir.path().join("db");
     seed_v1(&path)?;
     let scopes = [Scope::Engine, Scope::Credentials];
-    let mut expected = Store::open_with(&path, &[])?.export(&scopes)?;
-    expected.schema = CURRENT_SCHEMA;
+    let mut expected = Store::open(&path)?.export(&scopes)?;
+    expected.schema = CURRENT_SCHEMA + 1;
     expected.records[0].value = json!({"revision":3,"tool":"old"});
     expected.records[1].value =
         json!({"worktree":"tree-1","credential":"ref-1","status":"running"});
     for _ in 0..2 {
-        assert_eq!(Store::open(&path)?.export(&scopes)?, expected);
+        assert_eq!(
+            Store::open_with(&path, EXAMPLE_UPGRADE)?.export(&scopes)?,
+            expected
+        );
     }
     assert!(matches!(
-        Store::open_with(&path, &[]),
+        Store::open(&path),
         Err(StoreError::Newer {
-            found: CURRENT_SCHEMA,
-            supported: 1
+            found: 2,
+            supported: CURRENT_SCHEMA
         })
     ));
     Ok(())
@@ -140,7 +172,7 @@ fn child(test: &str, path: &Path, phase: &str) -> Result {
 
 #[test]
 fn interrupt_migration() -> Result {
-    const CRASH_DURING: &[Migration] = &[MIGRATIONS[0], |_| std::process::exit(73)];
+    const CRASH_DURING: &[Migration] = &[|_| std::process::exit(73)];
     if let Some(path) = std::env::var_os("ORBIST_CHILD_PATH") {
         let path = Path::new(&path);
         match std::env::var("ORBIST_PHASE")?.as_str() {
@@ -216,7 +248,7 @@ fn protect_newer_store() -> Result {
     assert!(matches!(
         Store::open(&path),
         Err(StoreError::Newer {
-            found: 3,
+            found: 2,
             supported: CURRENT_SCHEMA
         })
     ));
@@ -231,7 +263,7 @@ fn protect_newer_store() -> Result {
 #[test]
 fn race_upgrade_open() -> Result {
     static PATH: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
-    const RACE_MIGRATIONS: &[Migration] = &[MIGRATIONS[0], |rows| {
+    const RACE_MIGRATIONS: &[Migration] = &[|rows| {
         child(
             "race_upgrade_open",
             PATH.get().ok_or("missing path")?,

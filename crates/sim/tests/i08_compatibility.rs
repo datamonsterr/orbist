@@ -123,7 +123,7 @@ async fn upgrade_running_assignment_and_setting() -> Result<(), Box<dyn std::err
     use orbist_engine::execution;
     use orbist_fleet::Coordinator;
     use orbist_protocol::{NodeKey, PeerIdentity, TailnetId};
-    use orbist_store::{CURRENT_SCHEMA, MIGRATIONS, Migration, Scope, Store, StoreError};
+    use orbist_store::{CURRENT_SCHEMA, Migration, Scope, Store, StoreError};
 
     fn upgrade(mut rows: Vec<orbist_store::Record>) -> Result<Vec<orbist_store::Record>, String> {
         let setting = rows
@@ -134,7 +134,7 @@ async fn upgrade_running_assignment_and_setting() -> Result<(), Box<dyn std::err
         setting.value["value"] = format!("pinned:{version}").into();
         Ok(rows)
     }
-    const NEXT: &[Migration] = &[MIGRATIONS[0], upgrade];
+    const NEXT: &[Migration] = &[upgrade];
 
     let disk = disk::Disk::new("i08-running-upgrade")?;
     let path = disk.store();
@@ -172,7 +172,7 @@ async fn upgrade_running_assignment_and_setting() -> Result<(), Box<dyn std::err
         assert!(matches!(
             Store::open(&path),
             Err(StoreError::Newer {
-                found: 3,
+                found: 2,
                 supported: CURRENT_SCHEMA
             })
         ));

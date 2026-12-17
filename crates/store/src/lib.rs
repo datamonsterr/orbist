@@ -14,43 +14,9 @@ use redb::{Database, ReadableDatabase};
 
 pub type Migration = fn(Vec<Record>) -> Result<Vec<Record>, String>;
 
-pub const CURRENT_SCHEMA: u64 = 2;
+pub const CURRENT_SCHEMA: u64 = 1;
 
-pub const MIGRATIONS: &[Migration] = &[migrate_v1_to_v2];
-
-#[allow(clippy::unnecessary_wraps)]
-fn migrate_v1_to_v2(rows: Vec<Record>) -> Result<Vec<Record>, String> {
-    orbist_trace::event!(
-        "store.migrate",
-        "from": 1_u64,
-        "to": 2_u64,
-        "records": rows.len()
-    );
-    let mut upgraded = Vec::with_capacity(rows.len());
-    for mut record in rows {
-        if record.scope == Scope::Engine
-            && let Some(object) = record.value.as_object_mut()
-        {
-            if !object.contains_key("tool")
-                && let Some(tool) = object.remove("tool_version")
-            {
-                object.insert("tool".to_owned(), tool);
-            }
-            if !object.contains_key("worktree")
-                && let Some(worktree) = object.remove("worktree_ref")
-            {
-                object.insert("worktree".to_owned(), worktree);
-            }
-            if !object.contains_key("credential")
-                && let Some(credential) = object.remove("credential_ref")
-            {
-                object.insert("credential".to_owned(), credential);
-            }
-        }
-        upgraded.push(record);
-    }
-    Ok(upgraded)
-}
+pub const MIGRATIONS: &[Migration] = &[];
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {

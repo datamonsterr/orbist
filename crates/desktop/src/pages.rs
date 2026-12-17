@@ -82,6 +82,7 @@ pub enum Intent {
     AddProject,
     Close,
     Project(usize, ProjectChange),
+    SetCap(usize),
     RenameProject(usize),
     TagProject(usize),
     Delivery(usize, usize),
@@ -560,6 +561,7 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         | Intent::Login { .. }
         | Intent::AddProject
         | Intent::Close
+        | Intent::SetCap(_)
         | Intent::RenameProject(_)
         | Intent::TagProject(_)
         | Intent::Ask(_)

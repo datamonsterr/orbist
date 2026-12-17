@@ -53,10 +53,6 @@ jobs:
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c
         with:
           cache-read-only: ${{ github.event_name != 'push' || github.ref != 'refs/heads/main' }}
-      - name: Install Android platform and pinned NDK
-        run: |
-          ndk="$(scripts/build-android-tailscale.sh --print-ndk-version)"
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-37.2" "ndk;$ndk"
       - id: native
         run: |
           key="$(scripts/build-android-tailscale.sh --print-cache-key)"
@@ -71,8 +67,15 @@ jobs:
         with:
           cache-bin: false
           save-if: ${{ (github.ref == 'refs/heads/main' || github.head_ref == 'datamonsterr/ci-under-5m') }}
-      - name: Build phone host with the repository Rust toolchain
-        run: cargo build --locked -p orbist-mobile --target-dir target
+      - name: Install Android platform and pinned NDK while building the phone host
+        run: |
+          ndk="$(scripts/build-android-tailscale.sh --print-ndk-version)"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-37.2" "ndk;$ndk" &
+          sdk_pid=$!
+          host_status=0
+          cargo build --locked -p orbist-mobile --target-dir target || host_status=$?
+          wait "$sdk_pid"
+          exit "$host_status"
       - name: Run JVM and Robolectric tests and build debug APK
         working-directory: android
         env:

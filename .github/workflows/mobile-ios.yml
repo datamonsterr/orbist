@@ -40,20 +40,59 @@ jobs:
           persist-credentials: false
       - &toolchain
         id: toolchain
+        env:
+          DEVICE_INPUTS: ${{ hashFiles('ios/**/Package.resolved', 'ios/**/Package.swift', 'ios/**/*.xcodeproj/project.pbxproj', 'ios/**/*.xcscheme', '.github/workflows/mobile-ios.yml', 'scripts/build-phone-tailscale.sh') }}
+          SWIFTPM_INPUTS: ${{ hashFiles('ios/Infinitary/InfinitaryKit/Package.*', 'scripts/test-ios-phone', '.github/workflows/mobile-ios.yml') }}
         run: |
           {
             xcodebuild -version
             xcrun --sdk macosx --show-sdk-build-version
             xcrun --sdk iphoneos --show-sdk-build-version
             swift --version
+            printf '%s\n' "$GITHUB_WORKSPACE" "$RUNNER_TEMP"
           } | tee "$RUNNER_TEMP/toolchain"
           fingerprint="$(shasum -a 256 "$RUNNER_TEMP/toolchain")"
-          echo "id=${fingerprint%% *}" >> "$GITHUB_OUTPUT"
+          kit="$(git rev-parse HEAD:ios/Infinitary/InfinitaryKit)"
+          app="$(git rev-parse HEAD:ios/Infinitary)"
+          {
+            echo "id=${fingerprint%% *}"
+            echo "swiftpm=$SWIFTPM_INPUTS"
+            echo "device=$DEVICE_INPUTS"
+            echo "kit=$kit"
+            echo "app=$app"
+          } >> "$GITHUB_OUTPUT"
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: swiftpm
         with:
           path: ios/Infinitary/InfinitaryKit/.build
-          key: swiftpm-${{ runner.arch }}-${{ steps.toolchain.outputs.id }}-${{ hashFiles('ios/Infinitary/InfinitaryKit/Package.*', 'scripts/test-ios-phone', '.github/workflows/mobile-ios.yml') }}
+          key: swiftpm-${{ runner.arch }}-${{ steps.toolchain.outputs.id }}-${{ steps.toolchain.outputs.swiftpm }}-${{ steps.toolchain.outputs.kit }}
+          restore-keys: swiftpm-${{ runner.arch }}-${{ steps.toolchain.outputs.id }}-${{ steps.toolchain.outputs.swiftpm }}-
+      # A fresh checkout changes every mtime. Keep the original timestamp only for
+      # the same tracked path, mode and contents. Changed files retain checkout time.
+      - &timestamps
+        name: Restore unchanged Swift build inputs
+        if: github.job != 'device-after-host'
+        shell: python3 {0}
+        run: |
+          import hashlib, json, os, pathlib, subprocess
+          device = os.environ["GITHUB_JOB"] == "device"
+          source = pathlib.Path("ios/Infinitary" if device else "ios/Infinitary/InfinitaryKit")
+          build = pathlib.Path(os.environ["RUNNER_TEMP"]) / "DerivedData" if device else source / ".build"
+          build.mkdir(exist_ok=True)
+          manifest = build / "checkout-times.json"
+          previous = json.loads(manifest.read_text()) if manifest.exists() else {}
+          current = {}
+          files = subprocess.check_output(["git", "ls-files", "-z", "--", source])
+          for name in files.decode().split("\0")[:-1]:
+              path = pathlib.Path(name)
+              if path.is_symlink() or not path.is_file():
+                  continue
+              stat = path.stat()
+              key = f"{stat.st_mode}:{hashlib.sha256(path.read_bytes()).hexdigest()}:{name}"
+              if key in previous:
+                  os.utime(path, ns=(stat.st_atime_ns, previous[key]))
+              current[key] = previous.get(key, stat.st_mtime_ns)
+          manifest.write_text(json.dumps(current))
       - run: rustup toolchain install --no-self-update
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -65,10 +104,10 @@ jobs:
         env:
           ORBIST_PHONE_HOST: ${{ github.workspace }}/target/debug/orbist-mobile
         run: scripts/test-ios-phone --all
-      - name: Exclude local products from swiftpm dependency cache
+      - name: Exclude the Swift index from the build cache
         if: (github.ref == 'refs/heads/main' || github.head_ref == 'datamonsterr/ci-under-5m') && steps.swiftpm.outputs.cache-hit != 'true'
         working-directory: ios/Infinitary/InfinitaryKit/.build/debug
-        run: rm -rf Infinitary* Phone* Modules/Infinitary* Modules/Phone* index
+        run: rm -rf index
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: (github.ref == 'refs/heads/main' || github.head_ref == 'datamonsterr/ci-under-5m') && steps.swiftpm.outputs.cache-hit != 'true'
         with:
@@ -103,7 +142,7 @@ jobs:
           fi
           scripts/build-phone-tailscale.sh --target ios --out "$RUNNER_TEMP/libtailscale"
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: (github.ref == 'refs/heads/main' || github.head_ref == 'datamonsterr/ci-under-5m') && steps.tailscale.outputs.cache-hit != 'true'
+        if: (github.ref == 'refs/heads/main' || github.head_ref == 'datamonsterr/ci-under-5m') && github.job == 'device' && steps.tailscale.outputs.cache-hit != 'true'
         with:
           path: ${{ runner.temp }}/libtailscale
           key: ${{ steps.tailscale.outputs.cache-primary-key }}
@@ -112,7 +151,9 @@ jobs:
         if: github.job == 'device'
         with:
           path: ${{ runner.temp }}/DerivedData
-          key: device-${{ runner.arch }}-${{ steps.toolchain.outputs.id }}-${{ hashFiles('ios/**/Package.resolved', 'ios/**/Package.swift', 'ios/**/*.xcodeproj/project.pbxproj', 'ios/**/*.xcscheme', '.github/workflows/mobile-ios.yml', 'scripts/build-phone-tailscale.sh') }}
+          key: device-${{ runner.arch }}-${{ steps.toolchain.outputs.id }}-${{ steps.toolchain.outputs.device }}-${{ steps.toolchain.outputs.app }}
+          restore-keys: device-${{ runner.arch }}-${{ steps.toolchain.outputs.id }}-${{ steps.toolchain.outputs.device }}-
+      - *timestamps
       - name: Build unsigned iOS device app with embedded Tailscale
         run: |
           lib="$RUNNER_TEMP/libtailscale"
@@ -134,14 +175,12 @@ jobs:
             SWIFT_ACTIVE_COMPILATION_CONDITIONS="\$(inherited) INFINITARY_LIBTAILSCALE" \
             LIBRARY_SEARCH_PATHS="\$(inherited) \"$lib\"" \
             OTHER_LDFLAGS="\$(inherited) -ltailscale_ios -lresolv"
-      - name: Exclude local products from derived dependency cache
-        if: (github.ref == 'refs/heads/main' || github.head_ref == 'datamonsterr/ci-under-5m') && steps.derived.outputs.cache-hit != 'true'
+      - name: Recreate the app bundle on every device build
+        if: (github.ref == 'refs/heads/main' || github.head_ref == 'datamonsterr/ci-under-5m') && github.job == 'device' && steps.derived.outputs.cache-hit != 'true'
         working-directory: ${{ runner.temp }}/DerivedData/Build
-        run: |
-          rm -rf Intermediates.noindex/Infinitary*.build Products/Release-iphoneos/Infinitary* \
-            Products/Release-iphoneos/PackageFrameworks/Infinitary*
+        run: rm -rf Products/Release-iphoneos/Infinitary.app
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: (github.ref == 'refs/heads/main' || github.head_ref == 'datamonsterr/ci-under-5m') && steps.derived.outputs.cache-hit != 'true'
+        if: (github.ref == 'refs/heads/main' || github.head_ref == 'datamonsterr/ci-under-5m') && github.job == 'device' && steps.derived.outputs.cache-hit != 'true'
         with:
           path: ${{ runner.temp }}/DerivedData
           key: ${{ steps.derived.outputs.cache-primary-key }}

@@ -790,6 +790,9 @@ fn workload(board: &DeviceBoard, cx: &mut Context<Shell>) -> AnyElement {
                 .map_or(tr!("Worker, set separately"), |p| p.explain().0),
         ),
     ];
+    if board.policies.is_empty() {
+        rows.push(fact(tr!("Advanced"), tr!("CPU, memory and crew slots")));
+    }
     rows.extend(
         board
             .refusals
@@ -825,7 +828,7 @@ fn limits(
             row(name.clone())
                 .child(titled(
                     name.clone(),
-                    format!("Recommended · {recommended:?}"),
+                    tr!("{a0} is recommended", a0 = format!("{recommended:?}")),
                 ))
                 .child(segmented(name, options, picked, cx))
                 .into_any_element(),
@@ -834,9 +837,12 @@ fn limits(
     if let Some(chosen) = policy.chosen {
         rows.push(
             row(format!("{name} · {chosen:?}"))
-                .child(titled(tr!("Workload"), format!("Override · {chosen:?}")))
+                .child(titled(
+                    tr!("Workload"),
+                    tr!("Override · {value}", value = format!("{chosen:?}")),
+                ))
                 .child(outline(
-                    format!("{name} · Auto"),
+                    format!("{name} · {}", tr!("Auto")),
                     tr!("Auto"),
                     Intent::Limit(node.clone(), "Preset", String::new()),
                     cx,
@@ -851,19 +857,22 @@ fn limits(
             cx,
             |window, cx| gpui_component::input::InputState::new(window, cx).placeholder(label),
         );
-        let detail = value.map_or_else(|| tr!("Auto").to_owned(), |v| format!("Override · {v}"));
+        let detail = value.map_or_else(
+            || tr!("Auto").to_owned(),
+            |v| tr!("Override · {value}", value = v),
+        );
         rows.push(
             row(key.clone())
                 .child(titled(label, detail))
                 .child(super::field(label, &input).w(px(145.)))
                 .child(outline(
-                    format!("{key} · Save"),
+                    format!("{key} · {}", tr!("Save")),
                     tr!("Save"),
                     Intent::EditLimit(node.clone(), label, input),
                     cx,
                 ))
                 .child(outline(
-                    format!("{key} · Reset"),
+                    format!("{key} · {}", tr!("Reset")),
                     tr!("Reset"),
                     Intent::Limit(node.clone(), label, String::new()),
                     cx,

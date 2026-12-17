@@ -102,6 +102,7 @@ _version: 1
 "Built in": "Built in"
 "Built-in browser": "Built-in browser"
 "By tag": "By tag"
+"Override · {value}": "Override · {value}"
 "CPU, memory and crew slots": "CPU, memory and crew slots"
 "Cache read": "Cache read"
 "Cache write": "Cache write"

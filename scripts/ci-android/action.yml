@@ -15,11 +15,16 @@ runs:
       shell: bash
       run: |
         echo "home=${ANDROID_HOME:?}" >> "$GITHUB_OUTPUT"
-        echo "platform=android-37.2" >> "$GITHUB_OUTPUT"
+        platform=android-37.2
+        echo "platform=$platform" >> "$GITHUB_OUTPUT"
         ndk=$(scripts/build-android-tailscale.sh --print-ndk-version)
         echo "ndk=${ndk:?}" >> "$GITHUB_OUTPUT"
+        if [[ -f "$ANDROID_HOME/platforms/$platform/android.jar" && -f "$ANDROID_HOME/ndk/$ndk/source.properties" ]]; then
+          echo "installed=true" >> "$GITHUB_OUTPUT"
+        fi
     - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       id: packages
+      if: steps.sdk.outputs.installed != 'true'
       with:
         path: |
           ${{ steps.sdk.outputs.home }}/platforms/${{ steps.sdk.outputs.platform }}
@@ -35,7 +40,7 @@ runs:
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;$PLATFORM" "ndk;$NDK"
         fi
     - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-      if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.packages.outputs.cache-hit != 'true'
+      if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.sdk.outputs.installed != 'true' && steps.packages.outputs.cache-hit != 'true'
       with:
         path: |
           ${{ steps.sdk.outputs.home }}/platforms/${{ steps.sdk.outputs.platform }}

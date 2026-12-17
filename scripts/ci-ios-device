@@ -7,6 +7,7 @@ if [[ "$GITHUB_JOB" == device ]]; then
   # SDK stat caches can become invalid on a different runner image.
   # Keep the compiler's content-addressed cache inside the restored tree.
   settings+=(
+    -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages"
     -jobs "$(sysctl -n hw.logicalcpu)"
     -showBuildTimingSummary
     COMPILER_INDEX_STORE_ENABLE=NO

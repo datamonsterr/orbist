@@ -63,14 +63,14 @@ jobs:
         run: |
           # Main owns cache writes. Seed changed dependencies and build settings.
           if git diff --quiet "$BEFORE" HEAD -- Cargo.lock rust-toolchain.toml scripts/ci-* scripts/mobile_reuse.py \
-              .github/workflows/mobile-android.yml android/tailscale android/gradle android/*.kts android/*/*.kts scripts/build-android-tailscale.sh; then
+              .github/workflows/mobile-android.yml android/tailscale android/gradle android/gradle.properties android/*.kts android/*/*.kts scripts/build-android-tailscale.sh; then
             python3 scripts/mobile_reuse.py android >> "$GITHUB_OUTPUT"
           fi
 
   android:
     needs: reuse
     if: ${{ !cancelled() && needs.reuse.outputs.verified != 'true' }}
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.ORBIST_RUNNER_LINUX_LARGE || 'ubuntu-24.04' }}
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.ORBIST_RUNNER_ANDROID || 'ubuntu-24.04' }}
     timeout-minutes: 60
     # Restrict android-signing to main with required reviewers. Store both secrets there only.
     environment: ${{ inputs.sign && github.ref == 'refs/heads/main' && 'android-signing' || '' }}

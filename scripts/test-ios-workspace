@@ -68,6 +68,7 @@ xcodebuild test \
     -destination "platform=iOS Simulator,id=$SIMULATOR_UDID" \
     -onlyUsePackageVersionsFromResolvedFile \
     -derivedDataPath "$derived_data" \
+    -clonedSourcePackagesDirPath "${RUNNER_TEMP:-$derived_data}/SourcePackages" \
     -parallel-testing-enabled NO \
     -testLanguage en \
     -testRegion US \

@@ -144,7 +144,7 @@ fn connect_button(id: &'static str, label: &'static str) -> gpui::Stateful<gpui:
         .child(label)
 }
 
-fn connect(shell: &Shell, key: &str, cx: &mut Context<Shell>) -> AnyElement {
+fn connect_card(shell: &Shell, key: &str, cx: &mut Context<Shell>) -> gpui::Div {
     let command = format!("orbist --headless request-desktop {key}");
     let status = shell
         .joining
@@ -153,7 +153,7 @@ fn connect(shell: &Shell, key: &str, cx: &mut Context<Shell>) -> AnyElement {
         .or_else(|| shell.workspace.home_failure())
         .or_else(|| shell.workspace.service().map(|service| service.text))
         .filter(|text| !text.is_empty());
-    let card = div()
+    div()
         .flex()
         .flex_col()
         .gap(px(12.0))
@@ -204,8 +204,39 @@ fn connect(shell: &Shell, key: &str, cx: &mut Context<Shell>) -> AnyElement {
                 .text_size(size_of(12.5))
                 .text_color(theme::ember())
                 .child(text)
-        }));
-    aside(tr!("Next step · connect"), card.into_any_element())
+        }))
+}
+
+fn connect(shell: &Shell, key: &str, cx: &mut Context<Shell>) -> AnyElement {
+    aside(
+        tr!("Next step · connect"),
+        connect_card(shell, key, cx).into_any_element(),
+    )
+}
+
+pub fn connect_overlay(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
+    let Some(key) = shell.workspace.desktop_key() else {
+        return div().into_any_element();
+    };
+    super::search_panel::scrim()
+        .items_center()
+        .child(
+            div()
+                .w(px(460.0))
+                .child(connect_card(shell, &key, cx))
+                .child(
+                    div()
+                        .mt(px(8.0))
+                        .flex()
+                        .justify_end()
+                        .child(
+                            connect_button("close-connect", tr!("Close")).on_click(cx.listener(
+                                |shell, _, window, cx| shell.dismiss(window, cx),
+                            )),
+                        ),
+                ),
+        )
+        .into_any_element()
 }
 
 fn aside(title: &'static str, card: AnyElement) -> AnyElement {

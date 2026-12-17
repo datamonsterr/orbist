@@ -446,6 +446,9 @@ impl Shell {
                 self.pages.tab = SettingsTab::General;
             }
             Overlay::TaskDetail(_) => {}
+            Overlay::Connect => {
+                self.joining.error = None;
+            }
         }
         orbist_trace::event!(
             "desktop.overlay_opened",
@@ -515,6 +518,7 @@ impl Shell {
             match (self.session.focus(), self.session.overlay()) {
                 (Focus::Composer, _) => self.composer.focus_handle(cx).focus(window, cx),
                 (_, Some(Overlay::Search)) => self.query.focus_handle(cx).focus(window, cx),
+                (_, Some(Overlay::Connect)) => self.joining.link.focus_handle(cx).focus(window, cx),
                 _ => self.root_focus.focus(window, cx),
             }
         }
@@ -677,6 +681,11 @@ impl Shell {
             self.workspace.finish_first_run();
             self.sync_focus(window, cx);
         }
+        if self.session.overlay() == Some(&Overlay::Connect) && self.workspace.connected() {
+            self.session.dismiss();
+            self.session.repair_focus(self.workspace.as_ref());
+            self.sync_focus(window, cx);
+        }
         let Some(failure) = self.workspace.failure() else {
             return;
         };
@@ -705,6 +714,14 @@ impl Shell {
         } else {
             self.pages.confirming_retry = false;
             self.workspace.retry_service();
+        }
+        cx.notify();
+    }
+
+    pub fn reconnect_service(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.workspace.retry_service();
+        if self.workspace.desktop_key().is_some() {
+            self.open_overlay(Overlay::Connect, window, cx);
         }
         cx.notify();
     }
@@ -926,6 +943,9 @@ impl Shell {
                 return;
             }
             self.account_choice(SignInChoice::Skip, window, cx);
+            return;
+        } else if self.session.overlay() == Some(&Overlay::Connect) {
+            self.connect_home(window, cx);
             return;
         } else if self.session.overlay() == Some(&Overlay::Settings) {
             if let Some(action) = boards::cloud::main_action(self) {
@@ -2057,6 +2077,7 @@ impl Render for Shell {
             Some(Overlay::Cards) if matches!(self.session.stage(), Stage::Viewer(_)) => None,
             Some(Overlay::Cards) => Some(cards::stack(self, window.viewport_size(), cx)),
             Some(Overlay::TaskDetail(key)) => Some(cards::detail(self, &key.clone(), cx)),
+            Some(Overlay::Connect) => Some(first_run::connect_overlay(self, cx)),
             Some(Overlay::Settings) | None => None,
         };
         div()

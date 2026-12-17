@@ -490,6 +490,14 @@ fn unsent_actions(keyed: bool, cx: &mut Context<Shell>) -> Vec<AnyElement> {
     ]
 }
 
+fn reconnect_actions(cx: &mut Context<Shell>) -> Vec<AnyElement> {
+    vec![
+        action("reconnect-service", tr!("Reconnect"))
+            .on_click(cx.listener(|shell, _, window, cx| shell.reconnect_service(window, cx)))
+            .into_any_element(),
+    ]
+}
+
 fn service_actions(asking: bool, cx: &mut Context<Shell>) -> Vec<AnyElement> {
     let action = |id, label| action(id, label);
     let cap = || keycap(keycap_for(RETRY_KEY));
@@ -528,15 +536,18 @@ pub fn notices(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
     }
     lines.extend(shell.notice.clone().map(|text| (text, theme::ember())));
     let service = shell.workspace.service();
-    let actions = service
-        .as_ref()
-        .filter(|service| service.retry)
-        .map_or_default(|service| {
+    let actions = service.as_ref().map_or_default(|service| {
+        if service.retry {
             service_actions(
                 shell.pages.confirming_retry && !service.pauses.is_empty(),
                 cx,
             )
-        });
+        } else if service.reconnect {
+            reconnect_actions(cx)
+        } else {
+            Vec::new()
+        }
+    });
     lines.extend(service.map(|service| {
         let asking = shell.pages.confirming_retry && !service.pauses.is_empty();
         let text = if asking {

@@ -544,6 +544,10 @@ fn a_suspended_home_wakes_as_a_follower_and_never_takes_authority_back() {
     refused_on_return(&mut Client::connect(&dir.join("desk")));
     let mut leader = Client::connect(&dir.join("spare"));
     leader.view_after(&LocalRequest::View);
+    assert_eq!(
+        Client::connect(&dir.join("desk")).call(&LocalRequest::Shutdown),
+        LocalReply::Done
+    );
     drop((home, standby, witness));
 }
 

@@ -900,10 +900,14 @@ where
             println!("following generation {generation}");
             let replication =
                 serve_replica(Arc::clone(&transport), replica.clone(), admitted(&others));
-            tokio::select! {
-                () = replication => return Ok(()),
+            let outcome = tokio::select! {
+                () = replication => None,
                 term = elected(&replica,&mut follower,&mut service,&mut phones,&mut calls,gate.as_ref(),!declared.is_empty()) => term,
-            }
+            };
+            let Some(term) = outcome else {
+                return Ok(());
+            };
+            term
         };
         orbist_trace::event!("fleet.leading", "generation": term);
         let voters = replica.lock().topology().data_voters.clone();
@@ -949,7 +953,7 @@ async fn elected(
     calls: &mut tokio::sync::mpsc::Receiver<local::Call>,
     gate: Option<&Gate>,
     returning_home: bool,
-) -> u64 {
+) -> Option<u64> {
     orbist_trace::skip!("Follower loop accepts authorized status and explicit takeover requests");
     let mut announced = false;
     loop {
@@ -970,12 +974,16 @@ async fn elected(
             }
         }
         if let Some(term) = replica.lock().authority() {
-            return term;
+            return Some(term);
         }
         tokio::select! {
             ()=tokio::time::sleep(ELECTION_POLL)=>{}
             Some(job)=phone::next(phones)=>job(home,service),
             Some((request,reply,caller))=calls.recv()=> {
+                if request == LocalRequest::Shutdown && caller.origin() == "local" {
+                    reply.send(LocalReply::Done).ok();
+                    return None;
+                }
                 if returning_home {
                     reply.send(Service::stale(home)).ok();
                 } else {

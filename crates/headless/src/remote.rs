@@ -1867,11 +1867,12 @@ pub(crate) async fn proxy(directory: &Path) -> io::Result<()> {
     let remote = Arc::new(RemoteClient::open(directory, RaceConfig::default()).await?);
     let health = remote.health();
     let first = remote.ask(LocalRequest::View).await;
-    let LocalReply::View(view) = first.map_err(|error| {
+    let view = match first.map_err(|error| {
         io::Error::other(format!("the home did not accept this computer: {error}"))
-    })?
-    else {
-        return Err(io::Error::other("the home sent no view"));
+    })? {
+        LocalReply::View(view) => view,
+        LocalReply::Refused { reason } => return Err(io::Error::other(reason)),
+        _ => return Err(io::Error::other("the home sent no view")),
     };
     let (views, latest) = watch::channel(*view);
     let mut calls = local::listen(directory, latest)?.1;

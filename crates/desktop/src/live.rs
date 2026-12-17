@@ -481,12 +481,31 @@ impl LiveWorkspace {
         let (shown, projected_cards, version, service) = {
             let mirror = home.link.mirror();
             let service = match (mirror.state, &mirror.fallback) {
-                (State::Connecting, _) => Some((tr!("Connecting to the Orbist service…"), None)),
-                (State::Restarting, _) => Some((tr!("Restarting the Orbist service…"), None)),
-                (State::Lost, _) => Some((tr!("The Orbist service stopped. Reconnecting…"), None)),
-                (State::Connected, reason) => {
-                    reason.as_ref().map(|reason| ("", Some(reason.clone())))
+                (State::Connecting, _) => Some((
+                    tr!("Connecting to the Orbist service…").to_owned(),
+                    None,
+                    false,
+                )),
+                (State::Restarting, _) => Some((
+                    tr!("Restarting the Orbist service…").to_owned(),
+                    None,
+                    false,
+                )),
+                (State::Lost, _) => Some((
+                    tr!("The Orbist service stopped. Reconnecting…").to_owned(),
+                    None,
+                    false,
+                )),
+                (State::Moved, _) => {
+                    let text = match &mirror.moved_to {
+                        Some(name) => tr!("Home moved to {name}", name = name),
+                        None => tr!("Home moved").to_owned(),
+                    };
+                    Some((text, None, true))
                 }
+                (State::Connected, reason) => reason
+                    .as_ref()
+                    .map(|reason| (String::new(), Some(reason.clone()), false)),
             };
             let pauses = mirror.view.as_ref().map_or_else(Vec::new, |view| {
                 view.mates
@@ -500,19 +519,16 @@ impl LiveWorkspace {
                     .map(|crew| crew.title.clone())
                     .collect()
             });
-            let service = service.map(|(text, reason)| ServiceNotice {
+            let service = service.map(|(text, reason, reconnect)| ServiceNotice {
                 retry: reason.is_some(),
+                reconnect,
                 pauses,
-                text: reason.map_or_else(
-                    || text.to_owned(),
-                    |reason| {
-                        tr!(
-                            "Could not join your tailnet: {reason}. Running on this computer only.",
-                            reason = reason
-                        )
-                        .to_owned()
-                    },
-                ),
+                text: reason.map_or(text, |reason| {
+                    tr!(
+                        "Could not join your tailnet: {reason}. Running on this computer only.",
+                        reason = reason
+                    )
+                }),
             });
             (
                 mirror.view.clone(),
@@ -1048,6 +1064,11 @@ impl Workspace for LiveWorkspace {
 
     fn service(&self) -> Option<ServiceNotice> {
         self.service.clone()
+    }
+
+    fn connected(&self) -> bool {
+        orbist_trace::skip!("Read-only check of the live link state");
+        self.home.link.mirror().state == State::Connected
     }
 
     fn store_recovery(&self) -> Option<StoreRecovery> {

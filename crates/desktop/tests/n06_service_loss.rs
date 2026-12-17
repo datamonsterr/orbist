@@ -360,3 +360,141 @@ fn a_write_given_up_on_keeps_its_words_until_retried_or_discarded(cx: &mut TestA
     common::click(cx, "Discard");
     assert!(!common::seen(cx, again));
 }
+
+#[allow(clippy::too_many_arguments)]
+fn moved_proxy(
+    mut from: UnixStream,
+    to: &Path,
+    moved: &AtomicBool,
+    stop: &AtomicBool,
+    views: &std::sync::atomic::AtomicUsize,
+) {
+    let mut length = [0; 4];
+    if from.read_exact(&mut length).is_err() {
+        return;
+    }
+    let size = usize::try_from(u32::from_be_bytes(length)).expect("a length");
+    let mut frame = vec![0; size];
+    if from.read_exact(&mut frame).is_err() {
+        return;
+    }
+    let Ok(request) = serde_json::from_slice::<orbist_protocol::LocalRequest>(&frame) else {
+        return;
+    };
+    if request == orbist_protocol::LocalRequest::Watch {
+        while !moved.load(Ordering::SeqCst) && !stop.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        return;
+    }
+    if moved.load(Ordering::SeqCst) {
+        if request == orbist_protocol::LocalRequest::View {
+            views.fetch_add(1, Ordering::SeqCst);
+        }
+        let reply = orbist_protocol::LocalReply::Refused {
+            reason: "not leader, current coordinator is studio".to_owned(),
+        };
+        let encoded = serde_json::to_vec(&reply).expect("encoded reply");
+        let out_len = u32::try_from(encoded.len()).expect("reply length");
+        from.write_all(&out_len.to_be_bytes()).ok();
+        from.write_all(&encoded).ok();
+        return;
+    }
+    let Ok(mut upstream) = UnixStream::connect(to) else {
+        return;
+    };
+    upstream.write_all(&length).expect("a length");
+    upstream.write_all(&frame).expect("a request");
+    std::io::copy(&mut upstream, &mut from).ok();
+}
+
+#[gpui::test]
+fn a_moved_home_shows_successor_offers_reconnect_and_backs_off(cx: &mut TestAppContext) {
+    use std::sync::atomic::AtomicUsize;
+
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let studio_root = folder.path().join("studio");
+    let _served = common::served::Served::new(&studio_root, Programs::none());
+    let studio_dir = studio_root.join("home");
+    let old_dir = folder.path().join("old");
+    std::fs::create_dir_all(&old_dir).expect("an old home folder");
+    let listener = UnixListener::bind(old_dir.join("local.sock")).expect("a socket");
+    listener.set_nonblocking(true).expect("nonblocking");
+
+    let moved = Arc::new(AtomicBool::new(false));
+    let follow = Arc::new(AtomicBool::new(false));
+    let stop = Arc::new(AtomicBool::new(false));
+    let views = Arc::new(AtomicUsize::new(0));
+
+    let moved_srv = Arc::clone(&moved);
+    let stop_srv = Arc::clone(&stop);
+    let views_srv = Arc::clone(&views);
+    let upstream = studio_dir.join("local.sock");
+    let server = std::thread::spawn(move || {
+        while !stop_srv.load(Ordering::SeqCst) {
+            match listener.accept() {
+                Ok((stream, _)) => {
+                    let (upstream, moved, stop, views) = (
+                        upstream.clone(),
+                        Arc::clone(&moved_srv),
+                        Arc::clone(&stop_srv),
+                        Arc::clone(&views_srv),
+                    );
+                    std::thread::spawn(move || {
+                        moved_proxy(stream, &upstream, &moved, &stop, &views);
+                    });
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Err(_) => break,
+            }
+        }
+    });
+
+    let data = data(folder.path());
+    let follow_start = Arc::clone(&follow);
+    let home = Home::supervised(
+        &data,
+        Box::new(move || {
+            let directory = if follow_start.load(Ordering::SeqCst) {
+                studio_dir.clone()
+            } else {
+                old_dir.clone()
+            };
+            Ok(service::Found {
+                directory,
+                fallback: None,
+                remote: false,
+            })
+        }),
+    )
+    .expect("a client");
+    home.settle();
+    let (shell, cx) = window(cx, &home);
+    assert!(!common::seen(cx, STOPPED));
+
+    moved.store(true, Ordering::SeqCst);
+    until(&shell, cx, |cx| common::seen(cx, "Home moved to studio"));
+    common::assert_seen(cx, &["Home moved to studio", "Reconnect"]);
+    assert!(!common::seen(cx, STOPPED));
+
+    let before = views.load(Ordering::SeqCst);
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(
+        views.load(Ordering::SeqCst),
+        before,
+        "moved home must back off instead of polling View in a tight loop"
+    );
+
+    follow.store(true, Ordering::SeqCst);
+    common::click(cx, "Reconnect");
+    until(&shell, cx, |cx| !common::seen(cx, "Home moved to studio"));
+    assert!(!common::seen(cx, "Connect to your other computer"));
+    assert!(!common::seen(cx, STOPPED));
+
+    stop.store(true, Ordering::SeqCst);
+    drop(shell);
+    drop(home);
+    server.join().ok();
+}

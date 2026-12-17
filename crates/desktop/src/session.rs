@@ -9,6 +9,7 @@ pub enum Overlay {
     Search,
     Settings,
     TaskDetail(String),
+    Connect,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, strum_macros::AsRefStr)]

@@ -252,6 +252,7 @@ pub struct StoreRecovery {
 pub struct ServiceNotice {
     pub text: String,
     pub retry: bool,
+    pub reconnect: bool,
     pub pauses: Vec<String>,
 }
 
@@ -381,6 +382,11 @@ pub trait Workspace {
 
     fn service(&self) -> Option<ServiceNotice> {
         None
+    }
+
+    fn connected(&self) -> bool {
+        orbist_trace::skip!("Fixture workspaces are always treated as connected");
+        true
     }
 
     fn store_recovery(&self) -> Option<StoreRecovery> {

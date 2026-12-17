@@ -1432,3 +1432,6 @@ _version: 1
 "Check secret": "Check secret"
 "Confirm export": "Confirm export"
 "Secret check passed": "Secret check passed"
+"Home moved to {name}": "Home moved to {name}"
+"Home moved": "Home moved"
+"Reconnect": "Reconnect"

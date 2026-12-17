@@ -129,7 +129,6 @@ pub enum Intent {
     RemoveIntegration(String),
     CopySecret(String),
     SaveSecret,
-    AddSecret(String, String),
     CheckKeyring,
     DeleteHistory,
     ExportHistory,
@@ -215,7 +214,6 @@ pub struct UsageView {
 
 impl PageState {
     pub(crate) fn open(&mut self, tab: SettingsTab, sources: &dyn SettingsSources) {
-        orbist_trace::skip!("Reset transient settings confirmations on navigation");
         self.history_confirmation = None;
         self.custom_endpoint = false;
         self.vault_notice = None;
@@ -343,7 +341,6 @@ fn command(intent: &Intent, sources: &dyn SettingsSources) {
         Intent::SetAction(name, action, on) => sources.set_action(name, action, *on),
         Intent::CheckIntegration(name) => sources.check_integration(name),
         Intent::RemoveIntegration(name) => sources.remove_integration(name),
-        Intent::AddSecret(name, value) => sources.add_secret(name, value),
         Intent::CheckKeyring => sources.check_keyring(),
 
         Intent::Pause(name, paused) => sources.set_paused(name, *paused),
@@ -505,7 +502,6 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         }
         Intent::Refresh => sources.refresh_accounts(),
         Intent::CustomEndpoint => state.custom_endpoint = !state.custom_endpoint,
-        Intent::ConnectEndpoint => {}
         Intent::ReviewHistory(export) => state.history_confirmation = Some(*export),
         Intent::DeleteHistory => {
             if state.history_confirmation.take() == Some(false) {
@@ -535,7 +531,6 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         | Intent::SetAction(..)
         | Intent::CheckIntegration(..)
         | Intent::RemoveIntegration(..)
-        | Intent::AddSecret(..)
         | Intent::CheckKeyring
         | Intent::Pause(..)
         | Intent::CyclePanel(..)
@@ -571,6 +566,7 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         | Intent::PreviewRule(_)
         | Intent::SaveRule(_)
         | Intent::TurnOn(_)
+        | Intent::ConnectEndpoint
         | Intent::CopySecret(_)
         | Intent::ReadCode(..)
         | Intent::RenameDevice(..)

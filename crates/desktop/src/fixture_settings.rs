@@ -1373,7 +1373,8 @@ impl SecretSource for FixtureSettings {
             }
         }
     }
-    fn add_secret(&self, name: &str, _: &str) {
+    fn add_secret(&self, name: &str, _: &str) -> Result<(), String> {
+        orbist_trace::skip!("Preview saves only the display name");
         let mut board = self.secrets.borrow_mut();
         if board.secrets.iter().all(|secret| secret.name != name) {
             board.secrets.push(Secret {
@@ -1382,6 +1383,7 @@ impl SecretSource for FixtureSettings {
                 protected: false,
             });
         }
+        Ok(())
     }
     fn secret_value(&self, name: &str) -> Option<String> {
         self.secrets

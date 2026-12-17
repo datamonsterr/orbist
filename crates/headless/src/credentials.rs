@@ -1,3 +1,4 @@
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use orbist_engine::{
     desktop,
     execution::{Custodian, Endpoint, EndpointProfile, TaskVault, Vault, open_reviewed},
@@ -49,7 +50,10 @@ pub(crate) fn endpoint(
         return Err("Use a base URL without credentials or query parameters".into());
     }
     let profile = EndpointProfile::at("Custom API", base).map_err(|e| e.to_string())?;
-    let name = format!("api-{:x}", Sha256::digest(base.as_bytes()));
+    let name = format!(
+        "api-{}",
+        URL_SAFE_NO_PAD.encode(Sha256::digest(base.as_bytes()))
+    );
     let vault = Arc::new(TaskVault::new(data, "Custom API · GET models"));
     let supplied = !key.is_empty();
     let secret = if supplied {
@@ -87,7 +91,9 @@ pub(crate) fn store(
     orbist_trace::event!("vault.store");
     if name.is_empty()
         || name.starts_with("api-")
-        || name == value
+        || name.len() > 120
+        || value.trim().is_empty()
+        || name.contains(&value)
         || !name
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))

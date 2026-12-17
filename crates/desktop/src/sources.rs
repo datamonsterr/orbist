@@ -420,7 +420,7 @@ pub struct SecretBoard {
 pub trait SecretSource {
     fn secrets(&self) -> SecretBoard;
     fn end_access(&self, name: &str);
-    fn add_secret(&self, name: &str, value: &str);
+    fn add_secret(&self, name: &str, value: &str) -> Result<(), String>;
     fn secret_value(&self, name: &str) -> Option<String>;
     fn check_keyring(&self);
     fn delete_history(&self);

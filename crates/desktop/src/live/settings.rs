@@ -1690,7 +1690,7 @@ impl SecretSource for Home {
                 .into_iter()
                 .rev()
             {
-                let age = (now_millis() / 86_400_000).saturating_sub(read.seconds / 86400);
+                let age = (now_millis() / 86_400_000).saturating_sub(read.seconds / 86_400);
                 if let Ok(day) = usize::try_from(age)
                     && let Some(count) = reads.iter_mut().rev().nth(day)
                 {
@@ -1722,28 +1722,27 @@ impl SecretSource for Home {
             "remove the secret",
         );
     }
-    fn add_secret(&self, name: &str, value: &str) {
+    fn add_secret(&self, name: &str, value: &str) -> Result<(), String> {
         orbist_trace::skip!("Direct credential submission bypasses the outbox");
-        report(
-            self.credential(LocalRequest::StoreCredential {
-                name: name.into(),
-                value: orbist_protocol::Credential(value.into()),
-            }),
-            "keep the secret",
-        );
+        let result = self.credential(LocalRequest::StoreCredential {
+            name: name.into(),
+            value: orbist_protocol::Credential(value.into()),
+        });
         self.check_keyring();
+        result
     }
     fn secret_value(&self, name: &str) -> Option<String> {
         orbist_trace::skip!("Explicit local clipboard disclosure");
         if name.starts_with("api-") {
             return None;
         }
-        self.task_vault()?
-            .load(name)
-            .ok()??
-            .expose_secret()
-            .to_owned()
-            .into()
+        Some(
+            self.task_vault()?
+                .load(name)
+                .ok()??
+                .expose_secret()
+                .to_owned(),
+        )
     }
     fn check_keyring(&self) {
         orbist_trace::skip!("Refresh only local keyring availability");

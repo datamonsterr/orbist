@@ -249,7 +249,9 @@ fn settings_pages_show_what_the_engine_holds(cx: &mut TestAppContext) {
         )
         .expect("a rule");
     });
-    first.add_secret("DEPLOY_KEY", "sk-never-stored");
+    first
+        .add_secret("DEPLOY_KEY", "sk-never-stored")
+        .expect("store credential");
     first.settle();
 
     let integration = first.integrations().remove(0);

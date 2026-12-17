@@ -1,4 +1,4 @@
-use super::{DeviceVault, Keyring, Store, Vault, VaultError, unavailable};
+use super::{DeviceVault, Store, Vault, VaultError, unavailable};
 use secrecy::SecretString;
 use std::{path::Path, time::SystemTime};
 
@@ -38,7 +38,11 @@ impl TaskVault {
     #[must_use]
     pub fn status(&self) -> (&'static str, bool) {
         orbist_trace::skip!("Credential store availability is local settings data");
-        match Keyring.load(&self.device.entry("desktop-probe")) {
+        match self
+            .device
+            .keyring
+            .load(&self.device.entry("settings-probe"))
+        {
             Ok(_) => ("System keyring", true),
             Err(error) if cfg!(unix) && error.0 == super::OFFLINE => {
                 ("Secret Service unavailable · sealed device vault", true)
@@ -60,7 +64,7 @@ impl TaskVault {
     pub fn export(&self) -> Result<std::path::PathBuf, VaultError> {
         orbist_trace::event!("vault.history_export");
         let store = Store::open(&self.device.folder)?;
-        let name = "access-history.json";
+        let name = ".access-history.json";
         store.write(
             name,
             &serde_json::to_vec_pretty(&reads(&store)?).map_err(unavailable)?,
@@ -101,5 +105,35 @@ impl Vault for TaskVault {
             store.write(HISTORY, &bytes)?;
         }
         Ok(value)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::execution::vault::tests::Memory;
+    use std::sync::{Arc, atomic::Ordering};
+
+    #[test]
+    fn keyring_recovery_and_reads_are_scoped_to_this_device() {
+        let data = tempfile::tempdir().unwrap();
+        let ring = Arc::new(Memory::default());
+        let vault = TaskVault {
+            device: DeviceVault::with_keyring(data.path(), Box::new(ring.clone())),
+            scope: "test task",
+        };
+        ring.fail.store(true, Ordering::SeqCst);
+        assert!(!vault.status().1);
+        ring.fail.store(false, Ordering::SeqCst);
+        assert_eq!(vault.status(), ("System keyring", true));
+        vault
+            .store("KEY", &SecretString::from("planted-value"))
+            .unwrap();
+        assert!(vault.history().unwrap().is_empty());
+        assert!(vault.load("KEY").unwrap().is_some());
+        let log = std::fs::read_to_string(vault.export().unwrap()).unwrap();
+        assert!(log.contains("test task") && !log.contains("planted-value"));
+        vault.clear().unwrap();
+        assert!(vault.history().unwrap().is_empty());
     }
 }

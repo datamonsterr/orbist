@@ -210,7 +210,8 @@ impl Shell {
                 for field in [&self.forms.secret_name, &self.forms.secret_value] {
                     field.update(cx, |input, cx| input.set_value("", window, cx));
                 }
-                Some(Intent::AddSecret(name, value))
+                self.pages.settings_error = self.sources().add_secret(&name, &value).err();
+                None
             }
             Intent::CopySecret(name) => {
                 if let Some(value) = self.sources().secret_value(name) {

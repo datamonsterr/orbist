@@ -2312,8 +2312,9 @@ fn re_elected_home_publishes_only_through_a_service_started_for_its_new_term() {
 
 #[tokio::test]
 async fn pin_and_unpin_notes_persist_across_restart_and_sync_to_phone() {
-    let bench = Bench::start(None);
-    let mut phone = bench.pair().await;
+    let home = Home::start(None);
+    let handset = Handset::new("phone");
+    let mut phone = handset.joined(&home).await;
     let note = orbist_protocol::PinnedNoteView {
         id: "note-t1".into(),
         task: "t1".into(),
@@ -2325,17 +2326,16 @@ async fn pin_and_unpin_notes_persist_across_restart_and_sync_to_phone() {
         pr: Some("#42".into()),
     };
     assert_eq!(
-        bench
-            .local(LocalRequest::PinNote { note: note.clone() })
+        home.local(LocalRequest::PinNote { note: note.clone() })
             .await,
         LocalReply::Done
     );
     let synced = phone.until(|view| view.pinned_notes.contains(&note)).await;
     assert_eq!(synced.pinned_notes, vec![note.clone()]);
 
-    let state = bench.state();
+    let state = home.state();
     drop(phone);
-    drop(bench.service);
+    drop(home.service);
     let restarted = Embedded::start(&state, Programs::none()).unwrap();
     let LocalReply::View(local_after) = call(&state, &LocalRequest::View).await.unwrap() else {
         panic!("expected view after restart");

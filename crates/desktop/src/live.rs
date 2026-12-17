@@ -1073,16 +1073,13 @@ impl Workspace for LiveWorkspace {
 
     fn pinned_notes(&self, mate: &str) -> Vec<orbist_protocol::PinnedNoteView> {
         orbist_trace::skip!("Read-only projection of persisted pinned notes for a mate");
-        self.shown
-            .as_ref()
-            .map(|view| {
-                view.pinned_notes
-                    .iter()
-                    .filter(|note| note.mate == mate)
-                    .cloned()
-                    .collect()
-            })
-            .unwrap_or_default()
+        self.shown.as_ref().map_or_else(Vec::new, |view| {
+            view.pinned_notes
+                .iter()
+                .filter(|note| note.mate == mate)
+                .cloned()
+                .collect()
+        })
     }
 
     fn pin_note(&self, note: orbist_protocol::PinnedNoteView) -> Result<(), String> {

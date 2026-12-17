@@ -1233,10 +1233,10 @@ impl Shell {
                 self.focus_reply(window, cx);
             }
         } else if self.deck.act(&card, action) {
-            if chosen.label == "Pin to canvas" || chosen.label == "Dismiss" {
-                if let Some(task) = &card.task {
-                    self.left_canvas.insert(task.clone());
-                }
+            if matches!(chosen.label.as_str(), "Pin to canvas" | "Dismiss")
+                && let Some(task) = &card.task
+            {
+                self.left_canvas.insert(task.clone());
             }
             self.record(&card);
             self.refresh(window, cx);

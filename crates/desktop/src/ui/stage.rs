@@ -212,6 +212,28 @@ fn mark(provider: Provider, broken: bool, size: f32, color: Hsla) -> AnyElement 
         .into_any_element()
 }
 
+fn needs_you_badge(key: &str, diameter: f32) -> AnyElement {
+    orbist_trace::skip!("Pure canvas badge for a waiting crewmate");
+    control(
+        gpui::SharedString::from(format!("needs-you-{key}")),
+        Role::Label,
+        tr!("Needs you").to_owned(),
+    )
+    .absolute()
+    .top(px(diameter + 4.0))
+    .left(px(-14.0))
+    .px(px(6.0))
+    .py(px(1.5))
+    .rounded(px(999.0))
+    .bg(theme::raised())
+    .border_1()
+    .border_color(theme::accent())
+    .text_size(size_of(10.0))
+    .text_color(theme::accent())
+    .child(tr!("Needs you"))
+    .into_any_element()
+}
+
 fn pod(scene: &Scene, crew: &Crewmate, placed: &Placement, elapsed: f32) -> AnyElement {
     orbist_trace::skip!("Pure canvas pod rendering");
     let diameter = placed.diameter;
@@ -301,25 +323,7 @@ fn pod(scene: &Scene, crew: &Crewmate, placed: &Placement, elapsed: f32) -> AnyE
             .border_1()
             .border_color(theme::accent_glow())
     }))
-    .children((placed.state == CrewState::Asking).then(|| {
-        control(
-            gpui::SharedString::from(format!("needs-you-{}", crew.key)),
-            Role::Label,
-            tr!("Needs you").to_owned(),
-        )
-        .absolute()
-        .top(px(diameter + 4.0))
-        .left(px(-14.0))
-        .px(px(6.0))
-        .py(px(1.5))
-        .rounded(px(999.0))
-        .bg(theme::raised())
-        .border_1()
-        .border_color(theme::accent())
-        .text_size(size_of(10.0))
-        .text_color(theme::accent())
-        .child(tr!("Needs you"))
-    }))
+    .children((placed.state == CrewState::Asking).then(|| needs_you_badge(&crew.key, diameter)))
     .into_any_element_with(change, placed, top)
 }
 

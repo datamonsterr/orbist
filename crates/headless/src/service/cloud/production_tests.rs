@@ -1089,7 +1089,7 @@ fn new_computer_unlocks_account_workspace_while_isolated_stays_locked() {
     let default_ws = Id::new(2).unwrap();
     let isolated_ws = Id::new(3).unwrap();
     let isolated_key = PrivateKey::generate();
-    let isolated_kit = super::vault::Vault::encode_kit(&isolated_key.offline_kit());
+    let isolated_kit = Runtime::encode_kit(&isolated_key.offline_kit());
 
     let account_req = runtime.request_kit_export().unwrap();
     let account_secret = runtime
@@ -1099,7 +1099,7 @@ fn new_computer_unlocks_account_workspace_while_isolated_stays_locked() {
         )
         .unwrap();
     let account_key = PrivateKey::from_vault(&account_secret[..]).unwrap();
-    let account_kit = super::vault::Vault::encode_kit(&account_secret);
+    let account_kit = Runtime::encode_kit(&account_secret);
 
     let make_locked = |ws: Id, owner_key: &PrivateKey, name: &str| {
         let custody = cloud::Custody::new(ws, owner_key.public());

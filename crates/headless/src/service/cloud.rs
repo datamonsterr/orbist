@@ -499,7 +499,7 @@ impl Runtime {
                         kept_offline: export.kept_offline,
                     },
                 )?;
-                return Ok(Reply::AccountKit(vault::Vault::encode_kit(&kit).to_string()));
+                return Ok(Reply::AccountKit(Self::encode_kit(&kit).to_string()));
             }
             Request::PreviewRestore(change) => {
                 if change.version != VERSION {

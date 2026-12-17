@@ -198,6 +198,11 @@ impl Service {
         self.desktops.is_some()
     }
 
+    pub(crate) fn network_mode(&self) -> orbist_cloud::NetworkMode {
+        orbist_trace::skip!("Pure read of the current NetworkMode");
+        self.cloud.network_gate.mode()
+    }
+
     pub(crate) fn network_gate(&self) -> cloud::NetworkGate {
         orbist_trace::skip!("Clones the shared watch handle for NetworkMode listeners");
         self.cloud.network_gate.clone()

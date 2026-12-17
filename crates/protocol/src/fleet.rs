@@ -191,6 +191,8 @@ pub struct View {
     pub waiting_for_copy: bool,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub home_address: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home_device: Option<(NodeKey, String)>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub devices: Vec<DeviceView>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

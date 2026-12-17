@@ -8,13 +8,13 @@ use crate::flows::{
 };
 use crate::sources::{
     Account, AccountChange, Action, Amount, Appearance, AppearanceSource, AutomationSource, Call,
-    Day, Device, DeviceAction, DeviceBoard, DeviceSource, Identity, Integration, IntegrationSource,
-    IntelligenceBoard, IntelligenceSource, Level, Mate, ModelBoard, ModelSlot, ModelSource,
-    ModelSpend, ObserveSource, PanelEntry, PanelSource, PhoneInvite, Process, ProjectChange,
-    ProjectSettings, ProjectSource, REASONING, Rule, RuleChoice, RuleDraft, Runbook, RunbookSource,
-    Secret, SecretBoard, SecretSource, Server, Shortage, SignIn, Standby, System1Config,
-    System1Snapshot, System1Usage, TailscaleState, TaskRoute, TaskSpend, Tone, Trace, Turn,
-    UsageBoard, UsageSource, WorkShare, cycle_panel, default_panels, move_panel,
+    CostKind, Day, Device, DeviceAction, DeviceBoard, DeviceSource, Identity, Integration,
+    IntegrationSource, IntelligenceBoard, IntelligenceSource, Level, Mate, ModelBoard, ModelSlot,
+    ModelSource, ModelSpend, ObserveSource, PanelEntry, PanelSource, PhoneInvite, Process,
+    ProjectChange, ProjectSettings, ProjectSource, REASONING, Rule, RuleChoice, RuleDraft, Runbook,
+    RunbookSource, Secret, SecretBoard, SecretSource, Server, Shortage, SignIn, Standby,
+    System1Config, System1Snapshot, System1Usage, TailscaleState, TaskRoute, TaskSpend, Tone,
+    Trace, Turn, UsageBoard, UsageSource, WorkShare, cycle_panel, default_panels, move_panel,
 };
 
 pub struct FixtureSettings {
@@ -139,7 +139,19 @@ fn computers() -> Vec<Device> {
     vec![desktop, studio, server, laptop, phone]
 }
 
+fn refusal_rows(refusals: &[Constraint]) -> Vec<(String, String)> {
+    orbist_trace::skip!("Builds sample device explanations");
+    refusals
+        .iter()
+        .map(|constraint| {
+            let (name, reason) = constraint.refusal();
+            (name.to_owned(), reason.to_owned())
+        })
+        .collect()
+}
+
 fn devices() -> DeviceBoard {
+    orbist_trace::skip!("Builds sample devices");
     orbist_trace::skip!("Fixture data for previews");
     let mut configuration = Configuration::machine_default("Studio");
     configuration.override_in_project("Harness", "codex");
@@ -161,7 +173,7 @@ fn devices() -> DeviceBoard {
         configuration,
         enrollment: None,
         moving: Some(("home-server".to_owned(), 60)),
-        refusals: vec![Constraint::Availability, Constraint::Quota],
+        refusals: refusal_rows(&[Constraint::Availability, Constraint::Quota]),
         mates: vec![
             mate("Studio first mate", "this computer", true, "Leave"),
             mate("Home first mate", "home-server", false, "Take over"),
@@ -524,7 +536,8 @@ fn feedback() -> Feedback {
 
 impl FixtureSettings {
     pub fn set_refusals(&self, refusals: &[Constraint]) {
-        refusals.clone_into(&mut self.devices.borrow_mut().refusals);
+        orbist_trace::skip!("Sets example refusal messages");
+        self.devices.borrow_mut().refusals = refusal_rows(refusals);
     }
 }
 
@@ -1120,9 +1133,11 @@ impl ModelSource for FixtureSettings {
 const WORKS: [&str; 4] = ["All", "First mate", "orbist", "docs-site"];
 
 fn amount(tokens: &str, cost: &str) -> Amount {
+    orbist_trace::skip!("Fixture helper constructing sample estimated usage amounts");
     Amount {
         tokens: tokens.to_owned(),
         cost: cost.to_owned(),
+        cost_kind: CostKind::Estimated,
     }
 }
 
@@ -1457,8 +1472,12 @@ fn intelligence() -> IntelligenceBoard {
             provider: provider.to_owned(),
             name: name.to_owned(),
             plan: plan.to_owned(),
-            used,
-            expected,
+            method: "Subscription".into(),
+            version: "2".into(),
+            holder: machines.first().map(|s| (*s).to_owned()),
+            first_mate: false,
+            used: Some(used),
+            expected: Some(expected),
             reset: reset.map(str::to_owned),
             machines: owned(machines),
             active: false,
@@ -1531,6 +1550,10 @@ fn intelligence() -> IntelligenceBoard {
         remote: false,
         starting: None,
         sign_ins: Vec::new(),
+        provider_modes: accounts
+            .iter()
+            .map(|a| (a.provider.clone(), false))
+            .collect(),
         accounts,
         as_of: "09:40".to_owned(),
         mate_model: "claude-sonnet-5-5".to_owned(),
@@ -1632,6 +1655,13 @@ impl IntelligenceSource for FixtureSettings {
     }
     fn intelligence(&self) -> IntelligenceBoard {
         self.intelligence.borrow().clone()
+    }
+    fn set_provider_mode(&self, provider: &str, one_active: bool) {
+        orbist_trace::skip!("Updates the sample provider control");
+        self.intelligence
+            .borrow_mut()
+            .provider_modes
+            .insert(provider.to_owned(), one_active);
     }
     fn refresh_accounts(&self) {
         orbist_trace::skip!("Refresh delivers the fixture sign-in view");

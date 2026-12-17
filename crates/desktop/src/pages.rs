@@ -98,6 +98,8 @@ pub enum Intent {
     Revoke,
     RetryMove,
     Device(String, DeviceAction),
+    RenameDevice(String, gpui::Entity<gpui_component::input::InputState>),
+    AddressDevice(String, gpui::Entity<gpui_component::input::InputState>),
     EndConnection(String),
     RoutingMode(usize),
     Menu(String),
@@ -480,7 +482,7 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         | Intent::ShowCommand(..)
         | Intent::ShowActions(..) => view(intent, state),
         Intent::RetryMove => sources.retry_move(),
-        Intent::Device(name, action) => sources.device_action(name, *action),
+        Intent::Device(name, action) => sources.device_action(name, action.clone()),
         Intent::EndConnection(address) => sources.end_connection(address),
         Intent::Refresh => sources.refresh_accounts(),
         Intent::SignIn(op) => state.settings_error = sources.account_sign_in(op.clone()).err(),
@@ -533,6 +535,8 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         | Intent::TurnOn(_)
         | Intent::CopySecret(_)
         | Intent::ReadCode(..)
+        | Intent::RenameDevice(..)
+        | Intent::AddressDevice(..)
         | Intent::OpenSignInUrl(_)
         | Intent::CopySignIn(_)
         | Intent::CopyInvite(_)

@@ -78,6 +78,7 @@ pub struct Election {
     pub deposed: String,
     pub votes: Vec<String>,
     pub won: bool,
+    pub stale: bool,
 }
 
 impl Replica {
@@ -239,6 +240,7 @@ impl Replica {
             deposed,
             votes,
             won: self.node.authority().is_some(),
+            stale: behind,
         });
         let Some(generation) = self.node.authority() else {
             return Err(ReplicaError::Blocked(if behind {
@@ -435,6 +437,70 @@ impl Replica {
             (self.confirmed_ms != 0).then_some(self.confirmed_ms),
             waiting,
         )
+    }
+
+    #[must_use]
+    pub fn standby_status(&self) -> orbist_protocol::fleet::StandbyView {
+        orbist_trace::skip!("Read-only standby readiness projection for the Devices board");
+        let topology = self.node.topology();
+        let active = if self.node.authority().is_some() {
+            self.node.id().to_owned()
+        } else if !self.node.redirect().is_empty() {
+            self.node.redirect().to_owned()
+        } else {
+            self.node.leader().to_owned()
+        };
+        let tip = self.node.position().1;
+        let other = topology
+            .data_voters
+            .iter()
+            .find(|voter| voter.as_str() != self.node.id());
+        let (standby, standby_behind) = if self.node.authority().is_some() {
+            let mut lagging: Option<(String, u64)> = None;
+            for voter in &topology.data_voters {
+                if voter == self.node.id() {
+                    continue;
+                }
+                let behind = tip.saturating_sub(self.node.matched(voter));
+                if lagging.as_ref().is_none_or(|(_, best)| behind > *best) {
+                    lagging = Some((voter.clone(), behind));
+                }
+            }
+            match lagging {
+                Some((name, behind)) => (Some(name), behind),
+                None => (None, 0),
+            }
+        } else {
+            let behind = self.node.behind();
+            let name = if behind > 0 {
+                Some(self.node.id().to_owned())
+            } else {
+                other.cloned()
+            };
+            (name, behind)
+        };
+        let voters = topology.data_voters.len() + usize::from(topology.witness.is_some());
+        let required = voters / 2 + 1;
+        let election = self
+            .election
+            .as_ref()
+            .map(|e| orbist_protocol::fleet::ElectionView {
+                deposed: e.deposed.clone(),
+                votes: e.votes.clone(),
+                won: e.won,
+                required,
+                stale: e.stale,
+            });
+        orbist_protocol::fleet::StandbyView {
+            active,
+            commit_index: self.node.commit(),
+            last_confirmed_ms: (self.confirmed_ms != 0).then_some(self.confirmed_ms),
+            standby,
+            standby_behind,
+            witness: topology.witness.clone(),
+            election,
+            contested: self.node.contested(),
+        }
     }
 
     fn persist(&mut self, applied: u64) -> Result<(), ReplicaError> {

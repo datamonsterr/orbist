@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 
+pub const DEVICE_RESTART: &str = "device-restart";
 pub const DEVICE_CONTROL: &str = "device-control";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

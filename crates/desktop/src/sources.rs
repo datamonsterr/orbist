@@ -115,6 +115,7 @@ pub struct Device {
     pub phone: bool,
     pub restricted: bool,
     pub progress: Option<u8>,
+    pub control_unavailable: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -125,10 +126,12 @@ pub struct Mate {
     pub action: String,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DeviceAction {
     Update,
     Restart,
+    Rename(String),
+    ChangeAddress(String),
     Remove,
 }
 

@@ -209,6 +209,22 @@ pub enum LocalRequest {
     Revoke {
         node: String,
     },
+    DeviceUpdate {
+        node: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        version: Option<String>,
+    },
+    DeviceRestart {
+        node: String,
+    },
+    RenameDevice {
+        node: String,
+        name: String,
+    },
+    ChangeDeviceAddress {
+        node: String,
+        address: String,
+    },
     SaveSecret {
         name: String,
         use_note: String,

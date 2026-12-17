@@ -6,7 +6,10 @@ use orbist_engine::{
     execution, work,
 };
 use orbist_fleet::Coordinator;
-use orbist_protocol::{AccountAction, LocalReply, LocalRequest, NodeKey, ProjectEdit, RuleEdit};
+use orbist_protocol::{
+    AccountAction, DEVICE_CONTROL, DeviceControl, LocalReply, LocalRequest, NodeKey, ProjectEdit,
+    RuleEdit,
+};
 use orbist_store::{Confirmation, Scope};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -231,6 +234,46 @@ fn data_request(home: &mut Coordinator, request: &LocalRequest) -> Option<LocalR
     }
 }
 
+fn device_control(home: &mut Coordinator, target: &str, action: DeviceControl) -> Outcome {
+    let Some(node) = desktop::fleet::resolve_member(home, target) else {
+        orbist_trace::event!("device.control_refused", "reason": "not_found");
+        return Err(format!("No such device: {target}"));
+    };
+    let capabilities = home.capabilities(&node);
+    if !capabilities.contains(DEVICE_CONTROL)
+        || (action == DeviceControl::Restart
+            && !capabilities.contains(orbist_protocol::DEVICE_RESTART))
+    {
+        orbist_trace::event!("device.control_refused", "reason": "unsupported");
+        return Err("This peer does not support remote update or restart.".to_owned());
+    }
+    home.order_control(&node, action).map(drop).map_err(text)?;
+    orbist_trace::event!("device.control_ordered");
+    Ok(())
+}
+
+fn rename_device(home: &mut Coordinator, target: &str, name: &str) -> Outcome {
+    let Some(node) = desktop::fleet::resolve_member(home, target) else {
+        orbist_trace::event!("device.rename_refused", "reason": "not_found");
+        return Err(format!("No such device: {target}"));
+    };
+    home.rename_member(&node, name)
+        .map_err(|refusal| format!("{refusal:?}"))?;
+    orbist_trace::event!("device.renamed");
+    Ok(())
+}
+
+fn change_device_address(home: &mut Coordinator, target: &str, address: &str) -> Outcome {
+    let Some(node) = desktop::fleet::resolve_member(home, target) else {
+        orbist_trace::event!("device.address_refused", "reason": "not_found");
+        return Err(format!("No such device: {target}"));
+    };
+    home.set_member_address(&node, address)
+        .map_err(|refusal| format!("{refusal:?}"))?;
+    orbist_trace::event!("device.address_changed");
+    Ok(())
+}
+
 pub(crate) fn answer(
     home: &mut Coordinator,
     data: &std::path::Path,
@@ -285,9 +328,19 @@ pub(crate) fn answer(
             task,
             notice,
         } => follow(home, target, &task, &notice),
-        LocalRequest::Revoke { node } => home
-            .revoke(&NodeKey(node))
-            .map_err(|refusal| format!("{refusal:?}")),
+        LocalRequest::Revoke { node } => {
+            let key = desktop::fleet::resolve_member(home, &node).unwrap_or(NodeKey(node));
+            home.revoke(&key).map_err(|refusal| format!("{refusal:?}"))
+        }
+        LocalRequest::DeviceUpdate { node, version } => {
+            let version = version.unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_owned());
+            device_control(home, &node, DeviceControl::Update { version })
+        }
+        LocalRequest::DeviceRestart { node } => device_control(home, &node, DeviceControl::Restart),
+        LocalRequest::RenameDevice { node, name } => rename_device(home, &node, &name),
+        LocalRequest::ChangeDeviceAddress { node, address } => {
+            change_device_address(home, &node, &address)
+        }
         LocalRequest::SaveSecret { name, use_note } => desktop::save_secret(
             home,
             &desktop::Secret {

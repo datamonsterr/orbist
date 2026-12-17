@@ -121,6 +121,8 @@ fn projects_keep_their_settings_beside_the_registration() {
         rigor: 2,
         cost_limit: 1,
         appearance: Some([1, 4]),
+        cap: Some(42),
+        grants: vec!["check".into()],
     };
     save_project(&mut engine, id, &settings).unwrap();
     drop(engine);

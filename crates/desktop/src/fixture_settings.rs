@@ -78,6 +78,9 @@ fn project(
         rigor: 1,
         appearance: [0, 0],
         cost_limit: 0,
+        cap: None,
+        grants: Vec::new(),
+        batch: Vec::new(),
         id,
         accounts: 2,
         remote: repositories.first().map_or_else(String::new, |repository| {
@@ -747,6 +750,16 @@ impl ProjectSource for FixtureSettings {
         match change {
             ProjectChange::Rename(name) => settings.project.rename(name),
             ProjectChange::Tag(tag) => settings.project.tag(tag),
+            ProjectChange::Cap(cap) => {
+                settings.cap = Some(*cap);
+                settings.cost_limit = 1;
+            }
+            ProjectChange::Grant(action, on) => {
+                settings.grants.retain(|a| a != action);
+                if *on {
+                    settings.grants.push(action.clone());
+                }
+            }
             ProjectChange::Rigor(rigor) => settings.rigor = *rigor,
             ProjectChange::CostLimit(limit) => settings.cost_limit = *limit,
             ProjectChange::Remove => {}

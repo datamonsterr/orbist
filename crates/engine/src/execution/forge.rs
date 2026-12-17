@@ -1,3 +1,4 @@
+pub mod live;
 use orbist_domain::tasks::TaskId;
 use orbist_fleet::{Coordinator, Durable, ReplicaError};
 use orbist_policy::Operation;
@@ -61,7 +62,11 @@ pub fn connect_forge(
             return Err(SignInError::Failed(scrubber.text(&reason)));
         }
     };
-    journal.record(&[journal::put(IDENTITY.to_owned(), &identity)?])?;
+    orbist_trace::event!("forge.connected","method":method);
+    journal.record(&[
+        journal::put(IDENTITY.to_owned(), &identity)?,
+        journal::put("forge/method".into(), &method)?,
+    ])?;
     Ok(identity)
 }
 
@@ -143,4 +148,9 @@ fn hold_delivery(
     }
     gate::await_reconciliation(journal, id)?;
     Err(ForgeError::Held)
+}
+
+pub fn method(home: &Coordinator) -> Result<Option<ForgeMethod>, ReplicaError> {
+    orbist_trace::skip!("Credential source lookup contains no credentials");
+    journal::get(home, "forge/method")
 }

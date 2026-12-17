@@ -343,6 +343,7 @@ fn moves(home: &Coordinator) -> Result<Vec<PhoneMove>, ReplicaError> {
 }
 
 fn narrowed(view: LocalView, moves: Vec<PhoneMove>, project: Option<&str>) -> PhoneView {
+    orbist_trace::skip!("Pure read-only projection of LocalView for a phone client");
     let mates: Vec<_> = view
         .mates
         .into_iter()

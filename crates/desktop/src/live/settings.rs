@@ -358,6 +358,9 @@ impl ProjectSource for Home {
     }
 
     fn change_project(&self, project: usize, change: &ProjectChange) {
+        orbist_trace::skip!(
+            "Delegates project edits to edit_project, which sends a traced request"
+        );
         match change {
             ProjectChange::Rename(name) => {
                 self.edit_project(project, ProjectEdit::Name(name.clone()));

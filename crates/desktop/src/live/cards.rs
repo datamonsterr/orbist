@@ -20,7 +20,8 @@ pub(super) fn render(row: &CardView, title: &str, byline: &str) -> Card {
         CardKind::Approval => {
             let mut approval = card(Chip::RequiredAction).action(primary("Allow once"));
             if !matches!(row.risk.as_deref(), Some("secrets" | "network")) {
-                approval = approval.action(secondary("Always for this project", Hotkey::Primary("2")));
+                approval =
+                    approval.action(secondary("Always for this project", Hotkey::Primary("2")));
             }
             approval.action(secondary("Deny", Hotkey::Primary("shift-m")))
         }

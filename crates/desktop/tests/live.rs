@@ -1653,7 +1653,7 @@ fn waiting_task_detail_shows_inline_decision_and_resolves_approval(cx: &mut Test
     first.settle();
     cx.update(|window, cx| {
         shell.update(cx, |shell, cx| {
-            shell.open_overlay(Overlay::Detail("t1".into()), window, cx);
+            shell.open_overlay(Overlay::TaskDetail("t1".into()), window, cx);
         });
     });
     cx.run_until_parked();
@@ -1671,7 +1671,7 @@ fn waiting_task_detail_shows_inline_decision_and_resolves_approval(cx: &mut Test
 
     cx.update(|window, cx| {
         shell.update(cx, |shell, cx| {
-            shell.open_overlay(Overlay::Detail("t2".into()), window, cx);
+            shell.open_overlay(Overlay::TaskDetail("t2".into()), window, cx);
         });
     });
     cx.run_until_parked();

@@ -49,6 +49,7 @@ fn extras_key(id: u64) -> String {
 }
 
 pub fn projects(home: &Coordinator) -> Result<Vec<Project>, ReplicaError> {
+    orbist_trace::skip!("Read-only listing of registered projects and their settings");
     journal::list::<Registered>(home, "registration/")?
         .into_iter()
         .map(|registered| {

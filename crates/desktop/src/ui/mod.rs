@@ -753,8 +753,10 @@ impl Shell {
     pub(crate) fn detail_card(&self, key: &str) -> Option<Card> {
         orbist_trace::skip!("Read-only lookup of a waiting decision card for task detail");
         self.cards().into_iter().find(|card| {
-            matches!(card.chip, crate::card::Chip::RequiredAction | crate::card::Chip::Decision)
-                && (card.id == key || card.task.as_deref() == Some(key))
+            matches!(
+                card.chip,
+                crate::card::Chip::RequiredAction | crate::card::Chip::Decision
+            ) && (card.id == key || card.task.as_deref() == Some(key))
         })
     }
 
@@ -762,7 +764,7 @@ impl Shell {
         orbist_trace::skip!("Read-only lookup of the active card in stack or detail");
         match self.session.overlay() {
             Some(Overlay::Cards) => self.current_card(),
-            Some(Overlay::Detail(key)) => self.detail_card(key),
+            Some(Overlay::TaskDetail(key)) => self.detail_card(key),
             _ => None,
         }
     }
@@ -862,13 +864,9 @@ impl Shell {
                             {
                                 shell.open_overlay(Overlay::Cards, window, cx);
                                 let cards = shell.cards();
-                                let wanted = notice
-                                    .id
-                                    .strip_prefix("done/")
-                                    .unwrap_or(&notice.id);
+                                let wanted = notice.id.strip_prefix("done/").unwrap_or(&notice.id);
                                 if let Some(index) = cards.iter().position(|known| {
-                                    known.id == wanted
-                                        || known.task.as_deref() == Some(wanted)
+                                    known.id == wanted || known.task.as_deref() == Some(wanted)
                                 }) {
                                     shell.select_card(index, window, cx);
                                 }
@@ -1035,6 +1033,7 @@ impl Shell {
     }
 
     fn open_focused(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        orbist_trace::skip!("Dispatches Enter to the focused control or active card");
         if self.session.in_first_run() {
             if self.connects_first_run() {
                 self.connect_home(window, cx);
@@ -1059,7 +1058,7 @@ impl Shell {
             }
         } else if matches!(
             self.session.overlay(),
-            Some(Overlay::Cards | Overlay::Detail(_))
+            Some(Overlay::Cards | Overlay::TaskDetail(_))
         ) {
             self.press(Hotkey::Enter, window, cx);
             return;
@@ -1905,7 +1904,7 @@ impl Shell {
         }
         if !matches!(
             self.session.overlay(),
-            Some(Overlay::Cards | Overlay::Detail(_))
+            Some(Overlay::Cards | Overlay::TaskDetail(_))
         ) {
             return;
         }

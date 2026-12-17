@@ -705,9 +705,11 @@ fn pinned_notes_layer(
                         .text_size(size_of(10.5))
                         .text_color(theme::muted())
                         .child(tr!("Unpin"))
-                        .on_click(cx.listener(move |shell, _, window, cx| {
-                            shell.unpin_note(&note_id, window, cx);
-                        })),
+                        .on_click(cx.listener(
+                            move |shell, _, window, cx| {
+                                shell.unpin_note(&note_id, window, cx);
+                            },
+                        )),
                     ),
             )
             .child(
@@ -716,9 +718,9 @@ fn pinned_notes_layer(
                     .text_color(theme::muted())
                     .child(note.summary.clone()),
             )
-            .children((!meta.is_empty()).then(|| {
-                mono(meta.join(" · "), 10.5).text_color(theme::quiet())
-            }))
+            .children(
+                (!meta.is_empty()).then(|| mono(meta.join(" · "), 10.5).text_color(theme::quiet())),
+            )
     });
     Some(
         div()

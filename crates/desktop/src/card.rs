@@ -356,6 +356,7 @@ pub struct Card {
 impl Card {
     #[must_use]
     pub fn new(id: &str, chip: Chip, title: &str, byline: &str) -> Self {
+        orbist_trace::skip!("Pure in-memory card constructor");
         Self {
             id: id.to_owned(),
             title: title.to_owned(),

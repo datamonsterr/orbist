@@ -137,6 +137,7 @@ fn add_project(home: &mut Coordinator, folder: &str, goal: &str) -> Outcome {
 }
 
 fn edit_project(home: &mut Coordinator, id: u64, edit: ProjectEdit) -> Outcome {
+    orbist_trace::skip!("Service request tracing records EditProject calls");
     let mut saved = desktop::projects(home)
         .map_err(text)?
         .into_iter()

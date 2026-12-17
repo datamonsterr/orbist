@@ -1092,7 +1092,8 @@ impl Workspace for LiveWorkspace {
 
     fn unpin_note(&self, id: &str) -> Result<(), String> {
         orbist_trace::event!("desktop.unpin_note", "id": id);
-        self.home.send(&LocalRequest::UnpinNote { id: id.to_owned() })
+        self.home
+            .send(&LocalRequest::UnpinNote { id: id.to_owned() })
     }
 
     fn activity(&self, mate: &str) -> Vec<Event> {

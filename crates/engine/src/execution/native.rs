@@ -366,7 +366,11 @@ impl NativeLaunch {
         }
         match harness {
             Harness::Claude => {
-                strip_pair(&mut self.arguments, "--permission-mode", "bypassPermissions");
+                strip_pair(
+                    &mut self.arguments,
+                    "--permission-mode",
+                    "bypassPermissions",
+                );
             }
             Harness::Codex => {
                 strip_pair(&mut self.arguments, "-c", "approval_policy=\"never\"");
@@ -379,8 +383,7 @@ impl NativeLaunch {
                     .extend(["-c".to_owned(), "approval_policy=\"on-request\"".to_owned()]);
             }
             Harness::Antigravity => {
-                self.arguments
-                    .retain(|argument| argument != ACP_AUTONOMOUS);
+                self.arguments.retain(|argument| argument != ACP_AUTONOMOUS);
             }
             _ => {}
         }
@@ -571,10 +574,9 @@ fn shell_segments(command: &str) -> Vec<&str> {
     let mut i = 0;
     while i < bytes.len() {
         let sep = match bytes[i] {
-            b';' | b'\n' => Some(1),
             b'&' if bytes.get(i + 1) == Some(&b'&') => Some(2),
             b'|' if bytes.get(i + 1) == Some(&b'|') => Some(2),
-            b'|' => Some(1),
+            b';' | b'\n' | b'|' => Some(1),
             _ => None,
         };
         if let Some(len) = sep {
@@ -605,7 +607,9 @@ fn is_read_only_segment(segment: &str) -> bool {
         return true;
     };
     let rest: Vec<&str> = tokens.collect();
-    if rest.iter().any(|tok| matches!(*tok, "--help" | "-h" | "--version" | "-V"))
+    if rest
+        .iter()
+        .any(|tok| matches!(*tok, "--help" | "-h" | "--version" | "-V"))
         && rest.len() <= 2
     {
         return true;
@@ -697,7 +701,10 @@ fn describe_segment(segment: &str) -> String {
         return "run a command".to_owned();
     };
     let rest: Vec<&str> = tokens.collect();
-    if rest.iter().any(|tok| matches!(*tok, "--help" | "--version")) {
+    if rest
+        .iter()
+        .any(|tok| matches!(*tok, "--help" | "--version"))
+    {
         return format!("read `{}`", segment.trim());
     }
     match cmd {
@@ -767,11 +774,32 @@ pub fn summarize_ask(harness: Option<Harness>, tool: &str, detail: &str) -> AskS
                 parts.join(" and ")
             }
         }
-        "read" => format!("read {}", if trimmed.is_empty() { "a file" } else { trimmed }),
+        "read" => format!(
+            "read {}",
+            if trimmed.is_empty() {
+                "a file"
+            } else {
+                trimmed
+            }
+        ),
         "edit" | "multiedit" | "notebookedit" => {
-            format!("edit {}", if trimmed.is_empty() { "a file" } else { trimmed })
+            format!(
+                "edit {}",
+                if trimmed.is_empty() {
+                    "a file"
+                } else {
+                    trimmed
+                }
+            )
         }
-        "write" => format!("write {}", if trimmed.is_empty() { "a file" } else { trimmed }),
+        "write" => format!(
+            "write {}",
+            if trimmed.is_empty() {
+                "a file"
+            } else {
+                trimmed
+            }
+        ),
         "file change" => {
             if trimmed.is_empty() {
                 "change files".to_owned()
@@ -821,7 +849,10 @@ pub fn claude_ask(message: &Value) -> Option<AskSummary> {
 }
 
 #[must_use]
-pub fn codex_ask(items: &HashMap<String, Value>, message: &Value) -> Option<AskSummary> {
+pub fn codex_ask<S: std::hash::BuildHasher>(
+    items: &HashMap<String, Value, S>,
+    message: &Value,
+) -> Option<AskSummary> {
     orbist_trace::skip!("Pure extraction of a Codex approval request ask");
     let tool = match message["method"].as_str() {
         Some("item/commandExecution/requestApproval") => "command",

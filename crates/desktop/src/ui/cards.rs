@@ -1267,41 +1267,45 @@ fn inline_decision(shell: &Shell, card: &Card, cx: &mut Context<Shell>) -> AnyEl
     orbist_trace::skip!("Renders the inline decision inside the task detail sheet");
     let expanded = shell.command_expanded(&card.id);
     let card_id = card.id.clone();
-    let command_block = card.command.as_ref().filter(|cmd| !cmd.is_empty()).map(|cmd| {
-        let toggle_label = if expanded {
-            tr!("Hide command")
-        } else {
-            tr!("Show command")
-        };
-        let toggle_id = SharedString::from(format!("toggle-cmd-{}", card.id));
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(6.0))
-            .child(
-                button(toggle_id, toggle_label.to_owned())
-                    .h(px(26.0))
-                    .px(px(8.0))
-                    .rounded(px(6.0))
-                    .border_1()
-                    .border_color(theme::hairline())
-                    .text_size(size_of(11.5))
-                    .text_color(theme::muted())
-                    .child(toggle_label)
-                    .on_click(cx.listener(move |shell, _, _, cx| {
-                        shell.toggle_command_expanded(&card_id, cx);
-                    })),
-            )
-            .children(expanded.then(|| {
-                div()
-                    .p(px(8.0))
-                    .rounded(px(8.0))
-                    .bg(theme::void())
-                    .border_1()
-                    .border_color(theme::hairline())
-                    .child(mono(cmd.clone(), 11.5).text_color(theme::ink()))
-            }))
-    });
+    let command_block = card
+        .command
+        .as_ref()
+        .filter(|cmd| !cmd.is_empty())
+        .map(|cmd| {
+            let toggle_label = if expanded {
+                tr!("Hide command")
+            } else {
+                tr!("Show command")
+            };
+            let toggle_id = SharedString::from(format!("toggle-cmd-{}", card.id));
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.0))
+                .child(
+                    button(toggle_id, toggle_label.to_owned())
+                        .h(px(26.0))
+                        .px(px(8.0))
+                        .rounded(px(6.0))
+                        .border_1()
+                        .border_color(theme::hairline())
+                        .text_size(size_of(11.5))
+                        .text_color(theme::muted())
+                        .child(toggle_label)
+                        .on_click(cx.listener(move |shell, _, _, cx| {
+                            shell.toggle_command_expanded(&card_id, cx);
+                        })),
+                )
+                .children(expanded.then(|| {
+                    div()
+                        .p(px(8.0))
+                        .rounded(px(8.0))
+                        .bg(theme::void())
+                        .border_1()
+                        .border_color(theme::hairline())
+                        .child(mono(cmd.clone(), 11.5).text_color(theme::text()))
+                }))
+        });
     let actions = card.actions.iter().enumerate().map(|(index, action)| {
         let label = action.label.clone();
         let cap = hotkey_cap(action.hotkey);
@@ -1400,7 +1404,11 @@ pub fn detail(shell: &Shell, key: &str, cx: &mut Context<Shell>) -> AnyElement {
                     mono(format!("{} · {}", crew.key, crew.provider.name()), 11.5)
                         .text_color(color),
                 )
-                .children(waiting_card.as_ref().map(|card| inline_decision(shell, card, cx)))
+                .children(
+                    waiting_card
+                        .as_ref()
+                        .map(|card| inline_decision(shell, card, cx)),
+                )
                 .children(
                     (waiting_card.is_none() && !crew.note.trim().is_empty()).then(|| {
                         div()

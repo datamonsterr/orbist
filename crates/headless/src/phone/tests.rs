@@ -2330,9 +2330,7 @@ async fn pin_and_unpin_notes_persist_across_restart_and_sync_to_phone() {
             .await,
         LocalReply::Done
     );
-    let synced = phone
-        .until(|view| view.pinned_notes.contains(&note))
-        .await;
+    let synced = phone.until(|view| view.pinned_notes.contains(&note)).await;
     assert_eq!(synced.pinned_notes, vec![note.clone()]);
 
     let state = bench.state();

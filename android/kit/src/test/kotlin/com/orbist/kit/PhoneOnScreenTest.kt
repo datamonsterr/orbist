@@ -42,11 +42,11 @@ class PhoneOnScreenTest {
         val open: Boolean get() = computers.isNotEmpty() && computers.last().cancelled == null
 
         /** Lets the computer greet and answer each connection the phone opened since, so the phone is in reach on it. */
-        fun greet() {
+        fun greet(channels: List<String>? = null) {
             test.runCurrent()
             while (greeted < computers.size) {
                 val computer = computers[greeted++]
-                computer.welcome(0, "reload"); test.runCurrent()
+                computer.welcome(0, "reload", channels = channels); test.runCurrent()
                 computer.answer(); test.runCurrent()
             }
         }
@@ -141,7 +141,7 @@ class PhoneOnScreenTest {
     @Test fun anAcceptedSignInHoldsTheConnectionOnlyWhileTheComputerWaits() = runTest {
         val phone = Phone(this)
         phone.screen.started()
-        phone.greet()
+        phone.greet(listOf(PhoneContract.cards, PhoneContract.feed) + PhoneRequest.entries.map { it.raw })
         val google = PhoneGoogle(phone.session, backgroundScope, wall = { testScheduler.currentTime })
         google.begin()
         google.accept()

@@ -1376,6 +1376,7 @@ _version: 1
 "Take over": "Take over"
 "Confirm take over": "Confirm take over"
 "Confirm takeover of the active home on this standby?": "Confirm takeover of the active home on this standby?"
+"Move home to {target}": "Move home to {target}"
 "Hand off to {target}": "Hand off to {target}"
 "Confirm revoke": "Confirm revoke"
 "Revoking rotates keys and rejects queued writes from this device.": "Revoking rotates keys and rejects queued writes from this device."

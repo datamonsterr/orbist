@@ -542,6 +542,7 @@ fn live_home_move_mid_move_reopen_fallback_cancel_retry_and_takeover(cx: &mut Te
         let live = Home::connect(&home_dir, &home_dir).expect("connect to home");
         live.settle();
         let (shell, cx) = window(cx, &live);
+        cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(2400.0)));
         press(cx, "enter");
         show_settings(&shell, cx, SettingsTab::Devices);
         click(cx, "Move home to standby");
@@ -568,6 +569,7 @@ fn live_home_move_mid_move_reopen_fallback_cancel_retry_and_takeover(cx: &mut Te
     live_home.settle();
     {
         let (shell, cx) = window(cx, &live_home);
+        cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(2400.0)));
         press(cx, "enter");
         show_settings(&shell, cx, SettingsTab::Devices);
 
@@ -625,6 +627,7 @@ fn live_home_move_mid_move_reopen_fallback_cancel_retry_and_takeover(cx: &mut Te
         Home::connect(&standby_dir, &standby_dir).expect("connect to standby service");
     live_standby.settle();
     let (standby_shell, standby_cx) = window(cx, &live_standby);
+    standby_cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(2400.0)));
     press(standby_cx, "enter");
     show_settings(&standby_shell, standby_cx, SettingsTab::Devices);
     click(standby_cx, "Take over");

@@ -922,7 +922,9 @@ fn standby(board: &DeviceBoard, state: &PageState, cx: &mut Context<Shell>) -> A
             {
                 let label = tr!("Move home to {target}", target = target);
                 rows.push(
-                    row(label.clone())
+                    div()
+                        .flex()
+                        .items_center()
                         .min_h(px(36.0))
                         .child(div().flex_1())
                         .child(outline(
@@ -950,7 +952,9 @@ fn standby(board: &DeviceBoard, state: &PageState, cx: &mut Context<Shell>) -> A
             )
         };
         rows.push(
-            row(tr!("Take over"))
+            div()
+                .flex()
+                .items_center()
                 .min_h(px(36.0))
                 .child(div().flex_1())
                 .child(button)

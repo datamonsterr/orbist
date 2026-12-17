@@ -22,7 +22,7 @@ use base64::{
     Engine as _,
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
 };
-use orbist_fleet::{Coordinator, HomeMove, ReplicaError};
+use orbist_fleet::{Coordinator, ReplicaError};
 use orbist_protocol::{
     Capture, Command, LocalReply, LocalRequest, LocalView, PhoneMove, PhoneProject, PhoneRefusal,
     PhoneReply, PhoneRequest, PhoneSystem, PhoneTask, PhoneView, Photo, PushRegistration,
@@ -339,11 +339,9 @@ pub(crate) fn view_of(
 fn moves(home: &Coordinator) -> Result<Vec<PhoneMove>, ReplicaError> {
     orbist_trace::skip!("Read-only projection of persisted move records");
     let word = |value: serde_json::Value| value.as_str().map(ToOwned::to_owned);
-    home.records(Scope::Moves)?
+    home.home_moves()?
         .into_iter()
-        .filter(|record| !record.key.starts_with("task-move/"))
-        .map(|record| {
-            let held: HomeMove = serde_json::from_value(record.value)?;
+        .map(|held| {
             Ok(PhoneMove {
                 source: held.source,
                 target: held.target,

@@ -281,7 +281,7 @@ impl Service {
         home.may_publish(self.term)
     }
 
-    fn stale(home: &Coordinator) -> LocalReply {
+    pub(crate) fn stale(home: &Coordinator) -> LocalReply {
         orbist_trace::skip!("Formats a refusal for a stale authority without logging addresses");
         let leader = home.redirect();
         if leader.is_empty() {

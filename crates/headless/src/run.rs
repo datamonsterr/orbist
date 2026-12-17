@@ -880,7 +880,7 @@ where
                 serve_replica(Arc::clone(&transport), replica.clone(), admitted(&others));
             tokio::select! {
                 () = replication => return Ok(()),
-                term = elected(&replica,&mut follower,&mut service,&mut phones,&mut calls,gate.as_ref()) => term,
+                term = elected(&replica,&mut follower,&mut service,&mut phones,&mut calls,gate.as_ref(),!declared.is_empty()) => term,
             }
         };
         orbist_trace::event!("fleet.leading", "generation": term);
@@ -926,6 +926,7 @@ async fn elected(
     phones: &mut Option<tokio::sync::mpsc::Receiver<phone::Job>>,
     calls: &mut tokio::sync::mpsc::Receiver<local::Call>,
     gate: Option<&Gate>,
+    returning_home: bool,
 ) -> u64 {
     orbist_trace::skip!("Follower loop accepts authorized status and explicit takeover requests");
     let mut announced = false;
@@ -952,7 +953,13 @@ async fn elected(
         tokio::select! {
             ()=tokio::time::sleep(ELECTION_POLL)=>{}
             Some(job)=phone::next(phones)=>job(home,service),
-            Some((request,reply,caller))=calls.recv()=>service.handle_as(home,request,reply,&caller),
+            Some((request,reply,caller))=calls.recv()=> {
+                if returning_home {
+                    reply.send(Service::stale(home)).ok();
+                } else {
+                    service.handle_as(home,request,reply,&caller);
+                }
+            },
         }
     }
 }

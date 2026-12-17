@@ -130,7 +130,9 @@ impl HomeMove {
     ) -> Result<Self, MoveError> {
         orbist_trace::skip!("Coordinator traces the start with the move identifier");
         for record in log.records(Scope::Moves)? {
-            if record.key.starts_with("task-move/") {
+            if record.key.starts_with(crate::transfer::PREFIX)
+                || record.key.starts_with("task-move/")
+            {
                 continue;
             }
             let mut other: Self =
@@ -163,7 +165,9 @@ impl HomeMove {
         orbist_trace::skip!("Read-only listing of stored home moves");
         let mut moves = Vec::new();
         for record in log.records(Scope::Moves)? {
-            if record.key.starts_with("task-move/") {
+            if record.key.starts_with(crate::transfer::PREFIX)
+                || record.key.starts_with("task-move/")
+            {
                 continue;
             }
             moves.push(serde_json::from_value(record.value).map_err(ReplicaError::from)?);

@@ -466,6 +466,109 @@ fn choose_media_providers() {
 }
 
 #[test]
+fn configure_invoke_and_withdraw_media_providers() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    let folder = scratch("media-live");
+    let mut home = home(&folder);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let hits = Arc::new(AtomicUsize::new(0));
+    let server_hits = Arc::clone(&hits);
+    let server = std::thread::spawn(move || {
+        for _ in 0..2 {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0_u8; 4096];
+            let read = stream.read(&mut buf).unwrap();
+            let req = String::from_utf8_lossy(&buf[..read]);
+            assert!(req.contains(&format!("Bearer {KEY}")));
+            server_hits.fetch_add(1, Ordering::SeqCst);
+            let body = format!("{{\"ok\":true,\"echo\":\"{KEY}\"}}");
+            let reply = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(reply.as_bytes()).unwrap();
+        }
+    });
+
+    let endpoint = format!("http://{address}/v1");
+    let search = work::configure_media_provider(
+        &mut home,
+        &folder,
+        orbist_protocol::MediaKind::Search,
+        "brave",
+        "",
+        &endpoint,
+        Some(KEY),
+    )
+    .unwrap();
+    assert!(search.enabled && search.has_key);
+
+    let image = work::configure_media_provider(
+        &mut home,
+        &folder,
+        orbist_protocol::MediaKind::Image,
+        "openai",
+        "gpt-image-1",
+        &endpoint,
+        Some(KEY),
+    )
+    .unwrap();
+    assert!(image.enabled && image.has_key);
+
+    let search_out = work::invoke_media_provider(
+        &mut home,
+        &folder,
+        orbist_protocol::MediaKind::Search,
+        "search-1",
+        "rust",
+    )
+    .unwrap();
+    assert!(!search_out.contains(KEY), "{search_out}");
+    assert!(search_out.contains("[masked]"), "{search_out}");
+
+    let image_out = work::invoke_media_provider(
+        &mut home,
+        &folder,
+        orbist_protocol::MediaKind::Image,
+        "image-1",
+        "lighthouse",
+    )
+    .unwrap();
+    assert!(!image_out.contains(KEY), "{image_out}");
+    assert!(image_out.contains("[masked]"), "{image_out}");
+
+    server.join().unwrap();
+    assert_eq!(hits.load(Ordering::SeqCst), 2);
+
+    let spends = orbist_engine::desktop::spends(&home).unwrap();
+    assert!(spends.iter().any(|spend| spend.account == "brave"));
+    assert!(spends.iter().any(|spend| spend.account == "openai"));
+
+    work::withdraw_media_provider(&mut home, &folder, orbist_protocol::MediaKind::Image).unwrap();
+    let refused = work::invoke_media_provider(
+        &mut home,
+        &folder,
+        orbist_protocol::MediaKind::Image,
+        "image-2",
+        "bridge",
+    )
+    .unwrap_err();
+    assert!(matches!(
+        refused,
+        work::MediaError::Integration(IntegrationError::Disabled)
+    ));
+    assert!(!refused.to_string().contains(KEY));
+    assert_eq!(hits.load(Ordering::SeqCst), 2);
+}
+
+#[test]
 fn enforce_integration_rules() {
     let mut home = home(&scratch("rules-home"));
     let mut journal = Store::open(&scratch("rules").join("journal.redb")).unwrap();

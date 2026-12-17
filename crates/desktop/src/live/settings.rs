@@ -6,7 +6,7 @@ use orbist_engine::execution::{self, Allowance, Harness, Model};
 use orbist_engine::work;
 use orbist_fleet::Liveness;
 use orbist_protocol::{
-    AccountAction, LocalReply, LocalRequest, PhoneSystem, ProjectEdit, RuleEdit,
+    AccountAction, LocalReply, LocalRequest, MediaKind, PhoneSystem, ProjectEdit, RuleEdit,
 };
 use orbist_store::{Record, Scope};
 use secrecy::SecretString;
@@ -792,6 +792,29 @@ impl Home {
     }
 }
 
+fn image_provider_name(model: &str) -> String {
+    orbist_trace::skip!("Pure mapping from selected image model to provider name");
+    if model.starts_with("gpt-") {
+        "openai".to_owned()
+    } else if model.starts_with("gemini-") {
+        "google".to_owned()
+    } else {
+        model.to_owned()
+    }
+}
+
+fn media_uses(spends: &[desktop::Spend], provider: Option<&work::MediaProvider>) -> u64 {
+    orbist_trace::skip!("Pure aggregation of recorded usage for a media provider");
+    let Some(provider) = provider else {
+        return 0;
+    };
+    let count = spends
+        .iter()
+        .filter(|spend| spend.account == provider.name)
+        .count();
+    u64::try_from(count).unwrap_or(u64::MAX)
+}
+
 impl ModelSource for Home {
     fn edit_system1(&self, config: &System1Config) -> Result<(), String> {
         orbist_trace::skip!(
@@ -874,13 +897,49 @@ impl ModelSource for Home {
                 reasoning: slot.model.reasoning.unwrap_or_default(),
             })
             .collect();
+        let search_provider = report(
+            work::media_provider(&self.coordinator(), MediaKind::Search),
+            "read the search provider",
+        );
+        let image_provider = report(
+            work::media_provider(&self.coordinator(), MediaKind::Image),
+            "read the image provider",
+        );
+        let spends = report(
+            desktop::spends(&self.coordinator()),
+            "read the provider usage",
+        );
+        let web_search_uses = media_uses(&spends, search_provider.as_ref());
+        let image_uses = media_uses(&spends, image_provider.as_ref());
+        let web_search_active = search_provider.as_ref().is_some_and(|p| p.enabled);
+        let image_active = image_provider.as_ref().is_some_and(|p| p.enabled);
+        let web_search = match &search_provider {
+            Some(provider) if provider.enabled => provider.name.clone(),
+            Some(_) => tr!("Withdrawn").to_owned(),
+            None => tr!("Not set").to_owned(),
+        };
+        let image = match &image_provider {
+            Some(provider) if provider.enabled => {
+                if provider.model.is_empty() {
+                    provider.name.clone()
+                } else {
+                    provider.model.clone()
+                }
+            }
+            Some(_) => tr!("Withdrawn").to_owned(),
+            None => String::new(),
+        };
         ModelBoard {
             system1: self.system1_snapshot(),
             levels,
             decisions,
             decisions_uses: String::new(),
-            web_search: String::new(),
-            image: String::new(),
+            web_search,
+            web_search_uses,
+            web_search_active,
+            image,
+            image_uses,
+            image_active,
             routing_mode,
             compare: String::new(),
             tasks: Vec::new(),
@@ -897,6 +956,15 @@ impl ModelSource for Home {
     }
 
     fn set_model(&self, slot: ModelSlot, model: &str) {
+        orbist_trace::skip!("Delegates model or image provider selection to the local service");
+        if slot == ModelSlot::Image {
+            let name = image_provider_name(model);
+            report(
+                self.configure_media_provider(MediaKind::Image, &name, model, "", None),
+                "choose the image model",
+            );
+            return;
+        }
         self.reslot(slot, |chosen| model.clone_into(&mut chosen.name));
     }
 
@@ -912,6 +980,31 @@ impl ModelSource for Home {
 
     fn set_reporting(&self, on: bool) {
         self.change(|prefs| prefs.reporting = on);
+    }
+
+    fn configure_media_provider(
+        &self,
+        kind: MediaKind,
+        name: &str,
+        model: &str,
+        endpoint: &str,
+        api_key: Option<&str>,
+    ) -> Result<(), String> {
+        orbist_trace::skip!(
+            "Forwards media provider setup to the local service without tracing credentials"
+        );
+        self.send(&LocalRequest::ConfigureMediaProvider {
+            kind,
+            name: name.to_owned(),
+            model: model.to_owned(),
+            endpoint: endpoint.to_owned(),
+            api_key: api_key.map(str::to_owned),
+        })
+    }
+
+    fn withdraw_media_provider(&self, kind: MediaKind) -> Result<(), String> {
+        orbist_trace::skip!("Forwards media provider withdrawal to the local service");
+        self.send(&LocalRequest::WithdrawMediaProvider { kind })
     }
 }
 

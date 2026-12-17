@@ -328,6 +328,18 @@ pub(crate) fn answer(
         LocalRequest::ReadSystem1 { .. } | LocalRequest::EditSystem1 { .. } => {
             return crate::system1::settings(home, data, &request);
         }
+        LocalRequest::InvokeMediaProvider {
+            kind,
+            effect,
+            prompt,
+        } => {
+            return work::invoke_media_provider(home, data, kind, &effect, &prompt).map_or_else(
+                |error| LocalReply::Refused {
+                    reason: error.to_string(),
+                },
+                |output| LocalReply::Output(json!({ "output": output })),
+            );
+        }
         LocalRequest::AddProject { folder, goal } => add_project(home, &folder, &goal),
         LocalRequest::RemoveProject { project } => {
             let id = ProjectId(project);
@@ -440,6 +452,26 @@ pub(crate) fn answer(
         } => work::enable_action(home, &name, &action, enabled).map_err(text),
         LocalRequest::RemoveIntegration { name } => {
             desktop::remove_integration(home, &name).map_err(text)
+        }
+        LocalRequest::ConfigureMediaProvider {
+            kind,
+            name,
+            model,
+            endpoint,
+            api_key,
+        } => work::configure_media_provider(
+            home,
+            data,
+            kind,
+            &name,
+            &model,
+            &endpoint,
+            api_key.as_deref(),
+        )
+        .map(drop)
+        .map_err(text),
+        LocalRequest::WithdrawMediaProvider { kind } => {
+            work::withdraw_media_provider(home, data, kind).map_err(text)
         }
         LocalRequest::Fleet(action) => desktop::fleet::apply(home, &action, crate::view::millis()),
         other => Err(format!("{other:?} is not a settings request")),

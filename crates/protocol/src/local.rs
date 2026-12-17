@@ -299,6 +299,31 @@ pub enum LocalRequest {
     RemoveIntegration {
         name: String,
     },
+    ConfigureMediaProvider {
+        kind: MediaKind,
+        name: String,
+        #[serde(default)]
+        model: String,
+        #[serde(default)]
+        endpoint: String,
+        #[serde(default)]
+        api_key: Option<String>,
+    },
+    WithdrawMediaProvider {
+        kind: MediaKind,
+    },
+    InvokeMediaProvider {
+        kind: MediaKind,
+        effect: String,
+        prompt: String,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MediaKind {
+    Search,
+    Image,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

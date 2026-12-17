@@ -88,6 +88,9 @@ macro_rules! operation_only {
             | Request::EnableIntegration { .. }
             | Request::EnableAction { .. }
             | Request::RemoveIntegration { .. }
+            | Request::ConfigureMediaProvider { .. }
+            | Request::WithdrawMediaProvider { .. }
+            | Request::InvokeMediaProvider { .. }
             | Request::ExportData { .. }
             | Request::ConfirmRetain { .. }
             | Request::ResetData { .. }
@@ -393,5 +396,45 @@ mod tests {
         assert_eq!(records[0]["fields"]["operation"], "save_secret");
         assert_eq!(records[1]["fields"]["outcome"], "interrupted");
         assert!(!json!(records).to_string().contains("private-"));
+    }
+
+    #[test]
+    fn media_provider_requests_omit_credentials_and_prompts() {
+        let mut events = orbist_trace::subscribe();
+        let configure = begin(
+            &Caller::owner(),
+            &Request::ConfigureMediaProvider {
+                kind: orbist_protocol::MediaKind::Search,
+                name: "brave".into(),
+                model: String::new(),
+                endpoint: "https://private-search.example/v1".into(),
+                api_key: Some("sk-private-media-key".into()),
+            },
+        )
+        .unwrap();
+        finish(Some(configure), Some(&Reply::Done));
+        let invoke = begin(
+            &Caller::owner(),
+            &Request::InvokeMediaProvider {
+                kind: orbist_protocol::MediaKind::Search,
+                effect: "q1".into(),
+                prompt: "private-search-query".into(),
+            },
+        )
+        .unwrap();
+        finish(
+            Some(invoke),
+            Some(&Reply::Output(json!({ "output": "ok" }))),
+        );
+        let records: Vec<_> = std::iter::from_fn(|| events.try_recv().ok())
+            .filter(|event| {
+                event["fields"]["request_id"] == configure.id
+                    || event["fields"]["request_id"] == invoke.id
+            })
+            .collect();
+        assert_eq!(records.len(), 4);
+        let serialized = json!(records).to_string();
+        assert!(!serialized.contains("sk-private-media-key"));
+        assert!(!serialized.contains("private-search"));
     }
 }

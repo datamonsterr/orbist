@@ -14,6 +14,7 @@ mod heavy;
 mod inbox;
 mod intake;
 mod integrations;
+mod media;
 mod memory;
 mod notifications;
 mod outside;
@@ -87,6 +88,10 @@ pub use integrations::{
 };
 pub use integrations::{
     IntegrationStatus, integration_statuses, probe_integrations, record_integration_check,
+};
+pub use media::{
+    MediaError, MediaProvider, configure_media_provider, invoke_media_provider,
+    invoke_media_provider_with, media_provider, media_providers, withdraw_media_provider,
 };
 pub use memory::{
     BUILT_IN, MemoryError, Runbook, applicable, built_in_runbooks, copy_runbook, correct_context,

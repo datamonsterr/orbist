@@ -6,7 +6,7 @@ use gpui::{
 use super::super::Shell;
 use super::super::common::{control, heading, icon, keycap, mono, size_of};
 use super::{
-    Head, act, divided, dropdown, item, label, link, outline, popup, quiet, row, section,
+    Head, act, divided, dropdown, field, item, label, link, outline, popup, quiet, row, section,
     segmented, switch, titled,
 };
 use crate::model::Provider;
@@ -16,7 +16,7 @@ use crate::sources::{
     ModelSlot, REASONING, ROUTING_MODES, SUMMARIZE, SignIn, System1Config, System1Snapshot,
 };
 use crate::theme;
-use orbist_protocol::{AccountSignInState, AccountSignInView};
+use orbist_protocol::{AccountSignInState, AccountSignInView, MediaKind};
 
 const TABS: [(&str, SettingsTab); 4] = [
     ("Accounts", SettingsTab::Intelligence),
@@ -927,7 +927,44 @@ fn append_switches(
     }
 }
 
-fn helpers(board: &ModelBoard, state: &PageState, cx: &mut Context<Shell>) -> AnyElement {
+fn search_service_form(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Renders the direct search service setup form without tracing input");
+    let save = act(tr!("Save search service"), Intent::SaveSearchService, cx)
+        .flex_none()
+        .h(px(34.0))
+        .px(px(14.0))
+        .rounded(px(10.0))
+        .border_1()
+        .border_color(theme::accent())
+        .bg(theme::accent_fill())
+        .text_size(size_of(13.0))
+        .child(tr!("Save search service"));
+    let cancel = link(
+        tr!("Cancel adding search service"),
+        tr!("Cancel"),
+        Intent::ToggleSearchServiceForm,
+        cx,
+    );
+    div()
+        .p(px(12.0))
+        .flex()
+        .items_center()
+        .gap(px(10.0))
+        .child(field(tr!("Service name"), &shell.forms.search_provider).w(px(160.0)))
+        .child(field(tr!("Endpoint URL (optional)"), &shell.forms.search_endpoint).flex_1())
+        .child(field(tr!("API key (optional)"), &shell.forms.search_api_key).w(px(180.0)))
+        .child(save)
+        .child(cancel)
+        .into_any_element()
+}
+
+fn helpers(
+    shell: &Shell,
+    board: &ModelBoard,
+    state: &PageState,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
+    orbist_trace::skip!("Renders helper model and media provider settings from current state");
     let image = dropdown(
         tr!("Image model"),
         &board.image,
@@ -938,13 +975,47 @@ fn helpers(board: &ModelBoard, state: &PageState, cx: &mut Context<Shell>) -> An
     let search = link(
         tr!("Web search: Add search service"),
         tr!("Add search service"),
-        Intent::Ask(tr!("Add a search service: ").to_owned()),
+        Intent::ToggleSearchServiceForm,
         cx,
     )
     .into_any_element();
     let built = mono(board.web_search.clone(), 12.0)
         .text_color(theme::quiet())
         .into_any_element();
+    let mut search_controls = vec![built, search];
+    if board.web_search_active {
+        search_controls.push(
+            link(
+                tr!("Web search: Withdraw"),
+                tr!("Withdraw"),
+                Intent::WithdrawMedia(MediaKind::Search),
+                cx,
+            )
+            .into_any_element(),
+        );
+    }
+    let mut image_controls = vec![image];
+    if board.image_active {
+        image_controls.push(
+            link(
+                tr!("Image generation: Withdraw"),
+                tr!("Withdraw"),
+                Intent::WithdrawMedia(MediaKind::Image),
+                cx,
+            )
+            .into_any_element(),
+        );
+    }
+    let search_hint = if board.web_search_uses > 0 {
+        tr!("{a0} uses", a0 = board.web_search_uses)
+    } else {
+        String::new()
+    };
+    let image_hint = if board.image_uses > 0 {
+        tr!("{a0} uses", a0 = board.image_uses)
+    } else {
+        String::new()
+    };
     let mut rows = Vec::new();
     if board.system1.is_none() {
         let decisions = dropdown(
@@ -962,22 +1033,23 @@ fn helpers(board: &ModelBoard, state: &PageState, cx: &mut Context<Shell>) -> An
             vec![decisions],
         ));
     }
-    rows.extend([
-        lined(
-            "globe",
-            tr!("Web search"),
-            "",
-            tr!("Web search: {a0}", a0 = board.web_search),
-            vec![built, search],
-        ),
-        lined(
-            "image",
-            tr!("Image generation"),
-            "",
-            tr!("Helper: Image generation").to_owned(),
-            vec![image],
-        ),
-    ]);
+    rows.push(lined(
+        "globe",
+        tr!("Web search"),
+        &search_hint,
+        tr!("Web search: {a0}", a0 = board.web_search),
+        search_controls,
+    ));
+    if state.adding_search_service {
+        rows.push(search_service_form(shell, cx));
+    }
+    rows.push(lined(
+        "image",
+        tr!("Image generation"),
+        &image_hint,
+        tr!("Helper: Image generation").to_owned(),
+        image_controls,
+    ));
     divided(rows).into_any_element()
 }
 
@@ -1219,7 +1291,7 @@ pub fn view(
                 ))
                 .into_any_element(),
         );
-        body.push(section(tr!("Helpers"), helpers(&board, state, cx)));
+        body.push(section(tr!("Helpers"), helpers(shell, &board, state, cx)));
     }
     if all || state.tab == SettingsTab::Routing {
         body.push(section(tr!("Task routing"), routing(&board, cx)));

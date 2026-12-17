@@ -266,7 +266,11 @@ pub struct ModelBoard {
     pub decisions: String,
     pub decisions_uses: String,
     pub web_search: String,
+    pub web_search_uses: u64,
+    pub web_search_active: bool,
     pub image: String,
+    pub image_uses: u64,
+    pub image_active: bool,
     pub routing_mode: usize,
     pub compare: String,
     pub tasks: Vec<TaskRoute>,
@@ -307,6 +311,15 @@ pub trait ModelSource {
     fn set_reasoning(&self, slot: ModelSlot, reasoning: usize);
     fn set_summarize(&self, choice: usize);
     fn set_reporting(&self, on: bool);
+    fn configure_media_provider(
+        &self,
+        kind: orbist_protocol::MediaKind,
+        name: &str,
+        model: &str,
+        endpoint: &str,
+        api_key: Option<&str>,
+    ) -> Result<(), String>;
+    fn withdraw_media_provider(&self, kind: orbist_protocol::MediaKind) -> Result<(), String>;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

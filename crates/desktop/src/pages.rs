@@ -171,6 +171,14 @@ pub enum Intent {
     ConfirmReset,
     CancelDestructive,
     ToggleRecoveryGuide,
+    ToggleSearchServiceForm,
+    SaveSearchService,
+    ConfigureSearchService {
+        name: String,
+        endpoint: String,
+        api_key: Option<String>,
+    },
+    WithdrawMedia(orbist_protocol::MediaKind),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -194,6 +202,7 @@ pub struct PageState {
     pub confirming_retry: bool,
     pub confirming_fsevents: bool,
     pub recovery_guide: bool,
+    pub adding_search_service: bool,
     pub destructive: Option<DestructivePrompt>,
     pub usage: UsageView,
     pub rule: RuleView,
@@ -225,6 +234,7 @@ impl PageState {
         self.tab = tab;
         self.settings_error = None;
         self.confirming_fsevents = false;
+        self.adding_search_service = false;
         self.rule = RuleView::default();
         self.cloud.open(tab, sources);
     }
@@ -260,6 +270,7 @@ impl Default for PageState {
             confirming_retry: false,
             confirming_fsevents: false,
             recovery_guide: false,
+            adding_search_service: false,
             destructive: None,
             usage: UsageView::default(),
             rule: RuleView::default(),
@@ -548,6 +559,30 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         }
         Intent::Watch(key, index) => watch(sources, state, key, *index),
         Intent::PauseWatching => state.observe.paused = !state.observe.paused,
+        Intent::ToggleSearchServiceForm => {
+            state.adding_search_service = !state.adding_search_service;
+        }
+        Intent::ConfigureSearchService {
+            name,
+            endpoint,
+            api_key,
+        } => {
+            state.settings_error = sources
+                .configure_media_provider(
+                    orbist_protocol::MediaKind::Search,
+                    name,
+                    "",
+                    endpoint,
+                    api_key.as_deref(),
+                )
+                .err();
+            if state.settings_error.is_none() {
+                state.adding_search_service = false;
+            }
+        }
+        Intent::WithdrawMedia(kind) => {
+            state.settings_error = sources.withdraw_media_provider(*kind).err();
+        }
         Intent::Menu(_)
         | Intent::Login { .. }
         | Intent::AddProject
@@ -573,6 +608,7 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         | Intent::Configuration(..)
         | Intent::Update(_)
         | Intent::SaveSecret
+        | Intent::SaveSearchService
         | Intent::PromptPurge
         | Intent::ConfirmPurge
         | Intent::PromptReset

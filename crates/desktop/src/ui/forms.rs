@@ -17,6 +17,9 @@ pub struct Forms {
     pub minutes: Entity<InputState>,
     pub secret_name: Entity<InputState>,
     pub secret_value: Entity<InputState>,
+    pub search_provider: Entity<InputState>,
+    pub search_endpoint: Entity<InputState>,
+    pub search_api_key: Entity<InputState>,
     pub rename: Entity<InputState>,
     pub tag: Entity<InputState>,
     pub task_key: Entity<InputState>,
@@ -40,6 +43,9 @@ impl Forms {
             minutes: input("30", false),
             secret_name: input(tr!("NAME"), false),
             secret_value: input(tr!("Value"), true),
+            search_provider: input(tr!("Service name"), false),
+            search_endpoint: input(tr!("Endpoint URL (optional)"), false),
+            search_api_key: input(tr!("API key (optional)"), true),
             rename: input(tr!("Project name"), false),
             tag: input(tr!("New tag"), false),
             task_key: input(tr!("INF"), false),
@@ -190,6 +196,38 @@ impl Shell {
                     field.update(cx, |input, cx| input.set_value("", window, cx));
                 }
                 Some(Intent::AddSecret(name, value))
+            }
+            Intent::SaveSearchService => {
+                let name = self
+                    .forms
+                    .search_provider
+                    .read(cx)
+                    .value()
+                    .trim()
+                    .to_owned();
+                let endpoint = self
+                    .forms
+                    .search_endpoint
+                    .read(cx)
+                    .value()
+                    .trim()
+                    .to_owned();
+                let api_key = self.forms.search_api_key.read(cx).value().trim().to_owned();
+                if name.is_empty() {
+                    return None;
+                }
+                for field in [
+                    &self.forms.search_provider,
+                    &self.forms.search_endpoint,
+                    &self.forms.search_api_key,
+                ] {
+                    field.update(cx, |input, cx| input.set_value("", window, cx));
+                }
+                Some(Intent::ConfigureSearchService {
+                    name,
+                    endpoint,
+                    api_key: (!api_key.is_empty()).then_some(api_key),
+                })
             }
             Intent::CopySecret(name) => {
                 if let Some(value) = self.sources().secret_value(name) {

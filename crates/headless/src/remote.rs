@@ -390,6 +390,9 @@ fn allowed(role: Role, request: &LocalRequest) -> bool {
         | LocalRequest::StartForgeSignIn { .. }
         | LocalRequest::CancelForgeSignIn { .. }
         | LocalRequest::DisconnectForge { .. }
+        | LocalRequest::ConfigureMediaProvider { .. }
+        | LocalRequest::WithdrawMediaProvider { .. }
+        | LocalRequest::InvokeMediaProvider { .. }
         | LocalRequest::ExportData { .. }
         | LocalRequest::PreviewRetain { .. }
         | LocalRequest::ConfirmRetain { .. }
@@ -3401,5 +3404,38 @@ fn remote_roles_cannot_inherit_local_cloud_authority() {
             role,
             &LocalRequest::DeviceHealth(orbist_protocol::cloud::Id::default())
         ));
+    }
+}
+
+#[test]
+fn remote_roles_cannot_manage_media_providers() {
+    let requests = [
+        LocalRequest::ConfigureMediaProvider {
+            kind: orbist_protocol::MediaKind::Search,
+            name: "brave".into(),
+            model: String::new(),
+            endpoint: "https://search.example/v1".into(),
+            api_key: Some("sk-remote-blocked".into()),
+        },
+        LocalRequest::WithdrawMediaProvider {
+            kind: orbist_protocol::MediaKind::Search,
+        },
+        LocalRequest::InvokeMediaProvider {
+            kind: orbist_protocol::MediaKind::Search,
+            effect: "q1".into(),
+            prompt: "hello".into(),
+        },
+    ];
+    for role in [
+        Role::Worker,
+        Role::Standby,
+        Role::Phone,
+        Role::Witness,
+        Role::Coordinator,
+    ] {
+        for request in &requests {
+            assert!(!allowed(role, request), "{role:?} {request:?}");
+            assert!(!allowed(role, &request.clone().keyed("nested".into())));
+        }
     }
 }

@@ -891,7 +891,11 @@ fn models() -> ModelBoard {
         decisions: "claude-haiku-5-5".to_owned(),
         decisions_uses: "10 uses, such as reviewing crew actions".to_owned(),
         web_search: "Built in".to_owned(),
+        web_search_uses: 0,
+        web_search_active: false,
         image: "gpt-image-1".to_owned(),
+        image_uses: 0,
+        image_active: false,
         routing_mode: 0,
         compare: "Cost and speed".to_owned(),
         tasks: vec![
@@ -963,6 +967,53 @@ impl ModelSource for FixtureSettings {
     }
     fn set_reporting(&self, on: bool) {
         self.models.borrow_mut().reporting = on;
+    }
+
+    fn configure_media_provider(
+        &self,
+        kind: orbist_protocol::MediaKind,
+        name: &str,
+        model: &str,
+        _endpoint: &str,
+        _api_key: Option<&str>,
+    ) -> Result<(), String> {
+        orbist_trace::skip!("FixtureSettings only updates in-memory fixture state");
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("provider name is required".to_owned());
+        }
+        let mut board = self.models.borrow_mut();
+        match kind {
+            orbist_protocol::MediaKind::Search => {
+                board.web_search = name.to_owned();
+                board.web_search_active = true;
+            }
+            orbist_protocol::MediaKind::Image => {
+                board.image = if model.trim().is_empty() {
+                    name.to_owned()
+                } else {
+                    model.trim().to_owned()
+                };
+                board.image_active = true;
+            }
+        }
+        Ok(())
+    }
+
+    fn withdraw_media_provider(&self, kind: orbist_protocol::MediaKind) -> Result<(), String> {
+        orbist_trace::skip!("FixtureSettings only updates in-memory fixture state");
+        let mut board = self.models.borrow_mut();
+        match kind {
+            orbist_protocol::MediaKind::Search => {
+                board.web_search = "Withdrawn".to_owned();
+                board.web_search_active = false;
+            }
+            orbist_protocol::MediaKind::Image => {
+                board.image = "Withdrawn".to_owned();
+                board.image_active = false;
+            }
+        }
+        Ok(())
     }
 }
 

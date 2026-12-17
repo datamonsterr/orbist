@@ -143,6 +143,12 @@ pub fn enable_action(
     store(home, &current)
 }
 
+pub(super) fn offers(home: &Coordinator, name: &str, action: &str) -> Result<bool, ReplicaError> {
+    orbist_trace::skip!("Read-only check of whether an integration offers an action");
+    Ok(journal::get::<Configured>(home, &key(name))?
+        .is_some_and(|configured| configured.offers(action)))
+}
+
 pub fn integration_actions(home: &Coordinator) -> Result<Vec<String>, ReplicaError> {
     let mut actions: Vec<String> = journal::list::<Configured>(home, PREFIX)?
         .iter()

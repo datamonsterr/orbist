@@ -1193,3 +1193,63 @@ fn live_check_process_cleans_only_matching_scope_and_heavy_allowlist_enforced(
     let _ = other_scope.kill();
     let _ = other_scope.wait();
 }
+
+#[gpui::test]
+fn media_providers_configure_directly_without_an_account_and_withdraw(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().expect("temporary home");
+    let first = home(folder.path());
+    assert!(first.intelligence().accounts.is_empty());
+
+    let (shell, cx) = window(cx, &first);
+    common::show_settings(&shell, cx, SettingsTab::Models);
+    assert_seen(cx, &["Web search: Not set", "Helper: Image generation"]);
+
+    click(cx, "Web search: Add search service");
+    click(cx, "Service name");
+    type_into(cx, "brave");
+    click(cx, "Endpoint URL (optional)");
+    type_into(cx, "https://search.example/v1");
+    click(cx, "API key (optional)");
+    type_into(cx, "sk-desktop-search-key");
+    click(cx, "Save search service");
+    tick(&shell, cx, &first);
+    assert_seen(cx, &["Web search: brave", "Web search: Withdraw"]);
+
+    first.set_model(orbist_desktop::sources::ModelSlot::Image, "gpt-image-1");
+    first.settle();
+    tick(&shell, cx, &first);
+    assert_seen(cx, &["Image generation: Withdraw"]);
+
+    first.seed(|engine| {
+        let journal = &mut desktop::Journal(engine);
+        spend(journal, "brave", "q1", 1).expect("search usage");
+        spend(journal, "openai", "i1", 1).expect("image usage");
+    });
+    let models = first.models();
+    assert_eq!(models.web_search, "brave");
+    assert_eq!(models.web_search_uses, 1);
+    assert!(models.web_search_active);
+    assert_eq!(models.image, "gpt-image-1");
+    assert_eq!(models.image_uses, 1);
+    assert!(models.image_active);
+
+    click(cx, "Web search: Withdraw");
+    tick(&shell, cx, &first);
+    click(cx, "Image generation: Withdraw");
+    tick(&shell, cx, &first);
+
+    let withdrawn = first.models();
+    assert_eq!(withdrawn.web_search, "Withdrawn");
+    assert!(!withdrawn.web_search_active);
+    assert_eq!(withdrawn.image, "Withdrawn");
+    assert!(!withdrawn.image_active);
+
+    drop(shell);
+    drop(first);
+    let reopened = home(folder.path());
+    let persisted = reopened.models();
+    assert_eq!(persisted.web_search, "Withdrawn");
+    assert!(!persisted.web_search_active);
+    assert_eq!(persisted.image, "Withdrawn");
+    assert!(!persisted.image_active);
+}

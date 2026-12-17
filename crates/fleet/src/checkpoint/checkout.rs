@@ -213,6 +213,12 @@ fn home_directory() -> Option<PathBuf> {
     std::env::home_dir()
 }
 
+#[must_use]
+pub fn default_directory(home: &Path) -> PathBuf {
+    orbist_trace::skip!("Pure default lease path shared with local cleanup");
+    home.join(".orbist/checkout-leases")
+}
+
 fn resolve(
     configured: Option<&Path>,
     environment: Option<std::ffi::OsString>,
@@ -225,7 +231,8 @@ fn resolve(
     if let Some(directory) = environment.filter(|value| !value.is_empty()) {
         return Ok(directory.into());
     }
-    home.map(|home| home.join(".orbist/checkout-leases"))
+    home.as_deref()
+        .map(default_directory)
         .ok_or_else(|| io::Error::other("no home directory"))
 }
 

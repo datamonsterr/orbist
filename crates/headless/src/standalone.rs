@@ -176,6 +176,9 @@ pub fn dispatch(arguments: &[OsString], folder: Option<PathBuf>) -> Option<ExitC
         return None;
     };
     let command = command.to_str()?;
+    if matches!(command, "clean" | "uninstall") {
+        return Some(crate::removal::run(command == "uninstall", rest));
+    }
     if !matches!(command, "hook" | "mcp-proxy") {
         return None;
     }

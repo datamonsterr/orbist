@@ -262,6 +262,10 @@ fn control_of(row: &SettingsRow, cx: &mut Context<Shell>) -> Vec<AnyElement> {
                 || row.label == tr!("Delete all local data")
             {
                 Some(Intent::PromptReset)
+            } else if action == tr!("Reset Orbist…") {
+                Some(Intent::PromptRemoval(false))
+            } else if action == tr!("Uninstall Orbist…") {
+                Some(Intent::PromptRemoval(true))
             } else {
                 None
             };
@@ -727,6 +731,22 @@ fn destructive_confirmation(
             tr!("Confirm purge"),
             Intent::ConfirmPurge,
         ),
+        crate::pages::DestructivePrompt::Removal(false) => (
+            tr!("Reset Orbist?"),
+            tr!("Orbist will quit. Projects, checkouts and provider logins are kept."),
+            tr!("Local data, settings, traces, leases, Orbist credentials and autostart"),
+            tr!("Confirm reset"),
+            Intent::ConfirmRemoval(false),
+        ),
+        crate::pages::DestructivePrompt::Removal(true) => (
+            tr!("Uninstall Orbist?"),
+            tr!("Orbist will quit. Projects, checkouts and provider logins are kept."),
+            tr!(
+                "Local data, settings, traces, leases, Orbist credentials, autostart, app, launcher and icons. Remove managed packages separately."
+            ),
+            tr!("Confirm uninstall"),
+            Intent::ConfirmRemoval(true),
+        ),
         crate::pages::DestructivePrompt::Reset => (
             tr!("Delete all local data?"),
             tr!(
@@ -822,6 +842,28 @@ fn destructive_confirmation(
         .into_any_element()
 }
 
+#[allow(clippy::zombie_processes)] // This child must outlive the desktop.
+pub(super) fn remove_after_exit(uninstall: bool) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::process::{ChildStdin, Command, Stdio};
+    // Keep the pipe open until process exit. read_line waits for EOF before
+    // accepting the confirmation, so desktop database handles close first.
+    static CONFIRMATION: std::sync::OnceLock<ChildStdin> = std::sync::OnceLock::new();
+    orbist_trace::event!("desktop.removal_confirmed", "uninstall": uninstall);
+    let mut child = Command::new(std::env::current_exe()?)
+        .arg(if uninstall { "uninstall" } else { "clean" })
+        .stdin(Stdio::piped())
+        .spawn()?;
+    let mut input = child
+        .stdin
+        .take()
+        .ok_or_else(|| std::io::Error::other("Missing confirmation pipe"))?;
+    input.write_all(b"yes")?;
+    CONFIRMATION
+        .set(input)
+        .map_err(|_| std::io::Error::other("Already quitting"))
+}
+
 fn live_start_over(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     orbist_trace::skip!("Composes the live Start over section with destructive confirmation rows");
     let rows = [
@@ -842,6 +884,26 @@ fn live_start_over(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
             keycap: None,
             control: Control::Button {
                 action: tr!("Delete").to_owned(),
+                danger: true,
+            },
+        },
+        SettingsRow {
+            icon: "trash",
+            label: tr!("Reset this computer").to_owned(),
+            hint: None,
+            keycap: None,
+            control: Control::Button {
+                action: tr!("Reset Orbist…").to_owned(),
+                danger: true,
+            },
+        },
+        SettingsRow {
+            icon: "trash",
+            label: tr!("Remove the app").to_owned(),
+            hint: None,
+            keycap: None,
+            control: Control::Button {
+                action: tr!("Uninstall Orbist…").to_owned(),
                 danger: true,
             },
         },

@@ -11,6 +11,7 @@ mod phone;
 pub mod proxy;
 mod proxy_service;
 mod remote;
+pub mod removal;
 mod run;
 mod service;
 mod settings;

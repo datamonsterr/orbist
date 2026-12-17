@@ -167,6 +167,8 @@ pub enum Intent {
     ConfirmPurge,
     PromptReset,
     ConfirmReset,
+    PromptRemoval(bool),
+    ConfirmRemoval(bool),
     CancelDestructive,
     ToggleRecoveryGuide,
 }
@@ -175,6 +177,7 @@ pub enum Intent {
 pub enum DestructivePrompt {
     Purge { preview: Option<usize> },
     Reset,
+    Removal(bool),
 }
 
 #[derive(Clone, Debug)]
@@ -584,6 +587,8 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         | Intent::ConfirmPurge
         | Intent::PromptReset
         | Intent::ConfirmReset
+        | Intent::PromptRemoval(_)
+        | Intent::ConfirmRemoval(_)
         | Intent::CancelDestructive
         | Intent::ToggleRecoveryGuide => {}
     }

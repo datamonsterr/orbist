@@ -1565,3 +1565,38 @@ fn recorded_ask_survives_restart(cx: &mut TestAppContext) {
         ["check the notes"]
     );
 }
+
+#[gpui::test]
+fn removal_confirmations_keep_live_home_on_cancel(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().expect("temporary home");
+    let first = home(folder.path());
+    let (shell, cx) = window(cx, &first);
+    press(cx, "enter");
+    common::show_settings(&shell, cx, SettingsTab::General);
+    for (button, title, confirm) in [
+        (
+            "Reset this computer: Reset Orbist…",
+            "Reset Orbist?",
+            "Confirm reset",
+        ),
+        (
+            "Remove the app: Uninstall Orbist…",
+            "Uninstall Orbist?",
+            "Confirm uninstall",
+        ),
+    ] {
+        click(cx, button);
+        assert_seen(
+            cx,
+            &[
+                title,
+                "Orbist will quit. Projects, checkouts and provider logins are kept.",
+                confirm,
+                "Cancel",
+            ],
+        );
+        click(cx, "Cancel");
+        assert!(!common::seen(cx, confirm));
+        assert!(folder.path().join("home/desktop.redb").exists());
+    }
+}

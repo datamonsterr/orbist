@@ -69,6 +69,41 @@ pub trait Vault: Debug + Send + Sync {
 pub struct Keyring;
 
 impl Keyring {
+    pub fn accounts() -> Result<Vec<String>, VaultError> {
+        orbist_trace::skip!("Credential identifiers stay out of traces");
+        let filter = std::collections::HashMap::from([("service", SERVICE)]);
+        #[cfg(target_os = "linux")]
+        let entries = {
+            use keyring_core::api::CredentialStoreApi;
+            let store =
+                zbus_secret_service_keyring_store::Store::new().map_err(connection_error)?;
+            store.search(&filter).map_err(unavailable)?
+        };
+        #[cfg(not(target_os = "linux"))]
+        let entries = {
+            keyring::Entry::store_status()
+                .as_ref()
+                .map_err(unavailable)?;
+            // Windows supports only a target regex. Filter by exact decoded service below.
+            let filter = if cfg!(windows) {
+                std::collections::HashMap::new()
+            } else {
+                filter
+            };
+            keyring_core::Entry::search(&filter).map_err(unavailable)?
+        };
+        let mut accounts = Vec::new();
+        for entry in entries {
+            match entry.get_specifiers() {
+                Some((service, user)) if service == SERVICE => accounts.push(user),
+                None if !cfg!(windows) => return Err(unavailable(())),
+                _ => {}
+            }
+        }
+        accounts.sort();
+        Ok(accounts)
+    }
+
     #[cfg(target_os = "linux")]
     fn entry(name: &str) -> Result<keyring::Entry, VaultError> {
         use keyring_core::api::CredentialStoreApi;

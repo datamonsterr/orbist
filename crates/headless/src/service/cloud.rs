@@ -30,6 +30,7 @@ pub(crate) mod oidc;
 mod production_tests;
 mod relay;
 mod vault;
+pub use vault::LockedWorkspace;
 use orbist_engine::inventory::{GitInventory, MachineAdapter, MachineScanner, SanitizedValue};
 use orbist_mobile::outbox::{Authority, Challenge, Outbox};
 use std::collections::BTreeMap;
@@ -61,9 +62,86 @@ pub struct Runtime {
     pub vault: Option<vault::Vault>,
     pub members: Vec<vault::Member>,
     pub kit_requests: std::collections::BTreeSet<Id>,
+    pub network_gate: NetworkGate,
+    pub locked_workspaces: BTreeMap<Id, vault::LockedWorkspace>,
+    pub unlocked_recoveries: BTreeMap<Id, recovery::Unlocked>,
     pub relay_registry: Option<cloud::RelayRegistry>,
     pub relay_passthrough: cloud::RelayPassthrough,
     pub relay_cursors: cloud::CursorTracker,
+}
+
+#[derive(Clone)]
+pub struct NetworkGate(std::sync::Arc<tokio::sync::watch::Sender<orbist_cloud::NetworkMode>>);
+
+impl Default for NetworkGate {
+    fn default() -> Self {
+        orbist_trace::skip!("Default NetworkGate starts in Online mode");
+        Self::new(orbist_cloud::NetworkMode::Online)
+    }
+}
+
+impl NetworkGate {
+    #[must_use]
+    pub fn new(mode: orbist_cloud::NetworkMode) -> Self {
+        orbist_trace::skip!("Constructs a shared NetworkMode watch gate");
+        let (tx, _) = tokio::sync::watch::channel(mode);
+        Self(std::sync::Arc::new(tx))
+    }
+
+    #[must_use]
+    pub fn mode(&self) -> orbist_cloud::NetworkMode {
+        orbist_trace::skip!("Pure read of the current NetworkMode");
+        *self.0.borrow()
+    }
+
+    pub fn set(&self, mode: orbist_cloud::NetworkMode) {
+        let changed = self.0.send_if_modified(|current| {
+            if *current == mode {
+                false
+            } else {
+                *current = mode;
+                true
+            }
+        });
+        if changed {
+            orbist_trace::event!(
+                "cloud.network_mode",
+                "mode": format!("{mode:?}").to_lowercase()
+            );
+        }
+    }
+
+    #[must_use]
+    pub fn subscribe(&self) -> tokio::sync::watch::Receiver<orbist_cloud::NetworkMode> {
+        orbist_trace::skip!("Subscribes to NetworkMode updates");
+        self.0.subscribe()
+    }
+
+    #[must_use]
+    pub fn allows_network(&self) -> bool {
+        orbist_trace::skip!("Pure check for outbound network access");
+        self.mode().allows_network()
+    }
+
+    #[must_use]
+    pub fn allows_orbist_service(&self) -> bool {
+        orbist_trace::skip!("Pure check for Orbist-operated service access");
+        self.mode().allows_orbist_service()
+    }
+
+    pub fn allow_diagnostics(&self) -> std::result::Result<(), cloud::Reason> {
+        match self.mode() {
+            orbist_cloud::NetworkMode::Online => Ok(()),
+            orbist_cloud::NetworkMode::Privacy => {
+                orbist_trace::event!("network.blocked", "surface": "diagnostics", "mode": "privacy");
+                Err(cloud::Reason::Denied)
+            }
+            orbist_cloud::NetworkMode::Offline => {
+                orbist_trace::event!("network.blocked", "surface": "diagnostics", "mode": "offline");
+                Err(cloud::Reason::Offline)
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -152,6 +230,14 @@ fn effective(runtime: &Runtime, routes: &RouteChange) -> Vec<Effective> {
             let fallback = cloud::Service::new(destination);
             let service = runtime.provider(destination).map_or(&fallback, |p| &p.0);
             let offer = service.offer(kind);
+            let status = if destination.kind != ProviderKind::Local {
+                runtime
+                    .network_gate
+                    .mode()
+                    .send(destination.kind, || offer.status)
+            } else {
+                offer.status
+            };
             let held = runtime.managed_limits(destination);
             Effective {
                 capability,
@@ -168,7 +254,7 @@ fn effective(runtime: &Runtime, routes: &RouteChange) -> Vec<Effective> {
                         reset: l.reset.map(|month| format!("{month:?}")),
                     })
                     .collect(),
-                status: offer.status,
+                status,
             }
         })
         .collect()
@@ -310,7 +396,17 @@ impl Runtime {
             .records(Scope::Engine)
             .map_err(|_| "Cannot read workspace")?;
         let mut view = load(&records)?;
+        self.network_gate.set(view.network);
         view.proof = self.recovery.as_ref().map(recovery::Unlocked::proof);
+        view.kit_available = self.vault.as_ref().is_some_and(vault::Vault::has_account_kit);
+        view.secret_recipients = self
+            .members
+            .iter()
+            .map(|member| (member.id, member.name.clone()))
+            .collect();
+        view.identity
+            .locked
+            .retain(|id| !view.unlocked_workspaces.contains(id));
         view.destinations = self
             .providers
             .iter()
@@ -392,17 +488,49 @@ impl Runtime {
             Request::PlanCloud(change) => {
                 return plan(self, &view, checked(&view, change)?).map(Reply::CloudPlan);
             }
+            Request::RequestKitExport(workspace) if *workspace == view.workspace => {
+                return self.request_kit_export().map(|req| Reply::KitRequest(req.0));
+            }
+            Request::ExportAccountKit(change) => {
+                let export = checked(&view, change)?;
+                let kit = self.export_account_kit(
+                    vault::KitRequest(export.request),
+                    &vault::KitConsent {
+                        kept_offline: export.kept_offline,
+                    },
+                )?;
+                return Ok(Reply::AccountKit(vault::Vault::encode_kit(&kit).to_string()));
+            }
             Request::PreviewRestore(change) => {
-                return self
-                    .recovery
-                    .as_mut()
-                    .ok_or("Unlock a verified copy first")?
-                    .preview(&view, checked(&view, change)?);
+                if change.version != VERSION {
+                    return Err("Update Orbist before changing cloud settings");
+                }
+                if change.expected != view.revision {
+                    return Err("Settings changed. Review the current revision");
+                }
+                if change.workspace == view.workspace {
+                    return self
+                        .recovery
+                        .as_mut()
+                        .ok_or("Unlock a verified copy first")?
+                        .preview(&view, &change.value);
+                }
+                if view.unlocked_workspaces.contains(&change.workspace) {
+                    let unlocked = self
+                        .unlocked_recoveries
+                        .get_mut(&change.workspace)
+                        .ok_or("Unlock a verified copy first")?;
+                    let stamp = unlocked.copy_stamp();
+                    return unlocked.preview_for(change.workspace, Some(stamp), &change.value);
+                }
+                return Err("Workspace unavailable");
             }
             Request::SyncConflicts(workspace) if *workspace == view.workspace => {
                 return self.sync_conflicts(&view);
             }
-            Request::CloudStatus(_) | Request::SyncConflicts(_) => {
+            Request::CloudStatus(_)
+            | Request::SyncConflicts(_)
+            | Request::RequestKitExport(_) => {
                 return Err("Workspace unavailable");
             }
             Request::DeviceHealth(id) => return device(&view, *id).cloned().map(Reply::Health),
@@ -464,9 +592,12 @@ impl Runtime {
             "Applies a cloud mutation whose specific transitions are traced by their handlers"
         );
         match request {
-            Request::SignIn(_) | Request::SetSync(_) | Request::RetrySync(_) => {
-                self.configure(view, request)
-            }
+            Request::SignIn(_)
+            | Request::SetSync(_)
+            | Request::RetrySync(_)
+            | Request::SetNetworkMode(_)
+            | Request::RetireAccountKit(_)
+            | Request::UnlockWorkspace(_) => self.configure(view, request),
             Request::ApplyCloud(change) => self.apply(home, view, checked(view, change)?),
             Request::StartSetup(_)
             | Request::ResumeSetup(_)
@@ -474,7 +605,16 @@ impl Runtime {
             | Request::Maintain(_) => machine::change(self, home, view, request, data),
             Request::ScanMachine(_)
             | Request::ConfigureInventory(_)
-            | Request::EditInventory(_) => self.inventory_change(home, view, request, data),
+            | Request::EditInventory(_) => {
+                if let Request::ConfigureInventory(change) = request
+                    && !view.network.allows_network()
+                    && matches!(change.value, RepoChoice::PrivateGitHub(_))
+                {
+                    orbist_trace::event!("network.blocked", "surface": "provider", "mode": "offline");
+                    return Err("Offline mode blocks remote repositories");
+                }
+                self.inventory_change(home, view, request, data)
+            }
             Request::ResumeMove(change) | Request::RollbackMove(change) => self.resume(
                 home,
                 view,
@@ -485,6 +625,10 @@ impl Runtime {
             Request::UpgradeService(change) => {
                 if !ProviderKind::SELF_HOSTED.contains(&view.routes.primary.kind) {
                     return Err("Connect a self-hosted service first");
+                }
+                if !view.network.allows_network() {
+                    orbist_trace::event!("network.blocked", "surface": "provider", "mode": "offline");
+                    return Err("Offline mode blocks service upgrades");
                 }
                 view.pinned = match checked(view, change)? {
                     UpgradeChoice::Automatic => false,
@@ -535,11 +679,30 @@ impl Runtime {
                 let resolution = checked(view, change)?;
                 self.resolve_conflicts(view, resolution)
             }
-            Request::ConfirmRestore(change) => self
-                .recovery
-                .as_mut()
-                .ok_or("Preview a verified copy again")?
-                .confirm(view, *checked(view, change)?),
+            Request::ConfirmRestore(change) => {
+                if change.version != VERSION {
+                    return Err("Update Orbist before changing cloud settings");
+                }
+                if change.expected != view.revision {
+                    return Err("Settings changed. Review the current revision");
+                }
+                if change.workspace == view.workspace {
+                    return self
+                        .recovery
+                        .as_mut()
+                        .ok_or("Preview a verified copy again")?
+                        .confirm(view, change.value);
+                }
+                if view.unlocked_workspaces.contains(&change.workspace) {
+                    let unlocked = self
+                        .unlocked_recoveries
+                        .get_mut(&change.workspace)
+                        .ok_or("Preview a verified copy again")?;
+                    let stamp = unlocked.copy_stamp();
+                    return unlocked.confirm_for(change.workspace, Some(stamp), change.value);
+                }
+                Err("Workspace unavailable")
+            }
             _ => Err("Unsupported cloud request"),
         }
     }
@@ -550,11 +713,31 @@ impl Runtime {
             Request::SignIn(change) => {
                 let choice = checked(view, change)?;
                 view.identity = match choice {
-                    SignInChoice::Skip => IdentityView {
-                        skipped: true,
-                        ..IdentityView::default()
-                    },
+                    SignInChoice::Skip => {
+                        view.unlocked_workspaces.clear();
+                        self.unlocked_recoveries.clear();
+                        IdentityView {
+                            skipped: true,
+                            ..IdentityView::default()
+                        }
+                    }
                     SignInChoice::GitHub | SignInChoice::Google => {
+                        if !view.network.allows_network() {
+                            orbist_trace::event!(
+                                "network.blocked",
+                                "surface": "discovery",
+                                "mode": "offline"
+                            );
+                            return Err("Offline mode blocks network sign-in and discovery");
+                        }
+                        if !view.network.allows_orbist_service() {
+                            orbist_trace::event!(
+                                "network.blocked",
+                                "surface": "discovery",
+                                "mode": "privacy"
+                            );
+                            return Err("Privacy mode disables Orbist sign-in and discovery");
+                        }
                         let issuer = if *choice == SignInChoice::GitHub {
                             Issuer::GitHub
                         } else {
@@ -574,23 +757,57 @@ impl Runtime {
                             )
                             .map_err(|_| "Sign-in could not be verified")?
                             .ok_or("No verified account")?;
+                        let locked = discovered
+                            .locked
+                            .into_iter()
+                            .filter(|id| !view.unlocked_workspaces.contains(id))
+                            .collect();
                         IdentityView {
                             skipped: false,
                             issuer: Some(issuer),
                             subject: Some(discovered.subject.subject),
                             display_name: Some(discovered.display_name),
-                            locked: discovered.locked,
+                            locked,
                         }
                     }
                 };
                 Ok(Reply::Identity(view.identity.clone()))
             }
+            Request::SetNetworkMode(change) => {
+                let mode = *checked(view, change)?;
+                view.network = mode;
+                self.network_gate.set(mode);
+                if let Some((sync, _, _)) = &mut self.sync {
+                    sync.policy.network = mode;
+                }
+                view.effective = effective(self, &view.routes);
+                Ok(Reply::Cloud(Box::new(view.clone())))
+            }
+            Request::RetireAccountKit(change) => {
+                let kept_offline = *checked(view, change)?;
+                self.retire_account_kit(&vault::KitConsent { kept_offline })?;
+                view.kit_available = false;
+                Ok(Reply::Done)
+            }
+            Request::UnlockWorkspace(change) => {
+                let request = checked(view, change)?.clone();
+                self.unlock_workspace(view, &request)
+            }
             Request::SetSync(change) => {
                 let policy = checked(view, change)?;
+                if self
+                    .sync
+                    .as_ref()
+                    .is_some_and(|(sync, _, _)| !sync.conflicts().is_empty())
+                {
+                    return Err("Resolve sync conflicts before changing sync settings");
+                }
                 if policy.retention == 0 {
                     return Err("Keep at least the last verified copy");
                 }
-                if policy.secrets.is_some() {
+                if let Some(recipient) = policy.secrets
+                    && !self.members.iter().any(|member| member.id == recipient)
+                {
                     return Err("Authorize a vault recipient first");
                 }
                 if policy.edits.is_some_and(|d| d != view.sync.destination) {
@@ -603,6 +820,10 @@ impl Runtime {
                     .filter(|c| !policy.excluded.contains(c))
                     .collect();
                 view.sync.policy.clone_from(policy);
+                if let Some((sync, _, _)) = &mut self.sync {
+                    sync.policy.excluded.clone_from(&policy.excluded);
+                    sync.policy.edits = policy.edits.map(|d| (view.workspace, d));
+                }
                 Ok(Reply::Sync(view.sync.clone()))
             }
             Request::RetrySync(change) => {

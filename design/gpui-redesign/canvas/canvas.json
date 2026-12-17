@@ -533,6 +533,30 @@
    "h": 760,
    "title": "Devices — Configuration",
    "page": "v1"
+  },
+  "Set-CloudSync.dc.html": {
+   "x": 960,
+   "y": 1680,
+   "w": 880,
+   "h": 760,
+   "title": "Devices — Sync policy and network mode",
+   "page": "v1"
+  },
+  "Set-CloudConflicts.dc.html": {
+   "x": 0,
+   "y": 2520,
+   "w": 880,
+   "h": 760,
+   "title": "Devices — Sync conflicts",
+   "page": "v1"
+  },
+  "Set-CloudRecovery.dc.html": {
+   "x": 960,
+   "y": 2520,
+   "w": 880,
+   "h": 760,
+   "title": "Devices — Locked workspaces and recovery kit",
+   "page": "v1"
   }
  },
  "order": [
@@ -592,7 +616,10 @@
   "Mobile-Conversation.dc.html",
   "Mobile-Offline.dc.html",
   "Mobile-TaskRecord.dc.html",
-  "Set-Configuration.dc.html"
+  "Set-Configuration.dc.html",
+  "Set-CloudSync.dc.html",
+  "Set-CloudConflicts.dc.html",
+  "Set-CloudRecovery.dc.html"
  ],
  "notes": {
   "title": {

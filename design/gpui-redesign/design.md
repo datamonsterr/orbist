@@ -138,7 +138,9 @@ The Managed example shows account totals next to their limits of 3 workspaces, 1
 
 Show the last confirmed copy even when sync stalls. Offer retry with the reason. Recovery opens a preview of the workspace, copy time and destination. Require the applicable recovery proof, explain any local changes at risk and confirm before replacing data. Signing in alone grants no device trust.
 
-Board: `Set-PersonalCloud`.
+Expose the Network mode selector (`Online`, `Privacy`, `Offline`) at the top of Personal cloud: `Privacy` keeps direct sync and authorized providers active while blocking Orbist services and diagnostics, and `Offline` blocks all outbound network traffic (discovery, providers, push, relay, updates, diagnostics). Expose editable Sync policy controls (snapshot categories, opt-in uncommitted edits, encrypted secrets recipient, and verified-copy retention count), pause policy changes during conflicts, show same-field conflicts with both sides for explicit per-field resolution, export recovery kits once per request after explicit offline consent, and list locked vs. unlocked workspaces so isolated workspaces remain locked after account unlock until their own kit or a trusted device unlocks them.
+
+Boards: `Set-PersonalCloud`, `Set-CloudSync`, `Set-CloudConflicts`, `Set-CloudRecovery`.
 
 ### Phones in Devices
 

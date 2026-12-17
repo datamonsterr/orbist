@@ -56,9 +56,15 @@ impl Unlocked {
         self.proof
     }
 
-    pub(super) fn preview(&mut self, view: &CloudView, request: &RestoreRequest) -> Result<Reply> {
-        let last = view.sync.last.ok_or("No confirmed copy")?;
-        if self.workspace != view.workspace
+    pub(super) fn preview_for(
+        &mut self,
+        workspace: Id,
+        last: Option<(u64, u64)>,
+        request: &RestoreRequest,
+    ) -> Result<Reply> {
+        orbist_trace::skip!("Stages a verified recovery preview without exposing secrets");
+        let last = last.ok_or("No confirmed copy")?;
+        if self.workspace != workspace
             || self.proof != request.proof
             || Id::new(last.0) != Ok(request.copy)
         {
@@ -87,19 +93,48 @@ impl Unlocked {
         Ok(Reply::RecoveryPreview(preview))
     }
 
-    pub(super) fn confirm(&mut self, view: &CloudView, id: Id) -> Result<Reply> {
+    pub(super) fn preview(&mut self, view: &CloudView, request: &RestoreRequest) -> Result<Reply> {
+        self.preview_for(view.workspace, view.sync.last, request)
+    }
+
+    pub(super) fn confirm_for(
+        &mut self,
+        workspace: Id,
+        last: Option<(u64, u64)>,
+        id: Id,
+    ) -> Result<Reply> {
+        orbist_trace::skip!("Confirms a staged recovery preview without exposing secrets");
         let (_, token) = self
             .staged
             .take_if(|(preview, _)| {
                 preview.id == id
-                    && preview.workspace == view.workspace
-                    && Some((preview.revision, preview.confirmed_at)) == view.sync.last
+                    && preview.workspace == workspace
+                    && Some((preview.revision, preview.confirmed_at)) == last
             })
             .ok_or("Review the latest confirmed copy")?;
         self.recovery
             .confirm_restore(token, &self.key, crate::phone::now() / 1000)
             .map(Reply::Restored)
             .map_err(|_| "The preview expired or local data changed. Review recovery again")
+    }
+
+    pub(super) fn confirm(&mut self, view: &CloudView, id: Id) -> Result<Reply> {
+        self.confirm_for(view.workspace, view.sync.last, id)
+    }
+
+    pub(super) fn copy_stamp(&self) -> (u64, u64) {
+        orbist_trace::skip!("Reads confirmed revision and timestamp of an unlocked copy");
+        (self.copy_revision(), self.copy_time())
+    }
+
+    fn copy_revision(&self) -> u64 {
+        orbist_trace::skip!("Reads confirmed revision of an unlocked copy");
+        self.copy.revision()
+    }
+
+    fn copy_time(&self) -> u64 {
+        orbist_trace::skip!("Reads confirmed timestamp of an unlocked copy");
+        self.copy.confirmed_at()
     }
 }
 

@@ -36,6 +36,11 @@ macro_rules! operation_only {
             | Request::RetrySync(..)
             | Request::ResolveSync(..)
             | Request::ResolveConflicts(..)
+            | Request::SetNetworkMode(..)
+            | Request::RequestKitExport(..)
+            | Request::ExportAccountKit(..)
+            | Request::RetireAccountKit(..)
+            | Request::UnlockWorkspace(..)
             | Request::PreviewRestore(..)
             | Request::ConfirmRestore(..)
             | Request::ScanMachine(..)
@@ -236,6 +241,8 @@ pub(crate) fn finish(op: Option<Pending>, reply: Option<&Reply>) {
         | Reply::Identity(_)
         | Reply::Sync(_)
         | Reply::SyncConflicts(_)
+        | Reply::KitRequest(_)
+        | Reply::AccountKit(_)
         | Reply::RecoveryPreview(_)
         | Reply::Restored(_)
         | Reply::Inventory(_)
@@ -261,6 +268,12 @@ pub(super) fn cloud(
     before: Option<&orbist_protocol::cloud::CloudView>,
     after: &orbist_protocol::cloud::CloudView,
 ) {
+    if before.is_none_or(|view| view.network != after.network) {
+        orbist_trace::event!(
+            "cloud.network",
+            "mode": format!("{:?}", after.network).to_lowercase()
+        );
+    }
     if before.is_none_or(|view| view.sync != after.sync) {
         let sync = &after.sync;
         orbist_trace::event!("cloud.sync", "provider": sync.destination.kind, "pending": sync.pending,

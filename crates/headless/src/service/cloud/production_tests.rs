@@ -1003,3 +1003,458 @@ fn account_kit_unlocks_a_recovery_of_the_synced_copy() {
     let sealed = keys.seal(1, 0, b"synced").unwrap();
     assert_eq!(&*keys.pin().open(&account, 1, &sealed).unwrap(), b"synced");
 }
+
+#[test]
+fn kit_export_requires_consent_fires_once_per_request_and_never_hits_the_journal() {
+    use orbist_protocol::cloud::KitExport;
+    let folder = tempfile::tempdir().unwrap();
+    let runtime = Runtime::open(folder.path()).unwrap();
+    let (mut home, mut service) = open_with(folder.path(), runtime);
+
+    assert!(current(&service).kit_available);
+    let Reply::KitRequest(request_id) = call(
+        &mut home,
+        &mut service,
+        LocalRequest::RequestKitExport(Id::default()),
+    ) else {
+        panic!("expected KitRequest");
+    };
+    let denied = LocalRequest::ExportAccountKit(Change::new(
+        &current(&service),
+        KitExport {
+            request: request_id,
+            kept_offline: false,
+        },
+    ))
+    .keyed("export-denied".into());
+    assert!(matches!(
+        call(&mut home, &mut service, denied),
+        Reply::Refused { .. }
+    ));
+
+    let Reply::KitRequest(second_id) = call(
+        &mut home,
+        &mut service,
+        LocalRequest::RequestKitExport(Id::default()),
+    ) else {
+        panic!("expected second KitRequest");
+    };
+    let approved = LocalRequest::ExportAccountKit(Change::new(
+        &current(&service),
+        KitExport {
+            request: second_id,
+            kept_offline: true,
+        },
+    ))
+    .keyed("export-ok".into());
+    let Reply::AccountKit(kit_text) = call(&mut home, &mut service, approved.clone()) else {
+        panic!("expected AccountKit");
+    };
+    assert!(kit_text.starts_with("orbist-kit-v1:"));
+
+    let replay = LocalRequest::ExportAccountKit(Change::new(
+        &current(&service),
+        KitExport {
+            request: second_id,
+            kept_offline: true,
+        },
+    ))
+    .keyed("export-replay".into());
+    assert!(matches!(
+        call(&mut home, &mut service, replay),
+        Reply::Refused { .. }
+    ));
+
+    let journal = home.records(Scope::Engine).unwrap();
+    assert!(
+        !serde_json::to_string(&journal)
+            .unwrap()
+            .contains(&kit_text)
+    );
+
+    let retire =
+        LocalRequest::RetireAccountKit(Change::new(&current(&service), true)).keyed("retire".into());
+    assert_eq!(call(&mut home, &mut service, retire), Reply::Done);
+    assert!(!current(&service).kit_available);
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn new_computer_unlocks_account_workspace_while_isolated_stays_locked() {
+    use orbist_protocol::cloud::{KitExport, UnlockMethod, UnlockRequest};
+
+    let folder = tempfile::tempdir().unwrap();
+    let mut runtime = Runtime::open(folder.path()).unwrap();
+
+    let default_ws = Id::new(2).unwrap();
+    let isolated_ws = Id::new(3).unwrap();
+    let isolated_key = PrivateKey::generate();
+    let isolated_kit = super::vault::Vault::encode_kit(&isolated_key.offline_kit());
+
+    let account_req = runtime.request_kit_export().unwrap();
+    let account_secret = runtime
+        .export_account_kit(
+            account_req,
+            &super::vault::KitConsent { kept_offline: true },
+        )
+        .unwrap();
+    let account_key = PrivateKey::from_vault(&account_secret[..]).unwrap();
+    let account_kit = super::vault::Vault::encode_kit(&account_secret);
+
+    let make_locked = |ws: Id, owner_key: &PrivateKey, name: &str| {
+        let custody = cloud::Custody::new(ws, owner_key.public());
+        let mut sync = orbist_engine::personal_cloud::Sync::new(Destination::default(), ws);
+        let scrub = orbist_engine::execution::Scrubber::new([]).unwrap();
+        sync.stage(
+            &custody,
+            Id::new(10).unwrap(),
+            &[(Category::Preferences, json!({"workspace": name}))],
+            &scrub,
+        )
+        .unwrap();
+        super::LockedWorkspace {
+            pin: custody.pin(),
+            revision: 1,
+            confirmed_at: 42,
+            sealed: sync.pending_bytes().unwrap().to_vec(),
+            destination: Destination::default().instance,
+            restore_path: folder.path().join(format!("restore-{name}")),
+        }
+    };
+
+    runtime.locked_workspaces.insert(
+        default_ws,
+        make_locked(default_ws, &account_key, "default-ws"),
+    );
+    runtime.locked_workspaces.insert(
+        isolated_ws,
+        make_locked(isolated_ws, &isolated_key, "isolated-ws"),
+    );
+
+    struct DiscoveryLogin(Vec<Id>);
+    impl cloud::OidcClient for DiscoveryLogin {
+        fn authenticate(
+            &self,
+            issuer: Issuer,
+            nonce: &[u8; 32],
+        ) -> std::result::Result<cloud::Claims, Why> {
+            Ok(cloud::Claims {
+                issuer,
+                nonce: *nonce,
+                subject: "user-42".into(),
+                audience: "orbist".into(),
+                login: None,
+                email: String::new(),
+                expires: u64::MAX,
+            })
+        }
+        fn discover(&self, _: &cloud::Subject) -> std::result::Result<Vec<Id>, Why> {
+            Ok(self.0.clone())
+        }
+    }
+    runtime.login = Some(Box::new(DiscoveryLogin(vec![default_ws, isolated_ws])));
+    let laptop = Id::new(4).unwrap();
+    let (challenge, _, _) = offer(&mut runtime, laptop, "laptop", WRITER);
+    let approve = LocalRequest::ApproveDevice(Change::new(
+        &CloudView::default(),
+        DeviceApproval {
+            device: laptop,
+            challenge,
+        },
+    ));
+    let (mut home, mut service) = open_with(folder.path(), runtime);
+
+    let sign_in =
+        LocalRequest::SignIn(Change::new(&current(&service), SignInChoice::Google)).keyed("si".into());
+    let Reply::Identity(identity) = call(&mut home, &mut service, sign_in) else {
+        panic!("expected Identity");
+    };
+    assert_eq!(identity.locked, [default_ws, isolated_ws]);
+
+    let wrong = LocalRequest::UnlockWorkspace(Change::new(
+        &current(&service),
+        UnlockRequest {
+            workspace: Id::default(),
+            method: UnlockMethod::AccountKit(isolated_kit.to_string()),
+        },
+    ))
+    .keyed("wrong-kit".into());
+    assert!(matches!(
+        call(&mut home, &mut service, wrong),
+        Reply::Refused { .. }
+    ));
+
+    let unlock_account = LocalRequest::UnlockWorkspace(Change::new(
+        &current(&service),
+        UnlockRequest {
+            workspace: Id::default(),
+            method: UnlockMethod::AccountKit(account_kit.to_string()),
+        },
+    ))
+    .keyed("account-unlock".into());
+    let Reply::Identity(after_account) = call(&mut home, &mut service, unlock_account) else {
+        panic!("expected Identity");
+    };
+    assert_eq!(after_account.locked, [isolated_ws]);
+    assert_eq!(current(&service).unlocked_workspaces, [default_ws]);
+
+    let unlock_isolated = LocalRequest::UnlockWorkspace(Change::new(
+        &current(&service),
+        UnlockRequest {
+            workspace: isolated_ws,
+            method: UnlockMethod::WorkspaceKit(isolated_kit.to_string()),
+        },
+    ))
+    .keyed("iso-unlock".into());
+    let Reply::Identity(after_iso) = call(&mut home, &mut service, unlock_isolated) else {
+        panic!("expected Identity");
+    };
+    assert!(after_iso.locked.is_empty());
+    assert_eq!(
+        current(&service).unlocked_workspaces,
+        [default_ws, isolated_ws]
+    );
+
+    let Reply::KitRequest(kit_req) = call(
+        &mut home,
+        &mut service,
+        LocalRequest::RequestKitExport(Id::default()),
+    ) else {
+        panic!("kit req");
+    };
+    let export = LocalRequest::ExportAccountKit(Change::new(
+        &current(&service),
+        KitExport {
+            request: kit_req,
+            kept_offline: true,
+        },
+    ))
+    .keyed("ek".into());
+    assert!(matches!(
+        call(&mut home, &mut service, export),
+        Reply::AccountKit(_)
+    ));
+
+    let third_ws = Id::new(5).unwrap();
+    let third_key = PrivateKey::generate();
+    service.cloud.locked_workspaces.insert(
+        third_ws,
+        super::LockedWorkspace {
+            pin: cloud::Custody::new(third_ws, third_key.public()).pin(),
+            revision: 1,
+            confirmed_at: 42,
+            sealed: {
+                let c = cloud::Custody::new(third_ws, third_key.public());
+                let mut s = orbist_engine::personal_cloud::Sync::new(Destination::default(), third_ws);
+                let scrub = orbist_engine::execution::Scrubber::new([]).unwrap();
+                s.stage(&c, Id::new(11).unwrap(), &[], &scrub).unwrap();
+                s.pending_bytes().unwrap().to_vec()
+            },
+            destination: Destination::default().instance,
+            restore_path: folder.path().join("restore-third"),
+        },
+    );
+    let _ = approve;
+    let bad_device = LocalRequest::UnlockWorkspace(Change::new(
+        &current(&service),
+        UnlockRequest {
+            workspace: isolated_ws,
+            method: UnlockMethod::DeviceApproval(DeviceApproval {
+                device: laptop,
+                challenge: Id::new(999).unwrap(),
+            }),
+        },
+    ))
+    .keyed("bad-dev".into());
+    assert!(matches!(
+        call(&mut home, &mut service, bad_device),
+        Reply::Refused { .. }
+    ));
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn strict_offline_and_privacy_modes_block_expected_network_paths() {
+    use orbist_cloud::{NetworkMode, ProviderKind};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    struct CountingLogin(Arc<AtomicUsize>);
+    impl cloud::OidcClient for CountingLogin {
+        fn authenticate(
+            &self,
+            issuer: Issuer,
+            nonce: &[u8; 32],
+        ) -> std::result::Result<cloud::Claims, Why> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Ok(cloud::Claims {
+                issuer,
+                nonce: *nonce,
+                subject: "42".into(),
+                audience: "orbist".into(),
+                login: None,
+                email: String::new(),
+                expires: u64::MAX,
+            })
+        }
+        fn discover(&self, _: &cloud::Subject) -> std::result::Result<Vec<Id>, Why> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Ok(vec![])
+        }
+    }
+
+    let mut trace = orbist_trace::subscribe();
+    let folder = tempfile::tempdir().unwrap();
+    let mut runtime = Runtime::open(folder.path()).unwrap();
+    let oidc_calls = Arc::new(AtomicUsize::new(0));
+    runtime.login = Some(Box::new(CountingLogin(Arc::clone(&oidc_calls))));
+    let docker = Destination {
+        kind: ProviderKind::Docker,
+        instance: Id::new(7).unwrap(),
+    };
+    let managed = Destination {
+        kind: ProviderKind::OrbistManaged,
+        instance: Id::new(8).unwrap(),
+    };
+    runtime.providers.push((
+        cloud::Service::new(docker),
+        cloud::Store::create(&folder.path().join("docker.store"), docker, Id::default()).unwrap(),
+    ));
+    runtime.providers.push((
+        cloud::Service::new(managed),
+        cloud::Store::create(&folder.path().join("managed.store"), managed, Id::default()).unwrap(),
+    ));
+    let (mut home, mut service) = open_with(folder.path(), runtime);
+
+    let to_privacy =
+        LocalRequest::SetNetworkMode(Change::new(&current(&service), NetworkMode::Privacy))
+            .keyed("net-priv".into());
+    assert!(matches!(
+        call(&mut home, &mut service, to_privacy),
+        Reply::Cloud(_)
+    ));
+    assert_eq!(service.network_gate().mode(), NetworkMode::Privacy);
+    assert!(service.network_gate().allows_network());
+    assert!(!service.network_gate().allows_orbist_service());
+    assert_eq!(
+        service.network_gate().allow_diagnostics(),
+        Err(Why::Denied)
+    );
+    assert!(service.network_gate().send(ProviderKind::Docker, || Ok::<(), Why>(())).is_ok());
+    assert_eq!(
+        service
+            .network_gate()
+            .send(ProviderKind::OrbistManaged, || Ok::<(), Why>(())),
+        Err(Why::Denied)
+    );
+    let sign_in_priv =
+        LocalRequest::SignIn(Change::new(&current(&service), SignInChoice::GitHub))
+            .keyed("si-priv".into());
+    assert!(matches!(
+        call(&mut home, &mut service, sign_in_priv),
+        Reply::Refused { .. }
+    ));
+    assert_eq!(oidc_calls.load(Ordering::SeqCst), 0);
+
+    let to_offline =
+        LocalRequest::SetNetworkMode(Change::new(&current(&service), NetworkMode::Offline))
+            .keyed("net-off".into());
+    assert!(matches!(
+        call(&mut home, &mut service, to_offline),
+        Reply::Cloud(_)
+    ));
+    assert!(!service.network_gate().allows_network());
+    assert_eq!(
+        service.network_gate().allow_diagnostics(),
+        Err(Why::Offline)
+    );
+    assert_eq!(
+        service.network_gate().send(ProviderKind::Docker, || Ok::<(), Why>(())),
+        Err(Why::Offline)
+    );
+    assert_eq!(
+        service
+            .network_gate()
+            .send(ProviderKind::OrbistManaged, || Ok::<(), Why>(())),
+        Err(Why::Offline)
+    );
+    assert!(matches!(
+        call(
+            &mut home,
+            &mut service,
+            LocalRequest::StartAccountSignIn {
+                provider: "github".into(),
+                device: None,
+            }
+        ),
+        Reply::Refused { .. }
+    ));
+    assert!(matches!(
+        call(
+            &mut home,
+            &mut service,
+            LocalRequest::StartForgeSignIn {
+                forge: "github".into(),
+                existing: None,
+            }
+        ),
+        Reply::Refused { .. }
+    ));
+    assert_eq!(oidc_calls.load(Ordering::SeqCst), 0);
+
+    let updater = crate::update::configure(
+        crate::args::UpdateArgs {
+            channel: "stable".into(),
+            manifest: None,
+            key: None,
+            automatic: false,
+            installed: Some("0.1.0".into()),
+            interval: 60,
+        },
+        folder.path(),
+        crate::update::Restart::new(&[], &[], true),
+    )
+    .unwrap()
+    .unwrap();
+    updater.bind_network(service.network_gate());
+    assert!(
+        updater
+            .answer(
+                "worker-1",
+                &orbist_fleet::Caller {
+                    from: "worker-1".into(),
+                    leader: "leader".into(),
+                    generation: 1,
+                },
+                "check",
+            )
+            .is_none()
+    );
+
+    let retry = LocalRequest::RetrySync(Change::new(&current(&service), Destination::default()))
+        .keyed("local-sync".into());
+    assert!(matches!(
+        call(&mut home, &mut service, retry),
+        Reply::Sync(_)
+    ));
+
+    let events: Vec<_> = std::iter::from_fn(|| trace.try_recv().ok()).collect();
+    assert!(events.iter().any(|row| {
+        row["event"] == "network.blocked" && row["fields"]["surface"] == "update"
+    }));
+    assert!(events.iter().any(|row| {
+        row["event"] == "network.blocked" && row["fields"]["surface"] == "diagnostics"
+    }));
+    assert!(events.iter().any(|row| {
+        row["event"] == "network.blocked" && row["fields"]["surface"] == "sign_in"
+    }));
+
+    drop((home, service));
+    let reopened = Runtime::open(folder.path()).unwrap();
+    let (_home2, service2) = open_with(folder.path(), reopened);
+    assert_eq!(current(&service2).network, NetworkMode::Offline);
+    assert_eq!(service2.network_gate().mode(), NetworkMode::Offline);
+    drop(service2);
+}

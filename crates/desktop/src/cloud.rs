@@ -1,10 +1,13 @@
 use crate::pages::SettingsTab;
 use crate::sources::SettingsSources;
 use orbist_protocol::cloud::{
-    ApprovedPlan, Capability, Change, CloudView, Destination, HistoryPage, HistoryQuery, Id,
-    MovePlan, Preview, Profile, ProviderKind, Resource, RestoreRequest, SetupRequest, SignInChoice,
+    ApprovedPlan, Capability, Category, Change, CloudView, ConflictChoice, ConflictResolution,
+    Destination, HistoryPage, HistoryQuery, Id, KitExport, MovePlan, NetworkMode, Preview, Profile,
+    ProviderKind, Reason, Resource, RestoreRequest, SetupRequest, Side, SignInChoice,
+    SyncConflicts, UnlockMethod, UnlockRequest,
 };
 use orbist_protocol::{LocalReply, LocalRequest};
+use std::collections::BTreeMap;
 
 #[derive(Default)]
 pub struct Details {
@@ -20,10 +23,34 @@ pub struct Details {
 pub enum Action {
     Account,
     SignIn(SignInChoice),
+    SetNetwork(NetworkMode),
     Select(ProviderKind),
     Review(String),
     Enable,
     Retry,
+    ToggleCategory(Category),
+    SetRetention(u32),
+    ToggleSecret(Option<Id>),
+    LoadConflicts,
+    ChooseSide(Category, String, Side),
+    ApplyConflicts,
+    RequestKit,
+    ToggleKitConsent,
+    ExportKit,
+    CopyKit,
+    ClearKit,
+    RetireKit,
+    SelectLocked(Option<Id>),
+    UnlockWithKit {
+        workspace: Id,
+        kit: String,
+        isolated: bool,
+    },
+    UnlockWithDevice {
+        workspace: Id,
+        device: Id,
+        challenge: Id,
+    },
     Recover,
     Confirm,
     Cancel,
@@ -45,6 +72,12 @@ pub struct State {
     pub list: Option<Resource>,
     pub history: Option<HistoryPage>,
     pub steps: bool,
+    pub conflicts: Option<SyncConflicts>,
+    pub choices: BTreeMap<(Category, String), Side>,
+    pub kit_request: Option<Id>,
+    pub kit_consent: bool,
+    pub exported_kit: Option<String>,
+    pub unlock_target: Option<Id>,
     pub message: Option<&'static str>,
 }
 
@@ -69,10 +102,25 @@ impl State {
         match sources.cloud_request(request) {
             Ok(LocalReply::CloudPlan(plan)) => self.plan = Some(Change::new(view, plan)),
             Ok(LocalReply::RecoveryPreview(preview))
-                if preview.workspace == view.workspace
+                if (preview.workspace == view.workspace
+                    || view.unlocked_workspaces.contains(&preview.workspace))
                     && Some((preview.revision, preview.confirmed_at)) == view.sync.last =>
             {
                 self.preview = Some(Change::new(view, preview));
+            }
+            Ok(LocalReply::Conflicts(conflicts)) => {
+                self.conflicts = Some(conflicts);
+                self.choices.clear();
+            }
+            Ok(LocalReply::KitRequest(id)) => {
+                self.kit_request = Some(id);
+                self.kit_consent = false;
+                self.exported_kit = None;
+            }
+            Ok(LocalReply::AccountKit(kit)) => {
+                self.exported_kit = Some(kit);
+                self.kit_request = None;
+                self.kit_consent = false;
             }
             Ok(LocalReply::Setup(session)) => {
                 if let Some(history) = &mut self.history
@@ -92,17 +140,28 @@ impl State {
             }
             Ok(LocalReply::Identity(_)) => {
                 self.account = false;
+                self.unlock_target = None;
                 if self.selected == Some(ProviderKind::OrbistManaged) {
                     self.apply(&Action::Select(ProviderKind::OrbistManaged), sources);
                 }
             }
-            Ok(
-                LocalReply::Cloud(_)
-                | LocalReply::Migration(_)
-                | LocalReply::Done
-                | LocalReply::Sync(_)
-                | LocalReply::Health(_),
-            ) => {
+            Ok(LocalReply::Sync(sync)) => {
+                self.selected = None;
+                self.steps = false;
+                if sync.stalled != Some(Reason::Conflict) {
+                    self.conflicts = None;
+                    self.choices.clear();
+                }
+            }
+            Ok(LocalReply::Cloud(updated)) => {
+                self.selected = None;
+                self.steps = false;
+                if updated.sync.stalled != Some(Reason::Conflict) {
+                    self.conflicts = None;
+                    self.choices.clear();
+                }
+            }
+            Ok(LocalReply::Migration(_) | LocalReply::Done | LocalReply::Health(_)) => {
                 self.selected = None;
                 self.steps = false;
             }
@@ -126,6 +185,21 @@ impl State {
             }
             Action::Steps => {
                 self.steps = true;
+            }
+            Action::ChooseSide(category, field, side) => {
+                self.choices.insert((*category, field.clone()), *side);
+            }
+            Action::ToggleKitConsent => {
+                self.kit_consent = !self.kit_consent;
+            }
+            Action::CopyKit => {}
+            Action::ClearKit => {
+                self.exported_kit = None;
+                self.kit_request = None;
+                self.kit_consent = false;
+            }
+            Action::SelectLocked(id) => {
+                self.unlock_target = *id;
             }
             _ => return false,
         }
@@ -155,6 +229,7 @@ impl State {
 
             Action::Resume(id) => LocalRequest::ResumeSetup(Change::new(&view, *id)),
             Action::SignIn(choice) => LocalRequest::SignIn(Change::new(&view, choice.clone())),
+            Action::SetNetwork(mode) => LocalRequest::SetNetworkMode(Change::new(&view, *mode)),
             Action::Select(kind) => {
                 *self = Self::default();
                 if *kind == view.routes.primary.kind {
@@ -197,6 +272,139 @@ impl State {
                 })
             }
             Action::Retry => LocalRequest::RetrySync(Change::new(&view, view.sync.destination)),
+            Action::ToggleCategory(category) => {
+                if view.sync.stalled == Some(Reason::Conflict)
+                    || self
+                        .conflicts
+                        .as_ref()
+                        .is_some_and(|c| !c.conflicts.is_empty())
+                {
+                    self.message = Some(tr!(
+                        "Resolve sync conflicts before changing sync settings."
+                    ));
+                    return;
+                }
+                let mut policy = view.sync.policy.clone();
+                if *category == Category::RawEdits {
+                    policy.edits = if policy.edits.is_some() {
+                        None
+                    } else {
+                        Some(view.sync.destination)
+                    };
+                } else if !policy.excluded.remove(category) {
+                    policy.excluded.insert(*category);
+                }
+                LocalRequest::SetSync(Change::new(&view, policy))
+            }
+            Action::SetRetention(retention) => {
+                if view.sync.stalled == Some(Reason::Conflict)
+                    || self
+                        .conflicts
+                        .as_ref()
+                        .is_some_and(|c| !c.conflicts.is_empty())
+                {
+                    self.message = Some(tr!(
+                        "Resolve sync conflicts before changing sync settings."
+                    ));
+                    return;
+                }
+                let mut policy = view.sync.policy.clone();
+                policy.retention = *retention;
+                LocalRequest::SetSync(Change::new(&view, policy))
+            }
+            Action::ToggleSecret(recipient) => {
+                if view.sync.stalled == Some(Reason::Conflict)
+                    || self
+                        .conflicts
+                        .as_ref()
+                        .is_some_and(|c| !c.conflicts.is_empty())
+                {
+                    self.message = Some(tr!(
+                        "Resolve sync conflicts before changing sync settings."
+                    ));
+                    return;
+                }
+                let mut policy = view.sync.policy.clone();
+                policy.secrets = *recipient;
+                LocalRequest::SetSync(Change::new(&view, policy))
+            }
+            Action::LoadConflicts => LocalRequest::SyncConflicts(view.workspace),
+            Action::ApplyConflicts => {
+                let Some(conflicts) = &self.conflicts else {
+                    return;
+                };
+                if !conflicts
+                    .conflicts
+                    .iter()
+                    .all(|c| self.choices.contains_key(&(c.category, c.field.clone())))
+                {
+                    self.message = Some(tr!("Choose a side for every conflict."));
+                    return;
+                }
+                let choices = conflicts
+                    .conflicts
+                    .iter()
+                    .filter_map(|c| {
+                        self.choices
+                            .get(&(c.category, c.field.clone()))
+                            .map(|&side| ConflictChoice {
+                                category: c.category,
+                                field: c.field.clone(),
+                                side,
+                            })
+                    })
+                    .collect();
+                LocalRequest::ResolveConflicts(Change::new(&view, ConflictResolution { choices }))
+            }
+            Action::RequestKit => LocalRequest::RequestKitExport(view.workspace),
+            Action::ExportKit => {
+                let Some(request) = self.kit_request else {
+                    return;
+                };
+                if !self.kit_consent {
+                    self.message = Some(tr!("Confirm offline storage before exporting your kit."));
+                    return;
+                }
+                LocalRequest::ExportAccountKit(Change::new(
+                    &view,
+                    KitExport {
+                        request,
+                        kept_offline: self.kit_consent,
+                    },
+                ))
+            }
+            Action::RetireKit => LocalRequest::RetireAccountKit(Change::new(&view, true)),
+            Action::UnlockWithKit {
+                workspace,
+                kit,
+                isolated,
+            } => LocalRequest::UnlockWorkspace(Change::new(
+                &view,
+                UnlockRequest {
+                    workspace: *workspace,
+                    method: if *isolated {
+                        UnlockMethod::WorkspaceKit(kit.trim().to_owned())
+                    } else {
+                        UnlockMethod::AccountKit(kit.trim().to_owned())
+                    },
+                },
+            )),
+            Action::UnlockWithDevice {
+                workspace,
+                device,
+                challenge,
+            } => LocalRequest::UnlockWorkspace(Change::new(
+                &view,
+                UnlockRequest {
+                    workspace: *workspace,
+                    method: UnlockMethod::DeviceApproval(
+                        orbist_protocol::cloud::DeviceApproval {
+                            device: *device,
+                            challenge: *challenge,
+                        },
+                    ),
+                },
+            )),
             Action::Recover => {
                 let Some(proof) = view.proof else {
                     self.message = Some(tr!(

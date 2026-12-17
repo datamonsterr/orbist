@@ -32,6 +32,7 @@ impl Default for Phones {
                 whois: Arc::new(|_| Box::pin(async { None })),
                 relay: None,
                 announce: false,
+                network: crate::service::cloud::NetworkGate::default(),
             },
         }
     }

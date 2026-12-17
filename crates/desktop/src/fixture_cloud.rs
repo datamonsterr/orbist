@@ -1,8 +1,9 @@
 use crate::cloud::Details;
+use orbist_engine::personal_cloud::DEFAULT_CATEGORIES;
 use orbist_protocol::cloud::{
     Binding, Capability, Category, CloudView, Destination, Effective, HealthView, HistoryPage, Id,
     Issuer, MovePlan, Preview, Profile, ProviderKind, Reason, Resource, SessionView, SetupRequest,
-    SignInChoice, Usage, VERSION,
+    SignInChoice, SyncConflicts, UnlockMethod, Usage, VERSION,
 };
 use orbist_protocol::{LocalReply, LocalRequest};
 
@@ -272,9 +273,68 @@ pub fn request(
             }
             LocalReply::Done
         }
+        LocalRequest::SetNetworkMode(change) if change.expected == rev => {
+            view.network = change.value;
+            LocalReply::Cloud(Box::new(view.clone()))
+        }
+        LocalRequest::SetSync(change) if change.expected == rev => {
+            if change.value.retention == 0 {
+                return Err(String::new());
+            }
+            let edits = change.value.edits.map(|_| Category::RawEdits);
+            view.sync.categories = DEFAULT_CATEGORIES
+                .into_iter()
+                .chain(edits)
+                .filter(|c| !change.value.excluded.contains(c))
+                .collect();
+            view.sync.policy = change.value;
+            LocalReply::Sync(view.sync.clone())
+        }
         LocalRequest::RetrySync(change) if change.expected == rev => {
             view.sync.stalled = None;
             LocalReply::Sync(view.sync.clone())
+        }
+        LocalRequest::SyncConflicts(workspace) if *workspace == view.workspace => {
+            return Ok(LocalReply::Conflicts(SyncConflicts {
+                version: view.version,
+                workspace: view.workspace,
+                revision: view.revision,
+                remote: None,
+                conflicts: Vec::new(),
+            }));
+        }
+        LocalRequest::ResolveConflicts(change) if change.expected == rev => {
+            view.sync.stalled = None;
+            LocalReply::Sync(view.sync.clone())
+        }
+        LocalRequest::RequestKitExport(workspace) if *workspace == view.workspace => {
+            return Ok(LocalReply::KitRequest(id(11)));
+        }
+        LocalRequest::ExportAccountKit(change)
+            if change.expected == rev && change.value.kept_offline =>
+        {
+            return Ok(LocalReply::AccountKit("fixture-kit".into()));
+        }
+        LocalRequest::RetireAccountKit(change)
+            if change.expected == rev && change.value =>
+        {
+            view.kit_available = false;
+            LocalReply::Done
+        }
+        LocalRequest::UnlockWorkspace(change) if change.expected == rev => {
+            match change.value.method {
+                UnlockMethod::AccountKit(_) | UnlockMethod::WorkspaceKit(_) => {
+                    let target = change.value.workspace;
+                    view.identity.locked.retain(|id| *id != target);
+                    if !view.unlocked_workspaces.contains(&target) {
+                        view.unlocked_workspaces.push(target);
+                    }
+                    LocalReply::Identity(view.identity.clone())
+                }
+                UnlockMethod::DeviceApproval(_) => {
+                    return Err(String::new());
+                }
+            }
         }
         LocalRequest::PreviewRestore(change)
             if change.expected == rev && change.value.proof == id(9) =>

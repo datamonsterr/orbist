@@ -312,6 +312,7 @@ fn optimize(
     b: &Bound,
     data: &Path,
     event: &HookEvent,
+    allows_network: bool,
 ) -> Option<HookResult> {
     let config = &b.snapshot.effective;
     let field = match (event.harness.as_str(), event.event.as_str()) {
@@ -324,14 +325,17 @@ fn optimize(
                 .skills
                 .then(|| system1::bank(data, &b.snapshot.scope))
                 .flatten();
-            let append = bank
-                .as_ref()
-                .and_then(|bank| {
+            let append = if allows_network {
+                bank.as_ref().and_then(|bank| {
                     with_chain(home, &b.session(data, event), |chain| {
                         chain.instructions(bank, prompt, "")
                     })
                 })
-                .unwrap_or_else(|| execution::system1_context(config, bank.as_ref(), prompt, ""));
+            } else {
+                orbist_trace::event!("network.blocked", "surface": "provider", "mode": "offline");
+                None
+            }
+            .unwrap_or_else(|| execution::system1_context(config, bank.as_ref(), prompt, ""));
             return Some(if append.is_empty() || prompt.contains(&append) {
                 HookResult::Unchanged
             } else {
@@ -370,12 +374,17 @@ fn optimize(
         now.saturating_add(RETENTION),
         QUOTA,
     );
-    let spans = original(response).and_then(|output| {
-        with_chain(home, &b.session(data, event), |chain| {
-            chain.extraction(&output)
+    let spans = if allows_network {
+        original(response).and_then(|output| {
+            with_chain(home, &b.session(data, event), |chain| {
+                chain.extraction(&output)
+            })
+            .flatten()
         })
-        .flatten()
-    });
+    } else {
+        orbist_trace::event!("network.blocked", "surface": "provider", "mode": "offline");
+        None
+    };
     replace(
         &mut store,
         response,
@@ -508,6 +517,7 @@ impl Deliveries {
         home: &mut Coordinator,
         data: &Path,
         event: &HookEvent,
+        allows_network: bool,
     ) -> Option<LocalReply> {
         orbist_trace::skip!(
             "Processes system1 deliveries that carry prompts and tool output, so none of it is recorded"
@@ -524,7 +534,7 @@ impl Deliveries {
             return Some(LocalReply::Done);
         }
         let b = binding(home, data, event)?;
-        let result = optimize(home, &b, data, event)?;
+        let result = optimize(home, &b, data, event, allows_network)?;
         if event.operation != "unidentified"
             && self.0.len() < 256
             && result != HookResult::Unchanged
@@ -579,7 +589,20 @@ impl Deliveries {
         data: &Path,
         event: &HookEvent,
     ) -> LocalReply {
-        self.process(home, data, event).unwrap_or_else(refused)
+        orbist_trace::skip!("Calls hook_with allowing network by default");
+        self.hook_with(home, data, event, true)
+    }
+
+    pub(crate) fn hook_with(
+        &mut self,
+        home: &mut Coordinator,
+        data: &Path,
+        event: &HookEvent,
+        allows_network: bool,
+    ) -> LocalReply {
+        orbist_trace::skip!("Delegates System 1 hook execution with network gate");
+        self.process(home, data, event, allows_network)
+            .unwrap_or_else(refused)
     }
 }
 

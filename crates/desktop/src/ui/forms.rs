@@ -7,6 +7,7 @@ use crate::sources::{ProjectChange, RuleDraft, sentence};
 
 pub struct Forms {
     pub destination: Entity<InputState>,
+    pub recovery_kit: Entity<InputState>,
     pub search: Entity<InputState>,
     pub what: Entity<InputState>,
     pub only_if: Entity<InputState>,
@@ -26,6 +27,7 @@ impl Forms {
         };
         Self {
             destination: input(tr!("Destination ID"), false),
+            recovery_kit: input(tr!("Recovery kit"), true),
             search: input(tr!("Search automations"), false),
             what: input(tr!("What should happen"), false),
             only_if: input(tr!("Optional condition"), false),

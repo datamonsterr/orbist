@@ -71,6 +71,7 @@ fn install(path: &Path, progress: impl FnMut(u8)) -> anyhow::Result<()> {
     Ok(())
 }
 
+#[must_use]
 pub fn download(path: std::path::PathBuf) -> Receiver<Download> {
     orbist_trace::event!("desktop.voice_download_started");
     let (send, receive) = mpsc::channel();

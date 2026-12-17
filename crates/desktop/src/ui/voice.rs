@@ -163,7 +163,7 @@ impl Shell {
                     return;
                 }
                 match result {
-                    Ok(capture) => shell.transcript(capture, window, cx),
+                    Ok(capture) => shell.transcript(&capture, window, cx),
                     Err(reason) => shell.set_notice(Some(reason.to_owned()), cx),
                 }
             });
@@ -171,9 +171,9 @@ impl Shell {
         .detach();
     }
 
-    fn transcript(&mut self, capture: Capture, window: &mut Window, cx: &mut Context<Self>) {
+    fn transcript(&mut self, capture: &Capture, window: &mut Window, cx: &mut Context<Self>) {
         orbist_trace::skip!("Transcript is private until submitted");
-        let (text, notice) = match &capture {
+        let (text, notice) = match capture {
             Capture::Spoken(text) if !text.trim().is_empty() => {
                 self.talk.spoken = true;
                 (

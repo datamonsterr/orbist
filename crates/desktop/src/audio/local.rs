@@ -44,8 +44,10 @@ impl Recording for Microphone {
         let bytes = output.stdout;
         let wave = capture::wav(&bytes)?;
         if !bytes
-            .chunks_exact(2)
-            .any(|pair| i16::from_le_bytes([pair[0], pair[1]]).unsigned_abs() > 256)
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .any(|pair| i16::from_le_bytes(*pair).unsigned_abs() > 256)
         {
             return Ok(Capture::Silence);
         }

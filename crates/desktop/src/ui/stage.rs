@@ -611,6 +611,7 @@ fn summary(crew: &Crewmate, cx: &mut Context<Shell>) -> AnyElement {
 }
 
 pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Stage rendering delegates recording events to the composer");
     let mate = shell.workspace.first_mate(shell.session.active());
     let crew = mate.map_or_else(Vec::new, |mate| mate.crew.clone());
     let selected = match shell.session.focus() {

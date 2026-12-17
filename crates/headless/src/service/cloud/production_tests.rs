@@ -1237,22 +1237,7 @@ fn new_computer_unlocks_account_workspace_while_isolated_stays_locked() {
     let third_key = PrivateKey::generate();
     service.cloud.locked_workspaces.insert(
         third_ws,
-        super::LockedWorkspace {
-            pin: cloud::Custody::new(third_ws, third_key.public()).pin(),
-            revision: 1,
-            confirmed_at: 42,
-            sealed: {
-                let c = cloud::Custody::new(third_ws, third_key.public());
-                let mut s =
-                    orbist_engine::personal_cloud::Sync::new(Destination::default(), third_ws);
-                let scrub = orbist_engine::execution::Scrubber::new([]).unwrap();
-                s.stage(&c, Id::new(11).unwrap(), &[], &scrub).unwrap();
-                s.pending_bytes().unwrap().to_vec()
-            },
-            destination: Destination::default().instance,
-            restore_path: folder.path().join("restore-third"),
-            isolated: false,
-        },
+        make_locked(third_ws, &third_key, "third-ws", false),
     );
     let _ = approve;
     let bad_device = LocalRequest::UnlockWorkspace(Change::new(

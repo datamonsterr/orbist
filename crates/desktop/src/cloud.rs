@@ -74,8 +74,7 @@ pub struct State {
     pub steps: bool,
     pub conflicts: Option<SyncConflicts>,
     pub choices: BTreeMap<(Category, String), Side>,
-    pub kit_request: Option<Id>,
-    pub kit_consent: bool,
+    pub kit_request: Option<(Id, bool)>,
     pub exported_kit: Option<String>,
     pub unlock_target: Option<Id>,
     pub message: Option<&'static str>,
@@ -113,14 +112,12 @@ impl State {
                 self.choices.clear();
             }
             Ok(LocalReply::KitRequest(id)) => {
-                self.kit_request = Some(id);
-                self.kit_consent = false;
+                self.kit_request = Some((id, false));
                 self.exported_kit = None;
             }
             Ok(LocalReply::AccountKit(kit)) => {
                 self.exported_kit = Some(kit);
                 self.kit_request = None;
-                self.kit_consent = false;
             }
             Ok(LocalReply::Setup(session)) => {
                 if let Some(history) = &mut self.history
@@ -191,13 +188,14 @@ impl State {
                 self.choices.insert((*category, field.clone()), *side);
             }
             Action::ToggleKitConsent => {
-                self.kit_consent = !self.kit_consent;
+                if let Some((_, consent)) = &mut self.kit_request {
+                    *consent = !*consent;
+                }
             }
             Action::CopyKit => {}
             Action::ClearKit => {
                 self.exported_kit = None;
                 self.kit_request = None;
-                self.kit_consent = false;
             }
             Action::SelectLocked(id) => {
                 self.unlock_target = *id;
@@ -418,8 +416,8 @@ impl State {
         match action {
             Action::RequestKit => Some(LocalRequest::RequestKitExport(view.workspace)),
             Action::ExportKit => {
-                let request = self.kit_request?;
-                if !self.kit_consent {
+                let (request, kept_offline) = self.kit_request?;
+                if !kept_offline {
                     self.message = Some(tr!("Confirm offline storage before exporting your kit."));
                     return None;
                 }
@@ -427,7 +425,7 @@ impl State {
                     view,
                     KitExport {
                         request,
-                        kept_offline: self.kit_consent,
+                        kept_offline,
                     },
                 )))
             }

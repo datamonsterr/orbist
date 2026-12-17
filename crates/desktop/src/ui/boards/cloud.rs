@@ -919,7 +919,7 @@ fn recovery_kit_rows(
                 .child(action(tr!("Done"), Action::ClearKit, cx))
                 .into_any_element(),
         );
-    } else if state.kit_request.is_some() {
+    } else if let Some((_, consent)) = state.kit_request {
         rows.push(
             row(tr!("Confirm offline storage"))
                 .child(titled(
@@ -928,7 +928,7 @@ fn recovery_kit_rows(
                 ))
                 .child(switch(
                     tr!("Confirm offline storage"),
-                    state.kit_consent,
+                    consent,
                     Intent::Cloud(Action::ToggleKitConsent),
                     cx,
                 ))

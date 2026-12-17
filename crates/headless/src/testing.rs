@@ -240,6 +240,7 @@ pub fn prompt_hook(
     harness: &str,
     input: &[u8],
 ) -> Option<serde_json::Value> {
+    orbist_trace::skip!("Test hook helper that invokes system1 deliveries");
     let event = crate::standalone::decode(harness, "UserPromptSubmit", input)?;
     let orbist_protocol::LocalReply::System1Hook(result) =
         crate::system1::Deliveries::default().hook_with(home, data, &event, true)

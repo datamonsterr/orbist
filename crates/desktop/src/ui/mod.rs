@@ -1883,7 +1883,9 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        orbist_trace::skip!("Per-frame UI render; interactive actions record their own transitions");
+        orbist_trace::skip!(
+            "Per-frame UI render; interactive actions record their own transitions"
+        );
         let body = if let Some(recovery) = self.workspace.store_recovery() {
             views::store_recovery(self, &recovery, cx)
         } else if self.session.in_first_run() {

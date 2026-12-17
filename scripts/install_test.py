@@ -203,11 +203,75 @@ class CleanHost(Installer):
         result = self.install(*args, manifest=manifest)
         self.assertNotEqual(result.returncode, 0, result)
         self.assertIn("pin mismatch", result.stderr)
+        self.assertIn("Verification failed", result.stderr)
         for success in ("Enrolled", "enrolled", "Start the coordinator", "Start a worker"):
             self.assertNotIn(success, result.stdout)
         self.assertEqual((self.root / "calls").read_text().splitlines(), [
             "--headless", "enroll", "--home", "127.0.0.1:1201", "--pin=wrong",
         ])
+
+    @unittest.skipIf(WINDOWS, "Unix executable fixture")
+    def test_pending_approval_and_profile_reconciliation(self):
+        body = (
+            b'#!/bin/sh\nprintf "%s\\n" "$@" >> "$HOME/calls"\n'
+            b'case "$*" in *" enroll "*) echo \'{"response":{"status":"pending"}}\';; esac\n'
+        )
+        manifest = self.manifest(self.release(body))
+        result = self.install(
+            "--yes", "--trusted-home", "a path", "--profile", "worker",
+            "--enroll-home", "127.0.0.1:1201", "--pin", "fingerprint",
+            manifest=manifest,
+        )
+        self.installed(result, body)
+        self.assertIn("Installed ", result.stdout)
+        self.assertIn("Pending approval:", result.stdout)
+        self.assertNotIn("Verification failed", result.stderr)
+        self.assertEqual((self.root / "calls").read_text().splitlines(), [
+            "--headless", "enroll", "--home", "127.0.0.1:1201", "--pin=fingerprint",
+            "--headless", "config", "apply", "--repo", "a path", "--trust", "--inherit",
+            "--profile", "worker", "--install-tools",
+        ])
+
+    @unittest.skipIf(WINDOWS, "Unix executable fixture")
+    def test_declining_dependencies_keeps_install_and_request_visible(self):
+        body = (
+            b'#!/bin/sh\nprintf "%s\\n" "$@" >> "$HOME/calls"\n'
+            b'case "$*" in *"--install-tools"*) exit 0;; '
+            b'*" config apply "*) echo "required coding tools are missing or out of date. Review diff and authorize --install-tools" >&2; exit 1;; esac\n'
+        )
+        manifest = self.manifest(self.release(body))
+        result = self.install(
+            "--yes", "--trusted-home", "a path", "--profile", "worker",
+            "--no-install-tools", manifest=manifest,
+        )
+        self.installed(result, body)
+        self.assertIn("Installed ", result.stdout)
+        self.assertIn("Pending approval:", result.stdout)
+        self.assertIn("--install-tools", result.stdout)
+        self.assertEqual((self.root / "calls").read_text().splitlines(), [
+            "--headless", "config", "apply", "--repo", "a path", "--trust", "--inherit",
+            "--profile", "worker",
+        ])
+
+        import pty
+        import termios
+
+        (self.root / "calls").unlink()
+        master, slave = pty.openpty()
+        self.addCleanup(os.close, slave)
+        self.addCleanup(os.close, master)
+        attrs = termios.tcgetattr(slave)
+        attrs[3] &= ~(termios.ECHO | termios.ECHONL)
+        termios.tcsetattr(slave, termios.TCSANOW, attrs)
+        os.write(master, b"y\nn\n")
+        interactive = subprocess.run(
+            **self.command("--trusted-home", "a path", manifest=manifest),
+            stdin=slave, capture_output=True, text=True, timeout=60,
+        )
+        self.installed(interactive, body)
+        self.assertIn("Install approved dependencies", interactive.stdout)
+        self.assertIn("Pending approval:", interactive.stdout)
+        self.assertNotIn("--install-tools", (self.root / "calls").read_text())
 
     def test_consent(self):
         manifest = self.manifest(self.release())
@@ -583,6 +647,7 @@ class Replacement(Installer):
             self.artifact.write_bytes(content[:size] if size else content + b"tampered")
             result = self.install("--yes", manifest=manifest)
             self.assert_kept(result)
+            self.assertIn("Verification failed", result.stderr)
             self.assertIn("SHA256 mismatch", result.stderr)
 
     def test_archive_entries(self):

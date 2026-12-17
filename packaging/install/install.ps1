@@ -4,6 +4,8 @@ param(
     [string]$Version,
     [switch]$Headless,
     [string]$TrustedHome,
+    [string]$Profile,
+    [switch]$NoInstallTools,
     [string]$EnrollHome,
     [string]$Pin,
     [string]$Prefix = "$env:LOCALAPPDATA\Orbist",
@@ -18,8 +20,10 @@ if ($Help) {
     Write-Output @'
 Usage: install.ps1 [-Channel stable|nightly] [-Version vX.Y.Z] [-Headless]
                    [-Prefix DIR] [-BaseUrl URL] [-DryRun] [-Yes] [-Help]
-                   [-TrustedHome REPO] [-EnrollHome ADDRESS -Pin FINGERPRINT]
--TrustedHome authorizes account inheritance, executable hooks and coding tool installs.
+                   [-TrustedHome REPO] [-Profile PROFILE] [-NoInstallTools]
+                   [-EnrollHome ADDRESS -Pin FINGERPRINT]
+-TrustedHome reconciles the selected profile and authorizes coding tool installs
+unless -NoInstallTools is set or dependencies are declined interactively.
 Installs DIR\bin\orbist.exe under %LOCALAPPDATA%\Orbist by default.
 Nightly also accepts stable releases. Pin a tag with -Version. -Yes skips confirmation.
 Use a mirror base URL
@@ -59,6 +63,12 @@ if ($DryRun) {
     return
 }
 if (!$Yes -and (Read-Host 'Install or replace Orbist? [y/N]') -notin 'y', 'yes') { throw 'Cancelled' }
+$installTools = !$NoInstallTools
+if (!$Yes -and $TrustedHome -and $installTools) {
+    if ((Read-Host "Install approved dependencies from $TrustedHome? [y/N]") -notin 'y', 'yes') {
+        $installTools = $false
+    }
+}
 
 function Get-ReleaseFile([uri]$Url, [string]$Destination) {
     if ($Url.Scheme -eq 'file' -and $manifest -like 'file://*' -and !$Url.IsUnc) {
@@ -72,9 +82,9 @@ function Get-ReleaseFile([uri]$Url, [string]$Destination) {
 
 function Confirm-Signature([string]$Url, [string]$Path) {
     if (!$env:ORBIST_UPDATE_KEY) { return }
-    Get-ReleaseFile "$Url.minisig" "$Path.minisig"
+    try { Get-ReleaseFile "$Url.minisig" "$Path.minisig" } catch { throw "Verification failed: signature unavailable. $_" }
     & minisign -Vm $Path -P $env:ORBIST_UPDATE_KEY
-    if ($LASTEXITCODE) { throw 'Signature verification failed' }
+    if ($LASTEXITCODE) { throw 'Verification failed: Signature verification failed' }
 }
 
 $guidance = 'Foundation has no published binary yet. Run git clone https://github.com/orbister/orbist.git then cd orbist and cargo build --workspace to build the Rust libraries.'
@@ -121,7 +131,7 @@ try {
         $sha256.Dispose()
     }
     if ($hash -ne $item.sha256) {
-        throw 'SHA256 mismatch. Refusing to extract.'
+        throw 'Verification failed: SHA256 mismatch. Refusing to extract.'
     }
 
     Confirm-Signature $item.url $archive
@@ -161,12 +171,39 @@ try {
     Write-Output "Installed $target"
     Write-Output "Add $($dir.FullName) to PATH to run orbist from your shell."
     if ($EnrollHome) {
-        & $target --headless enroll --home $EnrollHome "--pin=$Pin"
-        if ($LASTEXITCODE) { throw 'Enrollment failed' }
+        $enrollOut = & $target --headless enroll --home $EnrollHome "--pin=$Pin"
+        if ($enrollOut) { $enrollOut | ForEach-Object { Write-Output $_ } }
+        if ($LASTEXITCODE) { throw 'Verification failed: Enrollment failed' }
+        if (($enrollOut -join "`n") -match '"status"\s*:\s*"pending"') {
+            Write-Output 'Pending approval: enrollment request submitted; approve this device on the home computer.'
+        }
     }
     if ($TrustedHome) {
-        & $target --headless config apply --repo $TrustedHome --trust --inherit --install-tools
-        if ($LASTEXITCODE) { throw 'Orbist home setup failed' }
+        $applyArgs = @('--headless', 'config', 'apply', '--repo', $TrustedHome, '--trust', '--inherit')
+        if ($Profile) { $applyArgs += @('--profile', $Profile) }
+        if ($installTools) {
+            $applyArgs += '--install-tools'
+            & $target @applyArgs
+            if ($LASTEXITCODE) { throw 'Orbist home setup failed' }
+        } else {
+            $applyErr = Join-Path $work 'apply.err'
+            $prevEap = $ErrorActionPreference
+            $ErrorActionPreference = 'Continue'
+            try {
+                & $target @applyArgs 2> $applyErr
+                $applyCode = $LASTEXITCODE
+            } finally {
+                $ErrorActionPreference = $prevEap
+            }
+            $errText = if ([IO.File]::Exists($applyErr)) { Get-Content -LiteralPath $applyErr -Raw } else { '' }
+            if ($errText) { [Console]::Error.Write($errText) }
+            $profileHint = if ($Profile) { " --profile $Profile" } else { '' }
+            if ($applyCode -eq 0 -or $errText -match 'required coding tools|--install-tools') {
+                Write-Output "Pending approval: dependencies declined; Orbist remains installed. Run $target --headless config apply --repo $TrustedHome --trust --inherit$profileHint --install-tools to provision approved dependencies."
+            } else {
+                throw 'Orbist home setup failed'
+            }
+        }
     }
     if (!$EnrollHome -and $Headless) { $quoted = $target.Replace("'", "''"); Write-Output "Start the coordinator with & '$quoted' --headless coordinator" "Start a worker with & '$quoted' --headless worker --join-file <PAIRING_TOKEN_FILE>" "Pair separately after startup." }
 } finally {

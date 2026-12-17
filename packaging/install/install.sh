@@ -4,6 +4,8 @@ set -eu
 fail() { printf '%s\n' "$*" >&2; exit 1; }
 
 trusted_home=
+profile=
+install_tools=true
 enroll_home=
 pin=
 channel=stable
@@ -15,18 +17,20 @@ dry=false
 yes=false
 while [ "$#" -gt 0 ]; do
     case $1 in
-        --channel|--version|--prefix|--base-url|--trusted-home|--enroll-home|--pin)
+        --channel|--version|--prefix|--base-url|--trusted-home|--profile|--enroll-home|--pin)
             case ${2-} in ''|--*) fail "Missing value for $1" ;; esac
             case $1 in
                 --channel) channel=$2 ;;
                 --version) version=$2 ;;
                 --prefix) prefix=$2 ;;
                 --trusted-home) trusted_home=$2 ;;
+                --profile) profile=$2 ;;
                 --enroll-home) enroll_home=$2 ;;
                 --pin) pin=$2 ;;
                 --base-url) base=${2%/} ;;
             esac
             shift ;;
+        --no-install-tools) install_tools=false ;;
         --dry-run) dry=true ;;
         --headless) headless=true ;;
         --yes) yes=true ;;
@@ -34,8 +38,10 @@ while [ "$#" -gt 0 ]; do
             cat <<'EOF'
 Usage: install.sh [--channel stable|nightly] [--version vX.Y.Z] [--headless]
                   [--prefix DIR] [--base-url URL] [--dry-run] [--yes] [--help]
-                  [--trusted-home REPO] [--enroll-home ADDRESS --pin FINGERPRINT]
---trusted-home authorizes account inheritance, executable hooks and coding tool installs.
+                  [--trusted-home REPO] [--profile PROFILE] [--no-install-tools]
+                  [--enroll-home ADDRESS --pin FINGERPRINT]
+--trusted-home reconciles the selected profile and authorizes coding tool installs
+unless --no-install-tools is set or dependencies are declined interactively.
 Installs to DIR/bin/orbist (default ~/.local/bin/orbist).
 Nightly also accepts stable releases. Pin a tag with --version.
 Use a mirror base URL or set ORBIST_MANIFEST_URL to a trusted manifest.
@@ -95,19 +101,33 @@ if "$dry"; then
     headless_help
     exit 0
 fi
-if ! "$yes"; then
+ask_confirm() {
     prompt() {
-        printf 'Install or replace Orbist? [y/N] '
+        printf '%s' "$1"
         read -r answer
     }
     if [ -t 0 ]; then
-        prompt || fail "Cancelled"
+        prompt "$1" || return 1
     else
-        if [ ! -r /dev/tty ] || [ ! -w /dev/tty ] || ! prompt 2>/dev/null </dev/tty >/dev/tty; then
-            fail "Run with --yes to install non-interactively."
+        if [ ! -r /dev/tty ] || [ ! -w /dev/tty ] || ! prompt "$1" 2>/dev/null </dev/tty >/dev/tty; then
+            return 2
         fi
     fi
-    case $answer in y|Y|yes|YES) ;; *) fail "Cancelled" ;; esac
+    case $answer in y|Y|yes|YES) return 0 ;; *) return 1 ;; esac
+}
+if ! "$yes"; then
+    rc=0
+    ask_confirm 'Install or replace Orbist? [y/N] ' || rc=$?
+    if [ "$rc" -eq 2 ]; then
+        fail "Run with --yes to install non-interactively."
+    elif [ "$rc" -ne 0 ]; then
+        fail "Cancelled"
+    fi
+    if [ -n "$trusted_home" ] && "$install_tools"; then
+        if ! ask_confirm "Install approved dependencies from $trusted_home? [y/N] "; then
+            install_tools=false
+        fi
+    fi
 fi
 
 need_python() {
@@ -153,8 +173,8 @@ fetch() {
 verify_signature() {
     [ -n "${ORBIST_UPDATE_KEY:-}" ] || return 0
     command -v minisign >/dev/null || fail "Install minisign to verify Orbist."
-    fetch "$1.minisig" "$2.minisig" || fail "Signature unavailable"
-    minisign -Vm "$2" -P "$ORBIST_UPDATE_KEY" || fail "Signature verification failed"
+    fetch "$1.minisig" "$2.minisig" || fail "Verification failed: signature unavailable"
+    minisign -Vm "$2" -P "$ORBIST_UPDATE_KEY" || fail "Verification failed: Signature verification failed"
 }
 guidance="Foundation has no published binary yet. Run git clone https://github.com/orbister/orbist.git then cd orbist && cargo build --workspace to build the Rust libraries."
 if command -v python3 >/dev/null; then
@@ -253,7 +273,7 @@ if command -v sha256sum >/dev/null; then
 else
     digest=$(shasum -a 256 < "$work/archive")
 fi
-[ "${digest%% *}" = "$expected" ] || fail "SHA256 mismatch. Refusing to extract."
+[ "${digest%% *}" = "$expected" ] || fail "Verification failed: SHA256 mismatch. Refusing to extract."
 
 verify_signature "$url" "$work/archive"
 
@@ -308,10 +328,40 @@ tenths=$(( (bytes * 10 + 524288) / 1048576 ))
 printf 'Installed %s (%s.%s MB)\n' "$target" "$(( tenths / 10 ))" "$(( tenths % 10 ))"
 printf 'Add %s to PATH to run orbist from your shell.\n' "$prefix/bin"
 if [ -n "$enroll_home" ]; then
-    "$target" --headless enroll --home "$enroll_home" "--pin=$pin"
+    enroll_out=$work/enroll.out
+    if ! "$target" --headless enroll --home "$enroll_home" "--pin=$pin" > "$enroll_out"; then
+        cat "$enroll_out"
+        fail "Verification failed: enrollment failed"
+    fi
+    cat "$enroll_out"
+    if grep -Eq '"status"[[:space:]]*:[[:space:]]*"pending"' "$enroll_out"; then
+        echo 'Pending approval: enrollment request submitted; approve this device on the home computer.'
+    fi
 fi
 if [ -n "$trusted_home" ]; then
-    "$target" --headless config apply --repo "$trusted_home" --trust --inherit --install-tools
+    set -- --headless config apply --repo "$trusted_home" --trust --inherit
+    if [ -n "$profile" ]; then
+        set -- "$@" --profile "$profile"
+    fi
+    if "$install_tools"; then
+        set -- "$@" --install-tools
+        "$target" "$@"
+    else
+        apply_err=$work/apply.err
+        if "$target" "$@" 2> "$apply_err"; then
+            cat "$apply_err" >&2
+            printf 'Pending approval: dependencies declined; Orbist remains installed. Run %s --headless config apply --repo %s --trust --inherit%s --install-tools to provision approved dependencies.\n' \
+                "$target" "$trusted_home" "${profile:+ --profile $profile}"
+        else
+            cat "$apply_err" >&2
+            if grep -Eq 'required coding tools|--install-tools' "$apply_err"; then
+                printf 'Pending approval: dependencies declined; Orbist remains installed. Run %s --headless config apply --repo %s --trust --inherit%s --install-tools to provision approved dependencies.\n' \
+                    "$target" "$trusted_home" "${profile:+ --profile $profile}"
+            else
+                fail "Orbist home setup failed"
+            fi
+        fi
+    fi
 fi
 if [ -z "$enroll_home" ]; then
     headless_help

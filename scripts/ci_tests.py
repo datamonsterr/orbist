@@ -82,7 +82,7 @@ SUITES = {
             i04_delivery i07_devices live n01_desktop n02_fleet n04_context n06_service_loss n07_system1
             n12_personal_cloud session theme visual_states i01_delegation i02_cards i02_locales
             i03_accounts i05_tools i08_compatibility live_cloud n01_remote n03_configuration
-            n05_failover n06_window n09_personal_cloud packaged settings_boards verdict_fixes
+            n05_failover n06_window n09_personal_cloud packaged settings_boards verdict_fixes j12_walk
         """,
         "orbist-headless": """
             lib:orbist_headless bin:orbist-headless enrollment fleet_status inherited_home

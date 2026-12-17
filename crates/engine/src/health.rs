@@ -287,7 +287,8 @@ impl<'a> Device<'a> {
         };
         record.outcome = outcome;
         record.at = at;
-        if let (Action::LimitConcurrency(limit), Outcome::Applied) = (record.attempt.action, outcome)
+        if let (Action::LimitConcurrency(limit), Outcome::Applied) =
+            (record.attempt.action, outcome)
         {
             state.ceiling = Some(limit);
             state.drained = limit == 0;
@@ -426,10 +427,9 @@ pub fn project(
         stale: history.stale,
         power: "Unknown".into(),
         recommendation: match history.recommendation() {
-            Some(Reason::Pressure) => history
-                .samples
-                .last()
-                .map_or_else(|| "Pressure".to_owned(), |last| {
+            Some(Reason::Pressure) => history.samples.last().map_or_else(
+                || "Pressure".to_owned(),
+                |last| {
                     let p = last.sample.pressure;
                     if p.celsius > p.max_celsius {
                         "Thermal pressure · concurrency reduced".to_owned()
@@ -441,7 +441,8 @@ pub fn project(
                     } else {
                         "Low memory · concurrency reduced".to_owned()
                     }
-                }),
+                },
+            ),
             Some(reason) => format!("{reason:?}"),
             None if history.drained => "Drained · new dispatch paused".to_owned(),
             None => "No adjustment recommended".to_owned(),

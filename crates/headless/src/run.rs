@@ -1288,36 +1288,48 @@ async fn work<T: Transport>(
     let mut enrolled = false;
     let boot = now().0 / 1000;
     let mut health_seq = 0u64;
+    let mut last_health_ms: Option<u64> = None;
+    let os = if cfg!(windows) {
+        orbist_engine::setup::TargetOs::Windows
+    } else if cfg!(target_os = "macos") {
+        orbist_engine::setup::TargetOs::MacOs
+    } else {
+        orbist_engine::setup::TargetOs::Linux
+    };
+    let cores =
+        std::thread::available_parallelism().map_or(1, |n| u32::try_from(n.get()).unwrap_or(1));
     loop {
-        health_seq = health_seq.saturating_add(1);
-        let os = if cfg!(windows) {
-            orbist_engine::setup::TargetOs::Windows
-        } else if cfg!(target_os = "macos") {
-            orbist_engine::setup::TargetOs::MacOs
-        } else {
-            orbist_engine::setup::TargetOs::Linux
-        };
-        let cores = std::thread::available_parallelism()
-            .map_or(1, |n| u32::try_from(n.get()).unwrap_or(1));
-        if let Ok(reading) =
-            orbist_engine::health::host::read_pressure(os, &orbist_engine::inventory::host::System)
-        {
-            let ts_ms = now().0;
-            device.set_health(orbist_protocol::HealthReport {
-                boot,
-                sequence: health_seq,
-                observed: ts_ms / 1000,
-                revision: health_seq,
-                free_mib: reading.free_mib,
-                battery_percent: reading.battery_percent,
-                external_power: reading.battery_percent.is_none(),
-                celsius: u16::from(reading.celsius),
-                cores,
-                agents: 0,
-                builds: 0,
-                applied_revision: Some(health_seq.to_string()),
-                last_verified_ms: Some(ts_ms),
-            });
+        let now_ts = now().0;
+        if last_health_ms.is_none_or(|prev| now_ts.saturating_sub(prev) >= 15_000) {
+            last_health_ms = Some(now_ts);
+            let reading = tokio::task::spawn_blocking(move || {
+                orbist_engine::health::host::read_pressure(
+                    os,
+                    &orbist_engine::inventory::host::System,
+                )
+            })
+            .await
+            .ok()
+            .and_then(Result::ok);
+            if let Some(reading) = reading {
+                health_seq = health_seq.saturating_add(1);
+                let ts_ms = now().0;
+                device.set_health(orbist_protocol::HealthReport {
+                    boot,
+                    sequence: health_seq,
+                    observed: ts_ms / 1000,
+                    revision: health_seq,
+                    free_mib: reading.free_mib,
+                    battery_percent: reading.battery_percent,
+                    external_power: reading.battery_percent.is_none(),
+                    celsius: u16::from(reading.celsius),
+                    cores,
+                    agents: 0,
+                    builds: 0,
+                    applied_revision: Some(health_seq.to_string()),
+                    last_verified_ms: Some(ts_ms),
+                });
+            }
         }
         let synced = match worker.as_mut() {
             Some(worker) => {

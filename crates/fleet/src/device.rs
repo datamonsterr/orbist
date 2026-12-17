@@ -527,6 +527,7 @@ impl Device {
     }
 
     pub fn report_control(&mut self, id: u64, failure: Option<String>) {
+        orbist_trace::skip!("Stages a control report for the next coordinator sync");
         self.control_report = Some((id, failure, None));
     }
 
@@ -541,6 +542,7 @@ impl Device {
     }
 
     fn advertisement(&self) -> Advertisement {
+        orbist_trace::skip!("Constructs a peer capability advertisement for handshake");
         let mut advertisement = Advertisement::new(self.version, CAPABILITIES);
         advertisement.route = self.route.clone();
         if self.version.major < ProtocolVersion::CURRENT.major {

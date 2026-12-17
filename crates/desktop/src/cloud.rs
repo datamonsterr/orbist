@@ -141,6 +141,7 @@ impl State {
     }
 
     fn navigate(&mut self, action: &Action) -> bool {
+        orbist_trace::skip!("Updates local UI navigation state before any service request");
         match action {
             Action::Cancel => {
                 *self = Self::default();

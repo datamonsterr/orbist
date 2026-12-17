@@ -479,6 +479,28 @@ impl Profile {
     }
 }
 
+impl From<orbist_protocol::cloud::Profile> for Profile {
+    fn from(profile: orbist_protocol::cloud::Profile) -> Self {
+        orbist_trace::skip!("Pure enum conversion between protocol and desktop profile");
+        match profile {
+            orbist_protocol::cloud::Profile::Personal => Self::Personal,
+            orbist_protocol::cloud::Profile::Worker => Self::Worker,
+            orbist_protocol::cloud::Profile::Restricted => Self::Restricted,
+        }
+    }
+}
+
+impl From<Profile> for orbist_protocol::cloud::Profile {
+    fn from(profile: Profile) -> Self {
+        orbist_trace::skip!("Pure enum conversion between desktop and protocol profile");
+        match profile {
+            Profile::Personal => Self::Personal,
+            Profile::Worker => Self::Worker,
+            Profile::Restricted => Self::Restricted,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Pairing {
     #[default]

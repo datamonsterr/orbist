@@ -509,12 +509,7 @@ fn live_n02_discovery_pairing_route_and_revocation(cx: &mut TestAppContext) {
     let discovered = served.discover_devices().expect("discover devices");
     assert_eq!(discovered.len(), 1);
     assert_eq!(discovered[0].name, "builder-linux");
-    let initial_count = served
-        .devices()
-        .devices
-        .iter()
-        .filter(|d| !d.phone)
-        .count();
+    let initial_count = served.devices().devices.iter().filter(|d| !d.phone).count();
     assert_eq!(
         initial_count, 1,
         "discovery alone must not enroll any computer"
@@ -551,8 +546,7 @@ fn live_n02_discovery_pairing_route_and_revocation(cx: &mut TestAppContext) {
         .trim()
         .to_owned();
     let token_text = std::fs::read_to_string(&token_path).expect("token file readable");
-    let offer: orbist_protocol::PairingOffer =
-        token_text.trim().parse().expect("valid offer");
+    let offer: orbist_protocol::PairingOffer = token_text.trim().parse().expect("valid offer");
 
     served.seed(move |coordinator| {
         let network = MemoryNetwork::new();
@@ -579,11 +573,12 @@ fn live_n02_discovery_pairing_route_and_revocation(cx: &mut TestAppContext) {
     assert_eq!(row.route.as_deref(), Some("Relay"));
     assert!(row.last_contact_ms.is_some());
 
-    served.revoke_pairing("builder-linux").expect("revoke pairing");
+    served
+        .revoke_pairing("builder-linux")
+        .expect("revoke pairing");
     served.settle();
     let status = served.seed(|coordinator| {
-        coordinator
-            .status(&NodeKey("node-builder-linux".to_owned()), coordinator.now())
+        coordinator.status(&NodeKey("node-builder-linux".to_owned()), coordinator.now())
     });
     assert!(status.is_none_or(|s| s.liveness == orbist_fleet::Liveness::Revoked));
 }
@@ -740,9 +735,9 @@ fn live_n12_remote_pressure_maintenance_and_reclaim(cx: &mut TestAppContext) {
         health.recommendation
     );
 
-    let (_shell, visual_cx) = window(cx, &served);
+    let (shell, visual_cx) = window(cx, &served);
     press(visual_cx, "enter");
-    show_settings(&_shell, visual_cx, SettingsTab::DeviceHealth(1));
+    show_settings(&shell, visual_cx, SettingsTab::DeviceHealth(1));
     assert!(!seen(visual_cx, "Smart wake"));
     assert!(!seen(visual_cx, "Smart sleep"));
 
@@ -869,8 +864,11 @@ fn live_n11_remote_setup_import_and_machine_memory(cx: &mut TestAppContext) {
     std::fs::write(import_src.join(".codex/config.toml"), "model = \"gpt-5\"\n")
         .expect("write config");
     std::fs::write(import_src.join("AGENTS.md"), "Keep edits small.\n").expect("write agents md");
-    std::fs::write(import_src.join("secret.env"), "OPENAI_API_KEY=sk-test-secret\n")
-        .expect("write secret");
+    std::fs::write(
+        import_src.join("secret.env"),
+        "OPENAI_API_KEY=sk-test-secret\n",
+    )
+    .expect("write secret");
     let import_dest = folder.path().join("imported-home-dest");
     let preview = served
         .preview_import_home(import_src.to_str().unwrap(), true)
@@ -890,10 +888,7 @@ fn live_n11_remote_setup_import_and_machine_memory(cx: &mut TestAppContext) {
             false,
         )
         .expect("apply import after acknowledgement");
-    assert_eq!(
-        applied.get("applied").and_then(|v| v.as_bool()),
-        Some(true)
-    );
+    assert_eq!(applied.get("applied").and_then(|v| v.as_bool()), Some(true));
     assert!(import_dest.exists());
 
     let push_off = served

@@ -358,11 +358,13 @@ impl Runtime {
                 .status(&node, home.now())
                 .is_some_and(|status| status.liveness == orbist_fleet::Liveness::Online);
             if online {
-                let _ = orbist_engine::desktop::fleet::config::record_worker_revision(
-                    home,
-                    &node,
-                    None,
-                    Some(verified_now),
+                drop(
+                    orbist_engine::desktop::fleet::config::record_worker_revision(
+                        home,
+                        &node,
+                        None,
+                        Some(verified_now),
+                    ),
                 );
             }
         }

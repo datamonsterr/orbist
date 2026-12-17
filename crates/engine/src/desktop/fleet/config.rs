@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use orbist_fleet::{Coordinator, Liveness, ReplicaError};
 use orbist_protocol::{
-    NodeKey, Timestamp,
+    NodeKey,
     cloud::Profile,
     fleet::{EffectiveSettingView, MachineConfigurationView, SettingConflictView},
 };
@@ -94,18 +94,17 @@ fn task_needs(home: &Coordinator, task: &str) -> Result<Vec<String>, ReplicaErro
     Ok(journal::get(home, &task_needs_key(task))?.unwrap_or_default())
 }
 
-fn load_record(
-    home: &Coordinator,
-    node: &NodeKey,
-) -> Result<MachineConfigRecord, ReplicaError> {
+fn load_record(home: &Coordinator, node: &NodeKey) -> Result<MachineConfigRecord, ReplicaError> {
     orbist_trace::skip!("Read-only lookup of stored machine configuration");
-    Ok(journal::get(home, &config_key(node))?.unwrap_or_else(|| MachineConfigRecord {
-        desired_rev: 1,
-        applied_rev: 1,
-        last_verified_ms: None,
-        standalone_homes: false,
-        overrides: BTreeMap::new(),
-    }))
+    Ok(
+        journal::get(home, &config_key(node))?.unwrap_or_else(|| MachineConfigRecord {
+            desired_rev: 1,
+            applied_rev: 1,
+            last_verified_ms: None,
+            standalone_homes: false,
+            overrides: BTreeMap::new(),
+        }),
+    )
 }
 
 fn save_record(
@@ -145,7 +144,12 @@ fn enforce_policy_limit(
                     Some("Clamped to Deny by Restricted profile ceiling".to_owned()),
                 ));
             }
-            Profile::Worker if matches!(lower.as_str(), "allow" | "unrestricted" | "danger-full-access") => {
+            Profile::Worker
+                if matches!(
+                    lower.as_str(),
+                    "allow" | "unrestricted" | "danger-full-access"
+                ) =>
+            {
                 return Ok((
                     "Ask".to_owned(),
                     Some("Clamped to Ask by Worker managed policy limit".to_owned()),
@@ -416,8 +420,7 @@ pub fn machine_configuration(
 ) -> Result<MachineConfigurationView, ReplicaError> {
     orbist_trace::skip!("Read-only projection of per-machine effective configuration");
     let node = super::resolve_member(home, target).unwrap_or_else(|| {
-        if target == "This computer" || target == home.identity().device_name || target.is_empty()
-        {
+        if target == "This computer" || target == home.identity().device_name || target.is_empty() {
             home.identity().node_key.clone()
         } else {
             NodeKey(target.to_owned())
@@ -471,10 +474,10 @@ pub fn machine_configuration(
                 ));
             }
             let shown_value = if pending {
-                entry
-                    .applied_value
-                    .as_deref()
-                    .map_or_else(|| entry.value.clone(), |applied| format!("{applied} -> {}", entry.value))
+                entry.applied_value.as_deref().map_or_else(
+                    || entry.value.clone(),
+                    |applied| format!("{applied} -> {}", entry.value),
+                )
             } else {
                 entry.value.clone()
             };
@@ -502,10 +505,8 @@ pub fn machine_configuration(
                 }
                 "Account" => {
                     if !worker_profiles.is_empty() {
-                        let accounts: Vec<_> = worker_profiles
-                            .iter()
-                            .map(|p| p.account.as_str())
-                            .collect();
+                        let accounts: Vec<_> =
+                            worker_profiles.iter().map(|p| p.account.as_str()).collect();
                         (accounts.join(", "), "account reference".to_owned())
                     } else if !local_logins.is_empty() {
                         (local_logins.join(", "), "local custody".to_owned())

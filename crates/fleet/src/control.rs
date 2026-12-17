@@ -36,6 +36,7 @@ impl Coordinator {
         node: &NodeKey,
         action: DeviceControl,
     ) -> Result<u64, ReplicaError> {
+        orbist_trace::event!("fleet.control_ordered", "node": node.0.as_str());
         let id = self.control(node)?.map_or(1, |known| known.order.id + 1);
         let order = ControlOrder { id, action };
         self.save_control(

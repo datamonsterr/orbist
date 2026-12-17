@@ -136,6 +136,7 @@ fn observed(n: u64) -> HealthView {
 }
 
 pub fn sample() -> CloudView {
+    orbist_trace::skip!("Builds static fixture cloud data for previews and tests");
     let mut view = CloudView {
         version: VERSION,
         destinations: vec![Destination {

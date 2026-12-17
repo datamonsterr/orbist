@@ -207,6 +207,7 @@ pub struct MachineConfigurationView {
     pub standalone_homes: bool,
 }
 
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeviceView {
     pub node: NodeKey,

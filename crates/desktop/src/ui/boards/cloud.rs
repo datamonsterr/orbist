@@ -13,7 +13,7 @@ use gpui::{
 };
 use orbist_protocol::cloud::{
     Capability, Category, CloudView, HealthView, HistoryPage, Id, Issuer, Profile, ProviderKind,
-    Reason, RepoChoice, Resource, ScanMode, SessionView, SignInChoice, Usage,
+    Reason, Resource, ScanMode, SessionView, SignInChoice, Usage,
 };
 
 fn provider(kind: ProviderKind) -> &'static str {
@@ -207,6 +207,7 @@ fn review(state: &State, view: &CloudView) -> Option<Action> {
     }
 }
 pub fn main_action(shell: &Shell) -> Option<Intent> {
+    orbist_trace::skip!("Computes primary action intent for Personal Cloud settings view");
     let state = &shell.pages.cloud;
     match shell.pages.tab {
         SettingsTab::PersonalCloud => review(state, &shell.sources().cloud()?).map(Intent::Cloud),
@@ -591,8 +592,14 @@ fn recovery(shell: &Shell, view: &CloudView, cx: &mut Context<Shell>) -> AnyElem
 fn memory_section(view: &CloudView, cx: &mut Context<Shell>) -> AnyElement {
     orbist_trace::skip!("Renders Machine memory scan controls and entries");
     let modes = [
-        (tr!("Off").to_owned(), Intent::Cloud(Action::Scan(ScanMode::Off))),
-        (tr!("Once").to_owned(), Intent::Cloud(Action::Scan(ScanMode::Once))),
+        (
+            tr!("Off").to_owned(),
+            Intent::Cloud(Action::Scan(ScanMode::Off)),
+        ),
+        (
+            tr!("Once").to_owned(),
+            Intent::Cloud(Action::Scan(ScanMode::Once)),
+        ),
         (
             tr!("Continuous").to_owned(),
             Intent::Cloud(Action::Scan(ScanMode::Continuous)),
@@ -609,7 +616,12 @@ fn memory_section(view: &CloudView, cx: &mut Context<Shell>) -> AnyElement {
                 tr!("Machine memory"),
                 tr!("Opt in to remember safe machine capabilities"),
             ))
-            .child(segmented(tr!("Collection mode"), modes.into(), selected, cx))
+            .child(segmented(
+                tr!("Collection mode"),
+                modes.into(),
+                selected,
+                cx,
+            ))
             .into_any_element(),
         row(tr!("Repository push"))
             .child(titled(
@@ -653,6 +665,7 @@ fn memory_section(view: &CloudView, cx: &mut Context<Shell>) -> AnyElement {
 }
 
 pub fn page(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
+    orbist_trace::skip!("Renders Personal Cloud settings page");
     let head = headline(
         tr!("Personal cloud"),
         tr!("Choose where to sync and recover your work. New workspaces start on Local."),
@@ -860,6 +873,7 @@ fn session_row(
     sample: Option<&Sample>,
     cx: &mut Context<Shell>,
 ) -> AnyElement {
+    orbist_trace::skip!("Renders Machine setup session summary row");
     let (title, glyph) = if session.ready {
         (tr!("Machine setup complete"), "check")
     } else {
@@ -1073,7 +1087,10 @@ pub fn health(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> (Head, Ve
     }
     body.push(section(tr!("Health"), divided(rows)));
     if let Some(outcome) = &shell.pages.cloud.last_maintenance {
-        body.push(section(tr!("Maintenance"), divided([text(outcome.clone())])));
+        body.push(section(
+            tr!("Maintenance"),
+            divided([text(outcome.clone())]),
+        ));
     } else if let Some((pending_dev, _)) = &shell.pages.cloud.pending_maintenance
         && *pending_dev == id
     {
@@ -1109,7 +1126,10 @@ pub fn health(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> (Head, Ve
                 ))
                 .child(action(
                     tr!("Reclaim cache"),
-                    Action::PromptMaintain(id, orbist_protocol::cloud::Action::Reclaim(Id::default())),
+                    Action::PromptMaintain(
+                        id,
+                        orbist_protocol::cloud::Action::Reclaim(Id::default()),
+                    ),
                     cx,
                 ))
                 .into_any_element()]),
@@ -1349,6 +1369,7 @@ fn paragraph(value: String) -> AnyElement {
 }
 
 fn session_header(title: &str, session: &SessionView, login: bool) -> gpui::Stateful<gpui::Div> {
+    orbist_trace::skip!("Renders Machine setup session header");
     let title = title.to_owned();
     let mark = div()
         .flex_none()
@@ -1395,10 +1416,7 @@ fn session_header(title: &str, session: &SessionView, login: bool) -> gpui::Stat
             )
             .child(
                 mono(
-                    tr!(
-                        "ENV-{id} · Orbist → Machine setup",
-                        id = number(session.id)
-                    ),
+                    tr!("ENV-{id} · Orbist → Machine setup", id = number(session.id)),
                     11.5,
                 )
                 .text_color(theme::muted()),
@@ -1425,6 +1443,7 @@ fn session_card(
     index: usize,
     cx: &mut Context<Shell>,
 ) -> AnyElement {
+    orbist_trace::skip!("Renders Machine setup session card");
     let title = tr!("Machine setup · {name}", name = name);
     let login = crate::cloud::needs_login(session, sample);
     let header = session_header(&title, session, login);
@@ -1539,6 +1558,7 @@ fn setup(
     sample: Option<&Sample>,
     cx: &mut Context<Shell>,
 ) -> (Head, Vec<AnyElement>) {
+    orbist_trace::skip!("Renders Machine setup detail page");
     let adding = if session.ready { None } else { sample };
     let head = if adding.is_some() {
         headline(

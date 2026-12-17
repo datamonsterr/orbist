@@ -64,6 +64,7 @@ impl Runtime {
         request: &Request,
         data: &Path,
     ) -> Result<Reply> {
+        orbist_trace::event!("cloud.inventory_change");
         let mut memory = memory(home)?;
         match request {
             Request::ScanMachine(change) => {
@@ -172,6 +173,7 @@ impl Runtime {
         memory: &InventoryMemory,
         data: &Path,
     ) -> Result<()> {
+        orbist_trace::skip!("Persists inventory memory; caller records the inventory transition");
         let local;
         let repo = if view.inventory.repo == RepoChoice::Local {
             let root = data.join("inventory");

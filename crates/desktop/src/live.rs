@@ -140,6 +140,7 @@ pub(crate) struct LiveFleetUi {
     pub(crate) discovered: Vec<orbist_protocol::fleet::DiscoveredDevice>,
     pub(crate) pairing: Option<orbist_protocol::fleet::PairingView>,
     pub(crate) configurations: Vec<orbist_protocol::fleet::MachineConfigurationView>,
+    pub(crate) enrollment: Option<crate::flows::Enrollment>,
 }
 
 pub struct Home {

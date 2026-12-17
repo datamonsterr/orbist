@@ -251,7 +251,11 @@ pub trait DeviceSource {
         orbist_trace::skip!("Fixtures do not persist standalone home toggle");
         Err("Live standalone home management unavailable in fixture mode".to_owned())
     }
-    fn preview_import_home(&self, _source: &str, _local: bool) -> Result<serde_json::Value, String> {
+    fn preview_import_home(
+        &self,
+        _source: &str,
+        _local: bool,
+    ) -> Result<serde_json::Value, String> {
         orbist_trace::skip!("Fixtures have no filesystem import scanner");
         Err("Live home import unavailable in fixture mode".to_owned())
     }

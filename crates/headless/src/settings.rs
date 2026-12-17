@@ -470,10 +470,7 @@ pub(crate) fn probe_discovery(home: &mut Coordinator) {
                 if address.is_empty() {
                     continue;
                 }
-                let name = info
-                    .get_hostname()
-                    .trim_end_matches('.')
-                    .to_owned();
+                let name = info.get_hostname().trim_end_matches('.').to_owned();
                 let node = NodeKey(fullname.clone());
                 if node == local_node {
                     continue;
@@ -493,16 +490,12 @@ pub(crate) fn probe_discovery(home: &mut Coordinator) {
                 });
             }
         }
-        let _ = daemon.stop_browse("_orbist._tcp.local.");
-        let _ = daemon.shutdown();
+        drop(daemon.stop_browse("_orbist._tcp.local."));
+        drop(daemon.shutdown());
     }
 }
 
-fn fleet_reply(
-    home: &mut Coordinator,
-    data: &Path,
-    request: &LocalRequest,
-) -> Option<LocalReply> {
+fn fleet_reply(home: &mut Coordinator, data: &Path, request: &LocalRequest) -> Option<LocalReply> {
     orbist_trace::skip!("Dispatches fleet discovery, pairing, configuration and import requests");
     let now_ms = crate::view::millis();
     match request {
@@ -529,11 +522,11 @@ fn fleet_reply(
                 if let Some(fp) = fingerprint.as_deref()
                     && !fp.trim().is_empty()
                 {
-                    let _ = desktop::fleet::config::set_member_profile(
+                    drop(desktop::fleet::config::set_member_profile(
                         home,
                         &NodeKey(fp.trim().to_owned()),
                         *profile,
-                    );
+                    ));
                 }
                 LocalReply::Pairing(Box::new(view))
             }),
@@ -614,9 +607,7 @@ fn fleet_reply(
                 *acknowledge,
             )
             .map(|mut value| {
-                if *open_pr
-                    && let Some(map) = value.as_object_mut()
-                {
+                if *open_pr && let Some(map) = value.as_object_mut() {
                     map.insert("pr_requested".to_owned(), json!(true));
                 }
                 LocalReply::Output(value)

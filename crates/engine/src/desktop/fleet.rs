@@ -936,10 +936,7 @@ fn device_control(
         (DeviceControl::Restart, ControlState::Failed(reason)) => {
             fleet::DeviceControlView::RestartFailed { reason }
         }
-        (
-            DeviceControl::Reclaim { .. } | DeviceControl::LimitConcurrency { .. },
-            _,
-        ) => return None,
+        (DeviceControl::Reclaim { .. } | DeviceControl::LimitConcurrency { .. }, _) => return None,
     })
 }
 

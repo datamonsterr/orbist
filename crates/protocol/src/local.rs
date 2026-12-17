@@ -729,6 +729,7 @@ impl LocalRequest {
     }
     #[must_use]
     pub fn is_cloud(&self) -> bool {
+        orbist_trace::skip!("Pure classifier for cloud-scoped LocalRequest variants");
         matches!(
             self,
             Self::CloudStatus(_)

@@ -40,12 +40,8 @@ pub(in crate::service) fn ingest_remote(
         battery_percent: report.battery_percent,
         celsius: u8::try_from(report.celsius).unwrap_or(u8::MAX),
     };
-    let pressure = health::host::pressure(
-        reading,
-        report.cores.max(1),
-        report.agents,
-        report.builds,
-    );
+    let pressure =
+        health::host::pressure(reading, report.cores.max(1), report.agents, report.builds);
     let revision = report
         .applied_revision
         .as_deref()
@@ -59,14 +55,18 @@ pub(in crate::service) fn ingest_remote(
         session: None,
         pressure,
     };
-    let _ = target
-        .receive(&mut Journal(home), sample, now())
-        .map_err(|_| UNKNOWN)?;
-    let _ = orbist_engine::desktop::fleet::config::record_worker_revision(
-        home,
-        node,
-        report.applied_revision.as_deref(),
-        report.last_verified_ms,
+    drop(
+        target
+            .receive(&mut Journal(home), sample, now())
+            .map_err(|_| UNKNOWN)?,
+    );
+    drop(
+        orbist_engine::desktop::fleet::config::record_worker_revision(
+            home,
+            node,
+            report.applied_revision.as_deref(),
+            report.last_verified_ms,
+        ),
     );
     Ok(())
 }
@@ -101,9 +101,11 @@ pub(in crate::service) fn settle_remote_maintenance(
         .map(|member| member.node)
         .collect();
     if let Some(target) = health::Device::authorized(node, &grants) {
-        let _ = target
-            .settle_pending(&mut Journal(home), reclaim, outcome, now())
-            .map_err(|_| UNKNOWN)?;
+        drop(
+            target
+                .settle_pending(&mut Journal(home), reclaim, outcome, now())
+                .map_err(|_| UNKNOWN)?,
+        );
     }
     Ok(())
 }
@@ -118,7 +120,10 @@ fn parse_reclaim_outcome(text: Option<&str>) -> health::Outcome {
     };
     let mut parts = text.split(':');
     if parts.next() == Some("reclaimed") {
-        let bytes = parts.next().and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
+        let bytes = parts
+            .next()
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or(0);
         let failed = parts
             .next()
             .and_then(|v| v.parse::<usize>().ok())
@@ -599,12 +604,12 @@ fn maintain(
                 )
                 .map_err(|_| UNKNOWN)?;
             if outcome == health::Outcome::Pending && home.order_control(&target, order).is_err() {
-                let _ = host.settle_pending(
+                drop(host.settle_pending(
                     &mut Journal(home),
                     true,
                     health::Outcome::Deferred(health::Reason::Stale),
                     at,
-                );
+                ));
                 Ok(health::Outcome::Deferred(health::Reason::Stale))
             } else {
                 Ok(outcome)

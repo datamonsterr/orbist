@@ -36,7 +36,7 @@ fn hex_of(bytes: &[u8]) -> String {
     orbist_trace::skip!("Pure hex encoder for offer identifiers");
     bytes.iter().fold(String::new(), |mut out, b| {
         use std::fmt::Write as _;
-        let _ = write!(out, "{b:02x}");
+        drop(write!(out, "{b:02x}"));
         out
     })
 }
@@ -75,7 +75,7 @@ fn write_token_file(data: &Path, offer_hex: &str, token: &str) -> Result<String,
 fn remove_token_file(path: Option<&str>) {
     orbist_trace::skip!("Removes a temporary pairing offer file on cancel or revoke");
     if let Some(path) = path {
-        let _ = std::fs::remove_file(path);
+        drop(std::fs::remove_file(path));
     }
 }
 
@@ -110,9 +110,8 @@ pub fn authorize(
     let token = offer.to_token().map_err(super::text)?;
     let offer_hex = hex_of(&offer.offer_id);
     let token_path = write_token_file(data, &offer_hex, &token)?;
-    let join_command = format!(
-        "orbist --headless worker --name {device_name} --join-file {token_path}"
-    );
+    let join_command =
+        format!("orbist --headless worker --name {device_name} --join-file {token_path}");
     let compare_phrase = phrase_for(&offer.offer_id);
     let record = PairingRecord {
         offer_id: offer.offer_id,
@@ -145,13 +144,14 @@ pub fn authorize(
 }
 
 pub fn cancel(home: &mut Coordinator, offer_id: &str) -> Result<(), String> {
-    let Some(mut record) = journal::get::<PairingRecord>(home, PAIRING_KEY).map_err(super::text)? else {
+    let Some(mut record) = journal::get::<PairingRecord>(home, PAIRING_KEY).map_err(super::text)?
+    else {
         return Ok(());
     };
     if !offer_id.is_empty() && record.offer_hex != offer_id {
         return Err("Pairing offer no longer active.".to_owned());
     }
-    let _ = home.revoke_offer(&record.offer_id);
+    drop(home.revoke_offer(&record.offer_id));
     remove_token_file(record.token_file.take().as_deref());
     orbist_trace::event!("fleet.pairing_cancelled");
     super::commit(home, journal::delete(PAIRING_KEY.to_owned())).map_err(super::text)
@@ -164,9 +164,10 @@ pub fn revoke(home: &mut Coordinator, target: &str) -> Result<(), String> {
             .as_ref()
             .and_then(|rec| home.offer_used_by(&rec.offer_id).cloned())
     }) {
-        home.revoke(&node).map_err(|refusal| format!("{refusal:?}"))?;
+        home.revoke(&node)
+            .map_err(|refusal| format!("{refusal:?}"))?;
     } else if let Some(rec) = &record {
-        let _ = home.revoke_offer(&rec.offer_id);
+        drop(home.revoke_offer(&rec.offer_id));
     }
     if let Some(ref mut rec) = record {
         remove_token_file(rec.token_file.take().as_deref());

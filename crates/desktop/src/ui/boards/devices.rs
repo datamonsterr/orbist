@@ -14,7 +14,7 @@ use super::super::{
     Shell,
 };
 use super::{Head, act, card, divided, floating, item, outline, row, section, segmented, titled};
-use crate::flows::{Enrollment, Pairing, Profile};
+use crate::flows::{Pairing, Profile};
 use crate::keys::keycap_for;
 use crate::pages::{Intent, PageState};
 use crate::sources::{Device, DeviceAction, DeviceBoard, Mate, PhoneInvite, TailscaleState};
@@ -359,9 +359,11 @@ fn device_row(
             .map(|ts| ts.strftime("%R UTC").to_string())
     });
     let revision_summary = match (&device.desired_revision, &device.applied_revision) {
-        (Some(desired), Some(applied)) if device.drift => {
-            Some(tr!("Pending {applied} -> {desired}", applied = applied, desired = desired))
-        }
+        (Some(desired), Some(applied)) if device.drift => Some(tr!(
+            "Pending {applied} -> {desired}",
+            applied = applied,
+            desired = desired
+        )),
         (_, Some(applied)) => Some(applied.clone()),
         _ => None,
     };
@@ -626,6 +628,7 @@ fn pairing_countdown(expires_at_ms: u64) -> String {
 }
 
 fn pairing(board: &DeviceBoard, cx: &mut Context<Shell>) -> Option<AnyElement> {
+    orbist_trace::skip!("Renders device discovery and pairing section");
     let enrollment = board.enrollment?;
     let chosen = enrollment.chosen.map(|profile| profile.explain().0);
     let line = |spoken: String, title: String, text: String| row(spoken).child(titled(title, text));
@@ -637,11 +640,14 @@ fn pairing(board: &DeviceBoard, cx: &mut Context<Shell>) -> Option<AnyElement> {
             candidate.transport,
             tr!("Untrusted until authorized")
         );
-        rows.push(line(
-            format!("{}: {subtitle}", candidate.name),
-            candidate.name.clone(),
-            subtitle,
-        ).into_any_element());
+        rows.push(
+            line(
+                format!("{}: {subtitle}", candidate.name),
+                candidate.name.clone(),
+                subtitle,
+            )
+            .into_any_element(),
+        );
     }
     match enrollment.state {
         Pairing::Discovered => {
@@ -1031,7 +1037,7 @@ pub fn view(
             }
             let mut line = row(format!("{}: {}", item.key, item.value))
                 .child(titled(format!("{} · {}", item.key, item.value), detail));
-            if let Some(conflict) = &item.conflict {
+            if item.conflict.is_some() {
                 line = line
                     .child(outline(
                         tr!("Keep desired"),
@@ -1053,12 +1059,11 @@ pub fn view(
                         },
                         cx,
                     ));
-                let _ = conflict;
             }
             rows.push(line.into_any_element());
         }
         body.push(section(
-            tr!(
+            &tr!(
                 "{machine} configuration · {applied} / {desired}",
                 machine = config.machine,
                 applied = config.applied_revision,

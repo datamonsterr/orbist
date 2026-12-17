@@ -318,7 +318,9 @@ pub fn to_effective_settings(
     desired_revision: &str,
     applied_revision: &str,
 ) -> Vec<orbist_protocol::fleet::EffectiveSettingView> {
-    orbist_trace::skip!("Projects 3-layer onboarding template resolution into the shared effective setting view");
+    orbist_trace::skip!(
+        "Projects 3-layer onboarding template resolution into the shared effective setting view"
+    );
     let source_name = |source: Option<LayerSource>| match source {
         Some(LayerSource::Template) => "template",
         Some(LayerSource::Machine) => "device",

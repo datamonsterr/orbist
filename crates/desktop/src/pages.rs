@@ -487,7 +487,7 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         Intent::Autonomy(project, autonomy) => sources.set_autonomy(*project, *autonomy),
         Intent::Preset(preset) => sources.set_preset(*preset),
         Intent::Discover => {
-            let _ = sources.discover_devices();
+            state.settings_error = sources.discover_devices().err();
             sources.set_enrollment(Some(Enrollment::default()));
         }
         Intent::DecideDesktop(request, allow) => sources.decide_desktop(request, *allow),
@@ -498,10 +498,12 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
             let board = sources.devices();
             if let Some(profile) = board.enrollment.and_then(|item| item.chosen) {
                 let candidate = board.discovered.into_iter().next();
-                let name = candidate.as_ref().map_or("worker", |item| item.name.as_str());
+                let name = candidate
+                    .as_ref()
+                    .map_or("worker", |item| item.name.as_str());
                 let addr = candidate.as_ref().map(|item| item.address.as_str());
                 let fp = candidate.as_ref().map(|item| item.fingerprint.as_str());
-                if let Err(err) = sources.authorize_pairing(name, profile, addr, fp) {
+                if let Err(err) = sources.authorize_pairing(name, profile.into(), addr, fp) {
                     state.settings_error = Some(err);
                 }
             }
@@ -561,7 +563,10 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
                 .import_home(source, destination, *local, *acknowledge, *open_pr)
                 .err();
         }
-        Intent::ClearImportPreview | Intent::ToggleImportLocal | Intent::ToggleImportAck | Intent::ToggleImportPr => {}
+        Intent::ClearImportPreview
+        | Intent::ToggleImportLocal
+        | Intent::ToggleImportAck
+        | Intent::ToggleImportPr => {}
         Intent::Period(..)
         | Intent::ShowCost(..)
         | Intent::SavingsSource(..)

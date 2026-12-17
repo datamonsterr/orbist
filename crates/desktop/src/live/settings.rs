@@ -427,10 +427,7 @@ fn device(name: String, role: String, status: &str) -> Device {
     }
 }
 
-fn live_configuration(
-    fleet: &orbist_protocol::fleet::View,
-    computer: &str,
-) -> Configuration {
+fn live_configuration(fleet: &orbist_protocol::fleet::View, computer: &str) -> Configuration {
     orbist_trace::skip!("Projects live machine configuration view into desktop rows");
     let Some(machine) = fleet.configurations.first() else {
         return Configuration::machine_default(computer);
@@ -973,13 +970,13 @@ impl DeviceSource for Home {
             };
             Some(Enrollment {
                 state,
-                chosen: Some(pair.profile),
+                chosen: Some(pair.profile.into()),
             })
         } else {
             fleet_ui.enrollment.or_else(|| {
                 fleet_ui.discovery_open.then(|| Enrollment {
                     state: crate::flows::Pairing::Discovered,
-                    chosen: fleet_ui.chosen_profile,
+                    chosen: fleet_ui.chosen_profile.map(Into::into),
                 })
             })
         };
@@ -1010,9 +1007,10 @@ impl DeviceSource for Home {
 
     fn set_preset(&self, _preset: Workload) {}
     fn set_enrollment(&self, enrollment: Option<Enrollment>) {
+        orbist_trace::skip!("Updates local UI enrollment state before backend pairing actions");
         let mut ui = self.fleet_ui.borrow_mut();
         ui.discovery_open = enrollment.is_some();
-        ui.chosen_profile = enrollment.and_then(|item| item.chosen);
+        ui.chosen_profile = enrollment.and_then(|item| item.chosen).map(Into::into);
         ui.enrollment = enrollment;
     }
 
@@ -1066,7 +1064,7 @@ impl DeviceSource for Home {
                 ui.chosen_profile = Some(profile);
                 ui.enrollment = Some(Enrollment {
                     state: crate::flows::Pairing::Waiting,
-                    chosen: Some(profile),
+                    chosen: Some(profile.into()),
                 });
                 Ok(*view)
             }
@@ -1095,7 +1093,7 @@ impl DeviceSource for Home {
         ui.pairing = None;
         ui.enrollment = Some(Enrollment {
             state: crate::flows::Pairing::Revoked,
-            chosen: ui.chosen_profile,
+            chosen: ui.chosen_profile.map(Into::into),
         });
         Ok(())
     }

@@ -106,9 +106,7 @@ fn infer_route(address: Option<SocketAddr>) -> String {
         std::net::IpAddr::V4(v4) if matches!(v4.octets(), [100, 64..=127, _, _]) => {
             "Tailscale".to_owned()
         }
-        std::net::IpAddr::V6(v6)
-            if matches!(v6.segments(), [0xfd7a, 0x115c, 0xa1e0, ..]) =>
-        {
+        std::net::IpAddr::V6(v6) if matches!(v6.segments(), [0xfd7a, 0x115c, 0xa1e0, ..]) => {
             "Tailscale".to_owned()
         }
         _ => "Direct".to_owned(),
@@ -641,8 +639,9 @@ impl Coordinator {
         }) {
             return;
         }
-        self.discovered
-            .retain(|existing| existing.id != candidate.id && existing.address != candidate.address);
+        self.discovered.retain(|existing| {
+            existing.id != candidate.id && existing.address != candidate.address
+        });
         self.discovered.push(candidate);
     }
 
@@ -824,8 +823,9 @@ impl Coordinator {
         ];
         self.commit(&changes).map_err(unavailable)?;
         self.offers.insert(accept.offer_id, offer);
-        self.discovered
-            .retain(|candidate| candidate.name != member.name && candidate.address != member.address);
+        self.discovered.retain(|candidate| {
+            candidate.name != member.name && candidate.address != member.address
+        });
         self.members.insert(node, member);
         orbist_trace::event!("fleet.enrolled", "role": accept.role);
         self.admit(session, &advertisement);

@@ -38,7 +38,7 @@ Use fleet test doubles for data-copy and fencing failures until N05/N06 land. Do
 | A10 | A09 A07 | Sequence steering across restart and reject stale or foreign mail | engine, protocol, sim | I01-E07, I01-E15, I01-E16 |
 | B10 | B02 | Check fixture origin, canaries, pins and dependency licenses | xtask | R01-E11, R01-E12 |
 | A11 | A03 | Preserve pinned histories through scoped retention and export | store, engine | I01-E14 |
-| B11 | B10 | Replay pinned TypeScript examples and compare minimal adapters | engine | R01-E01, R01-E10 |
+| B11 | B10 | Replay task key fixtures and compare minimal adapters | engine | R01-E01, R01-E10 |
 | A12 | A05 | Verify workspace identity on warm attach and report recovery gaps | engine, sim | I01-E11 |
 | B12 | B11 A12 | Replay detached and moved worktree cases against Orca behavior | engine | R01-E09 |
 | A13 | A07 | Register and remove projects safely, validate explicit Git targets | domain, engine | I04-E02, N04-E02 |

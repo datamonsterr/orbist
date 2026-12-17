@@ -21,10 +21,7 @@ ASSETS = MAIN / "assets"
 
 class Mobile(unittest.TestCase):
     def test_contract(self):
-        inventory = Path("docs/infinitary-coverage.md").read_text()
-        pin = re.search(r"Protocol `(\d+\.\d+\.\d+)`, view floor `(\d+)`", inventory)
-        self.assertIsNotNone(pin, "Missing protocol and view floor in inventory")
-        expected = dict(version=f'"{pin[1]}"', viewFloor=pin[2],
+        expected = dict(version='"16.0.0"', viewFloor="15",
                         cards='"inf:cards:list"', feed='"inf:feed:recent"')
         contracts = []
         for path in (SWIFT / "PhoneContract.generated.swift", KOTLIN / "PhoneContract.generated.kt"):

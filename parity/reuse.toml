@@ -1,6 +1,6 @@
 [[fixture]]
 path = "split-task-key/cases.jsonl"
-origin = "https://github.com/datamonsterr/infinitary-apps.git"
+origin = "https://github.com/infinitary-labs/infinitary-apps.git"
 revision = "9a264649d50f83aa83a28be23c86149672cfe161"
 sha256 = "a7d9342f3cbaef7ecc677f42ddfac8a82493502994191c77d79cacb34dce7d56"
 license = "MIT"
@@ -8,7 +8,7 @@ capture = "recorded"
 
 [[fixture]]
 path = "split-task-key/inputs.jsonl"
-origin = "https://github.com/datamonsterr/infinitary-apps.git"
+origin = "https://github.com/infinitary-labs/infinitary-apps.git"
 revision = "9a264649d50f83aa83a28be23c86149672cfe161"
 sha256 = "1979292f33d3a114b928ca550ac8ad20af73dd10d4a38dc504121af258d52932"
 license = "MIT"
@@ -16,7 +16,7 @@ capture = "authored"
 
 [[fixture]]
 path = "split-task-key/unit.json"
-origin = "https://github.com/datamonsterr/infinitary-apps.git"
+origin = "https://github.com/infinitary-labs/infinitary-apps.git"
 revision = "9a264649d50f83aa83a28be23c86149672cfe161"
 sha256 = "a786b689641f8b951e925b03f0c7853040f9f83a407b7439e52db89fd64b2073"
 license = "MIT"
@@ -24,7 +24,7 @@ capture = "authored"
 
 [[dependency]]
 name = "infinitary"
-origin = "https://github.com/datamonsterr/infinitary-apps.git"
+origin = "https://github.com/infinitary-labs/infinitary-apps.git"
 revision = "9a264649d50f83aa83a28be23c86149672cfe161"
 license = "MIT"
 notice = "notices/infinitary-MIT.txt"

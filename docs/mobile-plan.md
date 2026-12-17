@@ -6,7 +6,7 @@ Try the [interactive preview](../design/gpui-redesign/mobile.html). The Mobile p
 
 ## Source comparison
 
-Source review against Orbist `af73274` and its [Infinitary inventory](infinitary-coverage.md). Device evidence belongs in [mobile verification](mobile.md#verification).
+Source review against Orbist `af73274`. Device evidence belongs in [mobile verification](mobile.md#verification).
 
 | Mobile journey | Reference | Orbist baseline and decision |
 | --- | --- | --- |

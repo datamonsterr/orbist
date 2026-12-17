@@ -1,6 +1,6 @@
 # Edge cases by acceptance case
 
-These are planned tests. A row describes an observable result and does not establish passing coverage. See the [product spec](../product.md), [acceptance map](../acceptance.md), [pinned inventory](../infinitary-coverage.md) and [GPUI guide](../../design/gpui-redesign/design.md).
+These are planned tests. A row describes an observable result and does not establish passing coverage. See the [product spec](../product.md), [acceptance map](../acceptance.md) and [GPUI guide](../../design/gpui-redesign/design.md).
 
 | Case | Unit | Integration | Scenario | Tailnet | Platform | Visual | Total |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -31,7 +31,7 @@ These are planned tests. A row describes an observable result and does not estab
 
 Counts include the pending [System 1](../adr/0009-system1.md) and [personal cloud](../adr/0010-personal-cloud.md) plans. The `scenario` layer denotes a multi-device simulation. A `Planned test` names a future target. Move its row into the main table under `Test` when the Rust target exists. The scenario checker resolves every `Test` reference and recognizes pending Rust tests by `#[ignore = "pending CASE-E##"]`. `--require-all` accepts a documented pending scenario for a new case. `--no-pending` rejects pending rows in every layer. Neither mode counts documentation-only plans as executable coverage.
 
-Run each listed variant independently, changing one fault or boundary at a time. For inherited cases, parameterize by the mapped inventory rows, supported platforms, versions and build channels. Compare allowed results and refusals with the pinned behavior, subject to Orbist’s explicit changes. Use synthetic accounts, secret canaries and recorded service responses.
+Run each listed variant independently, changing one fault or boundary at a time. For inherited cases, parameterize by supported platforms, versions and build channels. Compare allowed results and refusals with inherited behavior, subject to Orbist’s explicit changes. Use synthetic accounts, secret canaries and recorded service responses.
 
 Unit rows exercise pure rules through the named test targets. Integration rows isolate one crate. Scenarios use independent stores, a virtual clock and controllable links. Count actual external calls as well as recorded outcomes across restart. Tailnet runs require explicit `ORBIST_TAILNET=1` and dedicated devices. Platform rows require real operating systems, installed drivers, deployment environments or verified stores. Record versions and evidence per target. Built-in transport rows remain planned until that backend is available.
 

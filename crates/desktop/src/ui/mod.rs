@@ -321,33 +321,7 @@ impl Shell {
                     InputEvent::Focus | InputEvent::Blur => {}
                 },
             ),
-            cx.subscribe_in(&composer, window, |shell, state, event, window, cx| {
-                if matches!(event, InputEvent::PressEnter { .. }) {
-                    shell.ask(window, cx);
-                }
-                if matches!(event, InputEvent::Change) {
-                    let value = state.read(cx).value().to_string();
-                    if shell
-                        .recall
-                        .as_ref()
-                        .is_some_and(|(_, shown)| *shown == value)
-                    {
-                        return;
-                    }
-                    shell.recall = None;
-                    let start = shell.quiet().then(|| views::start(&value)).flatten();
-                    if let Some(start) = start {
-                        shell.start_with(start, window, cx);
-                    } else {
-                        shell.workspace.save_draft(shell.session.active(), &value);
-                        shell.session.set_draft(value);
-                    }
-                }
-                if matches!(event, InputEvent::Focus) {
-                    shell.session.focus_composer();
-                    cx.notify();
-                }
-            }),
+            cx.subscribe_in(&composer, window, Self::composer_event),
             cx.subscribe_in(&query, window, Self::query_event),
         ]);
         let (session, resumed) = restored(workspace.as_ref(), &composer, window, cx);
@@ -553,6 +527,41 @@ impl Shell {
     fn remember_view(&self) {
         self.workspace
             .viewing(self.session.active(), self.session.recent());
+    }
+
+    fn composer_event(
+        &mut self,
+        state: &Entity<InputState>,
+        event: &InputEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        orbist_trace::skip!("Composer edits and history contain private text");
+        match event {
+            InputEvent::PressEnter { .. } => self.ask(window, cx),
+            InputEvent::Change => {
+                let value = state.read(cx).value().to_string();
+                if self
+                    .recall
+                    .as_ref()
+                    .is_some_and(|(_, shown)| *shown == value)
+                {
+                    return;
+                }
+                self.recall = None;
+                if let Some(start) = self.quiet().then(|| views::start(&value)).flatten() {
+                    self.start_with(start, window, cx);
+                } else {
+                    self.workspace.save_draft(self.session.active(), &value);
+                    self.session.set_draft(value);
+                }
+            }
+            InputEvent::Focus => {
+                self.session.focus_composer();
+                cx.notify();
+            }
+            InputEvent::Blur => {}
+        }
     }
 
     fn ask(&mut self, window: &mut Window, cx: &mut Context<Self>) {

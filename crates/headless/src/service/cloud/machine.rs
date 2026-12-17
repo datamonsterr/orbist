@@ -566,6 +566,9 @@ fn maintain(
         .capabilities(&target)
         .contains(orbist_protocol::DEVICE_CONTROL);
     let outcome = match action {
+        _ if !local && !supports_control => {
+            Ok(health::Outcome::Deferred(health::Reason::Unsupported))
+        }
         health::Action::Reclaim if local => {
             let target = match request.action {
                 Action::Reclaim(id) => id.get(),
@@ -586,7 +589,7 @@ fn maintain(
                 },
             )
         }
-        health::Action::Reclaim if !local && supports_control => {
+        health::Action::Reclaim => {
             let reclaim_id = match request.action {
                 Action::Reclaim(id) => id.get(),
                 _ => return Err(UNKNOWN),
@@ -613,7 +616,7 @@ fn maintain(
                 Ok(outcome)
             }
         }
-        health::Action::LimitConcurrency(limit) if !local && supports_control => {
+        health::Action::LimitConcurrency(limit) if !local => {
             let order = DeviceControl::LimitConcurrency { limit };
             let outcome = host
                 .maintain(

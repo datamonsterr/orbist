@@ -329,10 +329,11 @@ pub(crate) fn device_id(sources: &dyn SettingsSources, index: usize) -> Option<I
     }
     let board = sources.devices();
     let device = board.devices.get(index)?;
+    let key = device.node.as_ref().map_or(&device.name, |node| &node.0);
     details
         .devices
         .into_iter()
-        .find_map(|(name, id)| (name == device.name).then_some(id))
+        .find_map(|(name, id)| (&name == key).then_some(id))
 }
 
 pub struct Sample {

@@ -676,19 +676,49 @@ fn live_n03_per_machine_effective_configuration_conflicts_and_revision_gating(
     assert!(toggled.standalone_homes);
 }
 
+fn studio_index(served: &Served) -> usize {
+    served
+        .devices()
+        .devices
+        .iter()
+        .position(|device| {
+            device
+                .node
+                .as_ref()
+                .is_some_and(|node| node.0 == "node-studio")
+        })
+        .expect("studio device row")
+}
+
+fn maintain(
+    served: &Served,
+    device: orbist_protocol::cloud::Id,
+    action: orbist_protocol::cloud::Action,
+) -> orbist_protocol::cloud::Decision {
+    served.settle();
+    let reply = served
+        .cloud_request(orbist_protocol::LocalRequest::Maintain(
+            orbist_protocol::cloud::Change::new(
+                &served.cloud().expect("cloud view"),
+                orbist_protocol::cloud::MaintenanceRequest { device, action },
+            ),
+        ))
+        .expect("maintain reply");
+    let orbist_protocol::LocalReply::Maintenance(decision) = reply else {
+        panic!("expected Maintenance decision");
+    };
+    decision
+}
+
 #[gpui::test]
 fn live_n12_remote_pressure_maintenance_and_reclaim(cx: &mut TestAppContext) {
+    use orbist_protocol::cloud::{Action, Id};
+
     let folder = tempfile::tempdir().expect("tempdir");
     let served = Served::new(folder.path(), Programs::none());
     let (home_transport, studio_transport, mut studio, legacy_node) = enroll(&served);
 
-    let cache_dir = folder.path().join("remote-worker-cache");
-    std::fs::create_dir_all(cache_dir.join("7")).expect("create cache dir");
-    std::fs::write(cache_dir.join("7").join(".orbist-cache"), b"").expect("owned");
-    std::fs::write(cache_dir.join("7").join(".rebuildable"), b"").expect("rebuildable");
-    std::fs::write(cache_dir.join("7").join("blob.bin"), vec![1u8; 256]).expect("blob");
-
-    studio.set_health(orbist_protocol::HealthReport {
+    let pressure = orbist_protocol::HealthReport {
         boot: 1,
         sequence: 1,
         observed: now_ms() / 1000,
@@ -702,8 +732,9 @@ fn live_n12_remote_pressure_maintenance_and_reclaim(cx: &mut TestAppContext) {
         builds: 0,
         applied_revision: Some("2".to_owned()),
         last_verified_ms: Some(now_ms()),
-    });
-    served.seed(move |coordinator| {
+    };
+    studio.set_health(pressure.clone());
+    let (home_transport, studio_transport, mut studio) = served.seed(move |coordinator| {
         run_exchange(
             coordinator,
             &home_transport,
@@ -711,6 +742,7 @@ fn live_n12_remote_pressure_maintenance_and_reclaim(cx: &mut TestAppContext) {
             &studio_transport,
             Timestamp(now_ms()),
         );
+        (home_transport, studio_transport, studio)
     });
 
     let cloud_view = served.cloud().expect("cloud view");
@@ -736,7 +768,11 @@ fn live_n12_remote_pressure_maintenance_and_reclaim(cx: &mut TestAppContext) {
 
     let (shell, visual_cx) = window(cx, &served);
     press(visual_cx, "enter");
-    show_settings(&shell, visual_cx, SettingsTab::DeviceHealth(1));
+    show_settings(
+        &shell,
+        visual_cx,
+        SettingsTab::DeviceHealth(studio_index(&served)),
+    );
     assert!(!seen(visual_cx, "Smart wake"));
     assert!(!seen(visual_cx, "Smart sleep"));
 
@@ -745,58 +781,37 @@ fn live_n12_remote_pressure_maintenance_and_reclaim(cx: &mut TestAppContext) {
         .iter()
         .find_map(|(id, name)| (name == &legacy_node.0).then_some(id))
         .expect("legacy cloud id");
-    let unsupported = served
-        .cloud_request(orbist_protocol::LocalRequest::Maintain(
-            orbist_protocol::cloud::Change::new(
-                &served.cloud().expect("cloud view"),
-                orbist_protocol::cloud::MaintenanceRequest {
-                    device: legacy_id,
-                    action: orbist_protocol::cloud::Action::Reclaim(
-                        orbist_protocol::cloud::Id::default(),
-                    ),
-                },
-            ),
-        ))
-        .expect("maintain reply");
-    let orbist_protocol::LocalReply::Maintenance(decision) = unsupported else {
-        panic!("expected Maintenance decision");
-    };
+    let decision = maintain(&served, legacy_id, Action::Reclaim(Id::default()));
     assert!(!decision.applied);
     assert!(decision.reason.contains("Unsupported"));
 
-    let drained = served
-        .cloud_request(orbist_protocol::LocalRequest::Maintain(
-            orbist_protocol::cloud::Change::new(
-                &served.cloud().expect("cloud view"),
-                orbist_protocol::cloud::MaintenanceRequest {
-                    device: studio_id,
-                    action: orbist_protocol::cloud::Action::LimitConcurrency(0),
-                },
-            ),
-        ))
-        .expect("drain studio");
-    let orbist_protocol::LocalReply::Maintenance(drain_decision) = drained else {
-        panic!("expected Maintenance decision");
-    };
-    assert!(drain_decision.applied);
+    let drain = maintain(&served, studio_id, Action::LimitConcurrency(0));
+    assert!(drain.applied);
+    let reclaim = Action::Reclaim(Id::new(7).expect("cache id"));
+    let deferred = maintain(&served, studio_id, reclaim);
+    assert!(!deferred.applied);
+    assert!(deferred.reason.contains("Pressure"));
 
-    let reclaim_req = served
-        .cloud_request(orbist_protocol::LocalRequest::Maintain(
-            orbist_protocol::cloud::Change::new(
-                &served.cloud().expect("cloud view"),
-                orbist_protocol::cloud::MaintenanceRequest {
-                    device: studio_id,
-                    action: orbist_protocol::cloud::Action::Reclaim(
-                        orbist_protocol::cloud::Id::new(7).expect("cache id"),
-                    ),
-                },
-            ),
-        ))
-        .expect("reclaim studio");
-    let orbist_protocol::LocalReply::Maintenance(reclaim_decision) = reclaim_req else {
-        panic!("expected Maintenance decision");
-    };
-    assert!(reclaim_decision.reason.contains("Pending"));
+    studio.set_health(orbist_protocol::HealthReport {
+        sequence: 2,
+        observed: now_ms() / 1000,
+        free_mib: 8192,
+        battery_percent: Some(95),
+        external_power: true,
+        celsius: 40,
+        ..pressure
+    });
+    served.seed(move |coordinator| {
+        run_exchange(
+            coordinator,
+            &home_transport,
+            &mut studio,
+            &studio_transport,
+            Timestamp(now_ms()),
+        );
+    });
+    let pending = maintain(&served, studio_id, reclaim);
+    assert!(pending.reason.contains("Pending"));
 }
 
 #[gpui::test]
@@ -814,7 +829,11 @@ fn live_n11_remote_setup_import_and_machine_memory(cx: &mut TestAppContext) {
 
     let (shell, visual_cx) = window(cx, &served);
     press(visual_cx, "enter");
-    show_settings(&shell, visual_cx, SettingsTab::DeviceHealth(1));
+    show_settings(
+        &shell,
+        visual_cx,
+        SettingsTab::DeviceHealth(studio_index(&served)),
+    );
     assert_seen(visual_cx, &["Start setup"]);
     assert!(!seen(visual_cx, "Environment agent"));
 
@@ -836,6 +855,7 @@ fn live_n11_remote_setup_import_and_machine_memory(cx: &mut TestAppContext) {
     assert!(!session.ready);
     assert!(session.can_rollback);
 
+    served.settle();
     let view2 = served.cloud().expect("cloud view after start");
     let resumed = served
         .cloud_request(orbist_protocol::LocalRequest::ResumeSetup(
@@ -847,6 +867,7 @@ fn live_n11_remote_setup_import_and_machine_memory(cx: &mut TestAppContext) {
     };
     assert!(!session2.step_details.is_empty());
 
+    served.settle();
     let view3 = served.cloud().expect("cloud view after resume");
     let rolled = served
         .cloud_request(orbist_protocol::LocalRequest::RollbackSetup(

@@ -125,6 +125,15 @@ fn desktop_request(value: &str) -> Option<&str> {
     Some(value)
 }
 
+fn hook_name(event: &str) -> &str {
+    orbist_trace::skip!("Only known hook names may appear in service.request");
+    match event {
+        "UserPromptSubmit" | "execute.after" | "PostToolUse" | "launch" | "close" | "policy"
+        | "delivered" | "result" => event,
+        _ => "unknown",
+    }
+}
+
 pub(crate) fn begin(caller: &Caller, mut request: &Request) -> Option<Pending> {
     if !orbist_trace::enabled() {
         return None;
@@ -204,12 +213,7 @@ pub(crate) fn begin(caller: &Caller, mut request: &Request) -> Option<Pending> {
                 request!("tool": tool);
             }
             Request::System1Hook { event } => {
-                let hook = match event.event.as_str() {
-                    name @ ("UserPromptSubmit" | "execute.after" | "PostToolUse" | "launch"
-                    | "close" | "policy" | "delivered" | "result") => name,
-                    _ => "unknown",
-                };
-                request!("hook": hook);
+                request!("hook": hook_name(&event.event));
             }
             Request::SetPower(change) => {
                 let power = &change.value;

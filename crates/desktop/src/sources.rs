@@ -110,6 +110,7 @@ pub trait ProjectSource {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Device {
+    pub node: Option<orbist_protocol::NodeKey>,
     pub name: String,
     pub role: String,
     pub address: String,

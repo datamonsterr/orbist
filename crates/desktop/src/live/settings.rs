@@ -435,6 +435,7 @@ impl PanelSource for Home {
 fn device(name: String, role: String, status: &str) -> Device {
     orbist_trace::skip!("Pure Device row constructor");
     Device {
+        node: None,
         name,
         role,
         address: String::new(),
@@ -693,6 +694,7 @@ impl Home {
                     member.address.clone()
                 };
                 Device {
+                    node: Some(member.node.clone()),
                     name: member.name.clone(),
                     role: format!("{:?}", member.role),
                     address,

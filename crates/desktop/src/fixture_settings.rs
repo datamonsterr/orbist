@@ -94,6 +94,7 @@ fn project(
 fn device(name: &str, role: &str, address: &str, status: &str, accounts: &[&str]) -> Device {
     orbist_trace::skip!("Fixture device constructor for preview data");
     Device {
+        node: None,
         name: name.to_owned(),
         role: role.to_owned(),
         address: address.to_owned(),

@@ -1,7 +1,7 @@
 # Orbist on GPUI — redesign
 
 Use the [interactive Orbist reference](orbist.html) alongside the [product acceptance cases](../../docs/product.md). Open the HTML locally for a sample workspace. It uses simulated data.
-The first five canvas pages preserve all 42 imported boards. The sixth page adds five v1 studies with fictional data. When a board differs, follow the current interactions on this page. The product spec owns behavior and permission boundaries.
+The first five canvas pages preserve all 42 imported boards. The sixth page adds six v1 studies with fictional data. When a board differs, follow the current interactions on this page. The product spec owns behavior and permission boundaries.
 
 - Canvas: https://claude.ai/artifact/E7kKEQiHCndFCCS3WwLz6z
 - Canvas source: `design/gpui-redesign/canvas/` (one `.dc.html` file per board, `canvas.json` lays them out)
@@ -97,6 +97,8 @@ Boards: `Pan-Rails`, `Pan-Anatomy`, `Pan-Details`.
 
 ## Settings
 
+General → Dictation offers Base URL, Model, masked API key and Verify. The composer toggles Record to cloud and Stop, shows progress and leaves the transcript editable. The interactive preview uses a sample transcript and never records or contacts a provider.
+
 The tab column groups its tabs (You, Work, Connections, Records, and Developer in development builds), each tab with an icon; the chosen tab is the page's one accent.
 Every section is one box of rows: an icon, a label, at most one quiet hint, and one control on the right (switch, segmented choice, button, link or value).
 Rare and risky rows sit last ("Start over"), and what an organization sets folds into one line at the top.
@@ -108,7 +110,7 @@ Rare and risky rows sit last ("Start over"), and what an organization sets folds
 | Keyboard | The [21 desktop commands](../../crates/desktop/src/keys.rs) appear under Talking, Cards, Tasks and Windows. The chosen row opens Record, Remove, Reset and a read-only Where it works label. Show that cross-app overlays are unavailable. Up and Down recall sent messages and return to the draft. |
 | Panels | A live miniature of the window above the two rail lists; a panel's state pill cycles Shown, Collapsed, Hidden. |
 | Projects | One row per project with its delivery icon and waiting and working dots; Add project starts with a folder and goal. A folder can contain zero or more repositories. |
-| A project's page | Show instructions, specification location, quality, autonomy and priority. Maintain the living spec by default with the **Maintain living spec** switch on [Set-ProjectPage](canvas/Set-ProjectPage.dc.html). Offer Auto or a pinned computer and explain holds. Keep folders without Git on this computer. Show delivery only for repositories. |
+| A project's page | Show instructions, specification location, quality, autonomy and priority. Maintain the living spec by default with the **Maintain living spec** switch on [Set-ProjectPage](canvas/Set-ProjectPage.dc.html). Offer Auto or a pinned computer and explain holds. Keep folders without Git on this computer. Show delivery only for repositories. See [Project grants and deploy hold](canvas/Set-ProjectGrants.dc.html) for standing actions, manual merge overrides, batch controls and the editable project cap. |
 | Intelligence | Each row shows the sign-in method, masked key label, CLI version (unknown until probed), current holder, eligible computers, plan, quota bars with elapsed-window ticks when known, explicit unknown and stale states, last successful refresh and failures, `Use on`, `Reserve for interactive`, concurrency cap, cooldown and one ⋯ menu. Group rows by provider with a `Spread` / `One at a time` toggle and `Import existing sign-ins`. |
 | Models and routing | Preference learning and System 1 start off independently. Show a hold until the selected provider has a token. The four levels drawn as the crew solids; unified System 1 & Decisions (provider/fallback chain, skill routing, output compression, MCP tool pruning, terse instruction preset and standalone CLI hooks); routing mode Active, Preview, Upstream, latest model and account, skipped options, allowance certainty, tier, availability weighting and wait reason on Models and Routing; limits as inline fields. |
 | Runbooks | Built-in runbooks as a tile grid with a switch each; "Make your own" as a dashed tile. |

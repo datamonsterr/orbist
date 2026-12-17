@@ -221,7 +221,7 @@ fn multi_repo_workspaces_knowledge_artifacts_and_context_work_end_to_end() {
     else {
         panic!("expected accepted project task");
     };
-    let png_path = app_root.join("shot.png");
+    let png_path = repo_a.join("shot.png");
     let mut png = vec![
         137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, b'I', b'H', b'D', b'R',
     ];
@@ -255,7 +255,7 @@ fn multi_repo_workspaces_knowledge_artifacts_and_context_work_end_to_end() {
             .any(|a| a.name == "shot.png" && a.missing)
     );
 
-    let custom_spec = app_root.join("spec").join("overview.md");
+    let custom_spec = repo_a.join("spec").join("overview.md");
     assert_eq!(
         client.call(&LocalRequest::SetSpecLocation {
             project: 1,
@@ -305,13 +305,13 @@ fn multi_repo_workspaces_knowledge_artifacts_and_context_work_end_to_end() {
         }),
         LocalReply::Done
     );
-    let agents_md = fs::read_to_string(app_root.join("AGENTS.md")).unwrap();
+    let agents_md = fs::read_to_string(repo_a.join("AGENTS.md")).unwrap();
     assert!(agents_md.contains("Run check before commit."));
     assert!(!agents_md.contains("Keep private notes"));
 
-    fs::create_dir_all(app_root.join("docs")).unwrap();
+    fs::create_dir_all(repo_a.join("docs")).unwrap();
     fs::write(&custom_spec, "# Custom Spec\ntimeout = 30s\n").unwrap();
-    fs::write(app_root.join("docs").join("guide.md"), "timeout = 60s\n").unwrap();
+    fs::write(repo_a.join("docs").join("guide.md"), "timeout = 60s\n").unwrap();
     assert_eq!(
         client.call(&LocalRequest::CheckDrift {
             project: 1,

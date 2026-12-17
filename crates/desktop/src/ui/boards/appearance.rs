@@ -376,18 +376,31 @@ fn music(now: &Appearance, cx: &mut Context<Shell>) -> Div {
 
 pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
     let now = shell.sources().appearance();
-    let voice = shell.sources().voice();
+    orbist_trace::skip!("Display the local download status and retry control");
+    let voice = shell.model_status();
+    let mut model = vec![value(tr!("Voice model"), &voice.notice())];
+    let action = match &voice.download {
+        crate::flows::Download::Missing => Some(tr!("Download")),
+        crate::flows::Download::Failed { .. } => Some(tr!("Retry")),
+        _ => None,
+    };
+    if let Some(action) = action {
+        model.push(
+            button(
+                "download-model",
+                tr!("{action} voice model", action = action),
+            )
+            .child(action)
+            .on_click(cx.listener(|shell, _, _, cx| shell.download_model(cx)))
+            .into_any_element(),
+        );
+    }
     let language = language(&now, cx);
     let looks = looks(&now, cx);
     let fonts = fonts(&now, cx);
     let music = music(&now, cx);
     let sounds = divided([
-        line(
-            "mic",
-            tr!("Voice model"),
-            "",
-            vec![value(tr!("Voice model"), &voice.notice())],
-        ),
+        line("mic", tr!("Voice model"), "", model),
         flag("mic", tr!("Mute"), voice.muted, Flag::Mute, cx),
         flag("music", tr!("Music"), voice.music, Flag::Music, cx),
         flag(

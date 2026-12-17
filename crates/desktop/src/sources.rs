@@ -91,6 +91,9 @@ pub struct ProjectSettings {
     pub working: u8,
     pub rigor: usize,
     pub cost_limit: usize,
+    pub cap: Option<u64>,
+    pub grants: Vec<String>,
+    pub batch: Vec<String>,
     pub id: u64,
     pub accounts: u8,
     pub remote: String,
@@ -118,6 +121,8 @@ pub enum ProjectChange {
     CostLimit(usize),
     Priority(String),
     SpecPath(String),
+    Cap(u64),
+    Grant(String, bool),
     Remove,
 }
 
@@ -505,15 +510,19 @@ pub struct SecretBoard {
     pub secrets: Vec<Secret>,
     pub sites: Vec<(String, u8)>,
     pub reads: Vec<u8>,
+    pub scopes: Vec<String>,
 }
 
 pub trait SecretSource {
     fn secrets(&self) -> SecretBoard;
     fn end_access(&self, name: &str);
-    fn add_secret(&self, name: &str, value: &str);
+    fn add_secret(&self, name: &str, value: &str) -> Result<(), String>;
     fn secret_value(&self, name: &str) -> Option<String>;
     fn check_keyring(&self);
     fn delete_history(&self);
+    fn export_history(&self) -> Result<String, String>;
+    fn check_secret(&self, name: &str) -> Result<(), String>;
+    fn custom_endpoint(&self, base: &str, key: String) -> Result<(), String>;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

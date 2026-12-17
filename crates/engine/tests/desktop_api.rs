@@ -114,6 +114,8 @@ fn projects_keep_their_settings_beside_the_registration() {
         cost_limit: 1,
         priority: "Normal".into(),
         spec_path: String::new(),
+        cap: Some(42),
+        grants: vec!["check".into()],
     };
     save_project(&mut engine, id, &settings).unwrap();
     drop(engine);

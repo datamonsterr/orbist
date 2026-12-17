@@ -14,7 +14,24 @@ pub(super) fn render(row: &CardView, title: &str, byline: &str) -> Card {
         CardKind::Approval => card(Chip::RequiredAction)
             .action(primary("Allow once"))
             .action(secondary("Deny", Hotkey::Primary("shift-m"))),
+        CardKind::Merge if row.id.starts_with("delivery/") => {
+            let action = row.update.rsplit(':').next().unwrap_or_default();
+            let mut result = card(Chip::Merge).action(primary(action));
+            if !matches!(action, "Deploy" | "Merge") {
+                result = result.action(secondary("Review before merge", Hotkey::None));
+            }
+            result.action(secondary("Cancel delivery", Hotkey::None))
+        }
         CardKind::Merge => card(Chip::Merge).action(primary("Acknowledge")),
+        CardKind::Attention if row.id.starts_with("rewind/") => {
+            card(Chip::Attention).action(primary("Rewind conversation only"))
+        }
+        CardKind::Attention if row.id.starts_with("effect/") => {
+            card(Chip::Attention).action(primary("Reconcile"))
+        }
+        CardKind::Attention if row.id.starts_with("checkpoint/") => {
+            card(Chip::Attention).action(primary("Retry"))
+        }
         CardKind::Attention | CardKind::Drift => {
             card(Chip::Attention).action(primary("Acknowledge"))
         }

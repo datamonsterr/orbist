@@ -32,7 +32,10 @@ use crate::{
 };
 
 pub mod cloud;
+mod delivery;
 mod steering;
+#[cfg(target_os = "linux")]
+pub(crate) mod suspend;
 pub(crate) mod trace;
 
 type QuotaResult = (
@@ -53,6 +56,22 @@ pub(crate) enum Report {
     ),
     SignIn,
     Quota(Instant, Vec<QuotaResult>),
+    #[cfg(target_os = "linux")]
+    BeforeSleep(tokio::sync::oneshot::Sender<()>),
+}
+
+impl Report {
+    fn authority(&self, home: &Coordinator) -> Result<(), Refusal> {
+        orbist_trace::skip!("Read-only caller check before processing service reports");
+        match self {
+            Self::Authorize(task, _) | Self::Ask(task, ..) | Self::Done(task, ..) => {
+                home.check_caller(task)
+            }
+            Self::Session(..) | Self::SignIn | Self::Quota(..) => Ok(()),
+            #[cfg(target_os = "linux")]
+            Self::BeforeSleep(_) => Ok(()),
+        }
+    }
 }
 
 struct Reporter {
@@ -102,6 +121,7 @@ pub(crate) struct Service {
     batch: Batch,
     reports: mpsc::UnboundedSender<Report>,
     deferred: Vec<Report>,
+    delivery: delivery::Queue,
     waiting: HashMap<String, Vec<Waiter>>,
     deliveries: crate::system1::Deliveries,
     proxies: crate::proxy_service::Proxies,
@@ -141,6 +161,29 @@ impl Service {
     ) -> Result<(Self, mpsc::UnboundedReceiver<Report>), ReplicaError> {
         let term = home.authority_generation();
         let (reports, received) = mpsc::unbounded_channel();
+        #[cfg(target_os = "linux")]
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            let sender = reports.downgrade();
+            runtime.spawn(async move {
+                if let Err(error) = suspend::listen(async move || {
+                    let Some(reports) = sender.upgrade() else {
+                        return false;
+                    };
+                    let (ready, received) = tokio::sync::oneshot::channel();
+                    if reports.send(Report::BeforeSleep(ready)).is_err() {
+                        return false;
+                    }
+                    let _ready =
+                        tokio::time::timeout(std::time::Duration::from_secs(10), received).await;
+                    true
+                })
+                .await
+                {
+                    orbist_trace::event!("recovery.suspend_unavailable");
+                    eprintln!("Cannot watch for sleep: {error}");
+                }
+            });
+        }
         let setup = Setup {
             data: &data,
             programs: &programs,
@@ -166,6 +209,7 @@ impl Service {
             batch,
             reports,
             deferred: Vec::new(),
+            delivery: delivery::Queue::default(),
             waiting: HashMap::new(),
             deliveries: crate::system1::Deliveries::default(),
             proxies: crate::proxy_service::Proxies::default(),
@@ -246,6 +290,7 @@ impl Service {
     }
 
     pub(crate) fn advance(&mut self, home: &mut Coordinator) {
+        orbist_trace::skip!("Service loop delegates to traced delivery and run transitions");
         for (task, stop) in &self.stops {
             if !stop.load(Ordering::SeqCst) && home.check_caller(task) == Err(Refusal::Revoked) {
                 stop.store(true, Ordering::SeqCst);
@@ -317,6 +362,14 @@ impl Service {
         self.cloud.auto_sync(home);
         self.sign_ins.settle(home);
         self.forges.settle(home);
+        if self.may_publish(home)
+            && self
+                .delivery
+                .advance(home, &self.data, &self.programs)
+                .is_err()
+        {
+            orbist_trace::event!("delivery.storage_error");
+        }
         self.poll_quota(home);
         self.refresh(home);
     }
@@ -426,26 +479,25 @@ impl Service {
         }
     }
 
+    fn defer_fenced_report(&mut self, report: Report) {
+        orbist_trace::event!("service.report_fenced");
+        match report {
+            Report::Authorize(_, answer) => {
+                answer.send(Err(Refusal::StaleGeneration)).ok();
+            }
+            Report::Ask(_, _, answer) => {
+                answer.send(false).ok();
+            }
+            pending => self.deferred.push(pending),
+        }
+    }
+
     pub(crate) fn take(&mut self, home: &mut Coordinator, report: Report) {
         if !self.may_publish(home) {
-            orbist_trace::event!("service.report_fenced");
-            match report {
-                Report::Authorize(_, answer) => {
-                    answer.send(Err(Refusal::StaleGeneration)).ok();
-                }
-                Report::Ask(_, _, answer) => {
-                    answer.send(false).ok();
-                }
-                pending => self.deferred.push(pending),
-            }
+            self.defer_fenced_report(report);
             return;
         }
-        let authority = match &report {
-            Report::Authorize(task, _) | Report::Ask(task, ..) | Report::Done(task, ..) => {
-                home.check_caller(task)
-            }
-            Report::Session(..) | Report::SignIn | Report::Quota(..) => Ok(()),
-        };
+        let authority = report.authority(home);
         if !matches!(authority, Ok(()) | Err(Refusal::Revoked)) {
             self.deferred.push(report);
             return;
@@ -453,6 +505,13 @@ impl Service {
         let recorded = match report {
             Report::Authorize(_, answer) => {
                 answer.send(authority).ok();
+                return;
+            }
+            #[cfg(target_os = "linux")]
+            Report::BeforeSleep(ready) => {
+                orbist_trace::event!("recovery.before_sleep");
+                self.capture(home);
+                ready.send(()).ok();
                 return;
             }
             Report::SignIn => return,
@@ -519,6 +578,7 @@ impl Service {
                 self.stops.remove(&task);
                 self.capture(home);
                 desktop::settle_run(home, self.setup(), &task, outcome)
+                    .and_then(|()| delivery::stage(home, &task))
             }
         };
         if let Err(error) = recorded {
@@ -685,6 +745,9 @@ impl Service {
         if matches!(
             request,
             LocalRequest::Keyed { .. }
+                | LocalRequest::StoreCredential { .. }
+                | LocalRequest::CustomEndpoint { .. }
+                | LocalRequest::CheckSecret { .. }
                 | LocalRequest::DecideDesktop { .. }
                 | LocalRequest::System1Hook { .. }
                 | LocalRequest::RequerySystem1 { .. }
@@ -837,9 +900,30 @@ impl Service {
                 answer,
             } => decide_card(home, &card, &update, &answer),
             LocalRequest::Approve { approval, allow } => self.approve(home, &approval, allow),
+            LocalRequest::RestoreCheckpoint { task, at } => done(desktop::restore_checkpoint(
+                home, &self.data, &task, at, false,
+            )),
+            LocalRequest::RewindConversation { task, at } => done(desktop::restore_checkpoint(
+                home, &self.data, &task, at, true,
+            )),
+            LocalRequest::ReconcileEffect { task, effect } => done(execution::reconcile_action(
+                &mut desktop::Journal(home),
+                &self.programs,
+                &task,
+                &effect,
+            )),
             LocalRequest::Retry { task } => retry(home, &task),
             LocalRequest::Stop { task } => self.stop(home, &task),
             LocalRequest::Steer { task, message } => steer(home, &task, &message),
+            request => self.answer_device(home, request),
+        }
+    }
+
+    fn answer_device(&mut self, home: &mut Coordinator, request: LocalRequest) -> LocalReply {
+        orbist_trace::skip!(
+            "The request trace already records device operations without sign-in data"
+        );
+        match request {
             LocalRequest::DecideDesktop { request, allow } => match &self.desktops {
                 Some(desktops) => done(desktops.decide(home, &request, allow)),
                 None => refused(&"the listener for other computers is off"),
@@ -888,6 +972,11 @@ impl Service {
                 self.start_forge_sign_in(home, &forge, existing)
             }
             LocalRequest::CancelForgeSignIn { session } => done(self.forges.cancel(&session)),
+            LocalRequest::Deliver {
+                task,
+                update,
+                action,
+            } => done(delivery::answer(home, &TaskId(task), &update, &action)),
             LocalRequest::DisconnectForge { forge } => {
                 done(
                     self.forges

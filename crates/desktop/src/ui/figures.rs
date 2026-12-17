@@ -369,8 +369,9 @@ fn blocked_notices(shell: &Shell) -> Vec<AnyElement> {
         .sandbox
         .notice()
         .into_iter()
-        .map(|notice| {
-            div()
+        .enumerate()
+        .map(|(index, notice)| {
+            control(("blocked", index), Role::Label, notice.clone())
                 .text_size(size_of(11.5))
                 .text_color(theme::lava())
                 .child(notice)

@@ -57,7 +57,11 @@ Options:
                (run `orbist --headless --help` for the subcommands)
   --version    Print the version
   --snapshot   Render a state to a PNG: --snapshot <state> <output.png> <width> <height>
-  --help       Print this help";
+  --help       Print this help
+
+LAN pairing: orbist --headless coordinator --node lan --name desk --bind <LAN_IP>
+Run the printed orbist worker --join <code> on the worker or scan the terminal QR.
+Codes expire in 10 minutes and work once. Use --join - or --join-file PATH for tokens.";
 
 fn run_window(home: Rc<Home>) {
     gpui_platform::application().with_assets(Assets).run(|cx| {
@@ -91,7 +95,7 @@ fn run_window(home: Rc<Home>) {
                 shell.watch_runs(window, cx);
                 shell.watch_updates(home, cx);
                 let (post, clicked) = announce::notifier();
-                shell.watch_notices(post, clicked, window, cx);
+                shell.watch_notices(orbist_desktop::audio::chime, post, clicked, window, cx);
             });
             cx.new(|cx| Root::new(shell, window, cx))
         });
@@ -139,6 +143,9 @@ fn main() -> ExitCode {
     let mut raw: Vec<OsString> = std::env::args_os().collect();
     if let Some(code) = orbist_headless::dispatch(&raw, live::data_dir().ok()) {
         return code;
+    }
+    if raw.get(1).is_some_and(|arg| arg == "worker") {
+        return orbist_headless::start(&["--headless"], raw);
     }
     if let Some(index) = orbist_headless::headless_command(&mut raw) {
         if ["request-desktop", "allow-desktop", "forget-desktop"]

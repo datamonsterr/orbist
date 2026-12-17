@@ -412,12 +412,11 @@ fn add_accounts(remote: bool, cx: &mut Context<Shell>) -> AnyElement {
         );
         let spoken = tr!("Add account: {name}", name = name);
         let reason = match provider {
-            Some(Provider::Claude | Provider::Codex) if remote => {
+            Some(Provider::Claude | Provider::Codex) | None if remote => {
                 Some(tr!("Sign in on the host computer"))
             }
-            Some(Provider::Claude | Provider::Codex) => None,
+            Some(Provider::Claude | Provider::Codex) | None => None,
             Some(Provider::Antigravity | Provider::Pi) => Some(tr!("No CLI login command")),
-            None => Some(tr!("Custom endpoints unsupported")),
             _ => Some(tr!("No Orbist driver")),
         };
         let chip = if let Some(reason) = reason {
@@ -432,16 +431,20 @@ fn add_accounts(remote: bool, cx: &mut Context<Shell>) -> AnyElement {
         } else {
             act(
                 spoken,
-                Intent::SignIn(SignIn::Start {
-                    provider: if provider == Some(Provider::Claude) {
-                        "claude"
-                    } else {
-                        "codex"
-                    }
-                    .to_owned(),
-                    device: false,
-                    replace: None,
-                }),
+                if provider.is_none() {
+                    Intent::CustomEndpoint
+                } else {
+                    Intent::SignIn(SignIn::Start {
+                        provider: if provider == Some(Provider::Claude) {
+                            "claude"
+                        } else {
+                            "codex"
+                        }
+                        .to_owned(),
+                        device: false,
+                        replace: None,
+                    })
+                },
                 cx,
             )
             .child(glyph)
@@ -710,6 +713,17 @@ fn accounts_tab(
         body.push(section(tr!("Add account"), add_accounts(board.remote, cx)));
     }
     if !board.remote && board.starting.is_none() {
+        if state.custom_endpoint {
+            body.push(section(
+                tr!("Custom API"),
+                super::card()
+                    .child(super::field(tr!("Base URL"), &shell.forms.base))
+                    .child(super::field(tr!("API key"), &shell.forms.api_key))
+                    .child(quiet(tr!("Leave key blank to reuse the key for this URL.")))
+                    .child(act(tr!("Connect"), Intent::ConnectEndpoint, cx).child(tr!("Connect")))
+                    .child(quiet(state.vault_notice.clone().unwrap_or_default())),
+            ));
+        }
         body.extend(
             board
                 .sign_ins

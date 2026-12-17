@@ -35,6 +35,10 @@ pub struct Settings {
     pub priority: String,
     #[serde(default)]
     pub spec_path: String,
+    #[serde(default)]
+    pub cap: Option<u64>,
+    #[serde(default)]
+    pub grants: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -92,6 +96,8 @@ pub fn all_projects(home: &Coordinator) -> Result<Vec<Project>, ReplicaError> {
                 cost_limit: 0,
                 priority: default_priority(),
                 spec_path: String::new(),
+                cap: None,
+                grants: Vec::new(),
             });
             let selected_repository = registered
                 .selection
@@ -173,4 +179,31 @@ pub fn assign(
     home.commit_with(None, &repeated)
         .map_err(|_| ReplicaError::Unreplicated)?;
     Ok(outcome)
+}
+
+impl Project {
+    pub fn at_limit(&self, home: &Coordinator) -> Result<bool, ReplicaError> {
+        orbist_trace::skip!("Read-only priced ledger check before placement or review");
+        if self.settings.cost_limit != 1 {
+            return Ok(false);
+        }
+        let Some(cap) = self.settings.cap else {
+            return Ok(true);
+        };
+        let tasks: std::collections::HashSet<_> =
+            work::tasks(home, NavigationTarget::Project(self.id))?
+                .into_iter()
+                .map(|task| task.id.0)
+                .collect();
+        let total = super::spends(home)?
+            .into_iter()
+            .filter(|s| {
+                s.charge
+                    .split_once('/')
+                    .is_some_and(|(task, _)| tasks.contains(task))
+            })
+            .filter_map(|s| s.money)
+            .fold(0u64, u64::saturating_add);
+        Ok(total >= cap)
+    }
 }

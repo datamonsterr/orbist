@@ -153,7 +153,7 @@ fn panels_cycle_their_visibility(cx: &mut TestAppContext) {
 fn preview_card_wires_sandbox_blocking_host_capabilities(cx: &mut TestAppContext) {
     let (shell, cx) = open_cards(cx, vec![orbist_desktop::cases::prototype()]);
     click(cx, "Speed stop 2.6s");
-    assert_seen(cx, &["2.6s"]);
+    assert_seen(cx, &["Speed 2.6s"]);
     shell.update(cx, |shell, cx| {
         assert!(!shell.request_preview_capability(Capability::HostFiles, "read ~/.ssh", cx));
         assert!(!shell.request_preview_capability(Capability::Network, "fetch remote", cx));

@@ -290,7 +290,18 @@ pub trait Workspace {
         None
     }
 
-    fn ask(&self, _mate: &str, _text: &str) -> bool {
+    fn ask(&self, mate: &str, text: &str) -> bool {
+        orbist_trace::skip!("The live capture submission records the request");
+        self.capture(mate, orbist_protocol::Capture::Typed(text.to_owned()))
+    }
+
+    fn voice_model(&self) -> Option<std::path::PathBuf> {
+        orbist_trace::skip!("Fixtures have no local model folder");
+        None
+    }
+
+    fn capture(&self, _mate: &str, _capture: orbist_protocol::Capture) -> bool {
+        orbist_trace::skip!("Fixtures do not send captured input");
         false
     }
 
@@ -465,6 +476,11 @@ pub trait Workspace {
 
     fn choose_login(&self, _mate: &str, _mode: &str) -> Result<(), String> {
         Ok(())
+    }
+
+    fn restore_checkpoint(&self, _task: &str, _at: u64) -> Result<(), String> {
+        orbist_trace::skip!("Offline workspaces do not offer checkpoint restore");
+        Err("Restore unavailable".into())
     }
 
     fn recovery(&self, _key: &str) -> Option<&orbist_protocol::RecoveryView> {

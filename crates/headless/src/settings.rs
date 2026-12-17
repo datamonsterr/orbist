@@ -151,6 +151,26 @@ fn edit_project(home: &mut Coordinator, id: u64, edit: ProjectEdit) -> Outcome {
                 settings.tags.push(tag);
             }
         }
+        ProjectEdit::Cap(amount) => {
+            settings.cap = Some(amount);
+            settings.cost_limit = 1;
+        }
+        ProjectEdit::Grant(action, on) => {
+            if !matches!(
+                action.as_str(),
+                "pr" | "check" | "review" | "merge" | "deploy" | "batch-paused"
+            ) {
+                return Err("Unknown delivery grant".into());
+            }
+            settings.grants.retain(|key| key != &action);
+            if on {
+                settings.grants.push(action);
+            }
+        }
+        ProjectEdit::Rigor(3..)
+        | ProjectEdit::Autonomy(3..)
+        | ProjectEdit::Delivery(3..)
+        | ProjectEdit::CostLimit(3..) => return Err("Invalid project option".into()),
         ProjectEdit::Rigor(rigor) => settings.rigor = rigor,
         ProjectEdit::CostLimit(limit) => settings.cost_limit = limit,
         ProjectEdit::Delivery(delivery) => settings.delivery = delivery,
@@ -597,16 +617,17 @@ fn apply_settings(home: &mut Coordinator, request: LocalRequest) -> Outcome {
         LocalRequest::ChangeDeviceAddress { node, address } => {
             change_device_address(home, &node, &address)
         }
-        LocalRequest::SaveSecret { name, use_note } => desktop::save_secret(
-            home,
-            &desktop::Secret {
-                name,
-                use_note,
-                protected: true,
-            },
-        )
-        .map_err(text),
-        LocalRequest::RemoveSecret { name } => desktop::remove_secret(home, &name).map_err(text),
+        LocalRequest::StoreCredential { name, value } => {
+            crate::credentials::store(home, data, name, value.0)
+        }
+        LocalRequest::CustomEndpoint { base, key } => {
+            crate::credentials::endpoint(home, data, &base, key.0)
+        }
+        LocalRequest::CheckSecret { name } => crate::credentials::check(data, &name),
+        LocalRequest::SaveSecret { name, use_note } => {
+            crate::credentials::metadata(home, name, use_note, true)
+        }
+        LocalRequest::RemoveSecret { name } => crate::credentials::remove(home, data, &name),
         LocalRequest::ChangeAccount { identity, change } => {
             let change = match change {
                 AccountAction::Activate => desktop::AccountChange::Activate,

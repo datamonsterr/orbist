@@ -259,28 +259,7 @@ fn mate(
                 .iter()
                 .any(|card| card.id.starts_with("checkpoint/") || card.id.starts_with("effect/"))
         {
-            let update = format!("{key}:{status:?}");
-            if status == CrewStatus::Landed
-                && !view
-                    .decisions
-                    .iter()
-                    .any(|decision| decision.card == key && decision.update == update)
-            {
-                view.notices.push(NoticeView {
-                    id: format!("done/{key}"),
-                    task: key.clone(),
-                    mate: id.clone(),
-                });
-            }
-            view.cards.push(CardView {
-                id: key.clone(),
-                task: key.clone(),
-                kind: CardKind::Outcome,
-                lead: note.clone(),
-                update,
-                risk: None,
-                command: None,
-            });
+            push_outcome_card(view, &id, &key, status, &note);
         }
         view.cards.extend(cards);
         crew.push(CrewView {
@@ -304,6 +283,32 @@ fn mate(
         crew,
     });
     Ok(())
+}
+
+fn push_outcome_card(view: &mut LocalView, mate: &str, key: &str, status: CrewStatus, note: &str) {
+    orbist_trace::skip!("Read-only outcome card projection during service refresh");
+    let update = format!("{key}:{status:?}");
+    if status == CrewStatus::Landed
+        && !view
+            .decisions
+            .iter()
+            .any(|decision| decision.card == key && decision.update == update)
+    {
+        view.notices.push(NoticeView {
+            id: format!("done/{key}"),
+            task: key.to_owned(),
+            mate: mate.to_owned(),
+        });
+    }
+    view.cards.push(CardView {
+        id: key.to_owned(),
+        task: key.to_owned(),
+        kind: CardKind::Outcome,
+        lead: note.to_owned(),
+        update,
+        risk: None,
+        command: None,
+    });
 }
 
 fn logins(home: &mut Coordinator) -> Result<Vec<LoginView>, ReplicaError> {

@@ -492,6 +492,7 @@ impl Service {
             return;
         }
         let answered = match request {
+            LocalRequest::SteerRun { .. } => refused(&"Steering needs a delivery key"),
             LocalRequest::System1Hook { event } if event.harness == "mcp" => self
                 .proxies
                 .handle(home, &self.actions, &self.data, &event)
@@ -738,7 +739,6 @@ impl Service {
             LocalRequest::Approve { approval, allow } => self.approve(home, &approval, allow),
             LocalRequest::Retry { task } => retry(home, &task),
             LocalRequest::Stop { task } => self.stop(home, &task),
-            LocalRequest::SteerRun { .. } => refused(&"Steering needs a delivery key"),
             LocalRequest::Steer { task, message } => steer(home, &task, &message),
             LocalRequest::DecideDesktop { request, allow } => match &self.desktops {
                 Some(desktops) => done(desktops.decide(home, &request, allow)),

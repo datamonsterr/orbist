@@ -946,7 +946,10 @@ fn desktop_steering_replays_once_across_partition_and_restart() {
     let restarted = home(folder.path());
     restarted.seed(|engine| {
         let task = TaskId("t1".into());
-        assert!(work::pending(engine, &task).expect("pending").is_empty());
+        assert_eq!(
+            work::pending(engine, &task).expect("pending"),
+            Vec::<orbist_protocol::Steering>::new()
+        );
         assert_eq!(
             work::inbox(&desktop::Journal(engine), &task).expect("inbox"),
             ["check ordering"]

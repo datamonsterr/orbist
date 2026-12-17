@@ -167,11 +167,13 @@ mod tests {
             call(&mut home, &mut service, request("t1")),
             LocalReply::Refused { .. }
         ));
-        assert!(work::pending(&home, &task).unwrap().is_empty());
-        assert!(
-            work::inbox(&desktop::Journal(&mut home), &task)
-                .unwrap()
-                .is_empty()
+        assert_eq!(
+            work::pending(&home, &task).unwrap(),
+            Vec::<orbist_protocol::Steering>::new()
+        );
+        assert_eq!(
+            work::inbox(&desktop::Journal(&mut home), &task).unwrap(),
+            Vec::<String>::new()
         );
     }
 }

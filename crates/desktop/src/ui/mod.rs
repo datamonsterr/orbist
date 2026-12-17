@@ -345,11 +345,7 @@ impl Shell {
         let forms = Forms::new(window, cx);
         let mut subscriptions = forms.watch(window, cx);
         subscriptions.extend([
-            cx.subscribe_in(&steering, window, |shell, _, event, window, cx| {
-                if matches!(event, InputEvent::PressEnter { .. }) {
-                    shell.send_steer(window, cx);
-                }
-            }),
+            cx.subscribe_in(&steering, window, Self::steer_event),
             cx.observe_window_appearance(window, Shell::apply_theme),
             cx.subscribe_in(
                 &reply,
@@ -1159,6 +1155,19 @@ impl Shell {
         self.deck.restore(id);
         self.load_reply(window, cx);
         cx.notify();
+    }
+
+    fn steer_event(
+        &mut self,
+        _: Entity<InputState>,
+        event: &InputEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        orbist_trace::skip!("Typing stays private until the user submits a steer");
+        if matches!(event, InputEvent::PressEnter { .. }) {
+            self.send_steer(window, cx);
+        }
     }
 
     fn send_steer(&mut self, window: &mut Window, cx: &mut Context<Self>) {

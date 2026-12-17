@@ -35,7 +35,7 @@ object PhoneProjectFocus {
      * at Working's end (`PhoneTaskList.rest`) counts in none, as the Mac's `countsAsWorking` reads it, and the rest of
      * Working splits into working now and idle by its row's mark (`light`, the Mac's `workingLightOf`).
      */
-    fun pills(board: PhoneBoard): Pills {
+    fun pills(board: PhoneBoard, acceptEmptyProjects: Boolean = false): Pills {
         val counts = HashMap<String, Count>()
         var waiting = 0; var working = 0; var idle = 0
         for (task in board.tasks) {
@@ -49,7 +49,10 @@ object PhoneProjectFocus {
         }
         val projects = board.projects.filter { project ->
             if (project.archived == true) return@filter false
-            if (project.repo != null && project.repo.kind != "personal") return@filter true
+            if (project.repo?.kind == "personal") {
+                return@filter (counts[project.id]?.listed ?: 0) + (board.closedLeftOut?.done?.get(project.id)?.size ?: 0) > 0
+            }
+            if (acceptEmptyProjects || project.repo != null) return@filter true
             (counts[project.id]?.listed ?: 0) + (board.closedLeftOut?.done?.get(project.id)?.size ?: 0) > 0
         }.map { project ->
             val count = counts[project.id]
@@ -80,10 +83,11 @@ object PhoneProjectFocus {
      * (null), so a removed or archived project lets go without anyone writing it. Before the first board read the saved
      * project holds, as the plan asks, so a relaunch opens on it.
      */
-    fun held(saved: String?, board: PhoneBoard?): String? = held(saved, board?.let(::pills))
+    fun held(saved: String?, board: PhoneBoard?, acceptEmptyProjects: Boolean = false): String? =
+        held(saved, board?.let { pills(it, acceptEmptyProjects) })
 
     /** `held` from the board's pills, read once for both; null pills is a board not yet read. */
-    internal fun held(saved: String?, pills: Pills?): String? {
+    fun held(saved: String?, pills: Pills?): String? {
         if (saved == null) return null
         if (pills == null) return saved
         return if (pills.shown && pills.projects.any { it.id == saved }) saved else null

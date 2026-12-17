@@ -274,7 +274,13 @@ object PhoneRowMoves {
      * at once and with no ask, and says so as the board's moves do; Pin or Unpin joins a menu that lacks it, before Drop
      * task.
      */
-    fun longPress(task: PhoneTask, lane: Lane?, controls: Controls): List<Item> {
+    fun longPress(
+        task: PhoneTask,
+        lane: Lane?,
+        controls: Controls,
+        coordinator: Boolean = false,
+        unsupportedReason: String? = null,
+    ): List<Item> {
         val items = (lane?.let { menu(task, it) } ?: emptyList()).toMutableList()
         if (items.isEmpty()) items += Item.entry(openEntry)
         // The board keeps its moves before the line above Drop task.
@@ -288,6 +294,20 @@ object PhoneRowMoves {
         }
         val pin = controls.pin
         if (pin != null && items.none { it.id == Entry.ID.pin }) items.add(moves(), Item.entry(pinEntry(pin == Controls.Pin.unpin)))
-        return items
+        if (!coordinator) return items
+        return items.map { item ->
+            when (item) {
+                Item.separator -> item
+                is Item.entry -> when (item.entry.id) {
+                    Entry.ID.open, Entry.ID.card -> item
+                    Entry.ID.`continue` -> if (PhoneRecord.canContinue(task, coordinator = true)) {
+                        Item.entry(item.entry.copy(disabled = false))
+                    } else {
+                        Item.entry(item.entry.copy(disabled = true, detail = unsupportedReason ?: item.entry.detail))
+                    }
+                    else -> Item.entry(item.entry.copy(disabled = true, detail = unsupportedReason ?: item.entry.detail))
+                }
+            }
+        }
     }
 }

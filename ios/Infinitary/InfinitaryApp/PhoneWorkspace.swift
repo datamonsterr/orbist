@@ -13,6 +13,8 @@ extension EnvironmentValues {
     @Entry var phoneTailscaleJoinOffer: (@MainActor () -> Void)? = nil
     /// Focus ring state for the join-error banner's Turn on Tailscale in this app button.
     @Entry var phoneTailscaleJoinRing: Binding<Bool> = .constant(false)
+    /// Durable encrypted outbox coordinator for the shown paired computer, nil for sample.
+    @Entry var phoneOutbox: PhoneOutboxSessionCoordinator? = nil
 }
 
 /// Only the entry actually on screen points a message at its card or task.
@@ -31,7 +33,8 @@ extension EnvironmentValues {
 
     /// Shows a card on Home: one on the stage comes forward, one put aside comes back first,
     /// and an ended one opens as a past card.
-    func openCard(_ id: String, in session: ReadOnlySession, beforeShow: (@MainActor () -> Void)? = nil) {
+    func openCard(_ id: String, in session: ReadOnlySession, beforeShow: (@MainActor () -> Void)? = nil,
+                  onMissing: (@MainActor () -> Void)? = nil) {
         if let target = session.cards.first(where: { $0.id == id }), target.awaiting == nil || target.sentBackAt != nil {
             if target.minimized {
                 guard session.canChange else { return }
@@ -43,7 +46,10 @@ extension EnvironmentValues {
         }
         Task {
             try? await session.readPast(id)
-            guard session.pastCards.contains(where: { $0.id == id }) else { return }
+            guard session.pastCards.contains(where: { $0.id == id }) else {
+                onMissing?()
+                return
+            }
             beforeShow?()
             pastCard = id
         }
@@ -600,24 +606,61 @@ struct PhoneWorkspace<Tasks: View, Composer: View>: View {
     /// one press away while it shows. It takes a tap rather than becoming a Button, which would fold its words into one
     /// label; Command-I reaches the same page from a keyboard.
     /// The sample says so on the same line, on every tab, with Leave the sample beside it, so leaving is one press.
+    private var scopeTitle: String {
+        guard let focus = session.projectFocus else { return PhoneMessages.shellProjectAll() }
+        return session.projectPills.projects.first(where: { $0.id == focus })?.name ?? PhoneMessages.shellProjectAll()
+    }
+
     @ViewBuilder private func reachLine(_ tab: PhoneTab) -> some View {
         if session.isSample {
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: PhoneTheme.space3) { sampleWords; leaveSampleButton }
-                VStack(spacing: 0) { sampleWords; leaveSampleButton }
+                HStack(spacing: PhoneTheme.space3) {
+                    Text("\(session.mac.name) · \(scopeTitle) · \(PhoneMessages.phoneSampleBand())")
+                        .font(PhoneFont.micro).foregroundStyle(PhoneTheme.secondary).lineLimit(1).minimumScaleFactor(0.8)
+                    leaveSampleButton
+                }
+                VStack(spacing: 0) {
+                    Text("\(session.mac.name) · \(scopeTitle)")
+                        .font(PhoneFont.micro).foregroundStyle(PhoneTheme.secondary).lineLimit(1).minimumScaleFactor(0.8)
+                    HStack(spacing: PhoneTheme.space3) { sampleWords; leaveSampleButton }
+                }
             }
             .padding(.horizontal, PhoneTheme.space4).padding(.bottom, PhoneTheme.space2)
             .frame(maxWidth: .infinity)
             .background(tab == .home ? .clear : PhoneTheme.background)
             .accessibilityElement(children: .contain).accessibilityIdentifier("sample-line")
         } else if session.reach != "in-reach" {
-            PhoneReach(session: session, oneLine: true)
-                .padding(.horizontal, PhoneTheme.space4).padding(.bottom, PhoneTheme.space2)
-                .frame(maxWidth: .infinity)
-                .contentShape(Rectangle())
-                .onTapGesture { openComputer() }
-                .background(tab == .home ? .clear : PhoneTheme.background)
-                .accessibilityElement(children: .contain).accessibilityIdentifier("reach-line")
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: PhoneTheme.space2) {
+                    Text("\(session.mac.name) · \(scopeTitle)")
+                        .font(PhoneFont.micro).foregroundStyle(PhoneTheme.secondary).lineLimit(1).minimumScaleFactor(0.8)
+                    PhoneReach(session: session, oneLine: true)
+                }
+                VStack(spacing: 2) {
+                    Text("\(session.mac.name) · \(scopeTitle)")
+                        .font(PhoneFont.micro).foregroundStyle(PhoneTheme.secondary).lineLimit(1).minimumScaleFactor(0.8)
+                    PhoneReach(session: session, oneLine: true)
+                }
+            }
+            .padding(.horizontal, PhoneTheme.space4).padding(.bottom, PhoneTheme.space2)
+            .frame(maxWidth: .infinity)
+            .contentShape(Rectangle())
+            .onTapGesture { openComputer() }
+            .background(tab == .home ? .clear : PhoneTheme.background)
+            .accessibilityElement(children: .contain).accessibilityIdentifier("reach-line")
+        } else {
+            HStack(spacing: PhoneTheme.space2) {
+                Text(session.mac.name).lineLimit(1).truncationMode(.tail)
+                Text(verbatim: "·")
+                Text(scopeTitle).lineLimit(1).truncationMode(.tail)
+                Text(verbatim: "·")
+                Text(session.reachLine).lineLimit(1).minimumScaleFactor(0.8)
+            }
+            .font(PhoneFont.micro).foregroundStyle(PhoneTheme.secondary)
+            .padding(.horizontal, PhoneTheme.space4).padding(.bottom, 4)
+            .frame(maxWidth: .infinity)
+            .background(tab == .home ? .clear : PhoneTheme.background)
+            .accessibilityElement(children: .combine).accessibilityIdentifier("operational-header")
         }
     }
 

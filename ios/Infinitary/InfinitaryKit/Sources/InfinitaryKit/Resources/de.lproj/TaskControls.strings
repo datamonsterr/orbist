@@ -1,0 +1,9 @@
+"taskControlDropUnsupported" = "Dieser Computer unterstützt das Verwerfen von Aufgaben nicht.";
+"taskControlSteerRequiresWorking" = "Lenken ist nur verfügbar, während das Crewmitglied arbeitet.";
+"taskControlStopRequiresWorking" = "Stoppen ist nur verfügbar, während das Crewmitglied arbeitet.";
+"taskControlContinueUnavailable" = "Diese Aufgabe kann gerade nicht fortgesetzt werden.";
+"taskControlMoveUnsupported" = "Dieser Host unterstützt das Verschieben von Aufgaben nicht.";
+"taskControlPinUnsupported" = "Dieser Host unterstützt das Anheften von Aufgaben nicht.";
+"taskControlShowCardUnavailable" = "Zeige diese Karte von Start aus.";
+"taskControlReadOnly" = "Änderungen sind bei dieser Verbindung deaktiviert.";
+"taskControlTaskRemoved" = "Diese Aufgabe ist nicht mehr auf dem Board.";

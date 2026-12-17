@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="task_control_drop_unsupported">هذا الكمبيوتر لا يدعم إسقاط المهام.</string>
+    <string name="task_control_action_unsupported">هذا الكمبيوتر لا يدعم هذا الإجراء.</string>
+    <string name="task_control_steer_inactive">تابِع المهمة لإرشاد فرد الطاقم.</string>
+    <string name="task_control_steer_waiting">الإرشاد متاح فقط أثناء عمل فرد الطاقم.</string>
+    <string name="task_control_steer_starting">انتظر حتى يبدأ تشغيل فرد الطاقم لإرشاده.</string>
+    <string name="task_control_steer_unavailable">الإرشاد متاح فقط أثناء عمل فرد الطاقم.</string>
+    <string name="task_control_read_only">يمتلك هذا الهاتف صلاحية القراءة فقط ولا يمكنه إرسال تغييرات.</string>
+    <string name="task_control_steer_too_long">يجب ألا يتجاوز الإرشاد 16,384 بايت.</string>
+    <string name="task_control_card_unavailable">لم تعد هذه البطاقة متاحة.</string>
+    <string name="task_control_task_removed">تمت إزالة هذه المهمة على الكمبيوتر.</string>
+    <string name="task_control_continue_unavailable">لا يمكن متابعة هذه المهمة الآن.</string>
+</resources>

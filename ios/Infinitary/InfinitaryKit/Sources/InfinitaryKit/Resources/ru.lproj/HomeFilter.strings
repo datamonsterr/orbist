@@ -1,0 +1,6 @@
+"phoneFilterPairedHome" = "Сопряжённый хост";
+"phoneFilterAsksGoToGlobal" = "Запросы идут в Общее";
+"phoneFilterCapTasksAndQueue" = "Действия с задачами и текст в очереди";
+"phoneFilterCapTasksOnly" = "Действия с задачами · очередь текста не поддерживается";
+"phoneFilterCapReadOnly" = "Только чтение · действия с задачами и очередь текста отключены";
+"phoneFilterCapLegacy" = "Устаревший хост · действия с задачами и очередь текста не поддерживаются";

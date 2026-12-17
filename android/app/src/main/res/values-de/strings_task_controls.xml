@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="task_control_drop_unsupported">Dieser Computer unterstützt das Verwerfen von Aufgaben nicht.</string>
+    <string name="task_control_action_unsupported">Dieser Computer unterstützt diese Aktion nicht.</string>
+    <string name="task_control_steer_inactive">Setze die Aufgabe fort, um das Crewmitglied zu lenken.</string>
+    <string name="task_control_steer_waiting">Lenken ist nur verfügbar, während das Crewmitglied arbeitet.</string>
+    <string name="task_control_steer_starting">Warte zum Lenken, bis das Crewmitglied läuft.</string>
+    <string name="task_control_steer_unavailable">Lenken ist nur verfügbar, während das Crewmitglied arbeitet.</string>
+    <string name="task_control_read_only">Dieses Telefon hat Nur-Lesen-Zugriff und kann keine Änderungen senden.</string>
+    <string name="task_control_steer_too_long">Lenken darf höchstens 16.384 Bytes lang sein.</string>
+    <string name="task_control_card_unavailable">Diese Karte ist nicht mehr verfügbar.</string>
+    <string name="task_control_task_removed">Diese Aufgabe wurde auf dem Computer entfernt.</string>
+    <string name="task_control_continue_unavailable">Diese Aufgabe kann gerade nicht fortgesetzt werden.</string>
+</resources>

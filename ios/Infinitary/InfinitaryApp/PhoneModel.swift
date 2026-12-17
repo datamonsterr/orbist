@@ -24,7 +24,17 @@ struct AddressJoin: Equatable {
     let attempt = UUID()
 }
 
+@MainActor @Observable final class PhoneDraftOwner {
+    var store = PhoneComposerDrafts<PhonePhoto>()
+}
+
 @MainActor @Observable final class PhoneModel {
+    static let sampleHomeId = "sample" // i18n-exempt: internal draft scope key
+    let drafts = PhoneDraftOwner()
+    private var knownPairingIds: [String: String] = [:]
+    private var outboxCoordinators: [String: PhoneOutboxSessionCoordinator] = [:]
+    private var outboxLifecycleTasks: [String: (id: UUID, task: Task<Void, Never>)] = [:]
+    private let outboxFolder: URL
     var connection: ReadOnlySession?
     /// The made-up computer the first screen offers (docs/ios.md, "The sample"), while it shows. It keeps nothing: no
     /// kept computer, key, push or Secrets approval belongs to it, and a joined computer always shows in its place.
@@ -113,6 +123,7 @@ struct AddressJoin: Equatable {
         let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         let files = PhoneKeptMacsFiles(folder: folder)
         self.files = files
+        outboxFolder = folder.appendingPathComponent("outbox", isDirectory: true)
         trustedURL = folder.appendingPathComponent("TrustedHomes.json")
         self.loadIdentity = loadIdentity
         self.protectedDataAvailable = protectedDataAvailable
@@ -185,6 +196,7 @@ struct AddressJoin: Equatable {
             // A list saved with none shown shows the one shown most recently.
             if kept.shown == nil, !kept.others.isEmpty { kept.forgetShown(); try? files.save(kept) }
             restored = true
+            sweepUnkeptOutboxes()
             keptPushes()
             if let mac = kept.shown {
                 guard Self.usable(mac) else { return discardDamagedMac() }
@@ -229,8 +241,14 @@ struct AddressJoin: Equatable {
             problem = PhoneMessages.phoneModelReadSavedUnlock()
             return false
         }
+        let damagedPin = kept.shown?.pin
         do {
             try forget()
+            if let damagedPin {
+                drafts.store.purgeHome(damagedPin)
+                knownPairingIds.removeValue(forKey: damagedPin)
+                scheduleOutboxPurge(for: damagedPin)
+            }
             keptPushes()
             glance.none()
             problem = PhoneMessages.phoneModelForgotDamaged()
@@ -288,9 +306,12 @@ struct AddressJoin: Equatable {
                     failedTailscaleJoinLink = link
                     throw PhoneError.unavailable
                 }
+                try await purgeOutbox(for: mac.pin)
                 var next = kept; next.joined(mac)
                 try files.save(next)
                 kept = next
+                drafts.store.purgeHome(mac.pin)
+                knownPairingIds.removeValue(forKey: mac.pin)
                 keptPushes()
                 proposal = nil; removed = false; failedTailscaleJoinLink = nil; CharacterCues.greetOnNextSight(); showKept()
                 connection?.noteUsage(.ftueJoined)
@@ -469,11 +490,17 @@ struct AddressJoin: Equatable {
         if let pin, pin != kept.shown?.pin {
             guard kept.others.contains(where: { $0.pin == pin }) else { return }
             var next = kept; next.forget(other: pin)
-            do { try files.save(next) } catch {
+            do {
+                try eraseUnloadedOutboxIfIdle(for: pin)
+                try files.save(next)
+            } catch {
                 problem = needsUnlock(error) ? PhoneMessages.phoneModelForgetUnlock() : PhoneMessages.phoneModelForgetRetry()
                 return
             }
             kept = next
+            drafts.store.purgeHome(pin)
+            knownPairingIds.removeValue(forKey: pin)
+            scheduleOutboxPurge(for: pin)
             forgotPushes(pin)
             glance.forgot(computer: pin)
             lookAtOthers()
@@ -481,8 +508,16 @@ struct AddressJoin: Equatable {
         }
         let pin = kept.shown?.pin
         do {
+            if let pin {
+                try eraseUnloadedOutboxIfIdle(for: pin)
+            }
             try forget()
             close()
+            if let pin {
+                drafts.store.purgeHome(pin)
+                knownPairingIds.removeValue(forKey: pin)
+                scheduleOutboxPurge(for: pin)
+            }
             forgotPushes(pin)
             glance.none()
             removed = false; proposal = nil; problem = nil
@@ -507,6 +542,9 @@ struct AddressJoin: Equatable {
     }
 
     private func close() {
+        if let pin = connection?.mac.pin {
+            outboxCoordinators[pin]?.unbind()
+        }
         connection?.stop(); connection = nil; secrets = nil; google = nil; settings = nil; tailscaleReport.stop()
         pushes?.left()
     }
@@ -617,12 +655,123 @@ struct AddressJoin: Equatable {
     func leaveSample() {
         sample?.stop()
         sample = nil
+        drafts.store.purgeHome(Self.sampleHomeId)
+    }
+
+    func outbox(for session: ReadOnlySession?) -> PhoneOutboxSessionCoordinator? {
+        guard let session, !session.isSample else { return nil }
+        return outboxCoordinators[session.mac.pin]
+    }
+
+    private func ensureOutboxCoordinator(for mac: JoinedMac, phone: PhoneIdentity) -> PhoneOutboxSessionCoordinator? {
+        guard let phonePin = PhoneIdentity.pin(of: phone.certificate),
+              let id = PhoneOutboxIdentity(hostPin: mac.pin, phonePin: phonePin) else { return nil }
+        if let existing = outboxCoordinators[mac.pin], !existing.isPurged, existing.identity == id {
+            return existing
+        }
+        guard let store = try? PhoneOutboxStore.openPerInstall(folder: outboxFolder, identity: id) else {
+            return nil
+        }
+        let coordinator = PhoneOutboxSessionCoordinator(identity: id, outbox: PhoneOutbox(store: store))
+        outboxCoordinators[mac.pin] = coordinator
+        enqueueOutboxWork(for: mac.pin) {
+            await coordinator.restore()
+        }
+        return coordinator
+    }
+
+    private func outboxIdentity(for hostPin: String) -> PhoneOutboxIdentity? {
+        guard let identity,
+              let phonePin = PhoneIdentity.pin(of: identity.certificate) else { return nil }
+        return PhoneOutboxIdentity(hostPin: hostPin, phonePin: phonePin)
+    }
+
+    @discardableResult
+    private func enqueueOutboxWork(for pin: String, _ work: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
+        let previous = outboxLifecycleTasks[pin]?.task
+        let token = UUID()
+        let task = Task { @MainActor [weak self] in
+            await previous?.value
+            guard let self else { return }
+            await work()
+            if self.outboxLifecycleTasks[pin]?.id == token {
+                self.outboxLifecycleTasks[pin] = nil
+            }
+        }
+        outboxLifecycleTasks[pin] = (token, task)
+        return task
+    }
+
+    private func eraseUnloadedOutboxIfIdle(for pin: String) throws {
+        guard outboxCoordinators[pin] == nil, outboxLifecycleTasks[pin] == nil else { return }
+        guard let outboxID = outboxIdentity(for: pin) else { return }
+        try PhoneOutboxStore.erase(folder: outboxFolder, identity: outboxID)
+    }
+
+    private func scheduleOutboxPurge(for pin: String) {
+        let coordinator = outboxCoordinators.removeValue(forKey: pin)
+        coordinator?.beginPurge()
+        let outboxFolder = self.outboxFolder
+        let outboxID = outboxIdentity(for: pin)
+        guard coordinator != nil || outboxLifecycleTasks[pin] != nil || outboxID != nil else { return }
+        enqueueOutboxWork(for: pin) {
+            if let coordinator {
+                try? await coordinator.purgeThrowing()
+            }
+            if let outboxID {
+                try? PhoneOutboxStore.erase(folder: outboxFolder, identity: outboxID)
+            }
+        }
+    }
+
+    private func purgeOutbox(for pin: String) async throws {
+        let coordinator = outboxCoordinators.removeValue(forKey: pin)
+        coordinator?.beginPurge()
+        let outboxFolder = self.outboxFolder
+        let outboxID = outboxIdentity(for: pin)
+        var failure: Error?
+        let task = enqueueOutboxWork(for: pin) {
+            do {
+                if let coordinator {
+                    try await coordinator.purgeThrowing()
+                }
+                if let outboxID {
+                    try PhoneOutboxStore.erase(folder: outboxFolder, identity: outboxID)
+                }
+            } catch {
+                failure = error
+            }
+        }
+        await task.value
+        if let failure {
+            throw failure
+        }
+    }
+
+    private func sweepUnkeptOutboxes() {
+        guard restored, protectedDataAvailable(),
+              let identity,
+              let phonePin = PhoneIdentity.pin(of: identity.certificate) else { return }
+        try? PhoneOutboxStore.eraseUnkept(
+            folder: outboxFolder,
+            phonePin: phonePin,
+            keeping: Set(kept.all.map(\.pin))
+        )
+    }
+
+    func notePairingId(_ pairingId: String?, for pin: String) {
+        guard let pairingId, !pairingId.isEmpty else { return }
+        if let previous = knownPairingIds[pin], previous != pairingId {
+            drafts.store.purgeHome(pin)
+        }
+        knownPairingIds[pin] = pairingId
     }
 
     private func connect(_ mac: JoinedMac) {
         guard let identity else { return }
         leaveSample()
         let session = ReadOnlySession(mac: mac, phone: identity)
+        ensureOutboxCoordinator(for: mac, phone: identity)?.bind(session: session)
         session.tailscaleEnabledProvider = { [weak self] in self?.tailscale.enabled ?? false }
         session.tailscaleProxyProvider = { [weak self] in await self?.tailscale.activeProxy(waitUpTo: .seconds(10)) }
         tailscale.onReady = { [weak self] in
@@ -645,6 +794,9 @@ struct AddressJoin: Equatable {
         session.onRemoved = { [weak self, weak session] in
             guard let self, let session, connection === session, leavingSession !== session else { return }
             let pin = session.mac.pin
+            drafts.store.purgeHome(pin)
+            knownPairingIds.removeValue(forKey: pin)
+            scheduleOutboxPurge(for: pin)
             LiveCardAlerts.disable(pin)
             do { try forget(); glance.none() } catch {
                 // Not forgotten: the removed screen stays on this computer, and its Forget tries again.

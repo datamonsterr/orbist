@@ -74,4 +74,66 @@ import Testing
         let read = try await invoke(socket, PhoneRequest.conversation.rawValue, [["limit": 1]])
         #expect(((read["value"] as? Frame)?["rounds"] as? [Frame])?.isEmpty == true)
     }
+
+    @Test func boardIncludesObservatoryAndWelcomeAdvertisesWorkspaceCapabilities() async throws {
+        let home = PhoneSampleHome()
+        defer { withExtendedLifetime(home) {} }
+        let socket = home.connect()
+        let helloData = try JSONSerialization.data(withJSONObject: ["t": "hello", "protocolVersion": PhoneContract.version])
+        try await socket.send(.string(String(decoding: helloData, as: UTF8.self)))
+        let welcome = try await receive(socket)
+        let capabilities = PhoneWorkspaceWelcome.read(from: welcome)
+        #expect(capabilities.hasOrbistWorkspace)
+        #expect(capabilities.hasOrbistKeyedAsks)
+        #expect(capabilities.orbistPairingId != nil)
+
+        let boardResult = try await invoke(socket, PhoneRequest.board.rawValue, [])
+        let boardValue = try #require(boardResult["value"] as? Frame)
+        let board = try JSONDecoder().decode(PhoneBoard.self, from: JSONSerialization.data(withJSONObject: boardValue))
+        let pills = PhoneProjectFocus.pills(board, includeEmpty: true)
+        #expect(pills.projects.map(\.id) == ["p-sample", "p-observatory"])
+        #expect(pills.projects.last?.name == "Observatory")
+    }
+
+    @Test func scopedConverseThreadPagingAndLastTurnStayIsolated() async throws {
+        let home = PhoneSampleHome()
+        defer { withExtendedLifetime(home) {} }
+        let socket = home.connect()
+
+        // Send in Observatory and in Garden club, plus Global (absent focusedProjectId).
+        _ = try await invoke(socket, PhoneRequest.converse.rawValue, [["text": "Obs 1", "focusedProjectId": "p-observatory", "key": "k-obs-1"]])
+        _ = try await receive(socket)
+        // Re-sending the same key must not duplicate the round.
+        let dup = try await invoke(socket, PhoneRequest.converse.rawValue, [["text": "Obs 1", "focusedProjectId": "p-observatory", "key": "k-obs-1"]])
+        #expect(dup["ok"] as? Bool == true)
+        _ = try await invoke(socket, PhoneRequest.converse.rawValue, [["text": "Obs 2", "focusedProjectId": "p-observatory", "key": "k-obs-2"]])
+        _ = try await receive(socket)
+        _ = try await invoke(socket, PhoneRequest.converse.rawValue, [["text": "Garden 1", "focusedProjectId": "p-sample", "key": "k-gdn-1"]])
+        _ = try await receive(socket)
+        _ = try await invoke(socket, PhoneRequest.converse.rawValue, [["text": "Global 1", "key": "k-glb-1"]])
+        _ = try await receive(socket)
+
+        // Scoped conversation paging for Observatory returns only Observatory rounds.
+        let obsPage1 = try decodePage(try await invoke(socket, PhoneRequest.conversation.rawValue, [["projectId": "p-observatory", "limit": 1]]))
+        #expect(obsPage1.more)
+        #expect(obsPage1.rounds.map(\.you) == ["Obs 2"])
+        let cursor = try #require(obsPage1.rounds.first)
+        let obsPage2 = try decodePage(try await invoke(socket, PhoneRequest.conversation.rawValue, [["projectId": "p-observatory", "limit": 1, "before": ["id": cursor.id, "at": cursor.at]]]))
+        #expect(!obsPage2.more)
+        #expect(obsPage2.rounds.map(\.you) == ["Obs 1"])
+
+        // Global scope sees only Global rounds.
+        let globalPage = try decodePage(try await invoke(socket, PhoneRequest.conversation.rawValue, [["projectId": "global", "limit": 10]]))
+        #expect(globalPage.rounds.map(\.you) == ["Global 1"])
+
+        // Aggregate (no projectId) sees all 4 rounds.
+        let allPage = try decodePage(try await invoke(socket, PhoneRequest.conversation.rawValue, [["limit": 10]]))
+        #expect(allPage.rounds.map(\.you) == ["Global 1", "Garden 1", "Obs 2", "Obs 1"])
+
+        // Scoped last-turn returns each scope's newest turn.
+        let obsTurn = try await invoke(socket, PhoneRequest.lastTurn.rawValue, [["projectId": "p-observatory"]])
+        #expect((obsTurn["value"] as? Frame)?["you"] as? String == "Obs 2")
+        let gdnTurn = try await invoke(socket, PhoneRequest.lastTurn.rawValue, [["projectId": "p-sample"]])
+        #expect((gdnTurn["value"] as? Frame)?["you"] as? String == "Garden 1")
+    }
 }

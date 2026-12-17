@@ -1,0 +1,6 @@
+"phoneFilterPairedHome" = "Ordinateur jumelé";
+"phoneFilterAsksGoToGlobal" = "Les demandes vont vers Global";
+"phoneFilterCapTasksAndQueue" = "Actions sur les tâches et texte en file";
+"phoneFilterCapTasksOnly" = "Actions sur les tâches · texte en file non pris en charge";
+"phoneFilterCapReadOnly" = "Lecture seule · actions sur les tâches et texte en file désactivés";
+"phoneFilterCapLegacy" = "Hôte hérité · actions sur les tâches et texte en file non pris en charge";

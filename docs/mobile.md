@@ -28,6 +28,26 @@ Install the app first. A store QR code opens an install link and grants no acces
 
 For a terminal without QR display, append `--link-file PATH` to the startup command. Choose a new file in a private directory. Paste the single-use `orbist://join` link into the app, confirm the computer and delete the file. Skip `pair` because it would replace the link.
 
+## Pick up work on your phone
+
+Use **Filter** to choose a paired computer and a project. **All projects** combines conversations on the selected computer. Sending from there starts a Global ask. To give work to one project, pick it before you write. Switching computers, projects or tabs keeps text and photos with the original draft. Closing the app can clear unsent drafts.
+
+Open **Conversation** beside the message box, even before the first send. **Everything** searches the rounds loaded on the phone. Choose **Load earlier** to include older rounds, then clear the search to see them all. In **Cards**, pick a waiting question to open it on Home. Recording an answer never grants permission to run a command.
+
+In **Tasks**, search for the title and open the record. Read the original request in **Info** and check progress in **Crewmate**. On a supported coordinator, send text with **Steer** or choose **Stop** while work is running. For interrupted work, check **Info** for **Continue**.
+
+### When the computer is out of reach
+
+With full access to a supported coordinator, choose **Queue** to send your words later. Photos stay in the draft. Only an explicit tap queues text. Keep the app open or return to it when the computer is reachable. The phone checks the connection, access and destination again before sending.
+
+Open **Conversation → Everything** to check pending requests. The phone sends queued requests in order. If the connection dropped before confirmation, the computer might already have started the task. That request waits for you to choose **Retry**, which reuses the original request key. Other queued requests can still go through.
+
+For a refused request, check the reason and use **Copy to draft** to recover the text. Check the destination before sending a new request. **Discard** removes a local entry and cannot cancel work already running. If the computer changes your access to read-only, the phone stops trying to send the old requests, even if you regain write access later.
+
+If the computer removed your project, find the refused request under **All projects**. **Copy to draft** appends the words to the All projects draft and keeps any text and photos already there. Nothing is sent. Once you have write access, sending from All projects goes to Global.
+
+If the computer’s identity changes, the phone stops sending those requests, even after the original computer reconnects. Check the computer and recover any text you need before pairing again. Use **Add a phone** for a new invitation. Removing the phone or pairing again clears the old connection’s local history and pending requests. A computer that lacks queue support, including the standalone companion, still accepts ordinary online messages.
+
 ## Privacy
 
 Sample data stays local. Pairing uses iOS Keychain or Android Keystore for device identity. Discovery and tailnet membership alone grant no access. Protect the companion’s state directory (default `~/.orbist-mobile`), terminal output and invitations. Forgetting a computer on the phone cannot revoke access remotely. Review the destination and grants before sharing private content or decisions.
@@ -54,6 +74,55 @@ For fast real-device automation, manual QA control and screenshot analysis on An
 - [Android CI](../.github/workflows/mobile-android.yml) uses JDK 21, Go from [go.mod](../android/tailscale/go.mod), SDK platform `android-37.2` and the NDK reported by `scripts/build-android-tailscale.sh --print-ndk-version`. Run `cd android && ./gradlew :kit:test :app:testDebugUnitTest :app:assembleDebug` for JVM and Robolectric tests including [trust](../android/kit/src/test/kotlin/com/orbist/kit/TrustTest.kt) and [takeover](../android/kit/src/test/kotlin/com/orbist/kit/PhoneTakeOverTest.kt), plus a debug APK. Run the [sample journey](../android/app/src/androidTest/kotlin/com/orbist/app/journeys/SampleJourney.kt) on a fresh emulator with a hardware keyboard.
 
 Connected alert tests cover [Swift](../ios/Infinitary/InfinitaryKit/Tests/InfinitaryKitTests/LiveCardAlertTests.swift) and [Kotlin](../android/app/src/test/kotlin/com/orbist/app/LiveCardAlertsTest.kt). See also [iOS sample replies](../ios/Infinitary/InfinitaryKit/Tests/InfinitaryKitTests/PhoneSampleTests.swift), [Android annotations](../android/app/src/test/kotlin/com/orbist/app/CardNotesTest.kt) and [Android screen tests](../android/app/src/test/kotlin/com/orbist/app/PhoneScreensTest.kt).
+
+### Workspace journeys
+
+The [Android](../android/app/src/androidTest/kotlin/com/orbist/app/journeys/ConversationSampleJourney.kt) and [iOS](../ios/Infinitary/InfinitaryUITests/ConversationSampleTests.swift) sample scenarios use the app's own data. They open Conversation before the first send, follow a waiting question back to Home, filter the loaded rounds and restore separate project drafts. Neither needs `PHONE_TEST_HOME`. On Android enable the software keyboard to exercise sending while the keyboard is up.
+
+On macOS, run [`scripts/test-ios-workspace`](../scripts/test-ios-workspace) with Xcode 27.1 and a fresh iPhone simulator. Set `SIMULATOR_UDID` to pick one explicitly. The runner requires all four tests to pass, including project search in landscape at the largest standard text size. The iOS pull request workflow runs the same command after its host tests.
+
+To check the Swift client against the coordinator on macOS, build `cargo build --locked -p orbist-headless` and run [`scripts/test-ios-coordinator`](../scripts/test-ios-coordinator). Set `ORBIST_HEADLESS` if the binary is outside the debug target directory. The runner pairs a temporary phone on loopback and requires [the workspace test](../ios/Infinitary/InfinitaryKit/Tests/InfinitaryKitTests/OrbistWorkspaceHostTests.swift) to pass. A plain `swift test` skips this case without the runner’s private invitation.
+
+For Android, use a fresh disposable emulator in English. Set `ANDROID_SERIAL` to its explicit `emulator-<number>` serial. The final command **clears Orbist's app data on that emulator**. Run these commands from the repository root, using the [local build limiter](development.md#development-setup) where installed.
+
+```bash
+cargo build --locked -p orbist-headless
+android/gradlew -p android :app:assembleDebug :app:assembleDebugAndroidTest
+adb -s "${ANDROID_SERIAL:?}" install -r -t android/app/build/outputs/apk/debug/app-debug.apk
+adb -s "$ANDROID_SERIAL" install -r -t android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+adb -s "$ANDROID_SERIAL" shell am instrument -w \
+  -e class com.orbist.app.journeys.ConversationSampleJourney \
+  dev.orbist.android.test/androidx.test.runner.AndroidJUnitRunner
+scripts/test-android-workspace --serial "$ANDROID_SERIAL" --disposable-phone
+```
+
+The [live Android journey](../scripts/test-android-workspace) starts a private coordinator on loopback. It pairs, selects an empty project, sends a message, searches, disconnects and queues text. After the phone process restarts offline, the saved round and pending entry should appear only in the original project. Across three reconnects the coordinator must receive each ask once and the ordinary draft must stay unsent.
+
+The journey steers, stops and continues a confined test program. It then queues another ask, closes the app and revokes the phone. The phone must return to Join. Even after a fresh pairing to the same computer, the revoked ask must never arrive. A final online revocation checks that an open session also loses access. The journey opens invitation links directly, so camera scanning needs a separate check.
+
+For project, pairing and network edge cases, keep the same disposable emulator and installed APK. **Each command clears Orbist’s app data** and starts private coordinators on loopback.
+
+```bash
+scripts/test-android-workspace --serial "${ANDROID_SERIAL:?}" --disposable-phone --scenario paging
+scripts/test-android-workspace --serial "${ANDROID_SERIAL:?}" --disposable-phone --scenario removed-project
+scripts/test-android-workspace --serial "${ANDROID_SERIAL:?}" --disposable-phone --scenario paired-homes
+scripts/test-android-workspace --serial "${ANDROID_SERIAL:?}" --disposable-phone --scenario identity-change
+scripts/test-android-workspace --serial "${ANDROID_SERIAL:?}" --disposable-phone --scenario slow-read --timeout 120
+```
+
+- **Paging** starts with 32 asks in one project and a similar search result in a second. The first page should show the most recent asks. A search for the oldest ask must keep its query through **Load earlier**, find just that ask and return to the newest messages on Clear. Sending from **All projects** must reach only Global.
+- **Removed project** deletes a queued ask’s project while the app is closed. Reopening must connect, show the refusal under **All projects** and offer no Retry. **Copy to draft** must append the words to the existing draft without sending. Confirming **Discard** must leave that draft intact. A fresh ask to the remaining project must still arrive exactly once.
+- **Paired homes** gives two computers matching project names and IDs. Only the selected computer’s messages and draft should appear, even after an update from the other computer. Switching back restores its draft.
+- **Identity change** starts a different coordinator at the original address while an ask is pending. The phone must pause sending and offer local recovery. Reconnecting to the original computer allows new asks. The old one must never arrive at either computer.
+- **Slow read** sends a large Conversation through a loopback relay at 6 KiB/s. The same connection should finish loading the page despite more than 40 seconds of transfer. When the relay stops passing bytes, the phone should show the last contact time. Once the relay resumes, the phone must reconnect and deliver a new ask exactly once.
+
+For the keyboard check, use a disposable Android 11 or newer emulator set to **720 × 1280 pixels, 320 dpi and 1.35 font scale** in portrait. The runner checks these settings before clearing Orbist. It rotates the phone, uses the on-screen keyboard and restores the original rotation settings on exit. Steer and Stop must each have a 48 dp target above the keyboard. The coordinator must receive the instruction once, stop the task, continue it and stop it again.
+
+```bash
+scripts/test-android-workspace --serial "${ANDROID_SERIAL:?}" --disposable-phone --scenario crew-landscape
+```
+
+Run `python3 -B -m unittest scripts/android_workspace_tools_test.py` to check relay timing and screen measurements without an emulator.
 
 ## Dedicated Android phone
 

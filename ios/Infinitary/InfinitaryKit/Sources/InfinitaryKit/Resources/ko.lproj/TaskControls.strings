@@ -1,0 +1,9 @@
+"taskControlDropUnsupported" = "이 컴퓨터는 작업 버리기를 지원하지 않습니다.";
+"taskControlSteerRequiresWorking" = "지시 보내기는 선원이 작업 중일 때만 사용할 수 있습니다.";
+"taskControlStopRequiresWorking" = "중지는 선원이 작업 중일 때만 사용할 수 있습니다.";
+"taskControlContinueUnavailable" = "지금은 이 작업을 계속할 수 없습니다.";
+"taskControlMoveUnsupported" = "이 호스트는 작업 이동을 지원하지 않습니다.";
+"taskControlPinUnsupported" = "이 호스트는 작업 고정을 지원하지 않습니다.";
+"taskControlShowCardUnavailable" = "이 카드는 홈에서 표시하세요.";
+"taskControlReadOnly" = "이 연결에서는 변경이 꺼져 있습니다.";
+"taskControlTaskRemoved" = "이 작업은 더 이상 보드에 없습니다.";

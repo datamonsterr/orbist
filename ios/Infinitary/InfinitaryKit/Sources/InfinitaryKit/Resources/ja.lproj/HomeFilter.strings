@@ -1,0 +1,6 @@
+"phoneFilterPairedHome" = "ペアリング済みホーム";
+"phoneFilterAsksGoToGlobal" = "依頼はグローバルへ";
+"phoneFilterCapTasksAndQueue" = "タスク操作とキュー送信テキスト";
+"phoneFilterCapTasksOnly" = "タスク操作・キュー送信テキスト非対応";
+"phoneFilterCapReadOnly" = "読み取り専用・タスク操作とキュー送信テキストは無効";
+"phoneFilterCapLegacy" = "旧ホスト・タスク操作とキュー送信テキスト非対応";

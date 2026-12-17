@@ -12,6 +12,7 @@ path = "src/main.rs"
 snapshot = ["gpui/test-support", "gpui_platform/test-support"]
 
 [dependencies]
+url = "2"
 orbist-remote = { path = "../remote" }
 jiff = "0.2"
 notify-rust = "4.19"
@@ -40,13 +41,15 @@ rust-i18n = "4"
 resvg = { version = "0.49", default-features = false }
 tokio = { version = "1", features = ["net", "rt", "time"] }
 tray-icon = { version = "0.28", default-features = false, features = ["ksni"] }
+tempfile = "3"
+sha2 = "0.11"
+ureq = { version = "3", default-features = false, features = ["rustls"] }
 
 [dev-dependencies]
+orbist-policy = { path = "../policy" }
 base64 = "0.22"
 tiny_http = "0.12"
-url = "2"
 orbist-headless = { path = "../headless", features = ["testing"] }
-tempfile = "3"
 gpui = { package = "gpui-pre", version = "=0.3.16", features = ["test-support"] }
 
 [target."cfg(windows)".dependencies]

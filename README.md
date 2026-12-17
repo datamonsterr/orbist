@@ -56,6 +56,8 @@ Give **Global** (for cross-project briefings) or a project's **first mate** a go
 
 ## Prerequisites
 
+Desktop dictation needs FFmpeg on PATH with PulseAudio (Linux), AVFoundation (macOS) or DirectShow (Windows, set ORBIST_MICROPHONE to the input device name). In Settings → General → Dictation, enter an HTTPS or loopback base URL including the API prefix, model and optional key. Verify saves the provider locally. Choose Record to cloud for up to five minutes and use Stop to append the transcript without submitting.
+
 ### Building from source
 
 - **Rust toolchain** pinned in [`rust-toolchain.toml`](./rust-toolchain.toml) (`1.100.0` with `clippy` and `rustfmt`) via `rustup`
@@ -190,6 +192,7 @@ See [`docs/development.md`](./docs/development.md) for the full workflow and [`d
 | [Orbist redesign](./design/gpui-redesign/canvas) | Preserved design canvas, visual tokens and brand. |
 | [Sorcar](https://github.com/datamonsterr/sorcar/tree/5c0aa87df5a0759a148f5e8ef49af0a89872bcbe) | Reference only (no code adopted): GPUI kit, diff/terminal layout and supervisor client reference. |
 | [Orca](https://github.com/stablyai/orca/tree/c19ce4fcc3c412d771d19264180d0866e9598f4f/src/shared/agent-launch/permissions) | Reference only (no code adopted): workspace trust, permission scope, worktrees, instant account switching (`Auto`/`Pinned`/`system`), shared Codex session layout across `CODEX_HOME`, and `agy acp` steering (`session/prompt` with `session/cancel` fallback). |
+| [Orca speech](https://github.com/stablyai/orca/tree/d933089ca2bbc3779eaa61726398a50f4b61e706/src/main/speech) | Rust port of cloud transcription, compatible provider and key storage, verification and target selection. [MIT notice](notices/orca-MIT.txt). |
 | [SO](https://github.com/datamonsterr/so/tree/446d988220f8554d493c6517c468e47d2efaf9cf/crates/so-router/src) | Reference only (no code adopted): separating eligibility from ranking and fencing single-holder login leases by epoch. Orbist owns its orchestrator and native drivers and runs without SO. |
 | [rust-anything](https://github.com/erkamyaman/rust-anything/tree/fab11cb103f811d3c2a2870866614c708a5a3df2) | Reference only (no code or fixtures adopted): methodology reference for recording deterministic TypeScript results when changing the baseline. |
 

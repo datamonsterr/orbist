@@ -23,6 +23,15 @@ pub(super) fn render(row: &CardView, title: &str, byline: &str) -> Card {
             result.action(secondary("Cancel delivery", Hotkey::None))
         }
         CardKind::Merge => card(Chip::Merge).action(primary("Acknowledge")),
+        CardKind::Attention if row.id.starts_with("rewind/") => {
+            card(Chip::Attention).action(primary("Rewind conversation only"))
+        }
+        CardKind::Attention if row.id.starts_with("effect/") => {
+            card(Chip::Attention).action(primary("Reconcile"))
+        }
+        CardKind::Attention if row.id.starts_with("checkpoint/") => {
+            card(Chip::Attention).action(primary("Retry"))
+        }
         CardKind::Attention => card(Chip::Attention).action(primary("Acknowledge")),
         CardKind::Consent => card(Chip::Secrets).action(primary("Acknowledge")),
         CardKind::Evidence | CardKind::WhatsNew => card(Chip::Note).action(primary("Dismiss")),

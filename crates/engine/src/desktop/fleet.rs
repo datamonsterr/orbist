@@ -528,6 +528,7 @@ fn missing_candidate_reason(
     )
 }
 
+#[allow(clippy::too_many_lines)]
 pub(super) fn place(
     home: &mut Coordinator,
     run: &Run,

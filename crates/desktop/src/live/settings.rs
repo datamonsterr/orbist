@@ -898,6 +898,7 @@ impl DeviceSource for Home {
         report(self.send(&LocalRequest::RevokeInvites), "revoke the invite");
     }
 
+    #[allow(clippy::too_many_lines)]
     fn devices(&self) -> DeviceBoard {
         orbist_trace::skip!("Per-render board builder; the probe thread records Tailscale changes");
         let fleet = self.fleet();

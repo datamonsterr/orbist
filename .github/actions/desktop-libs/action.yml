@@ -1,0 +1,49 @@
+name: Desktop dependencies
+description: Install current packages with an archive cache keyed by apt's resolved versions.
+inputs:
+  display:
+    description: Include the virtual display and software renderer
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - id: apt
+      shell: bash
+      env:
+        DISPLAY_DEPS: ${{ inputs.display }}
+      run: |
+        for attempt in 1 2 3; do
+          sudo apt-get update -o APT::Update::Error-Mode=any -o Acquire::Languages=none && break
+          if (( attempt == 3 )); then exit 1; fi
+          sleep "$((attempt * 10))"
+        done
+        packages=(libfontconfig-dev libfreetype-dev libwayland-dev libx11-xcb-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev)
+        if [[ $DISPLAY_DEPS == true ]]; then
+          packages+=(weston xvfb xauth mesa-vulkan-drivers libvulkan1)
+        else
+          packages+=(--no-install-recommends)
+        fi
+        echo "packages=${packages[*]}" >> "$GITHUB_OUTPUT"
+        key=$(apt-get -s install "${packages[@]}" | sed -n '/^Inst /p' | sha256sum)
+        echo "key=apt-${RUNNER_ARCH}-${key%% *}" >> "$GITHUB_OUTPUT"
+    - id: cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.orbist-apt/*.deb
+        key: ${{ steps.apt.outputs.key }}
+    - shell: bash
+      env:
+        PACKAGES: ${{ steps.apt.outputs.packages }}
+      run: |
+        read -ra packages <<< "$PACKAGES"
+        mkdir -p "$HOME/.orbist-apt"
+        for attempt in 1 2 3; do
+          sudo env NEEDRESTART_SUSPEND=1 apt-get -o Dir::Cache::archives="$HOME/.orbist-apt" install --yes "${packages[@]}" && break
+          if (( attempt == 3 )); then exit 1; fi
+          sleep "$((attempt * 10))"
+        done
+    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+      with:
+        path: ~/.orbist-apt/*.deb
+        key: ${{ steps.apt.outputs.key }}

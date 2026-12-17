@@ -41,6 +41,8 @@ jobs:
           fetch-depth: ${{ (github.event_name == 'pull_request' && '0') || (github.event_name == 'push' && github.ref == 'refs/heads/main' && '0') || 1 }}
           persist-credentials: false
 
+      - uses: ./.github/actions/rust-toolchain
+
       - name: Determine heavy job scope
         id: scope
         run: |
@@ -81,7 +83,7 @@ jobs:
           cargo --locked xtask scenarios --require-all
           cargo --locked xtask verdicts
 
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+      - uses: ./.github/actions/ci-tool
         with:
           tool: cargo-deny@0.22.3
 
@@ -106,16 +108,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install desktop build libraries
-        run: &install-libraries |
-          for attempt in 1 2 3; do
-            if sudo apt-get update -o APT::Update::Error-Mode=any -o Acquire::Languages=none &&
-                sudo apt-get install --yes --no-install-recommends libfontconfig-dev libfreetype-dev libwayland-dev \
-                  libx11-xcb-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev; then
-              break
-            fi
-            if (( attempt == 3 )); then exit 1; fi
-            sleep "$((attempt * 10))"
-          done
+        uses: ./.github/actions/desktop-libs
 
       - name: Check workspace except the separate test matrix
         run: scripts/check --ci-lint
@@ -144,9 +137,9 @@ jobs:
 
       - name: Install desktop build libraries
         if: runner.os == 'Linux' && matrix.suite == 'app'
-        run: *install-libraries
+        uses: ./.github/actions/desktop-libs
 
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+      - uses: ./.github/actions/ci-tool
         with:
           tool: cargo-nextest@0.9.152
 
@@ -210,7 +203,7 @@ jobs:
           family: windows-desktop
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+      - uses: ./.github/actions/ci-tool
         with:
           tool: cargo-nextest@0.9.152
 
@@ -233,7 +226,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install desktop build libraries
-        run: *install-libraries
+        uses: ./.github/actions/desktop-libs
 
       - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
         with:
@@ -284,10 +277,9 @@ jobs:
           save-if: 'false'
 
       - name: Install desktop build libraries
-        run: *install-libraries
-
-      - name: Install display dependencies
-        run: sudo apt-get install --yes weston xvfb xauth mesa-vulkan-drivers libvulkan1
+        uses: ./.github/actions/desktop-libs
+        with:
+          display: true
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:

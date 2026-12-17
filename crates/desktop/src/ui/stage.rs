@@ -616,6 +616,7 @@ fn summary(crew: &Crewmate, cx: &mut Context<Shell>) -> AnyElement {
 }
 
 pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Orbit composition reflects private placement advice");
     let mate = shell.workspace.first_mate(shell.session.active());
     let crew = mate.map_or_else(Vec::new, |mate| mate.crew.clone());
     let selected = match shell.session.focus() {
@@ -642,6 +643,14 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .w(px(STAGE_WIDTH))
         .h(px(STAGE_HEIGHT))
         .child(orbit_view(shell, scene, cx))
+        .child(
+            div()
+                .absolute()
+                .top(px(514.))
+                .left(px(100.))
+                .w(px(560.))
+                .child(super::provider::placement(shell, cx)),
+        )
         .child(composer(shell, asking));
     div()
         .flex_1()

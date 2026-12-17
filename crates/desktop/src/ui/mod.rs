@@ -8,6 +8,7 @@ mod draw;
 mod figures;
 mod first_run;
 mod forms;
+mod provider;
 mod search_panel;
 mod settings_figures;
 mod settings_page;
@@ -195,6 +196,7 @@ pub struct Shell {
     workspace: Rc<dyn Workspace>,
     session: Session,
     motion: Motion,
+    provider: provider::Cloud,
     composer: Entity<InputState>,
     steering: Entity<InputState>,
     steer_target: Option<String>,
@@ -332,6 +334,7 @@ impl Shell {
             workspace,
             session,
             motion,
+            provider: provider::Cloud::default(),
             composer,
             steering,
             steer_target: None,
@@ -554,6 +557,7 @@ impl Shell {
                 } else {
                     self.workspace.save_draft(self.session.active(), &value);
                     self.session.set_draft(value);
+                    cx.notify();
                 }
             }
             InputEvent::Focus => {
@@ -566,10 +570,17 @@ impl Shell {
 
     fn ask(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.composer.read(cx).value().to_string();
-        if text.trim().is_empty() || !self.workspace.ask(self.session.active(), &text) {
+        if text.trim().is_empty()
+            || !self
+                .provider
+                .send(self.session.active(), &text)
+                .unwrap_or_else(|| self.workspace.ask(self.session.active(), &text))
+        {
             return;
         }
         orbist_trace::skip!("Sending clears private composer history navigation");
+        self.workspace.save_draft(self.session.active(), "");
+        cx.notify();
         self.recall = None;
         self.session.set_draft(String::new());
         self.composer
@@ -642,6 +653,9 @@ impl Shell {
     }
 
     pub fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.provider.pump() {
+            cx.notify();
+        }
         if self.workspace.pump() {
             self.refresh(window, cx);
         }

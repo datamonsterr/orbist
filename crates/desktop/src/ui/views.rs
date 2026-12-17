@@ -291,6 +291,7 @@ pub fn greeting(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .gap(px(8.0))
         .pb(px(8.0))
         .child(middle)
+        .child(super::provider::placement(shell, cx))
         .child(greeting_composer(shell))
         .child(
             div()

@@ -497,6 +497,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
           <span class="signal-copy grow"><span class="eyebrow">Waiting on you · ORB-24</span><strong>Choose the first-run pairing scope</strong></span>
           <span class="cta">Review decision</span><svg class="i" aria-hidden="true"><use href="#i-arrow"/></svg>
         </button>
+        <div><label>Placement <select id="placement"><option>Device</option><option>Claude cloud</option><option>Codex cloud</option></select></label>
+        <small id="placement-advice">Device for local tools, caches or decisions</small></div>
         <form class="composer" id="composer-form">
           <svg class="brand-mark" aria-hidden="true"><use href="#i-brand"/></svg>
           <label class="sr-only" for="composer">Ask your first mate</label>
@@ -1007,6 +1009,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     $("tab-" + state.active).focus();
   });
   $("composer").addEventListener("input", event => {
+    $("placement-advice").textContent = !event.target.value.trim() || /cache|gpu|heavy|dependenc|sign in|login|local|tool|ask me|approval|interactive|decide|secret/i.test(event.target.value)
+      ? "Device for local tools, caches or decisions" : "Cloud for independent work";
     recalled = 0;
     drafts.set(state.active, event.target.value);
   });
@@ -1031,7 +1035,9 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   function queueAsk(mate, text) {
     mate.requests ||= [];
     const key = (mate.id === "global" ? "GLB" : mate.id.toUpperCase().slice(0, 3)) + "-P" + Date.now().toString(36).toUpperCase();
-    const placement = mate.id === "global" ? "Awaiting placement" : placementNote(mate);
+    const target = $("placement").value;
+    const placement = target === "Device" ? (mate.id === "global" ? "Awaiting placement" : placementNote(mate))
+      : "ran in " + target + " · provider sandbox · device verification · " + (target === "Claude cloud" ? "gated hooks fail closed" : "no Orbist hooks");
     mate.requests.push({ key, name: text, agent: "First mate", mark: "pi", state: "queued", size: "S", machine: placement, time: "—", files: "—", note: "The request is recorded in this local simulation. It appears in this conversation and the crew board." });
     mate.history.push(["You", text], ["First mate", `Queued ${key} in this prototype.`]);
     save();

@@ -50,6 +50,8 @@ Use the design boards for layout and interaction while preserving inherited acti
 <a id="i03"></a>
 ### I03 · Accounts, routing and usage
 
+Run Claude and Codex cloud work only through the user’s signed-in CLI. Keep subscription tokens out of storage and relay. Codex 0.173 lacks exec --cloud, 0.177.4 uses --env. Follow [one-task provisioning, bootstrap and rotation](provider-cloud.md). Scoped MCP and hooks connect outbound. Gated PreToolUse fails closed on relay failure.
+
 Keep Infinitary UX parity except for Orbist's native drivers and account switching under [N03](#n03), smart distribution under [N07](#n07) and runtime ownership under [R01](#r01).
 Orbist lifts Infinitary's role restriction. Select Antigravity (`agy acp`) as the global first mate, any project's first mate or a crewmate.
 Exercise installed harnesses, subscriptions, keys and custom endpoints on supported hosts. Verify model lists, `Use on` account restrictions, quota reads and resets, usage and reporting.
@@ -263,6 +265,8 @@ Persist intent before an external effect and its confirmed result afterward. Ack
 
 <a id="n07"></a>
 ### N07 · Capacity, quotas and routing
+
+Offer independent work to provider cloud and recommend devices for local tools, caches, heavy dependencies or decisions. Honor manual placement. Cloud has shared plan quota and cold provider hardware, no enrollment or vote. Show provider sandbox guarantees and verify returned branches on a device. See [cloud setup](provider-cloud.md).
 
 Exercise the Dedicated, Balanced, Background and Paused machine presets. Verify Orbist recommends and tunes settings as conditions change, honors user overrides and caps for RAM, CPU, disk, network, GPU, battery, thermals and allowed hours, and accounts for agents and builds separately. Measure pressure from live host readings with the agents and builds actually running. Paused machines receive no new work. Explicit-only machines require an eligible pin. Recheck observation age at selection and dispatch, including old drafts on reachable hosts. Reserve slots atomically and recover reservations after restart without double counting. For long work, optional availability weighting uses sufficient worker heartbeat history after quality and before load. Viewer disconnections do not count as worker downtime.
 Replay identical placement inputs and verify eligibility and ranking are deterministic, use zero model tokens and prioritize each project's quality preferences among eligible options. When enabled, use the small System 1 decision model only for remaining placement ambiguity outside account selection. Reuse an applicable previous judgment and invalidate it when the task or policy changes. Exercise that path and verify it respects eligibility and project policy. Show which availability, locality, capability, quota, policy or capacity constraint blocked a route. Verify [fleet holds](../crates/engine/tests/desktop_fleet.rs) in Devices and the route explanation. Select [Spread or One at a time](../crates/sim/tests/n03_accounts.rs) per provider.

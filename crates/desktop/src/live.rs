@@ -328,19 +328,20 @@ fn append_review(note: &mut String, key: &str, review: &orbist_protocol::local::
     } else {
         "Waiting for reports"
     };
-    let _ = write!(
+    write!(
         note,
         "\n{state} · revision {} · {}",
         review.revision, review.brief
-    );
+    )
+    .ok();
     for report in &review.reports {
-        let _ = write!(note, "\n{} · {}", report.task, report.body);
+        write!(note, "\n{} · {}", report.task, report.body).ok();
         for item in &report.evidence {
-            let _ = write!(note, "\n{item}");
+            write!(note, "\n{item}").ok();
         }
     }
     if let Some(evidence) = &review.evidence {
-        let _ = write!(note, "\nReviewer {key} · {evidence}");
+        write!(note, "\nReviewer {key} · {evidence}").ok();
     }
 }
 

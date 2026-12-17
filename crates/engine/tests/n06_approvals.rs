@@ -196,6 +196,7 @@ mod recovery {
             "system-claude",
             "claude",
             execution::Window {
+                observed_at: None,
                 name: "daily".into(),
                 remaining: 100,
                 resets_at: reset,

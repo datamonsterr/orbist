@@ -571,7 +571,8 @@ async fn result_delivered_to_parent_once_after_coordinator_restart() -> TestResu
 
     let parent = submit_task(&mut coord, git_id, "req-parent", "plan")?;
     let child = submit_task(&mut coord, git_id, "req-child", "sub")?;
-    desktop::fleet::delegate(&mut coord, &parent.0, &child.0)?;
+    assert!(desktop::fleet::delegate(&mut coord, &parent.0, &child.0, " ").is_err());
+    desktop::fleet::delegate(&mut coord, &parent.0, &child.0, "Deliver requested change")?;
     desktop::queue_run(&mut coord, &child.0)?;
 
     let programs = Programs::none();
@@ -769,8 +770,13 @@ async fn child_order_inherits_narrowed_grants_and_requires_the_live_account_leas
     let parent = submit_task(&mut coord, git_id, "req-parent", "plan")?;
     let child = submit_task(&mut coord, git_id, "req-child", "split")?;
     let grandchild = submit_task(&mut coord, git_id, "req-grandchild", "leaf")?;
-    desktop::fleet::delegate(&mut coord, &parent.0, &child.0)?;
-    desktop::fleet::delegate(&mut coord, &child.0, &grandchild.0)?;
+    desktop::fleet::delegate(&mut coord, &parent.0, &child.0, "Deliver requested change")?;
+    desktop::fleet::delegate(
+        &mut coord,
+        &child.0,
+        &grandchild.0,
+        "Deliver requested change",
+    )?;
     work::grant(&mut coord, &conversation, "admin")?;
 
     store_lease(&mut coord, "node-elsewhere", 3)?;
@@ -888,8 +894,18 @@ async fn subtree_stop_survives_offline_worker_and_restart_and_cancels_pending_de
     let running = submit_task(&mut coord, git_id, "req-running", "sub one")?;
     let pending = submit_task(&mut coord, git_id, "req-pending", "sub two")?;
     let unrelated = submit_task(&mut coord, git_id, "req-other", "other")?;
-    desktop::fleet::delegate(&mut coord, &parent.0, &running.0)?;
-    desktop::fleet::delegate(&mut coord, &running.0, &pending.0)?;
+    desktop::fleet::delegate(
+        &mut coord,
+        &parent.0,
+        &running.0,
+        "Deliver requested change",
+    )?;
+    desktop::fleet::delegate(
+        &mut coord,
+        &running.0,
+        &pending.0,
+        "Deliver requested change",
+    )?;
 
     let programs = Programs::none();
     desktop::queue_run(&mut coord, &parent.0)?;

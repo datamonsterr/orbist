@@ -144,6 +144,19 @@ pub(crate) fn read_with(
             });
         }
     }
+    let ready: HashMap<_, _> = snapshot
+        .runs
+        .iter()
+        .filter(|r| r.state == RunState::Done && r.ended > 0)
+        .map(|r| (r.task.as_str(), r.ended))
+        .collect();
+    view.cards.sort_by_key(|card| {
+        if card.kind == CardKind::Outcome {
+            ready.get(card.task.as_str()).copied().unwrap_or(u64::MAX)
+        } else {
+            0
+        }
+    });
     Ok(view)
 }
 
@@ -191,6 +204,19 @@ fn run_view(home: &mut Coordinator, run: &Run, recovery: Option<RecoveryView>) -
     }
 }
 
+fn review_age(ended: u64, now: u64) -> (String, bool) {
+    orbist_trace::skip!("Pure review clock formatting for both clients");
+    let age = now.saturating_sub(ended);
+    let threshold = std::env::var("ORBIST_REVIEW_REMINDER_SECONDS")
+        .ok()
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(14400);
+    (
+        format!("Awaiting review · {}h {}m", age / 3600, age % 3600 / 60),
+        age >= threshold,
+    )
+}
+
 fn mate(
     home: &mut Coordinator,
     snapshot: &Snapshot,
@@ -213,11 +239,44 @@ fn mate(
         } else {
             run.map_or(CrewStatus::Queued, |run| status(run.state))
         };
-        let note = question
+        let mut note = question
             .clone()
             .or_else(|| approval.map(|approval| approval.summary.clone()))
             .or_else(|| run.map(|run| run.detail.clone()))
             .unwrap_or_default();
+        let mut reminder = None;
+        if let Some(run) = run {
+            if run.state == RunState::Done && run.ended > 0 && !snapshot.finished.contains(&key) {
+                let (age, due) = review_age(run.ended, millis() / 1000);
+                note = format!("{age} · {note}");
+                if due {
+                    reminder = Some(format!("Review {key} · {}", run.ended));
+                }
+            } else if run.state == RunState::Waiting
+                && run.detail.starts_with("Parent unavailable · ")
+            {
+                reminder = Some(
+                    run.detail
+                        .split(" · ")
+                        .take(2)
+                        .collect::<Vec<_>>()
+                        .join(" · "),
+                );
+            }
+        }
+        if let Some(notice) = reminder
+            && !view.notices.iter().any(|n| n.id == notice)
+            && matches!(
+                work::notice_state(home, &notice)?,
+                None | Some(NoticeState::Open)
+            )
+        {
+            view.notices.push(NoticeView {
+                id: notice,
+                task: key.clone(),
+                mate: id.clone(),
+            });
+        }
         if let Some(question) = question {
             if work::notice_state(home, &question)? == Some(NoticeState::Open) {
                 view.notices.push(NoticeView {
@@ -251,6 +310,17 @@ fn mate(
             });
         }
         view.cards.extend(desktop::task_cards(home, &task.id, run)?);
+        let criteria = work::criteria(home, &task.id)?;
+        if !criteria.is_empty() {
+            let label = if criteria.len() == 1
+                && task.input.trim().lines().next() == Some(criteria[0].as_str())
+            {
+                "No automated check"
+            } else {
+                "Acceptance criteria"
+            };
+            note.push_str(&format!(" · {label} · {}", criteria.join(" · ")));
+        }
         crew.push(CrewView {
             review: work::review_view(home, &task.id)?,
             title: task.input.lines().next().unwrap_or_default().to_owned(),
@@ -311,4 +381,16 @@ pub(crate) fn millis() -> u64 {
         .map_or(0, |since| {
             u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
         })
+}
+
+#[test]
+fn review_age_reaches_threshold() {
+    assert_eq!(
+        review_age(1, 14400),
+        ("Awaiting review · 3h 59m".into(), false)
+    );
+    assert_eq!(
+        review_age(1, 14401),
+        ("Awaiting review · 4h 0m".into(), true)
+    );
 }

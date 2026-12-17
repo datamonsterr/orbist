@@ -54,6 +54,11 @@ pub fn task_cards(
     if execution::assignment(&journal, &task.0)?.is_some_and(|assignment| assignment.held) {
         add(CardKind::Attention, "pool", "Account pool on hold.".into());
     }
+    if let Some(run) = run.filter(|r| {
+        r.detail.starts_with("Parent unavailable") || r.detail.starts_with("Allowance ")
+    }) {
+        add(CardKind::Attention, "held", run.detail.clone());
+    }
     if let Some(run) = run.filter(|run| run.state == RunState::Failed) {
         if run.detail == AgentError::NoLogin.to_string() {
             add(

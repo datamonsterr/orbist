@@ -82,7 +82,6 @@ const KEPT_KEYS: usize = 256;
 const CAPTURE_EVERY: Duration = Duration::from_secs(2);
 const SAMPLE_EVERY: Duration = Duration::from_secs(5);
 const SWEEP_EVERY: Duration = Duration::from_secs(60);
-const QUOTA_POLL_EVERY: Duration = Duration::from_secs(300);
 
 #[cfg(test)]
 thread_local! {
@@ -105,6 +104,7 @@ pub(crate) struct Service {
     waiting: HashMap<String, Vec<Waiter>>,
     deliveries: crate::system1::Deliveries,
     proxies: crate::proxy_service::Proxies,
+    stop_confirmation: Option<(String, u64, u64)>,
     stops: HashMap<String, Arc<AtomicBool>>,
     views: watch::Sender<LocalView>,
     door: Option<Door>,
@@ -169,6 +169,7 @@ impl Service {
             waiting: HashMap::new(),
             deliveries: crate::system1::Deliveries::default(),
             proxies: crate::proxy_service::Proxies::default(),
+            stop_confirmation: None,
             stops: HashMap::new(),
             views,
             door: None,
@@ -259,6 +260,7 @@ impl Service {
         for report in std::mem::take(&mut self.deferred) {
             self.take(home, report);
         }
+        self.poll_quota(home);
         let orders = desktop::prepare_runs(home, self.setup()).unwrap_or_else(|error| {
             orbist_trace::event!("service.prepare_error");
             eprintln!("cannot start the runs: {error}");
@@ -317,15 +319,14 @@ impl Service {
         self.cloud.auto_sync(home);
         self.sign_ins.settle(home);
         self.forges.settle(home);
-        self.poll_quota(home);
         self.refresh(home);
     }
 
     fn poll_quota(&mut self, home: &mut Coordinator) {
         if self.quota_refreshing
-            || self
-                .quota_polled
-                .is_some_and(|polled| polled.elapsed() < QUOTA_POLL_EVERY)
+            || self.quota_polled.is_some_and(|polled| {
+                polled.elapsed() < Duration::from_millis(execution::quota_ttl_ms() / 2)
+            })
         {
             return;
         }
@@ -334,6 +335,21 @@ impl Service {
         let targets = quota_targets(home);
         if targets.is_empty() {
             return;
+        }
+        for (_, account) in &targets {
+            if !account.starts_with("system-")
+                && execution::pool_account(&desktop::Journal(home), account)
+                    .is_ok_and(|a| !a.metrics.contains_key("metered"))
+            {
+                if let Err(error) = execution::set_account_metric(
+                    &mut desktop::Journal(home),
+                    account,
+                    "metered",
+                    "true",
+                ) {
+                    eprintln!("cannot register quota target: {error}");
+                }
+            }
         }
         self.quota_refreshing = true;
         let data = self.data.clone();
@@ -924,6 +940,26 @@ impl Service {
     }
 
     fn stop(&mut self, home: &mut Coordinator, task: &str) -> LocalReply {
+        if let Ok(runs) = desktop::runs(home)
+            && let Some(run) = runs.iter().find(|r| {
+                r.task == task
+                    && matches!(
+                        r.state,
+                        RunState::Waiting | RunState::WaitingOnUser | RunState::Working
+                    )
+            })
+            && let Ok(summary) = desktop::recovery_summary(home, run, view::millis())
+            && let Some(at) = summary.confirmed_at
+        {
+            let evidence = (task.to_owned(), run.started, at);
+            if self.stop_confirmation.take() != Some(evidence.clone()) {
+                self.stop_confirmation = Some(evidence);
+                return refused(&format!(
+                    "Stop {task} again to confirm discarding work from checkpoint {at} in {}",
+                    run.directory.display()
+                ));
+            }
+        }
         let held = desktop::runs(home).map(|runs| {
             runs.into_iter()
                 .find(|run| run.task == task)
@@ -1064,6 +1100,33 @@ fn quota_targets(home: &mut Coordinator) -> Vec<(execution::Harness, String)> {
     targets
 }
 
+fn sync_window(
+    home: &mut Coordinator,
+    harness: execution::Harness,
+    account: &str,
+    now: u64,
+) -> Result<(), ReplicaError> {
+    orbist_trace::skip!("Pool mirror of the accepted quota reading");
+    let mut journal = desktop::Journal(home);
+    let reading = execution::standing(&journal, account, now)?;
+    if let execution::Allowance::Fresh(left) = reading.allowance {
+        let provider = format!("{harness:?}").to_lowercase();
+        execution::record_window(
+            &mut journal,
+            account,
+            &provider,
+            execution::Window {
+                name: "provider".into(),
+                observed_at: reading.read_at,
+                remaining: u32::try_from(left).unwrap_or(u32::MAX),
+                resets_at: reading.resets_at.map_or(u64::MAX, |ms| ms.div_ceil(1000)),
+            },
+            now / 1000,
+        )?;
+    }
+    Ok(())
+}
+
 fn apply_quota_results(home: &mut Coordinator, results: Vec<QuotaResult>, now: u64) {
     orbist_trace::skip!("apply_reading and refresh_models record each account transition");
     for (harness, account, outcome) in results {
@@ -1076,6 +1139,8 @@ fn apply_quota_results(home: &mut Coordinator, results: Vec<QuotaResult>, now: u
                     now,
                 ) {
                     eprintln!("cannot record quota reading: {error}");
+                } else if let Err(error) = sync_window(home, harness, &account, now) {
+                    eprintln!("cannot record quota window: {error}");
                 }
                 if !snapshot.models.is_empty()
                     && let Err(error) = execution::refresh_models(

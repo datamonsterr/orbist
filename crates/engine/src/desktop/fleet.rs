@@ -293,7 +293,15 @@ struct Origin {
     grants: Vec<String>,
 }
 
-pub fn delegate(home: &mut Coordinator, parent: &str, task: &str) -> Result<(), ReplicaError> {
+pub fn delegate(
+    home: &mut Coordinator,
+    parent: &str,
+    task: &str,
+    criterion: &str,
+) -> Result<(), ReplicaError> {
+    if criterion.trim().is_empty() {
+        return Err(ReplicaError::MissingCriteria);
+    }
     orbist_trace::event!("task.delegated", "parent": parent, "task": task);
     let Some(source) = super::task_of(home, parent)? else {
         return Err(ReplicaError::NotLeader);
@@ -303,7 +311,10 @@ pub fn delegate(home: &mut Coordinator, parent: &str, task: &str) -> Result<(), 
         parent: parent.to_owned(),
         grants: approved,
     };
-    let mut changes = vec![journal::put(format!("{ORIGIN}{task}"), &origin)?];
+    let mut changes = vec![
+        work::definition(home, &TaskId(task.to_owned()), criterion)?,
+        journal::put(format!("{ORIGIN}{task}"), &origin)?,
+    ];
     if let Some(caller) = journal::get::<serde_json::Value>(home, &Coordinator::caller_key(parent))?
     {
         changes.push(journal::put(Coordinator::caller_key(task), &caller)?);
@@ -370,7 +381,11 @@ fn task_order(
         worker: node.clone(),
         origin,
         profile: applied,
-        prompt: work::preference_prompt(home, ProjectId(profile.project), &task.input)?,
+        prompt: host::with_definition(
+            home,
+            task,
+            work::preference_prompt(home, ProjectId(profile.project), &task.input)?,
+        )?,
         instructions: work::instructions(home, task.target)?,
         handoff: None,
     })
@@ -391,7 +406,7 @@ pub fn next_attempt(home: &Coordinator, task: &TaskId) -> Option<AttemptRef> {
     })
 }
 
-fn hold(home: &mut Coordinator, run: &Run, message: &str) -> Result<bool, ReplicaError> {
+pub(super) fn hold(home: &mut Coordinator, run: &Run, message: &str) -> Result<bool, ReplicaError> {
     orbist_trace::event!("run.held", "task": run.task);
     if run.detail != message {
         host::save(
@@ -403,6 +418,40 @@ fn hold(home: &mut Coordinator, run: &Run, message: &str) -> Result<bool, Replic
         )?;
     }
     Ok(true)
+}
+
+pub(super) fn parent_hold(
+    home: &mut Coordinator,
+    task: &str,
+) -> Result<Option<String>, ReplicaError> {
+    orbist_trace::skip!("Read-only admission check before either local or fleet placement");
+    let Some(origin) = origin(home, task)? else {
+        return Ok(None);
+    };
+    let parent = origin.parent;
+    let pending: Vec<String> = journal::get(home, &pending_prompt(&parent))?.unwrap_or_default();
+    if journal::keys(home, &wake_prefix(&parent))?.len() + pending.len() >= 5 {
+        return Ok(Some(format!(
+            "Parent unavailable · {parent} · 5 unconsumed reports"
+        )));
+    }
+    if let Some(run) = host::run_of(home, &parent)? {
+        let blocked = matches!(run.state, RunState::WaitingOnUser | RunState::Failed)
+            || run.detail.starts_with("Allowance ")
+            || run.detail.starts_with("Parent unavailable");
+        let unavailable = !run.account.is_empty()
+            && (execution::resolve_mode(&super::Journal(home), &run.account).is_err()
+                || !execution::available(
+                    &super::Journal(home),
+                    &run.account,
+                    &run.provider,
+                    host::now(),
+                )?);
+        if blocked || unavailable {
+            return Ok(Some(format!("Parent unavailable · {parent}")));
+        }
+    }
+    Ok(None)
 }
 
 fn candidate<'a>(

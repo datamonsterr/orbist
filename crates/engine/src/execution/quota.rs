@@ -29,7 +29,15 @@ pub trait QuotaReader {
     fn read(&self, account: &str) -> Option<Sample>;
 }
 
-const STALE_AFTER: u64 = 900_000;
+pub fn quota_ttl_ms() -> u64 {
+    orbist_trace::skip!("Read configured admission and poll interval");
+    std::env::var("ORBIST_QUOTA_TTL_SECONDS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|v| *v > 0)
+        .unwrap_or(120)
+        .saturating_mul(1000)
+}
 const HOUR: u64 = 3_600_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -318,7 +326,7 @@ pub fn standing(journal: &impl Durable, account: &str, now: u64) -> Result<Stand
     let sample = ledger
         .sample
         .filter(|_| resets_at.is_none_or(|reset| now < reset));
-    let current = meter.is_none_or(|meter| now.saturating_sub(meter.read_at) <= STALE_AFTER);
+    let current = meter.is_none_or(|meter| now.saturating_sub(meter.read_at) <= quota_ttl_ms());
     let allowance = match sample {
         None => Allowance::Unknown,
         Some(sample) if ledger.fresh && current => Allowance::Fresh(sample.remaining),

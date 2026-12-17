@@ -27,6 +27,8 @@ Orbist's repository rules live in [AGENTS.md](../AGENTS.md).
 <a id="i01"></a>
 ### I01 · Ask, delegate and resume
 
+User intake defaults to the title and shows “No automated check”. A delegate must supply a criterion or explicitly waive with “No automated check”. Carry criteria verbatim into prompts and checkpoints. Wait for a notice on busy or Held work without retrying or raising limits. Verification requires a criterion and a passing last check or explicit waiver. [Delegation tests](../crates/engine/src/work/intake.rs).
+
 In desktop Settings → General → Dictation, enter an OpenAI-compatible base URL, model and optional API key. Verify checks the transcription route and saves them together in this computer’s vault. Allow HTTPS and loopback HTTP. Record to cloud then Stop appends text to the editable composer without sending. Report rejected keys, unavailable endpoints and missing microphones without exposing credentials in logs, traces, errors, cards or sync.
 
 On a fresh desktop, complete onboarding without importing legacy state, then submit a typed ask and a recorded ask. Verify onboarding neither reads a legacy installation nor requires a Git repository.
@@ -41,6 +43,8 @@ Preserve teach/learn workflows, task commands, runbooks and task retention/expor
 
 <a id="i02"></a>
 ### I02 · Cards, stage and keyboard
+
+Use the durable completion time for [review age](../crates/headless/src/view.rs). Show oldest pending outcomes first on desktop and mobile. Remind once per result after four hours (ORBIST_REVIEW_REMINDER_SECONDS). Never auto-accept or merge. Repeat Stop against the same checkpoint to confirm after seeing the affected work.
 
 Reach cards, task board, task detail, browser, file and image viewer, knowledge, project focus, search, Settings and panels from their normal entry points.
 Exercise stack/list/conversation views, card threads, evidence, questions, plans, results, risk and merge, attention, ended and past cards, and required actions.
@@ -257,6 +261,8 @@ Partition the fleet, test a stale standby, and return the old coordinator. A ret
 <a id="n06"></a>
 ### N06 · Checkpoints and effect recovery
 
+When the parent is held, signed out or exhausted, let running children finish their turn. Hold queued and subsequent turns with the parent name, show one notice and release in order on recovery. Five unconsumed reports also hold launches. [Fleet coverage](../crates/engine/tests/desktop_fleet.rs).
+
 Orbist restarts automatically after a crash or system reboot and automatically resumes interrupted tasks from their latest safe checkpoints. Allow up to three consecutive automatic recoveries of the same run. On the next interruption, ask the user to review the checkpoint and retry. Reset the count when a turn completes normally. Answering a question or approval does not spend an automatic recovery. Never automatically continue a stopped, settled or waiting-on-user run. Hold uncertain effects until reconciled. Active work continues when the desktop window closes.
 Move only Git work. Review destination, size and changed paths. Recheck repository identity and destination readiness before activation. Negotiate missing objects, preserve unpushed history, staged, unstaged and untracked edits. Resume verified chunks after interruption and check the complete pack. Reject sensitive paths, escaping links, filters and corrupt data. Restore separately without running hooks. Protect existing edits and roll back failed writes.
 Bind the import receipt to the move and successor attempt. Retry lost replies against that import. Verify the restored HEAD, index and files before changing ownership. Leave the source assigned on refusal or pause. Fence the old attempt and commit one successor under the same task.
@@ -266,6 +272,8 @@ Persist intent before an external effect and its confirmed result afterward. Ack
 
 <a id="n07"></a>
 ### N07 · Capacity, quotas and routing
+
+[Quota admission](../crates/engine/src/execution/pools/tests.rs) requires a fresh positive reading on managed accounts and system logins after their first reading. Refresh before expiry (ORBIST_QUOTA_TTL_SECONDS defaults to 120). Hold stale or unknown readings through refresh failure. Two matching auth or quota deaths under 15 seconds within two minutes cool that account for two minutes. Spread equal accounts by active count then stable ID.
 
 Exercise the Dedicated, Balanced, Background and Paused machine presets. Verify Orbist recommends and tunes settings as conditions change, honors user overrides and caps for RAM, CPU, disk, network, GPU, battery, thermals and allowed hours, and accounts for agents and builds separately. Measure pressure from live host readings with the agents and builds actually running. Paused machines receive no new work. Explicit-only machines require an eligible pin. Recheck observation age at selection and dispatch, including old drafts on reachable hosts. Reserve slots atomically and recover reservations after restart without double counting. For long work, optional availability weighting uses sufficient worker heartbeat history after quality and before load. Viewer disconnections do not count as worker downtime.
 Replay identical placement inputs and verify eligibility and ranking are deterministic, use zero model tokens and prioritize each project's quality preferences among eligible options. When enabled, use the small System 1 decision model only for remaining placement ambiguity outside account selection. Reuse an applicable previous judgment and invalidate it when the task or policy changes. Exercise that path and verify it respects eligibility and project policy. Show which availability, locality, capability, quota, policy or capacity constraint blocked a route. Verify [fleet holds](../crates/engine/tests/desktop_fleet.rs) in Devices and the route explanation. Select [Spread or One at a time](../crates/sim/tests/n03_accounts.rs) per provider.

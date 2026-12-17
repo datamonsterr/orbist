@@ -223,8 +223,25 @@ fn fence_proxy_launch() {
     };
     assert!(!run("approved"));
     let approval = api.view_after(&LocalRequest::View).approvals[0].id.clone();
+    write_server("changed");
+    assert!(matches!(
+        api.call(&LocalRequest::Approve {
+            approval: approval.clone(),
+            allow: true,
+            lifetime: orbist_protocol::local::ApprovalLifetime::AlwaysV1
+        }),
+        LocalReply::Refused { .. }
+    ));
+    let view = api.view_after(&LocalRequest::View);
+    assert!(
+        view.cards
+            .iter()
+            .any(|c| c.id == approval && c.lead.contains("revision changed"))
+    );
+    write_server("v1");
     assert_eq!(
         api.call(&LocalRequest::Approve {
+            lifetime: orbist_protocol::local::ApprovalLifetime::Once,
             approval,
             allow: true
         }),

@@ -439,3 +439,6 @@ _version: 1
 "Confirm delete": "Confirmar eliminación"
 "Task data purged.": "Datos de tareas purgados."
 "Local data deleted.": "Datos locales eliminados."
+
+"Ended": "Finalizado"
+"Set by your organization · {source} · {count} settings": "Definido por tu organización · {source} · {count} ajustes"

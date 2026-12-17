@@ -129,6 +129,10 @@ impl Service {
         batch: Batch,
         cloud: cloud::Runtime,
     ) -> Result<(Self, mpsc::UnboundedReceiver<Report>), ReplicaError> {
+        orbist_engine::execution::DeviceVault::new(&data)
+            .protect_output()
+            .map_err(|_| ReplicaError::Unconfirmed)?;
+        desktop::load_policy(home, &data)?;
         let term = home.authority_generation();
         let (reports, received) = mpsc::unbounded_channel();
         let setup = Setup {
@@ -743,7 +747,15 @@ impl Service {
                 update,
                 answer,
             } => done(desktop::record_decision(home, &card, &update, &answer)),
-            LocalRequest::Approve { approval, allow } => self.approve(home, &approval, allow),
+            LocalRequest::Approve {
+                approval,
+                allow,
+                lifetime,
+            } => self.approve(home, &approval, allow, lifetime),
+            LocalRequest::ReadPermissions => desktop::permissions(home)
+                .and_then(|view| Ok(serde_json::to_value(view)?))
+                .map_or_else(|e| refused(&e), LocalReply::Output),
+            LocalRequest::RevokeAlways { id } => done(desktop::revoke_grant(home, &id)),
             LocalRequest::Retry { task } => retry(home, &task),
             LocalRequest::Stop { task } => self.stop(home, &task),
             LocalRequest::Steer { task, message } => steer(home, &task, &message),
@@ -865,7 +877,13 @@ impl Service {
         }
     }
 
-    fn approve(&mut self, home: &mut Coordinator, id: &str, allow: bool) -> LocalReply {
+    fn approve(
+        &mut self,
+        home: &mut Coordinator,
+        id: &str,
+        allow: bool,
+        lifetime: orbist_protocol::local::ApprovalLifetime,
+    ) -> LocalReply {
         orbist_trace::event!("approval.local_decision", "approval_id": id, "allow": allow);
         let found = desktop::pending_approvals(home)
             .map(|pending| pending.into_iter().find(|approval| approval.id == id));
@@ -879,15 +897,21 @@ impl Service {
             Err(Refusal::Revoked) => false,
             Err(error) => return refused(&error),
         };
+        if allow
+            && lifetime == orbist_protocol::local::ApprovalLifetime::AlwaysV1
+            && !approval.current(home)
+        {
+            return refused(&"Command revision or scope changed. Review the new request.");
+        }
         match self.waiting.remove(id) {
-            Some(waiters) => done(desktop::decide_approval(home, &approval, allow).map(
-                |allowed| {
+            Some(waiters) => done(
+                desktop::decide(home, &approval, allow, lifetime, false).map(|allowed| {
                     for waiter in waiters {
                         waiter(allowed && self.may_publish(home));
                     }
-                },
-            )),
-            None => done(desktop::decide_waiting(home, &approval, allow).map(drop)),
+                }),
+            ),
+            None => done(desktop::decide(home, &approval, allow, lifetime, true).map(drop)),
         }
     }
 }

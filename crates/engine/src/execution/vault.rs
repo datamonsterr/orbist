@@ -144,6 +144,38 @@ impl DeviceVault {
         }
     }
 
+    /// Prime masking before accepting any child output, including after restart.
+    pub fn protect_output(&self) -> Result<(), VaultError> {
+        orbist_trace::skip!("Vault entry names and values stay private");
+        let entries = match std::fs::read_dir(&self.folder) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(unavailable(error)),
+        };
+        let mut names = std::collections::BTreeSet::new();
+        for entry in entries {
+            let file = entry
+                .map_err(unavailable)?
+                .file_name()
+                .into_string()
+                .map_err(unavailable)?;
+            if let Some(name) = file
+                .strip_prefix(".source-")
+                .or_else(|| file.strip_prefix(".sealed-"))
+            {
+                names.insert(name.to_owned());
+            } else if !file.starts_with('.') {
+                names.insert(file);
+            }
+        }
+        for name in names {
+            if let Some(value) = self.load(&name)? {
+                Scrubber::protect(&value);
+            }
+        }
+        Ok(())
+    }
+
     fn entry(&self, name: &str) -> String {
         format!("{name}.{}", self.scope)
     }
@@ -325,12 +357,19 @@ impl Vault for DeviceVault {
 
     fn store(&self, name: &str, secret: &SecretString) -> Result<(), VaultError> {
         validate_plaintext(secret.expose_secret())?;
+        orbist_trace::skip!("Protect the new credential before storage or use");
+        Scrubber::protect(secret);
         self.store_locked(name, &self.storage(name)?, secret)
     }
 
     fn load(&self, name: &str) -> Result<Option<SecretString>, VaultError> {
         let record = self.storage(name)?;
+        orbist_trace::skip!("Only the vault and redactor see loaded credentials");
         match self.load_locked(name, &record) {
+            Ok(Some(value)) => {
+                Scrubber::protect(&value);
+                Ok(Some(value))
+            }
             Err(error) if record.headless(&error) => Ok(None),
             result => result,
         }
@@ -343,7 +382,10 @@ impl Vault for DeviceVault {
     ) -> Result<SecretString, VaultError> {
         let record = self.storage(name)?;
         let headless = match self.load_locked(name, &record) {
-            Ok(Some(secret)) => return Ok(secret),
+            Ok(Some(secret)) => {
+                Scrubber::protect(&secret);
+                return Ok(secret);
+            }
             Ok(None) => false,
             Err(error) if record.headless(&error) => true,
             Err(error) => return Err(error),
@@ -360,6 +402,8 @@ impl Vault for DeviceVault {
         }
         let secret = create()?;
         validate_plaintext(secret.expose_secret())?;
+        orbist_trace::skip!("Protect the generated credential before storage");
+        Scrubber::protect(&secret);
         if headless {
             record.write_sealed(name, secret.expose_secret())?;
         } else {

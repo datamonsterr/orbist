@@ -21,7 +21,58 @@ pub struct Scrubber {
     matcher: AhoCorasick,
 }
 
+// Retain rotated values until process exit. In-flight children may still echo them.
+#[derive(Default)]
+struct Known {
+    values: Vec<SecretString>,
+    scrubber: Option<Scrubber>,
+}
+
+static KNOWN: std::sync::LazyLock<std::sync::RwLock<Known>> =
+    std::sync::LazyLock::new(std::sync::RwLock::default);
+
+fn contains_secret(text: &str) -> bool {
+    orbist_trace::skip!("Called by trace privacy before recording");
+    KNOWN.read().map_or(true, |known| {
+        known
+            .scrubber
+            .as_ref()
+            .map_or(!known.values.is_empty(), |s| s.matcher.is_match(text))
+    })
+}
+
 impl Scrubber {
+    pub fn protect(value: &SecretString) {
+        orbist_trace::skip!("Registers a credential for output masking");
+        orbist_trace::register_secret_check(contains_secret);
+        let Ok(mut known) = KNOWN.write() else { return };
+        if value.expose_secret().is_empty()
+            || known
+                .values
+                .iter()
+                .any(|old| old.expose_secret() == value.expose_secret())
+        {
+            return;
+        }
+        known.values.push(value.clone());
+        known.scrubber = Self::new(known.values.iter().cloned()).ok();
+    }
+
+    #[must_use]
+    pub fn machine_text(text: &str) -> String {
+        orbist_trace::skip!("Sanitizes untrusted machine output before publication");
+        let Ok(known) = KNOWN.read() else {
+            return MASK.into();
+        };
+        if let Some(scrubber) = &known.scrubber {
+            return scrubber.mask(text);
+        }
+        if !known.values.is_empty() {
+            return MASK.into();
+        }
+        scrub_url_userinfo(&ToolRedaction::default().scrub_text(text))
+    }
+
     pub fn new(secrets: impl IntoIterator<Item = SecretString>) -> Result<Self, BuildError> {
         let secrets: Vec<SecretString> = secrets
             .into_iter()

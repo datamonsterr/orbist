@@ -169,6 +169,8 @@ impl Home {
         orbist_trace::skip!("Reads the supervision flag and records nothing");
         fs::create_dir_all(folder)
             .with_context(|| format!("cannot create {}", folder.display()))?;
+        orbist_trace::skip!("Initializes the local vault matcher before connecting");
+        orbist_engine::execution::DeviceVault::new(folder).protect_output()?;
         let desktop = Store::open(&folder.join("desktop.redb"))?;
         let prefs = desktop
             .records(Scope::Engine)?
@@ -588,6 +590,15 @@ impl LiveWorkspace {
             view.and_then(|view| view.mates.iter().find(|mate| mate.id == id));
         let mut crew = Vec::new();
         let mut cards = Vec::new();
+        if target == NavigationTarget::Global {
+            for (_, row) in self
+                .projected_cards
+                .iter()
+                .filter(|(_, row)| row.task == "mcp-proxy" && row.kind == CardKind::Approval)
+            {
+                cards.push(cards::render(row, "MCP", &self.home.computer));
+            }
+        }
         for task in seen.map_or(&[][..], |mate| &mate.crew) {
             let key = task.task.clone();
             let run = view.and_then(|view| view.runs.iter().find(|run| run.task == key));
@@ -901,10 +912,15 @@ impl Workspace for LiveWorkspace {
         let (kind, request) = if card.chip == Chip::Attention && answer == "Retry" {
             ("retry", LocalRequest::Retry { task: id })
         } else if card.chip == Chip::RequiredAction {
-            let allow = answer == "Allow once";
+            let allow = matches!(answer, "Allow once" | "Always");
             (
                 if allow { "approve" } else { "deny" },
                 LocalRequest::Approve {
+                    lifetime: if answer == "Always" {
+                        orbist_protocol::local::ApprovalLifetime::AlwaysV1
+                    } else {
+                        orbist_protocol::local::ApprovalLifetime::Once
+                    },
                     approval: id,
                     allow,
                 },

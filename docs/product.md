@@ -88,6 +88,7 @@ Treat discovery, import, deployment, code execution, publishing and privilege es
 Exercise the action gate on local and remote tools, built-in and externally supplied integrations, local MCP commands, browser sign-ins and secret access.
 Verify managed policy strictest-wins, upstream harness limits, pre/post hooks, exact-operation consent and revocation.
 Spend one-time approval once and require a fresh decision for changed scope, inputs or destination.
+At coordinator startup, read optional `managed-policy.json` from the data directory. Map exact action names to `Allow`, `Ask` or `Deny`, for example `{"agent/Bash":"Ask","mcp.launch":"Deny"}`. Managed limits cannot expand local authority. Invalid policy blocks startup. Settings → General shows the source and count when rules apply. Local approval cards offer Allow once, Always and Deny. Always covers the reviewed operation within its task and attempt. Review and revoke grants in General. Revoked grants show Ended. Older peers fall back to Once. See the [desktop journey](../crates/desktop/tests/live_run.rs).
 A mismatched MCP command revision cannot create an Always allow grant.
 Reject disallowed actions before execution and redact credentials from logs, diagnostics, timelines, parity fixtures and cards.
 Inspect [vault injection](#n03), [sync exclusions](#n10) and [inventory commits](#n11) with a planted secret. Verify it reaches only the authorized subprocess.

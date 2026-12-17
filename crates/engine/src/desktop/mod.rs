@@ -16,8 +16,8 @@ pub use activity::{
     DailyUsage, Member, Spend, Trace, jobs, members, remove_job, spends, traces, usage_by_day,
 };
 pub use approvals::{
-    Approval, Ruled, approve_proxy, decide_approval, decide_waiting, pending_approvals,
-    request_approval,
+    Approval, Ruled, approve_proxy, decide, decide_approval, decide_waiting, load_policy,
+    pending_approvals, permissions, request_approval, revoke_grant,
 };
 pub use cards::{task_cards, upgrade_card};
 pub use catalog::{

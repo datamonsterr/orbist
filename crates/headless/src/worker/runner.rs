@@ -68,16 +68,7 @@ impl Client for WorkerClient {
 
 pub(super) fn scrub_text(text: &str) -> String {
     orbist_trace::skip!("scrub_text is a pure read over its arguments and records nothing");
-    Scrubber::new(std::iter::empty()).map_or_else(
-        |_| text.to_owned(),
-        |scrubber| {
-            scrubber
-                .text(text)
-                .value()
-                .as_str()
-                .map_or_else(|| text.to_owned(), str::to_owned)
-        },
-    )
+    Scrubber::machine_text(text)
 }
 
 const CONTINUE: &str =

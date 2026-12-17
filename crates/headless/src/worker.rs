@@ -113,6 +113,9 @@ impl Worker {
             "Worker::open is a storage helper and its caller records the resulting transition"
         );
         ensure_private_dir(directory)?;
+        orbist_engine::execution::DeviceVault::new(directory)
+            .protect_output()
+            .map_err(io::Error::other)?;
         let state = read_json::<PersistedState>(&directory.join(STATE_FILE))?.unwrap_or_default();
         let runs = state
             .runs
@@ -1025,7 +1028,7 @@ fn classify_outcome(
             )
         }
         Err(error @ (DriveError::CutOff(_) | DriveError::Suspended)) => {
-            let reason = error.to_string();
+            let reason = scrub_text(&error.to_string());
             (
                 AttemptState::Failed {
                     reason: reason.clone(),

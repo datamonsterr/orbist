@@ -618,10 +618,7 @@ pub(super) fn refuse(home: &mut Coordinator, run: Run, reason: &str) -> Result<(
 #[must_use]
 pub fn scrubbed(text: &str) -> String {
     orbist_trace::skip!("Raw agent output must stay out of traces");
-    Scrubber::new(Vec::new())
-        .ok()
-        .and_then(|scrubber| scrubber.text(text).value().as_str().map(str::to_owned))
-        .unwrap_or_default()
+    Scrubber::machine_text(text)
 }
 
 pub fn prepare_runs(home: &mut Coordinator, setup: Setup<'_>) -> Result<Vec<Order>, ReplicaError> {

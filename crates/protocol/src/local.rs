@@ -19,6 +19,28 @@ pub struct DesktopRequest {
     pub role: Role,
 }
 
+/// Missing on baseline peers. Older services ignore the additive field and spend Once.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ApprovalLifetime {
+    #[default]
+    Once,
+    AlwaysV1,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PermissionView {
+    pub managed: Option<(String, usize)>,
+    pub grants: Vec<GrantView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GrantView {
+    pub id: String,
+    pub summary: String,
+    pub ended: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, strum_macros::IntoStaticStr)]
 #[serde(tag = "type", content = "body", rename_all = "snake_case")]
 #[strum(serialize_all = "snake_case")]
@@ -83,7 +105,13 @@ pub enum LocalRequest {
         update: String,
         answer: String,
     },
+    ReadPermissions,
+    RevokeAlways {
+        id: String,
+    },
     Approve {
+        #[serde(default)]
+        lifetime: ApprovalLifetime,
         approval: String,
         allow: bool,
     },
@@ -693,4 +721,16 @@ impl LocalRequest {
                 | Self::QueueMobile(_)
         )
     }
+}
+
+#[test]
+fn old_approval_defaults_to_once() {
+    let wire = serde_json::json!({"type":"approve","body":{"approval":"a","allow":true}});
+    assert!(matches!(
+        serde_json::from_value::<LocalRequest>(wire),
+        Ok(LocalRequest::Approve {
+            lifetime: ApprovalLifetime::Once,
+            ..
+        })
+    ));
 }

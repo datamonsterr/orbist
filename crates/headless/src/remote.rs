@@ -3456,6 +3456,11 @@ fn remote_roles_cannot_inherit_local_cloud_authority() {
 #[test]
 fn remote_roles_cannot_refresh_quota_or_access_local_routing() {
     for request in [
+        LocalRequest::Tool {
+            agent: "global".into(),
+            name: "project".into(),
+            arguments: serde_json::json!({"action":"create"}),
+        },
         LocalRequest::SetRoutingMode {
             mode: "Active".into(),
         },

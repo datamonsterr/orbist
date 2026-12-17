@@ -76,6 +76,7 @@ fn project(
         waiting: counts.0,
         working: counts.1,
         rigor: 1,
+        appearance: [0, 0],
         cost_limit: 0,
         id,
         accounts: 2,
@@ -704,6 +705,12 @@ impl ProjectSource for FixtureSettings {
         self.projects
             .borrow_mut()
             .push(project(id, folder, goal, &[], (0, 0)));
+    }
+    fn set_project_appearance(&self, index: usize, pair: [u8; 2]) {
+        orbist_trace::skip!("Project settings service records appearance edits");
+        if let Some(p) = self.projects.borrow_mut().get_mut(index) {
+            p.appearance = pair;
+        }
     }
     fn set_delivery(&self, index: usize, delivery: usize) {
         if let Some(project) = self.projects.borrow_mut().get_mut(index) {

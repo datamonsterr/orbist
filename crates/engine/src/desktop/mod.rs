@@ -41,7 +41,10 @@ pub use host::{
     scrubbed, settle_run, system_logins, task_of,
 };
 pub use journal::Journal;
-pub use projects::{AssignError, Project, Settings, assign, projects, save_project};
+pub use projects::{
+    AssignError, Destination, Navigation, Project, Settings, assign, navigate, navigation,
+    projects, publish_summary, save_project, summaries,
+};
 pub use records::{
     Author, Call, Proposal, Turn, approve_proposal, dismiss_proposal, identity_of,
     pending_proposals, propose_runbook, record_turn, save_identity, turns,

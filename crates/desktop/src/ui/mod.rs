@@ -214,6 +214,7 @@ pub struct Shell {
     pages: PageState,
     configuration: crate::configuration::State,
     desktop_request: std::cell::Cell<Option<orbist_protocol::DesktopRequest>>,
+    picked_project: Option<(String, Option<String>)>,
     new_folder: Entity<InputState>,
     new_goal: Entity<InputState>,
     wording: Entity<InputState>,
@@ -352,6 +353,7 @@ impl Shell {
             pages: PageState::default(),
             configuration: crate::configuration::State::default(),
             desktop_request: std::cell::Cell::default(),
+            picked_project: None,
             new_folder: hinted("~/work/project", window, cx),
             new_goal: hinted(tr!("What it is for"), window, cx),
             wording: hinted(tr!("Reword it before you approve"), window, cx),
@@ -1343,6 +1345,11 @@ impl Shell {
         let previous = reply_target(self);
         self.deck
             .retain_replies(|id| self.workspace.card_update(id) == workspace.card_update(id));
+        orbist_trace::skip!("Route changes are traced when selected");
+        let navigation = workspace
+            .navigation()
+            .filter(|n| self.resumed && Some(*n) != self.workspace.navigation())
+            .cloned();
         self.workspace = workspace;
         self.session.repair_focus(self.workspace.as_ref());
         if self.session.overlay() == Some(&Overlay::Cards) && previous != reply_target(self) {
@@ -1359,8 +1366,94 @@ impl Shell {
                     .update(cx, |composer, cx| composer.set_value(draft, window, cx));
             }
         }
+        if let Some(route) = navigation {
+            self.picked_project = None;
+            self.follow_route(route, window, cx);
+        } else if let Some((path, name)) = &self.picked_project
+            && let Some(index) = self
+                .sources()
+                .projects()
+                .iter()
+                .position(|p| p.project.folder == *path)
+            && let Some(mate) = self
+                .workspace
+                .first_mates()
+                .iter()
+                .find(|m| m.folder.as_ref() == Some(path))
+        {
+            let id = mate.id.clone();
+            if let Some(name) = name {
+                self.sources()
+                    .change_project(index, &ProjectChange::Rename(name.clone()));
+            }
+            self.picked_project = None;
+            self.activate(&id, window, cx);
+        }
         window.refresh();
         cx.notify();
+    }
+
+    fn follow_route(
+        &mut self,
+        route: orbist_engine::desktop::Navigation,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use orbist_engine::desktop::Destination;
+        orbist_trace::event!("desktop.route_received");
+        if route.destination == Destination::Folder {
+            let selected = cx.prompt_for_paths(gpui::PathPromptOptions {
+                files: false,
+                directories: true,
+                multiple: false,
+                prompt: Some("Choose project folder".into()),
+            });
+            cx.spawn_in(window, async move |shell, cx| {
+                if let Ok(Ok(Some(paths))) = selected.await
+                    && let Some(path) = paths
+                        .first()
+                        .and_then(|p| p.canonicalize().ok())
+                        .and_then(|p| p.to_str().map(String::from))
+                {
+                    drop(shell.update_in(cx, move |shell, window, cx| {
+                        if let Some(mate) = shell
+                            .workspace
+                            .first_mates()
+                            .iter()
+                            .find(|m| m.folder.as_ref() == Some(&path))
+                        {
+                            let id = mate.id.clone();
+                            shell.activate(&id, window, cx);
+                        } else {
+                            shell
+                                .sources()
+                                .add_project(&path, route.name.as_deref().unwrap_or_default());
+                            shell.picked_project = Some((path, route.name));
+                        }
+                    }));
+                }
+            })
+            .detach();
+            return;
+        }
+        let id = route.target.conversation().0;
+        if self.workspace.first_mate(&id).is_none() {
+            return;
+        }
+        self.activate(&id, window, cx);
+        match route.destination {
+            Destination::Board => self.show_stage(Stage::Board, window, cx),
+            Destination::Settings => {
+                let tab = self
+                    .sources()
+                    .projects()
+                    .iter()
+                    .position(|p| format!("project/{}", p.id) == id)
+                    .map_or(SettingsTab::Projects, SettingsTab::ProjectPage);
+                self.show_settings(tab, window, cx);
+            }
+            Destination::Home | Destination::Folder => {}
+        }
     }
 
     #[must_use]

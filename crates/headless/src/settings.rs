@@ -120,10 +120,35 @@ fn records(home: &Coordinator, scope: String) -> Result<LocalReply, String> {
     Ok(LocalReply::Records { records })
 }
 
-fn add_project(home: &mut Coordinator, folder: &str, goal: &str) -> Outcome {
+pub(crate) fn add_project(
+    home: &mut Coordinator,
+    folder: &str,
+    goal: &str,
+    name: Option<&str>,
+) -> Result<ProjectId, String> {
+    orbist_trace::event!("project.setup_requested");
     let path = Path::new(folder).canonicalize().map_err(text)?;
     if !path.is_dir() {
         return Err(format!("{} is not a folder", path.display()));
+    }
+    let existing = desktop::projects(home).map_err(text)?;
+    if let Some(project) = existing.iter().find(|project| project.folder == path) {
+        return Ok(project.id);
+    }
+    let mut appearance = [0; 2];
+    getrandom::fill(&mut appearance).map_err(text)?;
+    appearance = appearance.map(|byte| byte % 6);
+    for _ in 0..36 {
+        if !existing
+            .iter()
+            .any(|p| p.settings.appearance == Some(appearance))
+        {
+            break;
+        }
+        if appearance[0] == 5 {
+            appearance[1] = (appearance[1] + 1) % 6;
+        }
+        appearance[0] = (appearance[0] + 1) % 6;
     }
     let repositories: Vec<PathBuf> = path
         .join(".git")
@@ -133,10 +158,23 @@ fn add_project(home: &mut Coordinator, folder: &str, goal: &str) -> Outcome {
         .collect();
     let id = work::register(home, &path, &repositories).map_err(text)?;
     work::finish_setup(home, id).map_err(text)?;
-    work::create_project(home, id, goal).map_err(|refusal| format!("{refusal:?}"))
+    work::create_project(home, id, goal).map_err(|refusal| format!("{refusal:?}"))?;
+    let mut settings = desktop::projects(home)
+        .map_err(text)?
+        .into_iter()
+        .find(|p| p.id == id)
+        .ok_or("missing registration")?
+        .settings;
+    settings.appearance = Some(appearance);
+    if let Some(name) = name {
+        settings.name = name.to_owned();
+    }
+    desktop::save_project(home, id, &settings).map_err(text)?;
+    Ok(id)
 }
 
 fn edit_project(home: &mut Coordinator, id: u64, edit: ProjectEdit) -> Outcome {
+    orbist_trace::event!("project.edit_requested", "project": id);
     let mut saved = desktop::projects(home)
         .map_err(text)?
         .into_iter()
@@ -144,6 +182,12 @@ fn edit_project(home: &mut Coordinator, id: u64, edit: ProjectEdit) -> Outcome {
         .ok_or("no such project")?;
     let settings = &mut saved.settings;
     match edit {
+        ProjectEdit::Appearance(pair) => {
+            if pair.iter().any(|value| *value >= 6) {
+                return Err("invalid project appearance".into());
+            }
+            settings.appearance = Some(pair);
+        }
         ProjectEdit::Name(name) => settings.name = name,
         ProjectEdit::Tag(tag) => {
             if !settings.tags.contains(&tag) {
@@ -419,7 +463,9 @@ pub(crate) fn answer(
         LocalRequest::ReadSystem1 { .. } | LocalRequest::EditSystem1 { .. } => {
             return crate::system1::settings(home, data, &request);
         }
-        LocalRequest::AddProject { folder, goal } => add_project(home, &folder, &goal),
+        LocalRequest::AddProject { folder, goal } => {
+            add_project(home, &folder, &goal, None).map(|_| ())
+        }
         LocalRequest::RemoveProject { project } => {
             let id = ProjectId(project);
             work::removal_scope(home, id)

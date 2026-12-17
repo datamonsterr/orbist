@@ -95,7 +95,7 @@ fn another_is_active(journal: &impl Durable, chosen: &Login) -> Result<bool, Rep
     }
     Ok(false)
 }
-pub const ORBIST_ACTIONS: [&str; 8] = [
+pub const ORBIST_ACTIONS: [&str; 9] = [
     "task_create",
     "task_status",
     "task_assign",
@@ -104,6 +104,7 @@ pub const ORBIST_ACTIONS: [&str; 8] = [
     "approval_request",
     "runbook_read",
     "report_publish",
+    "project",
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

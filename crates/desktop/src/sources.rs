@@ -64,6 +64,7 @@ pub struct ProjectSettings {
     pub waiting: u8,
     pub working: u8,
     pub rigor: usize,
+    pub appearance: [u8; 2],
     pub cost_limit: usize,
     pub id: u64,
     pub accounts: u8,
@@ -95,6 +96,7 @@ pub enum ProjectChange {
 pub trait ProjectSource {
     fn projects(&self) -> Vec<ProjectSettings>;
     fn add_project(&self, folder: &str, goal: &str);
+    fn set_project_appearance(&self, project: usize, pair: [u8; 2]);
     fn set_delivery(&self, project: usize, delivery: usize);
     fn set_autonomy(&self, project: usize, autonomy: usize);
     fn change_project(&self, project: usize, change: &ProjectChange);

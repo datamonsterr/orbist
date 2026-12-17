@@ -459,6 +459,7 @@ fn classify_store_recovery(reason: &str) -> Option<StoreRecoveryKind> {
 }
 
 pub struct LiveWorkspace {
+    navigation: Option<desktop::Navigation>,
     home: Rc<Home>,
     first_mates: Vec<FirstMate>,
     cards: HashMap<String, Vec<Card>>,
@@ -521,7 +522,9 @@ impl LiveWorkspace {
                 service,
             )
         };
+        let navigation = desktop::navigation(&home.coordinator()).ok().flatten();
         let mut workspace = Self {
+            navigation,
             home,
             first_mates: Vec::new(),
             cards: HashMap::new(),
@@ -660,6 +663,7 @@ impl LiveWorkspace {
         self.add_notices(&id);
         self.cards.insert(id.clone(), cards);
         self.first_mates.push(FirstMate {
+            appearance: project.and_then(|p| p.settings.appearance),
             id,
             name: project.map_or_else(
                 || "Global".to_owned(),
@@ -678,6 +682,10 @@ impl LiveWorkspace {
 }
 
 impl Workspace for LiveWorkspace {
+    fn navigation(&self) -> Option<&desktop::Navigation> {
+        orbist_trace::skip!("Read already projected route");
+        self.navigation.as_ref()
+    }
     fn keymap(&self) -> crate::keys::Keymap {
         orbist_trace::skip!("Reading private keyboard preferences");
         self.home.prefs.borrow().keymap.clone()

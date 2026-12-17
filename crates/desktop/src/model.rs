@@ -206,6 +206,7 @@ pub struct Turn {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FirstMate {
+    pub appearance: Option<[u8; 2]>,
     pub id: String,
     pub name: String,
     pub folder: Option<String>,
@@ -269,6 +270,10 @@ pub struct Unsent {
 }
 
 pub trait Workspace {
+    fn navigation(&self) -> Option<&orbist_engine::desktop::Navigation> {
+        orbist_trace::skip!("Fixture has no live desktop commands");
+        None
+    }
     fn keymap(&self) -> crate::keys::Keymap {
         orbist_trace::skip!("Fixture workspaces start with default shortcuts");
         crate::keys::Keymap::default()

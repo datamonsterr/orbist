@@ -77,7 +77,11 @@ Both rails start collapsed to icon strips; the right rail shows the crew as agen
 The stage holds the first mate, its ring of crew, the shelf of landed work and the input.
 Clicking a crewmate opens its summary (steps as a track, time, files, tokens, size) with its one main action on ⏎.
 
-Global keeps its own first mate. Antigravity is available for Global, each project’s first mate and crewmates. Ask for an overview, create a project or send a task to a project from here. A project tab restores that project’s conversation, instructions, draft and last view. Closing a tab leaves work running.
+Global keeps its own first mate. Ask Global to create a project from an absolute folder or HTTPS repository. A missing location brings up one folder picker. Creation selects the project tab. Global can also open a named tab, the board or project settings. Progress and device/account usage appear in the existing output card stack.
+
+Keep the cyan tesseract for Global. Projects use a random pair of color and center icon. Repeat the icon in the tab and tint the center halo and accent line. Choose folder, bolt, branch, book, code or CPU in project settings. The dark palette uses #79E5FA, #C5ABFF, #77E4B0, #FFA9DB, #FFD479 and #92C5FF on the void and raised surfaces. Keep text labels and selected-tab backgrounds independent of hue. In the preview, edit these under Project context.
+
+Antigravity is available for Global, each project’s first mate and crewmates. Ask for an overview, create a project or send a task to a project from here. A project tab restores that project’s conversation, instructions, draft and last view. Closing a tab leaves work running.
 In the native app, use Ctrl+Tab for the previous project or Global and cycle by recency. The browser preview uses Ctrl+. (⌘. on Mac) to avoid switching browser tabs. Give this command a remappable binding. Preserve the operating system's app switcher. A notification opens its precise project, task and pending decision. Switching back restores the previous focus. The preview also answers the app's card, board, composer and put-aside keys and lists them under Settings. Its Settings pages mirror the live app’s page list, titles and main rows with static sample values; the boards in `canvas` show the full layouts.
 For a folder without a repository, hide branch, worktree and merge controls. If a project contains several repositories, name the target before a repository action.
 

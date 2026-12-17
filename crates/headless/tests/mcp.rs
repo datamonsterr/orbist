@@ -146,6 +146,7 @@ fn an_agent_uses_the_declared_actions_over_stdio() {
             "approval_request",
             "runbook_read",
             "report_publish",
+            "project",
         ]
     );
 

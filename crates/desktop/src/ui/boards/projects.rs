@@ -317,6 +317,7 @@ fn details(
     cx: &mut Context<Shell>,
 ) -> AnyElement {
     let project = &settings.project;
+    orbist_trace::skip!("Render project controls without logging private settings");
     let renaming = state.menu.as_deref() == Some("rename");
     let value = if renaming {
         vec![
@@ -352,6 +353,48 @@ fn details(
     .into_any_element();
     let mut rows = vec![
         rename,
+        row("Project color")
+            .child("Color")
+            .children((0..6).map(|color| {
+                let pair = [color, settings.appearance[1]];
+                let (_, tint) = crate::ui::common::project_mark(pair);
+                act(
+                    format!("Project color {}", color + 1),
+                    Intent::Appearance(index, pair),
+                    cx,
+                )
+                .child(icon(
+                    if color == settings.appearance[0] {
+                        "check-circle"
+                    } else {
+                        "folder"
+                    },
+                    18.,
+                    tint,
+                ))
+            }))
+            .into_any_element(),
+        row("Center icon")
+            .child("Center icon")
+            .children((0..6).map(|glyph| {
+                let pair = [settings.appearance[0], glyph];
+                let (name, tint) = crate::ui::common::project_mark(pair);
+                act(
+                    format!("Center icon {name}"),
+                    Intent::Appearance(index, pair),
+                    cx,
+                )
+                .child(icon(
+                    name,
+                    18.,
+                    if glyph == settings.appearance[1] {
+                        tint
+                    } else {
+                        theme::quiet()
+                    },
+                ))
+            }))
+            .into_any_element(),
         spoken_detail(
             "scope",
             tr!("Goal"),

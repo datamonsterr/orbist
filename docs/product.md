@@ -27,6 +27,8 @@ Orbist's repository rules live in [AGENTS.md](../AGENTS.md).
 <a id="i01"></a>
 ### I01 · Ask, delegate and resume
 
+Ask Global how a project is going. Its output card counts done, in-progress and blocked work, lists recent pull requests found in evidence and shows pending decisions.
+
 In desktop Settings → General → Dictation, enter an OpenAI-compatible base URL, model and optional API key. Verify checks the transcription route and saves them together in this computer’s vault. Allow HTTPS and loopback HTTP. Record to cloud then Stop appends text to the editable composer without sending. Report rejected keys, unavailable endpoints and missing microphones without exposing credentials in logs, traces, errors, cards or sync.
 
 On a fresh desktop, complete onboarding without importing legacy state, then submit a typed ask and a recorded ask. Verify onboarding neither reads a legacy installation nor requires a Git repository.
@@ -52,6 +54,8 @@ Use the design boards for layout and interaction while preserving inherited acti
 
 <a id="i03"></a>
 ### I03 · Accounts, routing and usage
+
+Ask Global for usage by project. Group recorded tokens, runs and seconds by device and AI account. Prefer task quota charges over recorded turn tokens and label missing measurements.
 
 In Intelligence, Custom API checks an HTTPS or loopback base URL with GET `/models`. Enter a key to save after success or leave it blank to reuse the credential for that exact base. No First Mate is needed. See the [live restart journey](../crates/desktop/tests/live.rs).
 
@@ -149,6 +153,8 @@ Start the desktop or a headless node with `--debug` to record a private local ti
 <a id="n01"></a>
 ### N01 · Native, quiet desktop
 
+Global can open a project, board or project settings by request. Match each tab icon and tint to its center node and glow.
+
 Run the desktop in Rust and GPUI.
 From first run, choose Another computer or One already running. Run the copied `orbist --headless request-desktop KEY` command on the home computer. In Settings → Devices there, compare the fingerprint and requested role, then allow or refuse that request. The printed link works only after approval. Paste it on the joining computer to use the views and commands the role permits. Forgetting the key ends its access.
 At rest show the active first mate, its crew and one composer, with collapsed rails, the pinned global first-mate tab and the chrome defined in the design.
@@ -241,6 +247,8 @@ Unavailability, denial, timeout, policy change or stale approval must leave the 
 
 <a id="n04"></a>
 ### N04 · Projects, context and autonomy
+
+Ask Global to create a project from a folder or HTTPS repo and land in its tab. For a name alone, ask once with a folder picker and never search the disk. Save a random color and icon, editable in project settings. Derive missing pairs from the saved project ID.
 
 Create several projects in one workspace and repeat a project name in another. Verify Global briefs, searches, dispatch and memory stay inside the selected workspace and respect project grants.
 A project defines a problem and a folder with zero or more repos. Add projects with zero, one and multiple repos. Pin a folder-only project to one folder on one machine. Disable Git actions and cross-machine moves, and verify Git actions in a multi-repo project target the selected repo.

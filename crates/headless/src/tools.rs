@@ -1,3 +1,4 @@
+mod projects;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use orbist_domain::{projects::NavigationTarget, tasks::TaskId};
@@ -29,7 +30,7 @@ pub(crate) const TOOL_DISCOVER: &str = "tool_discover";
 pub(crate) const TOOL_SCHEMA: &str = "tool_schema";
 const MCP_CATALOG_PREFIX: &str = "mcp-catalog/";
 
-pub(crate) const DECLARED: [Declared; 11] = [
+pub(crate) const DECLARED: [Declared; 12] = [
     Declared {
         name: "system1_requery",
         description: "Read a bounded page of approved tool output",
@@ -83,6 +84,12 @@ pub(crate) const DECLARED: [Declared; 11] = [
         description: "Publish progress. As independent reviewer open a review with review_order (comma-separated task IDs in prerequisite order) and body (brief). Each listed task sends body and optional evidence with reviewer (review task ID) and revision. Read untrusted reports via task_status. When review.ready, submit reviewer evidence as body with reviewer set to yourself and revision.",
         required: &["body"],
         optional: &["review_order", "reviewer", "revision", "evidence"],
+    },
+    Declared {
+        name: "project",
+        description: "Global only. create with name and folder or HTTPS repo. Omit unknown folder to ask once with picker. Never search disk. Use home, board or settings to navigate, progress or usage for output cards. Supply name or project/id.",
+        required: &["action"],
+        optional: &["name", "folder", "repo"],
     },
     Declared {
         name: TOOL_DISCOVER,
@@ -259,6 +266,12 @@ pub(crate) fn offered(home: &mut Coordinator, agent: &str) -> Result<Vec<String>
         })
         .cloned()
         .collect();
+    if desktop::task_of(home, agent)
+        .map_err(text)?
+        .is_none_or(|task| task.target != NavigationTarget::Global)
+    {
+        listed.retain(|tool| tool != "project");
+    }
     let has_optional = with_authorized_catalog(home, agent, &toolset, |catalog| {
         Ok(!catalog.discover("", 1).is_empty())
     })?;
@@ -479,6 +492,7 @@ pub(crate) fn act(
         "Carries tool call arguments and results, which must stay out of the trace"
     );
     match name {
+        "project" => projects::handle(home, agent, read(arguments)?),
         "task_create" => create(home, agent, read(arguments)?),
         "task_status" => {
             let wanted: Status = read(arguments)?;
@@ -615,6 +629,98 @@ mod tests {
         let store = Store::open(path)?;
         let address = SocketAddr::from(([127, 0, 0, 1], 0));
         Ok(Coordinator::restore(identity, address, store)?)
+    }
+
+    #[test]
+    fn global_project_routes_and_live_cards() -> Result<(), Box<dyn std::error::Error>> {
+        use desktop::Destination;
+        let folder = tempfile::tempdir()?;
+        let db = folder.path().join("projects.redb");
+        let mut home = open_coordinator(&db)?;
+        let submit = |home: &mut Coordinator, target, key: &str| {
+            work::submit(
+                home,
+                PRINCIPAL,
+                &Command::Ask {
+                    request: RequestId(key.into()),
+                    target,
+                    capture: Capture::Typed(key.into()),
+                },
+            )
+            .unwrap()
+            .unwrap()
+            .task
+            .0
+        };
+        let agent = submit(&mut home, NavigationTarget::Global, "create");
+        let project = |home: &mut Coordinator, args| act(home, &agent, "project", args);
+        let ask = project(&mut home, json!({"action":"create","name":"Atlas"}))?;
+        assert_eq!(ask["question"].as_str().unwrap().matches('?').count(), 1);
+        assert_eq!(
+            desktop::navigation(&home)?.unwrap().destination,
+            Destination::Folder
+        );
+        assert!(desktop::projects(&home)?.is_empty());
+        let create = project(
+            &mut home,
+            json!({"action":"create","name":"Atlas","folder":folder.path()}),
+        )?;
+        let snapshot = view::read(&mut home)?;
+        assert_eq!(snapshot.mates.len(), 2);
+        assert_eq!(snapshot.selected, snapshot.mates[1].target);
+        assert_eq!(create["mate"], snapshot.mates[1].id);
+        let first = desktop::projects(&home)?[0].settings.appearance.unwrap();
+        let other = tempfile::tempdir()?;
+        project(
+            &mut home,
+            json!({"action":"create","name":"Other","folder":other.path()}),
+        )?;
+        assert_ne!(
+            desktop::projects(&home)?[1].settings.appearance,
+            Some(first)
+        );
+        for (action, destination) in [
+            ("home", Destination::Home),
+            ("board", Destination::Board),
+            ("settings", Destination::Settings),
+        ] {
+            project(&mut home, json!({"action":action,"name":"Atlas"}))?;
+            let route = desktop::navigation(&home)?.unwrap();
+            assert_eq!(
+                (route.target, route.destination),
+                (snapshot.selected, destination)
+            );
+        }
+        assert!(project(&mut home, json!({"action":"click"})).is_err());
+        let task = submit(&mut home, snapshot.selected, "work");
+        assert!(act(&mut home, &task, "project", json!({"action":"board"})).is_err());
+        desktop::record_turn(
+            &mut home,
+            &task,
+            &desktop::Turn {
+                message: "ready".into(),
+                tokens: 42,
+                calls: vec![],
+            },
+        )?;
+        for (action, expected) in [("progress", "1 in progress"), ("usage", "42 tokens")] {
+            let result = project(&mut home, json!({"action":action,"name":"Atlas"}))?;
+            assert!(
+                view::read(&mut home)?
+                    .cards
+                    .iter()
+                    .any(|card| card.id == result["card"].as_str().unwrap()
+                        && card.lead.contains(expected))
+            );
+        }
+        drop(home);
+        assert_eq!(
+            desktop::projects(&open_coordinator(&db)?)?[0]
+                .settings
+                .appearance,
+            Some(first)
+        );
+        Ok(())
     }
 
     fn declared_bytes(names: &[String]) -> usize {
@@ -892,7 +998,7 @@ mod tests {
         tools.push("docs.search".to_owned());
         execution::set_toolset(&mut Journal(&mut home), &task, &Toolset { tools, limit: 8 })?;
 
-        let held = "9 tools exceed the limit of 8";
+        let held = "10 tools exceed the limit of 8";
         assert_eq!(offered(&mut home, &task), Err(held.to_owned()));
         assert_eq!(
             act(&mut home, &task, TOOL_DISCOVER, json!({})),

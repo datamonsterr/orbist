@@ -273,6 +273,63 @@ pub fn request(
             }
             LocalReply::Done
         }
+        LocalRequest::SetNetworkMode(_)
+        | LocalRequest::SetSync(_)
+        | LocalRequest::RetrySync(_)
+        | LocalRequest::SyncConflicts(_)
+        | LocalRequest::ResolveConflicts(_)
+        | LocalRequest::RequestKitExport(_)
+        | LocalRequest::ExportAccountKit(_)
+        | LocalRequest::RetireAccountKit(_)
+        | LocalRequest::UnlockWorkspace(_) => {
+            return sync_and_kit_request(view, request);
+        }
+        LocalRequest::PreviewRestore(change)
+            if change.expected == rev && change.value.proof == id(9) =>
+        {
+            let (revision, confirmed_at) = view.sync.last.ok_or_else(String::new)?;
+            if change.value.copy != id(revision) {
+                return Err(String::new());
+            }
+            return Ok(LocalReply::RecoveryPreview(Preview {
+                id: id(7),
+                workspace: view.workspace,
+                revision,
+                confirmed_at,
+                destination: id(1),
+                local_bytes_at_risk: 512,
+            }));
+        }
+        LocalRequest::ConfirmRestore(change) if change.expected == rev && change.value == id(7) => {
+            LocalReply::Restored(rev + 1)
+        }
+        LocalRequest::DeviceHistory(query) => {
+            let sessions = view
+                .sessions
+                .iter()
+                .filter(|s| s.request.device == query.device)
+                .cloned()
+                .collect();
+            return Ok(LocalReply::History(HistoryPage {
+                device: query.device,
+                entries: vec![tr!("14:29 · Build finished · Moonrise / Star chart").into()],
+                sessions,
+                next: None,
+            }));
+        }
+        LocalRequest::ResumeSetup(change) if change.expected == rev => {
+            return Ok(LocalReply::Pending(change.value));
+        }
+        _ => return Err(String::new()),
+    };
+    view.revision += 1;
+    Ok(response)
+}
+
+fn sync_and_kit_request(view: &mut CloudView, request: LocalRequest) -> Result<LocalReply, String> {
+    orbist_trace::skip!("Simulated sync policy and recovery kit replies for desktop fixtures");
+    let rev = view.revision;
+    let response = match request {
         LocalRequest::SetNetworkMode(change) if change.expected == rev => {
             view.network = change.value;
             LocalReply::Cloud(Box::new(view.clone()))
@@ -315,9 +372,7 @@ pub fn request(
         {
             return Ok(LocalReply::AccountKit("fixture-kit".into()));
         }
-        LocalRequest::RetireAccountKit(change)
-            if change.expected == rev && change.value =>
-        {
+        LocalRequest::RetireAccountKit(change) if change.expected == rev && change.value => {
             view.kit_available = false;
             LocalReply::Done
         }
@@ -331,46 +386,8 @@ pub fn request(
                     }
                     LocalReply::Identity(view.identity.clone())
                 }
-                UnlockMethod::DeviceApproval(_) => {
-                    return Err(String::new());
-                }
+                UnlockMethod::DeviceApproval(_) => return Err(String::new()),
             }
-        }
-        LocalRequest::PreviewRestore(change)
-            if change.expected == rev && change.value.proof == id(9) =>
-        {
-            let (revision, confirmed_at) = view.sync.last.ok_or_else(String::new)?;
-            if change.value.copy != id(revision) {
-                return Err(String::new());
-            }
-            return Ok(LocalReply::RecoveryPreview(Preview {
-                id: id(7),
-                workspace: view.workspace,
-                revision,
-                confirmed_at,
-                destination: id(1),
-                local_bytes_at_risk: 512,
-            }));
-        }
-        LocalRequest::ConfirmRestore(change) if change.expected == rev && change.value == id(7) => {
-            LocalReply::Restored(rev + 1)
-        }
-        LocalRequest::DeviceHistory(query) => {
-            let sessions = view
-                .sessions
-                .iter()
-                .filter(|s| s.request.device == query.device)
-                .cloned()
-                .collect();
-            return Ok(LocalReply::History(HistoryPage {
-                device: query.device,
-                entries: vec![tr!("14:29 · Build finished · Moonrise / Star chart").into()],
-                sessions,
-                next: None,
-            }));
-        }
-        LocalRequest::ResumeSetup(change) if change.expected == rev => {
-            return Ok(LocalReply::Pending(change.value));
         }
         _ => return Err(String::new()),
     };

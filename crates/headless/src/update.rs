@@ -133,17 +133,17 @@ impl Updater {
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .mode();
-        let allowed = mode.allows_network()
-            && (mode.allows_orbist_service() || self.manifest.is_some());
-        if !allowed {
+        let allowed =
+            mode.allows_network() && (mode.allows_orbist_service() || self.manifest.is_some());
+        if allowed {
+            orbist_trace::skip!("Update feed lookup is permitted under current NetworkMode");
+        } else {
             let label = match mode {
                 orbist_cloud::NetworkMode::Offline => "offline",
                 orbist_cloud::NetworkMode::Privacy => "privacy",
                 orbist_cloud::NetworkMode::Online => "online",
             };
             orbist_trace::event!("network.blocked", "surface": "update", "mode": label);
-        } else {
-            orbist_trace::skip!("Update feed lookup is permitted under current NetworkMode");
         }
         allowed
     }

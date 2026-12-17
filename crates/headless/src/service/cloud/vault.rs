@@ -15,7 +15,6 @@ use orbist_mobile::outbox::{Authority, Challenge, Grants, Outbox};
 use orbist_protocol::cloud::{
     Category, ConflictResolution, ConflictView, Side, SyncConflicts, UnlockMethod, UnlockRequest,
 };
-use zeroize::Zeroizing;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -24,6 +23,7 @@ use std::{
     io::{self, Write},
     path::{Path, PathBuf},
 };
+use zeroize::Zeroizing;
 
 pub(super) const DIR: &str = "personal-cloud";
 const WORKSPACE: &str = "personal-cloud";
@@ -50,6 +50,7 @@ pub struct LockedWorkspace {
     pub sealed: Vec<u8>,
     pub destination: Id,
     pub restore_path: PathBuf,
+    pub isolated: bool,
 }
 
 pub struct KitConsent {
@@ -415,139 +416,178 @@ impl Runtime {
         view: &mut CloudView,
         request: &UnlockRequest,
     ) -> Result<Reply> {
-        orbist_trace::skip!("Unlocks a discovered workspace without tracing recovery material");
+        orbist_trace::skip!("Dispatches workspace unlock without tracing recovery material");
         match &request.method {
             UnlockMethod::AccountKit(raw) => {
-                let bytes = Self::decode_kit(raw)?;
-                let proof = PrivateKey::from_vault(&bytes[..])
-                    .map_err(|_| "Invalid recovery kit")?;
-                if request.workspace == Id::default() {
-                    let locked = std::mem::take(&mut view.identity.locked);
-                    if locked.is_empty() {
-                        return Err("No locked workspaces to unlock");
-                    }
-                    let mut unlocked_any = false;
-                    let mut still_locked = Vec::new();
-                    for ws in locked {
-                        if self.try_unlock_with_key(ws, &proof).is_ok() {
-                            if !view.unlocked_workspaces.contains(&ws) {
-                                view.unlocked_workspaces.push(ws);
-                            }
-                            unlocked_any = true;
-                        } else {
-                            still_locked.push(ws);
-                        }
-                    }
-                    view.identity.locked = still_locked;
-                    if !unlocked_any {
-                        return Err("Recovery kit did not match any locked workspace");
-                    }
-                    orbist_trace::event!(
-                        "cloud.workspaces_unlocked",
-                        "unlocked": view.unlocked_workspaces.len(),
-                        "remaining": view.identity.locked.len()
-                    );
-                    return Ok(Reply::Identity(view.identity.clone()));
-                }
-                if !view.identity.locked.contains(&request.workspace) {
-                    return Err("Workspace is not locked");
-                }
-                self.try_unlock_with_key(request.workspace, &proof)?;
-                view.identity.locked.retain(|id| *id != request.workspace);
-                if !view.unlocked_workspaces.contains(&request.workspace) {
-                    view.unlocked_workspaces.push(request.workspace);
-                }
-                orbist_trace::event!(
-                    "cloud.workspace_unlocked",
-                    "workspace": request.workspace.get(),
-                    "method": "account_kit"
-                );
-                Ok(Reply::Identity(view.identity.clone()))
+                self.unlock_with_account_kit(view, request.workspace, raw)
             }
             UnlockMethod::WorkspaceKit(raw) => {
-                if !view.identity.locked.contains(&request.workspace) {
-                    return Err("Workspace is not locked");
-                }
-                let bytes = Self::decode_kit(raw)?;
-                let proof = PrivateKey::from_vault(&bytes[..])
-                    .map_err(|_| "Invalid recovery kit")?;
-                self.try_unlock_with_key(request.workspace, &proof)?;
-                view.identity.locked.retain(|id| *id != request.workspace);
-                if !view.unlocked_workspaces.contains(&request.workspace) {
-                    view.unlocked_workspaces.push(request.workspace);
-                }
-                orbist_trace::event!(
-                    "cloud.workspace_unlocked",
-                    "workspace": request.workspace.get(),
-                    "method": "workspace_kit"
-                );
-                Ok(Reply::Identity(view.identity.clone()))
+                self.unlock_with_workspace_kit(view, request.workspace, raw)
             }
             UnlockMethod::DeviceApproval(approval) => {
-                if !view.identity.locked.contains(&request.workspace) {
-                    return Err("Workspace is not locked");
-                }
-                let (device, challenge) = self
-                    .challenges
-                    .get(&approval.challenge)
-                    .ok_or("Recheck the paired device and current grants")?;
-                if *device != approval.device {
-                    return Err("Recheck the paired device and current grants");
-                }
-                let (authority, _) = self
-                    .mobile
-                    .as_mut()
-                    .ok_or("Recheck the paired device and current grants")?;
-                let member = self
-                    .members
-                    .iter()
-                    .find(|m| m.id == approval.device)
-                    .ok_or("Device is not trusted")?;
-                let now = crate::view::millis() / 1000;
-                let challenge = challenge.clone();
-                authority
-                    .approve(&member.name, &challenge, true, now)
-                    .map_err(|_| "Device approval expired or unauthorized")?;
-                if let Some(vault) = &self.vault {
-                    let _ = vault.save_authority(authority);
-                }
-                self.challenges.remove(&approval.challenge);
-                if let Some(vault) = &self.vault {
-                    let _ = vault.save_challenges(&self.challenges);
-                }
-                if let Some(locked) = self.locked_workspaces.get(&request.workspace)
-                    && let Some(vault) = &self.vault
-                    && let Ok(device_key) = vault.device()
-                    && let Ok(copy) = Confirmed::verified(
-                        locked.pin,
-                        &device_key,
-                        locked.revision,
-                        locked.confirmed_at,
-                        &locked.sealed,
-                    )
-                    && let Ok(unlocked) = Unlocked::guarded(
-                        locked.pin,
-                        device_key,
-                        copy,
-                        locked.destination,
-                        locked.restore_path.clone(),
-                        vault.marks().map_err(|_| "Cannot open high-water mark")?,
-                    )
-                {
-                    self.unlocked_recoveries.insert(request.workspace, unlocked);
-                }
-                view.identity.locked.retain(|id| *id != request.workspace);
-                if !view.unlocked_workspaces.contains(&request.workspace) {
-                    view.unlocked_workspaces.push(request.workspace);
-                }
-                orbist_trace::event!(
-                    "cloud.workspace_unlocked",
-                    "workspace": request.workspace.get(),
-                    "method": "device_approval"
-                );
-                Ok(Reply::Identity(view.identity.clone()))
+                self.unlock_with_device_approval(view, request.workspace, approval)
             }
         }
+    }
+
+    fn unlock_with_account_kit(
+        &mut self,
+        view: &mut CloudView,
+        workspace: Id,
+        raw: &str,
+    ) -> Result<Reply> {
+        orbist_trace::skip!("Unlocks account-scoped workspaces without tracing recovery material");
+        let bytes = Self::decode_kit(raw)?;
+        let proof = PrivateKey::from_vault(&bytes[..]).map_err(|_| "Invalid recovery kit")?;
+        if workspace == Id::default() {
+            let locked = std::mem::take(&mut view.identity.locked);
+            if locked.is_empty() {
+                return Err("No locked workspaces to unlock");
+            }
+            let mut unlocked_any = false;
+            let mut still_locked = Vec::new();
+            for ws in locked {
+                let is_isolated = self
+                    .locked_workspaces
+                    .get(&ws)
+                    .is_some_and(|entry| entry.isolated);
+                if !is_isolated && self.try_unlock_with_key(ws, &proof).is_ok() {
+                    if !view.unlocked_workspaces.contains(&ws) {
+                        view.unlocked_workspaces.push(ws);
+                    }
+                    unlocked_any = true;
+                } else {
+                    still_locked.push(ws);
+                }
+            }
+            view.identity.locked = still_locked;
+            if !unlocked_any {
+                return Err("Recovery kit did not match any locked workspace");
+            }
+            orbist_trace::event!(
+                "cloud.workspaces_unlocked",
+                "unlocked": view.unlocked_workspaces.len(),
+                "remaining": view.identity.locked.len()
+            );
+            return Ok(Reply::Identity(view.identity.clone()));
+        }
+        if !view.identity.locked.contains(&workspace) {
+            return Err("Workspace is not locked");
+        }
+        if self
+            .locked_workspaces
+            .get(&workspace)
+            .is_some_and(|entry| entry.isolated)
+        {
+            return Err("Isolated workspace requires its own workspace recovery kit");
+        }
+        self.try_unlock_with_key(workspace, &proof)?;
+        view.identity.locked.retain(|id| *id != workspace);
+        if !view.unlocked_workspaces.contains(&workspace) {
+            view.unlocked_workspaces.push(workspace);
+        }
+        orbist_trace::event!(
+            "cloud.workspace_unlocked",
+            "workspace": workspace.get(),
+            "method": "account_kit"
+        );
+        Ok(Reply::Identity(view.identity.clone()))
+    }
+
+    fn unlock_with_workspace_kit(
+        &mut self,
+        view: &mut CloudView,
+        workspace: Id,
+        raw: &str,
+    ) -> Result<Reply> {
+        orbist_trace::skip!("Unlocks one workspace with its kit without tracing recovery material");
+        if !view.identity.locked.contains(&workspace) {
+            return Err("Workspace is not locked");
+        }
+        let bytes = Self::decode_kit(raw)?;
+        let proof = PrivateKey::from_vault(&bytes[..]).map_err(|_| "Invalid recovery kit")?;
+        self.try_unlock_with_key(workspace, &proof)?;
+        view.identity.locked.retain(|id| *id != workspace);
+        if !view.unlocked_workspaces.contains(&workspace) {
+            view.unlocked_workspaces.push(workspace);
+        }
+        orbist_trace::event!(
+            "cloud.workspace_unlocked",
+            "workspace": workspace.get(),
+            "method": "workspace_kit"
+        );
+        Ok(Reply::Identity(view.identity.clone()))
+    }
+
+    fn unlock_with_device_approval(
+        &mut self,
+        view: &mut CloudView,
+        workspace: Id,
+        approval: &orbist_protocol::cloud::DeviceApproval,
+    ) -> Result<Reply> {
+        orbist_trace::skip!("Unlocks a workspace via trusted device approval");
+        if !view.identity.locked.contains(&workspace) {
+            return Err("Workspace is not locked");
+        }
+        let (device, challenge) = self
+            .challenges
+            .get(&approval.challenge)
+            .ok_or("Recheck the paired device and current grants")?;
+        if *device != approval.device {
+            return Err("Recheck the paired device and current grants");
+        }
+        let (authority, _) = self
+            .mobile
+            .as_mut()
+            .ok_or("Recheck the paired device and current grants")?;
+        let member = self
+            .members
+            .iter()
+            .find(|m| m.id == approval.device)
+            .ok_or("Device is not trusted")?;
+        let now = crate::view::millis() / 1000;
+        let challenge = challenge.clone();
+        authority
+            .approve(&member.name, &challenge, true, now)
+            .map_err(|_| "Device approval expired or unauthorized")?;
+        if let Some(vault) = &self.vault {
+            vault.save_authority(authority).ok();
+        }
+        self.challenges.remove(&approval.challenge);
+        if let Some(vault) = &self.vault {
+            vault.save_challenges(&self.challenges).ok();
+        }
+        if let Some(locked) = self.locked_workspaces.get(&workspace)
+            && let Some(vault) = &self.vault
+            && let Ok(device_key) = vault.device()
+            && let Ok(copy) = Confirmed::verified(
+                locked.pin,
+                &device_key,
+                locked.revision,
+                locked.confirmed_at,
+                &locked.sealed,
+            )
+            && let Ok(unlocked) = Unlocked::guarded(
+                locked.pin,
+                device_key,
+                copy,
+                locked.destination,
+                locked.restore_path.clone(),
+                vault.marks().map_err(|_| "Cannot open high-water mark")?,
+            )
+        {
+            self.unlocked_recoveries.insert(workspace, unlocked);
+        }
+        view.identity.locked.retain(|id| *id != workspace);
+        if !view.unlocked_workspaces.contains(&workspace) {
+            view.unlocked_workspaces.push(workspace);
+        }
+        orbist_trace::event!(
+            "cloud.workspace_unlocked",
+            "workspace": workspace.get(),
+            "method": "device_approval"
+        );
+        Ok(Reply::Identity(view.identity.clone()))
     }
 
     fn try_unlock_with_key(&mut self, workspace: Id, proof: &PrivateKey) -> Result<()> {
@@ -564,8 +604,8 @@ impl Runtime {
             &locked.sealed,
         )
         .map_err(|_| "Recovery kit did not match this workspace")?;
-        let copy_proof = PrivateKey::from_vault(&proof.offline_kit()[..])
-            .map_err(|_| "Invalid recovery kit")?;
+        let copy_proof =
+            PrivateKey::from_vault(&proof.offline_kit()[..]).map_err(|_| "Invalid recovery kit")?;
         let unlocked = if let Some(vault) = &self.vault {
             Unlocked::guarded(
                 locked.pin,
@@ -622,22 +662,13 @@ impl Runtime {
                 Category::Preferences,
                 json!({"name":"personal-cloud","enabled":true}),
             ),
-            (
-                Category::Tools,
-                json!({"name":"tools","enabled":true}),
-            ),
+            (Category::Tools, json!({"name":"tools","enabled":true})),
             (
                 Category::Instructions,
                 json!({"name":"instructions","enabled":true}),
             ),
-            (
-                Category::Skills,
-                json!({"name":"skills","enabled":true}),
-            ),
-            (
-                Category::Mcp,
-                json!({"name":"mcp","enabled":true}),
-            ),
+            (Category::Skills, json!({"name":"skills","enabled":true})),
+            (Category::Mcp, json!({"name":"mcp","enabled":true})),
             (
                 Category::Projects,
                 json!({"name":"projects","enabled":true}),
@@ -650,14 +681,8 @@ impl Runtime {
                 Category::History,
                 json!({"name":"history","summary":"synced","time":1}),
             ),
-            (
-                Category::Checkpoints,
-                json!({"objective":"workspace-sync"}),
-            ),
-            (
-                Category::Usage,
-                json!({"name":"usage","tokens":0}),
-            ),
+            (Category::Checkpoints, json!({"objective":"workspace-sync"})),
+            (Category::Usage, json!({"name":"usage","tokens":0})),
         ];
         if let Some(issuer) = view.identity.issuer {
             let name = format!("{issuer:?}").to_lowercase();
@@ -736,7 +761,9 @@ impl Runtime {
             Err(_) => Err(Reason::Full(orbist_cloud::Resource::Storage)),
         };
         if result.is_ok() {
-            let _ = store.retain_verified(view.sync.policy.retention as usize);
+            store
+                .retain_verified(view.sync.policy.retention as usize)
+                .ok();
         }
         if let Ok(reserved) = reserved {
             super::account::settle_copy(ledger, store, reserved, result.is_ok());
@@ -803,7 +830,10 @@ impl Runtime {
         const STALE: &str = "Review the current conflicts and choose again";
         let now = crate::view::millis() / 1000;
         if view.sync.destination.kind != ProviderKind::Local
-            && view.network.send(view.sync.destination.kind, || Ok(())).is_err()
+            && view
+                .network
+                .send(view.sync.destination.kind, || Ok(()))
+                .is_err()
         {
             orbist_trace::event!(
                 "network.blocked",
@@ -856,7 +886,9 @@ impl Runtime {
             .map_err(|_| STALE)?;
         let result = sync.retry(keys, provider, store, now);
         if result.is_ok() {
-            let _ = store.retain_verified(view.sync.policy.retention as usize);
+            store
+                .retain_verified(view.sync.policy.retention as usize)
+                .ok();
         }
         self.settle_sync(view, result)
     }

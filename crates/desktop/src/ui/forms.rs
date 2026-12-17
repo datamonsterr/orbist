@@ -22,6 +22,7 @@ pub struct Forms {
 
 impl Forms {
     pub fn new(window: &mut Window, cx: &mut Context<Shell>) -> Self {
+        orbist_trace::skip!("Initializes empty UI input fields without recording user text");
         let mut input = |hint: &'static str, masked: bool| {
             cx.new(|cx| InputState::new(window, cx).masked(masked).placeholder(hint))
         };

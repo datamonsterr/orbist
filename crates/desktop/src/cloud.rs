@@ -170,6 +170,7 @@ impl State {
     }
 
     fn navigate(&mut self, action: &Action) -> bool {
+        orbist_trace::skip!("Pure local UI navigation state transition");
         match action {
             Action::Cancel => {
                 *self = Self::default();
@@ -272,19 +273,89 @@ impl State {
                 })
             }
             Action::Retry => LocalRequest::RetrySync(Change::new(&view, view.sync.destination)),
-            Action::ToggleCategory(category) => {
-                if view.sync.stalled == Some(Reason::Conflict)
-                    || self
-                        .conflicts
-                        .as_ref()
-                        .is_some_and(|c| !c.conflicts.is_empty())
-                {
-                    self.message = Some(tr!(
-                        "Resolve sync conflicts before changing sync settings."
-                    ));
+            Action::ToggleCategory(_) | Action::SetRetention(_) | Action::ToggleSecret(_) => {
+                let Some(req) = self.policy_request(action, &view) else {
                     return;
-                }
-                let mut policy = view.sync.policy.clone();
+                };
+                req
+            }
+            Action::LoadConflicts | Action::ApplyConflicts => {
+                let Some(req) = self.conflict_request(action, &view) else {
+                    return;
+                };
+                req
+            }
+            Action::RequestKit
+            | Action::ExportKit
+            | Action::RetireKit
+            | Action::UnlockWithKit { .. }
+            | Action::UnlockWithDevice { .. } => {
+                let Some(req) = self.kit_or_unlock_request(action, &view) else {
+                    return;
+                };
+                req
+            }
+            Action::Recover | Action::Confirm => {
+                let Some(req) = self.restore_request(action, &view) else {
+                    return;
+                };
+                req
+            }
+            _ => return,
+        };
+        self.receive(request, &view, sources);
+    }
+
+    fn restore_request(&mut self, action: &Action, view: &CloudView) -> Option<LocalRequest> {
+        orbist_trace::skip!("Builds restore preview or confirmation request without secret data");
+        match action {
+            Action::Recover => {
+                let Some(proof) = view.proof else {
+                    self.message = Some(tr!(
+                        "Approve on a trusted device or unlock your recovery kit first."
+                    ));
+                    return None;
+                };
+                let copy = view
+                    .sync
+                    .last
+                    .and_then(|(revision, _)| Id::new(revision).ok())?;
+                Some(LocalRequest::PreviewRestore(Change::new(
+                    view,
+                    RestoreRequest { copy, proof },
+                )))
+            }
+            Action::Confirm => {
+                let preview = self.preview.take()?;
+                Some(LocalRequest::ConfirmRestore(Change {
+                    version: preview.version,
+                    workspace: preview.workspace,
+                    expected: preview.expected,
+                    value: preview.value.id,
+                }))
+            }
+            _ => None,
+        }
+    }
+
+    fn has_conflicts(&self, view: &CloudView) -> bool {
+        orbist_trace::skip!("Pure conflict hold check on current cloud view");
+        view.sync.stalled == Some(Reason::Conflict)
+            || self
+                .conflicts
+                .as_ref()
+                .is_some_and(|c| !c.conflicts.is_empty())
+    }
+
+    fn policy_request(&mut self, action: &Action, view: &CloudView) -> Option<LocalRequest> {
+        orbist_trace::skip!("Builds SetSync request; the service traces policy transitions");
+        if self.has_conflicts(view) {
+            self.message = Some(tr!("Resolve sync conflicts before changing sync settings."));
+            return None;
+        }
+        let mut policy = view.sync.policy.clone();
+        match action {
+            Action::ToggleCategory(category) => {
                 if *category == Category::RawEdits {
                     policy.edits = if policy.edits.is_some() {
                         None
@@ -294,52 +365,31 @@ impl State {
                 } else if !policy.excluded.remove(category) {
                     policy.excluded.insert(*category);
                 }
-                LocalRequest::SetSync(Change::new(&view, policy))
             }
             Action::SetRetention(retention) => {
-                if view.sync.stalled == Some(Reason::Conflict)
-                    || self
-                        .conflicts
-                        .as_ref()
-                        .is_some_and(|c| !c.conflicts.is_empty())
-                {
-                    self.message = Some(tr!(
-                        "Resolve sync conflicts before changing sync settings."
-                    ));
-                    return;
-                }
-                let mut policy = view.sync.policy.clone();
                 policy.retention = *retention;
-                LocalRequest::SetSync(Change::new(&view, policy))
             }
             Action::ToggleSecret(recipient) => {
-                if view.sync.stalled == Some(Reason::Conflict)
-                    || self
-                        .conflicts
-                        .as_ref()
-                        .is_some_and(|c| !c.conflicts.is_empty())
-                {
-                    self.message = Some(tr!(
-                        "Resolve sync conflicts before changing sync settings."
-                    ));
-                    return;
-                }
-                let mut policy = view.sync.policy.clone();
                 policy.secrets = *recipient;
-                LocalRequest::SetSync(Change::new(&view, policy))
             }
-            Action::LoadConflicts => LocalRequest::SyncConflicts(view.workspace),
+            _ => return None,
+        }
+        Some(LocalRequest::SetSync(Change::new(view, policy)))
+    }
+
+    fn conflict_request(&mut self, action: &Action, view: &CloudView) -> Option<LocalRequest> {
+        orbist_trace::skip!("Builds conflict load or resolve request without exposing values");
+        match action {
+            Action::LoadConflicts => Some(LocalRequest::SyncConflicts(view.workspace)),
             Action::ApplyConflicts => {
-                let Some(conflicts) = &self.conflicts else {
-                    return;
-                };
+                let conflicts = self.conflicts.as_ref()?;
                 if !conflicts
                     .conflicts
                     .iter()
                     .all(|c| self.choices.contains_key(&(c.category, c.field.clone())))
                 {
                     self.message = Some(tr!("Choose a side for every conflict."));
-                    return;
+                    return None;
                 }
                 let choices = conflicts
                     .conflicts
@@ -354,32 +404,40 @@ impl State {
                             })
                     })
                     .collect();
-                LocalRequest::ResolveConflicts(Change::new(&view, ConflictResolution { choices }))
+                Some(LocalRequest::ResolveConflicts(Change::new(
+                    view,
+                    ConflictResolution { choices },
+                )))
             }
-            Action::RequestKit => LocalRequest::RequestKitExport(view.workspace),
+            _ => None,
+        }
+    }
+
+    fn kit_or_unlock_request(&mut self, action: &Action, view: &CloudView) -> Option<LocalRequest> {
+        orbist_trace::skip!("Builds kit export or unlock request without tracing secret material");
+        match action {
+            Action::RequestKit => Some(LocalRequest::RequestKitExport(view.workspace)),
             Action::ExportKit => {
-                let Some(request) = self.kit_request else {
-                    return;
-                };
+                let request = self.kit_request?;
                 if !self.kit_consent {
                     self.message = Some(tr!("Confirm offline storage before exporting your kit."));
-                    return;
+                    return None;
                 }
-                LocalRequest::ExportAccountKit(Change::new(
-                    &view,
+                Some(LocalRequest::ExportAccountKit(Change::new(
+                    view,
                     KitExport {
                         request,
                         kept_offline: self.kit_consent,
                     },
-                ))
+                )))
             }
-            Action::RetireKit => LocalRequest::RetireAccountKit(Change::new(&view, true)),
+            Action::RetireKit => Some(LocalRequest::RetireAccountKit(Change::new(view, true))),
             Action::UnlockWithKit {
                 workspace,
                 kit,
                 isolated,
-            } => LocalRequest::UnlockWorkspace(Change::new(
-                &view,
+            } => Some(LocalRequest::UnlockWorkspace(Change::new(
+                view,
                 UnlockRequest {
                     workspace: *workspace,
                     method: if *isolated {
@@ -388,53 +446,23 @@ impl State {
                         UnlockMethod::AccountKit(kit.trim().to_owned())
                     },
                 },
-            )),
+            ))),
             Action::UnlockWithDevice {
                 workspace,
                 device,
                 challenge,
-            } => LocalRequest::UnlockWorkspace(Change::new(
-                &view,
+            } => Some(LocalRequest::UnlockWorkspace(Change::new(
+                view,
                 UnlockRequest {
                     workspace: *workspace,
-                    method: UnlockMethod::DeviceApproval(
-                        orbist_protocol::cloud::DeviceApproval {
-                            device: *device,
-                            challenge: *challenge,
-                        },
-                    ),
+                    method: UnlockMethod::DeviceApproval(orbist_protocol::cloud::DeviceApproval {
+                        device: *device,
+                        challenge: *challenge,
+                    }),
                 },
-            )),
-            Action::Recover => {
-                let Some(proof) = view.proof else {
-                    self.message = Some(tr!(
-                        "Approve on a trusted device or unlock your recovery kit first."
-                    ));
-                    return;
-                };
-                let Some(copy) = view
-                    .sync
-                    .last
-                    .and_then(|(revision, _)| Id::new(revision).ok())
-                else {
-                    return;
-                };
-                LocalRequest::PreviewRestore(Change::new(&view, RestoreRequest { copy, proof }))
-            }
-            Action::Confirm => {
-                let Some(preview) = self.preview.take() else {
-                    return;
-                };
-                LocalRequest::ConfirmRestore(Change {
-                    version: preview.version,
-                    workspace: preview.workspace,
-                    expected: preview.expected,
-                    value: preview.value.id,
-                })
-            }
-            _ => return,
-        };
-        self.receive(request, &view, sources);
+            ))),
+            _ => None,
+        }
     }
 }
 

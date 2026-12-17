@@ -909,44 +909,14 @@ impl Service {
             }
             LocalRequest::RefreshQuota => self.refresh_quota(home),
             LocalRequest::StartAccountSignIn { provider, device } => {
-                if !self.cloud.network_gate.allows_network() {
-                    orbist_trace::event!(
-                        "network.blocked",
-                        "surface": "sign_in",
-                        "mode": "offline"
-                    );
-                    refused(&"Network access is disabled in offline mode")
-                } else {
-                    let wake = self.sign_in_wake();
-                    self.sign_ins
-                        .start(home, &self.data, &self.programs, &provider, device, wake)
-                        .map_or_else(
-                            |error| refused(&error),
-                            |session| LocalReply::Output(json!({ "session": session })),
-                        )
-                }
+                self.start_account_sign_in(home, &provider, device)
             }
             LocalRequest::AccountSignInCode { session, code } => {
                 done(self.sign_ins.code(&session, &code))
             }
             LocalRequest::CancelAccountSignIn { session } => done(self.sign_ins.cancel(&session)),
             LocalRequest::StartForgeSignIn { forge, existing } => {
-                if !self.cloud.network_gate.allows_network() {
-                    orbist_trace::event!(
-                        "network.blocked",
-                        "surface": "sign_in",
-                        "mode": "offline"
-                    );
-                    refused(&"Network access is disabled in offline mode")
-                } else {
-                    let wake = self.sign_in_wake();
-                    self.forges
-                        .start(home, &self.data, &self.programs, &forge, existing, wake)
-                        .map_or_else(
-                            |error| refused(&error),
-                            |session| LocalReply::Output(json!({ "session": session })),
-                        )
-                }
+                self.start_forge_sign_in(home, &forge, existing)
             }
             LocalRequest::CancelForgeSignIn { session } => done(self.forges.cancel(&session)),
             LocalRequest::DisconnectForge { forge } => {
@@ -960,6 +930,62 @@ impl Service {
                 |view| LocalReply::View(Box::new(view)),
             ),
             request => settings::answer(home, &self.data, request),
+        }
+    }
+
+    fn start_account_sign_in(
+        &mut self,
+        home: &mut Coordinator,
+        provider: &str,
+        device: bool,
+    ) -> LocalReply {
+        if self.cloud.network_gate.allows_network() {
+            orbist_trace::skip!("Account sign-in start is permitted under current NetworkMode");
+            let reports = self.reports.clone();
+            let wake: crate::account_sign_in::Wake = Arc::new(move || {
+                reports.send(Report::SignIn).ok();
+            });
+            self.sign_ins
+                .start(home, &self.data, &self.programs, provider, device, wake)
+                .map_or_else(
+                    |error| refused(&error),
+                    |session| LocalReply::Output(json!({ "session": session })),
+                )
+        } else {
+            orbist_trace::event!(
+                "network.blocked",
+                "surface": "sign_in",
+                "mode": "offline"
+            );
+            refused(&"Network access is disabled in offline mode")
+        }
+    }
+
+    fn start_forge_sign_in(
+        &mut self,
+        home: &mut Coordinator,
+        forge: &str,
+        existing: bool,
+    ) -> LocalReply {
+        if self.cloud.network_gate.allows_network() {
+            orbist_trace::skip!("Forge sign-in start is permitted under current NetworkMode");
+            let reports = self.reports.clone();
+            let wake: crate::account_sign_in::Wake = Arc::new(move || {
+                reports.send(Report::SignIn).ok();
+            });
+            self.forges
+                .start(home, &self.data, &self.programs, forge, existing, wake)
+                .map_or_else(
+                    |error| refused(&error),
+                    |session| LocalReply::Output(json!({ "session": session })),
+                )
+        } else {
+            orbist_trace::event!(
+                "network.blocked",
+                "surface": "sign_in",
+                "mode": "offline"
+            );
+            refused(&"Network access is disabled in offline mode")
         }
     }
 

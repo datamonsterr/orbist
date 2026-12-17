@@ -1066,14 +1066,10 @@ fn kit_export_requires_consent_fires_once_per_request_and_never_hits_the_journal
     ));
 
     let journal = home.records(Scope::Engine).unwrap();
-    assert!(
-        !serde_json::to_string(&journal)
-            .unwrap()
-            .contains(&kit_text)
-    );
+    assert!(!serde_json::to_string(&journal).unwrap().contains(&kit_text));
 
-    let retire =
-        LocalRequest::RetireAccountKit(Change::new(&current(&service), true)).keyed("retire".into());
+    let retire = LocalRequest::RetireAccountKit(Change::new(&current(&service), true))
+        .keyed("retire".into());
     assert_eq!(call(&mut home, &mut service, retire), Reply::Done);
     assert!(!current(&service).kit_available);
 }
@@ -1082,54 +1078,6 @@ fn kit_export_requires_consent_fires_once_per_request_and_never_hits_the_journal
 #[allow(clippy::too_many_lines)]
 fn new_computer_unlocks_account_workspace_while_isolated_stays_locked() {
     use orbist_protocol::cloud::{KitExport, UnlockMethod, UnlockRequest};
-
-    let folder = tempfile::tempdir().unwrap();
-    let mut runtime = Runtime::open(folder.path()).unwrap();
-
-    let default_ws = Id::new(2).unwrap();
-    let isolated_ws = Id::new(3).unwrap();
-    let isolated_key = PrivateKey::generate();
-    let isolated_kit = Runtime::encode_kit(&isolated_key.offline_kit());
-
-    let account_req = runtime.request_kit_export().unwrap();
-    let account_secret = runtime
-        .export_account_kit(
-            account_req,
-            &super::vault::KitConsent { kept_offline: true },
-        )
-        .unwrap();
-    let account_key = PrivateKey::from_vault(&account_secret[..]).unwrap();
-    let account_kit = Runtime::encode_kit(&account_secret);
-
-    let make_locked = |ws: Id, owner_key: &PrivateKey, name: &str| {
-        let custody = cloud::Custody::new(ws, owner_key.public());
-        let mut sync = orbist_engine::personal_cloud::Sync::new(Destination::default(), ws);
-        let scrub = orbist_engine::execution::Scrubber::new([]).unwrap();
-        sync.stage(
-            &custody,
-            Id::new(10).unwrap(),
-            &[(Category::Preferences, json!({"workspace": name}))],
-            &scrub,
-        )
-        .unwrap();
-        super::LockedWorkspace {
-            pin: custody.pin(),
-            revision: 1,
-            confirmed_at: 42,
-            sealed: sync.pending_bytes().unwrap().to_vec(),
-            destination: Destination::default().instance,
-            restore_path: folder.path().join(format!("restore-{name}")),
-        }
-    };
-
-    runtime.locked_workspaces.insert(
-        default_ws,
-        make_locked(default_ws, &account_key, "default-ws"),
-    );
-    runtime.locked_workspaces.insert(
-        isolated_ws,
-        make_locked(isolated_ws, &isolated_key, "isolated-ws"),
-    );
 
     struct DiscoveryLogin(Vec<Id>);
     impl cloud::OidcClient for DiscoveryLogin {
@@ -1152,6 +1100,56 @@ fn new_computer_unlocks_account_workspace_while_isolated_stays_locked() {
             Ok(self.0.clone())
         }
     }
+
+    let folder = tempfile::tempdir().unwrap();
+    let mut runtime = Runtime::open(folder.path()).unwrap();
+
+    let default_ws = Id::new(2).unwrap();
+    let isolated_ws = Id::new(3).unwrap();
+    let isolated_key = PrivateKey::generate();
+    let isolated_kit = Runtime::encode_kit(&isolated_key.offline_kit());
+
+    let account_req = runtime.request_kit_export().unwrap();
+    let account_secret = runtime
+        .export_account_kit(
+            account_req,
+            &super::vault::KitConsent { kept_offline: true },
+        )
+        .unwrap();
+    let account_key = PrivateKey::from_vault(&account_secret[..]).unwrap();
+    let account_kit = Runtime::encode_kit(&account_secret);
+
+    let make_locked = |ws: Id, owner_key: &PrivateKey, name: &str, isolated: bool| {
+        let custody = cloud::Custody::new(ws, owner_key.public());
+        let mut sync = orbist_engine::personal_cloud::Sync::new(Destination::default(), ws);
+        let scrub = orbist_engine::execution::Scrubber::new([]).unwrap();
+        sync.stage(
+            &custody,
+            Id::new(10).unwrap(),
+            &[(Category::Preferences, json!({"workspace": name}))],
+            &scrub,
+        )
+        .unwrap();
+        super::LockedWorkspace {
+            pin: custody.pin(),
+            revision: 1,
+            confirmed_at: 42,
+            sealed: sync.pending_bytes().unwrap().to_vec(),
+            destination: Destination::default().instance,
+            restore_path: folder.path().join(format!("restore-{name}")),
+            isolated,
+        }
+    };
+
+    runtime.locked_workspaces.insert(
+        default_ws,
+        make_locked(default_ws, &account_key, "default-ws", false),
+    );
+    runtime.locked_workspaces.insert(
+        isolated_ws,
+        make_locked(isolated_ws, &isolated_key, "isolated-ws", true),
+    );
+
     runtime.login = Some(Box::new(DiscoveryLogin(vec![default_ws, isolated_ws])));
     let laptop = Id::new(4).unwrap();
     let (challenge, _, _) = offer(&mut runtime, laptop, "laptop", WRITER);
@@ -1164,8 +1162,8 @@ fn new_computer_unlocks_account_workspace_while_isolated_stays_locked() {
     ));
     let (mut home, mut service) = open_with(folder.path(), runtime);
 
-    let sign_in =
-        LocalRequest::SignIn(Change::new(&current(&service), SignInChoice::Google)).keyed("si".into());
+    let sign_in = LocalRequest::SignIn(Change::new(&current(&service), SignInChoice::Google))
+        .keyed("si".into());
     let Reply::Identity(identity) = call(&mut home, &mut service, sign_in) else {
         panic!("expected Identity");
     };
@@ -1209,7 +1207,7 @@ fn new_computer_unlocks_account_workspace_while_isolated_stays_locked() {
     let Reply::Identity(after_iso) = call(&mut home, &mut service, unlock_isolated) else {
         panic!("expected Identity");
     };
-    assert!(after_iso.locked.is_empty());
+    assert_eq!(after_iso.locked, [] as [Id; 0]);
     assert_eq!(
         current(&service).unlocked_workspaces,
         [default_ws, isolated_ws]
@@ -1245,13 +1243,15 @@ fn new_computer_unlocks_account_workspace_while_isolated_stays_locked() {
             confirmed_at: 42,
             sealed: {
                 let c = cloud::Custody::new(third_ws, third_key.public());
-                let mut s = orbist_engine::personal_cloud::Sync::new(Destination::default(), third_ws);
+                let mut s =
+                    orbist_engine::personal_cloud::Sync::new(Destination::default(), third_ws);
                 let scrub = orbist_engine::execution::Scrubber::new([]).unwrap();
                 s.stage(&c, Id::new(11).unwrap(), &[], &scrub).unwrap();
                 s.pending_bytes().unwrap().to_vec()
             },
             destination: Destination::default().instance,
             restore_path: folder.path().join("restore-third"),
+            isolated: false,
         },
     );
     let _ = approve;
@@ -1338,10 +1338,7 @@ fn strict_offline_and_privacy_modes_block_expected_network_paths() {
     assert_eq!(service.network_gate().mode(), NetworkMode::Privacy);
     assert!(service.network_gate().allows_network());
     assert!(!service.network_gate().allows_orbist_service());
-    assert_eq!(
-        service.network_gate().allow_diagnostics(),
-        Err(Why::Denied)
-    );
+    assert_eq!(service.network_gate().allow_diagnostics(), Err(Why::Denied));
     assert!(
         service
             .network_gate()
@@ -1356,9 +1353,8 @@ fn strict_offline_and_privacy_modes_block_expected_network_paths() {
             .send(ProviderKind::OrbistManaged, || Ok::<(), Why>(())),
         Err(Why::Denied)
     );
-    let sign_in_priv =
-        LocalRequest::SignIn(Change::new(&current(&service), SignInChoice::GitHub))
-            .keyed("si-priv".into());
+    let sign_in_priv = LocalRequest::SignIn(Change::new(&current(&service), SignInChoice::GitHub))
+        .keyed("si-priv".into());
     assert!(matches!(
         call(&mut home, &mut service, sign_in_priv),
         Reply::Refused { .. }
@@ -1452,15 +1448,19 @@ fn strict_offline_and_privacy_modes_block_expected_network_paths() {
     ));
 
     let events: Vec<_> = std::iter::from_fn(|| trace.try_recv().ok()).collect();
-    assert!(events.iter().any(|row| {
-        row["event"] == "network.blocked" && row["fields"]["surface"] == "update"
-    }));
+    assert!(
+        events.iter().any(|row| {
+            row["event"] == "network.blocked" && row["fields"]["surface"] == "update"
+        })
+    );
     assert!(events.iter().any(|row| {
         row["event"] == "network.blocked" && row["fields"]["surface"] == "diagnostics"
     }));
-    assert!(events.iter().any(|row| {
-        row["event"] == "network.blocked" && row["fields"]["surface"] == "sign_in"
-    }));
+    assert!(
+        events.iter().any(|row| {
+            row["event"] == "network.blocked" && row["fields"]["surface"] == "sign_in"
+        })
+    );
 
     drop((home, service));
     let reopened = Runtime::open(folder.path()).unwrap();

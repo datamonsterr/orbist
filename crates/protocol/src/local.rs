@@ -680,6 +680,7 @@ impl LocalRequest {
     }
     #[must_use]
     pub fn is_cloud(&self) -> bool {
+        orbist_trace::skip!("Pure request classifier used for routing cloud operations");
         matches!(
             self,
             Self::CloudStatus(_)

@@ -24,6 +24,7 @@ struct Phones {
 
 impl Default for Phones {
     fn default() -> Self {
+        orbist_trace::skip!("Test harness default configuration for loopback phone gate");
         Self {
             eager: false,
             gate: Gate {

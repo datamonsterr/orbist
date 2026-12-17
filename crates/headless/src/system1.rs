@@ -583,16 +583,6 @@ impl Deliveries {
         Some(LocalReply::System1Hook(result))
     }
 
-    pub(crate) fn hook(
-        &mut self,
-        home: &mut Coordinator,
-        data: &Path,
-        event: &HookEvent,
-    ) -> LocalReply {
-        orbist_trace::skip!("Calls hook_with allowing network by default");
-        self.hook_with(home, data, event, true)
-    }
-
     pub(crate) fn hook_with(
         &mut self,
         home: &mut Coordinator,

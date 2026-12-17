@@ -30,10 +30,10 @@ pub(crate) mod oidc;
 mod production_tests;
 mod relay;
 mod vault;
-pub use vault::LockedWorkspace;
 use orbist_engine::inventory::{GitInventory, MachineAdapter, MachineScanner, SanitizedValue};
 use orbist_mobile::outbox::{Authority, Challenge, Outbox};
 use std::collections::BTreeMap;
+pub use vault::LockedWorkspace;
 mod migration;
 pub mod recovery;
 use orbist_engine::personal_cloud::Sync;
@@ -221,6 +221,7 @@ impl Caller {
 }
 
 fn effective(runtime: &Runtime, routes: &RouteChange) -> Vec<Effective> {
+    orbist_trace::skip!("Pure projection of effective capability routes and limits");
     Capability::ALL
         .into_iter()
         .zip(cloud::Capability::ALL)
@@ -230,13 +231,13 @@ fn effective(runtime: &Runtime, routes: &RouteChange) -> Vec<Effective> {
             let fallback = cloud::Service::new(destination);
             let service = runtime.provider(destination).map_or(&fallback, |p| &p.0);
             let offer = service.offer(kind);
-            let status = if destination.kind != ProviderKind::Local {
+            let status = if destination.kind == ProviderKind::Local {
+                offer.status
+            } else {
                 runtime
                     .network_gate
                     .mode()
                     .send(destination.kind, || offer.status)
-            } else {
-                offer.status
             };
             let held = runtime.managed_limits(destination);
             Effective {
@@ -392,13 +393,17 @@ impl Runtime {
     }
 
     pub(crate) fn read(&self, home: &mut Coordinator) -> Result<CloudView> {
+        orbist_trace::skip!("Reads persisted cloud view without exposing identity or kit secrets");
         let records = home
             .records(Scope::Engine)
             .map_err(|_| "Cannot read workspace")?;
         let mut view = load(&records)?;
         self.network_gate.set(view.network);
         view.proof = self.recovery.as_ref().map(recovery::Unlocked::proof);
-        view.kit_available = self.vault.as_ref().is_some_and(vault::Vault::has_account_kit);
+        view.kit_available = self
+            .vault
+            .as_ref()
+            .is_some_and(vault::Vault::has_account_kit);
         view.secret_recipients = self
             .members
             .iter()
@@ -460,6 +465,89 @@ impl Runtime {
             })
     }
 
+    fn dispatch_immediate(
+        &mut self,
+        home: &mut Coordinator,
+        view: &mut CloudView,
+        request: &Request,
+        caller: &Caller,
+    ) -> Option<Result<Reply>> {
+        orbist_trace::skip!("Handles non-journaled cloud reads and one-time kit exports");
+        match request {
+            Request::CloudStatus(workspace) if *workspace == view.workspace => {
+                if caller.role.is_some() {
+                    view.proof = None;
+                }
+                Some(Ok(Reply::Cloud(Box::new(view.clone()))))
+            }
+            Request::PlanCloud(change) => Some(
+                checked(view, change)
+                    .and_then(|routes| plan(self, view, routes).map(Reply::CloudPlan)),
+            ),
+            Request::RequestKitExport(workspace) if *workspace == view.workspace => Some(
+                self.request_kit_export()
+                    .map(|req| Reply::KitRequest(req.0)),
+            ),
+            Request::ExportAccountKit(change) => Some(self.handle_export_account_kit(view, change)),
+            Request::PreviewRestore(change) => Some(self.preview_restore(view, change)),
+            Request::SyncConflicts(workspace) if *workspace == view.workspace => {
+                Some(self.sync_conflicts(view))
+            }
+            Request::CloudStatus(_) | Request::SyncConflicts(_) | Request::RequestKitExport(_) => {
+                Some(Err("Workspace unavailable"))
+            }
+            Request::DeviceHealth(id) => Some(device(view, *id).cloned().map(Reply::Health)),
+            Request::DeviceHistory(query) => Some(history(home, view, query)),
+            _ => None,
+        }
+    }
+
+    fn handle_export_account_kit(
+        &mut self,
+        view: &CloudView,
+        change: &Change<orbist_protocol::cloud::KitExport>,
+    ) -> Result<Reply> {
+        orbist_trace::skip!("Exports the account recovery kit without tracing secret material");
+        let export = checked(view, change)?;
+        let kit = self.export_account_kit(
+            vault::KitRequest(export.request),
+            &vault::KitConsent {
+                kept_offline: export.kept_offline,
+            },
+        )?;
+        Ok(Reply::AccountKit(Self::encode_kit(&kit).to_string()))
+    }
+
+    fn preview_restore(
+        &mut self,
+        view: &CloudView,
+        change: &Change<RestoreRequest>,
+    ) -> Result<Reply> {
+        orbist_trace::skip!("Previews a verified restore without tracing recovery material");
+        if change.version != VERSION {
+            return Err("Update Orbist before changing cloud settings");
+        }
+        if change.expected != view.revision {
+            return Err("Settings changed. Review the current revision");
+        }
+        if change.workspace == view.workspace {
+            return self
+                .recovery
+                .as_mut()
+                .ok_or("Unlock a verified copy first")?
+                .preview(view, &change.value);
+        }
+        if view.unlocked_workspaces.contains(&change.workspace) {
+            let unlocked = self
+                .unlocked_recoveries
+                .get_mut(&change.workspace)
+                .ok_or("Unlock a verified copy first")?;
+            let stamp = unlocked.copy_stamp();
+            return unlocked.preview_for(change.workspace, Some(stamp), &change.value);
+        }
+        Err("Workspace unavailable")
+    }
+
     fn dispatch(
         &mut self,
         home: &mut Coordinator,
@@ -478,64 +566,8 @@ impl Runtime {
             Request::Keyed { key, request } => (Some(key), request.as_ref()),
             _ => (None, outer),
         };
-        match request {
-            Request::CloudStatus(workspace) if *workspace == view.workspace => {
-                if caller.role.is_some() {
-                    view.proof = None;
-                }
-                return Ok(Reply::Cloud(Box::new(view)));
-            }
-            Request::PlanCloud(change) => {
-                return plan(self, &view, checked(&view, change)?).map(Reply::CloudPlan);
-            }
-            Request::RequestKitExport(workspace) if *workspace == view.workspace => {
-                return self.request_kit_export().map(|req| Reply::KitRequest(req.0));
-            }
-            Request::ExportAccountKit(change) => {
-                let export = checked(&view, change)?;
-                let kit = self.export_account_kit(
-                    vault::KitRequest(export.request),
-                    &vault::KitConsent {
-                        kept_offline: export.kept_offline,
-                    },
-                )?;
-                return Ok(Reply::AccountKit(Self::encode_kit(&kit).to_string()));
-            }
-            Request::PreviewRestore(change) => {
-                if change.version != VERSION {
-                    return Err("Update Orbist before changing cloud settings");
-                }
-                if change.expected != view.revision {
-                    return Err("Settings changed. Review the current revision");
-                }
-                if change.workspace == view.workspace {
-                    return self
-                        .recovery
-                        .as_mut()
-                        .ok_or("Unlock a verified copy first")?
-                        .preview(&view, &change.value);
-                }
-                if view.unlocked_workspaces.contains(&change.workspace) {
-                    let unlocked = self
-                        .unlocked_recoveries
-                        .get_mut(&change.workspace)
-                        .ok_or("Unlock a verified copy first")?;
-                    let stamp = unlocked.copy_stamp();
-                    return unlocked.preview_for(change.workspace, Some(stamp), &change.value);
-                }
-                return Err("Workspace unavailable");
-            }
-            Request::SyncConflicts(workspace) if *workspace == view.workspace => {
-                return self.sync_conflicts(&view);
-            }
-            Request::CloudStatus(_)
-            | Request::SyncConflicts(_)
-            | Request::RequestKitExport(_) => {
-                return Err("Workspace unavailable");
-            }
-            Request::DeviceHealth(id) => return device(&view, *id).cloned().map(Reply::Health),
-            Request::DeviceHistory(query) => return history(home, &view, query),
-            _ => {}
+        if let Some(reply) = self.dispatch_immediate(home, &mut view, request, caller) {
+            return reply;
         }
         match request {
             Request::SetPower(_) => return Err("Power controls are unavailable"),
@@ -622,41 +654,7 @@ impl Runtime {
                 matches!(request, Request::RollbackMove(_)),
             ),
             Request::CleanupSource(change) => self.cleanup(home, view, checked(view, change)?),
-            Request::UpgradeService(change) => {
-                if !ProviderKind::SELF_HOSTED.contains(&view.routes.primary.kind) {
-                    return Err("Connect a self-hosted service first");
-                }
-                if !view.network.allows_network() {
-                    orbist_trace::event!("network.blocked", "surface": "provider", "mode": "offline");
-                    return Err("Offline mode blocks service upgrades");
-                }
-                view.pinned = match checked(view, change)? {
-                    UpgradeChoice::Automatic => false,
-                    UpgradeChoice::Pin => true,
-                    UpgradeChoice::Confirm(id) => {
-                        let (destination, choice, host) = self
-                            .upgrade
-                            .as_mut()
-                            .ok_or("Review the current upgrade first")?;
-                        if destination != &view.routes.primary || choice != id {
-                            return Err("Review the current upgrade first");
-                        }
-                        let (provider, _) = self
-                            .providers
-                            .iter()
-                            .find(|(p, _)| p.destination() == *destination)
-                            .ok_or("Reconnect the service")?;
-                        provider
-                            .upgrade(
-                                host.as_mut(),
-                                cloud::Compatibility::Breaking { confirmed: true },
-                            )
-                            .map_err(|_| "Upgrade failed. Check service backup and health")?;
-                        false
-                    }
-                };
-                Ok(Reply::Done)
-            }
+            Request::UpgradeService(change) => self.upgrade_service(view, change),
             Request::ApproveDevice(_) | Request::RevokeDevice(_) | Request::QueueMobile(_) => {
                 self.mobile_change(home, view, request)
             }
@@ -679,100 +677,82 @@ impl Runtime {
                 let resolution = checked(view, change)?;
                 self.resolve_conflicts(view, resolution)
             }
-            Request::ConfirmRestore(change) => {
-                if change.version != VERSION {
-                    return Err("Update Orbist before changing cloud settings");
-                }
-                if change.expected != view.revision {
-                    return Err("Settings changed. Review the current revision");
-                }
-                if change.workspace == view.workspace {
-                    return self
-                        .recovery
-                        .as_mut()
-                        .ok_or("Preview a verified copy again")?
-                        .confirm(view, change.value);
-                }
-                if view.unlocked_workspaces.contains(&change.workspace) {
-                    let unlocked = self
-                        .unlocked_recoveries
-                        .get_mut(&change.workspace)
-                        .ok_or("Preview a verified copy again")?;
-                    let stamp = unlocked.copy_stamp();
-                    return unlocked.confirm_for(change.workspace, Some(stamp), change.value);
-                }
-                Err("Workspace unavailable")
-            }
+            Request::ConfirmRestore(change) => self.confirm_restore(view, change),
             _ => Err("Unsupported cloud request"),
         }
+    }
+
+    fn upgrade_service(
+        &mut self,
+        view: &mut CloudView,
+        change: &Change<UpgradeChoice>,
+    ) -> Result<Reply> {
+        orbist_trace::skip!("Applies a self-hosted service upgrade choice after network checks");
+        if !ProviderKind::SELF_HOSTED.contains(&view.routes.primary.kind) {
+            return Err("Connect a self-hosted service first");
+        }
+        if !view.network.allows_network() {
+            orbist_trace::event!("network.blocked", "surface": "provider", "mode": "offline");
+            return Err("Offline mode blocks service upgrades");
+        }
+        view.pinned = match checked(view, change)? {
+            UpgradeChoice::Automatic => false,
+            UpgradeChoice::Pin => true,
+            UpgradeChoice::Confirm(id) => {
+                let (destination, choice, host) = self
+                    .upgrade
+                    .as_mut()
+                    .ok_or("Review the current upgrade first")?;
+                if destination != &view.routes.primary || choice != id {
+                    return Err("Review the current upgrade first");
+                }
+                let (provider, _) = self
+                    .providers
+                    .iter()
+                    .find(|(p, _)| p.destination() == *destination)
+                    .ok_or("Reconnect the service")?;
+                provider
+                    .upgrade(
+                        host.as_mut(),
+                        cloud::Compatibility::Breaking { confirmed: true },
+                    )
+                    .map_err(|_| "Upgrade failed. Check service backup and health")?;
+                false
+            }
+        };
+        Ok(Reply::Done)
+    }
+
+    fn confirm_restore(&mut self, view: &CloudView, change: &Change<Id>) -> Result<Reply> {
+        orbist_trace::skip!("Confirms a previously previewed workspace restore");
+        if change.version != VERSION {
+            return Err("Update Orbist before changing cloud settings");
+        }
+        if change.expected != view.revision {
+            return Err("Settings changed. Review the current revision");
+        }
+        if change.workspace == view.workspace {
+            return self
+                .recovery
+                .as_mut()
+                .ok_or("Preview a verified copy again")?
+                .confirm(view, change.value);
+        }
+        if view.unlocked_workspaces.contains(&change.workspace) {
+            let unlocked = self
+                .unlocked_recoveries
+                .get_mut(&change.workspace)
+                .ok_or("Preview a verified copy again")?;
+            let stamp = unlocked.copy_stamp();
+            return unlocked.confirm_for(change.workspace, Some(stamp), change.value);
+        }
+        Err("Workspace unavailable")
     }
 
     fn configure(&mut self, view: &mut CloudView, request: &Request) -> Result<Reply> {
         orbist_trace::skip!("Cloud requests are traced at dispatch without identity data");
         match request {
-            Request::SignIn(change) => {
-                let choice = checked(view, change)?;
-                view.identity = match choice {
-                    SignInChoice::Skip => {
-                        view.unlocked_workspaces.clear();
-                        self.unlocked_recoveries.clear();
-                        IdentityView {
-                            skipped: true,
-                            ..IdentityView::default()
-                        }
-                    }
-                    SignInChoice::GitHub | SignInChoice::Google => {
-                        if !view.network.allows_network() {
-                            orbist_trace::event!(
-                                "network.blocked",
-                                "surface": "discovery",
-                                "mode": "offline"
-                            );
-                            return Err("Offline mode blocks network sign-in and discovery");
-                        }
-                        if !view.network.allows_orbist_service() {
-                            orbist_trace::event!(
-                                "network.blocked",
-                                "surface": "discovery",
-                                "mode": "privacy"
-                            );
-                            return Err("Privacy mode disables Orbist sign-in and discovery");
-                        }
-                        let issuer = if *choice == SignInChoice::GitHub {
-                            Issuer::GitHub
-                        } else {
-                            Issuer::Google
-                        };
-                        let login = self
-                            .login
-                            .as_deref()
-                            .ok_or("Connect the selected sign-in provider on a trusted screen")?;
-                        let audience = login.audience(issuer);
-                        let discovered = cloud::Profile::default()
-                            .sign_in(
-                                cloud::SignIn::Provider(issuer),
-                                login,
-                                audience.as_deref().unwrap_or("orbist"),
-                                crate::view::millis() / 1000,
-                            )
-                            .map_err(|_| "Sign-in could not be verified")?
-                            .ok_or("No verified account")?;
-                        let locked = discovered
-                            .locked
-                            .into_iter()
-                            .filter(|id| !view.unlocked_workspaces.contains(id))
-                            .collect();
-                        IdentityView {
-                            skipped: false,
-                            issuer: Some(issuer),
-                            subject: Some(discovered.subject.subject),
-                            display_name: Some(discovered.display_name),
-                            locked,
-                        }
-                    }
-                };
-                Ok(Reply::Identity(view.identity.clone()))
-            }
+            Request::SignIn(change) => self.sign_in(view, change),
             Request::SetNetworkMode(change) => {
                 let mode = *checked(view, change)?;
                 view.network = mode;
@@ -793,39 +773,7 @@ impl Runtime {
                 let request = checked(view, change)?.clone();
                 self.unlock_workspace(view, &request)
             }
-            Request::SetSync(change) => {
-                let policy = checked(view, change)?;
-                if self
-                    .sync
-                    .as_ref()
-                    .is_some_and(|(sync, _, _)| !sync.conflicts().is_empty())
-                {
-                    return Err("Resolve sync conflicts before changing sync settings");
-                }
-                if policy.retention == 0 {
-                    return Err("Keep at least the last verified copy");
-                }
-                if let Some(recipient) = policy.secrets
-                    && !self.members.iter().any(|member| member.id == recipient)
-                {
-                    return Err("Authorize a vault recipient first");
-                }
-                if policy.edits.is_some_and(|d| d != view.sync.destination) {
-                    return Err("Confirm the current backup destination");
-                }
-                let edits = policy.edits.map(|_| Category::RawEdits);
-                view.sync.categories = DEFAULT_CATEGORIES
-                    .into_iter()
-                    .chain(edits)
-                    .filter(|c| !policy.excluded.contains(c))
-                    .collect();
-                view.sync.policy.clone_from(policy);
-                if let Some((sync, _, _)) = &mut self.sync {
-                    sync.policy.excluded.clone_from(&policy.excluded);
-                    sync.policy.edits = policy.edits.map(|d| (view.workspace, d));
-                }
-                Ok(Reply::Sync(view.sync.clone()))
-            }
+            Request::SetSync(change) => self.set_sync(view, change),
             Request::RetrySync(change) => {
                 if *checked(view, change)? != view.sync.destination {
                     return Err("Destination unavailable");
@@ -834,5 +782,109 @@ impl Runtime {
             }
             _ => Err("Unknown configuration request"),
         }
+    }
+
+    fn sign_in(&mut self, view: &mut CloudView, change: &Change<SignInChoice>) -> Result<Reply> {
+        orbist_trace::skip!("Handles OIDC sign-in without tracing identity credentials");
+        let choice = checked(view, change)?;
+        view.identity = match choice {
+            SignInChoice::Skip => {
+                view.unlocked_workspaces.clear();
+                self.unlocked_recoveries.clear();
+                IdentityView {
+                    skipped: true,
+                    ..IdentityView::default()
+                }
+            }
+            SignInChoice::GitHub | SignInChoice::Google => {
+                if !view.network.allows_network() {
+                    orbist_trace::event!(
+                        "network.blocked",
+                        "surface": "discovery",
+                        "mode": "offline"
+                    );
+                    return Err("Offline mode blocks network sign-in and discovery");
+                }
+                if !view.network.allows_orbist_service() {
+                    orbist_trace::event!(
+                        "network.blocked",
+                        "surface": "discovery",
+                        "mode": "privacy"
+                    );
+                    return Err("Privacy mode disables Orbist sign-in and discovery");
+                }
+                let issuer = if *choice == SignInChoice::GitHub {
+                    Issuer::GitHub
+                } else {
+                    Issuer::Google
+                };
+                let login = self
+                    .login
+                    .as_deref()
+                    .ok_or("Connect the selected sign-in provider on a trusted screen")?;
+                let audience = login.audience(issuer);
+                let discovered = cloud::Profile::default()
+                    .sign_in(
+                        cloud::SignIn::Provider(issuer),
+                        login,
+                        audience.as_deref().unwrap_or("orbist"),
+                        crate::view::millis() / 1000,
+                    )
+                    .map_err(|_| "Sign-in could not be verified")?
+                    .ok_or("No verified account")?;
+                let locked = discovered
+                    .locked
+                    .into_iter()
+                    .filter(|id| !view.unlocked_workspaces.contains(id))
+                    .collect();
+                IdentityView {
+                    skipped: false,
+                    issuer: Some(issuer),
+                    subject: Some(discovered.subject.subject),
+                    display_name: Some(discovered.display_name),
+                    locked,
+                }
+            }
+        };
+        Ok(Reply::Identity(view.identity.clone()))
+    }
+
+    fn set_sync(
+        &mut self,
+        view: &mut CloudView,
+        change: &Change<orbist_protocol::cloud::SyncPolicy>,
+    ) -> Result<Reply> {
+        orbist_trace::skip!("Updates sync policy without tracing secret recipient details");
+        let policy = checked(view, change)?;
+        if self
+            .sync
+            .as_ref()
+            .is_some_and(|(sync, _, _)| !sync.conflicts().is_empty())
+        {
+            return Err("Resolve sync conflicts before changing sync settings");
+        }
+        if policy.retention == 0 {
+            return Err("Keep at least the last verified copy");
+        }
+        if let Some(recipient) = policy.secrets
+            && !self.members.iter().any(|member| member.id == recipient)
+        {
+            return Err("Authorize a vault recipient first");
+        }
+        if policy.edits.is_some_and(|d| d != view.sync.destination) {
+            return Err("Confirm the current backup destination");
+        }
+        let edits = policy.edits.map(|_| Category::RawEdits);
+        view.sync.categories = DEFAULT_CATEGORIES
+            .into_iter()
+            .chain(edits)
+            .filter(|c| !policy.excluded.contains(c))
+            .collect();
+        view.sync.policy.clone_from(policy);
+        if let Some((sync, _, _)) = &mut self.sync {
+            sync.policy.excluded.clone_from(&policy.excluded);
+            sync.policy.edits = policy.edits.map(|d| (view.workspace, d));
+        }
+        Ok(Reply::Sync(view.sync.clone()))
     }
 }

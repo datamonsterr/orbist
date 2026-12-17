@@ -484,6 +484,7 @@ impl Desktops {
         let views = self.views.clone();
         let dedup = Arc::clone(&self.dedup);
         let mut network = self.network.subscribe();
+        let mut watch_network = true;
         let listener = RelayListener::new(endpoint, self.pin.clone());
         tokio::spawn(async move {
             loop {
@@ -494,14 +495,18 @@ impl Desktops {
                     }
                     continue;
                 }
-                let accepted = tokio::select! {
-                    changed = network.changed() => {
-                        if changed.is_err() {
-                            return;
+                let accepted = if watch_network {
+                    tokio::select! {
+                        changed = network.changed() => {
+                            if changed.is_err() {
+                                watch_network = false;
+                            }
+                            continue;
                         }
-                        continue;
+                        result = listener.accept_stream() => result,
                     }
-                    result = listener.accept_stream() => result,
+                } else {
+                    listener.accept_stream().await
                 };
                 match accepted {
                     Ok((stream, address)) => {
@@ -3456,7 +3461,8 @@ fn remote_roles_cannot_inherit_local_cloud_authority() {
             kept_offline: true,
         },
     ));
-    let retire_kit = LocalRequest::RetireAccountKit(orbist_protocol::cloud::Change::new(&view, true));
+    let retire_kit =
+        LocalRequest::RetireAccountKit(orbist_protocol::cloud::Change::new(&view, true));
     let unlock = LocalRequest::UnlockWorkspace(orbist_protocol::cloud::Change::new(
         &view,
         orbist_protocol::cloud::UnlockRequest {

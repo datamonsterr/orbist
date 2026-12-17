@@ -94,6 +94,7 @@ impl Unlocked {
     }
 
     pub(super) fn preview(&mut self, view: &CloudView, request: &RestoreRequest) -> Result<Reply> {
+        orbist_trace::skip!("Delegates preview to preview_for without exposing recovery material");
         self.preview_for(view.workspace, view.sync.last, request)
     }
 
@@ -119,6 +120,9 @@ impl Unlocked {
     }
 
     pub(super) fn confirm(&mut self, view: &CloudView, id: Id) -> Result<Reply> {
+        orbist_trace::skip!(
+            "Delegates confirmation to confirm_for without exposing recovery material"
+        );
         self.confirm_for(view.workspace, view.sync.last, id)
     }
 

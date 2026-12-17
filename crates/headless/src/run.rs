@@ -436,6 +436,7 @@ async fn perform<T: Transport + 'static>(
 where
     T::Connection: 'static,
 {
+    orbist_trace::skip!("Dispatches top-level headless run modes whose handlers trace transitions");
     match task {
         Task::Coordinate {
             offers,

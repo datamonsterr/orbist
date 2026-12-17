@@ -453,3 +453,6 @@ fn a_system_login_with_no_known_quota_still_has_a_meter_and_menu(cx: &mut TestAp
     home.settle();
     assert_eq!(workspace.login_mode("global"), "Pinned:system-claude");
 }
+
+#[path = "live_run/delivery.rs"]
+mod delivery;

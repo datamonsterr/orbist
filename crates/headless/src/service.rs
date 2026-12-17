@@ -32,6 +32,7 @@ use crate::{
 };
 
 pub mod cloud;
+mod delivery;
 mod steering;
 pub(crate) mod trace;
 
@@ -94,6 +95,7 @@ pub(crate) struct Service {
     batch: Batch,
     reports: mpsc::UnboundedSender<Report>,
     deferred: Vec<Report>,
+    delivery: delivery::Queue,
     waiting: HashMap<String, Vec<Waiter>>,
     deliveries: crate::system1::Deliveries,
     proxies: crate::proxy_service::Proxies,
@@ -156,6 +158,7 @@ impl Service {
             batch,
             reports,
             deferred: Vec::new(),
+            delivery: delivery::Queue::default(),
             waiting: HashMap::new(),
             deliveries: crate::system1::Deliveries::default(),
             proxies: crate::proxy_service::Proxies::default(),
@@ -234,6 +237,7 @@ impl Service {
     }
 
     pub(crate) fn advance(&mut self, home: &mut Coordinator) {
+        orbist_trace::skip!("Service loop delegates to traced delivery and run transitions");
         for (task, stop) in &self.stops {
             if !stop.load(Ordering::SeqCst) && home.check_caller(task) == Err(Refusal::Revoked) {
                 stop.store(true, Ordering::SeqCst);
@@ -305,6 +309,14 @@ impl Service {
         self.cloud.auto_sync(home);
         self.sign_ins.settle(home);
         self.forges.settle(home);
+        if self.may_publish(home)
+            && self
+                .delivery
+                .advance(home, &self.data, &self.programs)
+                .is_err()
+        {
+            orbist_trace::event!("delivery.storage_error");
+        }
         self.refresh(home);
     }
 
@@ -434,6 +446,7 @@ impl Service {
                 self.stops.remove(&task);
                 self.capture(home);
                 desktop::settle_run(home, self.setup(), &task, outcome)
+                    .and_then(|()| delivery::stage(home, &task))
             }
         };
         if let Err(error) = recorded {
@@ -812,6 +825,11 @@ impl Service {
                     )
             }
             LocalRequest::CancelForgeSignIn { session } => done(self.forges.cancel(&session)),
+            LocalRequest::Deliver {
+                task,
+                update,
+                action,
+            } => done(delivery::answer(home, TaskId(task), &update, &action)),
             LocalRequest::DisconnectForge { forge } => {
                 done(
                     self.forges

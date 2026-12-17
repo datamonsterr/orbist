@@ -48,6 +48,7 @@ use crate::tray::TrayAction;
 actions!(
     orbist,
     [
+        Open,
         RetryService,
         PreviousItem,
         NextItem,
@@ -288,12 +289,12 @@ impl Shell {
         let reply = hinted(tr!("Reply to your first mate…"), window, cx);
         let forms = Forms::new(window, cx);
         let mut subscriptions = forms.watch(window, cx);
-        let id = window.window_id();
+        let id = window.window_handle();
         let shortcut = cx.listener(Self::shortcut);
         subscriptions.extend([
             cx.subscribe_in(&steering, window, Self::steer_event),
             cx.intercept_keystrokes(move |event, window, cx| {
-                if window.window_id() == id {
+                if window.window_handle() == id {
                     shortcut(event, window, cx);
                 }
             }),
@@ -1827,7 +1828,7 @@ impl Shell {
                 }
                 self.set_notice(Some(command.name().to_owned()), cx);
             }
-            Command::Open => self.open_focused(window, cx),
+            Command::Open => window.dispatch_action(Box::new(Open), cx),
             Command::Dismiss => self.dismiss(window, cx),
             Command::ZoomIn | Command::ZoomOut | Command::ResetZoom => {
                 if matches!(self.session.stage(), Stage::Viewer(_)) {
@@ -1839,7 +1840,8 @@ impl Shell {
                     Command::ZoomOut => current.saturating_sub(10),
                     _ => 100,
                 };
-                self.run_setting(&Intent::Size(Scale::clamped(size)), window, cx);
+                let Scale::Percent(size) = Scale::clamped(size);
+                self.run_setting(&Intent::Size(size), window, cx);
             }
         }
         cx.stop_propagation();
@@ -2013,6 +2015,7 @@ impl Render for Shell {
             .bg(theme::void())
             .text_color(theme::text())
             .font_family(theme::sans())
+            .on_action(cx.listener(|shell, _: &Open, window, cx| shell.open_focused(window, cx)))
             .on_action(cx.listener(|shell, _: &RetryService, _, cx| shell.retry_service(cx)))
             .on_action(cx.listener(|shell, _: &PreviousItem, window, cx| {
                 shell.move_item(-1, window, cx);

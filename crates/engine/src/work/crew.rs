@@ -249,7 +249,8 @@ pub fn set_task_backlog(
     } else {
         journal::delete(backlog_key(task))
     };
-    home.commit_with(None, &[change])?;
+    home.commit_with(None, &[change])
+        .map_err(|_| ReplicaError::Unreplicated)?;
     orbist_trace::event!(
         "task.backlog_updated",
         "task": task.0,

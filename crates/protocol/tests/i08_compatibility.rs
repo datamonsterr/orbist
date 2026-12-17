@@ -413,11 +413,11 @@ fn task_board_fields_default_for_older_peers_and_roundtrip() -> serde_json::Resu
         "note": ""
     }))?;
     assert_eq!(legacy_crew.status, CrewStatus::Queued);
-    assert!(legacy_crew.dependencies.is_empty());
+    assert_eq!(legacy_crew.dependencies, Vec::<String>::new());
     assert!(!legacy_crew.ready);
-    assert!(legacy_crew.tags.is_empty());
+    assert_eq!(legacy_crew.tags, Vec::<String>::new());
     assert!(!legacy_crew.backlogged);
-    assert!(legacy_crew.steps.is_empty());
+    assert_eq!(legacy_crew.steps, Vec::<PlanStepView>::new());
     assert_eq!(legacy_crew.copy_path, None);
 
     let legacy_run: RunView = serde_json::from_value(json!({

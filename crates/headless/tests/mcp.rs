@@ -318,21 +318,25 @@ fn diamond_plan_blocks_then_releases_each_node_once() {
     let root = asked(&state);
     let mut actions = Actions::start(&state, &root);
 
-    let left = said(&actions.call("task_create", &json!({"text":"wire api","backlog":"true"})))
-        ["task"]
+    let left =
+        said(&actions.call("task_create", &json!({"text":"wire api","backlog":"true"})))["task"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+    let right = said(&actions.call(
+        "task_create",
+        &json!({"text":"paint board","backlog":"true"}),
+    ))["task"]
         .as_str()
         .unwrap()
         .to_owned();
-    let right =
-        said(&actions.call("task_create", &json!({"text":"paint board","backlog":"true"})))["task"]
-            .as_str()
-            .unwrap()
-            .to_owned();
-    let join =
-        said(&actions.call("task_create", &json!({"text":"ship release","backlog":"true"})))["task"]
-            .as_str()
-            .unwrap()
-            .to_owned();
+    let join = said(&actions.call(
+        "task_create",
+        &json!({"text":"ship release","backlog":"true"}),
+    ))["task"]
+        .as_str()
+        .unwrap()
+        .to_owned();
 
     let steps = json!([
         {"id": root, "work": "Build schema", "parents": [], "tags": ["core"]},

@@ -283,22 +283,7 @@ fn settings_pages_show_what_the_engine_holds(cx: &mut TestAppContext) {
     let reopened = home(folder.path());
     assert_eq!(reopened.rules()[0].state(), "On");
     assert_eq!(reopened.secrets().secrets.len(), 1);
-    reopened.check_keyring();
-    reopened
-        .check_secret("DEPLOY_KEY")
-        .expect("authorized child");
-    assert!(reopened.secrets().scopes[0].contains("/bin/sh test"));
-    let export = fs::read_to_string(reopened.export_history().expect("private export"))
-        .expect("read export");
-    assert!(export.contains("DEPLOY_KEY") && !export.contains("sk-never-stored"));
-    reopened.delete_history();
-    assert!(reopened.secrets().scopes.is_empty());
-    let stored = fs::read(folder.path().join("home/orbist.redb")).expect("a stored home");
-    assert!(
-        !stored
-            .windows(b"sk-never-stored".len())
-            .any(|window| window == b"sk-never-stored")
-    );
+    assert_vault_after_restart(&reopened, folder.path());
 
     let (shell, cx) = window(cx, &reopened);
     press(cx, "enter");
@@ -1464,4 +1449,23 @@ fn custom_api_reuses_a_vault_key_only_for_its_reviewed_base() {
     second.custom_endpoint(&base, String::new()).expect("reuse");
     server.join().expect("models requests");
     assert!(!format!("{:?}", second.secrets()).contains("planted-api-key"));
+}
+
+fn assert_vault_after_restart(reopened: &Home, folder: &Path) {
+    reopened.check_keyring();
+    reopened
+        .check_secret("DEPLOY_KEY")
+        .expect("authorized child");
+    assert!(reopened.secrets().scopes[0].contains("/bin/sh test"));
+    let export = fs::read_to_string(reopened.export_history().expect("private export"))
+        .expect("read export");
+    assert!(export.contains("DEPLOY_KEY") && !export.contains("sk-never-stored"));
+    reopened.delete_history();
+    assert!(reopened.secrets().scopes.is_empty());
+    let stored = fs::read(folder.join("home/orbist.redb")).expect("a stored home");
+    assert!(
+        !stored
+            .windows(b"sk-never-stored".len())
+            .any(|window| window == b"sk-never-stored")
+    );
 }

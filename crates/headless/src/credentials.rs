@@ -69,15 +69,7 @@ pub(crate) fn endpoint(
         Custodian::backed_by(vault)
             .keep(&name, secret)
             .map_err(|_| LOCKED)?;
-        desktop::save_secret(
-            home,
-            &desktop::Secret {
-                name,
-                use_note: base.to_owned(),
-                protected: true,
-            },
-        )
-        .map_err(|_| "Could not save endpoint metadata")?;
+        metadata(home, name, base.to_owned(), true)?;
     }
     Ok(())
 }
@@ -106,12 +98,22 @@ pub(crate) fn store(
     Custodian::backed_by(Arc::new(TaskVault::new(data, "Settings")))
         .keep(&name, SecretString::from(value))
         .map_err(|_| LOCKED)?;
+    metadata(home, name, "not in use".into(), false)
+}
+
+pub(crate) fn metadata(
+    home: &mut Coordinator,
+    name: String,
+    use_note: String,
+    protected: bool,
+) -> Result<(), String> {
+    orbist_trace::skip!("Credential labels and usage notes stay out of service traces");
     desktop::save_secret(
         home,
         &desktop::Secret {
             name,
-            use_note: "not in use".into(),
-            protected: false,
+            use_note,
+            protected,
         },
     )
     .map_err(|_| "Could not save secret metadata".into())

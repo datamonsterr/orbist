@@ -480,15 +480,9 @@ pub(crate) fn answer(
             crate::credentials::endpoint(home, data, &base, key.0)
         }
         LocalRequest::CheckSecret { name } => crate::credentials::check(data, &name),
-        LocalRequest::SaveSecret { name, use_note } => desktop::save_secret(
-            home,
-            &desktop::Secret {
-                name,
-                use_note,
-                protected: true,
-            },
-        )
-        .map_err(text),
+        LocalRequest::SaveSecret { name, use_note } => {
+            crate::credentials::metadata(home, name, use_note, true)
+        }
         LocalRequest::RemoveSecret { name } => crate::credentials::remove(home, data, &name),
         LocalRequest::ChangeAccount { identity, change } => {
             let change = match change {

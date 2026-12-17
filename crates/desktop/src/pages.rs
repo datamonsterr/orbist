@@ -518,7 +518,7 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
                 sources
                     .check_secret(name)
                     .map_or_else(|error| error, |()| "Secret check passed".into()),
-            )
+            );
         }
         Intent::SignIn(op) => state.settings_error = sources.account_sign_in(op.clone()).err(),
         Intent::Account(id, change) => sources.change_account(id, *change),

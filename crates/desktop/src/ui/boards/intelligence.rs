@@ -412,13 +412,11 @@ fn add_accounts(remote: bool, cx: &mut Context<Shell>) -> AnyElement {
         );
         let spoken = tr!("Add account: {name}", name = name);
         let reason = match provider {
-            Some(Provider::Claude | Provider::Codex) if remote => {
+            Some(Provider::Claude | Provider::Codex) | None if remote => {
                 Some(tr!("Sign in on the host computer"))
             }
-            Some(Provider::Claude | Provider::Codex) => None,
+            Some(Provider::Claude | Provider::Codex) | None => None,
             Some(Provider::Antigravity | Provider::Pi) => Some(tr!("No CLI login command")),
-            None if remote => Some(tr!("Sign in on the host computer")),
-            None => None,
             _ => Some(tr!("No Orbist driver")),
         };
         let chip = if let Some(reason) = reason {

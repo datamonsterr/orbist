@@ -1075,3 +1075,121 @@ fn record_steer_keeps_focus_after_shift_and_sends_the_whole_message(cx: &mut Tes
         );
     });
 }
+
+#[gpui::test]
+fn live_check_process_cleans_only_matching_scope_and_heavy_allowlist_enforced(
+    cx: &mut TestAppContext,
+) {
+    use orbist_engine::desktop::HostProcesses;
+    use orbist_fleet::{Identity, Job, Processes, register_job};
+    use std::process::Command;
+
+    let folder = tempfile::tempdir().expect("temporary home");
+    let first = home(folder.path());
+
+    assert!(
+        first
+            .run_heavy("heavy", "echo ok", Some("h0".into()))
+            .is_err()
+    );
+    first
+        .set_heavy_config(
+            vec!["echo".into()],
+            None,
+            Some("echo hook-note && exit 1".into()),
+        )
+        .expect("save heavy config");
+    assert!(
+        first
+            .run_heavy("heavy", "echo ok; whoami", Some("h1".into()))
+            .is_err()
+    );
+    let report = first
+        .run_heavy("heavy", "echo ok", Some("h2".into()))
+        .expect("allowed heavy run");
+    assert!(report.ran.as_ref().is_some_and(|ran| ran.succeeded));
+    assert_eq!(report.hook_failure.as_deref(), Some("hook-note"));
+    first.settle();
+
+    let mut target = Command::new("sleep")
+        .arg("60")
+        .spawn()
+        .expect("spawn target");
+    let mut unrelated = Command::new("sleep")
+        .arg("60")
+        .spawn()
+        .expect("spawn unrelated");
+    let mut other_scope = Command::new("sleep")
+        .arg("61")
+        .spawn()
+        .expect("spawn other scope");
+
+    let target_pid = target.id();
+    let unrelated_pid = unrelated.id();
+    let other_pid = other_scope.id();
+    let processes = HostProcesses;
+    let target_identity = processes.identity(target_pid).expect("target identity");
+    let other_identity = processes.identity(other_pid).expect("other identity");
+    let stale_identity = Identity {
+        started: target_identity.started.wrapping_add(777),
+        command: "unrelated-job".to_owned(),
+    };
+    let target_name = target_identity.command.clone();
+
+    first.seed(move |engine| {
+        register_job(
+            &mut desktop::Journal(engine),
+            &Job {
+                pid: target_pid,
+                identity: target_identity,
+                scope: "scope-live".to_owned(),
+            },
+        )
+        .expect("register target");
+        register_job(
+            &mut desktop::Journal(engine),
+            &Job {
+                pid: unrelated_pid,
+                identity: stale_identity,
+                scope: "scope-live".to_owned(),
+            },
+        )
+        .expect("register stale");
+        register_job(
+            &mut desktop::Journal(engine),
+            &Job {
+                pid: other_pid,
+                identity: other_identity,
+                scope: "scope-other".to_owned(),
+            },
+        )
+        .expect("register other");
+    });
+
+    let (shell, cx) = window(cx, &first);
+    press(cx, "enter");
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.show_settings(SettingsTab::Automation, window, cx);
+        });
+    });
+    cx.run_until_parked();
+    assert_seen(
+        cx,
+        &[
+            "Allowed commands: echo",
+            "echo ok: Hook: hook-note",
+            &format!("{target_name}: Check"),
+        ],
+    );
+    click(cx, &format!("{target_name}: Check"));
+    first.settle();
+
+    let _ = target.wait();
+    assert!(unrelated.try_wait().expect("unrelated status").is_none());
+    assert!(other_scope.try_wait().expect("other status").is_none());
+    let _ = unrelated.kill();
+    let _ = unrelated.wait();
+    let _ = other_scope.kill();
+    let _ = other_scope.wait();
+}

@@ -7,14 +7,15 @@ use crate::flows::{
     Workload,
 };
 use crate::sources::{
-    Account, AccountChange, Action, Amount, Appearance, AppearanceSource, AutomationSource, Call,
-    Day, Device, DeviceAction, DeviceBoard, DeviceSource, Identity, Integration, IntegrationSource,
-    IntelligenceBoard, IntelligenceSource, Level, Mate, ModelBoard, ModelSlot, ModelSource,
-    ModelSpend, ObserveSource, PanelEntry, PanelSource, PhoneInvite, Process, ProjectChange,
-    ProjectSettings, ProjectSource, REASONING, Rule, RuleChoice, RuleDraft, Runbook, RunbookSource,
-    Secret, SecretBoard, SecretSource, Server, Shortage, SignIn, Standby, System1Config,
-    System1Snapshot, System1Usage, TailscaleState, TaskRoute, TaskSpend, Tone, Trace, Turn,
-    UsageBoard, UsageSource, WorkShare, cycle_panel, default_panels, move_panel,
+    Account, AccountChange, Action, Amount, Appearance, AppearanceSource, AutomationSource,
+    BackgroundService, Call, Day, Device, DeviceAction, DeviceBoard, DeviceSource, HeavySummary,
+    Identity, Integration, IntegrationSource, IntelligenceBoard, IntelligenceSource, Level, Mate,
+    ModelBoard, ModelSlot, ModelSource, ModelSpend, ObserveSource, PanelEntry, PanelSource,
+    PhoneInvite, Process, ProjectChange, ProjectSettings, ProjectSource, REASONING, Rule,
+    RuleChoice, RuleDraft, Runbook, RunbookSource, Secret, SecretBoard, SecretSource, Server,
+    Shortage, SignIn, Standby, System1Config, System1Snapshot, System1Usage, TailscaleState,
+    TaskRoute, TaskSpend, Tone, Trace, Turn, UsageBoard, UsageSource, WorkShare, cycle_panel,
+    default_panels, move_panel,
 };
 
 pub struct FixtureSettings {
@@ -36,6 +37,8 @@ pub struct FixtureSettings {
     runbooks: RefCell<Vec<Runbook>>,
     rules: RefCell<Vec<Rule>>,
     processes: RefCell<Vec<Process>>,
+    pub(crate) heavy: RefCell<Option<HeavySummary>>,
+    pub(crate) background_service: RefCell<Option<BackgroundService>>,
     feedback: RefCell<Feedback>,
     pub build: Build,
 }
@@ -518,6 +521,8 @@ impl Default for FixtureSettings {
             runbooks: RefCell::new(runbooks()),
             rules: RefCell::new(rules()),
             processes: RefCell::new(processes()),
+            heavy: RefCell::new(None),
+            background_service: RefCell::new(None),
             feedback: RefCell::new(feedback()),
             build: if cfg!(debug_assertions) {
                 Build::Development
@@ -1664,6 +1669,29 @@ impl AutomationSource for FixtureSettings {
         self.processes
             .borrow_mut()
             .retain(|process| process.name != name);
+    }
+    fn heavy_summary(&self) -> Option<HeavySummary> {
+        orbist_trace::skip!("Read-only fixture heavy summary");
+        self.heavy.borrow().clone()
+    }
+    fn background_service(&self) -> Option<BackgroundService> {
+        orbist_trace::skip!("Read-only fixture background service report");
+        self.background_service.borrow().clone()
+    }
+    fn restart_fsevents(&self, confirmed: bool) -> Result<String, String> {
+        orbist_trace::skip!("Fixture macOS fseventsd restart simulation");
+        if !confirmed {
+            return Err("confirmation required".to_owned());
+        }
+        let mut service = self.background_service.borrow_mut();
+        match service.as_mut() {
+            Some(report) if report.supported && report.authorized => {
+                let outcome = "fseventsd restarted".to_owned();
+                report.last_action = Some(outcome.clone());
+                Ok(outcome)
+            }
+            _ => Err("fseventsd restart is not authorized on this computer".to_owned()),
+        }
     }
 }
 

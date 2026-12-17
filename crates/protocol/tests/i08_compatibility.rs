@@ -395,6 +395,24 @@ fn data_management_local_requests_roundtrip() -> serde_json::Result<()> {
             scopes: vec!["engine".into()],
             confirm_scopes: vec!["engine".into()],
         },
+        LocalRequest::CheckProcess {
+            scope: "task-1".into(),
+        },
+        LocalRequest::SetHeavyConfig {
+            allowlist: vec!["cargo test".into()],
+            pre_hook: Some("true".into()),
+            post_hook: None,
+        },
+        LocalRequest::RunHeavy {
+            task: "heavy".into(),
+            command: "cargo test".into(),
+            effect: Some("e1".into()),
+        },
+        LocalRequest::ServiceReport,
+        LocalRequest::RunServiceAction {
+            action: "restart_fsevents".into(),
+            confirmed: true,
+        },
     ] {
         let encoded = serde_json::to_string(&request)?;
         assert_eq!(serde_json::from_str::<LocalRequest>(&encoded)?, request);

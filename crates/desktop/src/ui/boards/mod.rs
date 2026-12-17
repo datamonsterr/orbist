@@ -62,7 +62,7 @@ pub fn view(
         | SettingsTab::Limits => Some(intelligence::view(shell, state, window, cx)),
         SettingsTab::Usage => Some(usage::view(shell, state, cx)),
         SettingsTab::Runbooks => Some(runbooks::view(shell, cx)),
-        SettingsTab::Automation => Some(automation::list(shell, cx)),
+        SettingsTab::Automation => Some(automation::list(shell, state, cx)),
         SettingsTab::AutomationRule(index) => automation::rule(shell, index, state, cx),
         SettingsTab::Integrations => Some(integrations::view(shell, state, cx)),
         SettingsTab::Secrets => Some(secrets::view(shell, cx)),

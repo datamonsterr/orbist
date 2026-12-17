@@ -683,6 +683,24 @@ pub struct Process {
     pub computer: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HeavySummary {
+    pub allowlist: Vec<String>,
+    pub cpu_percent: u8,
+    pub ram_mib: u64,
+    pub last_command: Option<String>,
+    pub last_succeeded: Option<bool>,
+    pub hook_failure: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BackgroundService {
+    pub supported: bool,
+    pub authorized: bool,
+    pub note: String,
+    pub last_action: Option<String>,
+}
+
 pub const FREQUENCIES: [&str; 3] = ["every day", "every Monday", "every Friday"];
 pub const ZONES: [&str; 3] = ["Europe/Berlin", "UTC", "America/New_York"];
 
@@ -700,6 +718,18 @@ pub trait AutomationSource {
     fn processes(&self) -> Vec<Process>;
     fn check_process(&self, name: &str);
     fn remove_process(&self, name: &str);
+    fn heavy_summary(&self) -> Option<HeavySummary> {
+        orbist_trace::skip!("Default automation source has no heavy task summary");
+        None
+    }
+    fn background_service(&self) -> Option<BackgroundService> {
+        orbist_trace::skip!("Default automation source has no macOS background service report");
+        None
+    }
+    fn restart_fsevents(&self, _confirmed: bool) -> Result<String, String> {
+        orbist_trace::skip!("Default automation source cannot restart macOS fseventsd");
+        Err("fseventsd is only supported on macOS".to_owned())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

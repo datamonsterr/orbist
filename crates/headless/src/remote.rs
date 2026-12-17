@@ -393,7 +393,12 @@ fn allowed(role: Role, request: &LocalRequest) -> bool {
         | LocalRequest::ExportData { .. }
         | LocalRequest::PreviewRetain { .. }
         | LocalRequest::ConfirmRetain { .. }
-        | LocalRequest::ResetData { .. } => false,
+        | LocalRequest::ResetData { .. }
+        | LocalRequest::CheckProcess { .. }
+        | LocalRequest::SetHeavyConfig { .. }
+        | LocalRequest::RunHeavy { .. }
+        | LocalRequest::ServiceReport
+        | LocalRequest::RunServiceAction { .. } => false,
         _ => role.access() == Access::Work,
     }
 }
@@ -999,6 +1004,7 @@ fn needs_idempotency_key(request: &LocalRequest) -> bool {
             | LocalRequest::View
             | LocalRequest::Watch
             | LocalRequest::Records { .. }
+            | LocalRequest::ServiceReport
             | LocalRequest::Shutdown
     )
 }

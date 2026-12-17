@@ -19,14 +19,14 @@ use crate::flows::{
     Build, Configuration, Download, Enrollment, Placement, Project, Voice, Workload,
 };
 use crate::sources::{
-    Account, AccountChange, Action, Amount, Appearance, AppearanceSource, AutomationSource, Call,
-    Day, DecisionTarget, Device, DeviceAction, DeviceBoard, DeviceSource, Identity, Integration,
-    IntegrationSource, IntelligenceBoard, IntelligenceSource, Level, ModelBoard, ModelSlot,
-    ModelSource, ModelSpend, ObserveSource, PanelEntry, PanelSource, PhoneInvite, Process,
-    ProjectChange, ProjectSettings, ProjectSource, REASONING, Rule, RuleChoice, RuleDraft, Runbook,
-    RunbookSource, Secret, SecretBoard, SecretSource, Server, Shortage, Standby, System1Config,
-    System1Snapshot, System1Usage, TailscaleState, TaskSpend, Tone, Trace, Turn, UsageBoard,
-    UsageSource, WorkShare, cycle_panel, default_panels, move_panel,
+    Account, AccountChange, Action, Amount, Appearance, AppearanceSource, AutomationSource,
+    BackgroundService, Call, Day, DecisionTarget, Device, DeviceAction, DeviceBoard, DeviceSource,
+    HeavySummary, Identity, Integration, IntegrationSource, IntelligenceBoard, IntelligenceSource,
+    Level, ModelBoard, ModelSlot, ModelSource, ModelSpend, ObserveSource, PanelEntry, PanelSource,
+    PhoneInvite, Process, ProjectChange, ProjectSettings, ProjectSource, REASONING, Rule,
+    RuleChoice, RuleDraft, Runbook, RunbookSource, Secret, SecretBoard, SecretSource, Server,
+    Shortage, Standby, System1Config, System1Snapshot, System1Usage, TailscaleState, TaskSpend,
+    Tone, Trace, Turn, UsageBoard, UsageSource, WorkShare, cycle_panel, default_panels, move_panel,
 };
 
 const MATE_SLOT: &str = "mate";
@@ -1738,17 +1738,53 @@ impl AutomationSource for Home {
     }
 
     fn processes(&self) -> Vec<Process> {
+        orbist_trace::skip!("Read-only projection of registered leftover processes");
+        let checks = self.process_checks.borrow();
         report(desktop::jobs(&self.coordinator()), "list the processes")
             .into_iter()
-            .map(|job| Process {
-                name: job.identity.command,
-                checked: String::new(),
-                computer: self.computer.clone(),
+            .map(|job| {
+                let checked = checks
+                    .get(&job.identity.command)
+                    .cloned()
+                    .unwrap_or_default();
+                Process {
+                    name: job.identity.command,
+                    checked,
+                    computer: self.computer.clone(),
+                }
             })
             .collect()
     }
 
-    fn check_process(&self, _name: &str) {}
+    fn check_process(&self, name: &str) {
+        let mut scopes = Vec::new();
+        for job in report(desktop::jobs(&self.coordinator()), "list the processes") {
+            if job.identity.command == name && !scopes.contains(&job.scope) {
+                scopes.push(job.scope);
+            }
+        }
+        let mut terminated = 0_usize;
+        let mut unresolved = 0_usize;
+        for scope in scopes {
+            let cleanup = report(self.check_process_scope(&scope), "check the process");
+            terminated += cleanup.terminated.len();
+            unresolved += cleanup.unresolved.len();
+        }
+        let status = if unresolved > 0 {
+            format!("checked just now ({unresolved} unresolved)")
+        } else {
+            "checked just now".to_owned()
+        };
+        self.process_checks
+            .borrow_mut()
+            .insert(name.to_owned(), status);
+        self.reload();
+        orbist_trace::event!(
+            "desktop.process_checked",
+            "terminated": terminated,
+            "unresolved": unresolved,
+        );
+    }
 
     fn remove_process(&self, name: &str) {
         let jobs = report(desktop::jobs(&self.coordinator()), "list the processes");
@@ -1761,6 +1797,55 @@ impl AutomationSource for Home {
                 "remove the process",
             );
         }
+    }
+
+    fn heavy_summary(&self) -> Option<HeavySummary> {
+        orbist_trace::skip!(
+            "Read-only projection of heavy command allowlist, load, and hook state"
+        );
+        let coordinator = self.coordinator();
+        let config = report(work::heavy_config(&coordinator), "read heavy config");
+        let last = report(work::last_heavy_status(&coordinator), "read heavy status");
+        if config.allowlist.is_empty() && last.is_none() {
+            return None;
+        }
+        let mut probe = work::HostLoadProbe;
+        let load = last
+            .as_ref()
+            .map_or_else(|| work::LoadProbe::sample(&mut probe), |status| status.load);
+        Some(HeavySummary {
+            allowlist: config.allowlist,
+            cpu_percent: load.cpu_percent,
+            ram_mib: load.ram_mib,
+            last_command: last.as_ref().map(|status| status.command.clone()),
+            last_succeeded: last.as_ref().and_then(|status| status.succeeded),
+            hook_failure: last.and_then(|status| status.hook_failure),
+        })
+    }
+
+    fn background_service(&self) -> Option<BackgroundService> {
+        orbist_trace::skip!("Read-only projection of macOS background service capabilities");
+        let platform = work::Platform::current();
+        if platform != work::Platform::MacOs {
+            return None;
+        }
+        let service = report(
+            work::service_report(&self.coordinator(), platform, true),
+            "read background service report",
+        );
+        Some(BackgroundService {
+            supported: true,
+            authorized: service.authorized,
+            note: service.fseventsd_note,
+            last_action: service.last_action,
+        })
+    }
+
+    fn restart_fsevents(&self, confirmed: bool) -> Result<String, String> {
+        orbist_trace::skip!("Delegates confirmed fseventsd restart to Home::run_service_action");
+        let outcome = self.run_service_action("restart_fsevents", confirmed)?;
+        self.reload();
+        Ok(outcome)
     }
 }
 

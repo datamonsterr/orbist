@@ -193,12 +193,80 @@ fn follow(home: &mut Coordinator, target: NavigationTarget, task: &str, notice: 
     work::follow(home, PRINCIPAL, &link).map_err(|refusal| format!("{refusal:?}"))
 }
 
+fn check_process(home: &mut Coordinator, scope: &str) -> Result<LocalReply, String> {
+    orbist_trace::skip!("Delegates to desktop::check_jobs which records cleanup outcomes");
+    let cleanup = desktop::check_jobs(home, scope, &mut desktop::HostProcesses).map_err(text)?;
+    Ok(LocalReply::Output(
+        serde_json::to_value(cleanup).map_err(text)?,
+    ))
+}
+
+fn run_heavy(
+    home: &mut Coordinator,
+    data: &Path,
+    task: &str,
+    command: &str,
+    effect: Option<String>,
+) -> Result<LocalReply, String> {
+    orbist_trace::skip!("Delegates to work::run_heavy_command which records outcomes and refusals");
+    let mut journal = orbist_store::Store::open(&data.join("heavy-journal.redb")).map_err(text)?;
+    let effect = effect.unwrap_or_else(|| format!("heavy-{task}-{}", crate::view::millis()));
+    let report =
+        work::run_heavy_command(home, &mut journal, data, task, command, &effect).map_err(text)?;
+    Ok(LocalReply::Output(
+        serde_json::to_value(report).map_err(text)?,
+    ))
+}
+
+fn service_report_reply(home: &Coordinator) -> Result<LocalReply, String> {
+    orbist_trace::skip!("Read-only host load, heavy config, and background service report");
+    let platform = work::Platform::current();
+    let authorized = platform == work::Platform::MacOs;
+    let service = work::service_report(home, platform, authorized).map_err(text)?;
+    let config = work::heavy_config(home).map_err(text)?;
+    let last = work::last_heavy_status(home).map_err(text)?;
+    let mut probe = work::HostLoadProbe;
+    let load = work::LoadProbe::sample(&mut probe);
+    Ok(LocalReply::Output(json!({
+        "service": service,
+        "config": config,
+        "last": last,
+        "load": load,
+    })))
+}
+
+fn run_service_action_reply(
+    home: &mut Coordinator,
+    action: &str,
+    confirmed: bool,
+) -> Result<LocalReply, String> {
+    orbist_trace::skip!(
+        "Delegates to work::run_service_action which records outcomes and refusals"
+    );
+    let action = match action {
+        "restart_fsevents" => work::ServiceAction::RestartFsevents,
+        _ => return Err(format!("unsupported service action: {action}")),
+    };
+    let platform = work::Platform::current();
+    let authorized = platform == work::Platform::MacOs;
+    let outcome = work::run_service_action(
+        home,
+        platform,
+        authorized,
+        action,
+        confirmed,
+        work::execute_host_service_action,
+    )
+    .map_err(text)?;
+    Ok(LocalReply::Output(json!({ "outcome": outcome })))
+}
+
 fn data_reply(result: Result<LocalReply, String>) -> LocalReply {
     orbist_trace::skip!("Pure reply wrapper; called handlers record store transitions");
     result.unwrap_or_else(|reason| LocalReply::Refused { reason })
 }
 
-fn data_request(home: &mut Coordinator, request: &LocalRequest) -> Option<LocalReply> {
+fn data_request(home: &mut Coordinator, data: &Path, request: &LocalRequest) -> Option<LocalReply> {
     orbist_trace::skip!("Dispatches local data requests to traced handlers");
     match request {
         LocalRequest::Records { scope } => Some(data_reply(records(home, scope.clone()))),
@@ -227,6 +295,22 @@ fn data_request(home: &mut Coordinator, request: &LocalRequest) -> Option<LocalR
                 |()| LocalReply::Done,
             ),
         ),
+        LocalRequest::CheckProcess { scope } => Some(data_reply(check_process(home, scope))),
+        LocalRequest::RunHeavy {
+            task,
+            command,
+            effect,
+        } => Some(data_reply(run_heavy(
+            home,
+            data,
+            task,
+            command,
+            effect.clone(),
+        ))),
+        LocalRequest::ServiceReport => Some(data_reply(service_report_reply(home))),
+        LocalRequest::RunServiceAction { action, confirmed } => Some(data_reply(
+            run_service_action_reply(home, action, *confirmed),
+        )),
         _ => None,
     }
 }
@@ -237,7 +321,7 @@ pub(crate) fn answer(
     request: LocalRequest,
 ) -> LocalReply {
     orbist_trace::skip!("Carries the user's settings answer, which must stay out of the trace");
-    if let Some(reply) = data_request(home, &request) {
+    if let Some(reply) = data_request(home, data, &request) {
         return reply;
     }
     let done = match request {
@@ -283,6 +367,19 @@ pub(crate) fn answer(
         LocalRequest::RemoveJob { scope, pid } => {
             desktop::remove_job(home, &scope, pid).map_err(text)
         }
+        LocalRequest::SetHeavyConfig {
+            allowlist,
+            pre_hook,
+            post_hook,
+        } => work::set_heavy_config(
+            home,
+            &work::HeavyConfig {
+                allowlist,
+                pre_hook,
+                post_hook,
+            },
+        )
+        .map_err(text),
         LocalRequest::Follow {
             target,
             task,

@@ -22,7 +22,7 @@ pub trait Processes {
     fn terminate(&mut self, pid: u32) -> bool;
 }
 
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Cleanup {
     pub terminated: Vec<u32>,
     pub unresolved: Vec<u32>,

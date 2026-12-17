@@ -11,7 +11,7 @@ use crate::{
     journal,
 };
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Ran {
     pub succeeded: bool,
     pub output: String,
@@ -70,6 +70,14 @@ pub struct CommandRecord {
     granted: bool,
     limit: u32,
     failing: Option<(Vec<u8>, u32)>,
+}
+
+impl CommandRecord {
+    #[must_use]
+    pub fn is_granted(&self) -> bool {
+        orbist_trace::skip!("Read-only check of task command grant state");
+        self.granted
+    }
 }
 
 #[derive(Debug, thiserror::Error)]

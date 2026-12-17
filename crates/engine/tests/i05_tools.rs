@@ -191,6 +191,13 @@ fn report_heavy_tasks() {
         )
     };
 
+    assert!(heavy(&mut home, &mut hooks, "no-allowlist").is_err());
+    assert!(!folder.join("log").exists());
+    work::set_heavy_allowlist(&mut home, &["cargo test".to_owned()]).unwrap();
+    assert!(heavy(&mut home, &mut hooks, "outside-allowlist").is_err());
+    assert!(!folder.join("log").exists());
+
+    work::set_heavy_allowlist(&mut home, &["echo built>> log".to_owned()]).unwrap();
     assert!(heavy(&mut home, &mut hooks, "ungranted").is_err());
     assert!(!folder.join("log").exists());
     work::allow_commands(&mut home, &TaskId("h".into()), 2).unwrap();
@@ -199,6 +206,9 @@ fn report_heavy_tasks() {
     assert_eq!(report.load.cpu_percent, 90);
     assert_eq!(report.hook_failure.as_deref(), Some("notify [masked]"));
     assert_eq!(hooks.after, 1);
+    let saved = work::last_heavy_status(&home).unwrap().unwrap();
+    assert_eq!(saved.load.cpu_percent, 90);
+    assert_eq!(saved.hook_failure.as_deref(), Some("notify [masked]"));
 
     hooks.veto = true;
     let vetoed = heavy(&mut home, &mut hooks, "vetoed").unwrap();
@@ -211,8 +221,29 @@ fn report_heavy_tasks() {
             let offered = work::service_actions(platform, authorized);
             let expected = platform == Platform::MacOs && authorized;
             assert_eq!(!offered.is_empty(), expected, "{platform:?} {authorized}");
+            let unconfirmed = work::run_service_action(
+                &mut home,
+                platform,
+                authorized,
+                work::ServiceAction::RestartFsevents,
+                false,
+                |_| Ok("restarted".to_owned()),
+            );
+            assert!(unconfirmed.is_err());
+            let confirmed = work::run_service_action(
+                &mut home,
+                platform,
+                authorized,
+                work::ServiceAction::RestartFsevents,
+                true,
+                |_| Ok("fseventsd restarted".to_owned()),
+            );
+            assert_eq!(confirmed.is_ok(), expected, "{platform:?} {authorized}");
         }
     }
+    let service = work::service_report(&home, Platform::MacOs, true).unwrap();
+    assert_eq!(service.last_action.as_deref(), Some("fseventsd restarted"));
+    assert_eq!(service.actions, [work::ServiceAction::RestartFsevents]);
 }
 
 fn skill(name: &str, source: Source) -> Skill {

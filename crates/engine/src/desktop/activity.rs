@@ -1,5 +1,5 @@
 use orbist_domain::projects::NavigationTarget;
-use orbist_fleet::{Coordinator, Job, MemberStatus, ReplicaError};
+use orbist_fleet::{Cleanup, Coordinator, Identity, Job, MemberStatus, Processes, ReplicaError};
 use orbist_protocol::NodeKey;
 use orbist_store::Scope;
 use serde::Deserialize;
@@ -46,6 +46,131 @@ pub fn jobs(home: &Coordinator) -> Result<Vec<Job>, ReplicaError> {
 pub fn remove_job(home: &mut Coordinator, scope: &str, pid: u32) -> Result<(), ReplicaError> {
     home.commit_with(None, &[journal::delete(format!("job/{scope}/{pid}"))])
         .map_err(|_| ReplicaError::Unreplicated)
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct HostProcesses;
+
+#[cfg(target_os = "linux")]
+fn linux_process_identity(pid: u32) -> Option<Identity> {
+    orbist_trace::skip!("Reads /proc metadata for a registered process ID");
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let close = stat.rfind(')')?;
+    let started = stat
+        .get(close + 1..)?
+        .split_whitespace()
+        .nth(19)?
+        .parse::<u64>()
+        .ok()?;
+    let cmdline = std::fs::read(format!("/proc/{pid}/cmdline"))
+        .ok()
+        .map(|bytes| {
+            bytes
+                .split(|byte| *byte == 0)
+                .filter(|part| !part.is_empty())
+                .map(|part| String::from_utf8_lossy(part).into_owned())
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .unwrap_or_default();
+    let command = if cmdline.is_empty() {
+        let open = stat.find('(')?;
+        stat.get(open + 1..close)?.to_owned()
+    } else {
+        cmdline
+    };
+    Some(Identity { started, command })
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
+fn unix_process_identity(pid: u32) -> Option<Identity> {
+    use sha2::{Digest, Sha256};
+
+    orbist_trace::skip!("Reads ps metadata for a registered process ID");
+    let pid_text = pid.to_string();
+    let started_out = std::process::Command::new("ps")
+        .args(["-p", &pid_text, "-o", "lstart="])
+        .output()
+        .ok()?;
+    if !started_out.status.success() {
+        return None;
+    }
+    let started_raw = String::from_utf8_lossy(&started_out.stdout);
+    let started_trimmed = started_raw.trim();
+    if started_trimmed.is_empty() {
+        return None;
+    }
+    let command_out = std::process::Command::new("ps")
+        .args(["-p", &pid_text, "-o", "command="])
+        .output()
+        .ok()?;
+    if !command_out.status.success() {
+        return None;
+    }
+    let command = String::from_utf8_lossy(&command_out.stdout)
+        .trim()
+        .to_owned();
+    if command.is_empty() {
+        return None;
+    }
+    let digest = Sha256::digest(started_trimmed.as_bytes());
+    let mut head = [0_u8; 8];
+    head.copy_from_slice(&digest[..8]);
+    Some(Identity {
+        started: u64::from_le_bytes(head),
+        command,
+    })
+}
+
+impl Processes for HostProcesses {
+    fn identity(&self, pid: u32) -> Option<Identity> {
+        orbist_trace::skip!("Queries host process identity before scoped cleanup");
+        #[cfg(target_os = "linux")]
+        {
+            linux_process_identity(pid)
+        }
+        #[cfg(all(unix, not(target_os = "linux")))]
+        {
+            unix_process_identity(pid)
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = pid;
+            None
+        }
+    }
+
+    fn terminate(&mut self, pid: u32) -> bool {
+        orbist_trace::skip!("Sends termination signal to a verified registered process");
+        #[cfg(unix)]
+        {
+            std::process::Command::new("kill")
+                .args(["-TERM", &pid.to_string()])
+                .status()
+                .is_ok_and(|status| status.success())
+        }
+        #[cfg(windows)]
+        {
+            std::process::Command::new("taskkill")
+                .args(["/PID", &pid.to_string()])
+                .status()
+                .is_ok_and(|status| status.success())
+        }
+    }
+}
+
+pub fn check_jobs(
+    home: &mut Coordinator,
+    scope: &str,
+    processes: &mut impl Processes,
+) -> Result<Cleanup, ReplicaError> {
+    let cleanup = orbist_fleet::cleanup_jobs(&mut Journal(home), processes, scope)?;
+    orbist_trace::event!(
+        "jobs.check",
+        "terminated": cleanup.terminated.len(),
+        "unresolved": cleanup.unresolved.len(),
+    );
+    Ok(cleanup)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

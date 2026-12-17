@@ -68,7 +68,10 @@ pub use evidence::{
     record_check, require, resume_point,
 };
 pub use heavy::{
-    HeavyReport, Load, LoadProbe, Platform, ServiceAction, run_heavy, service_actions,
+    HeavyConfig, HeavyReport, HeavyStatus, HostLoadProbe, Load, LoadProbe, Platform, ServiceAction,
+    ServiceActionError, ServiceReport, ShellHooks, allowlist_matches, execute_host_service_action,
+    heavy_allowlist, heavy_config, last_heavy_status, run_heavy, run_heavy_command,
+    run_service_action, service_actions, service_report, set_heavy_allowlist, set_heavy_config,
 };
 pub use inbox::{
     SteerError, acknowledge, authorize, generation, inbox, pending, receive, steer, switch_model,

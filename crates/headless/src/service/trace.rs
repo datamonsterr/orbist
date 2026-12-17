@@ -67,6 +67,10 @@ macro_rules! operation_only {
             | Request::ApproveProposal { .. }
             | Request::DismissProposal { .. }
             | Request::RemoveJob { .. }
+            | Request::CheckProcess { .. }
+            | Request::SetHeavyConfig { .. }
+            | Request::RunHeavy { .. }
+            | Request::RunServiceAction { .. }
             | Request::Revoke { .. }
             | Request::SaveSecret { .. }
             | Request::RemoveSecret { .. }
@@ -129,6 +133,7 @@ pub(crate) fn begin(caller: &Caller, mut request: &Request) -> Option<Pending> {
             | Request::Watch
             | Request::Records { .. }
             | Request::PreviewRetain { .. }
+            | Request::ServiceReport
             | Request::Tools { .. } => {
                 orbist_trace::skip!(
                     "Read-only queries and watches repeat without changing service state"

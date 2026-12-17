@@ -205,6 +205,28 @@ pub enum LocalRequest {
         scope: String,
         pid: u32,
     },
+    CheckProcess {
+        scope: String,
+    },
+    SetHeavyConfig {
+        allowlist: Vec<String>,
+        #[serde(default)]
+        pre_hook: Option<String>,
+        #[serde(default)]
+        post_hook: Option<String>,
+    },
+    RunHeavy {
+        task: String,
+        command: String,
+        #[serde(default)]
+        effect: Option<String>,
+    },
+    ServiceReport,
+    RunServiceAction {
+        action: String,
+        #[serde(default)]
+        confirmed: bool,
+    },
     Follow {
         target: NavigationTarget,
         task: String,

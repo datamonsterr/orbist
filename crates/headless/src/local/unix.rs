@@ -65,9 +65,17 @@ mod tests {
         let socket = socket(&directory).unwrap();
         assert_ne!(socket, directory.join("local.sock"));
         let listener = Listener::bind(&directory).unwrap();
+        let owner = listener.owner;
         let accepted = tokio::spawn(async move { listener.accept().await.map(drop) });
-        connect(&directory).await.unwrap();
-        accepted.await.unwrap().unwrap();
+        let stream = connect(&directory).await.unwrap();
+        let seen = stream.peer_cred().map(|peer| peer.uid());
+        tokio::time::timeout(std::time::Duration::from_secs(10), accepted)
+            .await
+            .unwrap_or_else(|_| {
+                panic!("accept never returned; socket owner {owner}, client sees {seen:?}")
+            })
+            .unwrap()
+            .unwrap();
         fs::remove_file(socket).unwrap();
     }
 }

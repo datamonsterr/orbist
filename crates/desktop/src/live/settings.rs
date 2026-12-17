@@ -757,7 +757,9 @@ impl Home {
         orbist_trace::skip!("The service checks the revision when committing this edit");
         let (mut policy, _) = self.policy(node.clone(), None)?;
         edit(&mut policy)?;
-        self.policy(node, Some(&policy)).map(drop)
+        self.policy(node, Some(&policy))?;
+        self.settle();
+        Ok(())
     }
 }
 
@@ -975,7 +977,7 @@ impl DeviceSource for Home {
         let settings = if remote {
             None
         } else {
-            self.policy(None, None).ok()
+            desktop::machine::view(&mut self.coordinator(), None).ok()
         };
         let (policy, recommended) = settings.clone().unwrap_or_default();
         DeviceBoard {
@@ -987,7 +989,7 @@ impl DeviceSource for Home {
                         return None;
                     }
                     let node = Some(w.id.0.clone());
-                    let (p, r) = self.policy(node.clone(), None).ok()?;
+                    let (p, r) = desktop::machine::view(&mut self.coordinator(), Some(w)).ok()?;
                     Some((node, w.name.clone(), p, r))
                 }))
                 .collect(),

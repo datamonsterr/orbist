@@ -71,6 +71,20 @@ fn recommend(load: u8) -> Preset {
     }
 }
 
+fn cpu_load() -> (u64, u8) {
+    orbist_trace::skip!("Transient load averages for host recommendations");
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get() as u64);
+    let cpu = std::fs::read_to_string("/proc/loadavg")
+        .ok()
+        .and_then(|s| s.split_whitespace()?.parse::<f64>().ok())
+        .unwrap_or_default();
+    let cpu_millicores = (cpu * 1000.) as u64;
+    (
+        cpu_millicores,
+        u8::try_from((cpu_millicores / (cores * 10)).min(100)).unwrap_or(100),
+    )
+}
+
 fn sample() -> (Telemetry, u8) {
     orbist_trace::skip!("Transient host pressure is sampled at admission and never logged");
     let os = if cfg!(windows) {
@@ -81,12 +95,7 @@ fn sample() -> (Telemetry, u8) {
         TargetOs::Linux
     };
     let reading = health::host::read_pressure(os, &System).ok();
-    let cores = std::thread::available_parallelism().map_or(1, |n| n.get() as u64);
-    let cpu = std::fs::read_to_string("/proc/loadavg")
-        .ok()
-        .and_then(|s| s.split_whitespace()?.parse::<f64>().ok())
-        .unwrap_or_default();
-    let cpu_millicores = (cpu * 1000.) as u64;
+    let (cpu_millicores, percent) = cpu_load();
     (
         Telemetry {
             used: Resources {
@@ -97,17 +106,27 @@ fn sample() -> (Telemetry, u8) {
             celsius: reading.map_or(0, |r| r.celsius),
             on_battery: false,
         },
-        (cpu_millicores / (cores * 10)).min(100) as u8,
+        percent,
     )
+}
+
+fn suggested(policy: &Policy, recommended: Preset) -> Preset {
+    orbist_trace::skip!("Enrollment defaults are computed without changing user overrides");
+    match policy.enrollment {
+        Some(Enrollment::Revoked | Enrollment::Paired(Profile::Restricted)) => Preset::Paused,
+        Some(Enrollment::Paired(Profile::Worker)) => Preset::Dedicated,
+        _ => recommended,
+    }
 }
 
 fn effective(policy: &Policy, recommended: Preset) -> Capacity {
     orbist_trace::skip!("Pure profile and manual override precedence");
     let mut capacity = policy.capacity.clone();
-    capacity.preset = match policy.enrollment {
-        Some(Enrollment::Revoked | Enrollment::Paired(Profile::Restricted)) => Preset::Paused,
-        Some(Enrollment::Paired(Profile::Worker)) => policy.chosen.unwrap_or(Preset::Dedicated),
-        _ => policy.chosen.unwrap_or(recommended),
+    let default = suggested(policy, recommended);
+    capacity.preset = if default == Preset::Paused {
+        default
+    } else {
+        policy.chosen.unwrap_or(default)
     };
     capacity
 }
@@ -127,6 +146,55 @@ fn validate(cap: &Capacity) -> Result<(), String> {
 fn text(e: impl std::fmt::Display) -> String {
     orbist_trace::skip!("Format local machine policy errors");
     e.to_string()
+}
+
+fn read(
+    journal: &Journal<'_>,
+    node: &orbist_protocol::NodeKey,
+    name: &str,
+) -> Result<(Policy, Preset), String> {
+    orbist_trace::skip!("Read the installed revision and measured recommendation");
+    let key = format!("machine/{}", node.0);
+    let current =
+        crate::journal::get::<Applied>(journal.0, &format!("applied/{key}")).map_err(text)?;
+    let policy = if let Some(saved) = current {
+        serde_json::from_str::<Policy>(&saved.value).map_err(text)?
+    } else {
+        let capacity = execution::capacity(journal, name).map_err(text)?;
+        Policy {
+            chosen: (capacity.preset != Preset::Dedicated).then_some(capacity.preset),
+            capacity,
+            ..Policy::default()
+        }
+    };
+    let load = if node == &journal.0.identity().node_key {
+        cpu_load().1
+    } else {
+        let telemetry = execution::telemetry(journal, node).map_err(text)?;
+        u8::try_from((telemetry.used.cpu_millicores / 10).min(100)).unwrap_or(100)
+    };
+    let recommended = recommend(load);
+    Ok((policy, recommended))
+}
+
+pub fn view(
+    home: &mut Coordinator,
+    worker: Option<&orbist_protocol::fleet::Worker>,
+) -> Result<(Policy, Preset), String> {
+    orbist_trace::skip!("Read-only Devices projection on the local desktop mirror");
+    let (node, name) = worker.map_or_else(
+        || {
+            (
+                home.identity().node_key.clone(),
+                home.identity().device_name.clone(),
+            )
+        },
+        |w| (w.id.clone(), w.name.clone()),
+    );
+    let (mut policy, recommended) = read(&Journal(home), &node, &name)?;
+    let default = suggested(&policy, recommended);
+    policy.capacity = effective(&policy, recommended);
+    Ok((policy, default))
 }
 
 pub fn configure(
@@ -151,25 +219,7 @@ pub fn configure(
     };
     let key = format!("machine/{}", node.0);
     let mut journal = Journal(home);
-    let current =
-        crate::journal::get::<Applied>(journal.0, &format!("applied/{key}")).map_err(text)?;
-    let mut policy = if let Some(saved) = current {
-        serde_json::from_str::<Policy>(&saved.value).map_err(text)?
-    } else {
-        let capacity = execution::capacity(&journal, &name).map_err(text)?;
-        Policy {
-            chosen: (capacity.preset != Preset::Dedicated).then_some(capacity.preset),
-            capacity,
-            ..Policy::default()
-        }
-    };
-    let load = if target.is_none() {
-        sample().1
-    } else {
-        let telemetry = execution::telemetry(&journal, &node).map_err(text)?;
-        u8::try_from((telemetry.used.cpu_millicores / 10).min(100)).unwrap_or(100)
-    };
-    let recommended = recommend(load);
+    let (mut policy, recommended) = read(&journal, &node, &name).map_err(text)?;
     if let Some(value) = update {
         let mut next: Policy = serde_json::from_value(value).map_err(text)?;
         validate(&next.capacity)?;
@@ -194,11 +244,7 @@ pub fn configure(
             .map_err(text)?;
         policy = next;
     }
-    let suggested = match policy.enrollment {
-        Some(Enrollment::Revoked | Enrollment::Paired(Profile::Restricted)) => Preset::Paused,
-        Some(Enrollment::Paired(Profile::Worker)) => Preset::Dedicated,
-        _ => recommended,
-    };
+    let suggested = suggested(&policy, recommended);
     policy.capacity = effective(&policy, recommended);
     serde_json::to_value((policy, suggested)).map_err(text)
 }

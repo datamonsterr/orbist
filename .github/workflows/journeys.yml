@@ -1,0 +1,96 @@
+name: Multi-device journeys
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_RELEASE_DEBUG: '0'
+
+jobs:
+  containers:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      ORBIST_TEST_SEED: '20261215'
+      MDT_RELEASE_FILE: '1'
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: journeys
+
+      - name: Install the SSH server and desktop runtime libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes openssh-server libxcb1 libxcb-xkb1 libxkbcommon0 libxkbcommon-x11-0
+
+      - name: Build release binaries against glibc 2.31
+        run: |
+          mkdir -p "$HOME/.cargo/registry" "$HOME/.cargo/git"
+          docker run --rm -v "$(rustc --print sysroot):/rust:ro" -v "$PWD:/src" -w /src \
+            -v "$HOME/.cargo/registry:/cargo/registry" -v "$HOME/.cargo/git:/cargo/git" \
+            -e CARGO_HOME=/cargo -e CARGO_INCREMENTAL -e CARGO_PROFILE_RELEASE_DEBUG debian:11 bash -ec '
+              sed -i "s/deb.debian.org/archive.debian.org/g; /bullseye-updates/d" /etc/apt/sources.list
+              apt-get update
+              apt-get install -y --no-install-recommends build-essential ca-certificates cmake pkg-config \
+                libfontconfig-dev libfreetype-dev libwayland-dev libx11-xcb-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
+              export PATH="/rust/bin:$PATH"
+              cargo build --release --locked -p orbist-desktop -p orbist-headless
+            '
+          sudo chown -R "$(id -u):$(id -g)" target "$HOME/.cargo"
+          target/release/orbist --version
+          target/release/orbist-headless --headless --help >/dev/null
+
+      - name: Use this runner as the container host
+        run: .agents/skills/multidevice-test/scripts/ci-container-host
+
+      - name: Run container journeys
+        run: .agents/skills/multidevice-test/scripts/ci-journeys
+
+      - name: Upload round evidence
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: journeys-${{ github.sha }}
+          path: .agents/skills/multidevice-test/state/rounds/
+          if-no-files-found: warn
+          retention-days: 14
+
+  desktop-walk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: desktop-walk
+
+      - name: Install desktop build and software rendering libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes libfontconfig-dev libfreetype-dev libwayland-dev libx11-xcb-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
+          sudo apt-get install --yes xvfb xauth mesa-vulkan-drivers libvulkan1
+
+      - name: Capture the J12 desktop walk and compare with stored fixtures
+        run: xvfb-run -a cargo test --locked -p orbist-desktop --features snapshot --test j12_walk -- --ignored
+
+      - name: Upload walk captures
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-walk-${{ github.sha }}
+          path: target/j12/
+          if-no-files-found: warn
+          retention-days: 14

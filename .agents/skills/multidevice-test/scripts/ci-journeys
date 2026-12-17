@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Run the deterministic containers-tier journeys against this checkout's release build.
+set -euo pipefail
+
+root="$(git rev-parse --show-toplevel)"
+branch="${GITHUB_HEAD_REF:-${GITHUB_REF_NAME:-$(git -C "$root" rev-parse --abbrev-ref HEAD)}}"
+round="ci-${GITHUB_RUN_ID:-local}-${GITHUB_RUN_ATTEMPT:-1}"
+status=0
+python3 "$root/.agents/skills/multidevice-test/scripts/run-round" \
+  --branch "$branch" --source "$root" --tier containers --artifacts local \
+  --only J01,J01b,J02,J03,J04,J05,J06,J07,J08,J09,J10 --round-id "$round" --strict || status=$?
+report="$root/.agents/skills/multidevice-test/state/rounds/$round/report.md"
+if [ -f "$report" ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+  cat "$report" >> "$GITHUB_STEP_SUMMARY"
+fi
+exit "$status"

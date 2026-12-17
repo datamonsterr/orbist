@@ -49,6 +49,12 @@ Windows splits the nextest suite across two 25-minute jobs. macOS retries failed
 
 After the org move, set repository variables `ORBIST_RUNNER_LINUX` for ordinary Linux jobs and `ORBIST_RUNNER_LINUX_LARGE` for workspace, release boundary, model sweep and Android builds to their Blacksmith runner labels. Each defaults independently to `ubuntu-24.04`. Fork PRs always use GitHub-hosted Linux and skip self-hosted iOS jobs. CI keeps GitHub-hosted `macos-15` and `windows-2025`.
 
+### CI journeys
+
+The `journeys` job calls the [journeys workflow](../.github/workflows/journeys.yml), which has two jobs on GitHub-hosted `ubuntu-24.04`. It runs and is skipped together with macOS and Windows. `containers` builds the release binaries and makes the runner the container host by pointing SSH for `tophost` at localhost ([`ci-container-host`](../.agents/skills/multidevice-test/scripts/ci-container-host)). It serves the release to the containers as `file://` and runs [`ci-journeys`](../.agents/skills/multidevice-test/scripts/ci-journeys), which calls `run-round --tier containers --strict` with seed `20261215`, no Tailscale key and no provider credentials. `desktop-walk` renders the J12 states under xvfb with Mesa's software Vulkan driver and compares them with the stored fixtures in `crates/desktop/tests/fixtures/j12`: a fixture fails when more than 1% of its pixels differ by more than 24 in any channel. Both jobs upload their evidence when they fail.
+
+The container round covers J01, J01b and J02 to J10 over three coordinator rotations and takes about seven minutes after the build, so every PR runs the whole set. The job builds the binaries inside Debian 11, as the release does, so they run on the stock Debian 12 and Ubuntu 22.04 images in J01b. To run it locally, use `scripts/ci-journeys` from a checkout with release binaries, Docker and SSH access to the container host. To record new J12 fixtures after an intended UI change, download the `desktop-walk` artifact from the failing run into `crates/desktop/tests/fixtures/j12`, or run the test under the same driver with `ORBIST_UPDATE_J12=1`.
+
 ## Desktop
 
 `cargo run -p orbist-desktop` opens the native shell over fixture data.

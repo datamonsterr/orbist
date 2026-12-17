@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Make this CI runner the docker host that the containers tier reaches as "tophost".
+set -euo pipefail
+
+install -d -m 700 "$HOME/.ssh"
+[ -f "$HOME/.ssh/id_ed25519" ] || ssh-keygen -q -t ed25519 -N '' -f "$HOME/.ssh/id_ed25519"
+cat "$HOME/.ssh/id_ed25519.pub" >> "$HOME/.ssh/authorized_keys"
+chmod 600 "$HOME/.ssh/authorized_keys"
+sudo systemctl start ssh
+target="$(id -un)@localhost"
+ssh -F /dev/null -o BatchMode=yes -o StrictHostKeyChecking=accept-new "$target" 'sudo -n docker info >/dev/null'
+echo "MDT_TOPHOST_SSH=$target" >> "${GITHUB_ENV:-/dev/null}"
+echo "container host: $target"

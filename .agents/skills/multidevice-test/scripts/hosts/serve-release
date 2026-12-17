@@ -8,6 +8,7 @@ import gzip
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import shutil
 import socket
@@ -365,6 +366,8 @@ def main(argv: list[str] | None = None) -> None:
         shutil.rmtree(serve_dir)
     serve_dir.mkdir(parents=True, exist_ok=True)
 
+    if os.environ.get("MDT_RELEASE_FILE") == "1":
+        args.no_serve = True
     if args.no_serve or args.base_url:
         base_url = (args.base_url or f"file://{serve_dir}").rstrip("/")
     else:

@@ -89,6 +89,7 @@ const CONSTRAINT_RULES: [(&str, &[&str]); 6] = [
     (
         "Policy",
         &[
+            "account not allowed",
             "over budget",
             "exceed the runtime limit",
             "project access has been revoked",
@@ -116,7 +117,6 @@ const CONSTRAINT_RULES: [(&str, &[&str]); 6] = [
     ),
 ];
 
-/// Maps a live run wait or hold reason to its blocking constraint label.
 #[must_use]
 pub fn constraint(reason: &str) -> Option<&'static str> {
     orbist_trace::skip!("Pure classification of a run wait reason into a constraint label");

@@ -710,6 +710,27 @@ fn accounts_tab(
     if !board.accounts.is_empty() {
         body.push(legend());
         body.extend(computers(&board, state, cx));
+        for (provider, one_active) in &board.provider_modes {
+            let title = tr!("{provider} placement", provider = provider);
+            let choices = [tr!("Spread"), tr!("One at a time")]
+                .into_iter()
+                .enumerate()
+                .map(|(i, name)| {
+                    (
+                        name.to_owned(),
+                        Intent::ProviderMode(provider.clone(), i == 1),
+                    )
+                })
+                .collect();
+            let toggle = segmented(&title, choices, usize::from(*one_active), cx);
+            body.push(lined(
+                "scale",
+                provider,
+                tr!("Concurrent crew"),
+                title,
+                vec![toggle],
+            ));
+        }
     }
     body.push(section(tr!("First mate"), mate(&board, state, cx)));
     (head, body)
@@ -1259,8 +1280,6 @@ pub fn view(
     if all || state.tab == SettingsTab::Routing {
         body.push(section(tr!("Task routing"), routing(&board, cx)));
         body.push(table(&board, state, cx));
-    }
-    if state.tab == SettingsTab::Routing {
         body.push(section(tr!("The latest route"), route(&board)));
     }
     if all || state.tab == SettingsTab::Limits {

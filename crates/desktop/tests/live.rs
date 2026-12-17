@@ -1244,3 +1244,149 @@ fn usage_totals_stay_reported_when_all_receipts_are_provider_reported(cx: &mut T
     assert!(!common::seen(cx, "reported-one: $1.25, estimated"));
     assert!(!common::seen(cx, "reported-two: $0.75, estimated"));
 }
+
+#[gpui::test]
+fn live_route_preview_keeps_upstream_and_provider_mode_persists(cx: &mut TestAppContext) {
+    use orbist_engine::execution::{
+        RouteJob, RouteOption, Withdrawal, add_route_option, keep_route_job, withdraw_account,
+    };
+    let folder = tempfile::tempdir().expect("temporary home");
+    let first = home(folder.path());
+    signed_in(&first, &[Harness::Claude, Harness::Codex]);
+    first.seed(|engine| {
+        let journal = &mut desktop::Journal(engine);
+        for (account, model, local) in [
+            ("disabled", "retired", true),
+            ("Claude-team", "local-model", true),
+            ("Codex-team", "baseline", false),
+        ] {
+            add_route_option(
+                journal,
+                RouteOption {
+                    account: account.into(),
+                    model: model.into(),
+                    local,
+                },
+            )
+            .expect("option");
+        }
+        withdraw_account(journal, "disabled", Withdrawal::Disabled).expect("disabled");
+        keep_route_job(
+            journal,
+            "route-1",
+            &RouteJob {
+                mode: "Active".into(),
+                level: "high".into(),
+                stage: "build".into(),
+                budget: Some(500),
+                estimate: 10,
+            },
+        )
+        .expect("route");
+    });
+    let (shell, cx) = window(cx, &first);
+    press(cx, "enter");
+    cx.simulate_resize(gpui::size(gpui::px(1440.), gpui::px(2400.)));
+    common::show_settings(&shell, cx, SettingsTab::Intelligence);
+    click(cx, "Claude placement: One at a time");
+    first.settle();
+    assert_eq!(
+        first.intelligence().provider_modes.get("Claude"),
+        Some(&true)
+    );
+    common::show_settings(&shell, cx, SettingsTab::Routing);
+    assert_seen(
+        cx,
+        &[
+            "Model: local-model",
+            "Account: Claude-team",
+            "Allowance: Known",
+            "Skipped: disabled",
+            "Waiting: No",
+        ],
+    );
+    click(cx, "Routing mode: Preview");
+    first.settle();
+    common::show_settings(&shell, cx, SettingsTab::Models);
+    assert_seen(
+        cx,
+        &[
+            "Model: baseline",
+            "Account: Codex-team",
+            "Allowance: Unknown",
+            "Preview: local-model · Claude-team",
+            "Tier: high · build",
+        ],
+    );
+    let before = first.models();
+    assert_eq!(before.routing_mode, 1);
+    assert_eq!(before.route, first.models().route);
+    assert!(
+        before
+            .tasks
+            .iter()
+            .all(|row| !row.model.is_empty() && !row.reasoning.is_empty())
+    );
+    click(cx, "Routing mode: Upstream");
+    first.settle();
+    assert_eq!(first.models().routing_mode, 2);
+    assert!(
+        first
+            .models()
+            .route
+            .iter()
+            .all(|(name, _)| name != "Preview")
+    );
+}
+
+#[gpui::test]
+fn live_devices_and_models_name_each_independent_hold(cx: &mut TestAppContext) {
+    use orbist_store::{Change, Record, Scope};
+    let folder = tempfile::tempdir().expect("temporary home");
+    let first = home(folder.path());
+    let (shell, cx) = window(cx, &first);
+    press(cx, "enter");
+    cx.simulate_resize(gpui::size(gpui::px(1440.), gpui::px(2400.)));
+    for (reason, constraint) in [
+        ("Offline. Reconnect the worker.", "Availability"),
+        ("The project folder is unavailable.", "Locality"),
+        ("no sign-in for this account", "Capability"),
+        ("Account exhausted. No eligible sibling.", "Quota"),
+        ("over budget", "Policy"),
+        ("All worker slots are reserved.", "Capacity"),
+    ] {
+        first.seed(move |engine| {
+            let run = desktop::Run {
+                task: "one".into(),
+                state: desktop::RunState::Failed,
+                detail: reason.into(),
+                account: String::new(),
+                provider: String::new(),
+                directory: Path::new("").into(),
+                started: 1,
+                ended: 2,
+            };
+            engine
+                .commit_with(
+                    None,
+                    &[Change::Put(Record {
+                        scope: Scope::Engine,
+                        key: "desktop/run/one".into(),
+                        value: serde_json::to_value(run).expect("run"),
+                        updated_at: 0,
+                    })],
+                )
+                .expect("hold");
+        });
+        common::show_settings(&shell, cx, SettingsTab::Devices);
+        assert_seen(cx, &[&format!("one · {constraint}: {reason}")]);
+        common::show_settings(&shell, cx, SettingsTab::Routing);
+        assert_seen(
+            cx,
+            &[
+                &format!("Constraint: {constraint}"),
+                &format!("Waiting: {reason}"),
+            ],
+        );
+    }
+}

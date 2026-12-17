@@ -380,6 +380,42 @@ pub(crate) fn answer(
                 .map_err(text)
         }
         LocalRequest::EditProject { project, edit } => edit_project(home, project, edit),
+        LocalRequest::SetRoutingMode { mode } => {
+            if !matches!(mode.as_str(), "Active" | "Preview" | "Upstream") {
+                return LocalReply::Refused {
+                    reason: "Unknown routing mode".into(),
+                };
+            }
+            execution::set_routing_mode(&mut Journal(home), &mode).map_err(text)
+        }
+        LocalRequest::SetProviderMode {
+            provider,
+            one_active,
+        } => {
+            if !execution::Harness::ALL
+                .iter()
+                .any(|h| format!("{h:?}").eq_ignore_ascii_case(&provider))
+            {
+                return LocalReply::Refused {
+                    reason: "Unknown provider".into(),
+                };
+            }
+            execution::set_provider_mode(
+                &mut Journal(home),
+                &provider.to_ascii_lowercase(),
+                if one_active { "one_active" } else { "spread" },
+            )
+            .map_err(text)
+        }
+        LocalRequest::DecideRoute { task } => {
+            return data_reply(desktop::route_details(home, &task).map_err(text).and_then(
+                |rows| {
+                    serde_json::to_value(rows)
+                        .map(LocalReply::Output)
+                        .map_err(text)
+                },
+            ));
+        }
         LocalRequest::SelectModel {
             slot,
             harness,

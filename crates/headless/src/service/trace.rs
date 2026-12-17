@@ -73,6 +73,9 @@ macro_rules! operation_only {
             | Request::ChangeDeviceAddress { .. }
             | Request::SaveSecret { .. }
             | Request::RemoveSecret { .. }
+            | Request::SetRoutingMode { .. }
+            | Request::SetProviderMode { .. }
+            | Request::DecideRoute { .. }
             | Request::ChangeAccount { .. }
             | Request::RefreshQuota
             | Request::StartAccountSignIn { .. }

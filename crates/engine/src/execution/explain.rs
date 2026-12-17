@@ -92,8 +92,26 @@ pub fn keep_route_candidates(
     journal.record(&[journal::put(format!("{CANDIDATES}{account}"), &candidates)?])
 }
 
+pub fn routing_mode(journal: &impl Durable) -> Result<Option<String>, ReplicaError> {
+    orbist_trace::skip!("Reads the persisted routing preference without taking a turn");
+    journal::read(journal, "routing-mode")
+}
+
+pub fn set_routing_mode(journal: &mut impl Durable, mode: &str) -> Result<(), ReplicaError> {
+    journal.record(&[journal::put("routing-mode".into(), &mode)?])?;
+    orbist_trace::event!("routing.mode_changed","mode":mode);
+    Ok(())
+}
+
 pub fn route_job(journal: &impl Durable, task: &str) -> Result<Option<RouteJob>, ReplicaError> {
-    journal::read(journal, &format!("route-job/{task}"))
+    orbist_trace::skip!("Combines saved jobs with the current routing preference");
+    let mut job: Option<RouteJob> = journal::read(journal, &format!("route-job/{task}"))?;
+    if let Some(job) = &mut job
+        && let Some(mode) = routing_mode(journal)?
+    {
+        job.mode = mode;
+    }
+    Ok(job)
 }
 
 pub fn keep_route_job(

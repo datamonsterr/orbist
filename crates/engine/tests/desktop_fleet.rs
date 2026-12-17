@@ -1250,7 +1250,6 @@ async fn place_attributes_specific_worker_constraint_instead_of_vague_message() 
     let worker_key = worker_net.local_identity().node_key.clone();
     let prof = vec![profile_for(git_id.0, &repo)];
 
-    // 1. Capacity: worker has 0 free slots
     let _ = poll_worker(
         &mut coord,
         &home_net,
@@ -1269,7 +1268,6 @@ async fn place_attributes_specific_worker_constraint_instead_of_vague_message() 
     assert!(detail.contains("No eligible worker"), "{detail}");
     assert_eq!(desktop::fleet::constraint(&detail), Some("Capacity"));
 
-    // 2. Policy: worker has slots, but participation is ExplicitOnly
     let _ = poll_worker(
         &mut coord,
         &home_net,
@@ -1285,7 +1283,6 @@ async fn place_attributes_specific_worker_constraint_instead_of_vague_message() 
     assert!(detail.contains("No eligible worker"), "{detail}");
     assert_eq!(desktop::fleet::constraint(&detail), Some("Policy"));
 
-    // 3. Locality: worker allows automatic placement, but project is not approved on worker
     desktop::fleet::set_participation(&mut coord, &worker_key, Participation::Automatic)?;
     let other_prof = vec![profile_for(git_id.0 + 1, "other-repo")];
     let _ = poll_worker(

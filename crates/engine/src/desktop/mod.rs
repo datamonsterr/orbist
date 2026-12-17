@@ -10,7 +10,9 @@ mod host;
 mod journal;
 mod projects;
 mod records;
+mod routes;
 mod runner;
+pub use routes::{RouteDetails, latest_route, route_details};
 
 pub use activity::{
     CostKind, DailyUsage, Member, Spend, Trace, jobs, members, remove_job, spends, traces,

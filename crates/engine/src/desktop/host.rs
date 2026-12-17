@@ -193,7 +193,7 @@ impl Order {
     }
 }
 
-fn now() -> u64 {
+pub(super) fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| since.as_secs())
@@ -785,6 +785,7 @@ struct LocalStamp<'a> {
     harness: Harness,
     driver: Option<&'a execution::Installed>,
     snapshot: Option<&'a orbist_system1::Snapshot>,
+    model: String,
     mode: String,
     run: &'a Run,
     resume: Option<String>,
@@ -816,7 +817,7 @@ fn record_local_attempt(
             instance_id: home.identity().node_key.0.clone(),
             display_name: None,
             cli_version: info.driver.map(|d| d.version.clone()),
-            model: String::new(),
+            model: info.model,
             model_options: serde_json::Map::new(),
             environment_id: home.identity().node_key.0.clone(),
             machine_label: Some(home.identity().device_name.clone()),
@@ -1052,6 +1053,30 @@ fn prepare(
     let Some(chosen) = launch_login(home, &run.task, &mode)? else {
         return refuse(home, run, "Account exhausted. No eligible sibling.").map(|()| None);
     };
+    let decision = if mode == "Auto" && chosen == "Auto" {
+        execution::decide_route(&Journal(home), &run.task)?
+    } else {
+        None
+    };
+    let chosen = if let Some(route) = &decision {
+        let journal = Journal(home);
+        if !execution::in_scope(&journal, &route.account, &run.task)? {
+            return refuse(home, run, "Account not allowed for this project").map(|()| None);
+        }
+        if let Ok(login) = execution::resolve_mode(&journal, &route.account)
+            && (!execution::available(&journal, &login.account, &login.provider, now())?
+                || matches!(
+                    execution::standing(&journal, &login.account, now().saturating_mul(1000))?
+                        .allowance,
+                    execution::Allowance::Fresh(0)
+                ))
+        {
+            return refuse(home, run, "Account exhausted. No eligible sibling.").map(|()| None);
+        }
+        route.account.clone()
+    } else {
+        chosen
+    };
     let launched = execution::launch_agent(&mut Journal(home), &setup.logins(), &run.task, &chosen);
     let launch = match launched {
         Ok(launch) => launch,
@@ -1076,6 +1101,22 @@ fn prepare(
             return refuse(home, run, &reason).map(|()| None);
         }
     };
+    let mut model = String::new();
+    if let Some(route) = decision {
+        match harness {
+            Harness::Claude => native
+                .arguments
+                .extend(["--model".to_owned(), route.model.clone()]),
+            Harness::Codex => native.arguments.extend([
+                "-c".to_owned(),
+                format!("model={}", serde_json::Value::String(route.model.clone())),
+            ]),
+            _ => {}
+        }
+        if matches!(harness, Harness::Claude | Harness::Codex) {
+            model = route.model;
+        }
+    }
     let mut instructions = launch.instructions;
     let scope = system1_scope(home, &task);
     let snapshot = execution::system1::active(&Journal(home), &scope, setup.data);
@@ -1105,6 +1146,7 @@ fn prepare(
             harness,
             driver,
             snapshot: snapshot.as_ref(),
+            model,
             mode,
             run: &run,
             resume: resume.clone(),

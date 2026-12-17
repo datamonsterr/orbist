@@ -173,6 +173,16 @@ pub enum LocalRequest {
         project: u64,
         edit: ProjectEdit,
     },
+    SetRoutingMode {
+        mode: String,
+    },
+    SetProviderMode {
+        provider: String,
+        one_active: bool,
+    },
+    DecideRoute {
+        task: String,
+    },
     SelectModel {
         slot: String,
         harness: Value,

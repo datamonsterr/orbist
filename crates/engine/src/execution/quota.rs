@@ -426,7 +426,6 @@ fn charge_once(ledger: &mut Ledger, charge: &str, amount: u64, at: u64) -> bool 
         },
     );
     ledger.unresolved.remove(charge);
-    // A token receipt cannot be subtracted from a provider percentage.
     if !ledger.meter.is_some_and(|m| m.percentage)
         && let Some(sample) = &mut ledger.sample
     {

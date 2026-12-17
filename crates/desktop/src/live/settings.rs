@@ -31,6 +31,7 @@ use crate::sources::{
 };
 
 const MATE_SLOT: &str = "mate";
+const TASK_KINDS: [&str; 5] = ["Plan", "Build", "Fix", "Research", "Review"];
 
 fn report<T: Default, E: std::fmt::Display>(outcome: Result<T, E>, doing: &str) -> T {
     outcome.unwrap_or_else(|error| {
@@ -177,6 +178,7 @@ impl Home {
     }
 
     fn reslot(&self, slot: ModelSlot, edit: impl FnOnce(&mut Model)) {
+        orbist_trace::skip!("Model selection dispatch records the change");
         let slots = self.slots();
         let chosen = match slot {
             ModelSlot::Level(index) => slots
@@ -187,7 +189,14 @@ impl Home {
             ModelSlot::Decisions => slots
                 .iter()
                 .find(|slot| slot.name.eq_ignore_ascii_case("decisions")),
-            ModelSlot::Task(_) | ModelSlot::Image => None,
+            ModelSlot::Task(index) => TASK_KINDS.get(index).and_then(|name| {
+                slots
+                    .iter()
+                    .find(|slot| slot.name.eq_ignore_ascii_case(name))
+            }),
+            ModelSlot::Image => slots
+                .iter()
+                .find(|slot| slot.name.eq_ignore_ascii_case("image")),
         };
         if let Some(chosen) = chosen {
             let mut model = chosen.model.clone();
@@ -875,7 +884,21 @@ impl DeviceSource for Home {
             configuration: Configuration::machine_default(&self.computer),
             enrollment: None,
             moving: None,
-            refusals: Vec::new(),
+            refusals: report(desktop::runs(&self.coordinator()), "list held runs")
+                .into_iter()
+                .filter(|r| {
+                    matches!(
+                        r.state,
+                        desktop::RunState::Failed
+                            | desktop::RunState::Waiting
+                            | desktop::RunState::WaitingOnUser
+                    )
+                })
+                .filter_map(|r| {
+                    let constraint = desktop::fleet::constraint(&r.detail)?;
+                    Some((format!("{} · {constraint}", r.task), r.detail))
+                })
+                .collect(),
             mates: Vec::new(),
             update: None,
             connections,
@@ -1106,45 +1129,106 @@ impl ModelSource for Home {
     }
 
     fn models(&self) -> ModelBoard {
+        orbist_trace::skip!("Read-only models and routing settings projection");
         let prefs = self.prefs.borrow();
-        let (routing_mode, summarize, reporting) =
-            (prefs.routing_mode, prefs.summarize, prefs.reporting);
-        drop(prefs);
-        let slots = self.slots();
-        let decisions = slots
+        let mode = report(
+            execution::routing_mode(&desktop::Journal(&mut self.coordinator())),
+            "read routing mode",
+        );
+        let routing_mode = crate::sources::ROUTING_MODES
             .iter()
-            .find(|slot| slot.name.eq_ignore_ascii_case("decisions"))
-            .map_or_else(String::new, |slot| slot.model.name.clone());
+            .position(|name| Some(*name) == mode.as_deref())
+            .unwrap_or(prefs.routing_mode);
+        let slots = self.slots();
+        let lookup = |name: &str| {
+            slots
+                .iter()
+                .find(|slot| slot.name.eq_ignore_ascii_case(name) && !slot.vanished)
+        };
+        let chosen = |name: &str| {
+            lookup(name).map_or_else(
+                || tr!("Not configured").to_owned(),
+                |slot| slot.model.name.clone(),
+            )
+        };
+        let mut route = report(
+            desktop::latest_route(&mut self.coordinator()),
+            "read route details",
+        );
+        let detail = |name: &str| {
+            route
+                .iter()
+                .find(|(label, _)| label == name)
+                .map(|(_, value)| value.clone())
+        };
+        let compare = detail("Preview").unwrap_or_else(|| tr!("Local and upstream").to_owned());
+        let ask_above = detail("Budget").unwrap_or_else(|| tr!("Not configured").to_owned());
+        if route.is_empty() {
+            route.push((tr!("Route").into(), tr!("No recent tasks").into()));
+        }
+        let system1 = self.system1_snapshot();
+        let skills = match system1.as_ref() {
+            Some(s) if s.effective.skills && s.effective.enabled => tr!("Enabled"),
+            Some(_) => tr!("Disabled"),
+            None => tr!("Not configured"),
+        }
+        .to_owned();
         let levels = slots
-            .into_iter()
+            .iter()
             .filter(|slot| slot.name != MATE_SLOT)
             .map(|slot| Level {
-                name: slot.name,
-                preferred: slot.model.name,
-                fallback: String::new(),
-                reasoning: slot.model.reasoning.unwrap_or_default(),
+                name: slot.name.clone(),
+                preferred: if slot.vanished {
+                    tr!("Unavailable").to_owned()
+                } else {
+                    slot.model.name.clone()
+                },
+                fallback: chosen(&format!("{}-fallback", slot.name)),
+                reasoning: slot
+                    .model
+                    .reasoning
+                    .clone()
+                    .unwrap_or_else(|| tr!("Default").to_owned()),
+            })
+            .collect();
+        let tasks = TASK_KINDS
+            .iter()
+            .map(|name| crate::sources::TaskRoute {
+                kind: (*name).to_owned(),
+                model: chosen(name),
+                reasoning: lookup(name)
+                    .and_then(|s| s.model.reasoning.clone())
+                    .unwrap_or_else(|| tr!("Default").to_owned()),
             })
             .collect();
         ModelBoard {
-            system1: self.system1_snapshot(),
+            system1,
             levels,
-            decisions,
-            decisions_uses: String::new(),
-            web_search: String::new(),
-            image: String::new(),
+            decisions: chosen("decisions"),
+            decisions_uses: tr!("Task complexity and family").to_owned(),
+            web_search: chosen("web"),
+            image: chosen("image"),
             routing_mode,
-            compare: String::new(),
-            tasks: Vec::new(),
-            ask_above: String::new(),
-            summarize,
-            reporting,
-            skills: String::new(),
-            route: Vec::new(),
+            compare,
+            tasks,
+            ask_above,
+            summarize: prefs.summarize,
+            reporting: prefs.reporting,
+            skills,
+            route,
         }
     }
 
     fn set_routing_mode(&self, mode: usize) {
-        self.change(|prefs| prefs.routing_mode = mode);
+        orbist_trace::skip!("The engine records successful routing mode changes");
+        if let Some(name) = crate::sources::ROUTING_MODES.get(mode) {
+            report(
+                self.send(&LocalRequest::SetRoutingMode {
+                    mode: (*name).to_owned(),
+                }),
+                "set routing mode",
+            );
+        }
     }
 
     fn set_model(&self, slot: ModelSlot, model: &str) {
@@ -1722,6 +1806,20 @@ impl IntelligenceSource for Home {
             remote,
             starting,
             sign_ins,
+            provider_modes: accounts
+                .iter()
+                .map(|a| {
+                    let name = format!("{:?}", a.sign_in.harness);
+                    let mode = report(
+                        execution::provider_mode(
+                            &desktop::Journal(&mut self.coordinator()),
+                            &name.to_ascii_lowercase(),
+                        ),
+                        "read provider mode",
+                    );
+                    (name, mode == "one_active")
+                })
+                .collect(),
             accounts: accounts
                 .into_iter()
                 .map(|account| {
@@ -1778,6 +1876,16 @@ impl IntelligenceSource for Home {
         }
     }
 
+    fn set_provider_mode(&self, provider: &str, one_active: bool) {
+        orbist_trace::skip!("The service traces provider setting dispatch");
+        report(
+            self.send(&LocalRequest::SetProviderMode {
+                provider: provider.to_owned(),
+                one_active,
+            }),
+            "set provider mode",
+        );
+    }
     fn refresh_accounts(&self) {
         orbist_trace::event!("desktop.refresh_accounts");
         report(self.send(&LocalRequest::RefreshQuota), "refresh accounts");

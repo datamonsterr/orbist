@@ -531,6 +531,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       </header>
       <div id="settings-page">
         <section class="settings-section" id="system1" aria-labelledby="system1-title">
+          <label>Routing mode <select id="route-mode"><option>Active</option><option>Preview</option><option>Upstream</option></select></label>
+          <p id="route-explanation" aria-live="polite">Claude · Personal · claude-sonnet · Known allowance · Skipped Work (policy) · No wait · High / Build</p>
           <header class="section-head row spread wrap"><h2 id="system1-title">System 1 &amp; token savings</h2><span class="badge" id="s1-status"></span></header>
           <div class="panel pad stack">
             <label class="option"><input type="checkbox" id="learning" role="switch">Learn preferences from repeated feedback</label>
@@ -873,6 +875,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       ["Accounts", [
         ["Claude · Personal", "Subscription · CLI 2.1 · Held by laptop · Use on laptop, studio", "75% used · 56% expected · behind"],
         ["Codex · Work", "Key •••• · CLI unknown · Held by studio · Use on studio", "allowance unknown"],
+        ["Claude placement", "Concurrent crew", "<select aria-label='Claude placement'><option>Spread</option><option>One at a time</option></select>"],
         ["<span id='quota-time'>As of 09:40</span>", "Last confirmed reading", "<button id='quota-refresh'>Refresh</button>"]]],
       ["First mate", [["Model", "Which model does what, and when to ask you", "Claude"]]], ["Limits", [["Spend limit", "", "None"]]]]],
     ["Work", "runbooks", "Runbooks", "history", "Written guidance your first mate follows. Turn off what you do not want.", [
@@ -939,6 +942,12 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     $("devices-page").hidden = id !== "devices";
     if (id === "models") {
       $("settings-page").replaceChildren(sections);
+      $("route-mode").onchange = event => {
+        const mode = event.target.value;
+        $("route-explanation").textContent = mode === "Active"
+          ? "Claude · Personal · claude-sonnet · Known allowance · Skipped Work (policy) · No wait · High / Build"
+          : "Codex · Work · gpt-5.5 · Unknown allowance · Waiting for quota" + (mode === "Preview" ? " · Compare claude-sonnet on Personal" : "");
+      };
       renderSystem1();
       return;
     }

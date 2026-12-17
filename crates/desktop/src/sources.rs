@@ -1,7 +1,5 @@
 use crate::card::Fact;
-use crate::flows::{
-    Build, Configuration, Constraint, Enrollment, Placement, Project, Voice, Workload,
-};
+use crate::flows::{Build, Configuration, Enrollment, Placement, Project, Voice, Workload};
 use crate::locale::LOCALES;
 
 pub const THEMES: [&str; 6] = [
@@ -163,7 +161,7 @@ pub struct DeviceBoard {
     pub configuration: Configuration,
     pub enrollment: Option<Enrollment>,
     pub moving: Option<(String, u8)>,
-    pub refusals: Vec<Constraint>,
+    pub refusals: Vec<(String, String)>,
     pub mates: Vec<Mate>,
     pub update: Option<(String, String)>,
     pub connections: Vec<(String, String)>,
@@ -507,6 +505,7 @@ pub struct IntelligenceBoard {
     pub starting: Option<String>,
     pub sign_ins: Vec<orbist_protocol::AccountSignInView>,
     pub remote: bool,
+    pub provider_modes: std::collections::BTreeMap<String, bool>,
     pub accounts: Vec<Account>,
     pub as_of: String,
     pub mate_model: String,
@@ -548,6 +547,7 @@ pub struct ForgeBoard {
 pub trait IntelligenceSource {
     fn account_sign_in(&self, request: SignIn) -> Result<(), String>;
     fn intelligence(&self) -> IntelligenceBoard;
+    fn set_provider_mode(&self, provider: &str, one_active: bool);
     fn refresh_accounts(&self);
     fn change_account(&self, id: &str, change: AccountChange);
 }

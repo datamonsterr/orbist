@@ -884,19 +884,20 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   ];
   let settingsPage = "general";
 
+  const updateVersion = "v0.2.0";
   let updateReady = false, updated = false;
   function updateRows() {
     return setting("branch", "Release channel", "Nightly includes early builds and stable releases.",
       `<select class="select" id="release-channel" aria-label="Release channel">${options(["Stable", "Nightly"], state.releaseChannel)}</select>`) +
       setting("shield", "Install updates automatically", "You choose when to restart.",
         `<input type="checkbox" role="switch" aria-label="Install updates automatically" id="auto-update"${state.autoUpdate ? " checked" : ""}>`) +
-      setting("orbit", "Orbist", updated ? "v0.2.0" : "v0.1.0",
+      setting("orbit", "Orbist", updated ? updateVersion : "v0.1.0",
         '<button class="button" type="button" id="check-updates">Check for updates</button>');
   }
   function showUpdate() {
     $("update-banner").hidden = false;
-    $("update-status").textContent = updated ? "Orbist v0.2.0 installed" :
-      updateReady ? "Orbist v0.2.0 ready to restart" : "Orbist v0.2.0 available";
+    $("update-status").textContent = updated ? `Orbist ${updateVersion} installed` :
+      updateReady ? `Orbist ${updateVersion} ready to restart` : `Orbist ${updateVersion} available`;
     $("update-action").textContent = updateReady ? "Restart now" : "Update now";
     $("update-action").hidden = updated;
     $("update-later").textContent = updated ? "Done" : "Later";
@@ -913,6 +914,10 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     showUpdate();
   };
   $("update-later").onclick = () => {
+    if (!updated) {
+      state.dismissedUpdate = updateVersion;
+      save();
+    }
     $("update-banner").hidden = true;
     (inSettings ? $("settings-title") : $("tab-" + state.active)).focus();
   };
@@ -941,7 +946,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       $("release-channel").onchange = event => { state.releaseChannel = event.target.value; save(); };
       $("auto-update").onchange = event => { state.autoUpdate = event.target.checked; save(); };
       $("check-updates").onclick = () => {
-        if (updated) return announce("Orbist v0.2.0 is up to date.", true);
+        if (updated) return announce(`Orbist ${updateVersion} is up to date.`, true);
+        if (state.dismissedUpdate === updateVersion) return announce(`Orbist ${updateVersion} was dismissed.`, true);
         if (state.autoUpdate) updateReady = true;
         showUpdate();
       };

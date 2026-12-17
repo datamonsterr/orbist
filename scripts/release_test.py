@@ -65,6 +65,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertNotIn("blacksmith-", installers + archive)
         self.assertIn("needs: [check, identity, build]", installers)
         self.assertIn("if: matrix.runner == 'windows-11-arm'", installers)
+        self.assertIn("scripts/install_test.py CleanHost Resolution Replacement", installers)
         self.assertIn("name: unsigned-windows-arm64-desktop", installers)
         self.assertIn("./target/release/orbist.exe --version", installers)
         self.assertIn("os: windows, arch: arm64, target: aarch64-pc-windows-msvc", builds)

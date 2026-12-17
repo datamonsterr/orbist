@@ -422,12 +422,67 @@ pub enum CardKind {
     Question,
     Approval,
     Outcome,
+    Merge,
+    Evidence,
+    Attention,
+    Consent,
+    WhatsNew,
+    #[serde(other)]
+    Unknown,
+}
+
+mod card_kind {
+    use super::{CardKind, Deserialize, Serialize};
+
+    #[derive(Serialize, Deserialize)]
+    struct Wire {
+        kind: CardKind,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        card_kind: Option<CardKind>,
+    }
+
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "Serde passes fields by reference"
+    )]
+    pub fn serialize<S: serde::Serializer>(
+        kind: &CardKind,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        orbist_trace::skip!("Pure compatibility encoding of a card tag");
+        let extended = !matches!(
+            kind,
+            CardKind::Question | CardKind::Approval | CardKind::Outcome
+        );
+        Wire {
+            kind: if extended { CardKind::Outcome } else { *kind },
+            card_kind: extended.then_some(*kind),
+        }
+        .serialize(serializer)
+    }
+
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<CardKind, D::Error> {
+        orbist_trace::skip!("Pure compatibility decoding of a card tag");
+        let wire = Wire::deserialize(deserializer)?;
+        Ok(match (wire.kind, wire.card_kind) {
+            (kind, None) => kind,
+            (CardKind::Outcome, Some(kind))
+                if !matches!(kind, CardKind::Question | CardKind::Approval) =>
+            {
+                kind
+            }
+            _ => CardKind::Unknown,
+        })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CardView {
     pub id: String,
     pub task: String,
+    #[serde(flatten, with = "card_kind")]
     pub kind: CardKind,
     pub lead: String,
     pub update: String,

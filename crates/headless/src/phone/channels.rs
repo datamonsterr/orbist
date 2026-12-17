@@ -211,6 +211,7 @@ pub(super) fn card_id(card: &CardView) -> String {
 }
 
 fn card(row: &CardView) -> Value {
+    orbist_trace::skip!("Read-only escaped phone card projection");
     let body = row
         .lead
         .replace('&', "&amp;")
@@ -220,6 +221,12 @@ fn card(row: &CardView) -> Value {
         CardKind::Question => "Question",
         CardKind::Approval => "Approval",
         CardKind::Outcome => "Outcome",
+        CardKind::Merge => "Merge",
+        CardKind::Evidence => "Evidence",
+        CardKind::Attention => "Attention",
+        CardKind::Consent => "Consent",
+        CardKind::WhatsNew => "What’s New",
+        CardKind::Unknown => "Note",
     };
     json!({"id":card_id(row),"taskId":row.task,"author":"firstmate","title":title,"body":format!("<p>{body}</p>"),"createdAt":0,"actions":[]})
 }
@@ -698,6 +705,9 @@ fn write(
                 .iter()
                 .find(|c| card_id(c) == task)
                 .ok_or("stale card")?;
+            if held.kind == CardKind::Unknown {
+                return Err("unsupported card".into());
+            }
             if held.kind == CardKind::Approval {
                 return Err("approvals are desktop-only".into());
             }
@@ -765,6 +775,18 @@ mod tests {
     use super::*;
     use orbist_protocol::PhoneProject;
     use orbist_store::{Change, Record, Scope};
+
+    #[test]
+    fn unknown_card_is_an_escaped_note_without_actions() {
+        let row = serde_json::from_value(json!({
+            "id":"c", "task":"t", "kind":"future", "lead":"<test>", "update":"u"
+        }))
+        .unwrap();
+        let note = card(&row);
+        assert_eq!(note["title"], "Note");
+        assert_eq!(note["body"], "<p>&lt;test&gt;</p>");
+        assert_eq!(note["actions"], json!([]));
+    }
 
     #[test]
     fn meta_for_scope_propagates_corrupt_turn_error() {

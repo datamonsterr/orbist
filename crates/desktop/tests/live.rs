@@ -765,3 +765,119 @@ fn a_delayed_click_does_not_open_a_replacement_question(cx: &mut TestAppContext)
     assert_eq!(shell.read_with(cx, Shell::composer_text), "global draft");
     assert_eq!(common::overlay(&shell, cx), None);
 }
+
+#[test]
+fn live_cards_follow_delivery_holds_and_installed_release() {
+    use orbist_desktop::card::Chip;
+    use orbist_domain::tasks::TaskId;
+    use orbist_engine::execution::{self, Consent};
+
+    let folder = tempfile::tempdir().expect("temporary home");
+    let first = home(folder.path());
+    let workspace = LiveWorkspace::new(Rc::clone(&first));
+    assert!(workspace.ask("global", "ship the change"));
+    assert!(workspace.ask("global", "check access"));
+    first.settle();
+    let notice = first.seed(|engine| {
+        let task = TaskId("t1".into());
+        work::grant(engine, "t1", "merge").expect("grant");
+        work::propose_head(engine, &task, "author", "abc123").expect("head");
+        work::record_verification(engine, &task, "abc123", true).expect("verified");
+        work::record_check(engine, &task, "tests passed").expect("check");
+        work::hold_spent(engine, &task).expect("spent");
+        let operation = serde_json::from_value(serde_json::json!({
+            "actor":"agent", "project":"global", "task":"t2", "attempt":"1",
+            "step":"publish", "pin":"local", "selection":"", "action":"publish",
+            "command_revision":1, "inputs":{}, "data_version":"v1", "scope":"local",
+            "destination":"local", "policy_revision":1, "config_revision":1, "secrets":{}
+        }))
+        .expect("operation");
+        let mut journal = desktop::Journal(engine);
+        execution::hold(&mut journal, "t2", "effect", &operation, Consent::Withheld).expect("hold");
+        execution::record_window(
+            &mut journal,
+            "a",
+            "pool",
+            execution::Window {
+                name: "daily".into(),
+                remaining: 80,
+                resets_at: 60,
+            },
+            0,
+        )
+        .expect("window");
+        execution::select_account(&mut journal, "t2", "pool", "Pinned:a").expect("account");
+        execution::cut_off(&mut journal, "t2", 10).expect("cut off");
+        execution::next_turn(&mut journal, "t2", "checkpoint").expect("hold pool");
+        installed_notice(engine)
+    });
+    first.show_upgrade(Some(&notice));
+    let workspace = LiveWorkspace::new(Rc::clone(&first));
+    let cards = workspace.deck("global");
+    for (id, chip, text) in [
+        ("merge/t1", Chip::Merge, "abc123"),
+        ("evidence/t1", Chip::Note, "tests passed"),
+        ("allowance/t1", Chip::Attention, "Allowance spent"),
+        ("pool/t2", Chip::Attention, "pool on hold"),
+        ("consent/t2", Chip::Secrets, "withheld"),
+        ("upgrade/1.2.3", Chip::Note, "https://example.org/notes"),
+    ] {
+        let card = cards.iter().find(|c| c.id == id).expect(id);
+        assert_eq!(card.chip, chip);
+        assert!(card.lead.contains(text));
+        assert!(matches!(
+            card.actions[0].label.as_str(),
+            "Acknowledge" | "Dismiss"
+        ));
+    }
+    let urgent = cards
+        .iter()
+        .take_while(|c| c.chip != Chip::Merge)
+        .collect::<Vec<_>>();
+    for id in ["allowance/t1", "consent/t2", "pool/t2"] {
+        assert!(urgent.iter().any(|card| card.id == id));
+    }
+    assert!(
+        urgent
+            .iter()
+            .all(|c| matches!(c.chip, Chip::Attention | Chip::Secrets))
+    );
+    workspace
+        .decide(cards.last().expect("upgrade"), "Dismiss", false)
+        .expect("dismiss");
+    assert!(
+        workspace
+            .deck("global")
+            .iter()
+            .all(|c| c.id != "upgrade/1.2.3")
+    );
+}
+
+fn installed_notice(engine: &mut orbist_fleet::Coordinator) -> orbist_engine::execution::Upgrade {
+    use orbist_engine::execution::{self, ReleaseChannel, Upgrade};
+    use orbist_store::{Change, Record, Scope};
+
+    let mut installed =
+        execution::update_state(&desktop::Journal(engine), "desktop").expect("update state");
+    installed.history.push(Upgrade {
+        version: "1.2.3".into(),
+        channel: ReleaseChannel::Stable,
+        highlights: vec![],
+        changes: 1,
+        notes_url: "https://example.org/notes".into(),
+    });
+    engine
+        .commit_with(
+            None,
+            &[Change::Put(Record {
+                scope: Scope::Engine,
+                key: "updates/machine/desktop".into(),
+                updated_at: 1,
+                value: serde_json::to_value(installed).expect("upgrade history"),
+            })],
+        )
+        .expect("installed release");
+    execution::whats_new(&desktop::Journal(engine), "desktop", "desktop")
+        .expect("notice")
+        .expect("upgrade")
+}

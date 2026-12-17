@@ -38,6 +38,11 @@ impl Shell {
                 .update(cx, |shell, cx| {
                     shell.updates.busy = false;
                     shell.updates.banner = changed.unwrap_or_default();
+                    if let (Some(home), Some(Banner::Changed(upgrade))) =
+                        (&shell.updates.home, &shell.updates.banner)
+                    {
+                        home.show_upgrade(Some(upgrade));
+                    }
                     shell.check_release(cx);
                     cx.notify();
                 })
@@ -180,6 +185,9 @@ impl Shell {
                     state.status = None;
                 }
                 Some(Banner::Changed(_)) => {
+                    if let Some(home) = &state.home {
+                        home.show_upgrade(None);
+                    }
                     orbist_trace::event!("desktop.upgrade_notice_dismissed");
                 }
                 other => state.banner = other,

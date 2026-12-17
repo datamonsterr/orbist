@@ -73,6 +73,25 @@ mod tests {
     }
 
     #[test]
+    fn urgency_then_age_then_id_across_pending_kinds() {
+        let urgent = |id, age| DecisionCard {
+            urgent: true,
+            ..card(id, age)
+        };
+        let cards = [
+            card("merge", 1),
+            urgent("consent", 3),
+            urgent("attention", 3),
+            urgent("approval", 2),
+            card("question", 1),
+        ];
+        assert_eq!(
+            decision_order(&cards, |_| true),
+            ["approval", "attention", "consent", "merge", "question"]
+        );
+    }
+
+    #[test]
     fn only_visible_pending_actions_compete_for_priority() {
         let urgent = DecisionCard {
             urgent: true,

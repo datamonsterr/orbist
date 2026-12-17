@@ -1,5 +1,6 @@
 mod activity;
 mod approvals;
+mod cards;
 mod catalog;
 mod checkpoints;
 mod decisions;
@@ -17,6 +18,7 @@ pub use approvals::{
     Approval, Ruled, approve_proxy, decide_approval, decide_waiting, pending_approvals,
     request_approval,
 };
+pub use cards::{task_cards, upgrade_card};
 pub use catalog::{
     Account, AccountChange, Listed, Rule, Runbook, Secret, Slot, accounts, change_account,
     integrations, remove_integration, remove_rule, remove_secret, rules, runbooks, save_rule,

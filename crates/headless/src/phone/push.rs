@@ -114,10 +114,14 @@ fn cut(text: &str, limit: usize) -> String {
 }
 
 fn title(card: &CardView, view: &PhoneView) -> String {
+    orbist_trace::skip!("Read-only notification title without card contents");
     let ask = match card.kind {
         CardKind::Question => "Decision",
         CardKind::Approval => "Approval",
-        CardKind::Outcome => "Note",
+        CardKind::Attention => "Attention",
+        CardKind::Consent => "Consent",
+        CardKind::Merge => "Merge",
+        CardKind::Outcome | CardKind::Evidence | CardKind::WhatsNew | CardKind::Unknown => "Note",
     };
     let project = view
         .tasks

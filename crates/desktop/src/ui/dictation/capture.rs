@@ -11,7 +11,6 @@ pub(super) struct Recording(ChildStdin);
 impl Drop for Recording {
     fn drop(&mut self) {
         orbist_trace::event!("dictation.stop");
-        // FFmpeg flushes the final samples on q. A closed pipe means capture already ended.
         drop(self.0.write_all(b"q\n"));
     }
 }

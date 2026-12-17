@@ -1,4 +1,3 @@
-// Port of stablyai/orca src/main/speech (see notices/orca-MIT.txt).
 use orbist_engine::execution::Vault;
 use secrecy::{ExposeSecret, SecretString};
 use std::time::Duration;
@@ -101,7 +100,6 @@ impl Target {
             auth.set_sensitive(true);
             request = request.header("Authorization", auth);
         }
-        // Orca verifies with an empty form. Authenticated endpoints usually reject the missing file.
         let mut body = Vec::new();
         if let Some(wav) = audio {
             body.extend_from_slice(format!("--OrbistSpeechBoundary\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\n{}\r\n\

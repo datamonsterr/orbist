@@ -87,7 +87,7 @@ impl Dictation {
                             .bg(theme::hover())
                             .child("Verify")
                             .on_click(cx.listener(|shell, _, window, cx| {
-                                shell.verify_dictation(window, cx)
+                                shell.verify_dictation(window, cx);
                             })),
                     )
                     .child(self.status),

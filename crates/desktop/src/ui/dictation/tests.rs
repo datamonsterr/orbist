@@ -143,6 +143,6 @@ fn editable_draft_and_private_input_stay_out_of_cards_and_cloud_sync(
                 serde_json::to_string(&shell.sources().cloud()).expect("sync")
             );
             assert!(!sync.contains(KEY));
-        })
+        });
     });
 }

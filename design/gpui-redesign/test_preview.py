@@ -58,6 +58,10 @@ def managed_limits(page):
     for limit in ("Workspaces · 1 / 3", "Computers ·", "Phones · 1 / 2",
                   "Storage in bytes · 24000000 / 100000000", "Monthly webhooks · 180 / 1000"):
         expect(rows).to_contain_text(limit)
+    expect(rows).to_contain_text("GitHub · Mira")
+    page.click("#signout")
+    expect(rows).not_to_contain_text("GitHub · Mira")
+    expect(page.locator("#signin")).to_be_visible()
 
 
 def configuration(page):

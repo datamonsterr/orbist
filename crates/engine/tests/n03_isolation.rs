@@ -383,7 +383,10 @@ fn stderr_probe_is_bounded_and_requires_complete_versions() -> Result {
     ] {
         let temp = tempfile::tempdir()?;
         write_script(temp.path(), "pi", &format!("#!/bin/sh\n{body}\n"))?;
-        assert!(discover(&Programs::confined(temp.path(), temp.path())).is_empty());
+        assert_eq!(
+            discover(&Programs::confined(temp.path(), temp.path())),
+            Vec::new()
+        );
     }
     let temp = tempfile::tempdir()?;
     write_script(

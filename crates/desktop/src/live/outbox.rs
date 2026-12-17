@@ -163,7 +163,6 @@ impl Outbox {
         file.sync_all()?;
         drop(file);
         fs::rename(next, &self.path)?;
-        // Rename committed the new queue. A directory sync error cannot roll it back.
         #[cfg(unix)]
         if let Some(parent) = self.path.parent()
             && let Err(error) = fs::File::open(parent).and_then(|dir| dir.sync_all())

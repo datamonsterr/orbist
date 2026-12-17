@@ -102,7 +102,7 @@ fn an_unsaved_ask_stays_in_the_composer_until_retry(cx: &mut TestAppContext) {
         shell.read_with(cx, Shell::composer_text),
         "keep these words"
     );
-    assert!(asks(&first, NavigationTarget::Global).is_empty());
+    assert_eq!(asks(&first, NavigationTarget::Global), Vec::<String>::new());
     fs::remove_dir(blocked).expect("restore storage");
     press(cx, "enter");
     first.settle();

@@ -855,7 +855,6 @@ impl Worker {
                 queue(&self.outbox).remove(&next.key)
             };
             if saved(&self.mirror, result).is_err() {
-                // Retry the same key on the next tick without disconnecting the service.
                 return Ok(());
             }
             if let Some(error) = error {

@@ -7,12 +7,12 @@ Work in orbister/orbist. Follow docs/release.md. Never push or move tags manuall
 
 ## One-time setup
 
-- Enable Actions and Pages (GitHub Actions source). Protect main and release tags.
-- Create the release environment for main and configure reviewers.
-- Set MINISIGN_SECRET_KEY and MINISIGN_PASSWORD and distribute the public key.
-- For desktop archives set DESKTOP_SIGNING=true and configure Apple and Windows secrets per docs/release.md.
-- Configure ORBIST_RUNNER_LINUX, ORBIST_RUNNER_LINUX_LARGE, ORBIST_RUNNER_LINUX_ARM,
-  ORBIST_RUNNER_MACOS_ARM and ORBIST_RUNNER_WINDOWS per docs/development.md.
+- Run `scripts/release-setup` once (asks nothing; rerunnable). It sets the Blacksmith runner
+  variables, creates `nightly` (no approval) and `release` (you approve) environments limited
+  to main, and creates the minisign update key. Commit the new `packaging/minisign.pub`.
+- Enable Pages with GitHub Actions as the source. Protect `v*` tags with a ruleset.
+- Optional: Android upload key secrets for the APK; Apple and Windows signing secrets plus
+  `DESKTOP_SIGNING=true` for signed desktop assets (docs/release.md).
 
 ## Ship
 

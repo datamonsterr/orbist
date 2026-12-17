@@ -34,7 +34,7 @@ use crate::{
 pub mod cloud;
 mod steering;
 #[cfg(target_os = "linux")]
-mod suspend;
+pub(crate) mod suspend;
 pub(crate) mod trace;
 
 type QuotaResult = (
@@ -149,7 +149,20 @@ impl Service {
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
             let sender = reports.downgrade();
             runtime.spawn(async move {
-                if let Err(error) = suspend::listen(sender).await {
+                if let Err(error) = suspend::listen(async move || {
+                    let Some(reports) = sender.upgrade() else {
+                        return false;
+                    };
+                    let (ready, received) = tokio::sync::oneshot::channel();
+                    if reports.send(Report::BeforeSleep(ready)).is_err() {
+                        return false;
+                    }
+                    let _ready =
+                        tokio::time::timeout(std::time::Duration::from_secs(10), received).await;
+                    true
+                })
+                .await
+                {
                     orbist_trace::event!("recovery.suspend_unavailable");
                     eprintln!("Cannot watch for sleep: {error}");
                 }

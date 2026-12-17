@@ -17,9 +17,6 @@ pub(super) fn key(task: &str) -> String {
     format!("desktop/restore/{task}")
 }
 
-/// Recover files into a separate directory, or rewind only the local conversation.
-/// # Errors
-/// Refuses stale requests, active tasks and incomplete checkpoint data.
 pub fn restore_checkpoint(
     home: &mut Coordinator,
     data: &std::path::Path,

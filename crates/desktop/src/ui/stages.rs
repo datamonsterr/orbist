@@ -782,11 +782,13 @@ fn model_switch(cx: &mut Context<Shell>) -> impl IntoElement {
         }))
 }
 
-fn facts(shell: &Shell, crew: &Crewmate, cx: &mut Context<Shell>) -> AnyElement {
-    orbist_trace::skip!(
-        "Task facts render read-only values, restore requests are traced by the workspace"
-    );
-    let restore = shell
+fn restore_button(
+    shell: &Shell,
+    crew: &Crewmate,
+    cx: &mut Context<Shell>,
+) -> Option<impl IntoElement + use<>> {
+    orbist_trace::skip!("The workspace records restore requests on click");
+    shell
         .workspace
         .recovery(&crew.key)
         .and_then(|record| record.confirmed_at)
@@ -804,7 +806,14 @@ fn facts(shell: &Shell, crew: &Crewmate, cx: &mut Context<Shell>) -> AnyElement 
                     shell.open_overlay(Overlay::Cards, window, cx);
                 }
             }))
-        });
+        })
+}
+
+fn facts(shell: &Shell, crew: &Crewmate, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!(
+        "Task facts render read-only values, restore requests are traced by the workspace"
+    );
+    let restore = restore_button(shell, crew, cx);
     let target = shell
         .workspace
         .first_mate(shell.session.active())

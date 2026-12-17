@@ -201,7 +201,6 @@ impl Embedded {
         Ok((service, door))
     }
 
-    /// Deliver the same suspend notification as the Linux logind listener.
     #[cfg(target_os = "linux")]
     pub fn before_sleep(&self) -> bool {
         orbist_trace::skip!("The service records the suspend transition");

@@ -438,9 +438,6 @@ impl ExternalService for Action<'_> {
     }
 }
 
-/// Check the original target without entering the invocation path.
-/// # Errors
-/// Returns an error if the intent is stale or the target cannot confirm its state.
 pub fn reconcile_action(
     journal: &mut impl Durable,
     programs: &Programs,

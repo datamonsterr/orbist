@@ -457,6 +457,7 @@ pub trait IntegrationSource {
     fn check_integration(&self, name: &str);
     fn remove_integration(&self, name: &str);
     fn identity(&self) -> Identity;
+    fn forge(&self) -> ForgeBoard;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -512,6 +513,19 @@ pub enum SignIn {
     },
     Submit(String, String),
     Cancel(String),
+    Forge {
+        forge: String,
+        existing: bool,
+    },
+    CancelForge(String),
+    Disconnect(String),
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ForgeBoard {
+    pub remote: bool,
+    pub connected: Option<String>,
+    pub sign_ins: Vec<orbist_protocol::AccountSignInView>,
 }
 
 pub trait IntelligenceSource {

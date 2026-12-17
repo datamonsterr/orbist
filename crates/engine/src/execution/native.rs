@@ -224,6 +224,23 @@ impl NativeLaunch {
     }
 
     #[must_use]
+    pub fn vendor_cli(
+        program: &'static str,
+        arguments: Vec<String>,
+        environment: Vec<(&'static str, String)>,
+        root: Option<&Path>,
+    ) -> Self {
+        orbist_trace::skip!("Builds a launch description; callers record the outcome");
+        Self {
+            program,
+            arguments,
+            environment,
+            secret: None,
+            managed_root: root.map(Path::to_path_buf),
+        }
+    }
+
+    #[must_use]
     pub fn is_managed(&self) -> bool {
         self.managed_root.is_some()
     }

@@ -379,7 +379,10 @@ fn allowed(role: Role, request: &LocalRequest) -> bool {
         | LocalRequest::ForgetDesktop { .. }
         | LocalRequest::StartAccountSignIn { .. }
         | LocalRequest::AccountSignInCode { .. }
-        | LocalRequest::CancelAccountSignIn { .. } => false,
+        | LocalRequest::CancelAccountSignIn { .. }
+        | LocalRequest::StartForgeSignIn { .. }
+        | LocalRequest::CancelForgeSignIn { .. }
+        | LocalRequest::DisconnectForge { .. } => false,
         _ => role.access() == Access::Work,
     }
 }
@@ -388,6 +391,8 @@ fn for_peer(view: &mut LocalView) {
     orbist_trace::skip!("Pure view redaction on every remote view");
     view.cloud = None;
     view.sign_ins.clear();
+    view.forge_sign_ins.clear();
+    view.forge = None;
 }
 
 #[derive(Clone)]
@@ -1902,6 +1907,8 @@ mod tests {
                 drivers: Vec::new(),
             }],
             sign_ins: Vec::new(),
+            forge_sign_ins: Vec::new(),
+            forge: None,
         }
     }
 
@@ -3255,6 +3262,7 @@ fn remote_roles_cannot_run_or_see_account_sign_in() {
         detail: String::new(),
         recovery: String::new(),
         install: String::new(),
+        existing: false,
     });
     for_peer(&mut view);
     assert!(view.cloud.is_none());
@@ -3262,6 +3270,60 @@ fn remote_roles_cannot_run_or_see_account_sign_in() {
         view.sign_ins.is_empty(),
         "sign-in codes never leave this machine"
     );
+}
+
+#[test]
+fn remote_roles_cannot_run_or_see_forge_sign_in() {
+    let requests = [
+        LocalRequest::StartForgeSignIn {
+            forge: "github".into(),
+            existing: true,
+        },
+        LocalRequest::CancelForgeSignIn {
+            session: "forge-1".into(),
+        },
+        LocalRequest::DisconnectForge {
+            forge: "github".into(),
+        },
+    ];
+    for role in [
+        Role::Worker,
+        Role::Standby,
+        Role::Phone,
+        Role::Witness,
+        Role::Coordinator,
+    ] {
+        for request in &requests {
+            assert!(!allowed(role, request), "{role:?} {request:?}");
+            assert!(!allowed(role, &request.clone().keyed("nested".into())));
+        }
+    }
+
+    let mut view = tests::test_view("host");
+    view.forge = Some("octocat".into());
+    view.forge_sign_ins
+        .push(orbist_protocol::AccountSignInView {
+            session: "forge-1".into(),
+            provider: "github".into(),
+            account: String::new(),
+            state: orbist_protocol::AccountSignInState::Waiting,
+            url: Some("https://github.com/login/device".into()),
+            device_code: Some("21A2-11BE".into()),
+            needs_code: false,
+            detail: String::new(),
+            recovery: String::new(),
+            install: String::new(),
+            existing: true,
+        });
+    for_peer(&mut view);
+    let sent = serde_json::to_string(&view).unwrap();
+    assert_eq!(
+        view.forge_sign_ins,
+        [] as [orbist_protocol::AccountSignInView; 0]
+    );
+    assert_eq!(view.forge, None);
+    assert!(!sent.contains("21A2-11BE"), "device codes stay local");
+    assert!(!sent.contains("login/device"), "sign-in links stay local");
 }
 
 #[test]

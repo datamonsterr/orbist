@@ -206,6 +206,8 @@ mod recorded {
                 ],
             }],
             sign_ins: vec![],
+            forge_sign_ins: vec![],
+            forge: None,
         }
     }
 

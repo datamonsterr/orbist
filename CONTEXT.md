@@ -31,7 +31,7 @@ Terms and decisions settled during implementation. The [product spec](docs/produ
 - **Steering mail**: numbered messages to a running task; the receiver keeps a durable cursor, and switching model discards older generations.
 - **Profile**: Personal, Worker or Restricted; it bounds which granted capabilities reach a device.
 - **Provisioned tool**: a dependency staged in the workspace and published only after its pinned digest matches.
-- **Reuse provenance**: origin, pinned revision, digest, license and capture kind recorded in `parity/reuse.toml`.
+- **Reuse provenance**: origin, revision, digest, license and capture kind recorded in `parity/reuse.toml`.
 - **Ruling**: the gate's stored permission and policy revision for an action; an operation built on an older revision is stale.
 - **Verified combination**: a harness, sign-in method and model variant that a probe confirmed; nothing else is offered.
 - **Quota window**: the reset period of an allowance. A sample from an older window is ignored and one from the same window can only lower it.

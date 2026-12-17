@@ -82,7 +82,7 @@ There are no live-account agent tests.
 
 ## Checks by [acceptance case](acceptance.md)
 
-- **I01, I08, R01** — Run `INFINITARY_DIR=/path/to/infinitary-fork scripts/record-parity --check` with Node 24 and npm. The checkout must contain the [pinned commit](../parity/infinitary.lock). This checks task keys only. Session recovery, store migrations and adapter binding still need live journeys.
+- **I01, I08, R01** — Replay [task key fixtures](../parity/README.md) with `cargo test -p orbist-domain --test split_task_key_oracle_replay`. Session recovery, store migrations and adapter binding still need live journeys.
 - **I02, I05, I09, N01** — Open the [preview](../design/gpui-redesign/orbist.html) in Chromium. For native GPUI 0.3 on Debian use `build-essential pkg-config libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libfontconfig1-dev libfreetype-dev`. Native accessibility, tool isolation and diagnostics need the running app.
 - **I03, I04, I06, N03, N04, N07** — Use focused Cargo tests for `orbist-domain`, `orbist-policy` and `orbist-routing`. Exercise provider access, delivery, revocation, sync and measured capacity only with disposable accounts and projects.
 - **I07, N02, N05, N06** — Verify peer identities with Tailscale and pinned SSH host keys. The command below runs compiled Rust tests on two Linux x86-64 hosts. Pairing, phone clients, failover and interrupted effects still require the connected runtime.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check local product, inventory, and design references without network access."""
+"""Check local product, acceptance, and design references without network access."""
 
 from __future__ import annotations
 
@@ -13,8 +13,6 @@ from urllib.parse import unquote, urlsplit
 LINK = re.compile(r"(?<!!)\[[^\]]*\]\(([^)]+)\)")
 EXPLICIT_ANCHOR = re.compile(r"<a\s+(?:[^>]*?\s)?(?:id|name)=['\"]([^'\"]+)['\"]", re.I)
 HEADING = re.compile(r"^#{1,6}\s+(.+?)\s*#*\s*$", re.M)
-ACCEPTANCE_ID = re.compile(r"^[inr]\d{2}$", re.I)
-INVENTORY_REFERENCE = re.compile(r"\[([^\]]+)\]\(product\.md#([^)]*)\)", re.I)
 ACCEPTANCE_HEADING = re.compile(r"^#{1,6}\s+([INR]\d{2})\b", re.M | re.I)
 ACCEPTANCE_ROW = re.compile(r"^\|\s*\[([INR]\d{2})\]\(product\.md#([INR]\d{2})\)\s*\|", re.M | re.I)
 
@@ -41,11 +39,9 @@ def main() -> int:
             return ""
 
     product_path = "docs/product.md"
-    inventory_path = "docs/infinitary-coverage.md"
     acceptance_path = "docs/acceptance.md"
     design_path = "design/gpui-redesign/design.md"
     product = read(product_path)
-    inventory = read(inventory_path)
     acceptance = read(acceptance_path)
     design = read(design_path)
     product_ids = EXPLICIT_ANCHOR.findall(product)
@@ -79,7 +75,7 @@ def main() -> int:
             errors.append(f"{product_path}: anchors are not followed by matching headings: {', '.join(unpaired)}")
     product_anchors = anchors(product)
 
-    def check_links(relative: str, text: str, *, check_fragments: bool = True) -> list[str]:
+    def check_links(relative: str, text: str) -> list[str]:
         source = root / relative
         resolved_links: list[str] = []
         for line_no, line in enumerate(text.splitlines(), 1):
@@ -98,7 +94,7 @@ def main() -> int:
                 if not target_path.exists():
                     errors.append(f"{relative}:{line_no}: missing local link target: {target}")
                     continue
-                if parts.fragment and check_fragments:
+                if parts.fragment:
                     if target_path == root / product_path:
                         known = product_anchors
                     elif target_path.suffix.lower() in {".md", ".html", ".htm"}:
@@ -114,32 +110,9 @@ def main() -> int:
         return resolved_links
 
     check_links(product_path, product)
-    check_links(inventory_path, inventory, check_fragments=False)
     check_links(acceptance_path, acceptance)
     design_links = check_links(design_path, design)
 
-    inventory_refs = [(label, target) for label, target in INVENTORY_REFERENCE.findall(inventory)]
-    if not inventory_refs:
-        errors.append(f"{inventory_path}: no acceptance references found")
-    inventory_ids: list[str] = []
-    for label, target in inventory_refs:
-        label_id = label.upper()
-        target_id = target.upper()
-        if not ACCEPTANCE_ID.fullmatch(label):
-            errors.append(f"{inventory_path}: invalid acceptance label [{label}]")
-            continue
-        if not ACCEPTANCE_ID.fullmatch(target):
-            errors.append(f"{inventory_path}: invalid acceptance target #{target}")
-            continue
-        if label_id != target_id:
-            errors.append(f"{inventory_path}: acceptance label [{label}] does not match target #{target.lower()}")
-            continue
-        inventory_ids.append(target_id)
-    for acceptance_id in sorted(set(inventory_ids) - product_ids_upper):
-        errors.append(f"{inventory_path}: acceptance link #{acceptance_id.lower()} has no product anchor")
-    for acceptance_id in sorted(item for item in product_ids if item.upper().startswith(("I", "R"))):
-        if acceptance_id.upper() not in inventory_ids:
-            errors.append(f"{inventory_path}: no source row traces acceptance #{acceptance_id.lower()}")
     acceptance_rows = [(case_id.upper(), target.upper()) for case_id, target in ACCEPTANCE_ROW.findall(acceptance)]
     row_counts = {case_id: sum(row_id == case_id for row_id, _ in acceptance_rows) for case_id in product_ids_upper}
     for case_id in sorted(product_ids_upper):

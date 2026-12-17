@@ -2,7 +2,7 @@
 
 Start with the local sample on the join screen. Explore tasks and cards without a computer, credentials or live work. The [SwiftUI app](../ios/Infinitary/InfinitaryApp) targets iPhone and iPad on iOS 18+. The [Kotlin/Compose app](../android/app/src/main/kotlin/com/orbist/app) targets Android 10+ (API 29). Try a live conversation with a person using the [Unix companion](#pair-with-a-computer). Use the [coordinator](#join-the-coordinator) for real work. Full [I07](product.md#i07) device journeys remain open.
 
-Phones are remote views. The coordinator owns work, placement, consent and recovery. The [reserved IDs](../packaging/release-identity.json) are `dev.orbist.ios` and `dev.orbist.android`. Both apps use `orbist://join` and Bonjour service `_orbist._tcp`. Keep the Xcode project and scheme `Infinitary`, internal module names and `inf:` wire operations for compatibility. The [pinned inventory](infinitary-coverage.md) specifies protocol 16.0.0 and view floor 15.
+Phones are remote views. The coordinator owns work, placement, consent and recovery. The [reserved IDs](../packaging/release-identity.json) are `dev.orbist.ios` and `dev.orbist.android`. Both apps use `orbist://join` and Bonjour service `_orbist._tcp`. Keep the Xcode project and scheme `Infinitary`, internal module names and `inf:` wire operations for compatibility. Both clients use protocol 16.0.0 and view floor 15.
 
 ## Run the sample
 
@@ -167,7 +167,7 @@ For [Play Store signing](../packaging/play-store/README.md), set `ANDROID_KEYSTO
 
 ## Parity gaps
 
-The [pinned Android ledger](https://github.com/datamonsterr/infinitary-apps/blob/9a264649d50f83aa83a28be23c86149672cfe161/docs/android.md#the-parity-ledger) leaves 20 journeys open against [iOS](https://github.com/datamonsterr/infinitary-apps/blob/9a264649d50f83aa83a28be23c86149672cfe161/docs/ios.md). Preserve those gaps until verified.
+Keep these 20 Android journeys open until verified against iOS.
 
 - Cards and focus — `cards-merge`, `cards-revise`, `cards-top-bar`, `project-filter-cards`, `cards-swipe`, `cards-place`, `cards-notes`, `cards-drafts`, `cards-carried`.
 - Interaction — `scene-drift`, `keyboard-scrolling`, `keyboard-ways-out`, `talk-tasks`, `talk-compose`, `rest`.
@@ -177,17 +177,8 @@ Also verify plan and batch setup cards omitted from `CardQuestionsJourney`, and 
 
 ## Provenance and refresh
 
-The [fork at 9a264649](https://github.com/datamonsterr/infinitary-apps/tree/9a264649d50f83aa83a28be23c86149672cfe161) supplies both apps, tests and generated outputs. Preserve [original notices](../notices), [iOS notices](../ios/Infinitary/InfinitaryApp/Notices) and [Android licenses](../android/app/src/main/assets/licenses). Review [Swift dependencies](../ios/Infinitary/InfinitaryKit/Package.swift), [Swift pins](../ios/Infinitary/InfinitaryKit/Package.resolved), the [Gradle catalog](../android/gradle/libs.versions.toml), [Go checksums](../android/tailscale/go.sum) and both Tailscale builders ([iOS](../scripts/build-phone-tailscale.sh), [Android](../scripts/build-android-tailscale.sh)) together.
+Both apps, tests and generated outputs derive from [Infinitary](https://github.com/infinitary-labs/infinitary-apps). Preserve [original notices](../notices), [iOS notices](../ios/Infinitary/InfinitaryApp/Notices) and [Android licenses](../android/app/src/main/assets/licenses). Review [Swift dependencies](../ios/Infinitary/InfinitaryKit/Package.swift), [Swift pins](../ios/Infinitary/InfinitaryKit/Package.resolved), the [Gradle catalog](../android/gradle/libs.versions.toml), [Go checksums](../android/tailscale/go.sum) and both Tailscale builders ([iOS](../scripts/build-phone-tailscale.sh), [Android](../scripts/build-android-tailscale.sh)) together.
 
-Android tests also read the imported [message catalogs](../src/shared/i18n/messages) and [Swift fixtures](../ios/Infinitary/InfinitaryKit/Tests/InfinitaryKitTests/Fixtures). Keep [Android kit fixtures](../android/kit/src/test/resources/fixtures) and [app fixtures](../android/app/src/test/resources/fixtures) at the same revision. [Generated files](../.gitattributes) include contract bindings, strings, themes, card and panel bundles, Settings words and scene and conversation data. Xcode bundles generated JavaScript directly. Archived TypeScript in `CardRuntime` and `SettingsRuntime` imports desktop sources absent here. Generated outputs are pinned snapshots from the fork's [generators](https://github.com/datamonsterr/infinitary-apps/tree/9a264649d50f83aa83a28be23c86149672cfe161/scripts).
+Android tests also read the imported [message catalogs](../src/shared/i18n/messages) and [Swift fixtures](../ios/Infinitary/InfinitaryKit/Tests/InfinitaryKitTests/Fixtures). Keep [Android kit fixtures](../android/kit/src/test/resources/fixtures) and [app fixtures](../android/app/src/test/resources/fixtures) at the same revision. [Generated files](../.gitattributes) include contract bindings, strings, themes, card and panel bundles, Settings words and scene and conversation data. Xcode bundles generated JavaScript directly. Archived TypeScript in `CardRuntime` and `SettingsRuntime` imports desktop sources absent here.
 
-Set `INFINITARY_DIR` to a checkout containing the pin. Export into a fresh directory with Bash.
-
-```sh
-pin=9a264649d50f83aa83a28be23c86149672cfe161
-stage=$(mktemp -d)
-git -C "$INFINITARY_DIR" archive "$pin" ios android src/shared/i18n/messages \
-  scripts/build-{phone,android}-tailscale.sh .gitattributes | tar -x -C "$stage"
-```
-
-Compare with the previous pin and apply reviewed changes together. Preserve Orbist package paths, identity, service restrictions, signing defaults and notices. Exclude service configuration and credentials. For regenerated outputs use the fork's generators in a disposable checkout. On a baseline change update pins, regenerate the inventory per its header and review ledger changes. Run offline and native checks and record remaining gaps.
+Preserve Orbist package paths, identity, service restrictions, signing defaults and notices. Exclude service configuration and credentials. Run offline and native checks and record remaining gaps.

@@ -4,7 +4,7 @@ use orbist_protocol::contract::{
 };
 use serde_json::{Value, json};
 
-const INVENTORY: &str = include_str!("../../../docs/infinitary-coverage.md");
+const CHANNELS: &str = include_str!("fixtures/channels.txt");
 
 fn request(major: u16, channel: &str, args: &Value) -> Result<Effect, Denial> {
     authorize(
@@ -52,26 +52,18 @@ fn roundtrip_contract() -> serde_json::Result<()> {
 }
 
 #[test]
-fn restrict_effect_reach() {
+fn restrict_effect_reach() -> Result<(), &'static str> {
     let mut total = 0;
-    for row in INVENTORY
-        .lines()
-        .filter_map(|row| row.strip_prefix("| Request | `"))
-    {
-        let Some((channel, labels)) = row.split_once("` | ") else {
-            continue;
-        };
-        let effect = if labels.starts_with("read | ") {
-            Effect::Read
-        } else {
-            Effect::Change
-        };
-        let reach = if labels.contains("| views |") {
-            Reach::Views
-        } else if labels.contains("| work |") {
-            Reach::Work
-        } else {
-            Reach::Home
+    for row in CHANNELS.lines().filter(|row| !row.starts_with("push ")) {
+        let (labels, channel) = row.rsplit_once(' ').ok_or("missing request channel")?;
+        let (effect, reach) = match labels {
+            "change home" => (Effect::Change, Reach::Home),
+            "change views" => (Effect::Change, Reach::Views),
+            "change work" => (Effect::Change, Reach::Work),
+            "read home" => (Effect::Read, Reach::Home),
+            "read views" => (Effect::Read, Reach::Views),
+            "read work" => (Effect::Read, Reach::Work),
+            _ => return Err("invalid request effect or reach"),
         };
         for origin in [Reach::Views, Reach::Work, Reach::Home] {
             assert!(
@@ -99,6 +91,7 @@ fn restrict_effect_reach() {
     }
     assert_eq!(total, 464);
     assert!(request(16, "inf:unknown", &json!([])).is_err());
+    Ok(())
 }
 
 #[test]
@@ -211,15 +204,11 @@ fn constrain_split_messages() {
 fn retain_split_reads() {
     let mut pushes = 0;
     let mut reads = 0;
-    for row in INVENTORY.lines() {
-        let Some(channel) = row.split('`').nth(1) else {
-            continue;
-        };
-        if row.starts_with("| Push |") {
+    for row in CHANNELS.lines() {
+        if let Some(channel) = row.strip_prefix("push ") {
             assert!(known_push(channel), "{channel}");
             pushes += 1;
-        }
-        if row.starts_with("| Request |") && row.contains("| read | views |") {
+        } else if let Some(channel) = row.strip_prefix("read views ") {
             for major in [14, 17] {
                 assert_eq!(
                     request(major, channel, &json!([])),

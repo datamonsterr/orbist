@@ -2,9 +2,11 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tarfile
 import tempfile
+from textwrap import dedent
 import unittest
 import zipfile
 
@@ -35,6 +37,25 @@ class ReleaseTest(unittest.TestCase):
         workflow = Path(".github/workflows/release.yml").read_text()
         before, publish = workflow.split("\n  publish:")
         self.assertIn("uses: ./.github/workflows/ci.yml", before)
+        identity, ci = before.split("\n  ci:")
+        self.assertIn("if: github.event_name == 'push' && github.ref_type == 'tag'", identity)
+        if shutil.which("jq"):
+            self.verify_ci_lookup(identity.split("id: main")[1].split("run: |")[1])
+        self.assertIn("if: needs.identity.outputs.reuse != 'true'", ci.split("\n  check:")[0])
+        self.assertIn('run: test "${{ needs.ci.result }}" = success', ci)
+        self.assertIn("if: &reuse needs.identity.outputs.reuse == 'true'", ci)
+        self.assertIn("uses: ./.github/actions/source\n        if: *reuse", ci)
+        self.assertIn("needs.check.result == 'success'", ci.split("\n  build:")[1].split("environment:")[0])
+        source = Path(".github/actions/source/action.yml").read_text()
+        self.assertIn("name: orbist-source-${{ github.sha }}", source)
+        self.assertIn("sha256sum --check SHA256SUMS", source)
+        debian = Path(".github/actions/release-debian/action.yml").read_text()
+        self.assertIn("release-debian-${{ runner.arch }}-${{ steps.base.outputs.digest }}", debian)
+        self.assertIn("if: &save github.ref == 'refs/heads/main'", debian)
+        self.assertIn("if: *save\n      uses: actions/cache/save@", debian)
+        self.assertIn("if: github.ref == 'refs/heads/main'", before.split("actions/cache/save@")[1])
+        self.assertIn("~/.cargo/git/db", before)
+        self.assertIn("targets: ${{ matrix.target }}", before)
         build, archive = before.split("\n  binaries:")
         self.assertNotIn("secrets.", build)
         self.assertNotIn("rust-cache", before)
@@ -44,6 +65,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertNotIn("blacksmith-", installers + archive)
         self.assertIn("needs: [check, identity, build]", installers)
         self.assertIn("if: matrix.runner == 'windows-11-arm'", installers)
+        self.assertIn("scripts/install_test.py CleanHost Resolution Replacement", installers)
         self.assertIn("name: unsigned-windows-arm64-desktop", installers)
         self.assertIn("./target/release/orbist.exe --version", installers)
         self.assertIn("os: windows, arch: arm64, target: aarch64-pc-windows-msvc", builds)
@@ -68,6 +90,32 @@ class ReleaseTest(unittest.TestCase):
             result = subprocess.run(["bash", "-e", "-c", 'gh() { echo "$TAG_SHA"; }\n' + verify],
                                     env=dict(os.environ, GITHUB_SHA="reviewed", TAG_SHA=sha), capture_output=True)
             self.assertEqual(result.returncode == 0, succeeds)
+
+    def verify_ci_lookup(self, script):
+        run = dict(path=".github/workflows/ci.yml", event="push", head_branch="main",
+                   head_sha="reviewed", head_repository={"full_name": "org/repo"},
+                   status="completed", conclusion="success")
+        with tempfile.TemporaryDirectory() as folder:
+            output = Path(folder) / "outputs"
+
+            def lookup(runs, error=0):
+                output.write_text("")
+                env = dict(os.environ, GITHUB_SHA="reviewed", GITHUB_REPOSITORY="org/repo",
+                           GITHUB_OUTPUT=str(output), RESPONSE=json.dumps({"workflow_runs": runs}),
+                           ERROR=str(error))
+                stub = 'gh() { echo "$RESPONSE"; return "$ERROR"; }\n'
+                subprocess.run(["bash", "-eo", "pipefail", "-c", stub + dedent(script)],
+                               env=env, capture_output=True, check=True)
+                return output.read_text().strip()
+
+            self.assertEqual(lookup([run]), "reuse=true")
+            self.assertEqual(lookup([]), "")
+            self.assertEqual(lookup([run], error=1), "")
+            for field, value in dict(path="other.yml", event="workflow_dispatch", head_branch="other",
+                                     head_sha="other", head_repository={"full_name": "fork/repo"},
+                                     status="in_progress", conclusion="failure").items():
+                with self.subTest(field=field):
+                    self.assertEqual(lookup([{**run, field: value}, run]), "")
 
     def test_distribution(self):
         version = os.environ["VERSION"]

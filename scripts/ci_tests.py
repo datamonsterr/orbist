@@ -1,6 +1,8 @@
-"""Select CI test binaries before compilation and verify the inventory in gates."""
+"""Select CI test binaries before compilation and verify the inventory before fanout."""
 
 import json
+import os
+from pathlib import Path
 import subprocess
 import sys
 from collections import Counter
@@ -121,29 +123,85 @@ def commands(suite, platform, live=None):
     tests = ["cargo", "nextest", "run", "--locked", "--profile", "ci", *selection]
     if live:
         tests.extend(["-E", live, "--test-threads=1"])
-    else:
-        if platform != "linux" and "xtask" in packages:
-            tests.extend(["-E", "not package(=xtask) | binary(=n08_installers)"])
-        # Overlap enrollment and peer timeouts with shorter tests.
-        if suite == "app" or platform != "linux":
-            tests.append("--test-threads=6")
+    elif platform != "linux" and "xtask" in packages:
+        tests.extend(["-E", "not package(=xtask) | binary(=n08_installers)"])
     # xtask is binary-only. Reuse the identical package and feature selection.
     docs = ["cargo", "test", "--locked", "--no-fail-fast", "--doc", *selection]
     return tests, docs
 
 
+def changed_files():
+    base = os.getenv("CHECK_BASE", "")
+    if os.getenv("GITHUB_EVENT_NAME") != "pull_request" or not base or not base.strip("0"):
+        return []
+    try:
+        diff = subprocess.check_output(["git", "diff", "--name-only", "--no-renames", "-z", base, "HEAD", "--"])
+    except subprocess.CalledProcessError:
+        return []
+    return [os.fsdecode(path) for path in diff.split(b"\0") if path]
+
+
+def affected_packages(metadata, paths):
+    packages = metadata["packages"]
+    all_names = {p["name"] for p in packages}
+    if not paths:
+        return all_names
+    owners = {
+        Path(p["manifest_path"]).parent.relative_to(metadata["workspace_root"]).as_posix(): p["name"]
+        for p in packages
+    }
+    affected = set()
+    for path in paths:
+        if path in {"README.md", "docs/development.md"}:
+            continue
+        parts = path.split("/")
+        owner = owners.get("/".join(parts[:2]))
+        if (len(parts) < 3 or parts[0] != "crates" or not owner
+                or {"assets", "fixtures", "Cargo.toml"} & set(parts)):
+            return all_names
+        affected.add(owner)
+
+    # --no-deps lists declared edges including optional, build, dev and platform dependencies.
+    dependents = {name: set() for name in all_names}
+    for package in packages:
+        for dep in package["dependencies"]:
+            if dep["name"] in dependents:
+                dependents[dep["name"]].add(package["name"])
+    pending = list(affected)
+    while pending:
+        new = dependents[pending.pop()] - affected
+        affected.update(new)
+        pending.extend(new)
+    return affected
+
+
+def selection(affected):
+    suites = [suite for suite, packages in SUITES.items() if affected.intersection(packages)]
+    platform = [
+        {"os": runner, "suite": suite}
+        for system, runner in (("darwin", "macos-15"), ("win32", "windows-2025"))
+        for suite, packages in PLATFORM[system].items() if affected & packages
+    ]
+    return {
+        "suites": suites,
+        "platform": platform,
+        "run_linux": bool(suites),
+        "run_platform": bool(platform),
+        "run_windows": "orbist-desktop" in affected,
+        "run_model": "orbist-fleet" in affected,
+        "run_release": bool(affected & {"orbist-desktop", "xtask"}),
+        "run_journeys": bool(affected & {"orbist-desktop", "orbist-headless"}),
+    }
+
+
 if __name__ == "__main__":
-    if sys.argv[1:] in ([], ["--matrix"]):
-        metadata = subprocess.check_output(["cargo", "metadata", "--locked", "--no-deps", "--format-version", "1"])
-        check(json.loads(metadata)["packages"])
+    if sys.argv[1:] in ([], ["--matrix"], ["--scope"]):
+        metadata = json.loads(subprocess.check_output(["cargo", "metadata", "--locked", "--no-deps", "--format-version", "1"]))
+        check(metadata["packages"])
         if len(sys.argv) > 1:
-            print("suites=" + json.dumps(list(SUITES)))
-            jobs = [
-                {"os": runner, "suite": suite}
-                for platform, runner in (("darwin", "macos-15"), ("win32", "windows-2025"))
-                for suite in PLATFORM[platform]
-            ]
-            print("platform=" + json.dumps(jobs))
+            paths = changed_files() if sys.argv[1] == "--scope" else []
+            for key, value in selection(affected_packages(metadata, paths)).items():
+                print(f"{key}={json.dumps(value)}")
     else:
         live = sys.argv[2] if len(sys.argv) == 3 else None
         tests, docs = commands(sys.argv[1], sys.platform, live)

@@ -21,75 +21,36 @@ env:
   CARGO_PROFILE_TEST_DEBUG: '0'
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  gates:
+  scope:
     runs-on: &linux ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.ORBIST_RUNNER_LINUX || 'ubuntu-24.04' }}
     timeout-minutes: 15
     outputs:
-      run_heavy: ${{ steps.scope.outputs.run_heavy }}
+      suites: ${{ steps.scope.outputs.suites }}
+      platform: ${{ steps.scope.outputs.platform }}
+      run_linux: ${{ steps.scope.outputs.run_linux }}
+      run_platform: ${{ steps.scope.outputs.run_platform }}
+      run_windows: ${{ steps.scope.outputs.run_windows }}
+      run_model: ${{ steps.scope.outputs.run_model }}
+      run_journeys: ${{ steps.scope.outputs.run_journeys }}
       run_release: ${{ steps.scope.outputs.run_release }}
-      suites: ${{ steps.tests.outputs.suites }}
-      platform: ${{ steps.tests.outputs.platform }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # The recorded PR base can lag a moved main, so the merge commit's parents may not include it.
-          # Fetch full history for PRs and main pushes so CHECK_BASE always resolves.
-          fetch-depth: ${{ (github.event_name == 'pull_request' && '0') || (github.event_name == 'push' && github.ref == 'refs/heads/main' && '0') || 1 }}
+          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || 1 }}
           persist-credentials: false
 
-      - name: Determine heavy job scope
+      - uses: ./.github/actions/rust-toolchain
+
+      - name: Validate inventory and select affected suites
         id: scope
-        run: |
-          run_heavy=true
-          run_release=true
-          if [[ $GITHUB_EVENT_NAME == pull_request && -n $CHECK_BASE && ! $CHECK_BASE =~ ^0+$ ]]; then
-            if git diff --quiet --no-renames "$CHECK_BASE" HEAD -- . \
-                ':(exclude)docs/' ':(exclude)site/' ':(exclude)design/' ':(exclude)release-notes/' ':(glob,exclude)*.md'; then
-              run_heavy=false
-            fi
-            if git diff --quiet --no-renames "$CHECK_BASE" HEAD -- crates/ packaging/ Cargo.toml Cargo.lock \
-                rust-toolchain rust-toolchain.toml .github/workflows/ci.yml; then
-              run_release=false
-            fi
-          fi
-          echo "run_heavy=$run_heavy" >> "$GITHUB_OUTPUT"
-          echo "run_release=$run_release" >> "$GITHUB_OUTPUT"
-
-      - name: Test CI scripts and spec references
-        run: |
-          scripts/check-test
-          python3 -B scripts/pr_cycle_test.py
-          python3 scripts/check-spec
-
-      - name: Check test shard coverage
-        id: tests
-        run: |
-          python3 -B -m unittest scripts.ci_tests_test
-          python3 scripts/ci_tests.py --matrix >> "$GITHUB_OUTPUT"
-
-      - name: Check Rust formatting
-        run: cargo fmt --all --check
-
-      - name: Run cheap xtask gates
-        run: |
-          cargo --locked xtask no-comments
-          cargo --locked xtask trace-coverage
-          cargo --locked xtask scenarios --require-all
-          cargo --locked xtask verdicts
-
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
-        with:
-          tool: cargo-deny@0.22.3
-
-      - name: Check dependency licenses
-        run: cargo deny --locked --all-features check licenses
+        run: python3 scripts/ci_tests.py --scope >> "$GITHUB_OUTPUT"
 
   lint:
-    needs: gates
     runs-on: &linux-large ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.ORBIST_RUNNER_LINUX_LARGE || 'ubuntu-24.04' }}
     timeout-minutes: 20
     steps:
@@ -106,28 +67,33 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install desktop build libraries
-        run: &install-libraries |
-          for attempt in 1 2 3; do
-            if sudo apt-get update -o APT::Update::Error-Mode=any -o Acquire::Languages=none &&
-                sudo apt-get install --yes --no-install-recommends libfontconfig-dev libfreetype-dev libwayland-dev \
-                  libx11-xcb-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev; then
-              break
-            fi
-            if (( attempt == 3 )); then exit 1; fi
-            sleep "$((attempt * 10))"
-          done
+        uses: ./.github/actions/desktop-libs
+
+      - name: Test CI scripts
+        run: |
+          scripts/check-test
+          python3 -B scripts/pr_cycle_test.py
+          python3 -B scripts/ci_tests_test.py
+
+      - uses: ./.github/actions/ci-tool
+        with:
+          tool: cargo-deny@0.22.3
+
+      - name: Check dependency licenses
+        run: cargo deny --locked --all-features check licenses
 
       - name: Check workspace except the separate test matrix
         run: scripts/check --ci-lint
 
   linux:
-    needs: gates
+    needs: scope
+    if: needs.scope.outputs.run_linux == 'true'
     runs-on: *linux-large
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        suite: ${{ fromJSON(needs.gates.outputs.suites) }}
+        suite: ${{ fromJSON(needs.scope.outputs.suites) }}
     steps: &test-steps
       - name: Keep line endings as committed
         if: runner.os == 'Windows'
@@ -144,9 +110,9 @@ jobs:
 
       - name: Install desktop build libraries
         if: runner.os == 'Linux' && matrix.suite == 'app'
-        run: *install-libraries
+        uses: ./.github/actions/desktop-libs
 
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+      - uses: ./.github/actions/ci-tool
         with:
           tool: cargo-nextest@0.9.152
 
@@ -176,22 +142,22 @@ jobs:
           SUITE: ${{ matrix.suite }}
 
   platform:
-    needs: gates
-    if: needs.gates.outputs.run_heavy == 'true'
-    runs-on: ${{ matrix.os }}
+    needs: scope
+    if: needs.scope.outputs.run_platform == 'true'
+    runs-on: ${{ matrix.os == 'macos-15' && 'macos-15' || 'windows-2025' }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(needs.gates.outputs.platform) }}
+        include: ${{ fromJSON(needs.scope.outputs.platform) }}
     env:
       AWS_LC_SYS_PREBUILT_NASM: ${{ matrix.os == 'windows-2025' && '1' || '' }}
       CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: ${{ matrix.os == 'windows-2025' && 'rust-lld.exe' || '' }}
     steps: *test-steps
 
   windows-desktop:
-    needs: gates
-    if: needs.gates.outputs.run_heavy == 'true'
+    needs: scope
+    if: needs.scope.outputs.run_windows == 'true'
     runs-on: windows-2025
     timeout-minutes: 60
     env:
@@ -210,7 +176,7 @@ jobs:
           family: windows-desktop
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+      - uses: ./.github/actions/ci-tool
         with:
           tool: cargo-nextest@0.9.152
 
@@ -218,8 +184,8 @@ jobs:
         run: cargo nextest run --locked --profile ci -p orbist-desktop --all-targets -E 'kind(lib) & test(live::link)'
 
   release-build:
-    needs: gates
-    if: needs.gates.outputs.run_release == 'true'
+    needs: scope
+    if: needs.scope.outputs.run_release == 'true'
     runs-on: *linux-large
     timeout-minutes: 45
     steps:
@@ -233,7 +199,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install desktop build libraries
-        run: *install-libraries
+        uses: ./.github/actions/desktop-libs
 
       - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
         with:
@@ -268,8 +234,8 @@ jobs:
           retention-days: 1
 
   release-boundary:
-    needs: [gates, release-build]
-    if: needs.gates.outputs.run_release == 'true'
+    needs: [scope, release-build]
+    if: needs.scope.outputs.run_release == 'true'
     runs-on: *linux-large
     timeout-minutes: 45
     steps:
@@ -284,10 +250,9 @@ jobs:
           save-if: 'false'
 
       - name: Install desktop build libraries
-        run: *install-libraries
-
-      - name: Install display dependencies
-        run: sudo apt-get install --yes weston xvfb xauth mesa-vulkan-drivers libvulkan1
+        uses: ./.github/actions/desktop-libs
+        with:
+          display: true
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
@@ -306,7 +271,8 @@ jobs:
         run: xvfb-run -a cargo test --locked -p orbist-desktop --test packaged -- --ignored
 
   model-sweep:
-    needs: gates
+    needs: scope
+    if: needs.scope.outputs.run_model == 'true'
     runs-on: *linux-large
     timeout-minutes: 30
     strategy:
@@ -340,22 +306,20 @@ jobs:
         shell: bash
 
   journeys:
-    needs: gates
-    if: needs.gates.outputs.run_heavy == 'true'
+    needs: scope
+    if: needs.scope.outputs.run_journeys == 'true'
     uses: ./.github/workflows/journeys.yml
 
   check:
-    needs: [gates, lint, linux, release-build, release-boundary, platform, windows-desktop, model-sweep, journeys]
+    needs: [scope, lint, linux, release-build, release-boundary, platform, windows-desktop, model-sweep, journeys]
     if: always()
     runs-on: *linux
     timeout-minutes: 5
     steps:
       - name: Verify required job results
         run: |
-          test "${{ needs.gates.result }}" = success
+          test "${{ needs.scope.result }}" = success
           test "${{ needs.lint.result }}" = success
-          test "${{ needs.linux.result }}" = success
-          test "${{ needs.model-sweep.result }}" = success
           verify_result() {
             case "$1" in
               true) test "$2" = success ;;
@@ -363,35 +327,18 @@ jobs:
               *) exit 1 ;;
             esac
           }
-          verify_result "${{ needs.gates.outputs.run_heavy }}" "${{ needs.platform.result }}"
-          verify_result "${{ needs.gates.outputs.run_heavy }}" "${{ needs.windows-desktop.result }}"
-          verify_result "${{ needs.gates.outputs.run_release }}" "${{ needs.release-build.result }}"
-          verify_result "${{ needs.gates.outputs.run_release }}" "${{ needs.release-boundary.result }}"
-          verify_result "${{ needs.gates.outputs.run_heavy }}" "${{ needs.journeys.result }}"
+          verify_result "${{ needs.scope.outputs.run_linux }}" "${{ needs.linux.result }}"
+          verify_result "${{ needs.scope.outputs.run_platform }}" "${{ needs.platform.result }}"
+          verify_result "${{ needs.scope.outputs.run_windows }}" "${{ needs.windows-desktop.result }}"
+          verify_result "${{ needs.scope.outputs.run_model }}" "${{ needs.model-sweep.result }}"
+          verify_result "${{ needs.scope.outputs.run_journeys }}" "${{ needs.journeys.result }}"
+          verify_result "${{ needs.scope.outputs.run_release }}" "${{ needs.release-build.result }}"
+          verify_result "${{ needs.scope.outputs.run_release }}" "${{ needs.release-boundary.result }}"
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: &source github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
         with:
           persist-credentials: false
 
-      - name: Package and verify source
+      - uses: ./.github/actions/source
         if: *source
-        shell: bash
-        run: |
-          archive="orbist-${GITHUB_SHA}.tar.gz"
-          mkdir -p "$RUNNER_TEMP/orbist-source"
-          cd "$RUNNER_TEMP/orbist-source"
-          git -C "$GITHUB_WORKSPACE" archive --format=tar.gz \
-            --prefix="orbist-${GITHUB_SHA}/" --output="$PWD/$archive" "$GITHUB_SHA"
-          tar -tzf "$archive" > /dev/null
-          sha256sum "$archive" > SHA256SUMS
-          sha256sum --check SHA256SUMS
-
-      - name: Upload source and checksum
-        if: *source
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: orbist-source-${{ github.sha }}
-          path: ${{ runner.temp }}/orbist-source/
-          if-no-files-found: error
-          compression-level: 0

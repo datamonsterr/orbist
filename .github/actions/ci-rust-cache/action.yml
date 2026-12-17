@@ -11,6 +11,8 @@ inputs:
 runs:
   using: composite
   steps:
+    - uses: ./.github/actions/rust-toolchain
+
     # Keep registry sources outside the checkout so rust-cache recognizes dependencies.
     - name: Mount Windows Cargo directories on ReFS
       if: runner.os == 'Windows'

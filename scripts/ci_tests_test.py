@@ -1,10 +1,94 @@
+import subprocess
 import unittest
+from pathlib import Path
+from textwrap import dedent
 from unittest.mock import patch
 
 if __package__:
     from . import ci_tests
 else:
     import ci_tests
+
+
+class Scope(unittest.TestCase):
+    def setUp(self):
+        edges = {
+            "desktop": ["headless"], "headless": ["engine"], "engine": ["fleet"],
+            "fleet": ["engine"], "sim": [], "xtask": [],
+        }
+        self.metadata = {"workspace_root": "/repo", "packages": [
+            {"name": name if name == "xtask" else "orbist-" + name,
+             "manifest_path": f"/repo/crates/{name}/Cargo.toml",
+             "dependencies": [{"name": "orbist-" + dep} for dep in deps]}
+            for name, deps in edges.items()
+        ]}
+
+    def select(self, *paths):
+        return ci_tests.selection(ci_tests.affected_packages(self.metadata, paths))
+
+    def test_transitive_dependents_and_cycles(self):
+        self.assertEqual(self.select("crates/fleet/src/lib.rs"), self.select())
+        selected = self.select("crates/desktop/src/lib.rs")
+        self.assertEqual(selected["suites"], ["app"])
+        self.assertEqual(selected["platform"], [])
+        for key in ("run_windows", "run_release", "run_journeys"):
+            self.assertTrue(selected[key])
+        for key in ("run_model", "run_platform"):
+            self.assertFalse(selected[key])
+        selected = self.select("crates/headless/src/lib.rs", "crates/sim/tests/a.rs")
+        self.assertEqual(selected["suites"], ["core", "app"])
+        self.assertEqual([job["suite"] for job in selected["platform"]], ["app", "app"])
+        self.assertFalse(any(self.select("docs/development.md").values()))
+
+    def test_shared_unknown_or_unavailable_inputs_run_everything(self):
+        full = self.select()
+        self.assertEqual(len(full["platform"]), 5)
+        self.assertTrue(all(full.values()))
+        for path in ("Cargo.lock", "Cargo.toml", "rust-toolchain", "rust-toolchain.toml", ".cargo/config",
+                     ".config/nextest.toml", ".github/actions/tool", "scripts/check", "packaging/app",
+                     "fixtures/test", "assets/pic", "unknown", "docs/infinitary-coverage.md",
+                     "crates/removed/src/lib.rs", "crates/desktop/assets/pic", "crates/sim/tests/fixtures/data",
+                     "crates/sim/Cargo.toml"):
+            with self.subTest(path=path):
+                self.assertEqual(self.select("crates/sim/src/lib.rs", path), full)
+
+    def test_check_requires_the_selected_jobs_and_rejects_missing_flags(self):
+        workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml").read_text()
+        script = workflow.split("Verify required job results\n        run: |\n")[1].split("\n\n")[0]
+        script = dedent(script)
+        for path in ("unknown", "docs/development.md", "crates/desktop/src/lib.rs"):
+            flags = self.select(path)
+            check = script
+            for key, value in flags.items():
+                check = check.replace("${{ needs.scope.outputs." + key + " }}", str(value).lower())
+            for job, key in {"scope": None, "lint": None, "linux": "run_linux", "platform": "run_platform",
+                             "windows-desktop": "run_windows", "model-sweep": "run_model", "journeys": "run_journeys",
+                             "release-build": "run_release", "release-boundary": "run_release"}.items():
+                result = "success" if not key or flags[key] else "skipped"
+                check = check.replace("${{ needs." + job + ".result }}", result)
+            subprocess.run(["bash", "-ec", check], check=True)
+            for invalid in (check.replace("success", "skipped", 1),
+                            check.replace('verify_result "true" "success"', 'verify_result "true" "skipped"'),
+                            check.replace('verify_result "false"', 'verify_result ""')):
+                if invalid != check:
+                    self.assertNotEqual(subprocess.run(["bash", "-ec", invalid]).returncode, 0)
+
+    @patch("subprocess.check_output")
+    def test_only_pr_uses_diff_and_includes_both_sides_of_renames(self, diff):
+        with patch.dict("os.environ", CHECK_BASE="abc") as env:
+            for event in ("schedule", "push", "workflow_dispatch", "workflow_call"):
+                env["GITHUB_EVENT_NAME"] = event
+                self.assertEqual(ci_tests.changed_files(), [])
+            env["GITHUB_EVENT_NAME"] = "pull_request"
+            env["CHECK_BASE"] = "000"
+            self.assertEqual(ci_tests.changed_files(), [])
+            diff.assert_not_called()
+            env["CHECK_BASE"] = "abc"
+            diff.return_value = b"old\0new\nname\0"
+            self.assertEqual(ci_tests.changed_files(), ["old", "new\nname"])
+            diff.assert_called_once_with(["git", "diff", "--name-only", "--no-renames", "-z", "abc", "HEAD", "--"])
+            diff.side_effect = ci_tests.subprocess.CalledProcessError(128, "git")
+            self.assertEqual(ci_tests.changed_files(), [])
 
 
 class Shards(unittest.TestCase):
@@ -30,6 +114,7 @@ class Shards(unittest.TestCase):
             suites = ci_tests.SUITES if platform == "linux" else ci_tests.PLATFORM[platform]
             for suite in suites:
                 tests, docs = ci_tests.commands(suite, platform)
+                self.assertFalse(any(arg.startswith("--test-threads") for arg in tests))
                 self.assertEqual(tests[:6], ["cargo", "nextest", "run", "--locked", "--profile", "ci"])
                 self.assertEqual(docs[:5], ["cargo", "test", "--locked", "--no-fail-fast", "--doc"])
                 self.assertEqual(tests[6:6 + len(docs[5:])], docs[5:])
@@ -44,7 +129,7 @@ class Shards(unittest.TestCase):
     def test_windows_fleet_has_a_dedicated_runner(self):
         tests, docs = ci_tests.commands("fleet", "win32")
         self.assertEqual(docs[5:], ["-p", "orbist-fleet"])
-        self.assertEqual(tests[6:], ["-p", "orbist-fleet", "--test-threads=6"])
+        self.assertEqual(tests[6:], ["-p", "orbist-fleet"])
 
     def test_live_journeys_reuse_the_build_and_select_only_one_binary(self):
         for platform in ("linux", "darwin", "win32"):

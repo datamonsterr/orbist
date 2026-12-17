@@ -23,13 +23,14 @@ permissions:
 concurrency: release-${{ github.ref }}
 
 jobs:
-  check:
-    uses: ./.github/workflows/ci.yml
-
   identity:
+    permissions:
+      contents: read
+      actions: read
     timeout-minutes: 5
     runs-on: ubuntu-24.04
     outputs:
+      reuse: ${{ steps.main.outputs.reuse }}
       version: ${{ steps.identity.outputs.version }}
       channel: ${{ steps.identity.outputs.channel }}
       signed: ${{ steps.identity.outputs.signed }}
@@ -44,10 +45,49 @@ jobs:
           DRY_RUN: ${{ inputs.dry_run || false }}
           SIGNING: ${{ vars.DESKTOP_SIGNING }}
         run: bash scripts/release-identity
+      - name: Look up the latest main push CI run for this commit
+        id: main
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          if gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=push&branch=main&head_sha=$GITHUB_SHA&per_page=1" |
+            jq -e --arg sha "$GITHUB_SHA" --arg repo "$GITHUB_REPOSITORY" '
+              .workflow_runs[0] |
+              .path == ".github/workflows/ci.yml" and .event == "push" and .head_branch == "main" and
+              .head_repository.full_name == $repo and .head_sha == $sha and
+              .status == "completed" and .conclusion == "success"' > /dev/null
+          then
+            echo "reuse=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No verified main CI result. Running full CI."
+          fi
+
+  ci:
+    needs: identity
+    if: needs.identity.outputs.reuse != 'true'
+    uses: ./.github/workflows/ci.yml
+
+  check:
+    needs: [identity, ci]
+    if: ${{ !cancelled() && needs.identity.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require full CI unless main already passed
+        if: needs.identity.outputs.reuse != 'true'
+        run: test "${{ needs.ci.result }}" = success
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        if: &reuse needs.identity.outputs.reuse == 'true'
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/source
+        if: *reuse
 
   installers:
     needs: [check, identity, build]
-    if: &build-binaries ${{ inputs.dry_run || needs.identity.outputs.signed == 'true' }}
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
     environment: &environment ${{ needs.identity.outputs.signed == 'true' && 'release' || 'preview' }}
     strategy: &platforms
       fail-fast: false
@@ -71,7 +111,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - run: cargo test --locked -p xtask --test n08_installers
+      # n08_installers wraps these Python cases. CI compiles the wrapper.
+      - run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B scripts/install_test.py CleanHost Resolution Replacement
         env:
           ORBIST_INSTALLER_MIRROR: ${{ vars.ORBIST_INSTALLER_MIRROR }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
@@ -85,7 +126,7 @@ jobs:
 
   build:
     needs: [check, identity]
-    if: *build-binaries
+    if: ${{ !cancelled() && needs.check.result == 'success' && (inputs.dry_run || needs.identity.outputs.signed == 'true') }}
     environment: *environment
     strategy:
       fail-fast: false
@@ -113,16 +154,26 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - uses: ./.github/actions/rust-toolchain
+        with:
+          targets: ${{ matrix.target }}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: downloads
+        with:
+          key: release-downloads-${{ runner.os }}-${{ matrix.arch }}-${{ hashFiles('Cargo.lock') }}
+          path: &downloads |
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/index
+            ~/.cargo/git/db
+      - uses: ./.github/actions/release-debian
+        if: matrix.os == 'linux'
       - name: Build against glibc 2.31
         if: matrix.os == 'linux'
         run: |
-          mkdir -p target/release
+          mkdir -p target/release "$HOME/.cargo/registry" "$HOME/.cargo/git"
           docker run --rm -e KIND -e BINARY -v "$(rustc --print sysroot):/rust:ro" \
-            -v "$PWD:/src:ro" -w /src -v "$PWD/target/release:/out" debian:11 bash -ec '
-              sed -i "s/deb.debian.org/archive.debian.org/g; /bullseye-updates/d" /etc/apt/sources.list
-              apt-get update
-              apt-get install -y --no-install-recommends build-essential ca-certificates cmake pkg-config \
-                libfontconfig-dev libfreetype-dev libwayland-dev libx11-xcb-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
+            -v "$HOME/.cargo/registry:/root/.cargo/registry" -v "$HOME/.cargo/git:/root/.cargo/git" \
+            -v "$PWD:/src:ro" -w /src -v "$PWD/target/release:/out" orbist-debian:11 bash -ec '
               export PATH="/rust/bin:$PATH"
               cargo build --release --locked -p "orbist-$KIND" --target-dir /tmp/build
               if [[ $KIND == desktop ]]; then
@@ -143,13 +194,17 @@ jobs:
             xcrun --sdk macosx --show-sdk-version
           fi
           if [[ -n $TARGET ]]; then
-            rustup target add "$TARGET"
             cargo build --release --locked -p "orbist-$KIND" --target "$TARGET"
             mkdir -p target/release
             cp "target/$TARGET/release/$BINARY" target/release/
           else
             cargo build --release --locked -p "orbist-$KIND"
           fi
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.ref == 'refs/heads/main' && matrix.kind == 'desktop' && steps.downloads.outputs.cache-hit != 'true'
+        with:
+          key: ${{ steps.downloads.outputs.cache-primary-key }}
+          path: *downloads
       - name: Smoke test Intel binaries under Rosetta
         if: matrix.target == 'x86_64-apple-darwin'
         run: |
@@ -168,6 +223,7 @@ jobs:
 
   binaries:
     needs: [identity, installers, build]
+    if: ${{ !cancelled() && needs.installers.result == 'success' && needs.build.result == 'success' }}
     environment: *environment
     strategy: *platforms
     runs-on: ${{ matrix.runner }}
@@ -275,6 +331,7 @@ jobs:
           pattern: binary-*
           path: dist
           merge-multiple: true
+      - uses: ./.github/actions/rust-toolchain
       - name: Assemble the release
         run: |
           mkdir -p dist

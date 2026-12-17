@@ -125,9 +125,7 @@ run_check() {
 run_check 'Git whitespace' check_whitespace
 run_check 'Git conflicts' check_conflicts
 run_check 'Skill symlink' check_skill_symlink
-if (( ! ci_lint )); then
-    run_check 'Product and design references' python3 scripts/check-spec
-fi
+run_check 'Product and design references' python3 scripts/check-spec
 if [[ ${GITHUB_ACTIONS:-} != true || -z ${CHECK_BASE:-} || $CHECK_BASE =~ ^0+$ ]] ||
     ! git diff --quiet "$CHECK_BASE" -- ios/ android/ src/shared/i18n/messages/ \
         scripts/check-mobile packaging/release-identity.json notices/ docs/infinitary-coverage.md; then
@@ -140,16 +138,12 @@ run_check 'System 1 offline goldens' python3 -B -m unittest discover -s evals/sy
 run_check 'Installer syntax' sh -n packaging/install/install.sh
 run_check 'Installer behaviour' python3 scripts/install_test.py
 run_check 'Release packaging' python3 scripts/package_test.py
-if (( ! ci_lint )); then
-    run_check 'Rust format' cargo fmt --all --check
-    run_check 'Rust comments' cargo --locked xtask no-comments
-    run_check 'Debug trace coverage' cargo --locked xtask trace-coverage
-fi
+run_check 'Rust format' cargo fmt --all --check
+run_check 'Rust comments' cargo --locked xtask no-comments
+run_check 'Debug trace coverage' cargo --locked xtask trace-coverage
 run_check 'Scenario coverage' cargo --locked xtask scenarios --require-all --no-pending
 run_check 'Engine plan' cargo --locked xtask engine-plan
-if (( ! ci_lint )); then
-    run_check 'Visual verdicts' cargo --locked xtask verdicts
-fi
+run_check 'Visual verdicts' cargo --locked xtask verdicts
 run_check 'Reuse provenance' cargo --locked xtask reuse
 if (( ! quick )); then
     run_check 'Rust Clippy' cargo clippy --locked --workspace --all-targets --all-features --keep-going -- -D warnings

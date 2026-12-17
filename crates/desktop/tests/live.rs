@@ -83,6 +83,18 @@ fn first_run_needs_no_import_and_no_git(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn fresh_settings_cannot_send_secret_import_to_an_absent_agent(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().expect("temporary folder");
+    let first = home(folder.path());
+    let (shell, cx) = window(cx, &first);
+    press(cx, "enter");
+    common::show_settings(&shell, cx, SettingsTab::Secrets);
+    click(cx, "Move · No accounts");
+    assert_seen(cx, &["Settings page"]);
+    assert_eq!(shell.read_with(cx, Shell::composer_text), "");
+}
+
+#[gpui::test]
 fn a_typed_ask_is_a_durable_task_in_its_project(cx: &mut TestAppContext) {
     let folder = tempfile::tempdir().expect("a temporary folder");
     {

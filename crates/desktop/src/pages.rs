@@ -71,6 +71,7 @@ pub enum Intent {
     NextStyle,
     NextLanguage,
     Ask(String),
+    NeedsAccount,
     SignIn(crate::sources::SignIn),
     ReadCode(String, gpui::Entity<gpui_component::input::InputState>),
     OpenSignInUrl(String),
@@ -527,6 +528,7 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         | Intent::Close
         | Intent::RenameProject(_)
         | Intent::TagProject(_)
+        | Intent::NeedsAccount
         | Intent::Ask(_)
         | Intent::PreviewRule(_)
         | Intent::SaveRule(_)

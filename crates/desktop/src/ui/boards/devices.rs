@@ -79,7 +79,8 @@ fn banners(board: &DeviceBoard, cx: &mut Context<Shell>) -> Vec<AnyElement> {
     update.into_iter().chain(moving).collect()
 }
 
-fn mates(mates: &[Mate], cx: &mut Context<Shell>) -> AnyElement {
+fn mates(shell: &Shell, mates: &[Mate], cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("First mate controls reflect the available accounts");
     divided(mates.iter().map(|mate| {
         row(format!("{}: {}", mate.name, mate.computer))
             .child(icon(
@@ -98,7 +99,7 @@ fn mates(mates: &[Mate], cx: &mut Context<Shell>) -> AnyElement {
             .child(outline(
                 format!("{}: {}", mate.name, mate.action),
                 mate.action.clone(),
-                Intent::Ask(format!("{} {}", mate.action, mate.name)),
+                shell.ask_setting(format!("{} {}", mate.action, mate.name)),
                 cx,
             ))
             .into_any_element()
@@ -232,12 +233,17 @@ fn topology(devices: &[Device]) -> AnyElement {
         .into_any_element()
 }
 
-fn device_menu(device: &Device, fleet: &View, cx: &mut Context<Shell>) -> AnyElement {
+fn device_menu(
+    shell: &Shell,
+    device: &Device,
+    fleet: &View,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
     orbist_trace::skip!(
         "device_menu only builds view elements from current state and changes nothing"
     );
     let name = device.name.clone();
-    let ask = |text: &str| Intent::Ask(format!("{text} {name}"));
+    let ask = |text: &str| shell.ask_setting(format!("{text} {name}"));
     let act_on = |action| Intent::Device(name.clone(), action);
     let phone = device.phone;
     let remove = if let Some(worker) = fleet.workers.iter().find(|w| !phone && w.id.0 == name) {
@@ -281,6 +287,7 @@ fn device_menu(device: &Device, fleet: &View, cx: &mut Context<Shell>) -> AnyEle
 }
 
 fn device_row(
+    shell: &Shell,
     index: usize,
     device: &Device,
     fleet: &View,
@@ -352,12 +359,13 @@ fn device_row(
                     .size(px(28.0))
                     .child(icon("dots", 16.0, theme::muted())),
             )
-            .children(open.then(|| device_menu(device, fleet, cx))),
+            .children(open.then(|| device_menu(shell, device, fleet, cx))),
     )
     .into_any_element()
 }
 
 fn yours(
+    shell: &Shell,
     board: &DeviceBoard,
     fleet: &View,
     state: &PageState,
@@ -370,7 +378,7 @@ fn yours(
             .devices
             .iter()
             .enumerate()
-            .map(|(index, device)| device_row(index, device, fleet, state, cx)),
+            .map(|(index, device)| device_row(shell, index, device, fleet, state, cx)),
     );
     divided(rows).into_any_element()
 }
@@ -788,11 +796,14 @@ pub fn view(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head,
     }
     body.extend(banners(&board, cx));
     body.push(super::cloud::summary(shell, cx));
-    body.push(section(tr!("Your first mates"), mates(&board.mates, cx)));
+    body.push(section(
+        tr!("Your first mates"),
+        mates(shell, &board.mates, cx),
+    ));
     let fleet = shell.sources().fleet();
     body.push(section(
         tr!("Your devices"),
-        yours(&board, &fleet, state, cx),
+        yours(shell, &board, &fleet, state, cx),
     ));
     body.extend(super::fleet::devices(&fleet, cx));
     body.push(adders(shell, board.invite.as_ref(), cx));

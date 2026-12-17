@@ -98,6 +98,17 @@ pub fn act(
 ) -> Stateful<Div> {
     orbist_trace::skip!("act only builds view elements from current state and changes nothing");
     let label: SharedString = label.into();
+    if matches!(intent, Intent::NeedsAccount) {
+        return control(
+            label.clone(),
+            Role::Button,
+            format!("{label} · {}", tr!("No accounts")),
+        )
+        .flex()
+        .items_center()
+        .justify_center()
+        .opacity(0.45);
+    }
     let keyboard = matches!(
         &intent,
         Intent::SignIn(_)

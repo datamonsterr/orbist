@@ -1577,6 +1577,15 @@ impl Shell {
         }
     }
 
+    fn ask_setting(&self, text: String) -> Intent {
+        orbist_trace::skip!("Rendering settings must not log draft prompts");
+        if self.sources().intelligence().accounts.is_empty() {
+            Intent::NeedsAccount
+        } else {
+            Intent::Ask(text)
+        }
+    }
+
     pub(crate) fn run_setting(
         &mut self,
         intent: &Intent,
@@ -1584,6 +1593,12 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         orbist_trace::event!("desktop.setting_action", "action": intent.as_ref());
+        if matches!(intent, Intent::NeedsAccount)
+            || (matches!(intent, Intent::Ask(_))
+                && self.sources().intelligence().accounts.is_empty())
+        {
+            return;
+        }
         if let Intent::Update(action) = intent {
             self.update_action(*action, cx);
             return;

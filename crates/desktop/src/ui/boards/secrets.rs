@@ -315,6 +315,7 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
                 .child(section(tr!("Signed-in sites"), signed)),
         )
         .into_any_element();
+    orbist_trace::skip!("Secret import availability reflects the account list");
     let bring = card().child(
         row(tr!("Bring your secrets over"))
             .child(icon("move", 16.0, theme::quiet()))
@@ -322,7 +323,7 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
             .child(outline(
                 tr!("Move"),
                 tr!("Move"),
-                Intent::Ask(tr!("Bring my secrets over from ").to_owned()),
+                shell.ask_setting(tr!("Bring my secrets over from ").to_owned()),
                 cx,
             )),
     );

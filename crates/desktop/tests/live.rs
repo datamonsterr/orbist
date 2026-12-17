@@ -1430,7 +1430,10 @@ fn live_task_browser_returns_control_to_the_agent(cx: &mut TestAppContext) {
         .id
         .0
         .clone();
-    let endpoint = first.service.browser_endpoint(task.clone());
+    let endpoint = first
+        .service
+        .browser_endpoint(task.clone())
+        .expect("CDP pipe");
     let (shell, cx) = window(cx, &first);
     if shell.read_with(cx, |shell, _| shell.session().in_first_run()) {
         press(cx, "enter");

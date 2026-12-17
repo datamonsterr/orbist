@@ -39,7 +39,6 @@ impl Chrome {
         client.set_read_timeout(Some(Duration::from_secs(3)))?;
         client.set_write_timeout(Some(Duration::from_secs(3)))?;
         let input = client.try_clone()?;
-        // Chromium expects CDP on descriptors 3 and 4. Keep stdout and stderr private.
         let child=Command::new("sh").args(["-c",r#"
             exec 3<&0 4>&1 </dev/null >/dev/null
             for bin in "${CHROMIUM:-chromium}" chromium-browser google-chrome "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"; do
@@ -84,7 +83,8 @@ impl Chrome {
     fn send(&mut self, method: &str, params: Value) -> Result<u64> {
         orbist_trace::skip!("CDP commands may contain credentials");
         self.id += 1;
-        let mut message = json!({"id":self.id,"method":method,"params":params});
+        let mut message = json!({"id":self.id,"method":method});
+        message["params"] = params;
         if !self.session.is_empty() {
             message["sessionId"] = json!(self.session);
         }
@@ -148,7 +148,7 @@ impl Chrome {
             json!({"frameId":frame["id"],"worldName":"orbist"}),
         )?;
         let expression = format!(
-            r#"(()=>{{
+            r"(()=>{{
           if(location.origin!=={})return null;
           const nodes=Array.from(document.querySelectorAll('a,button,input,textarea,[contenteditable=true]')).filter(n=>n.getClientRects().length).slice(0,100);
           const node=nodes[{}];
@@ -156,7 +156,7 @@ impl Chrome {
           return {{address:location.href,text:(document.body?.innerText||'').slice(0,12000),
             controls:nodes.map(n=>(n.innerText||n.getAttribute('aria-label')||n.placeholder||n.name||n.type||n.tagName).slice(0,100)),
             password:document.activeElement?.type==='password',held:false,grants:[]}}
-        }})()"#,
+        }})()",
             json!(self.site),
             json!(click)
         );

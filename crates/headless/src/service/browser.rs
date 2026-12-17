@@ -148,7 +148,6 @@ impl Sessions {
                 let page = self.0.get_mut(&task.0).context("session")?;
                 ensure!(!page.snapshot(None)?.password, "use sign-in");
                 if agent {
-                    // Persist the delivery epoch only. Text never enters the journal.
                     work::queue_input(home, task, "insert")?;
                     ensure!(!work::deliver_input(home, task)?.is_empty(), "stale input");
                 }
@@ -195,13 +194,13 @@ impl Sessions {
             selection: "local".into(),
             action: action.into(),
             command_revision: 1,
-            inputs: Default::default(),
+            inputs: std::collections::BTreeMap::new(),
             data_version: "1".into(),
             scope: effect.clone(),
             destination: site.into(),
             policy_revision: execution::policy_revision(&journal, action)?,
             config_revision: 1,
-            secrets: Default::default(),
+            secrets: std::collections::BTreeMap::new(),
         };
         work::complete_sign_in(
             home,

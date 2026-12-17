@@ -40,16 +40,20 @@ pub(super) fn endpoint(mut stream: UnixStream) -> Vec<String> {
 }
 
 impl crate::testing::Embedded {
-    pub fn browser_endpoint(&self, task: String) -> std::thread::JoinHandle<Vec<String>> {
+    pub fn browser_endpoint(
+        &self,
+        task: String,
+    ) -> std::io::Result<std::thread::JoinHandle<Vec<String>>> {
         orbist_trace::skip!("Attach the fake CDP socket only to an embedded test service");
-        let (client, server) = UnixStream::pair().unwrap();
+        let (client, server) = UnixStream::pair()?;
+        let input = client.try_clone()?;
         self.run_with_service(move |_, service| {
-            service.browsers.0.insert(
-                task,
-                super::Chrome::fake(SITE, client.try_clone().unwrap(), client),
-            );
+            service
+                .browsers
+                .0
+                .insert(task, super::Chrome::fake(SITE, input, client));
         })
-        .unwrap();
-        std::thread::spawn(move || endpoint(server))
+        .ok_or_else(|| std::io::Error::other("service stopped"))?;
+        std::thread::Builder::new().spawn(move || endpoint(server))
     }
 }

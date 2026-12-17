@@ -808,6 +808,14 @@ impl Service {
         (reply, changes)
     }
 
+    fn sign_in_wake(&self) -> crate::account_sign_in::Wake {
+        orbist_trace::skip!("The service records sign-in results when handling reports");
+        let reports = self.reports.clone();
+        Arc::new(move || {
+            reports.send(Report::SignIn).ok();
+        })
+    }
+
     fn answer(&mut self, home: &mut Coordinator, request: LocalRequest) -> LocalReply {
         orbist_trace::skip!("Carries the user's answer text, which must stay out of the trace");
         match request {
@@ -870,10 +878,7 @@ impl Service {
             }
             LocalRequest::RefreshQuota => self.refresh_quota(home),
             LocalRequest::StartAccountSignIn { provider, device } => {
-                let reports = self.reports.clone();
-                let wake: crate::account_sign_in::Wake = Arc::new(move || {
-                    reports.send(Report::SignIn).ok();
-                });
+                let wake = self.sign_in_wake();
                 self.sign_ins
                     .start(home, &self.data, &self.programs, &provider, device, wake)
                     .map_or_else(
@@ -886,10 +891,7 @@ impl Service {
             }
             LocalRequest::CancelAccountSignIn { session } => done(self.sign_ins.cancel(&session)),
             LocalRequest::StartForgeSignIn { forge, existing } => {
-                let reports = self.reports.clone();
-                let wake: crate::account_sign_in::Wake = Arc::new(move || {
-                    reports.send(Report::SignIn).ok();
-                });
+                let wake = self.sign_in_wake();
                 self.forges
                     .start(home, &self.data, &self.programs, &forge, existing, wake)
                     .map_or_else(
@@ -1400,26 +1402,28 @@ pub(crate) mod tests {
     }
 
     #[cfg(unix)]
+    struct StubHost;
+    #[cfg(unix)]
+    impl execution::Host for StubHost {
+        fn probe(&mut self, _harness: execution::Harness) -> Option<execution::Probe> {
+            Some(execution::Probe {
+                version: "1.0.0".into(),
+                methods: vec![execution::Method::Subscription],
+            })
+        }
+        fn authenticate(
+            &mut self,
+            _harness: execution::Harness,
+            _method: execution::Method,
+        ) -> execution::Authentication {
+            execution::Authentication::Identity("codex-1".into())
+        }
+    }
+
+    #[cfg(unix)]
     #[test]
     fn refresh_quota_reads_harness_models_and_keeps_last_value_on_failure() {
         use std::{fs, os::unix::fs::PermissionsExt};
-
-        struct StubHost;
-        impl execution::Host for StubHost {
-            fn probe(&mut self, _harness: execution::Harness) -> Option<execution::Probe> {
-                Some(execution::Probe {
-                    version: "1.0.0".into(),
-                    methods: vec![execution::Method::Subscription],
-                })
-            }
-            fn authenticate(
-                &mut self,
-                _harness: execution::Harness,
-                _method: execution::Method,
-            ) -> execution::Authentication {
-                execution::Authentication::Identity("codex-1".into())
-            }
-        }
 
         let root = tempfile::tempdir().unwrap();
         let bin = root.path().join("bin");
@@ -1474,7 +1478,11 @@ done
         );
         let now = view::millis();
         let first = execution::standing(&desktop::Journal(&mut home), "codex-1", now).unwrap();
-        let old = service.quota_polled.unwrap() - Duration::from_secs(1);
+        let old = service
+            .quota_polled
+            .unwrap()
+            .checked_sub(Duration::from_secs(1))
+            .unwrap();
         service.take(
             &mut home,
             Report::Quota(

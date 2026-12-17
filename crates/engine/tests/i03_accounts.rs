@@ -508,62 +508,7 @@ fn production_harness_quota_and_model_readers() {
         fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
     };
 
-    install(
-        "codex",
-        r#"#!/bin/sh
-if [ -z "$CODEX_HOME" ]; then exit 2; fi
-while IFS= read -r line; do
-  case "$line" in
-    *'"initialize"'*)
-      printf '{"id":1,"result":{"serverInfo":{"name":"codex"}}}\n'
-      ;;
-    *'"account/rateLimits/read"'*)
-      printf '{"id":2,"result":{"rateLimits":{"limitId":"codex","primary":{"usedPercent":35,"windowDurationMins":300,"resetsAt":2000000000}}}}\n'
-      ;;
-    *'"model/list"'*)
-      printf '{"id":3,"result":{"data":[{"id":"gpt-5.4"},{"id":"o3"}]}}\n'
-      exit 0
-      ;;
-  esac
-done
-"#,
-    );
-
-    install(
-        "agy",
-        r#"#!/bin/sh
-if [ "$AGY_CLI_FORCE_FILE_TOKEN_STORAGE" != "1" ]; then exit 3; fi
-case "$*" in
-  *--gemini_dir*) ;;
-  *) exit 4 ;;
-esac
-while IFS= read -r line; do
-  case "$line" in
-    *'"initialize"'*)
-      printf '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}\n'
-      ;;
-    *'"session/new"'*)
-      printf '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s1","models":{"currentModelId":"gemini-3","availableModels":[{"modelId":"gemini-3"},{"modelId":"gemini-3-flash"}]},"_meta":{"antigravity":{"quota":{"remainingPercent":80,"windowDurationMins":300,"resetsAt":2000000000}}}}}\n'
-      exit 0
-      ;;
-  esac
-done
-"#,
-    );
-
-    install(
-        "claude",
-        r#"#!/bin/sh
-if [ -z "$CLAUDE_CONFIG_DIR" ]; then exit 5; fi
-if [ -f "$CLAUDE_CONFIG_DIR/mode-empty" ]; then
-  printf '{"loggedIn":true,"email":"a@example.com"}\n'
-elif [ -f "$CLAUDE_CONFIG_DIR/mode-logged-out" ]; then
-  printf '{"loggedIn":false}\n'
-else
-  printf '{"loggedIn":true,"five_hour":{"utilization":25,"resets_at":2000000000},"models":[{"id":"claude-sonnet-4-6"}]}\n'
-fi
-"#,
-    );
+    install_quota_programs(&install);
 
     let programs = Programs::confined(&bin, root.path());
     let mut journal = Store::open(&data.join("orbist.redb")).unwrap();
@@ -742,5 +687,65 @@ fn failed_version_probe_is_retried_until_it_succeeds() {
     assert_eq!(
         probe_harness_version(&programs, Harness::Codex),
         Some("codex 2.4.0".to_owned())
+    );
+}
+
+#[cfg(unix)]
+fn install_quota_programs(install: &impl Fn(&str, &str)) {
+    install(
+        "codex",
+        r#"#!/bin/sh
+if [ -z "$CODEX_HOME" ]; then exit 2; fi
+while IFS= read -r line; do
+  case "$line" in
+    *'"initialize"'*)
+      printf '{"id":1,"result":{"serverInfo":{"name":"codex"}}}\n'
+      ;;
+    *'"account/rateLimits/read"'*)
+      printf '{"id":2,"result":{"rateLimits":{"limitId":"codex","primary":{"usedPercent":35,"windowDurationMins":300,"resetsAt":2000000000}}}}\n'
+      ;;
+    *'"model/list"'*)
+      printf '{"id":3,"result":{"data":[{"id":"gpt-5.4"},{"id":"o3"}]}}\n'
+      exit 0
+      ;;
+  esac
+done
+"#,
+    );
+
+    install(
+        "agy",
+        r#"#!/bin/sh
+if [ "$AGY_CLI_FORCE_FILE_TOKEN_STORAGE" != "1" ]; then exit 3; fi
+case "$*" in
+  *--gemini_dir*) ;;
+  *) exit 4 ;;
+esac
+while IFS= read -r line; do
+  case "$line" in
+    *'"initialize"'*)
+      printf '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}\n'
+      ;;
+    *'"session/new"'*)
+      printf '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s1","models":{"currentModelId":"gemini-3","availableModels":[{"modelId":"gemini-3"},{"modelId":"gemini-3-flash"}]},"_meta":{"antigravity":{"quota":{"remainingPercent":80,"windowDurationMins":300,"resetsAt":2000000000}}}}}\n'
+      exit 0
+      ;;
+  esac
+done
+"#,
+    );
+
+    install(
+        "claude",
+        r#"#!/bin/sh
+if [ -z "$CLAUDE_CONFIG_DIR" ]; then exit 5; fi
+if [ -f "$CLAUDE_CONFIG_DIR/mode-empty" ]; then
+  printf '{"loggedIn":true,"email":"a@example.com"}\n'
+elif [ -f "$CLAUDE_CONFIG_DIR/mode-logged-out" ]; then
+  printf '{"loggedIn":false}\n'
+else
+  printf '{"loggedIn":true,"five_hour":{"utilization":25,"resets_at":2000000000},"models":[{"id":"claude-sonnet-4-6"}]}\n'
+fi
+"#,
     );
 }

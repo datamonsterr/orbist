@@ -589,7 +589,7 @@ impl Home {
         let mut home_accounts: Vec<String> = self
             .accounts()
             .into_iter()
-            .map(|account| account.sign_in.identity)
+            .map(|account| account.label)
             .collect();
         if home_accounts.is_empty() {
             home_accounts = view_logins;
@@ -893,6 +893,21 @@ impl DeviceSource for Home {
                 Some((fingerprint.to_owned(), format!("{:?}", desktop.role)))
             })
             .collect();
+        let refusals = report(desktop::runs(&self.coordinator()), "list held runs")
+            .into_iter()
+            .filter(|r| {
+                matches!(
+                    r.state,
+                    desktop::RunState::Failed
+                        | desktop::RunState::Waiting
+                        | desktop::RunState::WaitingOnUser
+                )
+            })
+            .filter_map(|r| {
+                let constraint = desktop::fleet::constraint(&r.detail)?;
+                Some((format!("{} · {constraint}", r.task), r.detail))
+            })
+            .collect();
         DeviceBoard {
             requests,
             devices,
@@ -904,21 +919,7 @@ impl DeviceSource for Home {
             configuration: Configuration::machine_default(&self.computer),
             enrollment: None,
             moving: None,
-            refusals: report(desktop::runs(&self.coordinator()), "list held runs")
-                .into_iter()
-                .filter(|r| {
-                    matches!(
-                        r.state,
-                        desktop::RunState::Failed
-                            | desktop::RunState::Waiting
-                            | desktop::RunState::WaitingOnUser
-                    )
-                })
-                .filter_map(|r| {
-                    let constraint = desktop::fleet::constraint(&r.detail)?;
-                    Some((format!("{} · {constraint}", r.task), r.detail))
-                })
-                .collect(),
+            refusals,
             mates: Vec::new(),
             update: None,
             connections,

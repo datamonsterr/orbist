@@ -999,6 +999,10 @@ pub fn view(home: &Coordinator, now: u64) -> Result<fleet::View, ReplicaError> {
         proposals: moves::proposals(home, now)?,
         authority: home.authority_generation(),
         home_address: home.address().to_string(),
+        home_device: Some((
+            home.identity().node_key.clone(),
+            home.identity().device_name.clone(),
+        )),
         devices: device_views(home, now)?,
         standby: home.standby_status(),
         ..fleet::View::default()

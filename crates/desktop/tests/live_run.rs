@@ -297,6 +297,14 @@ fn a_failed_run_asks_for_attention_and_retry_launches_again() {
     let failed = settled(&home);
     assert_eq!(crew(&failed).state, CrewState::Failed);
     let card = failed.deck("global").remove(0);
+    for label in ["Model", "Account", "Skipped", "Allowance", "Waiting"] {
+        assert!(
+            card.facts
+                .iter()
+                .any(|fact| fact.label == label && !fact.value.is_empty()),
+            "{label}"
+        );
+    }
 
     agent(folder.path(), ANSWERS);
     failed.decide(&card, "Retry", false).expect("retried");

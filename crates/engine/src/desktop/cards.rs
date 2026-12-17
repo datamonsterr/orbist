@@ -27,18 +27,6 @@ pub fn task_cards(
         });
     };
 
-    let details = super::route_details(home, &task.0)?;
-    if !details.is_empty() {
-        add(
-            CardKind::Evidence,
-            "route",
-            details
-                .into_iter()
-                .map(|(name, value)| format!("{name}: {value}"))
-                .collect::<Vec<_>>()
-                .join("\n"),
-        );
-    }
     let journal = Journal(home);
     let reason = execution::held_reason(&journal, &task.0)?;
     if reason.as_deref() == Some("spent") {

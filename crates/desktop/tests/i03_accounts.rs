@@ -112,9 +112,13 @@ fn intelligence_projects_a_bound_key_without_its_credential(cx: &mut TestAppCont
         holder
     });
     let board = home.intelligence();
+    let account = &board.accounts[0];
+    assert_eq!(account.holder.as_ref(), Some(&machine));
+    assert_eq!(account.machines, [machine.as_str()]);
     assert!(!format!("{board:?}").contains("sk-private-account"));
     let (shell, cx) = common::open_with(cx, Rc::new(LiveWorkspace::new(Rc::clone(&home))));
     common::press(cx, "enter");
+    cx.simulate_resize(gpui::size(gpui::px(1440.), gpui::px(2400.)));
     show_settings(&shell, cx, SettingsTab::Intelligence);
     assert_seen(
         cx,

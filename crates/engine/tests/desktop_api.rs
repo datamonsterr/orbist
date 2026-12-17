@@ -398,8 +398,7 @@ fn usage_carries_time_and_price_by_day_and_task() {
     );
 }
 
-#[test]
-fn usage_keeps_reported_and_estimated_costs_separate() {
+fn confirm_usage(engine: &mut orbist_fleet::Coordinator, id: &str) {
     struct LocalAuthority(PeerIdentity);
 
     impl Authority for LocalAuthority {
@@ -420,48 +419,49 @@ fn usage_keeps_reported_and_estimated_costs_separate() {
         }
     }
 
+    let authority = LocalAuthority(engine.identity().clone());
+    let action = "model.call";
+    permit(&mut Journal(engine), action, Permission::Allow).unwrap();
+    let revision = policy_revision(&Journal(engine), action).unwrap();
+    let peer = authority.identity().clone();
+    let operation = Operation {
+        actor: "worker".into(),
+        project: "global".into(),
+        task: id.into(),
+        attempt: "1".into(),
+        step: id.into(),
+        pin: peer.node_key.0.clone(),
+        selection: "local".into(),
+        action: action.into(),
+        command_revision: 1,
+        inputs: BTreeMap::new(),
+        data_version: "1".into(),
+        scope: id.into(),
+        destination: "provider".into(),
+        policy_revision: revision,
+        config_revision: 1,
+        secrets: BTreeMap::new(),
+    };
+    let request = Request {
+        effect: id,
+        operation: &operation,
+        peer: &peer,
+        now: 0,
+    };
+    perform(&mut Journal(engine), &authority, &request, || {
+        "ok".to_owned()
+    })
+    .unwrap();
+}
+
+#[test]
+fn usage_keeps_reported_and_estimated_costs_separate() {
     let path = scratch("desktop-reported-vs-estimated");
     let mut engine = home(&path);
-    let authority = LocalAuthority(engine.identity().clone());
     let day = 86_400_000;
 
-    let confirm = |engine: &mut orbist_fleet::Coordinator, id: &str| {
-        let action = "model.call";
-        permit(&mut Journal(engine), action, Permission::Allow).unwrap();
-        let revision = policy_revision(&Journal(engine), action).unwrap();
-        let peer = authority.identity().clone();
-        let operation = Operation {
-            actor: "worker".into(),
-            project: "global".into(),
-            task: id.into(),
-            attempt: "1".into(),
-            step: id.into(),
-            pin: peer.node_key.0.clone(),
-            selection: "local".into(),
-            action: action.into(),
-            command_revision: 1,
-            inputs: BTreeMap::new(),
-            data_version: "1".into(),
-            scope: id.into(),
-            destination: "provider".into(),
-            policy_revision: revision,
-            config_revision: 1,
-            secrets: BTreeMap::new(),
-        };
-        let request = Request {
-            effect: id,
-            operation: &operation,
-            peer: &peer,
-            now: 0,
-        };
-        perform(&mut Journal(engine), &authority, &request, || {
-            "ok".to_owned()
-        })
-        .unwrap();
-    };
-
-    confirm(&mut engine, "eff-reported");
-    confirm(&mut engine, "eff-estimated");
+    confirm_usage(&mut engine, "eff-reported");
+    confirm_usage(&mut engine, "eff-estimated");
 
     let tokens = TokenCounts {
         input_tokens: 1_000,
@@ -917,10 +917,109 @@ async fn accounts_report_holder_eligible_machines_methods_and_masked_labels() {
     let mut engine = home(&path);
     let worker = enroll(&mut engine, "mini").await;
     enroll_role(&mut engine, "phone", Role::Phone).await;
+    seed_accounts(&mut engine, &worker);
+    let listed = accounts(&engine).unwrap();
+    let claude = listed
+        .iter()
+        .find(|account| account.sign_in.harness == Harness::Claude)
+        .unwrap();
+    assert_eq!(claude.label, "claude-1");
+    assert_eq!(claude.cli_version, None);
+    assert_eq!(claude.holder, None);
+    assert_eq!(claude.machines, ["home", "mini"]);
+
+    let codex = listed
+        .iter()
+        .find(|account| account.sign_in.harness == Harness::Codex)
+        .unwrap();
+    assert_eq!(codex.sign_in.method, Method::Key);
+    assert!(codex.label.starts_with("•••• "));
+    assert!(!codex.label.contains("secret-4242"));
+    assert_eq!(codex.cli_version.as_deref(), Some("2.1.0"));
+    assert_eq!(codex.holder.as_deref(), Some("mini"));
+    assert_eq!(codex.machines, ["home", "mini"]);
+
+    let pi = listed
+        .iter()
+        .find(|account| account.sign_in.harness == Harness::Pi)
+        .unwrap();
+    assert_eq!(pi.sign_in.method, Method::CustomEndpoint);
+    assert_eq!(pi.label, "https://[masked]@models.example.invalid/v1");
+    assert!(!pi.label.contains("pass"));
+    assert_eq!(pi.cli_version, None);
+    assert_eq!(pi.holder.as_deref(), Some("mini"));
+    assert_eq!(pi.machines, ["mini"]);
+
+    bar_device(&mut Journal(&mut engine), &worker.0).unwrap();
+    let after_bar = accounts(&engine).unwrap();
+    let claude_after = after_bar
+        .iter()
+        .find(|account| account.sign_in.harness == Harness::Claude)
+        .unwrap();
+    assert_eq!(claude_after.machines, ["home"]);
+    let pi_after = after_bar
+        .iter()
+        .find(|account| account.sign_in.harness == Harness::Pi)
+        .unwrap();
+    assert_eq!(pi_after.machines, Vec::<String>::new());
+}
+
+#[cfg(unix)]
+#[test]
+fn refresh_account_versions_retries_unknown_probes_and_persists_recovery() {
+    use std::os::unix::fs::PermissionsExt;
+
+    use orbist_engine::{desktop::refresh_account_versions, execution::Programs};
+
+    let path = scratch("desktop-refresh-versions");
+    let mut engine = home(&path);
+    let scrubber = Scrubber::new([]).unwrap();
+    let mut host = ConfiguredHost {
+        version: String::new(),
+        method: Method::Subscription,
+        identity: "codex-1".into(),
+    };
+    connect(
+        &mut Journal(&mut engine),
+        &mut host,
+        &scrubber,
+        Harness::Codex,
+        Method::Subscription,
+    )
+    .unwrap();
+
+    let bin = path.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let marker = path.join("probe-once");
+    let script = bin.join("codex");
+    std::fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\nif [ ! -f '{}' ]; then\n  : > '{}'\n  exit 1\nfi\necho 'codex 2.5.0'\n",
+            marker.display(),
+            marker.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let programs = Programs::confined(&bin, &path);
+    assert!(!refresh_account_versions(&mut engine, &programs).unwrap());
+    assert_eq!(accounts(&engine).unwrap()[0].cli_version, None);
+
+    assert!(refresh_account_versions(&mut engine, &programs).unwrap());
+    assert_eq!(
+        accounts(&engine).unwrap()[0].cli_version.as_deref(),
+        Some("codex 2.5.0")
+    );
+    assert!(!refresh_account_versions(&mut engine, &programs).unwrap());
+}
+
+fn seed_accounts(engine: &mut orbist_fleet::Coordinator, worker: &NodeKey) {
     let scrubber = Scrubber::new([]).unwrap();
 
     {
-        let journal = &mut Journal(&mut engine);
+        let journal = &mut Journal(engine);
         let mut unassigned = ConfiguredHost {
             version: String::new(),
             method: Method::Subscription,
@@ -978,100 +1077,4 @@ async fn accounts_report_holder_eligible_machines_methods_and_masked_labels() {
         )
         .unwrap();
     }
-
-    let listed = accounts(&engine).unwrap();
-    let claude = listed
-        .iter()
-        .find(|account| account.sign_in.harness == Harness::Claude)
-        .unwrap();
-    assert_eq!(claude.label, "claude-1");
-    assert_eq!(claude.cli_version, None);
-    assert_eq!(claude.holder, None);
-    assert_eq!(claude.machines, ["home", "mini"]);
-
-    let codex = listed
-        .iter()
-        .find(|account| account.sign_in.harness == Harness::Codex)
-        .unwrap();
-    assert_eq!(codex.sign_in.method, Method::Key);
-    assert!(codex.label.starts_with("•••• "));
-    assert!(!codex.label.contains("secret-4242"));
-    assert_eq!(codex.cli_version.as_deref(), Some("2.1.0"));
-    assert_eq!(codex.holder.as_deref(), Some("mini"));
-    assert_eq!(codex.machines, ["home", "mini"]);
-
-    let pi = listed
-        .iter()
-        .find(|account| account.sign_in.harness == Harness::Pi)
-        .unwrap();
-    assert_eq!(pi.sign_in.method, Method::CustomEndpoint);
-    assert_eq!(pi.label, "https://[masked]@models.example.invalid/v1");
-    assert!(!pi.label.contains("pass"));
-    assert_eq!(pi.cli_version, None);
-    assert_eq!(pi.holder.as_deref(), Some("mini"));
-    assert_eq!(pi.machines, ["mini"]);
-
-    bar_device(&mut Journal(&mut engine), &worker.0).unwrap();
-    let after_bar = accounts(&engine).unwrap();
-    let claude_after = after_bar
-        .iter()
-        .find(|account| account.sign_in.harness == Harness::Claude)
-        .unwrap();
-    assert_eq!(claude_after.machines, ["home"]);
-    let pi_after = after_bar
-        .iter()
-        .find(|account| account.sign_in.harness == Harness::Pi)
-        .unwrap();
-    assert!(pi_after.machines.is_empty());
-}
-
-#[cfg(unix)]
-#[test]
-fn refresh_account_versions_retries_unknown_probes_and_persists_recovery() {
-    use std::os::unix::fs::PermissionsExt;
-
-    use orbist_engine::{desktop::refresh_account_versions, execution::Programs};
-
-    let path = scratch("desktop-refresh-versions");
-    let mut engine = home(&path);
-    let scrubber = Scrubber::new([]).unwrap();
-    let mut host = ConfiguredHost {
-        version: String::new(),
-        method: Method::Subscription,
-        identity: "codex-1".into(),
-    };
-    connect(
-        &mut Journal(&mut engine),
-        &mut host,
-        &scrubber,
-        Harness::Codex,
-        Method::Subscription,
-    )
-    .unwrap();
-
-    let bin = path.join("bin");
-    std::fs::create_dir_all(&bin).unwrap();
-    let marker = path.join("probe-once");
-    let script = bin.join("codex");
-    std::fs::write(
-        &script,
-        format!(
-            "#!/bin/sh\nif [ ! -f '{}' ]; then\n  : > '{}'\n  exit 1\nfi\necho 'codex 2.5.0'\n",
-            marker.display(),
-            marker.display()
-        ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-
-    let programs = Programs::confined(&bin, &path);
-    assert!(!refresh_account_versions(&mut engine, &programs).unwrap());
-    assert_eq!(accounts(&engine).unwrap()[0].cli_version, None);
-
-    assert!(refresh_account_versions(&mut engine, &programs).unwrap());
-    assert_eq!(
-        accounts(&engine).unwrap()[0].cli_version.as_deref(),
-        Some("codex 2.5.0")
-    );
-    assert!(!refresh_account_versions(&mut engine, &programs).unwrap());
 }

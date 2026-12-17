@@ -31,6 +31,7 @@ fn settings_follow_the_project_and_worker(cx: &mut TestAppContext) {
             "Maintain living spec, off",
             "Runs on: Auto",
             "Runs on: This computer",
+            "studio-mac · Paused",
         ],
     );
     assert!(!seen(cx, "Runs on: studio-mac"));

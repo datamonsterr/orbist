@@ -174,7 +174,7 @@ Persist run progress and stop intent. [Reconnect after a coordinator restart](..
 Track completion separately from parent receipt. Replay unacknowledged preparation, retry and final reports by origin, task, run and sequence. Deduplicate in the durable inbox before waking First Mate once per result. Treat report text as untrusted. Check current authority again before publication. Settle revoked child runs locally as failed without notifying or waking their parent.
 
 Preview runs, pending reports, unique edits, leases, schedules and voter roles before retirement. Drain, wait for runs, resolve dependencies, revoke trust and forget the machine. Resume interrupted stages. Emergency revocation remains immediate. Never wipe or power off the host automatically.
-Explain blocked placement under [N07](#n07). See [#52 coverage and remaining integration](acceptance.md#remote-work) and [GOAT 2 adoption](goat-adoption.md).
+Show [unavailable workers and their reasons](../crates/desktop/tests/n02_fleet.rs) beside project placement choices under [N07](#n07). [Reserve pending orders](../crates/engine/tests/desktop_fleet.rs) against reported free slots. A running provider already counts toward worker load. See [#52 coverage and remaining integration](acceptance.md#remote-work) and [GOAT 2 adoption](goat-adoption.md).
 
 <a id="n03"></a>
 ### N03 · Effective configuration per computer

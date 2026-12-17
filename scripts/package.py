@@ -12,6 +12,7 @@ import plistlib
 import re
 import shutil
 import tempfile
+import time
 from pathlib import Path
 import subprocess
 import sys
@@ -130,8 +131,15 @@ def dmg(args, stage, output):
     if args.signed:
         sign(args, app)
     (image / "Applications").symlink_to("/Applications")
-    subprocess.run(["hdiutil", "create", "-volname", "Orbist", "-srcfolder", image,
-                    "-format", "UDZO", output], check=True)
+    # hdiutil intermittently fails with "Resource busy" on hosted macOS runners.
+    for attempt in range(5):
+        made = subprocess.run(["hdiutil", "create", "-volname", "Orbist", "-srcfolder", image,
+                               "-format", "UDZO", "-ov", output])
+        if made.returncode == 0:
+            break
+        if attempt == 4:
+            raise subprocess.CalledProcessError(made.returncode, made.args)
+        time.sleep(5 * (attempt + 1))
     if args.signed:
         sign(args, output)
 

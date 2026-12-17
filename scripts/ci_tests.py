@@ -8,14 +8,13 @@ from collections import Counter
 NETWORK = {"orbist-net", "orbist-protocol"}
 PLATFORM = {
     "darwin": {
-        "core": {"orbist-engine", "orbist-fleet"},
-        "app": NETWORK | {"orbist-headless", "orbist-store", "xtask"},
+        "core": NETWORK | {"orbist-engine", "orbist-fleet"},
+        "app": {"orbist-headless", "orbist-store", "xtask"},
     },
     "win32": {
-        "core": {"orbist-engine"},
-        "fleet": NETWORK | {"orbist-fleet", "xtask"},
-        # Store tests depend on engine, which headless already builds.
-        "app": {"orbist-headless", "orbist-store"},
+        "core": NETWORK | {"orbist-engine"},
+        "fleet": {"orbist-fleet"},
+        "app": {"orbist-headless", "orbist-store", "xtask"},
     },
 }
 
@@ -126,7 +125,7 @@ def commands(suite, platform, live=None):
         if platform != "linux" and "xtask" in packages:
             tests.extend(["-E", "not package(=xtask) | binary(=n08_installers)"])
         # Overlap enrollment and peer timeouts with shorter tests.
-        if suite == "app" or (suite == "core" and platform != "linux"):
+        if suite == "app" or platform != "linux":
             tests.append("--test-threads=6")
     # xtask is binary-only. Reuse the identical package and feature selection.
     docs = ["cargo", "test", "--locked", "--no-fail-fast", "--doc", *selection]

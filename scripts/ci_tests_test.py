@@ -41,11 +41,10 @@ class Shards(unittest.TestCase):
             expected = {p for group in ci_tests.SUITES.values() for p in group} if platform == "linux" else platform_packages
             self.assertCountEqual(selected, expected)
 
-    def test_windows_engine_and_fleet_compile_separately(self):
-        self.assertEqual(ci_tests.PLATFORM["win32"]["core"], {"orbist-engine"})
-        self.assertEqual(ci_tests.PLATFORM["win32"]["fleet"],
-                         {"orbist-fleet", "orbist-net", "orbist-protocol", "xtask"})
-        self.assertEqual(ci_tests.PLATFORM["win32"]["app"], {"orbist-headless", "orbist-store"})
+    def test_windows_fleet_has_a_dedicated_runner(self):
+        tests, docs = ci_tests.commands("fleet", "win32")
+        self.assertEqual(docs[5:], ["-p", "orbist-fleet"])
+        self.assertEqual(tests[6:], ["-p", "orbist-fleet", "--test-threads=6"])
 
     def test_live_journeys_reuse_the_build_and_select_only_one_binary(self):
         for platform in ("linux", "darwin", "win32"):

@@ -186,6 +186,7 @@ jobs:
         include: ${{ fromJSON(needs.gates.outputs.platform) }}
     env:
       AWS_LC_SYS_PREBUILT_NASM: ${{ matrix.os == 'windows-2025' && '1' || '' }}
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: ${{ matrix.os == 'windows-2025' && 'rust-lld.exe' || '' }}
     steps: *test-steps
 
   windows-desktop:
@@ -195,6 +196,7 @@ jobs:
     timeout-minutes: 60
     env:
       AWS_LC_SYS_PREBUILT_NASM: '1'
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: rust-lld.exe
     steps:
       - name: Keep line endings as committed
         run: git config --global core.autocrlf false
@@ -233,8 +235,29 @@ jobs:
       - name: Install desktop build libraries
         run: *install-libraries
 
+      - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+        with:
+          version: v0.21.0
+
       - name: Build the production binary
-        run: cargo build --locked -p orbist-desktop --bin orbist --profile release
+        shell: bash
+        env:
+          RUSTC_WORKSPACE_WRAPPER: sccache
+          SCCACHE_GHA_ENABLED: 'on'
+          SCCACHE_GHA_RW_MODE: READ_ONLY
+        run: |
+          # rust-i18n reads this directory outside rustc's dependency tracking.
+          locales=$(git rev-parse HEAD:crates/desktop/locales)
+          export SCCACHE_GHA_VERSION="orbist-release-$locales"
+
+          # Leave room for a full workspace write. Incomplete usage data stays read-only.
+          if [[ $GITHUB_REF == refs/heads/main ]] &&
+              curl -fsS --max-time 10 "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/caches?ref=refs/heads/main&per_page=100" |
+              jq -e '.total_count == (.actions_caches | length) and
+                (([.actions_caches[] | select(.key | contains("sccache")) | .size_in_bytes] | add // 0) < 350000000)' >/dev/null; then
+            export SCCACHE_GHA_RW_MODE=READ_WRITE
+          fi
+          cargo build --locked -p orbist-desktop --bin orbist --profile release
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

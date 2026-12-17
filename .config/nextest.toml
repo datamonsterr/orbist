@@ -22,5 +22,5 @@ filter = '''binary(=enrollment) | binary(=n08_fleet_peers)
 priority = 90
 
 [[profile.ci.overrides]]
-filter = 'binary(=model) | binary(=rollout) | binary(=n06_service_loss)'
+filter = 'binary(=model) | binary(=rollout) | binary(=n06_service_loss) | binary(=n08_installers)'
 priority = 80

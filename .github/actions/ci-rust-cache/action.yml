@@ -45,7 +45,7 @@ runs:
     - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
         # shared-key takes precedence over key, so version the family itself.
-        shared-key: ${{ inputs.family }}-v3
+        shared-key: ${{ inputs.family }}-${{ runner.os == 'Linux' && 'v3' || 'v4' }}
         save-if: ${{ inputs.save-if }}
         env-vars: AWS_LC_SYS_PREBUILT_NASM
         workspaces: ${{ runner.os == 'Windows' && '. -> ../ci-dev/target' || '.' }}

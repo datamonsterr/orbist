@@ -501,6 +501,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
           <svg class="brand-mark" aria-hidden="true"><use href="#i-brand"/></svg>
           <label class="sr-only" for="composer">Ask your first mate</label>
           <input id="composer" type="text" autocomplete="off" maxlength="1200" required>
+          <button type="button" class="button" id="record" title="Sample dictation">Record to cloud</button>
           <kbd aria-label="Enter">↵</kbd>
           <button class="icon-button send" type="submit" title="Send request" aria-label="Send request"><svg class="i" aria-hidden="true"><use href="#i-up"/></svg></button>
         </form>
@@ -857,7 +858,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     ["You", "general", "General", "settings", "How Orbist starts, talks and keeps its files.", [
       ["Set by your organization", [["managed-policy.json", "", "2 settings"]]],
       ["Always", [["Bash · cargo publish", "Current task", "Revoke"], ["MCP · notes", "Previous task", "Ended"]]],
-      ["Everyday", [["Start at login", "", "On"], ["Notify me when my first mate needs me", "", "On"], ["Dictation", "Hold the key to talk, press it to toggle", "right ⌥"], ["Show in dock", "Mac only", "Off"]]],
+      ["Everyday", [["Start at login", "", "On"], ["Notify me when my first mate needs me", "", "On"], ["Show in dock", "Mac only", "Off"]]],
       ["Crew", [["Crew actions", "", "Edit"], ["Hooks", "", "Edit"], ["Stop command", "", "none"], ["Your panels", "", "Panels"]]],
       ["Working files", [["Keep a closed task’s working files", "", "On"], ["How long to keep working files", "", "7 days"]]],
       ["Claude Code policy", [["Claude crewmates", "Claude Code’s reviewer checks each action", "Auto mode"], ["Claude first mate", "Its tools are refused; choose a model that is not Claude", "Stopped"]]],
@@ -956,6 +957,11 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     const panel = (heading, rows) => `<section class="settings-section"><header class="section-head"><h2>${heading}</h2></header><div class="panel list">${rows}</div></section>`;
     const row = ([label, hint, value]) => `<div class="list-row"><span class="grow">${label}${hint ? `<br><span class="small quiet">${hint}</span>` : ""}</span><span class="mono quiet">${value}</span></div>`;
     let html = (sections || []).map(([heading, rows]) => panel(heading, heading === "Updates" ? updateRows() : rows.map(row).join(""))).join("");
+    if (id === "general") html = panel("Dictation", `
+      <label class="list-row">Base URL <input value="https://api.openai.com/v1"></label>
+      <label class="list-row">Model <input value="whisper-1"></label>
+      <label class="list-row">API key <input type="password" id="speech-key" autocomplete="off" placeholder="Sample only"></label>
+      <div class="list-row"><button class="button" id="speech-check" type="button">Verify</button><span role="status" id="speech-status">Simulation only</span></div>`) + html;
     if (id === "appearance") html += panel("Motion", `<label class="list-row"><input id="motion-control" type="checkbox"${state.motion ? " checked" : ""}><span class="grow">Reduce motion<br><span class="small quiet">Keep orbit state cues still</span></span></label>`);
     if (id === "keyboard") html = shortcuts.map(([group, rows]) => panel(group, rows.map(([name, keys]) => {
       const cap = keys.replace("⌘", keyPrefix).replace("⇧", "Shift+").replace("⌥", "Alt+");
@@ -965,6 +971,10 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     $("settings-page").innerHTML = html;
     if (id === "intelligence") $("quota-refresh").onclick = () => {
       $("quota-time").textContent = "As of " + new Date().toLocaleTimeString();
+    };
+    if (id === "general") $("speech-check").onclick = () => {
+      $("speech-key").value = "";
+      $("speech-status").textContent = "Verified (simulation)";
     };
     if (id === "general") {
       $("release-channel").onchange = event => { state.releaseChannel = event.target.value; save(); };
@@ -1008,6 +1018,16 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     activate(state.projects[next].id);
     $("tab-" + state.active).focus();
   });
+  $("record").onclick = () => {
+    const stop = $("record").textContent === "Stop";
+    $("record").textContent = stop ? "Record to cloud" : "Stop";
+    if (stop) {
+      const input = $("composer");
+      input.value += (input.value ? " " : "") + "Review the latest changes.";
+      input.dispatchEvent(new Event("input"));
+      input.focus();
+    }
+  };
   $("composer").addEventListener("input", event => {
     recalled = 0;
     drafts.set(state.active, event.target.value);
@@ -1083,11 +1103,15 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       <ol class="step-track small" aria-label="Task progress"><li class="${stopped || working || complete ? "complete" : "current"}">1 · Prepare</li><li class="${complete ? "complete" : working ? "current" : ""}">2 · ${stopped ? "Stopped" : "Work"}</li><li class="${complete ? "complete" : ""}">3 · Verify</li></ol>
       <div class="row wrap mono quiet"><span>${escape(item.machine)}</span><span>·</span><span>${item.time}</span><span>·</span><span>${item.files}</span><span>· Size ${item.size}</span></div>
       ${key === "ORB-26" ? '<div class="row wrap mono small"><span>Last checkpoint · 2030-03-17 17:46:40Z</span><span>Capture lag · 12 s</span><span>Missed targets · 1</span><span>Restored from · 2030-03-17 17:45:40Z</span></div>' : ""}
+      ${key === "ORB-26" ? '<details><summary>Recovery examples</summary><div class="stack" id="recovery-examples"><p>Interrupted after 3 automatic recoveries. Review checkpoint 2030-03-17 17:46:40Z. <button class="button" data-result="Retry queued">Retry</button></p><p>Uncertain outcome for file.write. Work is held. <button class="button" data-result="Write confirmed without repeating it">Reconcile</button></p><p>Checkout busy. In use by Build docs and Publish docs. <button class="button" data-result="Conversation rewound. Files unchanged.">Rewind conversation only</button></p></div></details>' : ""}
       ${state.runs[key] ? '<div id="run" class="stack"></div>' : ""}
       ${working ? '<form class="row" id="steer"><input aria-label="Message to crewmate" required pattern=".*\\S.*"><button class="button primary">Steer</button><output></output></form>' : ""}
       <details><summary>Placement and activity</summary><p class="muted small">${escape(item.machine)} · ${states[item.state]}. ${escape(item.note)}</p></details>
       <div class="row"><button class="button primary" type="button" data-action="board">Open crew board ${icon("arrow")}</button></div>
     </div>`, { label: key });
+    if (key === "ORB-26") $("recovery-examples").onclick = event => {
+      if (event.target.dataset.result) event.target.parentElement.textContent = event.target.dataset.result;
+    };
     if (working) $("steer").onsubmit = event => {
       event.preventDefault();
       const form = event.currentTarget;

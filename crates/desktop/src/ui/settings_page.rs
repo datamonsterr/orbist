@@ -450,8 +450,9 @@ pub(super) fn command_icon(command: Command) -> &'static str {
 }
 
 fn talk_row() -> gpui::Stateful<gpui::Div> {
+    orbist_trace::skip!("Static keyboard help for local recording");
     let name = tr!("Talk to your first mate");
-    let reason = tr!("Voice input is not available yet");
+    let reason = tr!("Alt+M to record or accept, Alt+B to abandon");
     control("talk", Role::Label, format!("{name}: {reason}"))
         .flex()
         .items_center()
@@ -920,6 +921,7 @@ fn general(shell: &Shell, cx: &mut Context<Shell>) -> Vec<AnyElement> {
             .child(card)
             .into_any_element()
     });
+    rows.push(shell.dictation.settings(cx));
     rows.extend(sections);
     if shell.workspace.general_settings().is_empty() {
         rows.push(shell.update_settings(cx));

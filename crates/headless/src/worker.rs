@@ -108,6 +108,37 @@ pub(crate) struct Worker {
 }
 
 impl Worker {
+    #[cfg(target_os = "linux")]
+    pub(crate) fn before_sleep(directory: &Path) -> io::Result<()> {
+        orbist_trace::skip!("The worker suspend listener records capture completion");
+        let Some(state) = read_json::<PersistedState>(&directory.join(STATE_FILE))? else {
+            return Ok(());
+        };
+        let mut store = orbist_store::Store::open(&directory.join("checkpoints.redb"))
+            .map_err(io::Error::other)?;
+        let mut failure = None;
+        for run in state
+            .runs
+            .into_iter()
+            .filter(|run| run.lifecycle == Lifecycle::Running)
+        {
+            let Some(root) = run.workspace else { continue };
+            let evidence = orbist_fleet::TurnEvidence {
+                attempt: run.attempt.attempt_id,
+                objective: run.attempt.task_id.0,
+                acceptance: Vec::new(),
+                completed: Vec::new(),
+                tool_results: Vec::new(),
+                provider_session: run.session,
+                artifacts: Vec::new(),
+            };
+            if let Err(error) = orbist_fleet::capture(&root, evidence, &mut store, wall_ms()?) {
+                failure = Some(io::Error::other(error));
+            }
+        }
+        failure.map_or(Ok(()), Err)
+    }
+
     pub(crate) fn open(directory: &Path, programs: &Programs, node: &NodeKey) -> io::Result<Self> {
         orbist_trace::skip!(
             "Worker::open is a storage helper and its caller records the resulting transition"

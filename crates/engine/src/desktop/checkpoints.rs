@@ -55,7 +55,11 @@ fn attempt(run: &Run) -> AttemptId {
     AttemptId(run.task.clone())
 }
 
-fn latest(home: &mut Coordinator, run: &Run) -> Result<Option<Checkpoint>, ReplicaError> {
+pub(super) fn latest(
+    home: &mut Coordinator,
+    run: &Run,
+) -> Result<Option<Checkpoint>, ReplicaError> {
+    orbist_trace::skip!("Checkpoint reads do not change recovery state");
     Checkpoint::latest(&Journal(home), &attempt(run))
 }
 

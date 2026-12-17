@@ -38,12 +38,21 @@ pub fn agent_session(
     journal::read(journal, &key(agent))
 }
 
+pub(crate) fn session_change(
+    agent: &str,
+    held: &AgentSession,
+) -> Result<orbist_store::Change, ReplicaError> {
+    orbist_trace::skip!("Session fields must stay out of the trace");
+    journal::put(key(agent), held)
+}
+
 pub fn keep_session(
     journal: &mut impl Durable,
     agent: &str,
     held: &AgentSession,
 ) -> Result<(), ReplicaError> {
-    journal.record(&[journal::put(key(agent), held)?])
+    orbist_trace::skip!("Caller records the session transition without its contents");
+    journal.record(&[session_change(agent, held)?])
 }
 
 fn usable(journal: &impl Durable, account: &str) -> Result<Option<Login>, ReplicaError> {

@@ -496,7 +496,7 @@ fn live_home_move_mid_move_reopen_fallback_cancel_retry_and_takeover(cx: &mut Te
     )
     .expect("deserialize older-peer HomeMoveView without receiver");
     assert_eq!(older_peer_move.receiver, None);
-    assert!(older_peer_move.steps.is_empty());
+    assert_eq!(older_peer_move.steps, []);
 
     let folder = tempfile::tempdir().expect("temp folder");
     let topology = Topology {
@@ -692,9 +692,12 @@ fn live_standby_panel_shows_witness_reachable_and_unreachable(cx: &mut TestAppCo
             .submit(&[], &mut init_peers)
             .expect("replicate initial state");
     }
-    let _ = standby_link
-        .lock()
-        .campaign(&mut [&witness_follower as &dyn orbist_fleet::Follower]);
+    assert!(
+        standby_link
+            .lock()
+            .campaign(&mut [&witness_follower as &dyn orbist_fleet::Follower])
+            .is_err()
+    );
 
     let standby_dir = folder.path().join("standby-witness-view");
     let standby_service = Embedded::start_durable(

@@ -484,7 +484,23 @@ fn configure_invoke_and_withdraw_media_providers() {
         for _ in 0..2 {
             let (mut stream, _) = listener.accept().unwrap();
             let mut buf = [0_u8; 4096];
-            let read = stream.read(&mut buf).unwrap();
+            let mut read = 0;
+            loop {
+                let count = stream.read(&mut buf[read..]).unwrap();
+                assert!(count > 0, "request ended early");
+                read += count;
+                let text = String::from_utf8_lossy(&buf[..read]).into_owned();
+                if let Some(end) = text.find("\r\n\r\n") {
+                    let length = text
+                        .to_ascii_lowercase()
+                        .lines()
+                        .find_map(|line| line.strip_prefix("content-length:")?.trim().parse().ok())
+                        .unwrap_or(0_usize);
+                    if read >= end + 4 + length {
+                        break;
+                    }
+                }
+            }
             let req = String::from_utf8_lossy(&buf[..read]);
             assert!(req.contains(&format!("Bearer {KEY}")));
             server_hits.fetch_add(1, Ordering::SeqCst);

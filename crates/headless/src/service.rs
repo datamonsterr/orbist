@@ -1365,7 +1365,12 @@ pub(crate) mod tests {
         let server = std::thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
             let mut buf = [0_u8; 4096];
-            let read = stream.read(&mut buf).unwrap();
+            let mut read = 0;
+            while !buf[..read].windows(4).any(|part| part == b"\r\n\r\n") {
+                let count = stream.read(&mut buf[read..]).unwrap();
+                assert!(count > 0, "request ended before its headers");
+                read += count;
+            }
             let req = String::from_utf8_lossy(&buf[..read]);
             assert!(req.contains(&format!("Bearer {secret}")));
             let body = format!("{{\"answer\":\"found {secret}\"}}");

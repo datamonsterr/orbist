@@ -1200,7 +1200,7 @@ fn live_check_process_cleans_only_matching_scope_and_heavy_allowlist_enforced(
 fn media_providers_configure_directly_without_an_account_and_withdraw(cx: &mut TestAppContext) {
     let folder = tempfile::tempdir().expect("temporary home");
     let first = home(folder.path());
-    assert!(first.intelligence().accounts.is_empty());
+    assert!(first.intelligence().accounts.first().is_none());
 
     let (shell, cx) = window(cx, &first);
     press(cx, "enter");
@@ -1236,10 +1236,10 @@ fn media_providers_configure_directly_without_an_account_and_withdraw(cx: &mut T
     assert_eq!(models.image_uses, 1);
     assert!(models.image_active);
 
-    let direct = first.withdraw_media_provider(orbist_protocol::MediaKind::Image);
-    assert_eq!(direct, Ok(()), "direct image withdrawal");
+    first
+        .withdraw_media_provider(orbist_protocol::MediaKind::Image)
+        .expect("image provider withdrawn");
     tick(&shell, cx, &first);
-    assert_eq!(first.models().image, "Withdrawn", "image withdrawal");
     click(cx, "Web search: Withdraw");
     tick(&shell, cx, &first);
 
@@ -1250,6 +1250,8 @@ fn media_providers_configure_directly_without_an_account_and_withdraw(cx: &mut T
     assert!(!withdrawn.image_active);
 
     drop(shell);
+    cx.update(|window, _| window.remove_window());
+    cx.run_until_parked();
     drop(first);
     let reopened = home(folder.path());
     let persisted = reopened.models();

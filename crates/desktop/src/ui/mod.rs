@@ -388,14 +388,7 @@ impl Shell {
                     cx.notify();
                 }
             }),
-            cx.subscribe_in(&query, window, |shell, _, event, window, cx| match event {
-                InputEvent::Change => {
-                    shell.selected_result = 0;
-                    cx.notify();
-                }
-                InputEvent::PressEnter { .. } => shell.run_selected(window, cx),
-                InputEvent::Focus | InputEvent::Blur => {}
-            }),
+            cx.subscribe_in(&query, window, Self::query_event),
         ]);
         let (session, resumed) = restored(workspace.as_ref(), &composer, window, cx);
         let mut shell = Self {
@@ -1157,6 +1150,24 @@ impl Shell {
         cx.notify();
     }
 
+    fn query_event(
+        &mut self,
+        _: &Entity<InputState>,
+        event: &InputEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        orbist_trace::skip!("Search text stays private while selecting a result");
+        match event {
+            InputEvent::Change => {
+                self.selected_result = 0;
+                cx.notify();
+            }
+            InputEvent::PressEnter { .. } => self.run_selected(window, cx),
+            InputEvent::Focus | InputEvent::Blur => {}
+        }
+    }
+
     fn steer_event(
         &mut self,
         _: &Entity<InputState>,
@@ -1404,6 +1415,10 @@ impl Shell {
     }
 
     fn show_record_tab(&mut self, tab: usize, window: &mut Window, cx: &mut Context<Self>) {
+        orbist_trace::skip!("Record number keys must stay in the focused steering draft");
+        if self.steering.focus_handle(cx).is_focused(window) {
+            return;
+        }
         if tab == stages::BROWSER_TAB {
             self.show_stage(Stage::Browser, window, cx);
         } else {
@@ -1730,9 +1745,6 @@ impl Shell {
             return;
         }
         if matches!(self.session.stage(), Stage::Record(_)) && self.session.overlay().is_none() {
-            if self.steering.focus_handle(cx).is_focused(window) {
-                return;
-            }
             if let Ok(number @ 1..=7) = keystroke.key.parse::<usize>() {
                 self.show_record_tab(number - 1, window, cx);
             }

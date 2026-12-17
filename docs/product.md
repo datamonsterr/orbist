@@ -73,6 +73,7 @@ Maintain a single skill bank. Harness adapters expose eligible skills, MCP defin
 
 Exercise shell and task commands, per-task browsers with human take/return and sign-in rules, file reads and copies, artifacts, web search, image generation, integration actions, personal instructions and skills, saved knowledge/references and user and built-in panels.
 Verify tool/panel enablement, skill precedence, browser session isolation, viewer handoff, and a sandboxed agent-authored preview.
+Connect GitHub from the Integrations board without an agent. Orbist runs the `gh` device sign-in in a private configuration folder on the host computer, records the forge identity and disconnects through the same record. It uses an existing host `gh` login only when the user chooses it. Forges without a device sign-in stay disabled with a reason.
 Verify an MCP row distinguishes a program on the coordinator from an addressed server. Reveal the command on demand and omit unknown locations for earlier peers.
 Exercise copied-file integrity, interrupted transfer and scoped cleanup of registered leftover processes. For progressive MCP discovery, list authorized matches within a byte budget and fetch a bounded schema on demand.
 Verify supported hooks and reporting for heavy tasks and macOS background services as documented.

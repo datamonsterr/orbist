@@ -6242,6 +6242,7 @@ dependencies = [
  "orbist-store",
  "orbist-system1",
  "orbist-trace",
+ "qrcodegen",
  "rcgen",
  "rmcp",
  "russh",

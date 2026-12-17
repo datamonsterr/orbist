@@ -8,7 +8,7 @@ A headless machine runs without the desktop window. Run `orbist --headless <SUBC
 | Subcommand | What it does |
 | --- | --- |
 | `coordinator` | Run the coordinator that issues pairing offers and assigns work. |
-| `worker` | Run a worker that joins a coordinator with a pairing token from `--join-file PATH` or `--join -` (stdin). |
+| `worker` | Run the printed `orbist worker --join <code>` or read a pairing token from `--join-file PATH` or `--join -` (stdin). |
 | `standby` | Run a standby replica that follows the home coordinator. |
 | `witness` | Run a witness replica that follows the home coordinator. |
 | `service-unit` | Print a service unit that starts a headless command at boot. |
@@ -82,12 +82,7 @@ Both machines must be on the same tailnet. Use the machine's Tailscale IP (`tail
 
 With a desktop, open Devices, check the target identity, choose its role and [trust profile](../settings/), and copy the single-use join command to the intended machine. Its credential is scoped to that device and role. Keep it private.
 
-Without a desktop (CLI only):
-
-1. On the worker, print its fingerprint: `orbist --headless remote-key --state DIR`.
-2. On the coordinator, bind to its Tailscale IP: `orbist --headless coordinator --node lan --name desk --bind <TAILSCALE_IP> --port <PORT> --pin box=<FINGERPRINT> --offer box=worker`.
-3. Copy the printed `offer box <TOKEN>` token to the worker and run the printed `join box:` line, for example `orbist --headless worker --node lan --name box --join -` (paste the token at the prompt), or save the token to a `chmod 600` file and pass `--join-file PATH`. Pass the coordinator's address as the printed line shows.
-4. Confirm the session. The worker prints `enrolled` once its first sync succeeds. The coordinator prints `session box: ok` for each completed session, or `session box: <error>` if one fails. If enrollment fails, request a fresh offer by restarting the coordinator with `--offer`.
+For CLI pairing, follow [Pair over a LAN](#pair-over-a-lan) using the Tailscale address.
 
 A worker refused with "device is already enrolled" has already used its offer. If it still has its saved `--state`, restart it with that same `--state` to resume. Otherwise [revoke it](#remove-or-replace-a-worker) first, then enroll it again.
 
@@ -95,14 +90,24 @@ To let a headless host approve another computer's `request-desktop` without a Se
 
 ## Pair over a LAN
 
+Start the coordinator on its reachable LAN address, for example
+```sh
+orbist --headless coordinator --node lan --name desk --bind 192.168.1.10
+```
+On each worker, run the latest printed `orbist worker --join <code>` line or scan the terminal QR for the same command. No desktop, manual fingerprint exchange, `--offer` or restart is needed. Allow TCP to the coordinator port (default 4100) and the temporary pairing port on the trusted LAN. A fresh code appears after every use or ten minutes. Keep terminal output private. Anyone with a live code can claim its worker slot.
+
+Both sides automatically authenticate the TLS fingerprints with the code. The worker receives its pinned offer over TLS. Only the short code appears in the command. To keep even that out of history, paste the code at `orbist worker --join -` or use `orbist worker --join-file PATH`.
+
+Look for `enrolled` on the worker and `session worker-…: ok` on the coordinator. Check `orbist --headless status` on the coordinator. For a refused or expired code, use the latest printed line from the intended coordinator.
+
+### Manual pinned offers
+
 Both sides pin each other's key fingerprint. The offer carries the coordinator's key, so the worker needs no `--pin` for the coordinator.
 
 1. On the worker, print its key fingerprint: `orbist --headless remote-key --state DIR`. Use the `--state` the worker will run with (default `~/.local/state/orbist/worker`, or `$XDG_STATE_HOME/orbist/worker`).
 2. On the coordinator, start with the pin and the offer: `orbist --headless coordinator --node lan --name desk --bind <LAN_IP> --port <PORT> --pin box=<FINGERPRINT> --offer box=worker`. Without the pin it fails with `missing --pin for box`, followed by the exact `remote-key` command to run.
 3. The coordinator prints `offer box <TOKEN>` and a ready-to-paste line starting `join box:` with the worker command, for example `orbist --headless worker --node lan --name box --join -`. Run it on the worker and paste the token at the prompt (stdin). Alternative: `--join-file PATH`, a regular file of at most 4096 bytes. On Unix it must be owned by you and `chmod 600` (a file accessible by group or others is refused); symlinks are followed and the target is checked. On Windows its access rights are not checked.
-4. `--join TOKEN` still works but prints a warning: argv is visible to other local users and stored in shell history. The token is a single-use secret scoped to that device and role. Request a new offer if it leaks or expires.
-
-Adding an offer currently requires restarting the coordinator with the new `--offer`.
+4. Never paste the offer token into the command line. Other users can see process arguments and shells can save them in history.
 
 ## Submit work
 

@@ -368,6 +368,7 @@ fn provider(name: &str, external: bool, actions: &[&str]) -> Integration {
         name: name.to_owned(),
         external,
         actions: actions.iter().map(|action| (*action).to_owned()).collect(),
+        ..Integration::default()
     }
 }
 
@@ -457,6 +458,17 @@ fn enforce_integration_rules() {
     )
     .unwrap();
 
+    work::set_integration_policy(&mut home, "forge", "merge", true).unwrap();
+    assert!(
+        call(
+            &mut home,
+            &mut journal,
+            &mut remote,
+            "no-grant",
+            "forge.merge"
+        )
+        .is_err()
+    );
     work::enable_action(&mut home, "forge", "merge", false).unwrap();
     assert_eq!(
         work::integration_actions(&home).unwrap(),

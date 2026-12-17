@@ -1,5 +1,3 @@
-use std::collections::BTreeSet;
-
 use orbist_domain::projects::ProjectId;
 use orbist_fleet::{Coordinator, ReplicaError};
 use serde::{Deserialize, Serialize};
@@ -8,7 +6,6 @@ use super::Journal;
 use crate::{
     execution::{self, Allowance, Harness, Model, SignIn, Withdrawal},
     journal,
-    work::Integration,
 };
 
 const ACCOUNTS: &str = "desktop/account/";
@@ -20,19 +17,21 @@ fn commit(home: &mut Coordinator, changes: &[orbist_store::Change]) -> Result<()
         .map_err(|_| ReplicaError::Unreplicated)
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct Listed {
-    pub integration: Integration,
-    pub enabled: bool,
-    pub disabled_actions: BTreeSet<String>,
-}
+pub use crate::work::Configured as Listed;
 
 pub fn integrations(home: &Coordinator) -> Result<Vec<Listed>, ReplicaError> {
     journal::list(home, "integration/")
 }
 
 pub fn remove_integration(home: &mut Coordinator, name: &str) -> Result<(), ReplicaError> {
-    commit(home, &[journal::delete(format!("integration/{name}"))])
+    orbist_trace::event!("integration.removed");
+    commit(
+        home,
+        &[
+            journal::delete(format!("integration/{name}")),
+            journal::delete(format!("integration-health/{name}")),
+        ],
+    )
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

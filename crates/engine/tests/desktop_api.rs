@@ -273,6 +273,7 @@ fn integrations_runbooks_and_jobs_are_listed_and_removed() {
         name: "github".into(),
         external: true,
         actions: vec!["push".into(), "read".into()],
+        ..Integration::default()
     };
     work::configure_integration(&mut engine, &github).unwrap();
     work::enable_action(&mut engine, "github", "push", false).unwrap();
@@ -468,6 +469,7 @@ fn probing_records_the_status_of_each_configured_integration() {
             name: name.into(),
             external: true,
             actions: Vec::new(),
+            ..Integration::default()
         };
         work::configure_integration(&mut engine, &integration).unwrap();
     }

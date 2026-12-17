@@ -44,7 +44,7 @@ mod vault;
 use orbist_protocol::Order;
 
 pub use crate::desktop::dispatch_recovery;
-pub use actions::{ACTIONS, ActionError, act};
+pub use actions::{ACTIONS, ActionError, act, mcp_request};
 pub use adapters::{
     Authentication, Harness, Host, Method, Probe, SignIn, SignInError, connect, sign_ins,
 };

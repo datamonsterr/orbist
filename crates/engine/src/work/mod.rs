@@ -78,8 +78,9 @@ pub use intake::{
     submit_at, tasks, turns_for_targets,
 };
 pub use integrations::{
-    Health, Integration, IntegrationError, Reachable, configure_integration, enable_action,
-    enable_integration, integration_actions, integration_health, invoke_integration,
+    Configured, Health, Integration, IntegrationError, Reachable, configure_integration,
+    enable_action, enable_integration, integration_actions, integration_health, invoke_integration,
+    set_integration_policy,
 };
 pub use integrations::{IntegrationStatus, integration_statuses, probe_integrations};
 pub use memory::{

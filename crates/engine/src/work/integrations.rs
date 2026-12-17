@@ -14,18 +14,26 @@ use crate::{
 
 const PREFIX: &str = "integration/";
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Integration {
     pub name: String,
     pub external: bool,
     pub actions: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
-struct Configured {
-    integration: Integration,
-    enabled: bool,
-    disabled_actions: BTreeSet<String>,
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Configured {
+    pub integration: Integration,
+    pub enabled: bool,
+    pub disabled_actions: BTreeSet<String>,
+    #[serde(default)]
+    pub ask: std::collections::BTreeMap<String, bool>,
 }
 
 impl Configured {
@@ -80,12 +88,35 @@ pub fn configure_integration(
     home: &mut Coordinator,
     integration: &Integration,
 ) -> Result<(), IntegrationError> {
+    orbist_trace::event!("integration.configured", "actions": integration.actions.len());
     let configured = Configured {
+        ask: std::collections::BTreeMap::new(),
         integration: integration.clone(),
         enabled: true,
         disabled_actions: BTreeSet::new(),
     };
     store(home, &configured)
+}
+
+pub fn set_integration_policy(
+    home: &mut Coordinator,
+    name: &str,
+    action: &str,
+    ask: bool,
+) -> Result<(), IntegrationError> {
+    let mut current = configured(home, name)?;
+    if !current
+        .integration
+        .actions
+        .iter()
+        .any(|known| known == action)
+    {
+        return Err(IntegrationError::Disabled);
+    }
+    current.ask.insert(action.to_owned(), ask);
+    store(home, &current)?;
+    orbist_trace::event!("integration.policy", "ask": ask);
+    Ok(())
 }
 
 pub fn enable_integration(
@@ -195,8 +226,17 @@ pub fn invoke_integration(
         .action
         .split_once('.')
         .ok_or(IntegrationError::Disabled)?;
-    if !configured(home, name)?.offers(action) {
+    orbist_trace::skip!("The execution gate records invocation outcomes without credentials");
+    let current = configured(home, name)?;
+    if !current.offers(action) {
         return Err(IntegrationError::Disabled);
+    }
+    if current.ask.get(action) == Some(&true) {
+        let scope = crate::execution::scope_of(request.operation).map_err(ReplicaError::from)?;
+        if !matches!(orbist_fleet::standing(journal, request.effect, &scope, request.now), Ok(grant) if !grant.spent)
+        {
+            return Err(Refused::Denied.into());
+        }
     }
     if !service.reachable() {
         return Err(IntegrationError::Unreachable);

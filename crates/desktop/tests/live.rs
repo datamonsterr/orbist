@@ -230,6 +230,7 @@ fn settings_pages_show_what_the_engine_holds(cx: &mut TestAppContext) {
             name: "github".into(),
             external: true,
             actions: vec!["push".into()],
+            ..work::Integration::default()
         };
         work::configure_integration(engine, &github).expect("an integration");
         work::save_runbook(engine, ProjectId(1), "release", "tag, then publish")

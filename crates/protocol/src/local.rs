@@ -334,6 +334,47 @@ pub enum LocalRequest {
         effect: String,
         prompt: String,
     },
+    ExpireSession {
+        task: String,
+    },
+    TeachLesson {
+        project: u64,
+        lesson: String,
+    },
+    RecallLessons {
+        project: u64,
+    },
+    SaveRunbook {
+        project: u64,
+        name: String,
+        steps: String,
+    },
+    AllowCommands {
+        task: String,
+        limit: u32,
+    },
+    WithdrawCommands {
+        task: String,
+    },
+    RunCommand {
+        task: String,
+        command: String,
+    },
+    CommandRecord {
+        task: String,
+    },
+    PinTask {
+        task: String,
+    },
+    CloseTask {
+        task: String,
+        at: u64,
+    },
+    RetainTasks {
+        cutoff: u64,
+        confirmed: bool,
+    },
+    ExportHistory,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

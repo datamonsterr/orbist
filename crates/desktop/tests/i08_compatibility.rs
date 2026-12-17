@@ -89,7 +89,7 @@ fn general_start_over_shows_confirmation_and_cancel_changes_nothing(cx: &mut Tes
 fn recovery_screen_shows_preserved_store_and_retry_recover(cx: &mut TestAppContext) {
     let workspace = FixtureWorkspace::sample().with_store_recovery(StoreRecovery {
         kind: StoreRecoveryKind::Newer,
-        detail: "store schema 3 is newer than the supported schema 2. Open with a compatible Orbist version".into(),
+        detail: "store schema 2 is newer than the supported schema 1. Open with a compatible Orbist version".into(),
         preserved: "/tmp/orbist.redb".into(),
     });
     let (_, cx) = open_with(cx, std::rc::Rc::new(workspace));
@@ -123,13 +123,13 @@ fn live_newer_store_shows_recovery_and_holds_work(cx: &mut TestAppContext) {
 
     use orbist_desktop::live::{Home, LiveWorkspace, service};
     use orbist_desktop::model::Workspace;
-    use orbist_store::{MIGRATIONS, Migration, Record, Store};
+    use orbist_store::{Migration, Record, Store};
 
     #[allow(clippy::unnecessary_wraps)]
     fn future_schema(rows: Vec<Record>) -> Result<Vec<Record>, String> {
         Ok(rows)
     }
-    const FUTURE: &[Migration] = &[MIGRATIONS[0], future_schema];
+    const FUTURE: &[Migration] = &[future_schema];
 
     let dir = tempfile::tempdir().expect("temp dir");
     let data = dir.path().join("data");

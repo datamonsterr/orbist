@@ -6,7 +6,7 @@ use std::{
 };
 
 use orbist_store::{
-    CURRENT_SCHEMA, Change, Confirmation, MIGRATIONS, Migration, Record, Scope, Store, StoreError,
+    CURRENT_SCHEMA, Change, Confirmation, Migration, Record, Scope, Store, StoreError,
 };
 use serde_json::json;
 
@@ -94,7 +94,7 @@ fn deletes_are_applied_with_puts() {
 
 #[test]
 fn a_completed_migration_replaces_the_original() {
-    const NEXT: &[Migration] = &[MIGRATIONS[0], rename];
+    const NEXT: &[Migration] = &[rename];
     let path = scratch("migrate");
     drop(seeded(&path));
     let store = Store::open_with(&path, NEXT).unwrap();
@@ -106,14 +106,14 @@ fn a_completed_migration_replaces_the_original() {
 
 #[test]
 fn an_interrupted_migration_preserves_the_original_and_can_be_retried() {
-    const INTERRUPTED: &[Migration] = &[MIGRATIONS[0], interrupted];
-    const NEXT: &[Migration] = &[MIGRATIONS[0], rename];
+    const INTERRUPTED: &[Migration] = &[interrupted];
+    const NEXT: &[Migration] = &[rename];
     let path = scratch("interrupted");
     drop(seeded(&path));
     let before = fs::read(&path).unwrap();
     assert!(matches!(
         Store::open_with(&path, INTERRUPTED),
-        Err(StoreError::Migration { from: 2, to: 3, .. })
+        Err(StoreError::Migration { from: 1, to: 2, .. })
     ));
     assert_eq!(fs::read(&path).unwrap(), before);
 
@@ -124,7 +124,7 @@ fn an_interrupted_migration_preserves_the_original_and_can_be_retried() {
 
 #[test]
 fn a_newer_store_is_refused_and_left_untouched() {
-    const NEXT: &[Migration] = &[MIGRATIONS[0], rename];
+    const NEXT: &[Migration] = &[rename];
     let path = scratch("newer");
     drop(seeded(&path));
     drop(Store::open_with(&path, NEXT).unwrap());
@@ -132,7 +132,7 @@ fn a_newer_store_is_refused_and_left_untouched() {
     assert!(matches!(
         Store::open(&path),
         Err(StoreError::Newer {
-            found: 3,
+            found: 2,
             supported: CURRENT_SCHEMA
         })
     ));

@@ -105,3 +105,31 @@ origin = "https://github.com/pingdotgg/t3code.git"
 revision = "20a25f27097fd328270ea3b7a845a707da7b8166"
 license = "MIT"
 notice = "notices/t3code-MIT.txt"
+
+[[reference]]
+name = "sorcar"
+origin = "https://github.com/datamonsterr/sorcar.git"
+revision = "5c0aa87df5a0759a148f5e8ef49af0a89872bcbe"
+license = "MIT"
+status = "reference-only"
+
+[[reference]]
+name = "orca"
+origin = "https://github.com/stablyai/orca.git"
+revision = "c19ce4fcc3c412d771d19264180d0866e9598f4f"
+license = "MIT"
+status = "reference-only"
+
+[[reference]]
+name = "so"
+origin = "https://github.com/datamonsterr/so.git"
+revision = "446d988220f8554d493c6517c468e47d2efaf9cf"
+license = "MIT"
+status = "reference-only"
+
+[[reference]]
+name = "rust-anything"
+origin = "https://github.com/erkamyaman/rust-anything.git"
+revision = "fab11cb103f811d3c2a2870866614c708a5a3df2"
+license = "MIT"
+status = "reference-only"

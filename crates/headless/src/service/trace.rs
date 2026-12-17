@@ -98,6 +98,16 @@ macro_rules! operation_only {
             | Request::ExportData { .. }
             | Request::ConfirmRetain { .. }
             | Request::ResetData { .. }
+            | Request::ExpireSession { .. }
+            | Request::TeachLesson { .. }
+            | Request::SaveRunbook { .. }
+            | Request::AllowCommands { .. }
+            | Request::WithdrawCommands { .. }
+            | Request::RunCommand { .. }
+            | Request::PinTask { .. }
+            | Request::CloseTask { .. }
+            | Request::RetainTasks { .. }
+            | Request::ExportHistory
     };
 }
 
@@ -141,7 +151,9 @@ pub(crate) fn begin(caller: &Caller, mut request: &Request) -> Option<Pending> {
             | Request::Records { .. }
             | Request::PreviewRetain { .. }
             | Request::ServiceReport
-            | Request::Tools { .. } => {
+            | Request::Tools { .. }
+            | Request::RecallLessons { .. }
+            | Request::CommandRecord { .. } => {
                 orbist_trace::skip!(
                     "Read-only queries and watches repeat without changing service state"
                 );

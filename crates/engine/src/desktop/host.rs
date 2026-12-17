@@ -373,6 +373,31 @@ fn recover_run(home: &mut Coordinator, mut run: Run, answered: bool) -> Result<(
     {
         return Ok(());
     }
+    if run.state == RunState::Working
+        && !answered
+        && let Some(confirmed) =
+            execution::agent_session(&Journal(home), &run.task)?.and_then(|held| held.confirmed)
+    {
+        let offered = turn_binding(home, &run, &confirmed)?;
+        if let work::Attached::Gap(reasons) =
+            work::attach(&Journal(home), &TaskId(run.task.clone()), &offered)?
+            && reasons.first().map(String::as_str) != Some("no checkpoint")
+        {
+            orbist_trace::event!(
+                "turn.recovery_gap",
+                "task": run.task,
+                "reason": reasons.first().map_or("unknown", String::as_str),
+            );
+            return refuse(
+                home,
+                run,
+                &format!(
+                    "Session gap ({}): retry to continue from saved history.",
+                    reasons.join(", ")
+                ),
+            );
+        }
+    }
     let attempt = if answered {
         None
     } else {
@@ -872,10 +897,39 @@ fn local_busy(home: &Coordinator) -> Result<Vec<Run>, ReplicaError> {
         .collect())
 }
 
+fn turn_binding(
+    home: &Coordinator,
+    run: &Run,
+    session: &str,
+) -> Result<work::Binding, ReplicaError> {
+    orbist_trace::skip!("Pure binding construction; callers record checkpoint and attach outcomes");
+    let task = TaskId(run.task.clone());
+    let generation = work::generation(home, &task)?;
+    Ok(work::Binding {
+        nonce: run.task.clone(),
+        account: run.account.clone(),
+        session: session.to_owned(),
+        workspace: run.directory.to_string_lossy().into_owned(),
+        generation,
+    })
+}
+
 fn task_prompt(home: &Coordinator, task: &work::Task) -> Result<String, ReplicaError> {
     orbist_trace::skip!("Pure prompt selection; prompt text is not traced");
     match task.target {
-        NavigationTarget::Project(id) => work::preference_prompt(home, id, &task.input),
+        NavigationTarget::Project(id) => {
+            let prompt = work::preference_prompt(home, id, &task.input)?;
+            let mut notes = work::applicable(home, id)?;
+            notes.extend(work::recall(home, id)?);
+            if notes.is_empty() {
+                Ok(prompt)
+            } else {
+                Ok(format!(
+                    "<lessons>\n{}\n</lessons>\n\n{prompt}",
+                    notes.join("\n")
+                ))
+            }
+        }
         NavigationTarget::Global => Ok(task.input.clone()),
     }
 }
@@ -893,9 +947,18 @@ fn session_target(
         .is_some_and(|session| session.account != run.account)
         || execution::assignment(&Journal(home), &run.task)?
             .is_some_and(|prior| !prior.pool.is_empty() && prior.pool != run.provider);
-    let resume = held
+    let mut resume = held
         .filter(|_| !switched)
         .and_then(|held| held.confirmed.filter(|known| *known == held.session));
+    if let Some(session) = resume.as_deref() {
+        let offered = turn_binding(home, run, session)?;
+        if let work::Attached::Gap(reasons) =
+            work::attach(&Journal(home), &TaskId(run.task.clone()), &offered)?
+            && reasons.first().map(String::as_str) != Some("no checkpoint")
+        {
+            resume = None;
+        }
+    }
     Ok((switched, resume))
 }
 
@@ -1183,10 +1246,22 @@ pub fn note_session(home: &mut Coordinator, task: &str, session: &str) -> Result
         && held.session == session
         && held.confirmed.as_deref() == Some(session);
     checkpoints::confirm_restart(home, &run, resumed.then_some(session))?;
+    let binding = (!resumed)
+        .then(|| turn_binding(home, &run, session))
+        .transpose()?;
     held.account = run.account;
     session.clone_into(&mut held.session);
     held.confirmed = Some(session.to_owned());
     execution::keep_session(&mut Journal(home), task, &held)?;
+    if let Some(binding) = binding {
+        let entry = task_of(home, task)?.map_or_else(String::new, |found| found.input);
+        work::checkpoint_turn(
+            &mut Journal(home),
+            &TaskId(task.to_owned()),
+            &binding,
+            &entry,
+        )?;
+    }
     orbist_trace::event!(
         "run.session",
         "task": task,
@@ -1214,6 +1289,18 @@ pub fn publish_report(home: &mut Coordinator, task: &str, body: &str) -> Result<
         calls: Vec::new(),
     };
     record_turn(home, task, &observed)?;
+    if let Some(run) = run_of(home, task)?
+        && let Some(confirmed) =
+            execution::agent_session(&Journal(home), task)?.and_then(|held| held.confirmed)
+    {
+        let binding = turn_binding(home, &run, &confirmed)?;
+        work::checkpoint_turn(
+            &mut Journal(home),
+            &TaskId(task.to_owned()),
+            &binding,
+            &observed.message,
+        )?;
+    }
     orbist_trace::event!(
         "chat.assistant",
         "task": task,
@@ -1221,6 +1308,18 @@ pub fn publish_report(home: &mut Coordinator, task: &str, body: &str) -> Result<
         "text": observed.message,
     );
     Ok(())
+}
+
+fn finish_checkpoint(
+    home: &mut Coordinator,
+    done: &Run,
+    session: &str,
+) -> Result<(), ReplicaError> {
+    orbist_trace::skip!("Delegates to work::checkpoint_turn and work::finish_turn which trace");
+    let binding = turn_binding(home, done, session)?;
+    let task_id = TaskId(done.task.clone());
+    work::checkpoint_turn(&mut Journal(home), &task_id, &binding, &done.detail)?;
+    work::finish_turn(&mut Journal(home), &task_id)
 }
 
 pub fn settle_run(
@@ -1264,6 +1363,7 @@ pub fn settle_run(
     let turn = match outcome {
         Ok(turn) => turn,
         Err(reason @ DriveError::Suspended) => {
+            work::expire_session(&mut Journal(home), &TaskId(task.to_owned()))?;
             save(
                 home,
                 &Run {
@@ -1276,6 +1376,7 @@ pub fn settle_run(
         }
         Err(reason) => {
             forget_session(home, task)?;
+            work::expire_session(&mut Journal(home), &TaskId(task.to_owned()))?;
             refuse(home, run, &reason.to_string())?;
             return super::approvals::forget_approvals(home, task);
         }
@@ -1305,6 +1406,7 @@ pub fn settle_run(
     ];
     changes.extend(execution::finish_change(&Journal(home), task)?);
     commit(home, &changes)?;
+    finish_checkpoint(home, &done, &turn.session)?;
     orbist_trace::event!("recovery.attempt_finished", "task": task);
     orbist_trace::event!(
         "chat.assistant",

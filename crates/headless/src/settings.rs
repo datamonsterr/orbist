@@ -1,6 +1,9 @@
 use std::path::{Path, PathBuf};
 
-use orbist_domain::projects::{NavigationTarget, ProjectId};
+use orbist_domain::{
+    projects::{NavigationTarget, ProjectId},
+    tasks::TaskId,
+};
 use orbist_engine::{
     desktop::{self, Journal},
     execution, work,
@@ -361,6 +364,87 @@ fn change_device_address(home: &mut Coordinator, target: &str, address: &str) ->
     Ok(())
 }
 
+fn output(outcome: Result<Value, String>) -> LocalReply {
+    orbist_trace::skip!("Reply formatting helper; callers already trace the request");
+    outcome.map_or_else(|reason| LocalReply::Refused { reason }, LocalReply::Output)
+}
+
+fn work_request(home: &mut Coordinator, data: &Path, request: LocalRequest) -> LocalReply {
+    orbist_trace::skip!("Carries work request payloads that stay out of the trace");
+    let done = match request {
+        LocalRequest::ExpireSession { task } => {
+            work::expire_session(&mut Journal(home), &TaskId(task)).map_err(text)
+        }
+        LocalRequest::TeachLesson { project, lesson } => {
+            work::teach(home, ProjectId(project), &lesson).map_err(text)
+        }
+        LocalRequest::RecallLessons { project } => {
+            let id = ProjectId(project);
+            return output(
+                work::applicable(home, id)
+                    .and_then(|applicable| {
+                        let episodes = work::recall(home, id)?;
+                        Ok(json!({ "applicable": applicable, "episodes": episodes }))
+                    })
+                    .map_err(text),
+            );
+        }
+        LocalRequest::SaveRunbook {
+            project,
+            name,
+            steps,
+        } => work::save_runbook(home, ProjectId(project), &name, &steps).map_err(text),
+        LocalRequest::AllowCommands { task, limit } => {
+            desktop::allow_task_commands(home, data, &task, limit)
+        }
+        LocalRequest::WithdrawCommands { task } => {
+            work::withdraw_commands(home, &TaskId(task)).map_err(text)
+        }
+        LocalRequest::RunCommand { task, command } => {
+            return output(
+                desktop::run_task_command(home, data, &task, &command)
+                    .map(|ran| json!({ "succeeded": ran.succeeded, "output": ran.output })),
+            );
+        }
+        LocalRequest::CommandRecord { task } => {
+            return output(
+                work::command_record(home, &TaskId(task))
+                    .map_err(text)
+                    .and_then(|record| serde_json::to_value(record).map_err(text)),
+            );
+        }
+        LocalRequest::PinTask { task } => {
+            work::pin_task(home, &TaskId(task)).map_err(|refusal| format!("{refusal:?}"))
+        }
+        LocalRequest::CloseTask { task, at } => {
+            work::close_task(home, &TaskId(task), at).map_err(|refusal| format!("{refusal:?}"))
+        }
+        LocalRequest::RetainTasks { cutoff, confirmed } => {
+            return output(if confirmed {
+                work::retain_tasks(home, cutoff)
+                    .map(|removed| {
+                        let tasks: Vec<String> = removed.into_iter().map(|id| id.0).collect();
+                        json!({ "removed": tasks })
+                    })
+                    .map_err(text)
+            } else {
+                Err("confirm retention before removing expired tasks".to_owned())
+            });
+        }
+        LocalRequest::ExportHistory => {
+            return output(
+                desktop::export_history(home)
+                    .and_then(|exported| serde_json::to_value(exported).map_err(text)),
+            );
+        }
+        other => Err(format!("{other:?} is not a settings request")),
+    };
+    done.map_or_else(
+        |reason| LocalReply::Refused { reason },
+        |()| LocalReply::Done,
+    )
+}
+
 #[allow(clippy::too_many_lines)]
 pub(crate) fn answer(
     home: &mut Coordinator,
@@ -531,7 +615,7 @@ pub(crate) fn answer(
             work::withdraw_media_provider(home, data, kind).map_err(text)
         }
         LocalRequest::Fleet(action) => desktop::fleet::apply(home, &action, crate::view::millis()),
-        other => Err(format!("{other:?} is not a settings request")),
+        other => return work_request(home, data, other),
     };
     done.map_or_else(
         |reason| LocalReply::Refused { reason },

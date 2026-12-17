@@ -5,7 +5,7 @@ mod support;
 use orbist_domain::{
     plan::{Step, StepState},
     projects::{NavigationTarget, ProjectId},
-    tasks::{AttemptId, AttemptRef, TaskId},
+    tasks::TaskId,
 };
 use orbist_engine::work::{Unprepared, isolate_copy, prepare_copy};
 use orbist_engine::{
@@ -14,7 +14,7 @@ use orbist_engine::{
 };
 use orbist_fleet::Coordinator;
 use orbist_policy::{Operation, Permission};
-use orbist_protocol::{Capture, Command, NodeKey, Order, PeerIdentity, RequestId};
+use orbist_protocol::{Capture, Command, NodeKey, PeerIdentity, RequestId};
 use orbist_store::Store;
 use secrecy::SecretString;
 use support::{home, scratch};
@@ -78,19 +78,6 @@ fn reject_empty_capture() {
     .unwrap();
     assert_eq!(work::draft(&coordinator, TARGET).unwrap(), None);
     assert_eq!(coordinator.assignments().count(), 0);
-}
-
-#[test]
-fn execution_stays_closed() {
-    let order = Order {
-        effect: "push-1".into(),
-        attempt: AttemptRef {
-            task_id: TaskId("t".into()),
-            attempt_id: AttemptId("1".into()),
-        },
-        generation: 1,
-    };
-    assert_eq!(execution::dispatch(&order), Err(execution::Closed));
 }
 
 fn step(name: &str, parents: &[&str]) -> Step {

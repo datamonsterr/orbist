@@ -173,7 +173,22 @@ pub fn run_command(
         );
         return Err(Stop::Repeated.into());
     }
-    let recorded = perform(journal, home, request, || {
+    let mut scrubbed_op = request.operation.clone();
+    if let Some(cmd) = scrubbed_op.inputs.get_mut("command") {
+        scrubber
+            .text(cmd)
+            .value()
+            .as_str()
+            .unwrap_or_default()
+            .clone_into(cmd);
+    }
+    let scrubbed_request = Request {
+        effect: request.effect,
+        operation: &scrubbed_op,
+        peer: request.peer,
+        now: request.now,
+    };
+    let recorded = perform(journal, home, &scrubbed_request, || {
         let ran = shell.run(command);
         let masked = scrubber.text(&ran.output);
         let output = masked.value().as_str().unwrap_or_default();

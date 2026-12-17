@@ -12,6 +12,7 @@ use std::time::Duration;
 use common::served::Served;
 use common::{assert_seen, click, open_with, press, type_into};
 use gpui::{Entity, TestAppContext, VisualTestContext};
+use orbist_desktop::keys::Command;
 use orbist_desktop::live::{Home, LiveWorkspace, save_copy};
 use orbist_desktop::model::Workspace;
 use orbist_desktop::pages::SettingsTab;
@@ -988,5 +989,63 @@ fn record_steer_keeps_focus_after_shift_and_sends_the_whole_message(cx: &mut Tes
             work::inbox(&desktop::Journal(engine), &task).expect("inbox"),
             ["Review step 2"]
         );
+    });
+}
+
+#[gpui::test]
+fn keyboard_preferences_survive_restart(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    {
+        let first = home(folder.path());
+        let (shell, cx) = window(cx, &first);
+        press(cx, "enter");
+        type_into(cx, "remember this");
+        press(cx, "enter");
+        cx.update(|window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell
+                    .record_key(Command::Search, "alt-y", window, cx)
+                    .expect("unused");
+                shell.remove_key(Command::Board, window, cx);
+                shell
+                    .record_key(Command::Cards, "alt-u", window, cx)
+                    .expect("unused");
+                shell
+                    .reset_key(Command::Cards, window, cx)
+                    .expect("free default");
+                assert_eq!(
+                    shell.record_key(
+                        Command::Search,
+                        Command::Cards.default_keystroke(),
+                        window,
+                        cx
+                    ),
+                    Err(Command::Cards)
+                );
+            });
+        });
+        first.settle();
+        drop(shell);
+        cx.update(|window, _| window.remove_window());
+        cx.run_until_parked();
+    }
+    cx.run_until_parked();
+    let again = home(folder.path());
+    let (shell, cx) = window(cx, &again);
+    type_into(cx, "draft");
+    press(cx, "up");
+    assert_eq!(shell.read_with(cx, Shell::composer_text), "remember this");
+    press(cx, "down");
+    assert_eq!(shell.read_with(cx, Shell::composer_text), "draft");
+    press(cx, Command::Search.default_keystroke());
+    assert_eq!(common::overlay(&shell, cx), None);
+    press(cx, "alt-y");
+    assert_eq!(
+        common::overlay(&shell, cx),
+        Some(orbist_desktop::session::Overlay::Search)
+    );
+    shell.read_with(cx, |shell, _| {
+        assert_eq!(shell.keymap().keystroke(Command::Board), None);
+        assert!(!shell.keymap().changed(Command::Cards));
     });
 }

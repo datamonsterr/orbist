@@ -783,6 +783,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   };
   const sizes = { S: 24, M: 32, L: 44, XL: 58 };
   const drafts = new Map();
+  let recalled = 0;
   let matchCycle;
   let inSettings = false;
   let previousSettingsFocus;
@@ -800,6 +801,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     $("mate-title").textContent = global ? "Global first mate" : mate.name + " first mate";
     const context = global ? "Across " + (state.projects.length - 1) + " authorized projects" : (mate.repos.length ? mate.repo + " · main" : "Local folder · Git disabled");
     $("stage-context").innerHTML = icon(global ? "orbit" : (mate.repos.length ? "branch" : "folder")) + "<span>" + escape(context) + "</span>";
+    recalled = 0;
     $("composer").value = drafts.get(mate.id) || "";
     $("composer").placeholder = global ? "Ask for a brief or give your first mate a task…" : "Give " + mate.name + "’s first mate a task…";
     $("stage-action").innerHTML = global ? icon("task") + " Cross-project brief" : icon("folder") + " Project context";
@@ -862,7 +864,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       ["Appearance", [["Interface size", "", "100%"], ["Window wash", "", "40%"]]],
       ["Theme", [["Theme", "Dark, Light, Tokyo Night, Dracula, Catppuccin or your own", "Dark"], ["Follow the system theme", "", "Off"]]],
       ["Fonts", [["Interface", "", "Space Grotesk"], ["Code", "", "JetBrains Mono"]]]]],
-    ["You", "keyboard", "Keyboard", "task", "Pick a preset, then change any key. Click a row to edit it.", []],
+    ["You", "keyboard", "Keyboard", "task", "Showing cards over other apps is unavailable. Shortcuts work only in Orbist.", []],
     ["You", "panels", "Panels", "board", "Drag a panel to move it. Click its state to show, collapse or hide it.", [
       ["Left rail", [["Activity", "", "Shown"]]], ["Right rail", [["Tasks", "", "Shown"], ["Knowledge", "", "Collapsed"], ["Automation", "", "Collapsed"]]], ["Start over", [["Reset to defaults", "", "Reset"]]]]],
     ["Work", "projects", "Projects", "folder", "One line each. Open a project for its settings.", [
@@ -940,7 +942,11 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     const row = ([label, hint, value]) => `<div class="list-row"><span class="grow">${label}${hint ? `<br><span class="small quiet">${hint}</span>` : ""}</span><span class="mono quiet">${value}</span></div>`;
     let html = (sections || []).map(([heading, rows]) => panel(heading, heading === "Updates" ? updateRows() : rows.map(row).join(""))).join("");
     if (id === "appearance") html += panel("Motion", `<label class="list-row"><input id="motion-control" type="checkbox"${state.motion ? " checked" : ""}><span class="grow">Reduce motion<br><span class="small quiet">Keep orbit state cues still</span></span></label>`);
-    if (id === "keyboard") html = panel("Keys", shortcuts.map(([keys, name]) => `<div class="list-row"><span class="grow">${name}</span><kbd>${keyPrefix}${keys}</kbd></div>`).join(""));
+    if (id === "keyboard") html = shortcuts.map(([group, rows]) => panel(group, rows.map(([name, keys]) => {
+      const cap = keys.replace("⌘", keyPrefix).replace("⇧", "Shift+").replace("⌥", "Alt+");
+      const hint = keys === "Ctrl+Tab" ? ` · ${keyPrefix}. in preview` : "";
+      return `<div class="list-row"><span class="grow">${name}</span><kbd>${cap}${hint}</kbd></div>`;
+    }).join(""))).join("");
     $("settings-page").innerHTML = html;
     if (id === "general") {
       $("release-channel").onchange = event => { state.releaseChannel = event.target.value; save(); };
@@ -984,7 +990,18 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     activate(state.projects[next].id);
     $("tab-" + state.active).focus();
   });
-  $("composer").addEventListener("input", event => drafts.set(state.active, event.target.value));
+  $("composer").addEventListener("input", event => {
+    recalled = 0;
+    drafts.set(state.active, event.target.value);
+  });
+  $("composer").addEventListener("keydown", event => {
+    if (event.isComposing || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (!["ArrowUp", "ArrowDown"].includes(event.key)) return;
+    const sent = project().history.filter(([speaker]) => speaker === "You");
+    recalled = Math.max(0, Math.min(sent.length, recalled + (event.key === "ArrowUp" ? 1 : -1)));
+    event.preventDefault();
+    event.target.value = recalled ? sent.at(-recalled)[1] : drafts.get(state.active) || "";
+  });
   $("composer-form").addEventListener("submit", event => {
     event.preventDefault();
     const text = $("composer").value.trim();
@@ -1168,7 +1185,12 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     openCards();
     announce(keys.length === 1 ? "Card put aside." : "Every card put aside.");
   }
-  const shortcuts = [["K", "Search"], ["J", "Open cards"], ["B", "Task board"], ["Shift+F", "Find a task"], [",", "Settings"], [".", "Switch first mate (Ctrl+Tab in the app)"], ["Shift+X", "Put card aside"], ["Alt+X", "Put every card aside"], ["Shift+E", "Maximize the card"], ["L", "Main message"]];
+  const shortcuts = [
+    ["Talking", [["Search", "⌘K"], ["Main message", "⌘L"], ["Switch first mate", "Ctrl+Tab"]]],
+    ["Cards", [["Open cards", "⌘J"], ["Previous card", "⌘⇧["], ["Next card", "⌘⇧]"], ["Put card aside", "⌘⇧X"], ["Put every card aside", "⌘⌥X"], ["Maximize the card", "⌘⇧E"], ["Find in this card", "⌘F"], ["Point at a part", "⌘⇧A"], ["Open", "Enter"]]],
+    ["Tasks", [["Task board", "⌘B"], ["Find a task", "⌘⇧F"], ["Previous crewmate", "Alt+←"], ["Next crewmate", "Alt+→"]]],
+    ["Windows", [["Settings", "⌘,"], ["Zoom in", "⌘="], ["Zoom out", "⌘−"], ["Reset zoom", "⌘0"], ["Close", "Esc"]]]
+  ];
   function openSwitcher() {
     modal("Switch first mate", `<div class="stack"><p class="muted small">Use <kbd>${keyPrefix}.</kbd> to return to the previous first mate. Keep the modifier held and press period again to continue through recent tabs.</p><div class="list">${state.recent.map(id => {
       const item = project(id);

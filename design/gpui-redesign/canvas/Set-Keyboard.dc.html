@@ -161,39 +161,28 @@ class Component extends DCLogic {
     const P = ['Orbist', 'Tmux'];
     const presets = P.map((n) => ({ name: n, bg: n === (st.preset || 'Orbist') ? '#161c30' : 'transparent', fg: n === (st.preset || 'Orbist') ? '#e9eef8' : '#7a86a0', pick: () => this.setState({ preset: n }) }));
     const CMDS = [
-      ['Talking', [['mic', 'Talk to your first mate', ['right ⌥'], 'a'], ['msg', 'Go to the main message', ['⌘L'], 'a'], ['search', 'Search commands', ['⌘K'], 'a'], ['search', 'Switch first mate', ['⌘I'], 'a']]],
-      ['Cards', [['pick', 'Press the recommended choice', ['⌘1'], 'n'], ['pick', 'Press the second choice', ['⌘2'], 'n'], ['next', 'Show the next card', ['⇧⌘]'], 'n'], ['prev', 'Show the previous card', ['⇧⌘['], 'n'], ['aside', 'Put card aside', ['⇧⌘M'], 'n', 1], ['search', 'Find in this card', ['⌘F'], 'n'], ['pick', 'Point at a part of the card', ['⇧⌘A'], 'n']]],
-      ['Tasks', [['board', 'Open task board', ['⌘B'], 'n'], ['filter', 'Find a task', ['⇧⌘F'], 'n'], ['layers', 'Focus on a project', ['⇧⌘P'], 'n', 1], ['layers', 'Browse crew', ['⇧⌘C'], 'n']]],
-      ['Windows', [['gear', 'Open Settings', ['⌘,'], 'a'], ['plus', 'Make everything larger', ['⌘+'], 'a'], ['minus', 'Make everything smaller', ['⌘−'], 'a'], ['overlay', 'Play or stop ambient music', ['⌥⌘P'], 'a']]]
+      ["Talking", [["search", "Search", ["⌘K"], "a"], ["msg", "Main message", ["⌘L"], "a"], ["search", "Switch first mate", ["Ctrl+Tab"], "a"]]],
+      ["Cards", [["layers", "Open cards", ["⌘J"], "a"], ["prev", "Previous card", ["⌘⇧["], "a"], ["next", "Next card", ["⌘⇧]"], "a"], ["aside", "Put card aside", ["⌘⇧X"], "a"], ["aside", "Put every card aside", ["⌘⌥X"], "a"], ["overlay", "Maximize the card", ["⌘⇧E"], "a"], ["search", "Find in this card", ["⌘F"], "a"], ["pick", "Point at a part", ["⌘⇧A"], "a"], ["pick", "Open", ["Enter"], "n"]]],
+      ["Tasks", [["board", "Task board", ["⌘B"], "a"], ["filter", "Find a task", ["⌘⇧F"], "a"], ["prev", "Previous crewmate", ["Alt+←"], "a"], ["next", "Next crewmate", ["Alt+→"], "a"]]],
+      ["Windows", [["gear", "Settings", ["⌘,"], "a"], ["plus", "Zoom in", ["⌘="], "a"], ["minus", "Zoom out", ["⌘−"], "a"], ["reset", "Reset zoom", ["⌘0"], "a"], ["overlay", "Close", ["Esc"], "a"]]]
     ];
     const sel = st.sel === undefined ? 'Next card' : st.sel;
     const groups2 = CMDS.map(([name, list]) => ({ name, cmds: list.map(([ic, n, keys0, w0, ch]) => {
       const rec = st.rec === n;
       const keys = st.keys[n] !== undefined ? st.keys[n] : keys0;
       const changed = !!ch || st.keys[n] !== undefined;
-      const where = st.where[n] || (w0 === 'a' ? 'Anywhere' : 'When not typing');
+      const where = w0 === 'a' ? 'Also while typing' : 'When not typing';
       const open = n === sel;
       const caps = rec ? [{ t: 'Press a key…', fg: '#7fdcff', bd: '#7fdcff' }] : keys.map((t) => ({ t, fg: '#98a4bd', bd: 'rgba(150,180,255,.2)' }));
       return { name: n, d: I[ic], ic: open ? '#7fdcff' : '#7a86a0', open: open ? 'true' : 'false', bg: open ? '#0f1424' : 'transparent', changed, none: !rec && !keys.length, caps,
         pick: () => this.setState({ sel: open ? null : n, rec: null }), rec: () => this.setState({ rec: n }),
         rm: () => this.setState({ keys: { ...st.keys, [n]: [] }, rec: null }),
         rs: () => { const k = { ...st.keys }; delete k[n]; this.setState({ keys: k, rec: null }); },
-        where: ['Anywhere', 'When not typing'].map((o) => ({ name: o, bg: o === where ? '#161c30' : 'transparent', fg: o === where ? '#e9eef8' : '#7a86a0', pick: () => this.setState({ where: { ...st.where, [n]: o } }) })) };
+        where: [{ name: where, bg: '#161c30', fg: '#e9eef8', pick: () => {} }] };
     }) }));
-    const SECTIONS = [
-      ['Keys', null],
-      ['Tmux keys', [
-        { i: 'terminal', label: 'Prefix', hint: 'Every Tmux key starts with it', t: 'btn', btn: 'Record', key: '⌃B', link: 'Reset' }
-      ]],
-      ['Hints', [
-        { i: 'eye', label: "Show an action's key after I click it", t: 'sw', on: true },
-        { i: 'keyboard', label: 'Show key hint when input is out of focus', t: 'sw', on: true },
-        { i: 'overlay', label: 'Show cards over other apps', key: '⌃⌥␣', link: 'Change key', t: 'sw', on: true }
-      ]],
-      ['Start over', [{ i: 'reset', label: 'Reset all keys', t: 'btn', btn: 'Reset', danger: true }]]
-    ];
+    const SECTIONS = [['Keys', null]];
     const sections = SECTIONS.map(([name, rows]) => ({ name, isRows: !!rows, isCmds: !rows, rows: rows ? rows.map(row) : [] }));
-    return { groups, sections, presets, groups2, title: 'Keyboard', lede: 'Pick a preset, then change any key. Click a row to edit it.', hasAction: false, action: { d: '', label: '', go: () => {} } };
+    return { groups, sections, presets, groups2, title: 'Keyboard', lede: 'Showing cards over other apps is unavailable. Shortcuts work only in Orbist.', hasAction: false, action: { d: '', label: '', go: () => {} } };
   }
 }
 </script>

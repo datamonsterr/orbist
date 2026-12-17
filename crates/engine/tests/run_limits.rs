@@ -1,3 +1,4 @@
+#[allow(clippy::unwrap_used)]
 mod support;
 use orbist_engine::{
     desktop::{self, Journal, RunState, Setup},

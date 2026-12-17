@@ -863,8 +863,7 @@ impl Workspace for LiveWorkspace {
     fn task_tags(&self, key: &str) -> Vec<String> {
         orbist_trace::skip!("Reads cached task tags from the shown snapshot");
         self.crew_view(key)
-            .map(|crew| crew.tags.clone())
-            .unwrap_or_default()
+            .map_or_default(|crew| crew.tags.clone())
     }
 
     fn backlogged(&self, key: &str) -> bool {

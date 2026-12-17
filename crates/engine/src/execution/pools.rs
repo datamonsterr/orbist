@@ -136,7 +136,7 @@ pub fn record_window(
     let windows = known.pools.entry(pool.to_owned()).or_default();
     match windows.iter_mut().find(|held| held.name == window.name) {
         Some(held) if window.observed_at.is_some() && window.observed_at >= held.observed_at => {
-            *held = window
+            *held = window;
         }
         Some(held) if window.resets_at <= held.resets_at || now < held.resets_at => {
             if window.remaining >= held.remaining {

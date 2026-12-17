@@ -9,6 +9,8 @@ use crate::journal;
 struct Trail {
     task: String,
     criteria: Vec<String>,
+    #[serde(default)]
+    waived: bool,
     checks: Vec<String>,
     intended: Option<String>,
     spec: Option<String>,
@@ -51,9 +53,11 @@ pub(crate) fn definition(
     home: &Coordinator,
     task: &TaskId,
     criterion: &str,
+    delegated: bool,
 ) -> Result<orbist_store::Change, ReplicaError> {
     orbist_trace::skip!("The intake or delegation commit records the definition");
     let mut current = trail(home, task)?;
+    current.waived = delegated && criterion == "No automated check";
     current.criteria = vec![criterion.to_owned()];
     journal::put(key(task), &current)
 }
@@ -107,7 +111,7 @@ pub fn finish_verified(home: &mut Coordinator, tasks: &[TaskId]) -> Result<Vec<T
                 .checks
                 .last()
                 .is_some_and(|result| result == "passed")
-                || current.criteria.iter().any(|c| c == "No automated check"))
+                || current.waived)
         {
             finish_task(home, task, None)?;
             verified.push(task.clone());

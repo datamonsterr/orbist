@@ -336,21 +336,6 @@ impl Service {
         if targets.is_empty() {
             return;
         }
-        for (_, account) in &targets {
-            if !account.starts_with("system-")
-                && execution::pool_account(&desktop::Journal(home), account)
-                    .is_ok_and(|a| !a.metrics.contains_key("metered"))
-            {
-                if let Err(error) = execution::set_account_metric(
-                    &mut desktop::Journal(home),
-                    account,
-                    "metered",
-                    "true",
-                ) {
-                    eprintln!("cannot register quota target: {error}");
-                }
-            }
-        }
         self.quota_refreshing = true;
         let data = self.data.clone();
         let programs = self.programs.clone();

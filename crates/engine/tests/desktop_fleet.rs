@@ -588,6 +588,8 @@ async fn result_delivered_to_parent_once_after_coordinator_restart() -> TestResu
     .await?;
     let order = batch.order.ok_or("expected child order")?;
     assert_eq!(order.origin, parent.0);
+    assert!(order.prompt.contains("Deliver requested change"));
+    assert!(order.prompt.contains("do not retry or raise limits"));
 
     let start_event = make_event(
         &order,

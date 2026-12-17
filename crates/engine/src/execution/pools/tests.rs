@@ -353,7 +353,7 @@ fn metered_admission_and_cooldown() -> Result {
     let legacy: Window = serde_json::from_str(r#"{"name":"daily","remaining":1,"resets_at":60}"#)?;
     assert_eq!(legacy.observed_at, None);
     let dir = tempfile::tempdir()?;
-    let mut store = Store::open(dir.path().join("quota.redb"))?;
+    let mut store = Store::open(&dir.path().join("quota.redb"))?;
     assert!(available(&store, "a", "pool", 1)?);
     set_account_metric(&mut store, "a", "metered", "true")?;
     assert!(!available(&store, "a", "pool", 1)?);
@@ -368,10 +368,10 @@ fn metered_admission_and_cooldown() -> Result {
     crate::execution::apply_reading(&mut store, "a", Ok(Some(reading)), 1000)?;
     assert!(available(&store, "a", "pool", 2)?);
     assert!(!available(&store, "a", "pool", 122)?);
-    crate::execution::apply_reading(&mut store, "a", Err("offline"), 123000)?;
+    crate::execution::apply_reading(&mut store, "a", Err("offline"), 123_000)?;
     assert!(!available(&store, "a", "pool", 123)?);
     reading.remaining = 0;
-    crate::execution::apply_reading(&mut store, "a", Ok(Some(reading)), 124000)?;
+    crate::execution::apply_reading(&mut store, "a", Ok(Some(reading)), 124_000)?;
     assert!(!available(&store, "a", "pool", 124)?);
     fast_failure(&mut store, "b", "auth", 1)?;
     assert!(available(&store, "b", "pool", 2)?);

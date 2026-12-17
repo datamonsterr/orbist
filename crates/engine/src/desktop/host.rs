@@ -465,6 +465,7 @@ fn release(home: &mut Coordinator, setup: Setup<'_>, task: &str) -> Result<(), R
 }
 
 fn register_logins(home: &mut Coordinator, installed: &[Harness]) -> Result<(), ReplicaError> {
+    orbist_trace::skip!("Account registration and quota changes are recorded separately");
     let held = accounts(home)?;
     for (harness, provider) in NATIVE {
         let managed: Vec<_> = held
@@ -473,6 +474,13 @@ fn register_logins(home: &mut Coordinator, installed: &[Harness]) -> Result<(), 
             .collect();
         for account in &managed {
             remember(home, &account.sign_in.identity, provider)?;
+            let id = &account.sign_in.identity;
+            if !execution::pool_account(&Journal(home), id)?
+                .metrics
+                .contains_key("metered")
+            {
+                execution::set_account_metric(&mut Journal(home), id, "metered", "true")?;
+            }
         }
         if harness == Harness::Antigravity || !installed.contains(&harness) {
             continue;
@@ -931,12 +939,12 @@ fn turn_binding(
 pub(super) fn with_definition(
     home: &Coordinator,
     task: &work::Task,
-    prompt: String,
+    prompt: &str,
 ) -> Result<String, ReplicaError> {
     orbist_trace::skip!("Pure prompt formatting, criteria may contain private text");
     let criteria = work::criteria(home, &task.id)?.join("\n");
     Ok(format!(
-        "{prompt}\n\nAcceptance criteria\n{criteria}\n\nIf the machine is busy or the task is Held, wait for the notice; do not retry or raise limits."
+        "Acceptance criteria\n{criteria}\n\nIf the machine is busy or the task is Held, wait for the notice; do not retry or raise limits.\n\n{prompt}"
     ))
 }
 
@@ -1215,7 +1223,7 @@ fn prepare(
     } else {
         compose_prompt(prompt, resume.is_some(), &messages)
     };
-    let prompt = with_definition(home, &task, prompt)?;
+    let prompt = with_definition(home, &task, &prompt)?;
     let started = now();
     record_local_attempt(
         home,
@@ -1402,6 +1410,26 @@ fn finish_checkpoint(
     work::finish_turn(&mut Journal(home), &task_id)
 }
 
+fn note_fast_failure(
+    home: &mut Coordinator,
+    run: &Run,
+    outcome: &Result<Turn, DriveError>,
+) -> Result<(), ReplicaError> {
+    orbist_trace::skip!("The account failure tracker records qualifying deaths");
+    if run.state == RunState::Working
+        && now().saturating_sub(run.started) < 15
+        && let Err(
+            error @ (DriveError::CutOff(_)
+            | DriveError::SignedOut
+            | DriveError::RateLimited
+            | DriveError::Suspended),
+        ) = outcome
+    {
+        execution::fast_failure(&mut Journal(home), &run.account, &error.to_string(), now())?;
+    }
+    Ok(())
+}
+
 pub fn settle_run(
     home: &mut Coordinator,
     setup: Setup<'_>,
@@ -1411,17 +1439,7 @@ pub fn settle_run(
     let Some(run) = run_of(home, task)? else {
         return Ok(());
     };
-    if run.state == RunState::Working
-        && now().saturating_sub(run.started) < 15
-        && let Err(
-            error @ (DriveError::CutOff(_)
-            | DriveError::SignedOut
-            | DriveError::RateLimited
-            | DriveError::Suspended),
-        ) = &outcome
-    {
-        execution::fast_failure(&mut Journal(home), &run.account, &error.to_string(), now())?;
-    }
+    note_fast_failure(home, &run, &outcome)?;
     if let Err(DriveError::CutOff(signal)) = &outcome {
         if run.state != RunState::Working
             || execution::assignment(&Journal(home), task)?

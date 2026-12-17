@@ -319,7 +319,9 @@ echo '{{"type":"result","session_id":"session-recorded","result":"done"}}'
                 );
                 let prompt = delivered_prompt(setup, &order);
                 if account == "system-claude" {
-                    assert_eq!(prompt, "new request");
+                    assert!(prompt.ends_with("new request"));
+                    assert!(prompt.contains("do not retry or raise limits"));
+                    assert!(!prompt.contains("previous answer"));
                 } else {
                     assert!(prompt.contains("previous answer"));
                     assert!(prompt.ends_with("new request"));

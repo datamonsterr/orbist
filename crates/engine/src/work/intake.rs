@@ -197,6 +197,7 @@ fn accept(
                 home,
                 &task.id,
                 text.trim().lines().next().unwrap_or_default(),
+                false,
             )?,
             journal::put(receipt_key, &accepted)?,
             journal::delete(draft_key(ask.target)),
@@ -334,6 +335,7 @@ mod tests {
         };
         let parent = ask("parent");
         let child = ask("child");
+        let title = ask("No automated check");
         use crate::{
             desktop::fleet::delegate,
             work::{criteria, finish_verified, record_check},
@@ -345,7 +347,7 @@ mod tests {
         let legacy = TaskId("legacy".into());
         record_check(&mut home, &legacy, "passed").unwrap();
         assert_eq!(
-            finish_verified(&mut home, &[parent, legacy, child.clone()]).unwrap(),
+            finish_verified(&mut home, &[parent, title, legacy, child.clone()]).unwrap(),
             [child]
         );
     }

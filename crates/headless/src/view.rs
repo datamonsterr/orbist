@@ -217,6 +217,51 @@ fn review_age(ended: u64, now: u64) -> (String, bool) {
     )
 }
 
+fn project_reminder(
+    home: &Coordinator,
+    view: &mut LocalView,
+    run: Option<&Run>,
+    finished: bool,
+    key: &str,
+    id: &str,
+    note: &mut String,
+) -> Result<(), ReplicaError> {
+    orbist_trace::skip!("Read-only projection of unresolved reminders");
+    let mut reminder = None;
+    if let Some(run) = run {
+        if run.state == RunState::Done && run.ended > 0 && !finished {
+            let (age, due) = review_age(run.ended, millis() / 1000);
+            *note = format!("{age} · {note}");
+            if due {
+                reminder = Some(format!("Review {key} · {}", run.ended));
+            }
+        } else if run.state == RunState::Waiting && run.detail.starts_with("Parent unavailable · ")
+        {
+            reminder = Some(
+                run.detail
+                    .split(" · ")
+                    .take(2)
+                    .collect::<Vec<_>>()
+                    .join(" · "),
+            );
+        }
+    }
+    if let Some(notice) = reminder
+        && !view.notices.iter().any(|n| n.id == notice)
+        && matches!(
+            work::notice_state(home, &notice)?,
+            None | Some(NoticeState::Open)
+        )
+    {
+        view.notices.push(NoticeView {
+            id: notice,
+            task: key.to_owned(),
+            mate: id.to_owned(),
+        });
+    }
+    Ok(())
+}
+
 fn mate(
     home: &mut Coordinator,
     snapshot: &Snapshot,
@@ -244,39 +289,15 @@ fn mate(
             .or_else(|| approval.map(|approval| approval.summary.clone()))
             .or_else(|| run.map(|run| run.detail.clone()))
             .unwrap_or_default();
-        let mut reminder = None;
-        if let Some(run) = run {
-            if run.state == RunState::Done && run.ended > 0 && !snapshot.finished.contains(&key) {
-                let (age, due) = review_age(run.ended, millis() / 1000);
-                note = format!("{age} · {note}");
-                if due {
-                    reminder = Some(format!("Review {key} · {}", run.ended));
-                }
-            } else if run.state == RunState::Waiting
-                && run.detail.starts_with("Parent unavailable · ")
-            {
-                reminder = Some(
-                    run.detail
-                        .split(" · ")
-                        .take(2)
-                        .collect::<Vec<_>>()
-                        .join(" · "),
-                );
-            }
-        }
-        if let Some(notice) = reminder
-            && !view.notices.iter().any(|n| n.id == notice)
-            && matches!(
-                work::notice_state(home, &notice)?,
-                None | Some(NoticeState::Open)
-            )
-        {
-            view.notices.push(NoticeView {
-                id: notice,
-                task: key.clone(),
-                mate: id.clone(),
-            });
-        }
+        project_reminder(
+            home,
+            view,
+            run,
+            snapshot.finished.contains(&key),
+            &key,
+            &id,
+            &mut note,
+        )?;
         if let Some(question) = question {
             if work::notice_state(home, &question)? == Some(NoticeState::Open) {
                 view.notices.push(NoticeView {
@@ -319,7 +340,8 @@ fn mate(
             } else {
                 "Acceptance criteria"
             };
-            note.push_str(&format!(" · {label} · {}", criteria.join(" · ")));
+            use std::fmt::Write as _;
+            let _ = write!(note, " · {label} · {}", criteria.join(" · "));
         }
         crew.push(CrewView {
             review: work::review_view(home, &task.id)?,
@@ -329,6 +351,13 @@ fn mate(
             note,
         });
     }
+    crew.sort_by_key(|item| {
+        snapshot
+            .runs
+            .iter()
+            .find(|r| r.task == item.task && r.state == RunState::Done && r.ended > 0)
+            .map_or(0, |r| r.ended)
+    });
     view.mates.push(MateView {
         login_mode: desktop::login_mode(home, &id)?,
         draft: work::draft(home, target)?,

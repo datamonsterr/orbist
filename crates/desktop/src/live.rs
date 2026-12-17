@@ -600,7 +600,11 @@ impl LiveWorkspace {
             let key = task.task.clone();
             let run = view.and_then(|view| view.runs.iter().find(|run| run.task == key));
             let state = runs::state_of(task.status);
-            let mut note = if task.status == CrewStatus::Asking {
+            let mut note = if task.status == CrewStatus::Asking
+                || task.note.starts_with("Awaiting review")
+                || task.note.contains(" · Acceptance criteria · ")
+                || task.note.contains(" · No automated check · ")
+            {
                 task.note.clone()
             } else {
                 runs::note_of(state, run)

@@ -29,6 +29,7 @@ pub trait QuotaReader {
     fn read(&self, account: &str) -> Option<Sample>;
 }
 
+#[must_use]
 pub fn quota_ttl_ms() -> u64 {
     orbist_trace::skip!("Read configured admission and poll interval");
     std::env::var("ORBIST_QUOTA_TTL_SECONDS")

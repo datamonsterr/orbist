@@ -191,12 +191,28 @@ fn edit_rule(home: &mut Coordinator, id: u64, edit: RuleEdit) -> Outcome {
 }
 
 fn follow(home: &mut Coordinator, target: NavigationTarget, task: &str, notice: &str) -> Outcome {
+    orbist_trace::event!("notice.follow_requested","task":task);
+    let reminder = notice.starts_with("Review ") || notice.starts_with("Parent unavailable · ");
+    if reminder
+        && crate::view::read(home)
+            .map_err(text)?
+            .notices
+            .iter()
+            .any(|n| n.id == notice && n.task == task && n.mate == target.conversation().0)
+    {
+        work::settle_notice(home, notice, work::NoticeState::Open).map_err(|r| format!("{r:?}"))?;
+    }
     let link = work::Link {
         target,
         task,
         notice,
     };
-    work::follow(home, PRINCIPAL, &link).map_err(|refusal| format!("{refusal:?}"))
+    work::follow(home, PRINCIPAL, &link).map_err(|refusal| format!("{refusal:?}"))?;
+    if reminder {
+        work::settle_notice(home, notice, work::NoticeState::Removed)
+            .map_err(|r| format!("{r:?}"))?;
+    }
+    Ok(())
 }
 
 fn data_reply(result: Result<LocalReply, String>) -> LocalReply {

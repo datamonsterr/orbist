@@ -350,7 +350,7 @@ fn lease_holders(home: &mut Coordinator) -> Result<BTreeMap<String, String>, Rep
 }
 
 fn task_order(
-    home: &Coordinator,
+    home: &mut Coordinator,
     task: &work::Task,
     node: &NodeKey,
     profile: &Profile,
@@ -362,7 +362,16 @@ fn task_order(
     applied.grants.retain(|g| allowed.contains(g));
     let origin =
         origin(home, &task.id.0)?.map_or_else(|| task.target.conversation().0, |o| o.parent);
+    let policy = execution::limits::policy(&Journal(home), &task.id.0)?;
     Ok(Order {
+        limits: (policy != execution::limits::Limits::default()).then_some(
+            orbist_protocol::workload::RunLimits {
+                silence: policy.silence,
+                no_progress: policy.no_progress,
+                wall_clock: policy.wall_clock,
+                context: policy.context,
+            },
+        ),
         attempt,
         worker: node.clone(),
         origin,

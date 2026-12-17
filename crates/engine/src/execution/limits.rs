@@ -3,7 +3,7 @@ use orbist_fleet::{Durable, ReplicaError};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Limits {
     pub silence: u64,
@@ -121,10 +121,12 @@ pub fn cache(journal: &impl Durable, task: &str) -> Result<Option<Cache>, Replic
 }
 
 #[derive(Default, Serialize, Deserialize)]
-struct Daily {
-    cold: u64,
-    large: u64,
-    compactions: u64,
+pub struct Daily {
+    #[serde(default)]
+    entries: u64,
+    pub cold: u64,
+    pub large: u64,
+    pub compactions: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -173,7 +175,8 @@ pub fn observe(
         }
         Observation::Warning(_) => return Ok(()),
     };
-    let index = totals.cold + totals.large + totals.compactions;
+    totals.entries += 1;
+    let index = totals.entries;
     changes.push(journal::put(key, &totals)?);
     changes.push(journal::put(
         format!("context-entry/{day}/{task}/{now}/{index}"),
@@ -192,4 +195,15 @@ pub fn usage(journal: &impl Durable) -> Result<Vec<String>, ReplicaError> {
         ));
     }
     Ok(lines)
+}
+
+pub fn daily(journal: &impl Durable, since: u64) -> Result<Vec<(u64, Daily)>, ReplicaError> {
+    orbist_trace::skip!("Read context totals for the selected usage period");
+    Ok(journal::entries_in(journal, "context-day/")?
+        .into_iter()
+        .filter_map(|(key, value)| {
+            let day = key.strip_prefix("context-day/")?.parse::<u64>().ok()?;
+            (day >= since).then_some((day, value))
+        })
+        .collect())
 }

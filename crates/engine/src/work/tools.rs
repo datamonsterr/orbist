@@ -52,6 +52,28 @@ pub struct LocalShell<'a> {
     pub directory: &'a Path,
 }
 
+fn tree_rss<T: Copy + Eq>(
+    root: T,
+    table: impl ExactSizeIterator<Item = (T, u64)>,
+    parent: impl Fn(T) -> Option<T>,
+) -> u64 {
+    orbist_trace::skip!(
+        "Sum resident bytes from one process snapshot, bounded for recycled PID cycles"
+    );
+    let depth = table.len();
+    table
+        .filter_map(|(mut pid, bytes)| {
+            for _ in 0..depth {
+                if pid == root {
+                    return Some(bytes);
+                }
+                pid = parent(pid)?;
+            }
+            None
+        })
+        .fold(0, u64::saturating_add)
+}
+
 fn monitor(mut child: Command, limits: CommandLimits) -> std::io::Result<Ran> {
     use std::{
         io::{Read, Seek},
@@ -86,22 +108,11 @@ fn monitor(mut child: Command, limits: CommandLimits) -> std::io::Result<Ran> {
             ProcessesToUpdate::All,
             ProcessRefreshKind::new().with_memory(),
         );
-        let rss = system
-            .processes()
-            .values()
-            .filter(|p| {
-                let mut current = Some(p.pid());
-                for _ in 0..system.processes().len() {
-                    let Some(pid) = current else { break };
-                    if pid == root {
-                        return true;
-                    }
-                    current = system.process(pid).and_then(sysinfo::Process::parent);
-                }
-                false
-            })
-            .map(sysinfo::Process::memory)
-            .fold(0, u64::saturating_add);
+        let rss = tree_rss(
+            root,
+            system.processes().values().map(|p| (p.pid(), p.memory())),
+            |pid| system.process(pid).and_then(sysinfo::Process::parent),
+        );
         peak = peak.max(rss);
         if let Some(output) = limits.exceeded(start.elapsed().as_secs(), peak) {
             orbist_trace::event!("command.interrupted", "peak_rss": peak, "timeout": limits.timeout);
@@ -333,6 +344,13 @@ mod tests {
     use super::*;
     #[test]
     fn command_timeout_and_peak() {
+        let table = [(1, 200), (2, 300), (3, 25), (4, 8000)];
+        let rss = tree_rss(1, table.into_iter(), |pid| match pid {
+            2 => Some(1),
+            3 => Some(2),
+            _ => None,
+        });
+        assert_eq!(rss, 525);
         let limits = CommandLimits {
             timeout: 10,
             max_rss: 500,
@@ -340,7 +358,7 @@ mod tests {
         assert_eq!(limits.exceeded(9, 500), None);
         assert_eq!(limits.exceeded(10, 500).as_deref(), Some("timed out"));
         assert_eq!(
-            limits.exceeded(1, 525).as_deref(),
+            limits.exceeded(1, rss).as_deref(),
             Some("memory limit exceeded (peak RSS 525 bytes)")
         );
     }

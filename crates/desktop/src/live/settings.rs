@@ -1249,6 +1249,10 @@ impl ModelSource for Home {
             })
             .collect();
         ModelBoard {
+            limits: report(
+                execution::limits::policy(&desktop::Journal(&mut self.coordinator()), ""),
+                "read run limits",
+            ),
             system1,
             levels,
             decisions: chosen("decisions"),
@@ -1266,6 +1270,13 @@ impl ModelSource for Home {
         }
     }
 
+    fn set_limits(&self, limits: &execution::limits::Limits) -> Result<(), String> {
+        orbist_trace::skip!("The coordinator records successful policy changes");
+        self.send(&LocalRequest::SetRunLimits {
+            task: None,
+            limits: encoded(limits)?,
+        })
+    }
     fn set_routing_mode(&self, mode: usize) {
         orbist_trace::skip!("The engine records successful routing mode changes");
         if let Some(name) = crate::sources::ROUTING_MODES.get(mode) {
@@ -1603,6 +1614,25 @@ impl UsageSource for Home {
         let charged = by(&|spend| spend.charge.clone()).len();
         let records = self.link.records();
         UsageBoard {
+            context_days: if chosen.is_some() {
+                Vec::new()
+            } else {
+                report(
+                    execution::limits::daily(&desktop::Journal(&mut self.coordinator()), since),
+                    "read context usage",
+                )
+                .into_iter()
+                .map(|(day, t)| {
+                    format!(
+                        "{} · {} cold resumes · {} large turns · {} compactions",
+                        date(day),
+                        t.cold,
+                        t.large,
+                        t.compactions
+                    )
+                })
+                .collect()
+            },
             savings,
             days,
             total: used.amount(),

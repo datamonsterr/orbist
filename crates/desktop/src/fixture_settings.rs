@@ -1029,6 +1029,7 @@ fn models() -> ModelBoard {
     };
     let route = |label: &str, value: &str| (label.to_owned(), value.to_owned());
     ModelBoard {
+        limits: orbist_engine::execution::limits::Limits::default(),
         system1: Some(System1Snapshot {
             machine: "studio-mac".into(),
             project: None,
@@ -1092,6 +1093,11 @@ impl ModelSource for FixtureSettings {
     }
     fn models(&self) -> ModelBoard {
         self.models.borrow().clone()
+    }
+    fn set_limits(&self, limits: &orbist_engine::execution::limits::Limits) -> Result<(), String> {
+        orbist_trace::skip!("Update the interactive preview only");
+        self.models.borrow_mut().limits.clone_from(limits);
+        Ok(())
     }
     fn set_routing_mode(&self, mode: usize) {
         self.models.borrow_mut().routing_mode = mode;
@@ -1252,6 +1258,7 @@ impl UsageSource for FixtureSettings {
         owned(&WORKS)
     }
     fn usage(&self, days: u16, work: usize) -> UsageBoard {
+        orbist_trace::skip!("Read fixture data for the interactive settings preview");
         let share = |name: &str, share| WorkShare {
             name: name.to_owned(),
             share,
@@ -1266,6 +1273,7 @@ impl UsageSource for FixtureSettings {
             work_shares.retain(|entry| entry.name == *chosen);
         }
         UsageBoard {
+            context_days: Vec::new(),
             savings: savings(days),
             days,
             total: amount("18.4M", "$42.10"),

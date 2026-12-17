@@ -267,6 +267,7 @@ pub struct System1Usage {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ModelBoard {
+    pub limits: orbist_engine::execution::limits::Limits,
     pub system1: Option<System1Snapshot>,
     pub levels: Vec<Level>,
     pub decisions: String,
@@ -309,6 +310,7 @@ pub trait ModelSource {
     fn edit_system1(&self, config: &System1Config) -> Result<(), String>;
     fn models(&self) -> ModelBoard;
     fn set_routing_mode(&self, mode: usize);
+    fn set_limits(&self, limits: &orbist_engine::execution::limits::Limits) -> Result<(), String>;
     fn set_model(&self, slot: ModelSlot, model: &str);
     fn set_reasoning(&self, slot: ModelSlot, reasoning: usize);
     fn set_summarize(&self, choice: usize);
@@ -378,6 +380,7 @@ pub struct TaskSpend {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UsageBoard {
+    pub context_days: Vec<String>,
     pub savings: Vec<System1Usage>,
     pub days: u16,
     pub total: Amount,

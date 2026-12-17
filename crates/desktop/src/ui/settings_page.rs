@@ -892,6 +892,7 @@ fn live_start_over(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
 fn general(shell: &Shell, cx: &mut Context<Shell>) -> Vec<AnyElement> {
     orbist_trace::skip!("Composes General settings from current preferences");
     let mut rows = permissions(shell, cx);
+    rows.push(shell.dictation.settings(cx));
     let sections = shell.workspace.general_settings().iter().map(|section| {
         if section.name == "Version" {
             return shell.update_settings(cx);
@@ -921,7 +922,6 @@ fn general(shell: &Shell, cx: &mut Context<Shell>) -> Vec<AnyElement> {
             .child(card)
             .into_any_element()
     });
-    rows.push(shell.dictation.settings(cx));
     rows.extend(sections);
     if shell.workspace.general_settings().is_empty() {
         rows.push(shell.update_settings(cx));

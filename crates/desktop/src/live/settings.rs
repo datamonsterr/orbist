@@ -1024,7 +1024,18 @@ impl DeviceSource for Home {
                 let mut ui = self.fleet_ui.borrow_mut();
                 ui.discovered.clone_from(&devices);
                 ui.discovery_open = true;
-                if ui.enrollment.is_none() {
+                if matches!(
+                    ui.pairing.as_ref().map(|pair| pair.status),
+                    Some(PairingStatus::Revoked | PairingStatus::Expired)
+                ) {
+                    ui.pairing = None;
+                }
+                if ui.enrollment.is_none()
+                    || matches!(
+                        ui.enrollment.map(|item| item.state),
+                        Some(crate::flows::Pairing::Revoked)
+                    )
+                {
                     ui.enrollment = Some(Enrollment::default());
                 }
                 Ok(devices)

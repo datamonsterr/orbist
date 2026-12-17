@@ -411,7 +411,7 @@ pub(crate) fn probe_discovery(home: &mut Coordinator) {
     let local_node = home.identity().node_key.clone();
     let now = home.now();
     if orbist_net::system_socket().is_some()
-        && let Ok(peers) = std::thread::spawn(|| {
+        && let Some(peers) = std::thread::spawn(|| {
             tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()

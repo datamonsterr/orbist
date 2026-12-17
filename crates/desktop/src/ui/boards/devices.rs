@@ -658,31 +658,31 @@ fn pairing(board: &DeviceBoard, cx: &mut Context<Shell>) -> Option<AnyElement> {
             }));
         }
         Pairing::Waiting => {
-            rows.push(
-                line(
-                    tr!("Pairing: waiting for the other computer").to_owned(),
-                    tr!("Pairing").to_owned(),
-                    board
-                        .pairing
-                        .as_ref()
-                        .map_or_else(
-                            || tr!("Waiting for the other computer").to_owned(),
-                            |pair| pair.progress.clone(),
-                        ),
-                )
-                .child(outline(
+            let mut waiting = line(
+                tr!("Pairing: waiting for the other computer").to_owned(),
+                tr!("Pairing").to_owned(),
+                board.pairing.as_ref().map_or_else(
+                    || tr!("Waiting for the other computer").to_owned(),
+                    |pair| pair.progress.clone(),
+                ),
+            );
+            if board.pairing.is_none() {
+                waiting = waiting.child(outline(
                     tr!("Pairing: Authorize"),
                     tr!("Authorize"),
                     Intent::Authorize,
                     cx,
-                ))
-                .child(outline(
-                    tr!("Pairing: Cancel"),
-                    tr!("Cancel"),
-                    Intent::CancelPairing,
-                    cx,
-                ))
-                .into_any_element(),
+                ));
+            }
+            rows.push(
+                waiting
+                    .child(outline(
+                        tr!("Pairing: Cancel"),
+                        tr!("Cancel"),
+                        Intent::CancelPairing,
+                        cx,
+                    ))
+                    .into_any_element(),
             );
             if let Some(pair) = &board.pairing {
                 let countdown = pairing_countdown(pair.expires_at_ms);
@@ -713,6 +713,15 @@ fn pairing(board: &DeviceBoard, cx: &mut Context<Shell>) -> Option<AnyElement> {
                         .into_any_element(),
                     );
                 }
+            } else {
+                rows.push(
+                    line(
+                        tr!("Code expires: in 4m 30s").to_owned(),
+                        tr!("Code expires").to_owned(),
+                        tr!("In 4m 30s").to_owned(),
+                    )
+                    .into_any_element(),
+                );
             }
         }
         Pairing::Paired => {

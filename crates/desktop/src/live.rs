@@ -737,6 +737,16 @@ impl LiveWorkspace {
 }
 
 impl Workspace for LiveWorkspace {
+    fn keymap(&self) -> crate::keys::Keymap {
+        orbist_trace::skip!("Reading private keyboard preferences");
+        self.home.prefs.borrow().keymap.clone()
+    }
+
+    fn save_keymap(&self, keymap: &crate::keys::Keymap) {
+        orbist_trace::skip!("Home persists preferences without tracing recorded keys");
+        self.home.change(|prefs| prefs.keymap.clone_from(keymap));
+    }
+
     fn first_mates(&self) -> &[FirstMate] {
         &self.first_mates
     }

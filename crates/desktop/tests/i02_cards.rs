@@ -300,11 +300,34 @@ fn remap_shortcuts(cx: &mut TestAppContext) {
         shell.update(cx, orbist_desktop::ui::Shell::show_keyboard_page);
     });
     let collision = format!("{} already runs Open cards", keycap("j"));
-    assert_seen(cx, &["Everywhere in Orbist, also while typing", &collision]);
+    assert_seen(cx, &["Where it works: Also while typing", &collision]);
+}
+
+#[gpui::test]
+fn recording_consumes_existing_commands(cx: &mut TestAppContext) {
+    let (shell, cx) = open_settings(cx, FixtureWorkspace::sample(), SettingsTab::Keyboard);
+    click(cx, "Record, Search");
+    press(cx, &primary_key("j"));
+    assert_eq!(overlay(&shell, cx), Some(Overlay::Settings));
+    assert_seen(cx, &[&format!("{} already runs Open cards", keycap("j"))]);
+    click(cx, "Record, Search");
+    press(cx, "s");
+    assert_seen(cx, &["Where it works: When not typing"]);
+    press(cx, "escape");
+    type_into(cx, "s");
+    assert_eq!(shell.read_with(cx, Shell::composer_text), "s");
+    press(cx, &primary_key("b"));
+    press(cx, "s");
+    assert_eq!(overlay(&shell, cx), Some(Overlay::Search));
 }
 
 #[gpui::test]
 fn overlay_availability(cx: &mut TestAppContext) {
+    let (_, settings) = open_settings(cx, FixtureWorkspace::sample(), SettingsTab::Keyboard);
+    assert_seen(
+        settings,
+        &["Showing cards over other apps is unavailable. Shortcuts work only in Orbist."],
+    );
     let mut unsupported = GlobalOverlay {
         focused_app: "Editor".to_owned(),
         ..GlobalOverlay::default()
@@ -639,4 +662,27 @@ fn a_result_note_states_its_claims(cx: &mut TestAppContext) {
             "New test covers both bundles",
         ],
     );
+}
+
+#[test]
+fn keyboard_boards_list_desktop_commands() {
+    let canvas = include_str!("../../../design/gpui-redesign/canvas/Set-Keyboard.dc.html");
+    let preview = include_str!("../../../design/gpui-redesign/orbist.html");
+    for (source, start) in [(canvas, "const CMDS = ["), (preview, "const shortcuts = [")] {
+        let rows = source
+            .split(start)
+            .nth(1)
+            .unwrap_or_default()
+            .split("];")
+            .next()
+            .unwrap_or_default();
+        for command in Command::ALL {
+            assert_eq!(
+                rows.matches(&format!("\"{}\"", command.name())).count(),
+                1,
+                "{}",
+                command.name()
+            );
+        }
+    }
 }

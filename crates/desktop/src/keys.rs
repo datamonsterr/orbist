@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Command {
     Search,
     Cards,
@@ -160,13 +160,61 @@ pub fn labelled(name: &str, keycap: &str) -> String {
     format!("{name}, {keycap}")
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
+#[serde(transparent)]
 pub struct Keymap {
     changes: HashMap<Command, Option<String>>,
 }
 
+impl<'de> serde::Deserialize<'de> for Keymap {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        orbist_trace::skip!("Local shortcut preferences may contain typed keys");
+        let values = <serde_json::Value as serde::Deserialize>::deserialize(deserializer)?;
+        let mut map = Self::default();
+        if let Some(entries) = values.as_object() {
+            for (name, value) in entries {
+                let Ok(command) = serde_json::from_value(serde_json::Value::String(name.clone()))
+                else {
+                    continue;
+                };
+                match value {
+                    serde_json::Value::Null => map.remove(command),
+                    serde_json::Value::String(key) if !key.is_empty() => {
+                        map.changes.insert(command, Some(key.clone()));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Ok(map)
+    }
+}
+
 impl Keymap {
-    pub const SCOPE: &'static str = "Everywhere in Orbist, also while typing";
+    pub(crate) fn while_typing(&self, command: Command) -> bool {
+        orbist_trace::skip!("Static shortcut scope excludes field navigation and editing");
+        let Some(key) = self.keystroke(command) else {
+            return false;
+        };
+        command != Command::Open
+            && (key == "escape"
+                || (key.starts_with("alt-") || key.starts_with("ctrl-") || key.starts_with("cmd-"))
+                    && !matches!(
+                        key.strip_prefix("ctrl-")
+                            .or_else(|| key.strip_prefix("cmd-")),
+                        Some(
+                            "a" | "c"
+                                | "v"
+                                | "x"
+                                | "z"
+                                | "shift-z"
+                                | "backspace"
+                                | "delete"
+                                | "left"
+                                | "right"
+                        )
+                    ))
+    }
 
     #[must_use]
     pub fn keystroke(&self, command: Command) -> Option<String> {
@@ -206,7 +254,11 @@ impl Keymap {
         {
             return Err(other);
         }
-        self.changes.insert(command, Some(keystroke.to_owned()));
+        if keystroke == command.default_keystroke() {
+            self.reset(command);
+        } else {
+            self.changes.insert(command, Some(keystroke.to_owned()));
+        }
         Ok(())
     }
 

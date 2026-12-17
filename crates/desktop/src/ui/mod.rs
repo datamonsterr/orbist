@@ -22,7 +22,7 @@ use std::time::Duration;
 
 use gpui::{
     App, AppContext, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
-    KeyBinding, KeyDownEvent, Keystroke, ModifiersChangedEvent, NoAction, ParentElement, Render,
+    KeyBinding, KeyDownEvent, Keystroke, ModifiersChangedEvent, ParentElement, Render,
     ScrollHandle, Styled, Subscription, Window, WindowAppearance, actions, div, px,
 };
 use gpui_component::input::{InputEvent, InputState};
@@ -48,27 +48,10 @@ use crate::tray::TrayAction;
 actions!(
     orbist,
     [
-        OpenSearch,
-        OpenCards,
-        OpenSettings,
-        SwitchFirstMate,
-        PreviousCrew,
-        NextCrew,
-        RetryService,
         Open,
-        Dismiss,
+        RetryService,
         PreviousItem,
         NextItem,
-        PreviousChoice,
-        NextChoice,
-        OpenBoard,
-        FindTask,
-        MainMessage,
-        PreviousCard,
-        NextCard,
-        PutAside,
-        PutAllAside,
-        Maximize,
         ListView,
         StackView,
         ConversationView,
@@ -104,47 +87,10 @@ fn spelled(keystroke: &Keystroke) -> String {
     .collect()
 }
 
-fn keep(keystroke: &str) -> &'static str {
-    Box::leak(keystroke.to_owned().into_boxed_str())
-}
-
-fn app_binding(command: Command, keystroke: &str, context: &str) -> Option<KeyBinding> {
-    orbist_trace::skip!("Builds static action bindings; zoom follows viewer key handling");
-    let keystroke = keep(keystroke);
-    let context = Some(context);
-    Some(match command {
-        Command::Search => KeyBinding::new(keystroke, OpenSearch, context),
-        Command::Cards => KeyBinding::new(keystroke, OpenCards, context),
-        Command::Board => KeyBinding::new(keystroke, OpenBoard, context),
-        Command::FindTask => KeyBinding::new(keystroke, FindTask, context),
-        Command::Settings => KeyBinding::new(keystroke, OpenSettings, context),
-        Command::SwitchFirstMate => KeyBinding::new(keystroke, SwitchFirstMate, context),
-        Command::PreviousCrew => KeyBinding::new(keystroke, PreviousCrew, context),
-        Command::NextCrew => KeyBinding::new(keystroke, NextCrew, context),
-        Command::PreviousCard => KeyBinding::new(keystroke, PreviousCard, context),
-        Command::NextCard => KeyBinding::new(keystroke, NextCard, context),
-        Command::PutAside => KeyBinding::new(keystroke, PutAside, context),
-        Command::PutAllAside => KeyBinding::new(keystroke, PutAllAside, context),
-        Command::Maximize => KeyBinding::new(keystroke, Maximize, context),
-        Command::MainMessage => KeyBinding::new(keystroke, MainMessage, context),
-        Command::Dismiss => KeyBinding::new(keystroke, Dismiss, context),
-        Command::ZoomIn
-        | Command::ZoomOut
-        | Command::ResetZoom
-        | Command::FindInCard
-        | Command::PointAt
-        | Command::Open => return None,
-    })
-}
-
-fn bindings(keymap: &Keymap) -> Vec<KeyBinding> {
+fn bindings() -> Vec<KeyBinding> {
+    orbist_trace::skip!("Only fixed navigation actions use the app keymap");
     let mut bindings = Vec::new();
     for context in [ROOT, IN_INPUT] {
-        bindings.extend(
-            Command::ALL
-                .into_iter()
-                .filter_map(|command| app_binding(command, &keymap.keystroke(command)?, context)),
-        );
         bindings.extend([
             KeyBinding::new("alt-1", ListView, Some(context)),
             KeyBinding::new("alt-2", StackView, Some(context)),
@@ -153,11 +99,8 @@ fn bindings(keymap: &Keymap) -> Vec<KeyBinding> {
         ]);
     }
     bindings.extend([
-        KeyBinding::new(Command::Open.default_keystroke(), Open, Some(ROOT)),
         KeyBinding::new("left", PreviousItem, Some(ROOT)),
         KeyBinding::new("right", NextItem, Some(ROOT)),
-        KeyBinding::new("up", PreviousChoice, Some(IN_INPUT)),
-        KeyBinding::new("down", NextChoice, Some(IN_INPUT)),
     ]);
     bindings
 }
@@ -165,7 +108,8 @@ fn bindings(keymap: &Keymap) -> Vec<KeyBinding> {
 pub fn init(cx: &mut App) {
     gpui_component::init(cx);
     dress(None, cx);
-    cx.bind_keys(bindings(&Keymap::default()));
+    orbist_trace::skip!("Window shortcuts are installed when the shell opens");
+    cx.bind_keys(bindings());
 }
 
 fn dress(window: Option<&mut Window>, cx: &mut App) {
@@ -262,6 +206,7 @@ pub struct Shell {
     deck: Deck,
     reply: Entity<InputState>,
     keymap: Keymap,
+    recall: Option<(usize, String)>,
     pages: PageState,
     configuration: crate::configuration::State,
     desktop_request: std::cell::Cell<Option<orbist_protocol::DesktopRequest>>,
@@ -344,8 +289,15 @@ impl Shell {
         let reply = hinted(tr!("Reply to your first mate…"), window, cx);
         let forms = Forms::new(window, cx);
         let mut subscriptions = forms.watch(window, cx);
+        let id = window.window_handle();
+        let shortcut = cx.listener(Self::shortcut);
         subscriptions.extend([
             cx.subscribe_in(&steering, window, Self::steer_event),
+            cx.intercept_keystrokes(move |event, window, cx| {
+                if window.window_handle() == id {
+                    shortcut(event, window, cx);
+                }
+            }),
             cx.observe_window_appearance(window, Shell::apply_theme),
             cx.subscribe_in(
                 &reply,
@@ -369,31 +321,14 @@ impl Shell {
                     InputEvent::Focus | InputEvent::Blur => {}
                 },
             ),
-            cx.subscribe_in(&composer, window, |shell, state, event, window, cx| {
-                if matches!(event, InputEvent::PressEnter { .. }) {
-                    shell.ask(window, cx);
-                }
-                if matches!(event, InputEvent::Change) {
-                    let value = state.read(cx).value().to_string();
-                    let start = shell.quiet().then(|| views::start(&value)).flatten();
-                    if let Some(start) = start {
-                        shell.start_with(start, window, cx);
-                    } else {
-                        shell.workspace.save_draft(shell.session.active(), &value);
-                        shell.session.set_draft(value);
-                    }
-                }
-                if matches!(event, InputEvent::Focus) {
-                    shell.session.focus_composer();
-                    cx.notify();
-                }
-            }),
+            cx.subscribe_in(&composer, window, Self::composer_event),
             cx.subscribe_in(&query, window, Self::query_event),
         ]);
         let (session, resumed) = restored(workspace.as_ref(), &composer, window, cx);
         let mut shell = Self {
             updates: updates::Updates::default(),
             views: Views::default(),
+            keymap: workspace.keymap(),
             workspace,
             session,
             motion,
@@ -407,7 +342,7 @@ impl Shell {
             results_scroll: ScrollHandle::new(),
             deck: Deck::default(),
             reply,
-            keymap: Keymap::default(),
+            recall: None,
             pages: PageState::default(),
             configuration: crate::configuration::State::default(),
             desktop_request: std::cell::Cell::default(),
@@ -594,11 +529,48 @@ impl Shell {
             .viewing(self.session.active(), self.session.recent());
     }
 
+    fn composer_event(
+        &mut self,
+        state: &Entity<InputState>,
+        event: &InputEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        orbist_trace::skip!("Composer edits and history contain private text");
+        match event {
+            InputEvent::PressEnter { .. } => self.ask(window, cx),
+            InputEvent::Change => {
+                let value = state.read(cx).value().to_string();
+                if self
+                    .recall
+                    .as_ref()
+                    .is_some_and(|(_, shown)| *shown == value)
+                {
+                    return;
+                }
+                self.recall = None;
+                if let Some(start) = self.quiet().then(|| views::start(&value)).flatten() {
+                    self.start_with(start, window, cx);
+                } else {
+                    self.workspace.save_draft(self.session.active(), &value);
+                    self.session.set_draft(value);
+                }
+            }
+            InputEvent::Focus => {
+                self.session.focus_composer();
+                cx.notify();
+            }
+            InputEvent::Blur => {}
+        }
+    }
+
     fn ask(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.composer.read(cx).value().to_string();
         if text.trim().is_empty() || !self.workspace.ask(self.session.active(), &text) {
             return;
         }
+        orbist_trace::skip!("Sending clears private composer history navigation");
+        self.recall = None;
         self.session.set_draft(String::new());
         self.composer
             .update(cx, |composer, cx| composer.set_value("", window, cx));
@@ -811,6 +783,8 @@ impl Shell {
     }
 
     fn show_first_mate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        orbist_trace::skip!("Reset private recall position on conversation change");
+        self.recall = None;
         let draft = self.session.draft().to_owned();
         self.composer
             .update(cx, |composer, cx| composer.set_value(draft, window, cx));
@@ -1360,21 +1334,6 @@ impl Shell {
         &self.keymap
     }
 
-    fn rebind(&mut self, previous: &Keymap, cx: &mut Context<Self>) {
-        let released = Command::ALL.into_iter().filter_map(|command| {
-            let old = previous.keystroke(command)?;
-            (self.keymap.keystroke(command).as_deref() != Some(old.as_str())).then_some(old)
-        });
-        let mut changed = Vec::new();
-        for old in released {
-            changed.push(KeyBinding::new(keep(&old), NoAction, Some(ROOT)));
-            changed.push(KeyBinding::new(keep(&old), NoAction, Some(IN_INPUT)));
-        }
-        changed.extend(bindings(&self.keymap));
-        cx.bind_keys(changed);
-        cx.notify();
-    }
-
     pub fn record_key(
         &mut self,
         command: Command,
@@ -1382,7 +1341,8 @@ impl Shell {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), Command> {
-        let previous = self.keymap.clone();
+        orbist_trace::skip!("Recorded keys and conflicts are private preferences");
+        self.recording = None;
         let outcome = self.keymap.record(command, keystroke);
         self.collision = outcome.err().map(|other| {
             tr!(
@@ -1391,27 +1351,30 @@ impl Shell {
                 a1 = other.name()
             )
         });
-        self.rebind(&previous, cx);
+        if outcome.is_ok() {
+            self.workspace.save_keymap(&self.keymap);
+        }
+        cx.notify();
         outcome
     }
 
     pub fn remove_key(&mut self, command: Command, _: &mut Window, cx: &mut Context<Self>) {
-        let previous = self.keymap.clone();
+        orbist_trace::skip!("Save removal without exposing private shortcuts");
+        self.recording = None;
+        self.collision = None;
         self.keymap.remove(command);
-        self.rebind(&previous, cx);
+        self.workspace.save_keymap(&self.keymap);
+        cx.notify();
     }
 
     pub fn reset_key(
         &mut self,
         command: Command,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), Command> {
-        let previous = self.keymap.clone();
-        self.keymap.reset(command);
-        self.collision = None;
-        self.rebind(&previous, cx);
-        Ok(())
+        orbist_trace::skip!("Reset uses the same private collision check as recording");
+        self.record_key(command, command.default_keystroke(), window, cx)
     }
 
     fn show_record_tab(&mut self, tab: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -1833,19 +1796,6 @@ impl Shell {
                 }
             }
         }
-        if let Some(command) = self.recording.take() {
-            if matches!(
-                keystroke.key.as_str(),
-                "control" | "shift" | "alt" | "platform"
-            ) {
-                self.recording = Some(command);
-            } else {
-                let stroke = spelled(keystroke);
-                let _collision_is_shown = self.record_key(command, &stroke, window, cx);
-                cx.stop_propagation();
-            }
-            return;
-        }
         if matches!(self.session.stage(), Stage::Viewer(_)) {
             if spelled(keystroke) == primary_keystroke("s") {
                 self.save_viewed(cx);
@@ -1861,9 +1811,6 @@ impl Shell {
             return;
         }
         let stroke = spelled(keystroke);
-        if self.handle_zoom_shortcut(&stroke, window, cx) {
-            return;
-        }
         if matches!(self.session.stage(), Stage::Record(_)) && self.session.overlay().is_none() {
             if let Ok(number @ 1..=7) = keystroke.key.parse::<usize>() {
                 self.show_record_tab(number - 1, window, cx);
@@ -1925,33 +1872,141 @@ impl Shell {
         self.press_primary_key(&stroke, window, cx);
     }
 
-    fn handle_zoom_shortcut(
+    fn shortcut(
         &mut self,
-        stroke: &str,
+        event: &gpui::KeystrokeEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> bool {
-        orbist_trace::skip!(
-            "Shortcut dispatch delegates scale changes to run_setting, which records the action"
-        );
-        for (command, delta) in [
-            (Command::ZoomIn, 10),
-            (Command::ZoomOut, -10),
-            (Command::ResetZoom, 0),
-        ] {
-            if self.keymap.matches(command, stroke) {
-                let Scale::Percent(current) = self.scale;
-                let Scale::Percent(size) = Scale::clamped(if delta == 0 {
-                    100
-                } else {
-                    current.saturating_add_signed(delta)
-                });
-                self.run_setting(&Intent::Size(size), window, cx);
+    ) {
+        orbist_trace::skip!("Shortcut dispatch must not record input or recalled text");
+        if !event
+            .context_stack
+            .iter()
+            .any(|context| context.contains(ROOT))
+        {
+            return;
+        }
+        let stroke = spelled(&event.keystroke);
+        if let Some(command) = self.recording {
+            cx.stop_propagation();
+            if !event.keystroke.is_modifier_key() {
+                let _collision_is_shown = self.record_key(command, &stroke, window, cx);
+            }
+            return;
+        }
+        if event.input_preference == gpui::InputPreference::CharacterInput {
+            return;
+        }
+        if matches!(stroke.as_str(), "up" | "down") {
+            let older = stroke == "up";
+            if self.query.focus_handle(cx).is_focused(window) {
+                self.move_result(if older { -1 } else { 1 }, cx);
                 cx.stop_propagation();
-                return true;
+                return;
+            }
+            if self.composer_is_focused(window, cx) {
+                self.recall_message(older, window, cx);
+                cx.stop_propagation();
+                return;
             }
         }
-        false
+        let Some(command) = Command::ALL
+            .into_iter()
+            .find(|&command| self.keymap.matches(command, &stroke))
+        else {
+            return;
+        };
+        if event
+            .context_stack
+            .iter()
+            .any(|context| context.contains("Input"))
+            && !self.keymap.while_typing(command)
+        {
+            return;
+        }
+        match command {
+            Command::Search => self.open_overlay(Overlay::Search, window, cx),
+            Command::Cards => self.open_overlay(Overlay::Cards, window, cx),
+            Command::Settings => self.open_overlay(Overlay::Settings, window, cx),
+            Command::Board => self.show_stage(Stage::Board, window, cx),
+            Command::FindTask => {
+                if self.session.panel() != Some(Panel::Tasks) {
+                    self.toggle_panel(Panel::Tasks, cx);
+                }
+            }
+            Command::MainMessage => self.main_message(window, cx),
+            Command::SwitchFirstMate => {
+                if !self.session.in_first_run() {
+                    self.session.switch_recent();
+                    self.show_first_mate(window, cx);
+                }
+            }
+            Command::PreviousCrew => self.select_crew(-1, window, cx),
+            Command::NextCrew => self.select_crew(1, window, cx),
+            Command::PreviousCard => self.turn_card(-1, window, cx),
+            Command::NextCard => self.turn_card(1, window, cx),
+            Command::PutAside => self.put_aside(window, cx),
+            Command::PutAllAside => self.put_all_aside(window, cx),
+            Command::Maximize => {
+                self.deck.toggle_maximized();
+                cx.notify();
+            }
+            Command::FindInCard | Command::PointAt => {
+                if self.session.overlay() != Some(&Overlay::Cards) {
+                    return;
+                }
+                self.set_notice(Some(command.name().to_owned()), cx);
+            }
+            Command::Open => window.dispatch_action(Box::new(Open), cx),
+            Command::Dismiss => self.dismiss(window, cx),
+            Command::ZoomIn | Command::ZoomOut | Command::ResetZoom => {
+                if matches!(self.session.stage(), Stage::Viewer(_)) {
+                    return;
+                }
+                let Scale::Percent(current) = self.scale;
+                let size = match command {
+                    Command::ZoomIn => current.saturating_add(10),
+                    Command::ZoomOut => current.saturating_sub(10),
+                    _ => 100,
+                };
+                let Scale::Percent(size) = Scale::clamped(size);
+                self.run_setting(&Intent::Size(size), window, cx);
+            }
+        }
+        cx.stop_propagation();
+    }
+
+    fn recall_message(&mut self, older: bool, window: &mut Window, cx: &mut Context<Self>) {
+        orbist_trace::skip!("Browsing sent messages leaves the private draft unchanged");
+        let position = self.recall.as_ref().map_or(0, |(index, _)| *index);
+        let index = if older {
+            position + 1
+        } else if position > 0 {
+            position - 1
+        } else {
+            return;
+        };
+        let text = if index == 0 {
+            self.session.draft().to_owned()
+        } else {
+            let Some(turn) = self
+                .workspace
+                .first_mate(self.session.active())
+                .and_then(|mate| {
+                    mate.history
+                        .iter()
+                        .rev()
+                        .filter(|turn| turn.speaker == crate::model::Speaker::Captain)
+                        .nth(index - 1)
+                })
+            else {
+                return;
+            };
+            turn.text.clone()
+        };
+        self.recall = (index > 0).then(|| (index, text.clone()));
+        self.composer
+            .update(cx, |input, cx| input.set_value(text, window, cx));
     }
 
     fn invite_intent(&self, stroke: &str) -> Option<Intent> {
@@ -2089,60 +2144,13 @@ impl Render for Shell {
             .bg(theme::void())
             .text_color(theme::text())
             .font_family(theme::sans())
-            .on_action(cx.listener(|shell, _: &RetryService, _, cx| shell.retry_service(cx)))
-            .on_action(cx.listener(|shell, _: &OpenSearch, window, cx| {
-                shell.open_overlay(Overlay::Search, window, cx);
-            }))
-            .on_action(cx.listener(|shell, _: &OpenCards, window, cx| {
-                shell.open_overlay(Overlay::Cards, window, cx);
-            }))
-            .on_action(cx.listener(|shell, _: &OpenSettings, window, cx| {
-                shell.open_overlay(Overlay::Settings, window, cx);
-            }))
-            .on_action(cx.listener(|shell, _: &SwitchFirstMate, window, cx| {
-                if !shell.session.in_first_run() {
-                    shell.session.switch_recent();
-                    shell.show_first_mate(window, cx);
-                }
-            }))
-            .on_action(cx.listener(|shell, _: &PreviousCrew, window, cx| {
-                shell.select_crew(-1, window, cx);
-            }))
-            .on_action(cx.listener(|shell, _: &NextCrew, window, cx| {
-                shell.select_crew(1, window, cx);
-            }))
             .on_action(cx.listener(|shell, _: &Open, window, cx| shell.open_focused(window, cx)))
-            .on_action(cx.listener(|shell, _: &Dismiss, window, cx| shell.dismiss(window, cx)))
+            .on_action(cx.listener(|shell, _: &RetryService, _, cx| shell.retry_service(cx)))
             .on_action(cx.listener(|shell, _: &PreviousItem, window, cx| {
                 shell.move_item(-1, window, cx);
             }))
             .on_action(cx.listener(|shell, _: &NextItem, window, cx| {
                 shell.move_item(1, window, cx);
-            }))
-            .on_action(cx.listener(|shell, _: &OpenBoard, window, cx| {
-                shell.show_stage(Stage::Board, window, cx);
-            }))
-            .on_action(cx.listener(|shell, _: &FindTask, _, cx| {
-                if shell.session.panel() != Some(Panel::Tasks) {
-                    shell.toggle_panel(Panel::Tasks, cx);
-                }
-            }))
-            .on_action(cx.listener(|shell, _: &MainMessage, window, cx| {
-                shell.main_message(window, cx);
-            }))
-            .on_action(cx.listener(|shell, _: &PreviousCard, window, cx| {
-                shell.turn_card(-1, window, cx);
-            }))
-            .on_action(cx.listener(|shell, _: &NextCard, window, cx| {
-                shell.turn_card(1, window, cx);
-            }))
-            .on_action(cx.listener(|shell, _: &PutAside, window, cx| shell.put_aside(window, cx)))
-            .on_action(cx.listener(|shell, _: &PutAllAside, window, cx| {
-                shell.put_all_aside(window, cx);
-            }))
-            .on_action(cx.listener(|shell, _: &Maximize, _, cx| {
-                shell.deck.toggle_maximized();
-                cx.notify();
             }))
             .on_action(cx.listener(|shell, _: &ListView, window, cx| {
                 shell.show_cards_as(CardView::List, window, cx);
@@ -2154,8 +2162,6 @@ impl Render for Shell {
                 shell.show_cards_as(CardView::Conversation, window, cx);
             }))
             .on_key_down(cx.listener(Shell::key_down))
-            .on_action(cx.listener(|shell, _: &PreviousChoice, _, cx| shell.move_result(-1, cx)))
-            .on_action(cx.listener(|shell, _: &NextChoice, _, cx| shell.move_result(1, cx)))
             .on_modifiers_changed(cx.listener(Shell::modifiers_changed))
             .child(body)
             .children(overlay)

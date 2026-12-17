@@ -1,6 +1,9 @@
 name: Desktop dependencies
 description: Install current packages with an archive cache keyed by apt's resolved versions.
 inputs:
+  container-host:
+    description: Install SSH and the desktop runtime instead of development headers
+    default: 'false'
   display:
     description: Include the virtual display and software renderer
     default: 'false'
@@ -10,6 +13,7 @@ runs:
     - id: apt
       shell: bash
       env:
+        CONTAINER_HOST: ${{ inputs.container-host }}
         DISPLAY_DEPS: ${{ inputs.display }}
       run: |
         for attempt in 1 2 3; do
@@ -18,7 +22,9 @@ runs:
           sleep "$((attempt * 10))"
         done
         packages=(libfontconfig-dev libfreetype-dev libwayland-dev libx11-xcb-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev)
-        if [[ $DISPLAY_DEPS == true ]]; then
+        if [[ $CONTAINER_HOST == true ]]; then
+          packages=(openssh-server libxcb1 libxcb-xkb1 libxkbcommon0 libxkbcommon-x11-0)
+        elif [[ $DISPLAY_DEPS == true ]]; then
           packages+=(weston xvfb xauth mesa-vulkan-drivers libvulkan1)
         else
           packages+=(--no-install-recommends)

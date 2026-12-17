@@ -1173,6 +1173,7 @@ impl ModelSource for Home {
         })
     }
 
+    #[allow(clippy::too_many_lines)]
     fn models(&self) -> ModelBoard {
         orbist_trace::skip!("Read-only models and routing settings projection");
         let account = self

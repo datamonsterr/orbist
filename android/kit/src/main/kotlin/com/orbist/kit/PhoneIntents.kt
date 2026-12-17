@@ -24,14 +24,14 @@ data class PhoneIntent(val id: Int, val kind: Kind, val state: State, val atMill
         data class Reply(val card: String, val text: String, val before: Int) : Kind
 
         /** `before` is the newest round's words at the tap, and the round's before it. */
-        data class Send(val text: String, val before: TurnMark?) : Kind
+        data class Send(val text: String, val before: TurnMark?, val scope: String? = null) : Kind
         data class Start(val task: String, val move: String) : Kind
         data class Finish(val task: String, val ending: TaskEnding) : Kind
         data class Interrupt(val task: String) : Kind
         data class Steer(val task: String, val text: String, val before: Int) : Kind
 
         /** Take back the newest message: the strip reads it Reverted, its words struck. */
-        data class TakeBack(val ask: String) : Kind
+        data class TakeBack(val ask: String, val scope: String? = null) : Kind
     }
 
     /** `Sent` waits on the home's result, `Accepted` on the snapshot that holds it, `Unknown` lost its result. */
@@ -94,7 +94,7 @@ sealed interface PhoneSnapshot {
     data class Thread(val card: String, val thread: JsonElement) : PhoneSnapshot
     data class Board(val board: PhoneBoard) : PhoneSnapshot
     data class Task(val task: JsonElement) : PhoneSnapshot
-    data class Turn(val turn: JsonElement?) : PhoneSnapshot
+    data class Turn(val turn: JsonElement?, val scope: String? = null, val scoped: Boolean = false) : PhoneSnapshot
     data class Crew(val crew: PhoneCrew) : PhoneSnapshot
 }
 
@@ -209,10 +209,13 @@ class PhoneIntentLedger {
                 if (snapshot.card != kind.card) null
                 else if (captainMessages(snapshot.thread) > kind.before) IntentEvidence.Holds else IntentEvidence.Lacks
             kind is PhoneIntent.Kind.Send && snapshot is PhoneSnapshot.Turn -> {
-                val turn = snapshot.turn?.takeUnless { it is JsonNull }
-                if (turn == null) IntentEvidence.Lacks
-                else if (TurnMark.of(turn) != kind.before && turn["previous"]["you"].text == kind.before?.you) IntentEvidence.Holds
-                else IntentEvidence.Lacks
+                if (snapshot.scoped && snapshot.scope != kind.scope) null
+                else {
+                    val turn = snapshot.turn?.takeUnless { it is JsonNull }
+                    if (turn == null) IntentEvidence.Lacks
+                    else if (TurnMark.of(turn) != kind.before && turn["previous"]["you"].text == kind.before?.you) IntentEvidence.Holds
+                    else IntentEvidence.Lacks
+                }
             }
             kind is PhoneIntent.Kind.Start && snapshot is PhoneSnapshot.Board ->
                 snapshot.board.tasks.firstOrNull { it.id == kind.task }?.let { started(it.status, it.startAttempt?.phase, it.activity, it.moves?.get(kind.move)?.ok) } ?: IntentEvidence.Void
@@ -231,12 +234,15 @@ class PhoneIntentLedger {
                 else if (captainSteers(snapshot.crew) > kind.before) IntentEvidence.Holds else IntentEvidence.Lacks
             // A last turn that no longer holds the message moved past it; a message it holds settles by its mark.
             kind is PhoneIntent.Kind.TakeBack && snapshot is PhoneSnapshot.Turn -> {
-                val turn = snapshot.turn?.takeUnless { it is JsonNull }
-                if (turn == null) IntentEvidence.Lacks
-                else when (PhoneTakeBack.takenBack(turn, kind.ask)) {
-                    true -> IntentEvidence.Holds
-                    false -> IntentEvidence.Lacks
-                    null -> IntentEvidence.Void
+                if (snapshot.scoped && snapshot.scope != kind.scope) null
+                else {
+                    val turn = snapshot.turn?.takeUnless { it is JsonNull }
+                    if (turn == null) IntentEvidence.Lacks
+                    else when (PhoneTakeBack.takenBack(turn, kind.ask)) {
+                        true -> IntentEvidence.Holds
+                        false -> IntentEvidence.Lacks
+                        null -> IntentEvidence.Void
+                    }
                 }
             }
             else -> null
@@ -313,9 +319,13 @@ object PhoneIntentFold {
      * The last turn with each message taken back marked so wherever it stands. A message sent shows through the message
      * box's own sending round, which the box keeps until the computer's last turn moves past the one shown at the tap.
      */
-    fun lastTurn(synced: JsonElement?, intents: List<PhoneIntent>): JsonElement? {
+    fun lastTurn(synced: JsonElement?, intents: List<PhoneIntent>, scoped: Boolean = false, focus: String? = null): JsonElement? {
         var turn = synced
-        for (intent in intents) (intent.kind as? PhoneIntent.Kind.TakeBack)?.let { turn = PhoneTakeBack.marking(turn, it.ask) }
+        for (intent in intents) {
+            (intent.kind as? PhoneIntent.Kind.TakeBack)?.let {
+                if (!scoped || it.scope == focus) turn = PhoneTakeBack.marking(turn, it.ask)
+            }
+        }
         return turn
     }
 

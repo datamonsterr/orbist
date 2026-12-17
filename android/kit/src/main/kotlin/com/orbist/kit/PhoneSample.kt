@@ -25,7 +25,12 @@ class PhoneSampleHome(now: Long = System.currentTimeMillis(), private val wall: 
     private val cards: MutableList<MutableMap<String, JsonElement>> = sampleCards(now).toMutableList()
     private val tasks: MutableList<MutableMap<String, JsonElement>> = sampleTasks(now).toMutableList()
     private val feed: JsonArray = sampleFeed(now)
+    private data class SampleRound(val id: String, val at: Long, val projectId: String, val json: JsonObject)
+
     private var turn: JsonObject? = null
+    private val turnsByScope = mutableMapOf<String, JsonObject>()
+    private val rounds = mutableListOf<SampleRound>()
+    private var roundSeq = 0
     private val threads = mutableMapOf<String, List<JsonElement>>()
     private var sequence = 0
     private var boardSeq = 1
@@ -48,7 +53,7 @@ class PhoneSampleHome(now: Long = System.currentTimeMillis(), private val wall: 
                     "t" to JsonPrimitive("welcome"), "epoch" to JsonPrimitive("sample"), "seq" to JsonPrimitive(sequence),
                     "catchUp" to JsonPrimitive("reload"), "access" to JsonPrimitive("full"),
                     "protocolVersion" to JsonPrimitive(PhoneContract.version), "name" to JsonPrimitive(mac.name),
-                    "changes" to JsonArray(listOf(JsonPrimitive(PhoneContract.cardAnnotations))),
+                    "changes" to JsonArray(listOf(JsonPrimitive(PhoneContract.cardAnnotations), JsonPrimitive(PhoneSession.WORKSPACE_V1_CHANGE))),
                 ))
                 "invoke" -> {
                     val id = frame["id"].whole
@@ -72,7 +77,32 @@ class PhoneSampleHome(now: Long = System.currentTimeMillis(), private val wall: 
         when (channel) {
             PhoneContract.cards -> return listOf(result(cardList()))
             PhoneContract.feed -> return listOf(result(feed))
-            PhoneRequest.`lastTurn`.raw -> return listOf(result(turn ?: JsonNull))
+            PhoneRequest.`lastTurn`.raw -> {
+                val projectId = args.firstOrNull()["projectId"].text
+                val value = if (projectId == null) turn else turnsByScope[projectId]
+                return listOf(result(value ?: JsonNull))
+            }
+            PhoneRequest.`conversation`.raw -> {
+                val query = args.firstOrNull()
+                val projectId = query["projectId"].text
+                val limit = (query["limit"].whole ?: 30).coerceAtLeast(1)
+                val before = query["before"]
+                val beforeAt = before["at"].numeric
+                val beforeId = before["id"].text
+                val matching = rounds
+                    .filter { projectId == null || it.projectId == projectId }
+                    .sortedWith(Comparator { a, b ->
+                        val cmp = b.at.compareTo(a.at)
+                        if (cmp != 0) cmp else b.id.compareTo(a.id)
+                    })
+                    .filter { round ->
+                        if (beforeAt == null || beforeId == null) true
+                        else round.at.toDouble() < beforeAt || (round.at.toDouble() == beforeAt && round.id < beforeId)
+                    }
+                val page = matching.take(limit)
+                val more = matching.size > limit
+                return listOf(result(PhoneJson.obj("rounds" to JsonArray(page.map { it.json }), "more" to JsonPrimitive(more))))
+            }
             PhoneRequest.`firstRun`.raw -> return listOf(result(PhoneJson.obj(
                 "gateOpen" to JsonPrimitive(false), "welcomedAt" to JsonNull, "firstTurnAt" to JsonPrimitive(1),
             )))
@@ -118,10 +148,36 @@ class PhoneSampleHome(now: Long = System.currentTimeMillis(), private val wall: 
             PhoneRequest.`converse`.raw -> {
                 val first = args.firstOrNull()
                 val words = first.text ?: first["text"].text.orEmpty()
-                val previous = turn?.let { PhoneJson.obj("you" to (it["you"] ?: JsonPrimitive("")), "reply" to (it["reply"] ?: JsonNull)) } ?: JsonNull
-                turn = PhoneJson.obj(
-                    "you" to JsonPrimitive(words.trim()), "previous" to previous, "sentAt" to JsonPrimitive(wall()),
-                    "reply" to PhoneJson.obj("text" to JsonPrimitive(PhoneMessages.`phoneSampleReply`())),
+                val trimmed = words.trim()
+                val scopeKey = first["focusedProjectId"].text ?: "global"
+                val at = wall()
+                val replyObj = PhoneJson.obj(
+                    "text" to JsonPrimitive(PhoneMessages.`phoneSampleReply`()),
+                    "eligibility" to JsonPrimitive("completed"),
+                )
+                fun nextTurn(prev: JsonObject?): JsonObject {
+                    val previous = prev?.let {
+                        PhoneJson.obj("you" to (it["you"] ?: JsonPrimitive("")), "reply" to (it["reply"] ?: JsonNull), "sentAt" to (it["sentAt"] ?: JsonNull))
+                    } ?: JsonNull
+                    return PhoneJson.obj(
+                        "you" to JsonPrimitive(trimmed), "previous" to previous, "sentAt" to JsonPrimitive(at), "reply" to replyObj,
+                    )
+                }
+                turn = nextTurn(turn)
+                turnsByScope[scopeKey] = nextTurn(turnsByScope[scopeKey])
+                roundSeq += 1
+                val roundId = "sample-round-$roundSeq"
+                rounds += SampleRound(
+                    id = roundId,
+                    at = at,
+                    projectId = scopeKey,
+                    json = PhoneJson.obj(
+                        "id" to JsonPrimitive(roundId),
+                        "at" to JsonPrimitive(at),
+                        "kind" to JsonPrimitive("message"),
+                        "you" to JsonPrimitive(trimmed),
+                        "reply" to replyObj,
+                    ),
                 )
                 return listOf(result(PhoneJson.obj("ok" to JsonPrimitive(true))), push("inf:event", PhoneJson.obj("type" to JsonPrimitive("firstmate_reply"))))
             }
@@ -155,10 +211,16 @@ class PhoneSampleHome(now: Long = System.currentTimeMillis(), private val wall: 
 
     private fun board() = PhoneJson.obj(
         "seq" to JsonPrimitive(boardSeq), "tasks" to JsonArray(tasks.map(::JsonObject)), "links" to JsonArray(emptyList()),
-        "projects" to JsonArray(listOf(PhoneJson.obj(
-            "id" to JsonPrimitive("p-sample"), "key" to JsonPrimitive("GDN"), "name" to JsonPrimitive(PhoneMessages.`phoneSampleProject`()),
-            "archived" to JsonPrimitive(false),
-        ))),
+        "projects" to JsonArray(listOf(
+            PhoneJson.obj(
+                "id" to JsonPrimitive("p-sample"), "key" to JsonPrimitive("GDN"), "name" to JsonPrimitive(PhoneMessages.`phoneSampleProject`()),
+                "archived" to JsonPrimitive(false),
+            ),
+            PhoneJson.obj(
+                "id" to JsonPrimitive("p-observatory"), "key" to JsonPrimitive("OBS"), "name" to JsonPrimitive("Observatory"),
+                "archived" to JsonPrimitive(false),
+            ),
+        )),
     )
 
     // MARK: the made-up work, in the phone's language.

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="task_control_drop_unsupported">This computer doesn’t support dropping tasks.</string>
+    <string name="task_control_action_unsupported">This computer doesn’t support this action.</string>
+    <string name="task_control_steer_inactive">Continue the task to steer the crewmate.</string>
+    <string name="task_control_steer_waiting">Steer is only available while the crewmate is working.</string>
+    <string name="task_control_steer_starting">Wait until the crewmate is running to steer.</string>
+    <string name="task_control_steer_unavailable">Steer is only available while the crewmate is working.</string>
+    <string name="task_control_read_only">This phone has read-only access and can’t send changes.</string>
+    <string name="task_control_steer_too_long">Steer must be 16,384 bytes or less.</string>
+    <string name="task_control_card_unavailable">This card is no longer available.</string>
+    <string name="task_control_task_removed">This task was removed on the computer.</string>
+    <string name="task_control_continue_unavailable">This task can’t be continued right now.</string>
+</resources>

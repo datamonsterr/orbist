@@ -152,9 +152,9 @@ class PhoneScreensTest {
     ): PhoneSession {
         val session = PhoneSession(mac, { computer }, scope, "1.0.0", now = now, decoding = decoding)
         val host = scene?.invoke(session)
+        val home = PhoneHome(context, scope, "1.0.0")
         val content = @Composable {
             PhoneLook(dark = dark, appearance = appearance) {
-                val home = PhoneHome(context, scope, "1.0.0")
                 if (host == null) PhoneWorkspace(home, session, appearance) else PhoneWorkspace(home, session, appearance, host)
             }
         }
@@ -479,6 +479,7 @@ class PhoneScreensTest {
         val task = board["tasks"].list.first { it["waitingCardId"].text == null && it["parentId"].text == null }
         inReach(StandInComputer(mapOf(PhoneRequest.`board`.raw to board, PhoneRequest.`detail`.raw to task)))
         compose.onNodeWithTag("tab-tasks").performClick()
+        compose.onNodeWithTag("tasks-list").performScrollToNode(hasTestTag("task-${task["id"].text}"))
         compose.onNodeWithTag("task-${task["id"].text}").performClick()
         compose.onNodeWithTag("task-record").assertIsDisplayed()
         compose.onNodeWithTag("task-record-title").assertIsDisplayed()
@@ -579,6 +580,7 @@ class PhoneScreensTest {
         val computer = StandInComputer(mapOf(PhoneRequest.`board`.raw to board, PhoneRequest.`detail`.raw to detail))
         inReach(computer)
         compose.onNodeWithTag("tab-tasks").performClick()
+        compose.onNodeWithTag("tasks-list").performScrollToNode(hasTestTag("task-${row["id"].text}"))
         compose.onNodeWithTag("task-${row["id"].text}").performClick()
         // The board's row has no time; the tab comes with the detail read's answer.
         until { computer.answer(); compose.onAllNodesWithTag("record-tab-timeline").fetchSemanticsNodes().isNotEmpty() }
@@ -603,6 +605,7 @@ class PhoneScreensTest {
         val computer = StandInComputer(mapOf(PhoneRequest.`board`.raw to board, PhoneRequest.`detail`.raw to task))
         inReach(computer)
         compose.onNodeWithTag("tab-tasks").performClick()
+        compose.onNodeWithTag("tasks-list").performScrollToNode(hasTestTag("task-${task["id"].text}"))
         compose.onNodeWithTag("task-${task["id"].text}").performClick()
         compose.onNodeWithTag("record-tab-crewmate").performClick()
         compose.waitForIdle()
@@ -620,6 +623,7 @@ class PhoneScreensTest {
         val task = board["tasks"].list.first { it["activity"].text == "running" && it["waitingCardId"].text == null }
         inReach(StandInComputer(mapOf(PhoneRequest.`board`.raw to board, PhoneRequest.`detail`.raw to task)))
         compose.onNodeWithTag("tab-tasks").performClick()
+        compose.onNodeWithTag("tasks-list").performScrollToNode(hasTestTag("task-${task["id"].text}"))
         compose.onNodeWithTag("task-${task["id"].text}").performClick()
         compose.waitForIdle()
         val crewmate = compose.onNodeWithTag("record-tab-crewmate")
@@ -661,6 +665,7 @@ class PhoneScreensTest {
         val task = board["tasks"].list.first { it["activity"].text == "running" && it["waitingCardId"].text == null }
         inReach(StandInComputer(mapOf(PhoneRequest.`board`.raw to board, PhoneRequest.`detail`.raw to task)))
         compose.onNodeWithTag("tab-tasks").performClick()
+        compose.onNodeWithTag("tasks-list").performScrollToNode(hasTestTag("task-${task["id"].text}"))
         compose.onNodeWithTag("task-${task["id"].text}").performClick()
         compose.onNodeWithTag("task-record").assertIsDisplayed()
         val window = (compose as androidx.compose.ui.test.junit4.AndroidComposeTestRule<*, *>).activity.window.decorView
@@ -682,6 +687,7 @@ class PhoneScreensTest {
         val task = board["tasks"].list.first { it["activity"].text == "running" && it["waitingCardId"].text == null }
         inReach(StandInComputer(mapOf(PhoneRequest.`board`.raw to board, PhoneRequest.`detail`.raw to task)))
         compose.onNodeWithTag("tab-tasks").performClick()
+        compose.onNodeWithTag("tasks-list").performScrollToNode(hasTestTag("task-${task["id"].text}"))
         compose.onNodeWithTag("task-${task["id"].text}").performClick()
         compose.onNodeWithTag("task-record").assertIsDisplayed()
         compose.onNodeWithTag("tab-home").performClick()
@@ -797,6 +803,7 @@ class PhoneScreensTest {
         val computer = StandInComputer(mapOf(PhoneRequest.`board`.raw to board, PhoneRequest.`detail`.raw to task))
         val session = inReach(computer)
         compose.onNodeWithTag("tab-tasks").performClick()
+        compose.onNodeWithTag("tasks-list").performScrollToNode(hasTestTag("task-${task["id"].text}"))
         compose.onNodeWithTag("task-${task["id"].text}").performClick()
         compose.onNodeWithTag("record-tab-crewmate").performClick()
         compose.onNodeWithTag("steer-photos").assertIsEnabled()
@@ -1183,6 +1190,7 @@ class PhoneScreensTest {
         window.emulateSavedInstanceStateRestore()
         compose.onNodeWithTag("card-c-buoys").assertIsDisplayed()
         compose.onNodeWithTag("card-c-chart").assertDoesNotExist()
+        assertEquals(words, compose.onNodeWithTag("message-input").fetchSemanticsNode().config.getOrNull(SemanticsProperties.EditableText)?.text)
         assertEquals(null, send()["args"].list[0]["pastCardId"])
     }
 
@@ -1250,6 +1258,7 @@ class PhoneScreensTest {
             compose.onNodeWithTag("record-tab-$tab").performScrollTo().performClick()
         }
         compose.onNodeWithTag("tab-tasks").performClick()
+        compose.onNodeWithTag("tasks-list").performScrollToNode(hasTestTag("task-${task["id"].text}"))
         compose.onNodeWithTag("task-${task["id"].text}").performClick()
         recordTab("cards")
         compose.onNodeWithTag("record-card-c-chart").performScrollTo().assertIsEnabled()
@@ -1551,6 +1560,7 @@ class PhoneScreensTest {
         compose.onNodeWithTag("tasks-search").performTextInput(search["query"].text!!)
         compose.onNodeWithTag("task-${task["id"].text}").assertIsDisplayed()
         picture("tasks-search-$look")
+        compose.onNodeWithTag("tasks-list").performScrollToNode(hasTestTag("task-${task["id"].text}"))
         compose.onNodeWithTag("task-${task["id"].text}").performClick()
         compose.onNodeWithTag("task-record-title").assertTextEquals(task["title"].text!!)
         picture("task-record-$look")

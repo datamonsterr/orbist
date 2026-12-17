@@ -140,4 +140,32 @@ class PhoneProjectFocusTest {
         assertNull(PhoneProjectFocus.saved("pin-a", saved))
         assertEquals("p-inf", PhoneProjectFocus.saved("pin-b", saved))
     }
+
+    @Test fun filterAcceptsEmptyCoordinatorProjectsWhenRequested() {
+        val coordinatorBoard = PhoneBoard(
+            seq = 1,
+            tasks = emptyList(),
+            projects = listOf(
+                PhoneBoard.Project(id = "global", name = "Global"),
+                PhoneBoard.Project(id = "project/1", name = "Observatory"),
+                PhoneBoard.Project(id = "project/2", name = "Archived", archived = true),
+            ),
+        )
+        assertFalse(PhoneProjectFocus.pills(coordinatorBoard).shown)
+        val scoped = PhoneProjectFocus.pills(coordinatorBoard, acceptEmptyProjects = true)
+        assertTrue(scoped.shown)
+        assertEquals(listOf("global", "project/1"), scoped.projects.map { it.id })
+    }
+
+    @Test fun scopedActivityFiltersOtherCoordinatorProjectTasks() {
+        val lines = listOf(
+            ActivityLine("firstmate_note", "p1-t1", "Moonrise note", 1.0),
+            ActivityLine("firstmate_note", "p2-t2", "Harbor note", 2.0),
+            ActivityLine("firstmate_note", "global-t3", "Global note", 3.0),
+            ActivityLine("firstmate_note", null, "Host note", 4.0),
+        )
+        assertEquals(listOf("p1-t1", null), PhoneProjectFocus.lines(lines, "p1").map { it.taskKey })
+        assertEquals(listOf("global-t3", null), PhoneProjectFocus.lines(lines, "global").map { it.taskKey })
+        assertEquals(listOf("p1-t1", "p2-t2", "global-t3", null), PhoneProjectFocus.lines(lines, null).map { it.taskKey })
+    }
 }

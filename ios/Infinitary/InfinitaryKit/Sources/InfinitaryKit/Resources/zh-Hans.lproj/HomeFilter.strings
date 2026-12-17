@@ -1,0 +1,6 @@
+"phoneFilterPairedHome" = "已配对主机";
+"phoneFilterAsksGoToGlobal" = "请求发往全局";
+"phoneFilterCapTasksAndQueue" = "任务操作和队列文本";
+"phoneFilterCapTasksOnly" = "任务操作 · 不支持队列文本";
+"phoneFilterCapReadOnly" = "只读 · 任务操作和队列文本已关闭";
+"phoneFilterCapLegacy" = "旧版主机 · 不支持任务操作和队列文本";

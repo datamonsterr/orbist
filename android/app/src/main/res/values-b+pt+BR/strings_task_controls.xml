@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="task_control_drop_unsupported">Este computador não oferece suporte para descartar tarefas.</string>
+    <string name="task_control_action_unsupported">Este computador não oferece suporte a esta ação.</string>
+    <string name="task_control_steer_inactive">Continue a tarefa para orientar o tripulante.</string>
+    <string name="task_control_steer_waiting">Orientar só está disponível enquanto o tripulante está trabalhando.</string>
+    <string name="task_control_steer_starting">Aguarde o tripulante estar em execução para orientar.</string>
+    <string name="task_control_steer_unavailable">Orientar só está disponível enquanto o tripulante está trabalhando.</string>
+    <string name="task_control_read_only">Este telefone tem acesso somente leitura e não pode enviar alterações.</string>
+    <string name="task_control_steer_too_long">A orientação deve ter 16.384 bytes ou menos.</string>
+    <string name="task_control_card_unavailable">Este cartão não está mais disponível.</string>
+    <string name="task_control_task_removed">Esta tarefa foi removida no computador.</string>
+    <string name="task_control_continue_unavailable">Esta tarefa não pode ser continuada agora.</string>
+</resources>

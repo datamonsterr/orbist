@@ -152,4 +152,35 @@ class PhoneRowMovesTest {
             }
         }
     }
+
+    @Test fun coordinatorLongPressDisablesUnsupportedMovesWithReason() {
+        val reason = "This computer doesn't support this action."
+        fun task(status: String, activity: String?, continueOk: Boolean = false): PhoneTask = PhoneTask.read(json(mapOf(
+            "id" to "t1",
+            "key" to "p1-t1",
+            "projectId" to "project/1",
+            "kind" to "work",
+            "title" to "Task",
+            "status" to status,
+            "createdAt" to 1_700_000_000_000L,
+            "startedAt" to 1_700_000_000_000L,
+            "activity" to activity,
+            "blockedBy" to emptyList<String>(),
+            "moves" to mapOf("start-task" to mapOf("ok" to false), "continue-task" to mapOf("ok" to continueOk)),
+        )))
+
+        val working = task("active", "running")
+        val workingItems = PhoneRowMoves.longPress(working, PhoneRowMoves.lane(working), PhoneRowMoves.rowControls(working, PhoneTaskGroup.working), coordinator = true, unsupportedReason = reason)
+            .filterIsInstance<PhoneRowMoves.Item.entry>().map { it.entry }
+        assertTrue(workingItems.first { it.id == PhoneRowMoves.Entry.ID.open }.let { !it.disabled })
+        assertTrue(workingItems.filter { it.id != PhoneRowMoves.Entry.ID.open }.all { it.disabled && it.detail == reason })
+
+        val failed = task("active", "interrupted", continueOk = true)
+        val failedItems = PhoneRowMoves.longPress(failed, PhoneRowMoves.lane(failed), PhoneRowMoves.rowControls(failed, PhoneTaskGroup.working), coordinator = true, unsupportedReason = reason)
+            .filterIsInstance<PhoneRowMoves.Item.entry>().map { it.entry }
+        val cont = failedItems.first { it.id == PhoneRowMoves.Entry.ID.`continue` }
+        assertFalse(cont.disabled)
+        assertTrue(failedItems.filter { it.id != PhoneRowMoves.Entry.ID.open && it.id != PhoneRowMoves.Entry.ID.`continue` }
+            .all { it.disabled && it.detail == reason })
+    }
 }

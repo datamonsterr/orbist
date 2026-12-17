@@ -394,6 +394,18 @@ impl Coordinator {
             .map_or_else(|| Ok(Vec::new()), |store| store.records(scope))
     }
 
+    pub fn records_with_prefix(
+        &self,
+        scope: Scope,
+        prefix: &str,
+    ) -> Result<Vec<Record>, ReplicaError> {
+        orbist_trace::skip!("Read-only prefix scan");
+        self.store.as_ref().map_or_else(
+            || Ok(Vec::new()),
+            |store| store.records_with_prefix(scope, prefix),
+        )
+    }
+
     #[must_use]
     pub fn now(&self) -> Timestamp {
         self.clock

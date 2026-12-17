@@ -632,6 +632,32 @@ object PhoneRecord {
         CrewState.closed -> null
     }
 
+    /** Whether Steer is allowed on this task (coordinator: active Working with startedAt > 0). */
+    fun canSteer(task: PhoneTask, coordinator: Boolean = false): Boolean =
+        if (coordinator) task.status == "active" && task.activity == "running" && (task.startedAt ?: 0.0) > 0.0
+        else task.status != "done" && task.status != "dropped"
+
+    /**
+     * Merges a refused coordinator steer draft back into the active steer box without losing either
+     * the failed words or any new text typed while waiting.
+     */
+    fun mergeRefusedCoordinatorSteerDraft(failed: String, current: String): String = when {
+        failed.isEmpty() -> current
+        current.isEmpty() -> failed
+        current == failed -> failed
+        else -> "$failed\n$current"
+    }
+
+    /** Whether Crew Stop (interrupt) is allowed on this task (coordinator: active Working with startedAt > 0). */
+    fun canStop(task: PhoneTask, live: PhoneCrewLive? = null, coordinator: Boolean = false): Boolean =
+        if (coordinator) task.status == "active" && task.activity == "running" && (task.startedAt ?: 0.0) > 0.0
+        else crewState(task, live) == CrewState.working
+
+    /** Whether Continue is allowed on this task (coordinator: active interrupted with continue-task move ok). */
+    fun canContinue(task: PhoneTask, coordinator: Boolean = false): Boolean =
+        if (coordinator) task.status == "active" && task.activity == "interrupted" && task.moves?.get("continue-task")?.ok == true
+        else bar(task)?.let { it.next == Next.`continue` && !it.blocked } == true
+
     /** How long the turn has run: `42s`, `3m 05s`, `1h 07m`. */
     fun elapsed(ms: Double): String {
         val seconds = max(0L, floor(ms / 1000).toLong())

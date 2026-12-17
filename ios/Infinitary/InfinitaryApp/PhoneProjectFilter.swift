@@ -33,7 +33,10 @@ struct PhoneFilterButton: View {
 /// On a keyboard it opens with focus on the checked row: the arrows move, Return or Space picks and Escape closes.
 struct PhoneFilterSheet: View {
     let session: ReadOnlySession
+    let model: PhoneModel
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.verticalSizeClass) private var verticalSize
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @FocusState private var focusedRow: String?
     /// The rows' own height, the height the scroll view shows them in, and the whole sheet's height: the sheet less the
     /// scroll view is its bar and edges, so the fitted sheet is the rows plus those.
@@ -44,35 +47,85 @@ struct PhoneFilterSheet: View {
     @State private var detent = PresentationDetent.custom(PhoneFittedDetent.self)
 
     var body: some View {
+        let pills = session.projectPills
+        let showProjects = session.projectFilterShown
+        let projectOrder = showProjects ? [Self.allRow] + pills.projects.map(\.id) : []
+        let homes = homeRows
+        let order = PhoneHomeFilter.focusOrder(projectIds: projectOrder, homeIds: homes.map(\.id))
+
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: PhoneTheme.space5) {
-                    projects
-                }.padding(PhoneTheme.space5).frame(maxWidth: .infinity, alignment: .leading)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { rows = $0 }
+                Group {
+                    if verticalSize == .compact && !dynamicTypeSize.isAccessibilitySize && showProjects {
+                        HStack(alignment: .top, spacing: PhoneTheme.space5) {
+                            projects(pills: pills, order: order).frame(maxWidth: .infinity, alignment: .leading)
+                            pairedHomes(homes, order: order).frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    } else {
+                        VStack(alignment: .leading, spacing: PhoneTheme.space5) {
+                            if showProjects { projects(pills: pills, order: order) }
+                            pairedHomes(homes, order: order)
+                        }
+                    }
+                }
+                .padding(PhoneTheme.space5).frame(maxWidth: .infinity, alignment: .leading)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { rows = $0 }
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { shown = $0 }
             .phoneTitle(PhoneMessages.phoneFilterTitle())
             .toolbar { ToolbarItem(placement: .confirmationAction) {
-                Button(PhoneMessages.phoneCommonDone()) { dismiss() }.accessibilityIdentifier("close-project-filter")
+                Button(PhoneMessages.phoneCommonDone()) { dismiss() }
+                    .frame(minWidth: 44, minHeight: 44)
+                    .accessibilityIdentifier("close-project-filter")
             } }
         }
+        .onAppear { if !session.isSample { model.lookAtOthers() } }
         .onGeometryChange(for: CGFloat.self) { $0.size.height + $0.safeAreaInsets.top + $0.safeAreaInsets.bottom } action: { sheet = $0 }
         .font(PhoneFont.body).foregroundStyle(PhoneTheme.text).tint(PhoneTheme.accent)
         .onKeyPress(.escape) { dismiss(); return .handled }
         // The keys reach only a focused row. Focus set while the sheet still slides in can fail, as an iPad reopening
         // the sheet just after Escape showed (UIKit's "Failed to update focus", no row focused), so the checked row
         // takes focus once the presentation has ended.
-        .background { PhoneSheetAppeared { focusedRow = session.projectFocus ?? Self.allRow }.frame(width: 0, height: 0).accessibilityHidden(true) }
+        .background {
+            PhoneSheetAppeared {
+                focusedRow = PhoneHomeFilter.initialFocus(
+                    projectFilterShown: showProjects,
+                    savedProjectFocus: session.projectFocus,
+                    allRowId: Self.allRow
+                )
+            }.frame(width: 0, height: 0).accessibilityHidden(true)
+        }
         .presentationDetents([.custom(PhoneFittedDetent.self), .large], selection: $detent).presentationDragIndicator(.visible)
         .presentationContentInteraction(.resizes)
         .environment(\.phoneSheetFit, rows > 0 && shown > 0 && sheet > shown ? rows + sheet - shown : 0).phoneSheetSurface()
     }
 
-    private var projects: some View {
-        let pills = session.projectPills
-        let order = [Self.allRow] + pills.projects.map(\.id)
-        return VStack(alignment: .leading, spacing: PhoneTheme.space2) {
+    private var homeRows: [PhoneHomeFilter.HomeRow] {
+        let currentLine = PhoneHomeFilter.currentHomeLine(
+            reachLine: session.reachLine,
+            isSample: session.isSample,
+            inReach: session.contact == "in-reach",
+            supportsWorkspace: session.homeSupportsWorkspace,
+            supportsKeyedAsks: session.homeSupportsKeyedAsks,
+            fullAccess: session.access == "full"
+        )
+        return PhoneHomeFilter.homeRows(
+            currentName: session.mac.name,
+            currentPin: session.mac.pin,
+            currentLine: currentLine,
+            isSample: session.isSample,
+            kept: model.kept,
+            answering: model.answering,
+            reachLabels: PhoneHomeFilter.ReachLabels(
+                answers: PhoneMessages.phoneComputerAnswers(),
+                notAnswering: PhoneMessages.phoneComputerNotAnswering(),
+                looking: PhoneMessages.phoneComputerLooking()
+            )
+        )
+    }
+
+    private func projects(pills: PhoneProjectFocus.Pills, order: [String]) -> some View {
+        VStack(alignment: .leading, spacing: PhoneTheme.space2) {
             PhoneSectionLabel(PhoneMessages.phoneFilterProject())
             PhoneList {
                 row(Self.allRow, title: PhoneMessages.shellProjectAll(), waiting: pills.waiting, working: pills.working,
@@ -84,11 +137,25 @@ struct PhoneFilterSheet: View {
         }
     }
 
+    private func pairedHomes(_ homes: [PhoneHomeFilter.HomeRow], order: [String]) -> some View {
+        VStack(alignment: .leading, spacing: PhoneTheme.space2) {
+            PhoneSectionLabel(PhoneHomeFilter.pairedHomeSectionTitle)
+            PhoneList {
+                ForEach(homes) { home in
+                    homeRow(home, order: order)
+                }
+            }
+        }
+    }
+
     private func row(_ id: String, title: String, waiting: Int, working: Int, idle: Int, order: [String]) -> some View {
         let checked = (session.projectFocus ?? Self.allRow) == id
-        let line = PhoneMessages.phoneFilterCounts(idle: PhoneProjectFilterWords.count(idle),
-                                                   waiting: PhoneProjectFilterWords.count(waiting),
-                                                   working: PhoneProjectFilterWords.count(working))
+        let counts = PhoneMessages.phoneFilterCounts(idle: PhoneProjectFilterWords.count(idle),
+                                                     waiting: PhoneProjectFilterWords.count(waiting),
+                                                     working: PhoneProjectFilterWords.count(working))
+        let line = id == Self.allRow
+            ? PhoneHomeFilter.allProjectsLine(counts: counts, supportsWorkspace: session.homeSupportsWorkspace, isSample: session.isSample)
+            : counts
         return Button { pick(id) } label: {
             PhoneRow(title: title, line: line).overlay(alignment: .trailing) {
                 if checked {
@@ -108,9 +175,43 @@ struct PhoneFilterSheet: View {
         .onPlainKey(.upArrow) { focusedRow = step(order, from: id, by: -1) }
     }
 
+    private func homeRow(_ home: PhoneHomeFilter.HomeRow, order: [String]) -> some View {
+        Button { pickHome(home) } label: {
+            PhoneRow(title: home.title, line: home.line).overlay(alignment: .trailing) {
+                if home.isCurrent {
+                    Image(systemName: "checkmark").font(PhoneFont.callout).foregroundStyle(PhoneTheme.accent)
+                        .padding(.trailing, PhoneTheme.space4).accessibilityHidden(true)
+                }
+            }
+        }
+        .buttonStyle(PhoneRowStyle())
+        .accessibilityLabel(home.title).accessibilityValue(home.line)
+        .accessibilityAddTraits(home.isCurrent ? .isSelected : [])
+        .accessibilityIdentifier(home.id)
+        .focusable().focused($focusedRow, equals: home.id)
+        .onPlainKey(.return) { pickHome(home) }
+        .onPlainKey(.space) { pickHome(home) }
+        .onPlainKey(.downArrow) { focusedRow = step(order, from: home.id, by: 1) }
+        .onPlainKey(.upArrow) { focusedRow = step(order, from: home.id, by: -1) }
+    }
+
     private func pick(_ id: String) {
         session.savedProjectFocus = id == Self.allRow ? nil : id
         dismiss()
+    }
+
+    private func pickHome(_ home: PhoneHomeFilter.HomeRow) {
+        if home.isCurrent || session.isSample {
+            dismiss()
+            return
+        }
+        guard let pin = PhoneHomeFilter.targetPinForSelection(rowId: home.id, isSample: session.isSample, kept: model.kept),
+              pin == home.pin else {
+            dismiss()
+            return
+        }
+        dismiss()
+        model.show(pin)
     }
 
     private func step(_ rows: [String], from row: String, by offset: Int) -> String {

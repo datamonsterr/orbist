@@ -124,16 +124,29 @@ pub(crate) fn lookup(
 }
 
 pub(crate) fn read(transaction: &ReadTransaction, scope: Scope) -> Result<Vec<Record>, StoreError> {
+    orbist_trace::skip!("read is a storage helper and its caller records the resulting transition");
+    read_prefix(transaction, scope, "")
+}
+
+pub(crate) fn read_prefix(
+    transaction: &ReadTransaction,
+    scope: Scope,
+    prefix: &str,
+) -> Result<Vec<Record>, StoreError> {
+    orbist_trace::skip!(
+        "read_prefix is a storage helper and its caller records the resulting transition"
+    );
     let table = transaction
         .open_table(RECORDS)
         .map_err(StoreError::database)?;
     let mut records = Vec::new();
     for entry in table
-        .range((scope.name(), "")..)
+        .range((scope.name(), prefix)..)
         .map_err(StoreError::database)?
     {
         let (key, value) = entry.map_err(StoreError::database)?;
-        if key.value().0 != scope.name() {
+        let (entry_scope, entry_key) = key.value();
+        if entry_scope != scope.name() || !entry_key.starts_with(prefix) {
             break;
         }
         records.push(serde_json::from_slice(value.value()).map_err(|error| damaged(&error))?);

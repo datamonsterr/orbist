@@ -1,0 +1,9 @@
+"taskControlDropUnsupported" = "Этот компьютер не поддерживает удаление задач.";
+"taskControlSteerRequiresWorking" = "Направление доступно только пока член экипажа работает.";
+"taskControlStopRequiresWorking" = "Остановка доступна только пока член экипажа работает.";
+"taskControlContinueUnavailable" = "Эту задачу сейчас нельзя продолжить.";
+"taskControlMoveUnsupported" = "Этот хост не поддерживает перемещение задач.";
+"taskControlPinUnsupported" = "Этот хост не поддерживает закрепление задач.";
+"taskControlShowCardUnavailable" = "Откройте эту карточку с главного экрана.";
+"taskControlReadOnly" = "Изменения отключены для этого подключения.";
+"taskControlTaskRemoved" = "Этой задачи больше нет на доске.";

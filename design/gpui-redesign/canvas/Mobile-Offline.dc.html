@@ -1,0 +1,380 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mobile — Offline Queue, Refusals &amp; Revoked</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+  @font-face{font-family:"Space Grotesk";src:url("../../../android/app/src/main/res/font/space_grotesk.ttf") format("truetype");font-weight:300 700;font-display:swap}
+  @font-face{font-family:"JetBrains Mono";src:url("../../../android/app/src/main/res/font/jetbrains_mono.ttf") format("truetype");font-weight:400 600;font-display:swap}
+  *{box-sizing:border-box}
+  x-dc{display:block}
+  helmet{display:none}
+  body{margin:0;background:#05070d;color:#e9eef8;font:14px/1.45 "Space Grotesk",system-ui,sans-serif}
+  .board{width:1280px;min-height:2020px;padding:40px 44px;background:#05070d}
+  .board-head{display:flex;align-items:baseline;justify-content:space-between;margin-bottom:28px;border-bottom:1px solid rgba(150,180,255,.16);padding-bottom:14px;gap:24px}
+  .board-head h1{margin:0;font:400 26px/1.2 "Space Grotesk",system-ui,sans-serif;letter-spacing:-.02em}
+  .board-head p{margin:4px 0 0;color:#98a4bd;font-size:13px}
+  .board-head code{font:400 11.5px "JetBrains Mono",ui-monospace,monospace;color:#7fdcff;white-space:nowrap}
+  .grid{display:flex;gap:32px;align-items:flex-start;flex-wrap:wrap}
+  .frame-col{display:flex;flex-direction:column;gap:10px}
+  .frame-label{font:500 11px/1.3 "JetBrains Mono",ui-monospace,monospace;letter-spacing:.08em;text-transform:uppercase;color:#7a86a0;max-width:360px}
+  .phone{
+    --bg:#05070d;--panel:#0a0e18;--surface:#0f1424;--raised:#161c30;
+    --ink:#e9eef8;--sec:#98a4bd;--muted:#7a86a0;
+    --line:rgba(150,180,255,.2);--line-s:rgba(150,180,255,.28);
+    --accent:#7fdcff;--accent-dim:rgba(127,220,255,.14);--on-accent:#05070d;
+    --warn:#ffa257;--warn-dim:rgba(255,162,87,.14);
+    --danger:#ff6b52;--danger-dim:rgba(255,107,82,.14);
+    width:360px;height:780px;background:var(--bg);color:var(--ink);
+    border:1px solid var(--line-s);border-radius:30px;overflow:hidden;
+    display:flex;flex-direction:column;box-shadow:0 24px 48px -24px rgba(0,0,0,.65)
+  }
+  .phone.light{
+    --bg:#eef1f7;--panel:#f7f9fc;--surface:#ffffff;--raised:#e7ecf5;
+    --ink:#151b2b;--sec:#4d5a75;--muted:#6c7891;
+    --line:rgba(30,50,90,.18);--line-s:rgba(30,50,90,.28);
+    --accent:#0e8fd0;--accent-dim:rgba(14,143,208,.12);--on-accent:#ffffff;
+    --warn:#d97a1f;--warn-dim:rgba(217,122,31,.12);
+    --danger:#cf4a2e;--danger-dim:rgba(207,74,46,.12);
+    box-shadow:0 18px 36px -18px rgba(20,30,60,.25)
+  }
+  .statusbar{height:24px;padding:0 18px;display:flex;align-items:center;justify-content:space-between;font:500 11px "JetBrains Mono",ui-monospace,monospace;color:var(--sec);flex:0 0 auto}
+  .topbar{padding:6px 14px 8px;display:flex;align-items:center;justify-content:space-between;flex:0 0 auto}
+  .circle-btn{width:44px;height:44px;border-radius:50%;border:1px solid var(--line);background:var(--panel);color:var(--ink);display:inline-flex;align-items:center;justify-content:center}
+  .pill{height:50px;padding:3px;border-radius:999px;border:1px solid var(--line);background:var(--panel);display:inline-flex;align-items:center;gap:2px}
+  .pill-tab{min-width:48px;height:44px;border-radius:999px;display:inline-flex;align-items:center;justify-content:center;color:var(--sec)}
+  .pill-tab.active{background:var(--accent);color:var(--on-accent)}
+  .spacer-44{width:44px;height:44px}
+  .scope-line{padding:0 16px 8px;display:flex;align-items:center;justify-content:space-between;font:400 11.5px "JetBrains Mono",ui-monospace,monospace;color:var(--warn);flex:0 0 auto}
+  .scope-line.danger{color:var(--danger)}
+  .banner{margin:0 14px 10px;padding:10px 12px;border-radius:12px;border:1px solid var(--warn);background:var(--warn-dim);display:flex;flex-direction:column;gap:4px;font-size:12.5px;flex:0 0 auto}
+  .banner.danger{border-color:var(--danger);background:var(--danger-dim)}
+  .banner strong{font:600 13px "Space Grotesk",system-ui,sans-serif;color:var(--ink)}
+  .stage{flex:1;padding:0 14px;display:flex;flex-direction:column;gap:10px;min-height:0}
+  .card{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:14px;display:flex;flex-direction:column;gap:10px}
+  .card-title{font:600 15.5px/1.25 "Space Grotesk",system-ui,sans-serif;margin:0}
+  .choices{display:flex;flex-direction:column;gap:8px;align-items:flex-end}
+  .choice{min-height:44px;padding:8px 14px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--muted);opacity:.65;font:500 13.5px "Space Grotesk",system-ui,sans-serif;display:inline-flex;align-items:center}
+  .composer-wrap{padding:6px 14px 14px;display:flex;flex-direction:column;gap:6px;flex:0 0 auto}
+  .photo-chips{display:flex;gap:8px;align-items:center}
+  .photo-chip{min-height:44px;padding:0 12px;border-radius:10px;border:1px solid var(--line);background:var(--surface);display:inline-flex;align-items:center;gap:6px;font:400 12px "JetBrains Mono",ui-monospace,monospace;color:var(--ink)}
+  .composer{min-height:52px;border-radius:26px;border:1px solid var(--line-s);background:var(--surface);padding:4px 4px;display:flex;align-items:center;gap:2px}
+  .comp-icon{width:44px;height:44px;display:inline-flex;align-items:center;justify-content:center;color:var(--sec);position:relative;flex:0 0 auto}
+  .comp-icon.disabled{color:var(--muted);opacity:.45}
+  .comp-badge{position:absolute;top:4px;right:4px;min-width:17px;height:17px;padding:0 4px;border-radius:999px;background:var(--warn);color:#05070d;font:600 10px/17px "JetBrains Mono",ui-monospace,monospace;text-align:center}
+  .comp-text{flex:1;min-width:0;font-size:13.5px;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .send-pill{min-height:44px;padding:0 16px;border-radius:999px;background:var(--warn);color:#05070d;font:600 12.5px "Space Grotesk",system-ui,sans-serif;display:inline-flex;align-items:center;flex:0 0 auto}
+  .hint{font:400 11.5px/1.4 "JetBrains Mono",ui-monospace,monospace;color:var(--muted);padding:0 4px}
+  .grab{width:36px;height:4px;border-radius:2px;background:var(--line-s);margin:10px auto 4px;flex:0 0 auto}
+  .sheet-head{padding:4px 16px 10px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--line);flex:0 0 auto}
+  .sheet-head h2{margin:0;font:600 17px "Space Grotesk",system-ui,sans-serif}
+  .done-btn{min-height:44px;padding:0 12px;display:inline-flex;align-items:center;color:var(--accent);font:500 14px "Space Grotesk",system-ui,sans-serif}
+  .scroll{flex:1;padding:12px 14px 18px;display:flex;flex-direction:column;gap:10px;overflow:hidden;min-height:0}
+  .sec-lbl{font:500 10.5px "JetBrains Mono",ui-monospace,monospace;letter-spacing:.09em;text-transform:uppercase;color:var(--muted)}
+  .q-item{padding:11px;border-radius:14px;border:1px solid var(--line);background:var(--surface);display:flex;flex-direction:column;gap:6px}
+  .q-item.warn{border-color:var(--warn)}
+  .q-item.danger{border-color:var(--danger)}
+  .q-status{display:flex;align-items:center;justify-content:space-between;font:500 10.5px "JetBrains Mono",ui-monospace,monospace;color:var(--warn)}
+  .q-item.danger .q-status{color:var(--danger)}
+  .q-text{font-size:13.5px;color:var(--ink)}
+  .q-actions{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
+  .btn{min-height:44px;padding:0 14px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--ink);font:500 13px "Space Grotesk",system-ui,sans-serif;display:inline-flex;align-items:center;justify-content:center}
+  .btn.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+  .btn.danger{border-color:var(--danger);color:var(--danger);background:var(--danger-dim)}
+  .btn.disabled{opacity:.48;color:var(--muted)}
+  .confirm-box{padding:10px;border-radius:10px;border:1px solid var(--danger);background:var(--danger-dim);display:flex;flex-direction:column;gap:8px;font-size:12px}
+  .join-wrap{flex:1;padding:24px 20px;display:flex;flex-direction:column;justify-content:center;gap:16px}
+  .join-title{margin:0;font:500 22px/1.2 "Space Grotesk",system-ui,sans-serif}
+  .spec-card{width:1144px;padding:22px 24px;border-radius:20px;border:1px solid rgba(150,180,255,.22);background:#0a0e18;display:flex;flex-direction:column;gap:14px}
+  .spec-card h2{margin:0;font:500 17px "Space Grotesk",system-ui,sans-serif}
+  .spec-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+  .spec-box{padding:12px 14px;border-radius:12px;border:1px solid rgba(150,180,255,.16);background:#0f1424;font-size:12.5px;line-height:1.45;color:#98a4bd}
+  .spec-box strong{display:block;color:#e9eef8;margin-bottom:4px;font:600 13px "Space Grotesk",system-ui,sans-serif}
+  .spec-box code{font:400 11.5px "JetBrains Mono",ui-monospace,monospace;color:#7fdcff}
+  svg.i{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+</style>
+</helmet>
+<body>
+<main class="board">
+  <header class="board-head">
+    <div>
+      <h1>Mobile — Offline Queue, Refusals &amp; Revoked</h1>
+      <p>Queue sends text after a verified reconnect. Photos stay in the draft. A change of identity or access stops delivery.</p>
+    </div>
+    <code>Text-only Queue · Untrusted State · Safe Refusal · Purge to Join</code>
+  </header>
+
+  <div class="grid">
+    <!-- Frame 1: Offline explicit Queue (previously trusted) -->
+    <div class="frame-col">
+      <span class="frame-label">1 · 360dp Dark · Queue text, keep photos</span>
+      <section class="phone" aria-label="Offline previously trusted coordinator">
+        <div class="statusbar"><span>14:35</span><span>Offline</span></div>
+        <div class="topbar">
+          <div class="circle-btn" aria-label="Filter projects">
+            <svg class="i" viewBox="0 0 24 24"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="2.2" fill="var(--panel)"/><circle cx="15" cy="17" r="2.2" fill="var(--panel)"/></svg>
+          </div>
+          <div class="pill">
+            <div class="pill-tab active"><svg class="i" viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg></div>
+            <div class="pill-tab"><svg class="i" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/></svg></div>
+            <div class="pill-tab"><svg class="i" viewBox="0 0 24 24"><path d="M2 12h4l3-7 4 14 3-7h6"/></svg></div>
+          </div>
+          <div class="spacer-44"></div>
+        </div>
+        <div class="scope-line"><span>● Northstar · Moonrise</span><span>Last contact 14:18</span></div>
+        <div class="banner">
+          <strong>Northstar is out of reach</strong>
+          <span style="color:var(--sec)">You can still read cached history. Only text asks can be queued while offline.</span>
+        </div>
+        <div class="stage">
+          <div class="card">
+            <h2 class="card-title">Choose the font weight for task headers</h2>
+            <div class="choices">
+              <div class="choice">Regular 400</div>
+              <div class="choice">Medium 500</div>
+            </div>
+            <div class="hint" style="padding:0">You can answer when Northstar reconnects.</div>
+          </div>
+        </div>
+        <div class="composer-wrap">
+          <div class="photo-chips">
+            <span class="photo-chip">IMG_0412.jpg · 420 KB ×</span>
+          </div>
+          <div class="composer">
+            <span class="comp-icon" aria-label="Open Conversation · 2 pending" style="color:var(--warn)"><svg class="i" viewBox="0 0 24 24"><path d="M4 5h12a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H9l-4 3v-3H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/></svg><span class="comp-badge">2</span></span>
+            <span class="comp-icon disabled" aria-label="Photos unavailable offline"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.5"/><path d="m21 16-5-5-6 6-3-3-4 4"/></svg></span>
+            <span class="comp-text">Run contrast check on light tokens</span>
+            <span class="send-pill">Queue</span>
+          </div>
+          <div class="hint">Only text can be queued. Your photo stays in the draft.</div>
+        </div>
+      </section>
+    </div>
+
+    <!-- Frame 2: Pending list, Retry (transport uncertainty only), Refusal reasons (no Retry) -->
+    <div class="frame-col">
+      <span class="frame-label">2 · 360dp Dark · Pending, Uncertainty &amp; Refusals</span>
+      <section class="phone" role="dialog" aria-modal="true" aria-label="Conversation pending queue">
+        <div class="grab"></div>
+        <div class="sheet-head"><h2>Conversation · Pending</h2><span class="done-btn">Done</span></div>
+        <div class="scroll">
+          <div class="sec-lbl">Moonrise · Northstar</div>
+
+          <div class="q-item warn">
+            <div class="q-status"><span>Waiting to send · Moonrise</span><span>14:35</span></div>
+            <div class="q-text">Run contrast check on light tokens</div>
+            <div class="hint" style="padding:0">Sends after Northstar reconnects with write access.</div>
+            <div class="q-actions">
+              <span class="btn">Discard</span>
+            </div>
+          </div>
+
+          <div class="q-item warn">
+            <div class="q-status"><span>May have been sent · Moonrise</span><span>14:21</span></div>
+            <div class="q-text">Summarize today’s workspace status</div>
+            <div style="font-size:12px;color:var(--sec)">Connection dropped mid-send. Retry to check without sending twice.</div>
+            <div class="confirm-box">
+              <span>Discard this entry locally? Work may already have started on Northstar.</span>
+              <div class="q-actions">
+                <span class="btn">Keep</span>
+                <span class="btn danger">Remove from list</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="q-item danger">
+            <div class="q-status"><span>Not accepted · Moonrise</span><span>14:19</span></div>
+            <div class="q-text">Add backup target to Moonrise</div>
+            <div style="font-size:12px;color:var(--sec)">This request expired before Northstar could receive it.</div>
+            <div class="q-actions">
+              <span class="btn">Copy to draft</span>
+              <span class="btn danger">Discard</span>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- Frame 3: Untrusted / Changed-identity coordinator (Queue absent) -->
+    <div class="frame-col">
+      <span class="frame-label">3 · 360dp Dark · Identity Changed (Queue Absent)</span>
+      <section class="phone" aria-label="Untrusted or identity-changed coordinator">
+        <div class="statusbar"><span>14:38</span><span>Blocked</span></div>
+        <div class="topbar">
+          <div class="circle-btn" aria-label="Filter projects">
+            <svg class="i" viewBox="0 0 24 24"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="2.2" fill="var(--panel)"/><circle cx="15" cy="17" r="2.2" fill="var(--panel)"/></svg>
+          </div>
+          <div class="pill">
+            <div class="pill-tab active"><svg class="i" viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg></div>
+            <div class="pill-tab"><svg class="i" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/></svg></div>
+            <div class="pill-tab"><svg class="i" viewBox="0 0 24 24"><path d="M2 12h4l3-7 4 14 3-7h6"/></svg></div>
+          </div>
+          <div class="spacer-44"></div>
+        </div>
+        <div class="scope-line danger"><span>● Northstar · Identity changed</span><span>Blocked</span></div>
+        <div class="banner danger">
+          <strong>Northstar’s identity changed</strong>
+          <span style="color:var(--sec)">On your computer, choose Add a phone. Scan the QR code or paste the new link.</span>
+        </div>
+        <div class="stage">
+          <div class="q-item danger">
+            <div class="q-status"><span>Not sent · Moonrise</span><span>14:38</span></div>
+            <div class="q-text">Run contrast check on light tokens</div>
+            <div style="font-size:12px;color:var(--sec)">Held because Northstar’s identity changed. Never forwarded or retried, even on reconnect.</div>
+            <div class="q-actions">
+              <span class="btn">Copy to draft</span>
+              <span class="btn danger">Discard</span>
+            </div>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:8px;margin-top:4px">
+            <span class="btn primary" style="width:100%">Scan QR code</span>
+            <span class="btn" style="width:100%">Paste invite link</span>
+          </div>
+        </div>
+        <div class="composer-wrap">
+          <div class="composer">
+            <span class="comp-icon" aria-label="Open Conversation" style="color:var(--danger)"><svg class="i" viewBox="0 0 24 24"><path d="M4 5h12a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H9l-4 3v-3H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/></svg></span>
+            <span class="comp-icon disabled" aria-label="Photos unavailable"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.5"/><path d="m21 16-5-5-6 6-3-3-4 4"/></svg></span>
+            <span class="comp-text" style="color:var(--muted)">Draft kept locally</span>
+          </div>
+          <div class="hint">Sending is paused until the original connection is verified or you pair again.</div>
+        </div>
+      </section>
+    </div>
+
+    <!-- Frame 4: Revoked -> Purged & returned to Join -->
+    <div class="frame-col">
+      <span class="frame-label">4 · 360dp Light · Revoked (Purged to Join)</span>
+      <section class="phone light" aria-label="Revoked returns to Join">
+        <div class="statusbar"><span>14:40</span><span>Not paired</span></div>
+        <div class="join-wrap">
+          <div class="banner danger" style="margin:0">
+            <strong>Phone access removed</strong>
+            <span style="color:var(--sec)">This phone was removed from Northstar. Cached data, pending asks, and drafts were cleared.</span>
+          </div>
+          <div>
+            <h2 class="join-title">Pair with a computer</h2>
+            <p style="margin:6px 0 0;color:var(--sec);font-size:13.5px">On your computer, choose Add a phone. Scan the QR code or paste the new link.</p>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:10px">
+            <span class="btn primary" style="width:100%">Scan QR code</span>
+            <span class="btn" style="width:100%">Paste invite link</span>
+            <span class="btn" style="width:100%;color:var(--sec)">Try the local sample</span>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- Frame 5: Non-advertising host (Queue absent) -->
+    <div class="frame-col">
+      <span class="frame-label">5 · 360dp Light · Offline (Queue Not Advertised)</span>
+      <section class="phone light" aria-label="Offline host does not advertise queued asks">
+        <div class="statusbar"><span>14:35</span><span>Offline</span></div>
+        <div class="topbar">
+          <div class="circle-btn" aria-label="Filter projects">
+            <svg class="i" viewBox="0 0 24 24"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="2.2" fill="var(--panel)"/><circle cx="15" cy="17" r="2.2" fill="var(--panel)"/></svg>
+          </div>
+          <div class="pill">
+            <div class="pill-tab active"><svg class="i" viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg></div>
+            <div class="pill-tab"><svg class="i" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/></svg></div>
+            <div class="pill-tab"><svg class="i" viewBox="0 0 24 24"><path d="M2 12h4l3-7 4 14 3-7h6"/></svg></div>
+          </div>
+          <div class="spacer-44"></div>
+        </div>
+        <div class="scope-line"><span>● Northstar · Moonrise</span><span>Queue unavailable</span></div>
+        <div class="banner">
+          <strong>Northstar is out of reach</strong>
+          <span style="color:var(--sec)">This computer doesn’t support queued asks. Wait until Northstar reconnects to send.</span>
+        </div>
+        <div class="stage">
+          <div class="card">
+            <h2 class="card-title">Choose the font weight for task headers</h2>
+            <div class="choices">
+              <div class="choice">Regular 400</div>
+              <div class="choice">Medium 500</div>
+            </div>
+            <div class="hint" style="padding:0">You can answer when Northstar reconnects.</div>
+          </div>
+        </div>
+        <div class="composer-wrap">
+          <div class="composer">
+            <span class="comp-icon" aria-label="Open Conversation"><svg class="i" viewBox="0 0 24 24"><path d="M4 5h12a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H9l-4 3v-3H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/></svg></span>
+            <span class="comp-icon disabled" aria-label="Photos unavailable offline"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.5"/><path d="m21 16-5-5-6 6-3-3-4 4"/></svg></span>
+            <span class="comp-text">Run contrast check on light tokens</span>
+          </div>
+          <div class="hint">This computer doesn’t support queued asks.</div>
+        </div>
+      </section>
+    </div>
+
+    <div class="frame-col">
+      <span class="frame-label">6 · 360dp Light · Read-only access and recovery</span>
+      <section class="phone light" role="dialog" aria-modal="true" aria-label="Recover refused asks in All projects">
+        <div class="grab"></div>
+        <div class="sheet-head"><h2>Conversation · Pending</h2><span class="done-btn">Done</span></div>
+        <div class="scroll">
+          <div class="sec-lbl">All projects · Northstar</div>
+          <div class="banner" style="margin:0">
+            <strong>You have read-only access</strong>
+            <span style="color:var(--sec)">You can still read conversations and copy text. Pending asks won’t be sent, even if you get write access back.</span>
+          </div>
+          <div class="q-item danger">
+            <div class="q-status"><span>Won’t resend · Moonrise</span><span>14:21</span></div>
+            <div class="q-text">Summarize today’s workspace status</div>
+            <div style="font-size:12px;color:var(--sec)">Delivery wasn’t confirmed. Copy to draft adds these words to your Moonrise draft. Check whether work started before sending another request.</div>
+            <div class="q-actions">
+              <span class="btn">Copy to draft</span>
+              <span class="btn danger">Discard</span>
+            </div>
+          </div>
+          <div class="q-item danger">
+            <div class="q-status"><span>Not accepted · Harbor</span><span>14:10</span></div>
+            <div class="q-text">Check the welcome screen on a small phone</div>
+            <div style="font-size:12px;color:var(--sec)">Harbor was removed. Copy to draft adds these words to your All projects draft. Nothing is sent. Once you can send again, messages from there go to Global.</div>
+            <div class="q-actions">
+              <span class="btn">Copy to draft</span>
+              <span class="btn danger">Discard</span>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <div class="frame-col">
+      <span class="frame-label">7 · Queue and recovery rules</span>
+      <section class="spec-card" aria-label="Offline queue and refusal rules">
+        <h2>What happens to pending asks when the phone reconnects</h2>
+        <div class="spec-grid">
+          <div class="spec-box">
+            <strong>1 · Check the connection</strong>
+            Require full access, <code>orbist-workspace-v1</code>, <code>orbist-keyed-asks-v1</code> and the original <code>orbistPairingId</code>. Keep the original phone, computer and project.
+          </div>
+          <div class="spec-box">
+            <strong>2 · Try each queued ask once</strong>
+            Send in queue order. If the connection dropped before confirmation, offer Retry online with the same key. Later asks can still go through. Confirm before discarding an uncertain ask.
+          </div>
+          <div class="spec-box">
+            <strong>3 · Read-only access</strong>
+            Stop queued and uncertain asks. Explain why and offer Copy to draft or Discard. Restoring write access never sends those asks. Removing the phone clears local data and returns to Join.
+          </div>
+          <div class="spec-box">
+            <strong>4 · Identity or project changed</strong>
+            Never forward an ask. Name the destination draft before copying. Use the original project’s draft or, if the project is gone, the All projects draft. Keep existing text and photos. Send nothing.
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+</main>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":2220}}'>
+class Component extends DCLogic { renderVals() { return {}; } }
+</script>
+</body>
+</html>

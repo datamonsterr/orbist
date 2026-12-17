@@ -1,3 +1,4 @@
+mod hint;
 mod home_link;
 mod keyed;
 mod token;
@@ -80,7 +81,7 @@ pub(crate) enum RunError {
     Coordinator(#[from] CoordinatorError),
     #[error(transparent)]
     Protocol(#[from] ProtocolError),
-    #[error(transparent)]
+    #[error("{}{}", .0, hint::session_hint(.0))]
     Session(#[from] SessionError),
     #[error(transparent)]
     Durability(#[from] ReplicaError),
@@ -1086,7 +1087,6 @@ async fn coordinate<T: Transport>(
             }
             Some(job) = phone::next(&mut phones) => {
                 job(&mut coordinator, &mut service);
-                service.advance(&mut coordinator);
             }
             Some((request, reply)) = next_enrollment(&mut enroll_calls) => {
                 reply.send(enroll::handle_wire_request(&mut coordinator, request, now())).ok();

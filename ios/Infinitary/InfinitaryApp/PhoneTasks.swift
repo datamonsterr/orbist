@@ -49,6 +49,7 @@ struct PhoneTasks: View {
     /// the panel's place, the Tasks tab kept away leaves them to the sidebar's list, which shows them.
     @Environment(\.phoneTasksTakesPoints) private var takesPoints
     @Environment(\.phonePushAsking) private var pushAsking
+    private var isCoordinator: Bool { session.homeSupportsWorkspace && !session.isSample }
     private var placed: PhoneTask? { inPlace ? selected : nil }
     @State private var kept = PhoneTasksKept()
 
@@ -177,16 +178,21 @@ struct PhoneTasks: View {
         // list has let go of it, so the view does too, as the Mac's panel does; otherwise it would keep the search open
         // and narrow again by itself if the row came back.
         .onChange(of: list.board != nil && tag != nil && list.tag == nil) { _, stale in if stale { tag = nil } }
-        .task(id: "\(query)|\(session.contact)") {
+        .onChange(of: session.mac.pin) { _, _ in asking = nil; swiped = nil; problem = nil }
+        .onChange(of: session.projectFocus) { _, _ in asking = nil; swiped = nil }
+        .task(id: "\(query)|\(session.contact)|\(session.projectFocus ?? "")") {
             earlier = []; problem = nil
-            let requested = query
-            guard !requested.isEmpty, session.contact == "in-reach" else { return }
-            guard requested.utf16.count <= 200 else { problem = PhoneMessages.phoneTasksSearchTooLong(); return }
-            do {
-                let found: [PhoneTask] = try await session.request(.search, args: [requested])
-                guard !Task.isCancelled, query == requested else { return }
-                earlier = found
-            } catch { if !Task.isCancelled { problem = error.localizedDescription } }
+            guard session.contact == "in-reach" else { return }
+            switch PhoneTaskList.searchInput(query) {
+            case .empty: return
+            case .tooLong: problem = PhoneMessages.phoneTasksSearchTooLong(); return
+            case .valid(let requested):
+                do {
+                    let found: [PhoneTask] = try await session.request(.search, args: [requested])
+                    guard !Task.isCancelled, PhoneTaskList.searchInput(query) == .valid(requested) else { return }
+                    earlier = found
+                } catch { if !Task.isCancelled { problem = error.localizedDescription } }
+            }
         }
         // INF-3764: Done opened or a search reads the closed rows the first board read left out. Only a list on screen
         // asks, and only it reads the board for it (INF-2764).
@@ -376,7 +382,7 @@ struct PhoneTasks: View {
         let ends = [list.projectName(of: task), task.place?.wordedWhere ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
         // What the Mac's row shows at rest. INF-2928 piece 3: a Backlog row's Start, which a swipe shows, says why under the
         // row when it cannot start. A pinned backlog task keeps it, as on the Mac (INF-3127).
-        let controls = PhoneRowMoves.rowControls(task, home: part.home(of: task))
+        let controls = PhoneRowMoves.rowControls(task, home: part.home(of: task), coordinator: isCoordinator)
         let start = controls.start
         let held = swiped == task.id ? start?.reason : nil
         let lane: PhoneRowMoves.Lane? = part.section == .earlier ? .earlier : PhoneRowMoves.lane(task)
@@ -458,7 +464,7 @@ struct PhoneTasks: View {
     /// cannot run, dim. A row the board has no menu for, Done and Dropped among them, still opens its record here, and
     /// pins or unpins as the Mac's row does.
     @ViewBuilder private func moves(_ task: PhoneTask, lane: PhoneRowMoves.Lane?, controls: PhoneRowMoves.Controls) -> some View {
-        ForEach(Array(PhoneRowMoves.longPress(task, lane: lane, controls: controls).enumerated()), id: \.offset) { _, item in
+        ForEach(Array(PhoneRowMoves.longPress(task, lane: lane, controls: controls, coordinator: isCoordinator).enumerated()), id: \.offset) { _, item in
             switch item {
             case .separator: Divider()
             case .entry(let entry):
@@ -490,6 +496,7 @@ struct PhoneTasks: View {
     /// The Mac's move (`boardMoveOf`): a refusal says why and writes nothing, an at-once move runs, and a move that asks
     /// asks once; a never-started Drop task asks in its record's words, from the effects the record lists now.
     private func perform(_ task: PhoneTask, from lane: PhoneRowMoves.Lane, to target: PhoneRowMoves.Target) {
+        if isCoordinator { return }
         switch PhoneRowMoves.move(task, from: lane, to: target) {
         case .none(let why), .refused(let why): say(why)
         case .now(let op, _, _): run(task, args: [task.id, op])
@@ -512,16 +519,21 @@ struct PhoneTasks: View {
     /// The ask's own button: Start through the start the record draws at the tap, any other move as the Mac sends it,
     /// with the review Drop task asked about.
     private func confirm(_ ask: RowAsk) {
-        if ask.op == "start-task" { start(ask.task, move: ask.op); return }
-        var args: [Any] = [ask.task.id, ask.op]
+        guard let current = session.board?.tasks.first(where: { $0.id == ask.task.id }) else {
+            say(PhoneRecord.recordActions(ask.task, coordinator: isCoordinator, canChange: session.canChange, removed: true).next.reason ?? PhoneMessages.phoneTaskChangeRefused())
+            return
+        }
+        if isCoordinator && !PhoneRowMoves.allowsCoordinatorRun(ask.op) { return }
+        if ask.op == "start-task" { start(current, move: ask.op); return }
+        var args: [Any] = [current.id, ask.op]
         if let review = ask.review { args.append(review) }
-        run(ask.task, args: args)
+        run(current, args: args)
     }
 
     /// INF-3127: Pin or Unpin, at once, as the Mac's board menu does; the row moves once the computer's board does, and a
     /// refusal says why.
     private func pin(_ task: PhoneTask) {
-        guard session.canChange else { return }
+        guard session.canChange, !isCoordinator else { return }
         Task {
             do {
                 let answer: PhoneAnswer = try await session.request(.pin, args: [task.id, task.pinnedAt == nil])
@@ -530,10 +542,42 @@ struct PhoneTasks: View {
         }
     }
 
+    private func authorizeCoordinatorListMove(taskID: String, op: String, fallback: PhoneTask) -> PhoneRecord.ActionState {
+        let boardLoaded = session.board != nil
+        let current = session.board?.tasks.first(where: { $0.id == taskID })
+        return PhoneRecord.authorizeAction(
+            .run(op),
+            boardTask: current,
+            boardLoaded: boardLoaded,
+            wasOnBoard: true,
+            detail: nil,
+            detailFailedMissing: false,
+            initial: fallback,
+            coordinator: true,
+            canChange: session.canChange
+        )
+    }
+
     /// A move the phone draws no intent for: the list moves the row once the computer's board does, and a refusal says why.
     private func run(_ task: PhoneTask, args: [Any]) {
         guard session.canChange else { return }
+        let op = (args.dropFirst().first as? String) ?? ""
+        if isCoordinator {
+            let auth = authorizeCoordinatorListMove(taskID: task.id, op: op, fallback: task)
+            guard auth.enabled else {
+                if let reason = auth.reason { say(reason) }
+                return
+            }
+        }
         Task {
+            guard session.canChange else { return }
+            if isCoordinator {
+                let auth = authorizeCoordinatorListMove(taskID: task.id, op: op, fallback: task)
+                guard auth.enabled else {
+                    if let reason = auth.reason { say(reason) }
+                    return
+                }
+            }
             do {
                 let answer: PhoneAnswer = try await session.request(.run, args: args)
                 if !answer.ok { say(answer.text ?? PhoneMessages.phoneTaskChangeRefused()) }
@@ -544,7 +588,24 @@ struct PhoneTasks: View {
     /// Start and Continue show the task starting at the tap; the session takes a refused one back and says why.
     private func start(_ task: PhoneTask, move: String) {
         guard session.canChange else { return }
-        Task { try? await session.change(.start(task: task.id, move: move), .run, args: [task.id, move]) }
+        if isCoordinator {
+            let auth = authorizeCoordinatorListMove(taskID: task.id, op: move, fallback: task)
+            guard auth.enabled else {
+                if let reason = auth.reason { say(reason) }
+                return
+            }
+        }
+        Task {
+            guard session.canChange else { return }
+            if isCoordinator {
+                let auth = authorizeCoordinatorListMove(taskID: task.id, op: move, fallback: task)
+                guard auth.enabled else {
+                    if let reason = auth.reason { say(reason) }
+                    return
+                }
+            }
+            try? await session.change(.start(task: task.id, move: move), .run, args: [task.id, move])
+        }
     }
 
     private func say(_ why: String) { session.changeNotice = PhoneChangeNotice(words: why) }
@@ -594,6 +655,28 @@ struct PhoneTasks: View {
     /// task's newest card on the stack, then its record.
     private func showCard(_ task: PhoneTask) {
         problem = nil
+        if isCoordinator {
+            let current = session.board?.tasks.first(where: { $0.id == task.id }) ?? task
+            let validIDs = Set(session.cards.filter {
+                $0.value["ended"] == .null && ($0.awaiting == nil || $0.sentBackAt != nil)
+            }.map(\.id))
+            let auth = PhoneRecord.authorizeAction(
+                .showCard,
+                boardTask: session.board?.tasks.first(where: { $0.id == task.id }),
+                boardLoaded: session.board != nil,
+                wasOnBoard: session.board?.tasks.contains(where: { $0.id == task.id }) ?? false,
+                detail: nil,
+                detailFailedMissing: false,
+                initial: current,
+                coordinator: true,
+                canChange: session.canChange,
+                validWaitingCardIDs: validIDs
+            )
+            if auth.enabled, let card = current.waitingCardId {
+                messageContext.restoring = card
+            } else { openRecord(current) }
+            return
+        }
         Task {
             do {
                 let answer: PhoneAnswer = try await session.request(.run, args: [task.id, "show-card"])

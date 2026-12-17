@@ -105,6 +105,18 @@ impl Store {
         records::read(&transaction, scope)
     }
 
+    pub fn records_with_prefix(
+        &self,
+        scope: Scope,
+        prefix: &str,
+    ) -> Result<Vec<Record>, StoreError> {
+        orbist_trace::skip!(
+            "Store::records_with_prefix is a storage helper and its caller records the resulting transition"
+        );
+        let transaction = self.database.begin_read().map_err(StoreError::database)?;
+        records::read_prefix(&transaction, scope, prefix)
+    }
+
     pub fn export(&self, scopes: &[Scope]) -> Result<Export, StoreError> {
         let transaction = self.database.begin_read().map_err(StoreError::database)?;
         let mut records = Vec::new();
@@ -207,5 +219,48 @@ mod tests {
         drop(store);
         Store::open(&path).unwrap();
         drop(inherited);
+    }
+
+    #[test]
+    fn records_with_prefix_filters_scope_and_preserves_unicode_order() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("orbist.redb");
+        let store = Store::open(&path).unwrap();
+        let keys = [
+            (Scope::Devices, "turn/a/0"),
+            (Scope::Log, "turn/a/1"),
+            (Scope::Engine, "task/1"),
+            (Scope::Engine, "turn/a/z"),
+            (Scope::Engine, "turn/a/\u{00e9}"),
+            (Scope::Engine, "turn/a/0"),
+            (Scope::Engine, "turn/a/\u{1f600}"),
+            (Scope::Engine, "turn/b/0"),
+        ];
+        let changes: Vec<Change> = keys
+            .into_iter()
+            .map(|(scope, key)| {
+                Change::Put(Record {
+                    scope,
+                    key: key.to_owned(),
+                    updated_at: 0,
+                    value: serde_json::json!(key),
+                })
+            })
+            .collect();
+        store.apply(&changes).unwrap();
+
+        let matched = store.records_with_prefix(Scope::Engine, "turn/a/").unwrap();
+        let matched_keys: Vec<&str> = matched.iter().map(|record| record.key.as_str()).collect();
+        assert_eq!(
+            matched_keys,
+            vec![
+                "turn/a/0",
+                "turn/a/z",
+                "turn/a/\u{00e9}",
+                "turn/a/\u{1f600}"
+            ]
+        );
+        assert_eq!(store.records(Scope::Engine).unwrap().len(), 6);
+        assert_eq!(store.records(Scope::Devices).unwrap().len(), 1);
     }
 }

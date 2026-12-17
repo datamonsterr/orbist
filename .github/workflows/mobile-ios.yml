@@ -9,8 +9,14 @@ on:
       - '!ios/Infinitary/InfinitaryApp/Fonts/Font-licenses.txt'
       - 'crates/mobile/Cargo.toml'
       - 'crates/mobile/src/**'
+      - 'crates/headless/Cargo.toml'
+      - 'crates/headless/src/phone/**'
+      - 'crates/protocol/Cargo.toml'
+      - 'crates/protocol/src/**'
       - 'rust-toolchain.toml'
       - 'scripts/test-ios-phone'
+      - 'scripts/test-ios-workspace'
+      - 'scripts/test-ios-coordinator'
       - 'scripts/build-phone-tailscale.sh'
       - '.github/workflows/mobile-ios.yml'
   push:
@@ -48,6 +54,16 @@ jobs:
         run: |
           xcodebuild -version
           scripts/test-ios-phone --all
+      - name: Test InfinitaryKit against private coordinator
+        if: github.event_name == 'pull_request'
+        env:
+          ORBIST_HEADLESS: ${{ runner.temp }}/host/debug/orbist-headless
+        run: |
+          cargo build --locked -p orbist-headless --target-dir "$RUNNER_TEMP/host"
+          scripts/test-ios-coordinator
+      - name: Test InfinitaryUI on iOS Simulator
+        if: github.event_name == 'pull_request'
+        run: scripts/test-ios-workspace
 
   device:
     if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository

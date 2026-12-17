@@ -1,0 +1,9 @@
+"taskControlDropUnsupported" = "Cet ordinateur ne prend pas en charge l’abandon des tâches.";
+"taskControlSteerRequiresWorking" = "L’orientation n’est disponible que pendant que l’équipier travaille.";
+"taskControlStopRequiresWorking" = "L’arrêt n’est disponible que pendant que l’équipier travaille.";
+"taskControlContinueUnavailable" = "Cette tâche ne peut pas être poursuivie pour le moment.";
+"taskControlMoveUnsupported" = "Cet hôte ne prend pas en charge le déplacement des tâches.";
+"taskControlPinUnsupported" = "Cet hôte ne prend pas en charge l’épinglage des tâches.";
+"taskControlShowCardUnavailable" = "Affichez cette carte depuis Accueil.";
+"taskControlReadOnly" = "Les modifications sont désactivées sur cette connexion.";
+"taskControlTaskRemoved" = "Cette tâche n’est plus sur le tableau.";

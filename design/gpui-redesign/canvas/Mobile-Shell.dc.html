@@ -1,0 +1,331 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mobile — Home, Filter, Scope &amp; Drafts</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+  @font-face{font-family:"Space Grotesk";src:url("../../../android/app/src/main/res/font/space_grotesk.ttf") format("truetype");font-weight:300 700;font-display:swap}
+  @font-face{font-family:"JetBrains Mono";src:url("../../../android/app/src/main/res/font/jetbrains_mono.ttf") format("truetype");font-weight:400 600;font-display:swap}
+  *{box-sizing:border-box}
+  x-dc{display:block}
+  helmet{display:none}
+  body{margin:0;background:#05070d;color:#e9eef8;font:14px/1.45 "Space Grotesk",system-ui,sans-serif}
+  .board{width:1400px;min-height:1360px;padding:40px 44px;background:#05070d}
+  .board-head{display:flex;align-items:baseline;justify-content:space-between;margin-bottom:28px;border-bottom:1px solid rgba(150,180,255,.16);padding-bottom:14px;gap:24px}
+  .board-head h1{margin:0;font:400 26px/1.2 "Space Grotesk",system-ui,sans-serif;letter-spacing:-.02em}
+  .board-head p{margin:4px 0 0;color:#98a4bd;font-size:13px}
+  .board-head code{font:400 11.5px "JetBrains Mono",ui-monospace,monospace;color:#7fdcff;white-space:nowrap}
+  .grid{display:flex;gap:32px;align-items:flex-start;flex-wrap:wrap}
+  .frame-col{display:flex;flex-direction:column;gap:10px}
+  .frame-label{font:500 11px/1.3 "JetBrains Mono",ui-monospace,monospace;letter-spacing:.08em;text-transform:uppercase;color:#7a86a0;max-width:360px}
+  .phone{
+    --bg:#05070d;--panel:#0a0e18;--surface:#0f1424;--raised:#161c30;
+    --ink:#e9eef8;--sec:#98a4bd;--muted:#7a86a0;
+    --line:rgba(150,180,255,.2);--line-s:rgba(150,180,255,.28);
+    --accent:#7fdcff;--accent-dim:rgba(127,220,255,.14);--on-accent:#05070d;
+    --warn:#ffa257;--danger:#ff6b52;
+    width:360px;height:760px;background:var(--bg);color:var(--ink);
+    border:1px solid var(--line-s);border-radius:30px;overflow:hidden;
+    display:flex;flex-direction:column;position:relative;
+    box-shadow:0 24px 48px -24px rgba(0,0,0,.65)
+  }
+  .phone.light{
+    --bg:#eef1f7;--panel:#f7f9fc;--surface:#ffffff;--raised:#e7ecf5;
+    --ink:#151b2b;--sec:#4d5a75;--muted:#6c7891;
+    --line:rgba(30,50,90,.18);--line-s:rgba(30,50,90,.28);
+    --accent:#0e8fd0;--accent-dim:rgba(14,143,208,.12);--on-accent:#ffffff;
+    --warn:#d97a1f;--danger:#cf4a2e;
+    box-shadow:0 18px 36px -18px rgba(20,30,60,.25)
+  }
+  .phone.landscape{width:640px;height:360px;border-radius:24px}
+  .statusbar{height:24px;padding:0 18px;display:flex;align-items:center;justify-content:space-between;font:500 11px "JetBrains Mono",ui-monospace,monospace;color:var(--sec);flex:0 0 auto}
+  .topbar{padding:6px 14px 8px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex:0 0 auto}
+  .circle-btn{width:44px;height:44px;border-radius:50%;border:1px solid var(--line);background:var(--panel);color:var(--ink);display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto}
+  .circle-btn.active{border-color:var(--accent);color:var(--accent);background:var(--accent-dim)}
+  .pill{height:50px;padding:3px;border-radius:999px;border:1px solid var(--line);background:var(--panel);display:inline-flex;align-items:center;gap:2px;flex:0 0 auto}
+  .pill-tab{min-width:48px;height:44px;border-radius:999px;display:inline-flex;align-items:center;justify-content:center;color:var(--sec)}
+  .pill-tab.active{background:var(--accent);color:var(--on-accent)}
+  .spacer-44{width:44px;height:44px;flex:0 0 auto}
+  .scope-line{padding:0 16px 8px;display:flex;align-items:center;justify-content:space-between;gap:8px;font:400 11.5px/1.3 "JetBrains Mono",ui-monospace,monospace;color:var(--sec);flex:0 0 auto}
+  .scope-line span{white-space:nowrap}
+  .scope-dot{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--accent);margin-right:6px;vertical-align:middle}
+  .stage{flex:1;padding:6px 14px;display:flex;flex-direction:column;gap:10px;min-height:0}
+  .card{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:14px;display:flex;flex-direction:column;gap:10px}
+  .card-head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}
+  .card-title{font:600 16px/1.25 "Space Grotesk",system-ui,sans-serif;margin:0}
+  .min-btn{min-width:44px;min-height:44px;margin:-10px -10px 0 0;display:inline-flex;align-items:center;justify-content:center;color:var(--sec)}
+  .chip-btn{min-height:44px;padding:6px 12px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--ink);font:500 12.5px "Space Grotesk",system-ui,sans-serif;width:fit-content;display:inline-flex;align-items:center}
+  .card-body{color:var(--sec);font-size:13.5px;line-height:1.45;margin:0}
+  .choices{display:flex;flex-direction:column;gap:8px;align-items:flex-end;margin-top:2px}
+  .choice{min-height:44px;padding:8px 14px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--ink);font:500 13.5px "Space Grotesk",system-ui,sans-serif;display:inline-flex;align-items:center}
+  .choice.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+  .inline-reply{min-height:48px;border-radius:999px;border:1px solid var(--line);background:var(--panel);padding:2px 2px 2px 14px;display:flex;align-items:center;justify-content:space-between;color:var(--muted);font-size:13px}
+  .send-circle{width:44px;height:44px;border-radius:50%;background:var(--raised);color:var(--sec);display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto}
+  .send-circle.ready{background:var(--accent);color:var(--on-accent)}
+  .pager{display:flex;align-items:center;justify-content:center;gap:12px;font:400 11.5px "JetBrains Mono",ui-monospace,monospace;color:var(--sec);padding:2px 0}
+  .badge{padding:2px 7px;border-radius:6px;background:var(--accent-dim);color:var(--accent);font:500 10.5px "JetBrains Mono",ui-monospace,monospace}
+  .composer-wrap{padding:6px 14px 14px;display:flex;flex-direction:column;gap:8px;background:var(--bg);flex:0 0 auto}
+  .photo-chips{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  .photo-chip{min-height:44px;padding:0 12px;border-radius:10px;border:1px solid var(--line);background:var(--surface);display:inline-flex;align-items:center;gap:8px;font:400 12px "JetBrains Mono",ui-monospace,monospace;color:var(--ink)}
+  .composer{min-height:52px;border-radius:26px;border:1px solid var(--line-s);background:var(--surface);padding:4px 4px;display:flex;align-items:center;gap:2px}
+  .comp-icon{width:44px;height:44px;display:inline-flex;align-items:center;justify-content:center;color:var(--sec);flex:0 0 auto;position:relative}
+  .comp-icon.accent{color:var(--accent)}
+  .comp-badge{position:absolute;top:4px;right:4px;min-width:17px;height:17px;padding:0 4px;border-radius:999px;background:var(--warn);color:#05070d;font:600 10px/17px "JetBrains Mono",ui-monospace,monospace;text-align:center}
+  .comp-text{flex:1;min-width:0;font-size:13.5px;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .comp-text.placeholder{color:var(--muted)}
+  .draft-note{padding:8px 12px;border-radius:12px;border:1px dashed var(--line-s);background:var(--panel);font:400 12px/1.4 "Space Grotesk",system-ui,sans-serif;color:var(--sec)}
+  .scrim{position:absolute;inset:0;background:rgba(5,7,13,.45);display:flex;flex-direction:column;justify-content:flex-end}
+  .sheet{background:var(--surface);border-top:1px solid var(--line-s);border-radius:20px 20px 0 0;padding:8px 16px 14px;display:flex;flex-direction:column;gap:8px}
+  .grab{width:36px;height:4px;border-radius:2px;background:var(--line-s);margin:0 auto}
+  .sheet-head{display:flex;align-items:center;justify-content:space-between}
+  .sheet-head h2{margin:0;font:600 16px "Space Grotesk",system-ui,sans-serif}
+  .done-btn{min-height:44px;padding:0 12px;display:inline-flex;align-items:center;color:var(--accent);font:500 14px "Space Grotesk",system-ui,sans-serif}
+  .section-lbl{font:500 10.5px "JetBrains Mono",ui-monospace,monospace;letter-spacing:.09em;text-transform:uppercase;color:var(--muted)}
+  .list-box{border:1px solid var(--line);border-radius:14px;background:var(--panel);overflow:hidden}
+  .list-row{min-height:48px;padding:8px 14px;display:flex;align-items:center;justify-content:space-between;gap:10px}
+  .list-row+.list-row{border-top:1px solid var(--line)}
+  .list-row strong{display:block;font:500 14px "Space Grotesk",system-ui,sans-serif}
+  .list-row small{display:block;font:400 11.5px "JetBrains Mono",ui-monospace,monospace;color:var(--muted);margin-top:2px}
+  .kb{height:124px;background:var(--panel);border-top:1px solid var(--line);padding:8px 14px;display:flex;flex-direction:column;justify-content:space-between;flex:0 0 auto}
+  .kb-row{display:flex;gap:6px;justify-content:center}
+  .key{flex:1;max-width:44px;height:30px;border-radius:6px;background:var(--raised);border:1px solid var(--line);display:flex;align-items:center;justify-content:center;font:400 12px "Space Grotesk",system-ui,sans-serif;color:var(--sec)}
+  svg.i{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+</style>
+</helmet>
+<body>
+<main class="board">
+  <header class="board-head">
+    <div>
+      <h1>Mobile — Home, Filter, Scope &amp; Drafts</h1>
+      <p>44pt/48dp targets, sliders filter glyph, pending badge on composer Conversation icon, All projects aggregate read (sends to Global), per-scope drafts, and 640×360 landscape.</p>
+    </div>
+    <code>360dp Dark · 360dp Light · 640×360 Landscape + Sheet</code>
+  </header>
+
+  <div class="grid">
+    <!-- Frame 1: 360dp Dark -->
+    <div class="frame-col">
+      <span class="frame-label">1 · 360dp Dark · Home (All projects aggregate + badge)</span>
+      <section class="phone" aria-label="Home screen dark">
+        <div class="statusbar"><span>14:32</span><span>Northstar · 5G</span></div>
+        <div class="topbar">
+          <div class="circle-btn" aria-label="Filter projects">
+            <svg class="i" viewBox="0 0 24 24"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="2.2" fill="var(--panel)"/><circle cx="15" cy="17" r="2.2" fill="var(--panel)"/></svg>
+          </div>
+          <div class="pill" role="tablist" aria-label="Workspace tabs">
+            <div class="pill-tab active" aria-label="Home"><svg class="i" viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg></div>
+            <div class="pill-tab" aria-label="Tasks"><svg class="i" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/></svg></div>
+            <div class="pill-tab" aria-label="Activity"><svg class="i" viewBox="0 0 24 24"><path d="M2 12h4l3-7 4 14 3-7h6"/></svg></div>
+          </div>
+          <div class="spacer-44"></div>
+        </div>
+        <div class="scope-line">
+          <span><span class="scope-dot"></span>Northstar · All projects</span>
+          <span>Connected 14:32</span>
+        </div>
+        <div class="stage">
+          <div class="card">
+            <div class="card-head">
+              <h2 class="card-title">Pick the photo for the garden club’s home page</h2>
+              <span class="min-btn" aria-label="Minimize card">—</span>
+            </div>
+            <div class="chip-btn">Point at · ORB-24 · Moonrise</div>
+            <p class="card-body">The crew made the home page with two photos. Which one should lead it?</p>
+            <div class="choices">
+              <div class="choice">Use the vegetable beds</div>
+              <div class="choice primary">Use the sunflowers</div>
+            </div>
+            <div class="inline-reply"><span>anything to add?</span><span class="send-circle">↑</span></div>
+          </div>
+          <div class="pager"><span>‹</span><span>1 of 2</span><span>›</span><span class="badge">2 NEW</span></div>
+        </div>
+        <div class="composer-wrap">
+          <div class="composer">
+            <span class="comp-icon accent" aria-label="Open Conversation · 2 pending"><svg class="i" viewBox="0 0 24 24"><path d="M4 5h12a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H9l-4 3v-3H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/></svg><span class="comp-badge">2</span></span>
+            <span class="comp-icon" aria-label="Attach photos"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.5"/><path d="m21 16-5-5-6 6-3-3-4 4"/></svg></span>
+            <span class="comp-text placeholder">Give your first mate a task</span>
+            <span class="send-circle">↑</span>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- Frame 2: 360dp Light + Visible Scoped Draft + A->B->A -->
+    <div class="frame-col">
+      <span class="frame-label">2 · 360dp Light · Moonrise Scoped Draft (A→B→A)</span>
+      <section class="phone light" aria-label="Home screen light with Moonrise draft">
+        <div class="statusbar"><span>14:33</span><span>Northstar · Wi-Fi</span></div>
+        <div class="topbar">
+          <div class="circle-btn active" aria-label="Filter projects: Moonrise">
+            <svg class="i" viewBox="0 0 24 24"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="2.2" fill="var(--panel)"/><circle cx="15" cy="17" r="2.2" fill="var(--panel)"/></svg>
+          </div>
+          <div class="pill">
+            <div class="pill-tab active"><svg class="i" viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg></div>
+            <div class="pill-tab"><svg class="i" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/></svg></div>
+            <div class="pill-tab"><svg class="i" viewBox="0 0 24 24"><path d="M2 12h4l3-7 4 14 3-7h6"/></svg></div>
+          </div>
+          <div class="spacer-44"></div>
+        </div>
+        <div class="scope-line">
+          <span><span class="scope-dot"></span>Northstar · Moonrise</span>
+          <span>Connected 14:32</span>
+        </div>
+        <div class="stage">
+          <div class="card">
+            <div class="card-head">
+              <h2 class="card-title">Choose the font weight for task headers</h2>
+              <span class="min-btn" aria-label="Minimize card">—</span>
+            </div>
+            <div class="chip-btn">Point at · ORB-27 · Moonrise</div>
+            <p class="card-body">Space Grotesk is loaded. Which weight should task titles use on light surfaces?</p>
+            <div class="choices">
+              <div class="choice">Regular 400</div>
+              <div class="choice primary">Medium 500</div>
+            </div>
+            <div class="inline-reply"><span>anything to add?</span><span class="send-circle">↑</span></div>
+          </div>
+          <div class="pager"><span>‹</span><span>2 of 2</span><span>›</span></div>
+        </div>
+        <div class="composer-wrap">
+          <div class="photo-chips">
+            <span class="photo-chip">IMG_0412.jpg · 420 KB ×</span>
+          </div>
+          <div class="composer">
+            <span class="comp-icon accent" aria-label="Open Conversation · 2 pending"><svg class="i" viewBox="0 0 24 24"><path d="M4 5h12a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H9l-4 3v-3H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/></svg><span class="comp-badge">2</span></span>
+            <span class="comp-icon"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.5"/><path d="m21 16-5-5-6 6-3-3-4 4"/></svg></span>
+            <span class="comp-text">Check header contrast in light mode</span>
+            <span class="send-circle ready">↑</span>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- Frame 3: 360dp Light + Filter Sheet -->
+    <div class="frame-col">
+      <span class="frame-label">3 · 360dp Light · Filter Sheet (Aggregate &amp; Capabilities)</span>
+      <section class="phone light" aria-label="Home screen light with filter sheet">
+        <div class="statusbar"><span>14:33</span><span>Northstar · Wi-Fi</span></div>
+        <div class="topbar">
+          <div class="circle-btn active" aria-label="Filter projects: Moonrise">
+            <svg class="i" viewBox="0 0 24 24"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="2.2" fill="var(--panel)"/><circle cx="15" cy="17" r="2.2" fill="var(--panel)"/></svg>
+          </div>
+          <div class="pill">
+            <div class="pill-tab active"><svg class="i" viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg></div>
+            <div class="pill-tab"><svg class="i" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/></svg></div>
+            <div class="pill-tab"><svg class="i" viewBox="0 0 24 24"><path d="M2 12h4l3-7 4 14 3-7h6"/></svg></div>
+          </div>
+          <div class="spacer-44"></div>
+        </div>
+        <div class="scope-line">
+          <span><span class="scope-dot"></span>Northstar · Moonrise</span>
+          <span>Connected 14:32</span>
+        </div>
+        <div class="scrim">
+          <div class="sheet" role="dialog" aria-modal="true" aria-label="Filter projects and home">
+            <div class="grab"></div>
+            <div class="sheet-head"><h2>Filter</h2><span class="done-btn">Done</span></div>
+            <div class="section-lbl">Project</div>
+            <div class="list-box">
+              <div class="list-row">
+                <div><strong>All projects</strong><small>2 waiting · 2 working · asks go to Global</small></div>
+              </div>
+              <div class="list-row">
+                <div><strong>Moonrise</strong><small>2 waiting · 1 working · draft saved</small></div>
+                <span style="color:var(--accent);font-weight:600">✓</span>
+              </div>
+              <div class="list-row">
+                <div><strong>Star chart</strong><small>0 waiting · 1 stopped</small></div>
+              </div>
+            </div>
+            <div class="section-lbl">Paired home</div>
+            <div class="list-box">
+              <div class="list-row">
+                <div><strong>Northstar</strong><small>Connected 14:32 · Tasks and queued asks</small></div>
+                <span style="color:var(--accent);font-weight:600">✓</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- Frame 4: Narrow Landscape 640x360 Keyboard Up + Badge + Draft -->
+    <div class="frame-col">
+      <span class="frame-label">4 · 640×360 Landscape · Keyboard Up + Pending Badge + Draft</span>
+      <section class="phone landscape" aria-label="Narrow landscape with keyboard and draft">
+        <div class="topbar" style="padding:6px 14px 4px">
+          <div class="circle-btn active" aria-label="Filter projects: Moonrise">
+            <svg class="i" viewBox="0 0 24 24"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="2.2" fill="var(--panel)"/><circle cx="15" cy="17" r="2.2" fill="var(--panel)"/></svg>
+          </div>
+          <div class="scope-line" style="padding:0;flex:1;justify-content:center"><span><span class="scope-dot"></span>Northstar · Moonrise · Connected 14:32</span></div>
+          <div class="pill">
+            <div class="pill-tab active"><svg class="i" viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg></div>
+            <div class="pill-tab"><svg class="i" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/></svg></div>
+            <div class="pill-tab"><svg class="i" viewBox="0 0 24 24"><path d="M2 12h4l3-7 4 14 3-7h6"/></svg></div>
+          </div>
+        </div>
+        <div class="composer-wrap" style="padding:6px 14px 8px;flex:1;justify-content:center">
+          <div class="photo-chips">
+            <span class="photo-chip">IMG_0412.jpg · 420 KB ×</span>
+            <span style="font:400 11.5px 'JetBrains Mono',ui-monospace,monospace;color:var(--sec)">Draft: Moonrise</span>
+          </div>
+          <div class="composer">
+            <span class="comp-icon accent" aria-label="Open Conversation · 2 pending"><svg class="i" viewBox="0 0 24 24"><path d="M4 5h12a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H9l-4 3v-3H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/></svg><span class="comp-badge">2</span></span>
+            <span class="comp-icon"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.5"/><path d="m21 16-5-5-6 6-3-3-4 4"/></svg></span>
+            <span class="comp-text">Check header contrast in light mode</span>
+            <span class="send-circle ready">↑</span>
+          </div>
+        </div>
+        <div class="kb" aria-hidden="true">
+          <div class="kb-row"><span class="key">Q</span><span class="key">W</span><span class="key">E</span><span class="key">R</span><span class="key">T</span><span class="key">Y</span><span class="key">U</span><span class="key">I</span><span class="key">O</span><span class="key">P</span></div>
+          <div class="kb-row"><span class="key">A</span><span class="key">S</span><span class="key">D</span><span class="key">F</span><span class="key">G</span><span class="key">H</span><span class="key">J</span><span class="key">K</span><span class="key">L</span></div>
+          <div class="kb-row"><span class="key" style="max-width:220px">space</span><span class="key" style="max-width:80px;color:var(--accent)">send</span></div>
+        </div>
+      </section>
+    </div>
+
+    <!-- Frame 5: Narrow Landscape 640x360 Filter Sheet -->
+    <div class="frame-col">
+      <span class="frame-label">5 · 640×360 Landscape · Filter Sheet (360px height)</span>
+      <section class="phone landscape light" aria-label="Narrow landscape filter sheet">
+        <div class="topbar" style="padding:6px 14px 4px">
+          <div class="circle-btn active"><svg class="i" viewBox="0 0 24 24"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="2.2" fill="var(--panel)"/><circle cx="15" cy="17" r="2.2" fill="var(--panel)"/></svg></div>
+          <div class="scope-line" style="padding:0;flex:1;justify-content:center"><span><span class="scope-dot"></span>Northstar · Moonrise · Connected 14:32</span></div>
+          <div class="pill">
+            <div class="pill-tab active"><svg class="i" viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg></div>
+            <div class="pill-tab"><svg class="i" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/></svg></div>
+            <div class="pill-tab"><svg class="i" viewBox="0 0 24 24"><path d="M2 12h4l3-7 4 14 3-7h6"/></svg></div>
+          </div>
+        </div>
+        <div class="scrim">
+          <div class="sheet" role="dialog" aria-modal="true" aria-label="Filter projects in landscape" style="padding:6px 16px 10px;gap:6px">
+            <div class="grab"></div>
+            <div class="sheet-head"><h2>Filter · Moonrise</h2><span class="done-btn">Done</span></div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+              <div class="list-box">
+                <div class="list-row"><div><strong>All projects</strong><small>2 waiting · asks go to Global</small></div></div>
+                <div class="list-row"><div><strong>Moonrise</strong><small>2 waiting · draft saved</small></div><span style="color:var(--accent);font-weight:600">✓</span></div>
+                <div class="list-row"><div><strong>Star chart</strong><small>1 stopped</small></div></div>
+              </div>
+              <div class="list-box" style="align-self:start">
+                <div class="list-row"><div><strong>Northstar</strong><small>Connected 14:32</small></div><span style="color:var(--accent);font-weight:600">✓</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+</main>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1400,"height":1430}}'>
+class Component extends DCLogic { renderVals() { return {}; } }
+</script>
+</body>
+</html>

@@ -1,6 +1,6 @@
 import Foundation
 
-public struct PhoneLastTurn: Decodable, Sendable {
+public struct PhoneLastTurn: Decodable, Sendable, Equatable {
     public let you: String
     public let reply: Reply?
     /// INF-1771: the round before the newest, absent from an older Mac and null before a second message.
@@ -15,7 +15,7 @@ public struct PhoneLastTurn: Decodable, Sendable {
     /// With `files`: what the captain typed, without the previews `you` holds for the first mate (`sent-files`).
     public internal(set) var words: String? = nil
     public internal(set) var files: [PhoneSentFile]? = nil
-    public struct Reply: Decodable, Sendable {
+    public struct Reply: Decodable, Sendable, Equatable {
         public let text: String
         public let problem: Bool?
         /// INF-1517: `completed` lets the line fade after its reading time; anything else stays (docs/composer.md).
@@ -38,7 +38,7 @@ public struct PhoneLastTurn: Decodable, Sendable {
 }
 
 /// One round of the last turn: a message of the captain's and the reply line kept beside it.
-public struct PhoneLastRound: Decodable, Sendable {
+public struct PhoneLastRound: Decodable, Sendable, Equatable {
     public let you: String
     public let reply: PhoneLastTurn.Reply?
     public internal(set) var askId: String? = nil

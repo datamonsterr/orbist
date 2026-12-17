@@ -1,0 +1,9 @@
+"taskControlDropUnsupported" = "هذا الكمبيوتر لا يدعم إسقاط المهام.";
+"taskControlSteerRequiresWorking" = "الإرشاد متاح فقط أثناء عمل فرد الطاقم.";
+"taskControlStopRequiresWorking" = "الإيقاف متاح فقط أثناء عمل فرد الطاقم.";
+"taskControlContinueUnavailable" = "لا يمكن متابعة هذه المهمة الآن.";
+"taskControlMoveUnsupported" = "هذا المضيف لا يدعم نقل المهام.";
+"taskControlPinUnsupported" = "هذا المضيف لا يدعم تثبيت المهام.";
+"taskControlShowCardUnavailable" = "اعرض هذه البطاقة من الرئيسية.";
+"taskControlReadOnly" = "التغييرات متوقفة على هذا الاتصال.";
+"taskControlTaskRemoved" = "لم تعد هذه المهمة على اللوحة.";

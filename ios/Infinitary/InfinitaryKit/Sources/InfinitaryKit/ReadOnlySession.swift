@@ -22,18 +22,18 @@ import Observation
     public private(set) var board: PhoneBoard? {
         // The board's first read, or a project losing its pill, can move the focus the conversation reads for, which
         // `settleHome` works out first.
-        didSet { settleHome(); readStripForFocus() }
+        didSet { settleHome(); if !suppressFocusRead { readStripForFocus() } }
     }
     /// INF-2820 piece 2, the captain's "Its own, saved on the phone for each computer": the project last picked in the
     /// Filter sheet for this computer, kept on the phone by its pin; `projectFocus` is the one that holds.
     public var savedProjectFocus: String? {
         didSet {
-            PhoneProjectFocus.save(savedProjectFocus, computer: mac.pin)
+            if !isSample { PhoneProjectFocus.save(savedProjectFocus, computer: mac.pin) }
             // A card pointed at stays on Home only until the focus changes (INF-2820 piece 3), so a return to the
             // earlier project holds it again.
             if savedProjectFocus != oldValue { letThrough = PhoneProjectFocus.LetThrough() }
             settleHome()
-            readStripForFocus()
+            if !suppressFocusRead { readStripForFocus() }
         }
     }
     /// The held cards the captain pointed at under the focus that holds now (`pointAt`).
@@ -45,11 +45,31 @@ import Observation
     /// The project the conversation's reads ask for (docs/project-focus.md): the focus that holds, once the board is
     /// read. Before then the saved focus may name a project that lost its pill, and as Home holds nothing back until
     /// the board is read, the conversation shows every project too.
-    public var conversationFocus: String? { board == nil ? nil : projectFocus }
-    /// The projects the Filter sheet offers; none before the board is read.
-    public var projectPills: PhoneProjectFocus.Pills { homeReadings.projectPills }
+    /// Offline after a restart (when cached projects are restored before the board arrives), keep the saved focus if valid.
+    public var conversationFocus: String? {
+        if board != nil { return projectFocus }
+        guard !isSample, !offlineCachedProjects.isEmpty, let focus = projectFocus else { return nil }
+        if focus == "global" || offlineCachedProjects.contains(where: { $0.id == focus }) { return focus }
+        return nil
+    }
+    /// The projects the Filter sheet offers; falls back to encrypted offline-cached projects until the board arrives.
+    public var projectPills: PhoneProjectFocus.Pills {
+        if syncedBoard != nil { return homeReadings.projectPills }
+        guard !isSample, !offlineCachedProjects.isEmpty else { return homeReadings.projectPills }
+        return PhoneProjectFocus.Pills(
+            projects: offlineCachedProjects.map {
+                PhoneProjectFocus.Pill(id: $0.id, key: $0.key, name: $0.name, waiting: 0, working: 0, idle: 0)
+            },
+            waiting: 0,
+            working: 0,
+            idle: 0
+        )
+    }
     /// Whether the bar offers Filter, apart from the pills' counts, which change far more often.
-    public var projectFilterShown: Bool { homeReadings.projectFilterShown }
+    public var projectFilterShown: Bool {
+        if syncedBoard != nil { return homeReadings.projectFilterShown }
+        return projectPills.shown
+    }
     public private(set) var lastTurn: PhoneLastTurn?
     public private(set) var firstRun: PhoneFirstRun?
     /// INF-6366: the conversation's newest rounds for the strip, nil before the first read and while the computer
@@ -167,7 +187,8 @@ import Observation
     }
 
     private func settleHome() {
-        homeReadings.settle(board: board, open: openStack, cards: cards + pastCards, saved: savedProjectFocus, letThrough: letThrough)
+        homeReadings.settle(board: board, open: openStack, cards: cards + pastCards, saved: savedProjectFocus,
+                            letThrough: letThrough, includeEmpty: homeSupportsWorkspace)
     }
 
     /// The task `id` a card is about (`PhoneHomeReadings.cardTask`).
@@ -267,7 +288,26 @@ import Observation
     /// The computer takes a sign-in's return from this phone (`sign-in-return`), said in its welcome or folded into major 16.
     public private(set) var homeTakesSignInReturn = false
     /// INF-4794: the computer takes this phone's push registration (`phone-push`), said in its welcome.
+    /// The computer's welcome lists `phone-push` (`docs/phone-push.md`).
     public private(set) var homeTakesPushes = false
+    /// The computer's welcome lists `orbist-workspace-v1`.
+    public private(set) var homeSupportsWorkspace = false
+    /// The computer's welcome lists `orbist-keyed-asks-v1`.
+    public private(set) var homeSupportsKeyedAsks = false
+    /// Opaque pairing identifier from an authenticated coordinator welcome.
+    public private(set) var orbistPairingId: String?
+    /// True once the current authenticated socket has received a fresh board (or settled replay with a board).
+    public private(set) var boardFreshOnSocket = false
+    /// Projects cached by the encrypted outbox for offline scope display before a board arrives.
+    @ObservationIgnored private var offlineCachedProjects: [PhoneOutboxProject] = []
+    /// D2 outbox integration hooks.
+    @ObservationIgnored public var onOutboxGrant: (@MainActor (_ grant: PhoneOutboxGrant, _ boardFresh: Bool) -> Void)?
+    @ObservationIgnored public var onOutboxDisconnected: (@MainActor () -> Void)?
+    @ObservationIgnored public var onOutboxIdentityChanged: (@MainActor () -> Void)?
+    /// The pinned phone identity's SHA-256 SPKI pin, nil for sample.
+    public var phonePin: String? { phone.flatMap { PhoneIdentity.pin(of: $0.certificate) } }
+    /// In-memory conversation history cache, isolated per scope for this session.
+    public private(set) var conversationCache = PhoneConversationCache()
     /// The computer's welcome lists `phone-push-withdraw` (docs/phone-push.md, "Withdrawals").
     public private(set) var homeTakesWithdrawals = false
     /// The computer takes this phone's own Tailscale (`phone-tailscale`), said in its welcome (docs/ios.md, "Tailscale
@@ -322,6 +362,9 @@ import Observation
     /// Whether this is the sample rather than a joined computer.
     public var isSample: Bool { sampleHome != nil }
     @ObservationIgnored private var loop: Task<Void, Never>?
+    #if os(macOS) && DEBUG
+    @ObservationIgnored var testSocketProvider: (@MainActor () -> (any PhoneSocket)?)?
+    #endif
     @ObservationIgnored private var socket: (any PhoneSocket)?
     @ObservationIgnored private var transport: PinnedTransport?
     /// The address the current connection was dialed at: the route it reached once it turns In reach.
@@ -330,7 +373,14 @@ import Observation
     @ObservationIgnored private var epoch: String?
     @ObservationIgnored private var sequence = 0
     @ObservationIgnored private var nextID = 0
+    private enum PendingScope: Equatable {
+        case aggregate
+        case project(String)
+        init(_ focus: String?) { self = focus.map(Self.project) ?? .aggregate }
+    }
     @ObservationIgnored private var pending: [Int: String] = [:]
+    @ObservationIgnored private var pendingScopes: [Int: PendingScope] = [:]
+    @ObservationIgnored private var suppressFocusRead = false
     @ObservationIgnored private var dirty = Set<String>()
     @ObservationIgnored private var ready = Set<String>()
     @ObservationIgnored private var discoveries: [String] = []
@@ -403,6 +453,18 @@ import Observation
 
     private func invoke(_ channel: String, changes: Bool, args: [Any], waits: Bool = true) async throws -> Data {
         guard !Task.isCancelled, contact == "in-reach", let socket, !removed else { throw PhoneError.unavailable }
+        let argFocus = (args.first as? [String: Any]).flatMap {
+            ($0["focusedProjectId"] as? String) ?? ($0["projectId"] as? String)
+        }
+        if PhoneWorkspaceEventPolicy.shouldDeferPreBoardAsk(
+            homeSupportsWorkspace: homeSupportsWorkspace,
+            boardLoaded: syncedBoard != nil,
+            savedProjectFocus: savedProjectFocus,
+            channel: channel,
+            focusedOrProjectId: argFocus
+        ) {
+            throw PhoneError.unavailable
+        }
         if changes, let reason = changeRefusal, !(messagesWhileReading && Self.plainWords(channel, args)),
            !(homeUpdates && Self.homeUpdateAsk(channel, args)) {
             throw PhoneError.refused(reason)
@@ -591,17 +653,24 @@ import Observation
     /// Reads the strip's rounds again; asks made while a read is out are owed one read after it.
     private func readStrip() {
         guard conversationReadable, contact == "in-reach" else { return }
+        guard !PhoneWorkspaceEventPolicy.shouldDeferScopedRead(
+            homeSupportsWorkspace: homeSupportsWorkspace, boardLoaded: board != nil,
+            savedProjectFocus: savedProjectFocus, channel: PhoneRequest.lastTurn.rawValue
+        ) else { return }
         guard stripReading == nil else { stripOwed = true; return }
         let current = generation
         let turn = lastTurn
         let focus = conversationFocus
+        let pairingId = orbistPairingId
+        let sceneGen = sceneGeneration
         stripReading = Task { [weak self] in
             guard let self else { return }
             do {
                 let page = try await self.readConversation(limit: PhoneConversation.roundsAtRest, projectId: focus).rounds
                 // A page read across a message sent meanwhile cannot say which messages it holds, and one read for a
                 // focus since left is about another project; the turn's or the focus's change owes a read after it.
-                if current == self.generation, PhoneConversation.sentSince(turn, self.lastTurn) == 0,
+                if current == self.generation, !self.removed, pairingId == self.orbistPairingId,
+                   sceneGen == self.sceneGeneration, PhoneConversation.sentSince(turn, self.lastTurn) == 0,
                    focus == self.conversationFocus {
                     self.stripReadAt = self.lastTurn
                     self.stripFocus = focus
@@ -615,9 +684,123 @@ import Observation
         }
     }
 
+    private func clearScopedConversationState() {
+        stripPage = nil; stripReadAt = nil; stripFocus = conversationFocus
+        syncedTurn = nil; firstmateBusy = false; firstmateObserved = false
+        let dropChannels: Set<String> = [PhoneRequest.lastTurn.rawValue, PhoneRequest.conversationState.rawValue]
+        for id in pending.filter({ dropChannels.contains($0.value) }).map(\.key) {
+            pending.removeValue(forKey: id)
+            pendingScopes.removeValue(forKey: id)
+            waitingSince.removeValue(forKey: id)
+        }
+        dirty.subtract(dropChannels)
+    }
+
     /// The strip's rounds again once the focus moved off the one they were read for.
     private func readStripForFocus() {
-        if conversationFocus != stripFocus { readStrip() }
+        if conversationFocus != stripFocus {
+            if homeSupportsWorkspace {
+                clearScopedConversationState()
+                lastTurn = PhoneIntentFold.lastTurn(nil, ledger.intents, scope: conversationFocus, scoped: true)
+                readTurn()
+                readConversationState()
+            }
+            readStrip()
+        }
+    }
+
+    private func reconcileProjectFocusWithBoard(_ board: PhoneBoard, on socket: any PhoneSocket, forceRefresh: Bool = false) async throws {
+        guard homeSupportsWorkspace else { return }
+        let currentSaved = savedProjectFocus
+        let reconciled = PhoneProjectFocus.held(currentSaved, board: board, includeEmpty: true)
+        let focusCleared = currentSaved != nil && reconciled == nil
+        if focusCleared {
+            suppressFocusRead = true
+            savedProjectFocus = nil
+            suppressFocusRead = false
+            clearScopedConversationState()
+            refold()
+        }
+        if focusCleared || forceRefresh || (!ready.contains(PhoneRequest.lastTurn.rawValue) && !pending.values.contains(PhoneRequest.lastTurn.rawValue)) {
+            try await refresh(PhoneRequest.lastTurn.rawValue, on: socket)
+        }
+        if sceneObservations && (focusCleared || forceRefresh || (!ready.contains(PhoneRequest.conversationState.rawValue) && !pending.values.contains(PhoneRequest.conversationState.rawValue))) {
+            try await refresh(PhoneRequest.conversationState.rawValue, on: socket)
+        }
+        if focusCleared || (stripPage == nil && stripReading == nil) {
+            readStrip()
+        }
+    }
+
+    public func cachedConversation(for scope: String?) -> PhoneConversationCache.Entry? {
+        conversationCache.entry(for: scope)
+    }
+
+    public func cacheConversation(_ entry: PhoneConversationCache.Entry, for scope: String?) {
+        conversationCache.store(entry, for: scope)
+    }
+
+    public func clearConversationCache() {
+        conversationCache.clear()
+    }
+
+    public func setOfflineCachedProjects(_ projects: [PhoneOutboxProject]) {
+        guard !isSample else { return }
+        offlineCachedProjects = projects
+    }
+
+    public func clearOfflineCachedProjects() {
+        offlineCachedProjects = []
+    }
+
+    /// Sends one keyed offline ask over `inf:converse`, omitting absent focus (`nil` or `"global"`).
+    /// Fails with `PhoneError.unconfirmed` if the socket or pairing changes mid-flight or the reply is malformed.
+    public func sendKeyedAsk(text: String, focusedProjectId: String?, key: String) async throws -> PhoneAnswer {
+        let sendSocket = socket
+        let sendGeneration = generation
+        let sendPairingId = orbistPairingId
+        var payload: [String: Any] = [
+            "text": text,
+            "key": key,
+        ]
+        if let focusedProjectId, !focusedProjectId.isEmpty, focusedProjectId != "global" {
+            payload["focusedProjectId"] = focusedProjectId
+        }
+        let answer: PhoneAnswer = try await request(.converse, args: [payload], as: PhoneAnswer.self)
+        guard socket === sendSocket, generation == sendGeneration, !removed, orbistPairingId == sendPairingId else {
+            throw PhoneError.unconfirmed
+        }
+        return answer
+    }
+
+    /// Refreshes conversation and board state after a queued ask is confirmed delivered.
+    public func refreshAfterQueuedDelivery() {
+        noteUsage(.messageSent)
+        readTurn()
+        readConversationState()
+        readStrip()
+        guard contact == "in-reach", let socket else { return }
+        Task { [weak self, weak socket] in
+            guard let self, let socket, self.socket === socket else { return }
+            try? await self.refresh(PhoneRequest.board.rawValue, on: socket)
+        }
+    }
+
+    private func buildOutboxGrant(capabilities: Set<String>) -> PhoneOutboxGrant? {
+        guard !isSample, !removed,
+              let phonePin,
+              let identity = PhoneOutboxIdentity(hostPin: mac.pin, phonePin: phonePin) else { return nil }
+        let projects: [PhoneOutboxProject] = (syncedBoard?.projects ?? [])
+            .filter { $0.archived != true }
+            .compactMap { PhoneOutboxProject(id: $0.id, key: $0.key ?? "", name: $0.name) }
+        return PhoneOutboxGrant(
+            identity: identity,
+            pairingID: orbistPairingId ?? "",
+            fullAccess: access == "full",
+            capabilities: capabilities,
+            projects: projects,
+            contactAtMs: Int64(Date().timeIntervalSince1970 * 1000)
+        )
     }
 
     public func readPast(_ id: String) async throws {
@@ -800,7 +983,7 @@ import Observation
     /// the last turn the computer sends next. A refusal takes the mark back with the phone's words for it.
     public func takeBack(ask: String) async {
         guard canTakeBack else { return }
-        let id = begin(.takeBack(ask: ask), nil)
+        let id = begin(.takeBack(ask: ask), nil, scope: conversationFocus)
         do {
             let result: PhoneTakeBackResult = try await request(.takeBack, args: [["askId": ask]])
             guard result.holds else { refuse(id, PhoneMessages.refuseNoMessageToRevert()); return }
@@ -813,7 +996,7 @@ import Observation
     /// keeps this one, so the strip shows both at the tap, and a refusal takes both back.
     public func replace(_ ask: String, with send: PhoneIntent.Kind, args: [Any],
                         restore: (@MainActor () -> Void)? = nil) async throws {
-        let mark = begin(.takeBack(ask: ask), nil)
+        let mark = begin(.takeBack(ask: ask), nil, scope: conversationFocus)
         do {
             try await change(send, .converse, args: args, restore: restore)
             accept(mark)
@@ -837,8 +1020,13 @@ import Observation
     /// How long an accepted change may wait for the snapshot that shows it.
     static let acceptedWait: Duration = .seconds(15)
 
-    private func begin(_ kind: PhoneIntent.Kind, _ restore: (@MainActor () -> Void)?) -> Int {
-        let id = ledger.add(kind)
+    private func begin(_ kind: PhoneIntent.Kind, _ restore: (@MainActor () -> Void)?, scope: String? = nil) -> Int {
+        let resolvedScope: String?
+        switch kind {
+        case .send, .takeBack: resolvedScope = scope ?? conversationFocus
+        default: resolvedScope = scope
+        }
+        let id = ledger.add(kind, scope: resolvedScope)
         if let restore { restorers[id] = restore }
         changeNotice = nil
         if let place = ledger.intent(id)?.place { takenBack[place] = nil }
@@ -907,7 +1095,7 @@ import Observation
         case .cards: cards = PhoneIntentFold.cards(syncedCards, ledger.intents)
         case .thread: threads = PhoneIntentFold.threads(syncedThreads, ledger.intents)
         case .board: board = PhoneIntentFold.board(syncedBoard, ledger.intents)
-        case .turn: lastTurn = PhoneIntentFold.lastTurn(syncedTurn, ledger.intents)
+        case .turn: lastTurn = PhoneIntentFold.lastTurn(syncedTurn, ledger.intents, scope: conversationFocus, scoped: homeSupportsWorkspace)
         case .task, .crew: break
         }
     }
@@ -932,7 +1120,23 @@ import Observation
             for id in departed { Task { try? await self.readPast(id) } }
             observeCards(syncedCards)
         }
-        refold(); readStrip()
+        var focusCleared = false
+        if homeSupportsWorkspace, let board = syncedBoard, let currentSaved = savedProjectFocus,
+           PhoneProjectFocus.held(currentSaved, board: board, includeEmpty: true) == nil {
+            suppressFocusRead = true
+            savedProjectFocus = nil
+            suppressFocusRead = false
+            clearScopedConversationState()
+            focusCleared = true
+        }
+        suppressFocusRead = true
+        refold()
+        suppressFocusRead = false
+        if focusCleared {
+            readTurn()
+            readConversationState()
+        }
+        readStrip()
         if fold.work { workRevision += 1 }
         if let busy = fold.busy { firstmateBusy = busy; firstmateObserved = true }
         if let computers = fold.computers { self.computers = computers }
@@ -943,12 +1147,19 @@ import Observation
         cards = PhoneIntentFold.cards(syncedCards, ledger.intents)
         threads = PhoneIntentFold.threads(syncedThreads, ledger.intents)
         board = PhoneIntentFold.board(syncedBoard, ledger.intents)
-        lastTurn = PhoneIntentFold.lastTurn(syncedTurn, ledger.intents)
+        lastTurn = PhoneIntentFold.lastTurn(syncedTurn, ledger.intents, scope: conversationFocus, scoped: homeSupportsWorkspace)
     }
 
     public convenience init(mac: JoinedMac, phone: PhoneIdentity) {
         self.init(mac: mac, phone: phone, sampleHome: nil)
     }
+
+    #if os(macOS) && DEBUG
+    convenience init(mac: JoinedMac, phone: PhoneIdentity?, testSocketProvider: (@MainActor () -> (any PhoneSocket)?)?) {
+        self.init(mac: mac, phone: phone, sampleHome: nil)
+        self.testSocketProvider = testSocketProvider
+    }
+    #endif
 
     /// The sample: every read and change goes to a home on this phone, so the app's own views draw it and nothing
     /// leaves the phone.
@@ -960,7 +1171,7 @@ import Observation
     private init(mac: JoinedMac, phone: PhoneIdentity?, sampleHome: PhoneSampleHome?) {
         self.mac = mac; self.phone = phone; self.sampleHome = sampleHome
         ownThemes = PhoneOwnThemes.saved()[mac.pin] ?? []
-        savedProjectFocus = PhoneProjectFocus.saved(computer: mac.pin)
+        savedProjectFocus = sampleHome == nil ? PhoneProjectFocus.saved(computer: mac.pin) : nil
         cardDrafts = PhoneCardDrafts(
             send: { [weak self] cardID, change in
                 guard let self else { throw PhoneError.unavailable }
@@ -1160,6 +1371,7 @@ import Observation
         replacing?.cancel(); replacing = nil; doubted = nil
         replacement?.transport?.close(); replacement = nil
         finishLeave(PhoneError.unavailable)
+        pending.removeAll(); pendingScopes.removeAll(); waitingSince.removeAll(); dirty.removeAll()
         failCalls(); notice = nil; access = "read"; firstmateBusy = false; firstmateObserved = false; firstmateFolding = false
         socket?.cancel(with: .goingAway, reason: nil); socket = nil; serving = nil; servingOverTailscale = false
         transport?.close(); transport = nil
@@ -1261,8 +1473,9 @@ import Observation
         var attempt = 0
         while alive(current) {
             failCalls()
-            pending.removeAll(); waitingSince.removeAll(); dirty.removeAll(); ready.removeAll()
+            pending.removeAll(); pendingScopes.removeAll(); waitingSince.removeAll(); dirty.removeAll(); ready.removeAll()
             catchingUp = nil
+            boardFreshOnSocket = false
             access = "read"; firstmateBusy = false; firstmateObserved = false; firstmateFolding = false
             // Out of reach stays while later rounds try again on their own; a reopen says it is reaching.
             if attempt == 0 || woken { contact = "reaching" }
@@ -1270,6 +1483,9 @@ import Observation
             // A replacement that opened while its doubted connection was cut is served without dialing again.
             var dialed = replacement; replacement = nil
             if dialed == nil, let sampleHome { dialed = Dialed(address: sampleHome.address, transport: nil, socket: sampleHome.connect(), overTailscale: false) }
+            #if os(macOS) && DEBUG
+            if dialed == nil, let testSocket = testSocketProvider?() { dialed = Dialed(address: "test", transport: nil, socket: testSocket, overTailscale: false) }
+            #endif
             if dialed == nil { dialed = await dial(PhoneAddresses.preferred(mac.addresses + discoveries), generation: current) }
             guard alive(current) else { dialed?.transport?.close(); return }
             if let dialed, await serve(dialed, generation: current) {
@@ -1394,6 +1610,8 @@ import Observation
         failCalls(); firstmateBusy = false; firstmateObserved = false; firstmateFolding = false
         transport?.close()
         guard current == generation else { return reached }
+        boardFreshOnSocket = false
+        onOutboxDisconnected?()
         self.socket = nil; self.transport = nil; serving = nil; servingOverTailscale = false; checking = nil
         if doubted === socket { doubted = nil; replacing?.cancel(); replacing = nil }
         return reached
@@ -1414,9 +1632,15 @@ import Observation
             else { throw PhoneError.invalidReply }
             // A home a move left behind is never this phone's home again: it waits for the new one.
             let homeNumber = PhoneHomeMove.number(inWelcome: frame)
-            guard PhoneHomeMove.accepts(welcome: homeNumber, known: mac.homeNumber) else { throw PhoneError.wrongMac }
+            guard PhoneHomeMove.accepts(welcome: homeNumber, known: mac.homeNumber) else {
+                onOutboxIdentityChanged?()
+                throw PhoneError.wrongMac
+            }
             // INF-4207 piece 9: a second first mate that says the same number after another takeover is refused too.
-            guard !PhoneTakeOver.secondHome(frame, mac: mac) else { throw PhoneError.wrongMac }
+            guard !PhoneTakeOver.secondHome(frame, mac: mac) else {
+                onOutboxIdentityChanged?()
+                throw PhoneError.wrongMac
+            }
             hear(); framed = .now
             if let welcomed = PhoneTakeOver.welcomed(mac, frame: frame) { mac = welcomed; onMacChanged?(mac) }
             if let kept = PhoneHomeMove.kept(mac, welcome: homeNumber) { mac = kept; onMacChanged?(mac) }
@@ -1468,6 +1692,18 @@ import Observation
             if !homeGroupsCrew { crewGrouping = "computer" }
             homeWorksOutOwnThemes = homeChanges.contains(PhoneContract.ownThemesWorked)
             homeTakesPushes = homeChanges.contains(PhoneContract.phonePush)
+            let workspace = PhoneWorkspaceWelcome.read(from: frame)
+            let previousPairingId = orbistPairingId
+            homeSupportsWorkspace = workspace.hasOrbistWorkspace
+            homeSupportsKeyedAsks = workspace.hasOrbistKeyedAsks
+            orbistPairingId = workspace.orbistPairingId
+            boardFreshOnSocket = false
+            if let previousPairingId, previousPairingId != workspace.orbistPairingId {
+                conversationCache.clear()
+            }
+            if let grant = buildOutboxGrant(capabilities: Set(homeChanges)) {
+                onOutboxGrant?(grant, false)
+            }
             homeTakesWithdrawals = homeChanges.contains(PhoneContract.phonePushWithdraw)
             homeTakesPhoneTailscale = homeChanges.contains(PhoneContract.phoneTailscale)
             homeKeepsGivenAddresses = homeChanges.contains(PhoneContract.homeAddedAddresses)
@@ -1497,6 +1733,10 @@ import Observation
                 ready.formUnion(initialReads); markReady(PhoneContract.cards)
                 for channel in again.sorted() {
                     guard self.socket === socket, !Task.isCancelled else { return }
+                    if PhoneWorkspaceEventPolicy.shouldDeferScopedRead(
+                        homeSupportsWorkspace: homeSupportsWorkspace, boardLoaded: syncedBoard != nil,
+                        savedProjectFocus: savedProjectFocus, channel: channel
+                    ) { continue }
                     try await refresh(channel, on: socket)
                 }
                 return
@@ -1504,6 +1744,10 @@ import Observation
             catchingUp = named ? "reload" : nil
             for channel in initialReads {
                 guard self.socket === socket, !Task.isCancelled else { return }
+                if PhoneWorkspaceEventPolicy.shouldDeferScopedRead(
+                    homeSupportsWorkspace: homeSupportsWorkspace, boardLoaded: syncedBoard != nil,
+                    savedProjectFocus: savedProjectFocus, channel: channel
+                ) { continue }
                 try await refresh(channel, on: socket)
             }
         case "push":
@@ -1539,10 +1783,16 @@ import Observation
                 held?.deltas = []; held?.boardSeq = syncedBoard!.seq; held?.work = true
                 saw(.board(syncedBoard!), replayed: true, show: false)
             } else if frame["channel"] as? String == "inf:tasks", frame["payload"] != nil {
-                syncedBoard = try decoded.board()
-                saw(.board(syncedBoard!), replayed: replayed)
+                let nextBoard = try decoded.board()
+                syncedBoard = nextBoard
+                suppressFocusRead = true
+                saw(.board(nextBoard), replayed: replayed)
+                suppressFocusRead = false
                 if !replayed { supersede(PhoneRequest.board.rawValue) }
                 workRevision += 1
+                if !replayed {
+                    try await reconcileProjectFocusWithBoard(nextBoard, on: socket, forceRefresh: true)
+                }
             }
             // A delta folds onto the board held, as on the Mac (INF-1854); a full read is the contract's resync path
             // for a delta with no base to apply to.
@@ -1561,28 +1811,76 @@ import Observation
             } else if frame["channel"] as? String == "inf:tasks:delta", frame["payload"] != nil {
                 let delta = try decoded.delta()
                 if let held = syncedBoard, let next = held.applying(delta) {
-                    if next.seq != held.seq { syncedBoard = next; saw(.board(next), replayed: replayed); if !replayed { supersede(PhoneRequest.board.rawValue) }; workRevision += 1 }
+                    if next.seq != held.seq {
+                        syncedBoard = next
+                        suppressFocusRead = true
+                        saw(.board(next), replayed: replayed)
+                        suppressFocusRead = false
+                        if !replayed { supersede(PhoneRequest.board.rawValue) }
+                        workRevision += 1
+                        if !replayed {
+                            try await reconcileProjectFocusWithBoard(next, on: socket, forceRefresh: true)
+                        }
+                    }
                 } else {
                     try await refresh(PhoneRequest.board.rawValue, on: socket)
                 }
             }
             if frame["channel"] as? String == "inf:event", let event = frame["payload"] as? [String: Any], let type = event["type"] as? String {
                 if type == "firstmate_state", let busy = event["busy"] as? Bool {
-                    if holding { held?.busy = busy } else { firstmateBusy = busy; firstmateObserved = true }
-                    // A shortening replayed while reconnecting is over by now, so only a live one plays.
-                    let folding = !replayed && event["folding"] as? Bool == true
-                    if folding && !firstmateFolding { firstmateFoldStarts += 1 }
-                    firstmateFolding = folding
-                    if sceneObservations { supersede(PhoneRequest.conversationState.rawValue) }
+                    if homeSupportsWorkspace {
+                        let eventProjectId = event["projectId"] as? String
+                        switch PhoneWorkspaceEventPolicy.firstmateState(focus: conversationFocus, eventProjectId: eventProjectId, busy: busy) {
+                        case .apply(let nextBusy, let supersedePending):
+                            if holding { held?.busy = nextBusy } else { firstmateBusy = nextBusy; firstmateObserved = true }
+                            let folding = !replayed && event["folding"] as? Bool == true
+                            if folding && !firstmateFolding { firstmateFoldStarts += 1 }
+                            firstmateFolding = folding
+                            if sceneObservations, supersedePending {
+                                let pendingMatchesScope = pending.first(where: { $0.value == PhoneRequest.conversationState.rawValue })
+                                    .flatMap { pendingScopes[$0.key] }
+                                    .map { $0 == PendingScope(conversationFocus) } ?? true
+                                if pendingMatchesScope {
+                                    supersede(PhoneRequest.conversationState.rawValue)
+                                }
+                            }
+                        case .refreshAggregateState:
+                            if !holding, sceneObservations {
+                                try await refresh(PhoneRequest.conversationState.rawValue, on: socket)
+                            }
+                        case .ignore:
+                            break
+                        }
+                    } else {
+                        if holding { held?.busy = busy } else { firstmateBusy = busy; firstmateObserved = true }
+                        // A shortening replayed while reconnecting is over by now, so only a live one plays.
+                        let folding = !replayed && event["folding"] as? Bool == true
+                        if folding && !firstmateFolding { firstmateFoldStarts += 1 }
+                        firstmateFolding = folding
+                        if sceneObservations { supersede(PhoneRequest.conversationState.rawValue) }
+                    }
                 }
                 // A reaction replayed while reconnecting is not played (INF-2773: a caught-up replay is in reach).
                 if contact == "in-reach", !replayed, let signal = PhoneSceneSignal.read(event) { onSceneSignal?(signal) }
                 if type == "firstmate_emote", contact == "in-reach", !replayed, let emote = event["emote"] as? String { onEmote?(emote) }
                 if type == "user_turn" || type == "firstmate_reply" {
-                    try await refresh(PhoneRequest.lastTurn.rawValue, on: socket)
+                    let eventProjectId = event["projectId"] as? String
+                    if !homeSupportsWorkspace || PhoneWorkspaceEventPolicy.shouldRefreshOnConversationEvent(focus: conversationFocus, eventProjectId: eventProjectId) {
+                        try await refresh(PhoneRequest.lastTurn.rawValue, on: socket)
+                        if homeSupportsWorkspace, sceneObservations {
+                            try await refresh(PhoneRequest.conversationState.rawValue, on: socket)
+                        }
+                    }
                 }
                 if ["task_changed", "task_event", "turn_end", "tool_execution_end"].contains(type) {
                     if holding { held?.work = true } else { workRevision += 1 }
+                    if homeSupportsWorkspace, !holding, !replayed, ["task_changed", "task_event", "turn_end"].contains(type) {
+                        let eventProjectId = event["projectId"] as? String
+                        if PhoneWorkspaceEventPolicy.shouldRefreshOnTaskEvent(focus: conversationFocus, eventProjectId: eventProjectId) {
+                            try await refresh(PhoneRequest.lastTurn.rawValue, on: socket)
+                            if sceneObservations { try await refresh(PhoneRequest.conversationState.rawValue, on: socket) }
+                        }
+                    }
                 }
             }
             if panelsHear, let channel = frame["channel"] as? String, PhonePanelRequest.pushes.contains(channel),
@@ -1649,17 +1947,46 @@ import Observation
                 return
             }
             guard let channel = pending.removeValue(forKey: id) else { return }
+            let expectedScope = pendingScopes.removeValue(forKey: id)
             waitingSince.removeValue(forKey: id)
+            let scoped = expectedScope != nil && homeSupportsWorkspace
+            let scopeMatches = !scoped || (expectedScope == PendingScope(conversationFocus) && !removed)
             guard frame["ok"] as? Bool == true, frame["value"] != nil else {
+                if scoped {
+                    if scopeMatches {
+                        switch channel {
+                        case PhoneRequest.lastTurn.rawValue:
+                            syncedTurn = nil; saw(.turn(nil))
+                        case PhoneRequest.conversationState.rawValue:
+                            firstmateBusy = false; firstmateObserved = false
+                        default: break
+                        }
+                    }
+                    markReady(channel)
+                    if dirty.remove(channel) != nil { try await refresh(channel, on: socket) }
+                    return
+                }
                 throw PhoneError.invalidReply
             }
             switch channel {
             case PhoneContract.cards: syncedCards = try decoded.cards(); observeCards(syncedCards); saw(.cards(syncedCards))
             case PhoneContract.feed: activity = try decoded.feed()
-            case PhoneRequest.board.rawValue: syncedBoard = try decoded.board(); saw(.board(syncedBoard!)); workRevision += 1
-            case PhoneRequest.conversationState.rawValue: firstmateBusy = try decoded.conversation().busy; firstmateObserved = true
+            case PhoneRequest.board.rawValue:
+                syncedBoard = try decoded.board()
+                boardFreshOnSocket = true
+                suppressFocusRead = true
+                saw(.board(syncedBoard!))
+                suppressFocusRead = false
+                workRevision += 1
+                try await reconcileProjectFocusWithBoard(syncedBoard!, on: socket)
+                if contact == "in-reach", let grant = buildOutboxGrant(capabilities: currentWelcomeChanges()) {
+                    onOutboxGrant?(grant, true)
+                }
+            case PhoneRequest.conversationState.rawValue:
+                if scopeMatches { firstmateBusy = try decoded.conversation().busy; firstmateObserved = true }
             case PhoneRequest.computers.rawValue: computers = try decoded.computers()
-            case PhoneRequest.lastTurn.rawValue: syncedTurn = try decoded.lastTurn(); saw(.turn(syncedTurn))
+            case PhoneRequest.lastTurn.rawValue:
+                if scopeMatches { syncedTurn = try decoded.lastTurn(); saw(.turn(syncedTurn)) }
             case PhoneRequest.firstRun.rawValue: firstRun = try decoded.firstRun()
             default: break
             }
@@ -1699,7 +2026,7 @@ import Observation
 
     private func supersede(_ channel: String) {
         if let id = pending.first(where: { $0.value == channel })?.key {
-            pending.removeValue(forKey: id); waitingSince.removeValue(forKey: id)
+            pending.removeValue(forKey: id); pendingScopes.removeValue(forKey: id); waitingSince.removeValue(forKey: id)
         }
         markReady(channel)
     }
@@ -1716,6 +2043,9 @@ import Observation
             if resyncOnReach { resyncOnReach = false; onPanelResync?(); for page in readPages.values { page.resync() } }
             conversationReadable = true; readStrip()
             if let id = openOnReach { openOnReach = nil; openCard(id) }
+            if boardFreshOnSocket, let grant = buildOutboxGrant(capabilities: currentWelcomeChanges()) {
+                onOutboxGrant?(grant, true)
+            }
         }
         settleCatchUp()
     }
@@ -1723,8 +2053,21 @@ import Observation
     /// INF-4207 piece 2: the catch-up ends once every first read has answered and the replay's last push is shown.
     private func settleCatchUp() {
         guard contact == "in-reach", caughtUp, sequence >= welcomeSeq, held == nil else { return }
+        if !boardFreshOnSocket, syncedBoard != nil, ready.contains(PhoneRequest.board.rawValue), !owed.contains(PhoneRequest.board.rawValue) {
+            boardFreshOnSocket = true
+            if let grant = buildOutboxGrant(capabilities: currentWelcomeChanges()) {
+                onOutboxGrant?(grant, true)
+            }
+        }
         tellShown()
         catchingUp = nil
+    }
+
+    private func currentWelcomeChanges() -> Set<String> {
+        var set = Set<String>()
+        if homeSupportsWorkspace { set.insert(PhoneWorkspaceContract.orbistWorkspace) }
+        if homeSupportsKeyedAsks { set.insert(PhoneWorkspaceContract.orbistKeyedAsks) }
+        return set
     }
 
     /// INF-6817 piece 2: the computer's catch-up line hears how long this connection's catch-up took to show, by this
@@ -1774,7 +2117,18 @@ import Observation
         nextID += 1; pending[nextID] = channel; waitingSince[nextID] = Date()
         // INF-3764: the board leaves out its closed rows until Tasks shows them.
         let lesser = channel == PhoneRequest.board.rawValue && homeLeavesClosed && !closedRowsWanted
-        let args: [Any] = lesser ? [["closed": false]] : []
+        let scoped = homeSupportsWorkspace
+            && (channel == PhoneRequest.lastTurn.rawValue || channel == PhoneRequest.conversationState.rawValue)
+        let args: [Any]
+        if lesser {
+            args = [["closed": false]]
+        } else if scoped {
+            let focus = conversationFocus
+            pendingScopes[nextID] = PendingScope(focus)
+            args = PhoneScopedQuery.args(projectId: focus)
+        } else {
+            args = []
+        }
         try await send(["t": "invoke", "id": nextID, "channel": channel, "args": args], on: socket)
     }
 
@@ -1782,6 +2136,12 @@ import Observation
     private func readTurn() {
         guard let socket else { return }
         Task { try? await self.refresh(PhoneRequest.lastTurn.rawValue, on: socket) }
+    }
+
+    /// Reads the conversation state again when workspace focus changes.
+    private func readConversationState() {
+        guard sceneObservations, let socket else { return }
+        Task { try? await self.refresh(PhoneRequest.conversationState.rawValue, on: socket) }
     }
 
     /// INF-3764: Tasks shows Done or a search, so the closed rows the first board read left out are read now, and every

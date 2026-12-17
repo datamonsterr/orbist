@@ -166,6 +166,8 @@ Use the design's typography, state cues, sizing and figures.
 
 Converge one-line installation, authorized SSH, expiring one-time codes, LAN and Tailscale discovery on the same enrollment and [setup](#n11) flow. Pair an existing machine without reinstalling it. Discovery conveys no trust.
 
+A running headless LAN coordinator prints one `orbist worker --join <code>` command and a terminal QR for the same command without an offer flag or restart. The code expires after ten minutes or one use. Authenticate both TLS fingerprints automatically before delivering the pinned worker offer over TLS. Keep offer secrets out of the command line. See [live pairing and replay](../crates/headless/tests/enrollment.rs) and [expiry and fingerprint checks](../crates/headless/src/run/pairing.rs).
+
 Test both desktop discovery with explicit pairing and headless enrollment. After the user authorizes the target and chooses its profile, install, enroll and verify capabilities without manual configuration edits. From one coordinator with active work, start a headless worker with one command on another network and connect it without a VPN. Complete pairing with a single-use credential scoped to the intended device and role. Reject reuse and attempts outside its scope. An unattended request survives terminal closure. Compare code and key fingerprint on a trusted device before approval. Refuse expired, revoked or mismatched requests.
 Pair a second worker on the LAN. Prefer native direct peer-to-peer connections over LAN or private addresses, with optional Tailscale. Block direct connectivity and verify fallback to an authorized end-to-end encrypted relay. Restore the direct path without repeating work or pairing. With relay disabled, queue unreachable work and show why.
 

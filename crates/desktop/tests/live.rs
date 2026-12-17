@@ -1464,8 +1464,8 @@ fn recorded_ask_survives_restart(cx: &mut TestAppContext) {
         press(cx, "enter");
         cx.update(|_, cx| {
             shell.update(cx, |shell, cx| {
-                shell.begin_recording(Err(orbist_desktop::audio::local::MIC_ERROR), cx)
-            })
+                shell.begin_recording(Err(orbist_desktop::audio::local::MIC_ERROR), cx);
+            });
         });
         assert_seen(cx, &[orbist_desktop::audio::local::MIC_ERROR]);
         for (capture, abandon) in [
@@ -1482,8 +1482,8 @@ fn recorded_ask_survives_restart(cx: &mut TestAppContext) {
         ] {
             cx.update(|_, cx| {
                 shell.update(cx, |shell, cx| {
-                    shell.begin_recording(Ok(Box::new(TestRecording(capture))), cx)
-                })
+                    shell.begin_recording(Ok(Box::new(TestRecording(capture))), cx);
+                });
             });
             cx.run_until_parked();
             assert_seen(cx, &["Abandon recording, Alt+B", "Accept recording, Alt+M"]);
@@ -1496,7 +1496,7 @@ fn recorded_ask_survives_restart(cx: &mut TestAppContext) {
                 },
             );
             first.settle();
-            assert!(asks(&first, NavigationTarget::Global).is_empty());
+            assert_eq!(asks(&first, NavigationTarget::Global), Vec::<String>::new());
         }
         assert_eq!(shell.read_with(cx, Shell::composer_text), "check the notes");
         press(cx, "enter");

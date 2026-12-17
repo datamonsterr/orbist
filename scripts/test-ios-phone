@@ -8,6 +8,10 @@ if (( $# == 0 )); then
 elif [[ $# != 1 || $1 != --all ]]; then
     echo "Usage: scripts/test-ios-phone [--all]" >&2
     exit 2
+elif [[ ${GITHUB_ACTIONS:-} == true ]]; then
+    # Concurrent outbox tests can block every cooperative worker in a held
+    # save, starving the tasks that release them and the session timers.
+    args+=(--no-parallel)
 fi
 
 if [[ -z ${ORBIST_PHONE_HOST:-} ]]; then

@@ -65,9 +65,8 @@ ln -s "$(type -P false)" unlocked/flock
 PATH="$PWD/unlocked:$PATH" CI=true "$check" > ci
 diff -u expected <(grep '^called ' ci)
 GITHUB_ACTIONS=true "$check" --ci-lint > lint
-grep -qx '0 of 15 checks failed.' lint
-diff -u <(sed -e '/scripts\/check-spec/d' -e '/^called cargo fmt/,/^called cargo --locked xtask trace-coverage/d' \
-    -e '/^called cargo --locked xtask verdicts/d' -e '/^called cargo test/d' expected) <(grep '^called ' lint)
+grep -qx '0 of 20 checks failed.' lint
+diff -u <(sed '/^called cargo test/d' expected) <(grep '^called ' lint)
 PATH="$PWD/unlocked:$PATH" "$check" --quick > quick
 grep -q 'Quick checks only' quick
 grep -qx '0 of 19 checks failed.' quick

@@ -7,6 +7,66 @@ else:
     import ci_tests
 
 
+class Scope(unittest.TestCase):
+    def setUp(self):
+        edges = {
+            "desktop": ["headless"], "headless": ["engine"], "engine": ["fleet"],
+            "fleet": ["engine"], "sim": [], "xtask": [],
+        }
+        self.metadata = {"workspace_root": "/repo", "packages": [
+            {"name": name if name == "xtask" else "orbist-" + name,
+             "manifest_path": f"/repo/crates/{name}/Cargo.toml",
+             "dependencies": [{"name": "orbist-" + dep} for dep in deps]}
+            for name, deps in edges.items()
+        ]}
+
+    def select(self, *paths):
+        return ci_tests.selection(ci_tests.affected_packages(self.metadata, paths))
+
+    def test_transitive_dependents_and_cycles(self):
+        self.assertEqual(self.select("crates/fleet/src/lib.rs"), self.select())
+        selected = self.select("crates/desktop/src/lib.rs")
+        self.assertEqual(selected["suites"], ["app"])
+        self.assertEqual(selected["platform"], [])
+        for key in ("run_windows", "run_release", "run_journeys"):
+            self.assertTrue(selected[key])
+        for key in ("run_model", "run_platform"):
+            self.assertFalse(selected[key])
+        selected = self.select("crates/headless/src/lib.rs", "crates/sim/tests/a.rs")
+        self.assertEqual(selected["suites"], ["core", "app"])
+        self.assertEqual([job["suite"] for job in selected["platform"]], ["app", "app"])
+        self.assertFalse(any(self.select("docs/development.md").values()))
+
+    def test_shared_unknown_or_unavailable_inputs_run_everything(self):
+        full = self.select()
+        self.assertEqual(len(full["platform"]), 5)
+        self.assertTrue(all(full.values()))
+        for path in ("Cargo.lock", "Cargo.toml", "rust-toolchain", "rust-toolchain.toml", ".cargo/config",
+                     ".config/nextest.toml", ".github/actions/tool", "scripts/check", "packaging/app",
+                     "fixtures/test", "assets/pic", "unknown", "docs/infinitary-coverage.md",
+                     "crates/removed/src/lib.rs", "crates/desktop/assets/pic", "crates/sim/tests/fixtures/data",
+                     "crates/sim/Cargo.toml"):
+            with self.subTest(path=path):
+                self.assertEqual(self.select("crates/sim/src/lib.rs", path), full)
+
+    @patch("subprocess.check_output")
+    def test_only_pr_uses_diff_and_includes_both_sides_of_renames(self, diff):
+        with patch.dict("os.environ", CHECK_BASE="abc") as env:
+            for event in ("schedule", "push", "workflow_dispatch", "workflow_call"):
+                env["GITHUB_EVENT_NAME"] = event
+                self.assertEqual(ci_tests.changed_files(), [])
+            env["GITHUB_EVENT_NAME"] = "pull_request"
+            env["CHECK_BASE"] = "000"
+            self.assertEqual(ci_tests.changed_files(), [])
+            diff.assert_not_called()
+            env["CHECK_BASE"] = "abc"
+            diff.return_value = b"old\0new\nname\0"
+            self.assertEqual(ci_tests.changed_files(), ["old", "new\nname"])
+            diff.assert_called_once_with(["git", "diff", "--name-only", "--no-renames", "-z", "abc", "HEAD", "--"])
+            diff.side_effect = ci_tests.subprocess.CalledProcessError(128, "git")
+            self.assertEqual(ci_tests.changed_files(), [])
+
+
 class Shards(unittest.TestCase):
     def test_rejects_unassigned_stale_and_duplicate_targets(self):
         packages = [{"name": "p", "targets": [{"kind": ["test"], "test": True, "name": "new"}]}]

@@ -473,6 +473,13 @@ pub(crate) fn answer(
         LocalRequest::ChangeDeviceAddress { node, address } => {
             change_device_address(home, &node, &address)
         }
+        LocalRequest::StoreCredential { name, value } => {
+            crate::credentials::store(home, data, name, value.0)
+        }
+        LocalRequest::CustomEndpoint { base, key } => {
+            crate::credentials::endpoint(home, data, &base, key.0)
+        }
+        LocalRequest::CheckSecret { name } => crate::credentials::check(data, &name),
         LocalRequest::SaveSecret { name, use_note } => desktop::save_secret(
             home,
             &desktop::Secret {
@@ -482,7 +489,7 @@ pub(crate) fn answer(
             },
         )
         .map_err(text),
-        LocalRequest::RemoveSecret { name } => desktop::remove_secret(home, &name).map_err(text),
+        LocalRequest::RemoveSecret { name } => crate::credentials::remove(home, data, &name),
         LocalRequest::ChangeAccount { identity, change } => {
             let change = match change {
                 AccountAction::Activate => desktop::AccountChange::Activate,

@@ -2,6 +2,7 @@ pub mod access;
 mod account_sign_in;
 mod args;
 mod config;
+mod credentials;
 mod enroll;
 mod local;
 mod loopback;

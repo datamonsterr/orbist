@@ -12,6 +12,8 @@ pub struct Forms {
     pub only_if: Entity<InputState>,
     pub time: Entity<InputState>,
     pub minutes: Entity<InputState>,
+    pub base: Entity<InputState>,
+    pub api_key: Entity<InputState>,
     pub secret_name: Entity<InputState>,
     pub secret_value: Entity<InputState>,
     pub rename: Entity<InputState>,
@@ -21,6 +23,7 @@ pub struct Forms {
 
 impl Forms {
     pub fn new(window: &mut Window, cx: &mut Context<Shell>) -> Self {
+        orbist_trace::skip!("Build empty inputs without recording credentials");
         let mut input = |hint: &'static str, masked: bool| {
             cx.new(|cx| InputState::new(window, cx).masked(masked).placeholder(hint))
         };
@@ -31,6 +34,8 @@ impl Forms {
             only_if: input(tr!("Optional condition"), false),
             time: input("08:30", false),
             minutes: input("30", false),
+            base: input("https://example.com/v1", false),
+            api_key: input("API key", true),
             secret_name: input(tr!("NAME"), false),
             secret_value: input(tr!("Value"), true),
             rename: input(tr!("Project name"), false),
@@ -182,6 +187,19 @@ impl Shell {
                     session.clone(),
                     code,
                 )))
+            }
+            Intent::ConnectEndpoint => {
+                let base = self.forms.base.read(cx).value().trim().to_owned();
+                let key = self.forms.api_key.read(cx).value().to_string();
+                self.forms
+                    .api_key
+                    .update(cx, |input, cx| input.set_value("", window, cx));
+                self.pages.vault_notice = Some(
+                    self.sources()
+                        .custom_endpoint(&base, key)
+                        .map_or_else(|error| error, |()| "Connected · key saved".into()),
+                );
+                None
             }
             Intent::SaveSecret => {
                 let name = self.forms.secret_name.read(cx).value().trim().to_owned();

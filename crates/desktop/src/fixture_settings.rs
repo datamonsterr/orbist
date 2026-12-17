@@ -652,6 +652,7 @@ impl Default for FixtureSettings {
                     secret("PROD_DB_URL", "not in use", true),
                 ],
                 sites: vec![("linear.app".to_owned(), 2), ("vercel.com".to_owned(), 3)],
+                scopes: Vec::new(),
                 reads: vec![8, 3, 14, 6, 4, 19, 11, 2, 7, 16, 5, 9, 4, 13],
             }),
             integrations: RefCell::new(integrations()),
@@ -1392,6 +1393,18 @@ impl SecretSource for FixtureSettings {
     }
     fn check_keyring(&self) {
         self.secrets.borrow_mut().unlocked = true;
+    }
+    fn export_history(&self) -> Result<String, String> {
+        orbist_trace::skip!("Fixture has no local vault");
+        Err("Preview only".into())
+    }
+    fn check_secret(&self, _: &str) -> Result<(), String> {
+        orbist_trace::skip!("Preview never launches children");
+        Err("Preview only".into())
+    }
+    fn custom_endpoint(&self, _: &str, _: String) -> Result<(), String> {
+        orbist_trace::skip!("Preview never transmits credentials");
+        Err("Preview only".into())
     }
     fn delete_history(&self) {
         self.secrets.borrow_mut().reads.clear();

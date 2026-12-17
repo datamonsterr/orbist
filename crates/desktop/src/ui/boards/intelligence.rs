@@ -417,7 +417,8 @@ fn add_accounts(remote: bool, cx: &mut Context<Shell>) -> AnyElement {
             }
             Some(Provider::Claude | Provider::Codex) => None,
             Some(Provider::Antigravity | Provider::Pi) => Some(tr!("No CLI login command")),
-            None => Some(tr!("Custom endpoints unsupported")),
+            None if remote => Some(tr!("Sign in on the host computer")),
+            None => None,
             _ => Some(tr!("No Orbist driver")),
         };
         let chip = if let Some(reason) = reason {
@@ -432,16 +433,20 @@ fn add_accounts(remote: bool, cx: &mut Context<Shell>) -> AnyElement {
         } else {
             act(
                 spoken,
-                Intent::SignIn(SignIn::Start {
-                    provider: if provider == Some(Provider::Claude) {
-                        "claude"
-                    } else {
-                        "codex"
-                    }
-                    .to_owned(),
-                    device: false,
-                    replace: None,
-                }),
+                if provider.is_none() {
+                    Intent::CustomEndpoint
+                } else {
+                    Intent::SignIn(SignIn::Start {
+                        provider: if provider == Some(Provider::Claude) {
+                            "claude"
+                        } else {
+                            "codex"
+                        }
+                        .to_owned(),
+                        device: false,
+                        replace: None,
+                    })
+                },
                 cx,
             )
             .child(glyph)
@@ -710,6 +715,17 @@ fn accounts_tab(
         body.push(section(tr!("Add account"), add_accounts(board.remote, cx)));
     }
     if !board.remote && board.starting.is_none() {
+        if state.custom_endpoint {
+            body.push(section(
+                tr!("Custom API"),
+                super::card()
+                    .child(super::field("Base URL", &shell.forms.base))
+                    .child(super::field("API key", &shell.forms.api_key))
+                    .child(quiet("Leave key blank to reuse the key for this URL."))
+                    .child(act("Connect", Intent::ConnectEndpoint, cx).child("Connect"))
+                    .child(quiet(state.vault_notice.clone().unwrap_or_default())),
+            ));
+        }
         body.extend(
             board
                 .sign_ins

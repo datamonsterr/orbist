@@ -32,12 +32,14 @@ pub trait QuotaReader {
 const STALE_AFTER: u64 = 900_000;
 const HOUR: u64 = 3_600_000;
 
-#[derive(Debug, Clone, Copy, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Reading {
     pub window: u64,
     pub remaining: u64,
     pub limit: Option<u64>,
     pub resets_at: Option<u64>,
+    #[serde(default)]
+    pub window_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -65,8 +67,11 @@ impl CommandReader {
 pub struct Standing {
     pub allowance: Allowance,
     pub percent: Option<u64>,
+    pub expected: Option<u8>,
     pub pace_per_hour: Option<u64>,
     pub resets_at: Option<u64>,
+    pub read_at: Option<u64>,
+    pub failed: bool,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
@@ -76,6 +81,8 @@ struct Meter {
     read_at: u64,
     first_at: u64,
     first_remaining: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    window_ms: Option<u64>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -97,6 +104,8 @@ struct Ledger {
     stamps: BTreeMap<String, Stamp>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     token_breakdowns: BTreeMap<String, TokenCounts>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    failed: bool,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
@@ -190,44 +199,83 @@ pub fn mark_stale(journal: &mut impl Durable, account: &str) -> Result<(), Repli
     store(journal, account, &ledger)
 }
 
+pub fn apply_reading(
+    journal: &mut impl Durable,
+    account: &str,
+    outcome: Result<Option<Reading>, &str>,
+    now: u64,
+) -> Result<(), ReplicaError> {
+    let mut ledger = ledger(journal, account)?;
+    let masked = orbist_protocol::account::mask_account(account);
+    match outcome {
+        Ok(Some(reading)) => {
+            let same_window = ledger
+                .sample
+                .is_some_and(|known| known.window == reading.window);
+            let (first_at, first_remaining) = ledger
+                .meter
+                .filter(|_| same_window)
+                .map_or((now, reading.remaining), |meter| {
+                    (meter.first_at, meter.first_remaining)
+                });
+            ledger.meter = Some(Meter {
+                limit: reading.limit,
+                resets_at: reading.resets_at,
+                read_at: now,
+                first_at,
+                first_remaining,
+                window_ms: reading.window_ms,
+            });
+            ledger.failed = false;
+            accept(
+                &mut ledger,
+                Sample {
+                    window: reading.window,
+                    remaining: reading.remaining,
+                },
+            );
+            store(journal, account, &ledger)?;
+            orbist_trace::event!(
+                "quota.refreshed",
+                "account": masked,
+                "remaining": ledger.sample.map(|sample| sample.remaining),
+            );
+            Ok(())
+        }
+        Ok(None) => {
+            if ledger.failed {
+                ledger.failed = false;
+                store(journal, account, &ledger)?;
+            }
+            orbist_trace::event!("quota.unavailable", "account": masked);
+            Ok(())
+        }
+        Err(_) => {
+            ledger.fresh = false;
+            ledger.failed = true;
+            store(journal, account, &ledger)?;
+            orbist_trace::event!("quota.refresh_failed", "account": masked);
+            Ok(())
+        }
+    }
+}
+
 pub fn take_reading(
     journal: &mut impl Durable,
     reader: &CommandReader,
     account: &str,
     now: u64,
 ) -> Result<(), ReplicaError> {
-    let mut ledger = ledger(journal, account)?;
-    let Some(reading) = reader.read_account(account) else {
-        ledger.fresh = false;
-        return store(journal, account, &ledger);
-    };
-    let same_window = ledger
-        .sample
-        .is_some_and(|known| known.window == reading.window);
-    let (first_at, first_remaining) = ledger
-        .meter
-        .filter(|_| same_window)
-        .map_or((now, reading.remaining), |meter| {
-            (meter.first_at, meter.first_remaining)
-        });
-    ledger.meter = Some(Meter {
-        limit: reading.limit,
-        resets_at: reading.resets_at,
-        read_at: now,
-        first_at,
-        first_remaining,
-    });
-    accept(
-        &mut ledger,
-        Sample {
-            window: reading.window,
-            remaining: reading.remaining,
-        },
-    );
-    store(journal, account, &ledger)
+    orbist_trace::skip!("apply_reading records the quota refresh outcome");
+    let outcome = reader
+        .read_account(account)
+        .map(Some)
+        .ok_or("quota reader failed");
+    apply_reading(journal, account, outcome, now)
 }
 
 pub fn standing(journal: &impl Durable, account: &str, now: u64) -> Result<Standing, ReplicaError> {
+    orbist_trace::skip!("Read-only quota standing projection");
     let ledger = ledger(journal, account)?;
     let meter = ledger.meter;
     let resets_at = meter.and_then(|meter| meter.resets_at);
@@ -241,19 +289,38 @@ pub fn standing(journal: &impl Durable, account: &str, now: u64) -> Result<Stand
         Some(sample) => Allowance::Stale(sample.remaining),
     };
     let measured = sample.zip(meter);
+    let expected = measured.and_then(|(_, meter)| {
+        let reset = meter.resets_at?;
+        let duration = meter.window_ms.filter(|&ms| ms > 0)?;
+        let start = reset.saturating_sub(duration);
+        let elapsed = now.saturating_sub(start).min(duration);
+        let pct = u128::from(elapsed).saturating_mul(100) / u128::from(duration);
+        u8::try_from(pct.min(100)).ok()
+    });
     Ok(Standing {
         allowance,
         percent: measured.and_then(|(sample, meter)| {
             let limit = meter.limit.filter(|limit| *limit > 0)?;
             Some(sample.remaining.saturating_mul(100) / limit)
         }),
+        expected,
         pace_per_hour: measured.and_then(|(sample, meter)| {
             let elapsed = meter.read_at.checked_sub(meter.first_at)?;
             let used = meter.first_remaining.saturating_sub(sample.remaining);
             used.saturating_mul(HOUR).checked_div(elapsed)
         }),
         resets_at,
+        read_at: meter.map(|meter| meter.read_at),
+        failed: ledger.failed,
     })
+}
+
+pub fn quota_as_of(journal: &impl Durable) -> Result<Option<u64>, ReplicaError> {
+    orbist_trace::skip!("Read-only aggregation of the latest quota read timestamp");
+    Ok(journal::scan::<Ledger>(journal, "quota/")?
+        .into_iter()
+        .filter_map(|ledger| ledger.meter.map(|meter| meter.read_at))
+        .max())
 }
 
 pub fn charges(journal: &impl Durable, account: &str) -> Result<Vec<String>, ReplicaError> {
@@ -267,10 +334,22 @@ pub fn refresh_quota(
 ) -> Result<(), ReplicaError> {
     let mut ledger = ledger(journal, account)?;
     match reader.read(account) {
-        Some(sample) => accept(&mut ledger, sample),
-        None => ledger.fresh = false,
+        Some(sample) => {
+            ledger.failed = false;
+            accept(&mut ledger, sample);
+        }
+        None => {
+            ledger.fresh = false;
+            ledger.failed = true;
+        }
     }
-    store(journal, account, &ledger)
+    store(journal, account, &ledger)?;
+    orbist_trace::event!(
+        "quota.refreshed",
+        "account": orbist_protocol::account::mask_account(account),
+        "fresh": ledger.fresh,
+    );
+    Ok(())
 }
 
 pub fn report_quota(

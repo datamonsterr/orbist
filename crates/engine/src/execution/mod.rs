@@ -25,6 +25,7 @@ mod profile;
 mod programs;
 mod provision;
 mod quota;
+mod quota_readers;
 mod recovery;
 mod routing;
 mod scope;
@@ -114,10 +115,12 @@ pub use provision::{Dependency, ProvisionError, provision, provisioned};
 pub(crate) use quota::Stamp;
 pub use quota::{
     Allowance, CommandReader, QuotaError, QuotaReader, Reading, Sample, Standing,
-    account_token_totals, admit_shared_run, allowance, charges, mark_stale, record_system1,
-    record_token_usage, record_usage, refresh_quota, report_quota, reset_allowance, set_price,
-    spend, spend_at, standing, take_reading, token_breakdown, unresolved_usage,
+    account_token_totals, admit_shared_run, allowance, apply_reading, charges, mark_stale,
+    quota_as_of, record_system1, record_token_usage, record_usage, refresh_quota, report_quota,
+    reset_allowance, set_price, spend, spend_at, standing, take_reading, token_breakdown,
+    unresolved_usage,
 };
+pub use quota_readers::{HarnessQuotaReader, HarnessSnapshot};
 pub use recovery::{
     Interrupted, attempts, finish_attempt, interrupted, interrupted_point, record_start,
     request_stop, resumed, save_point, service_starts, start_attempt,

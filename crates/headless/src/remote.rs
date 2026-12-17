@@ -377,6 +377,7 @@ fn allowed(role: Role, request: &LocalRequest) -> bool {
         | LocalRequest::DecideDesktop { .. }
         | LocalRequest::AllowDesktop { .. }
         | LocalRequest::ForgetDesktop { .. }
+        | LocalRequest::RefreshQuota
         | LocalRequest::StartAccountSignIn { .. }
         | LocalRequest::AccountSignInCode { .. }
         | LocalRequest::CancelAccountSignIn { .. }
@@ -3431,5 +3432,20 @@ fn remote_roles_cannot_inherit_local_cloud_authority() {
             role,
             &LocalRequest::DeviceHealth(orbist_protocol::cloud::Id::default())
         ));
+    }
+}
+
+#[test]
+fn remote_roles_cannot_refresh_quota() {
+    let request = LocalRequest::RefreshQuota;
+    for role in [
+        Role::Worker,
+        Role::Standby,
+        Role::Phone,
+        Role::Witness,
+        Role::Coordinator,
+    ] {
+        assert!(!allowed(role, &request), "{role:?} {request:?}");
+        assert!(!allowed(role, &request.clone().keyed("nested".into())));
     }
 }

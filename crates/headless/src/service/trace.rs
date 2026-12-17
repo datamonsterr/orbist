@@ -74,6 +74,7 @@ macro_rules! operation_only {
             | Request::SaveSecret { .. }
             | Request::RemoveSecret { .. }
             | Request::ChangeAccount { .. }
+            | Request::RefreshQuota
             | Request::StartAccountSignIn { .. }
             | Request::AccountSignInCode { .. }
             | Request::CancelAccountSignIn { .. }

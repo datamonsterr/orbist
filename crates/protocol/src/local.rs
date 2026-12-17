@@ -236,6 +236,7 @@ pub enum LocalRequest {
         identity: String,
         change: AccountAction,
     },
+    RefreshQuota,
     StartAccountSignIn {
         provider: String,
         #[serde(default)]

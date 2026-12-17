@@ -611,12 +611,50 @@ pub fn rebalance(
 }
 
 pub fn claim(task: &str, routed: &Routed) -> Result<Vec<Change>, ReplicaError> {
+    orbist_trace::skip!("Reservation changes stamped at dispatch");
+    claim_at(task, routed, super::quota::wall_clock() / 1000)
+}
+
+pub fn claim_at(task: &str, routed: &Routed, now: u64) -> Result<Vec<Change>, ReplicaError> {
+    orbist_trace::skip!("Pure reservation and lease timestamp assembly");
     Ok(vec![
         journal::put(reservation_key(task), routed)?,
+        journal::put(format!("reservation-start/{task}"), &now)?,
         journal::delete(queued_key(task)),
         journal::delete(turn_key(task)),
         journal::delete(since_key(task)),
     ])
+}
+
+pub fn reclaim_expired(journal: &mut impl Durable, now: u64) -> Result<(), ReplicaError> {
+    for (key, mut held) in journal::entries_in::<Routed>(journal, "reservation/")? {
+        let Some(task) = key.strip_prefix("reservation/") else {
+            continue;
+        };
+        if held.released || unreconciled(journal, task)? {
+            continue;
+        }
+        let start = format!("reservation-start/{task}");
+        let Some(at) = journal::read::<u64>(journal, &start)? else {
+            journal.record(&[journal::put(start, &now)?])?;
+            continue;
+        };
+        let policy = super::limits::policy(journal, task)?;
+        if now.saturating_sub(at) < policy.wall_clock.unwrap_or(policy.no_progress) {
+            continue;
+        }
+        held.released = true;
+        journal.record(&[
+            journal::put(key.clone(), &held)?,
+            journal::put(
+                format!("limit-notice/{task}"),
+                &"TimedOut: reservation expired",
+            )?,
+            super::release_pool(task),
+        ])?;
+        orbist_trace::event!("reservation.expired","task":task);
+    }
+    Ok(())
 }
 
 pub fn release(journal: &mut impl Durable, task: &str) -> Result<(), ReplicaError> {
@@ -1035,7 +1073,7 @@ pub fn admit(
 ) -> Result<Routed, Blocked> {
     orbist_trace::event!("routing.admitted", "task": launch.task);
     let routed = route(journal, home, launch, stations, small)?;
-    journal.record(&claim(launch.task, &routed)?)?;
+    journal.record(&claim_at(launch.task, &routed, launch.now)?)?;
     Ok(routed)
 }
 
@@ -1201,6 +1239,7 @@ pub fn route(
     stations: &[Station<'_>],
     small: &mut dyn Judge,
 ) -> Result<Routed, Blocked> {
+    reclaim_expired(journal, launch.now)?;
     select_machine(journal, home, launch, stations, small).inspect_err(|blocked| {
         let reason = match blocked {
             Blocked::Running => return,

@@ -85,3 +85,63 @@ fn stall_recovery_budget() -> Result<(), Box<dyn std::error::Error>> {
     }
     Ok(())
 }
+
+#[test]
+fn expired_reservation_frees_capacity() -> Result<(), Box<dyn std::error::Error>> {
+    use orbist_fleet::Durable;
+    let mut home = home(&scratch("limits-reclaim"));
+    let j = &mut Journal(&mut home);
+    let held = execution::Routed {
+        machine: "local".into(),
+        borrowed: vec![],
+        account: None,
+        model: None,
+        reuse_session: false,
+        kind: execution::WorkKind::Agent,
+        resources: execution::Resources::default(),
+        urgency: execution::Urgency::Normal,
+        background: false,
+        released: false,
+    };
+    j.record(&execution::claim_at("a", &held, 1)?)?;
+    execution::reclaim_expired(j, 7200)?;
+    assert_eq!(execution::reservations(j)?.len(), 1);
+    execution::reclaim_expired(j, 7201)?;
+    assert!(execution::reservations(j)?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn warm_only_until_ttl() -> Result<(), Box<dyn std::error::Error>> {
+    let mut home = home(&scratch("limits-routing"));
+    let j = &mut Journal(&mut home);
+    for name in ["first", "resume", "upstream"] {
+        execution::add_route_option(
+            j,
+            execution::RouteOption {
+                account: name.into(),
+                local: name != "upstream",
+                model: "m".into(),
+            },
+        )?;
+    }
+    let job = execution::RouteJob {
+        mode: "Active".into(),
+        level: "low".into(),
+        stage: "build".into(),
+        budget: None,
+        estimate: 0,
+    };
+    execution::keep_route_job(j, "a", &job)?;
+    limits::observe(j, "a", "resume", "Claude", 100, &Observation::Input(800))?;
+    let warm = execution::decide_route_at(j, "a", 399)?.ok_or("no route")?;
+    let cold = execution::decide_route_at(j, "a", 400)?.ok_or("no route")?;
+    assert_eq!(warm.account, "resume");
+    assert_eq!(cold.account, "first");
+    assert!(
+        cold.explanation(&job)
+            .iter()
+            .any(|s| s.contains("cold, estimated extra 800"))
+    );
+    Ok(())
+}

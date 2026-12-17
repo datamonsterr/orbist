@@ -1475,6 +1475,7 @@ fn interrupt(
     if timeout {
         let state = recovery_state(home, &task)?;
         if !execution::unreconciled(&Journal(home), &task)?
+            && execution::pending_effects(&Journal(home), &task)?.is_empty()
             && let Ok(attempt) = execution::recovery_change(&Journal(home), &task, state)?
         {
             changes.push(attempt);

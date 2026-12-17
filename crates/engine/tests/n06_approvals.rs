@@ -107,6 +107,55 @@ mod recovery {
         (coord, task)
     }
 
+    #[test]
+    fn four_stalls_admit_queued_work_before_retries() {
+        with_run("queued-after-stall", |setup, mut coord, first| {
+            let mut tasks = vec![first.to_owned()];
+            for request in ["second", "third", "fourth"] {
+                tasks.push(submit(&mut coord, request));
+            }
+            assert_eq!(desktop::prepare_runs(&mut coord, setup).unwrap().len(), 3);
+            let next = submit(&mut coord, "fifth");
+            assert!(desktop::prepare_runs(&mut coord, setup).unwrap().is_empty());
+            for task in tasks {
+                let reason =
+                    std::io::Error::new(std::io::ErrorKind::TimedOut, "Stalled: no progress");
+                desktop::settle_run(
+                    &mut coord,
+                    setup,
+                    &task,
+                    Err(execution::DriveError::Io(reason)),
+                )
+                .unwrap();
+            }
+            let orders = desktop::prepare_runs(&mut coord, setup).unwrap();
+            assert_eq!(orders[0].task, next);
+            assert_eq!(orders.len(), 4);
+        });
+    }
+
+    #[test]
+    fn context_hold_survives_restart() {
+        with_run("context-held", |setup, mut coord, task| {
+            let reason = std::io::Error::other(
+                "Context ceiling reached at 100 input tokens. Review before continuing.",
+            );
+            desktop::settle_run(
+                &mut coord,
+                setup,
+                task,
+                Err(execution::DriveError::Io(reason)),
+            )
+            .unwrap();
+            drop(coord);
+            let mut coord = reopen(setup);
+            assert!(desktop::prepare_runs(&mut coord, setup).unwrap().is_empty());
+            let held = &desktop::runs(&coord).unwrap()[0];
+            assert_eq!(held.state, RunState::WaitingOnUser);
+            assert!(held.detail.contains("Context ceiling"));
+        });
+    }
+
     fn reopen(setup: Setup<'_>) -> Coordinator {
         let mut coord = home(setup.data);
         desktop::recover_runs(&mut coord, setup).unwrap();

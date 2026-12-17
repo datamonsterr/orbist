@@ -1,6 +1,6 @@
 use gpui::{
-    AnyElement, ClipboardItem, Context, FontWeight, IntoElement, ParentElement, Role,
-    StatefulInteractiveElement, Styled, canvas, div, prelude::FluentBuilder as _, px, svg,
+    AnyElement, ClipboardItem, Context, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    Role, StatefulInteractiveElement, Styled, canvas, div, prelude::FluentBuilder as _, px, svg,
 };
 
 use gpui_component::TitleBar;
@@ -435,7 +435,59 @@ fn choice_button(
         .into_any_element()
 }
 
+fn import_options() -> gpui::Div {
+    orbist_trace::skip!("Static preview commands never access the local home");
+    let notice = tr!(
+        "Start with defaults or preview an import. Replace the paths before running. Local files may contain secrets or private instructions. Review before sharing."
+    );
+    let previews = [
+        (
+            "preview-git",
+            tr!("Copy Git preview"),
+            "orbist --headless config migrate --source CHECKOUT_PATH --repo NEW_FOLDER --json",
+        ),
+        (
+            "preview-local",
+            tr!("Copy local preview"),
+            "orbist --headless config migrate --source HOME_PATH --repo NEW_FOLDER --local --json",
+        ),
+    ];
+    div()
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap(px(8.0))
+        .mt(px(16.0))
+        .child(
+            control("config-notice", Role::Label, notice)
+                .max_w(px(410.0))
+                .text_size(size_of(13.0))
+                .text_center()
+                .text_color(theme::muted())
+                .child(notice),
+        )
+        .child(
+            div()
+                .flex()
+                .gap(px(8.0))
+                .children(previews.map(|(id, label, command)| {
+                    connect_button(id, label)
+                        .focusable()
+                        .tab_stop(true)
+                        .focus(|style| style.border_2().border_color(theme::accent()))
+                        .on_action(move |_: &super::Open, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(command.to_owned()));
+                            cx.stop_propagation();
+                        })
+                        .on_click(move |_, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(command.to_owned()));
+                        })
+                })),
+        )
+}
+
 fn account(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Sign-in step render; choices are traced where handled");
     let options = [
         (
             tr!("Continue with GitHub"),
@@ -505,6 +557,7 @@ fn account(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                     cx.notify();
                 }))
         }))
+        .child(import_options())
         .children(shell.pages.cloud.message.map(|message| {
             control("signin-error", Role::Label, message)
                 .mt(px(8.0))

@@ -1263,8 +1263,6 @@ async fn coordinator_dispatch_launches_once_reports_started_to_completed_and_sur
     sync_once(&mut fleet, &mut device, &mut worker, 1060).await?;
     assert_eq!(device.executions(), 1);
 
-    // Lose the launch report and reconnect under the next term. Withhold
-    // events until the new authority has retried the order on the full worker.
     fleet.term.store(1, Ordering::Relaxed);
     worker.max_concurrent = 0;
     for time in [1070, 1080] {
@@ -1512,7 +1510,6 @@ while read -r request; do :; done
     } else {
         home.stop_order(id)?;
     }
-    // No worker contact between recording the stop and reopening the home.
     *home = Coordinator::new(identity("home"), address(1));
     *home = Coordinator::restore(
         identity("home"),

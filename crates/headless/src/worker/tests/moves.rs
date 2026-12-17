@@ -169,7 +169,6 @@ impl Journey {
         self.destination().await?;
         self.destination().await?;
         assert_eq!(self.right.executions(), 1);
-        // Lose contact after launch, before the home observes the start.
         self.reopen(root)?;
         receive_batch(
             &mut self.target,
@@ -201,7 +200,6 @@ impl Journey {
         );
         assert_eq!(end.report.summary, "e2e completed");
 
-        // Replaying either order after settlement must have no external effect.
         receive_batch(
             &mut self.source,
             &mut self.left,
@@ -383,8 +381,6 @@ async fn transfer_rechecks_readiness_after_confirmation_restart() -> TestResult 
     assert_eq!(j.card()?.id, card.id);
     fleet::apply(&mut j.fleet.coordinator, &card.action, j.now)?;
     j.deliver().await?;
-    // Lose two restore replies. The coordinator resends the last chunk after
-    // restart and the destination recovers the same verified import from disk.
     for _ in 0..2 {
         assert!(matches!(
             j.target.transfer_reply,

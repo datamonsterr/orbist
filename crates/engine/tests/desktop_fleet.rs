@@ -310,8 +310,6 @@ async fn remote_dispatch_projects_states_and_keeps_non_git_local() -> TestResult
         .ok_or("missing started run")?;
     assert_eq!(run.state, RunState::Working);
     assert!(run.detail.contains("Provider started"));
-    // The worker now reports one free slot. Starting the pending order
-    // must not consume the other slot a second time.
     assert_eq!(
         desktop::fleet::view(&coord, 6_500)?.workers[0].free_slots,
         1

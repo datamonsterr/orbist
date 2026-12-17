@@ -16,8 +16,6 @@ fn hosts(config: Option<&Path>) -> PathBuf {
 
 fn main() {
     let args = env::args().skip(1).collect::<Vec<_>>().join(" ");
-    // The host probe can inherit the runner's GH_CONFIG_DIR. Map that
-    // directory to our fake host account, never to the runner's hosts.yml.
     let config = env::var_os("GH_CONFIG_DIR")
         .filter(|value| value.to_str() != option_env!("GH_CONFIG_DIR"))
         .map(PathBuf::from);

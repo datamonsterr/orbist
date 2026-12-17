@@ -242,8 +242,6 @@ fn workers(home: &Coordinator, now: u64) -> Result<Vec<fleet::Worker>, ReplicaEr
             continue;
         };
         let mode = participation(home, node)?;
-        // Poll capacity already excludes running providers. Reserve only
-        // pending orders here, as dispatch_order does.
         let held = home.pending_executions(node);
         let free_slots = capacity
             .saturating_sub(u32::try_from(held).unwrap_or(u32::MAX))

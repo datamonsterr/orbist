@@ -451,14 +451,14 @@ impl FixtureWorkspace {
     #[must_use]
     pub fn with_heavy(self, heavy: crate::sources::HeavySummary) -> Self {
         orbist_trace::skip!("Fixture builder for heavy task summary display");
-        *self.settings.heavy.borrow_mut() = Some(heavy);
+        *self.settings_data.heavy.borrow_mut() = Some(heavy);
         self
     }
 
     #[must_use]
     pub fn with_background_service(self, service: crate::sources::BackgroundService) -> Self {
         orbist_trace::skip!("Fixture builder for macOS background service reporting");
-        *self.settings.background_service.borrow_mut() = Some(service);
+        *self.settings_data.background_service.borrow_mut() = Some(service);
         self
     }
 

@@ -1938,10 +1938,13 @@ impl AutomationSource for Home {
         if platform != work::Platform::MacOs {
             return None;
         }
-        let service = report(
-            work::service_report(&self.coordinator(), platform, true),
-            "read background service report",
-        );
+        let service = match work::service_report(&self.coordinator(), platform, true) {
+            Ok(service) => service,
+            Err(error) => {
+                eprintln!("Cannot read background service report: {error}");
+                return None;
+            }
+        };
         Some(BackgroundService {
             supported: true,
             authorized: service.authorized,

@@ -12,17 +12,14 @@ When goals compete, prioritize execution quality, minimal interruption, a simple
 
 ## Scope and evidence
 
-**Inherited** cases require Infinitary UX parity except for the explicit Orbist changes below. Preserve existing defaults, access boundaries, failure paths, supported saved data and phone workflows elsewhere.
+**Inherited** cases require [Infinitary](https://github.com/infinitary-labs/infinitary-apps) UX parity except for the explicit Orbist changes below. Preserve existing defaults, access boundaries, failure paths, supported saved data and phone workflows elsewhere.
 Preserve development-only and platform-limited behavior with its existing availability.
-The [generated coverage inventory](infinitary-coverage.md) assigns every indexed page and published wire operation to the acceptance cases below.
-For each slice, compare the normal entry point, recorded state transitions, refusals and recovery against the pinned source.
-Run the same journeys against Orbist and record the result against its acceptance ID and source rows.
-The inventory and cases define acceptance scope. Track verification scope in the [acceptance map](acceptance.md).
+For each slice, compare the normal entry point, recorded state transitions, refusals and recovery with Infinitary.
+Record Orbist journey results under the corresponding case ID in the [acceptance map](acceptance.md).
 
 **New** cases cover the desktop, first mates, project context, and fleet operation and recovery.
 The [GPUI redesign](../design/gpui-redesign/design.md) owns the desktop's visual and interaction design.
 The current interaction rules in that guide supersede conflicting examples in the archived boards. Open visual decisions remain open.
-Treat the fork's workflow and repo guidance as reference where the inventory marks it as such.
 Orbist's repository rules live in [AGENTS.md](../AGENTS.md).
 
 ## Inherited behavior
@@ -44,7 +41,7 @@ Reach cards, task board, task detail, browser, file and image viewer, knowledge,
 Exercise stack/list/conversation views, card threads, evidence, questions, plans, results, risk and merge, attention, ended and past cards, and required actions.
 Record exactly which card update a view saw and which decision it made across reconnect. Order visible pending decisions by urgency, then oldest first with ID as the tie-breaker. Wrap keyboard navigation and advance focus after resolution.
 Check keyboard remapping, focus, scope, recall, global overlay where supported, voices and notices, appearance, language, audio and reduced motion.
-Use the design boards for layout and interaction while preserving the fork's actions and states.
+Use the design boards for layout and interaction while preserving inherited actions and states.
 
 <a id="i03"></a>
 ### I03 · Accounts, routing and usage
@@ -117,7 +114,7 @@ Preserve task state, paired-device trust and the consent required to transfer se
 Start fresh. Legacy Firstmate and Infinitary data import is outside scope. Exercise upgrades of Orbist's own records, settings, credential references, tasks and worktree references.
 If an Orbist migration is interrupted or reading a newer store is unsafe, preserve the original and offer a retry or recovery path.
 Exercise export, retention and reset with explicit scope and confirmation for destructive actions.
-Check contract requests, pushes, worker orders, effect/reach boundaries, advertised capability and named-change negotiation, replay, unknown response fields and supported versions against the pinned schemas and rules.
+Check contract requests, pushes, worker orders, effect/reach boundaries, advertised capability and named-change negotiation, replay, unknown response fields and supported versions against the supported schemas and rules.
 At the baseline, workers require home major 16 while view compatibility includes major 15.
 Exercise out-of-window reads and the specific allowed update and plain-message exceptions.
 When upgraded data cannot be opened or restored, hold local and remote starts until manual recovery. Maintain platform install/update behavior and rejection of untrusted or incompatible packages.
@@ -363,16 +360,14 @@ SO is reference only for separating eligibility from ranking, fencing single-hol
 Bind approval to the selected account across restarts. Verify that an unavailable selection yields a refusal and that no other selection launches under the original approval.
 Reuse Sorcar's GPUI components, diff and terminal/worktree pieces where compatible.
 Use `stablyai/orca` as a reference for worktrees and sessions, instant account switching (`Auto`, `Pinned`, `system`), shared Codex sessions across `CODEX_HOME` directories and mid-turn `agy acp` steering (concurrent `session/prompt` with `session/cancel` and continue as fallback).
-Use rust-anything selectively to record deterministic legacy TypeScript behavior and compare it to Rust, with scrubbed inputs and pinned fixtures.
+Compare Rust behavior against scrubbed, deterministic [task key fixtures](../parity/README.md).
 Check applicable licenses before adopting code and keep provenance for reused dependencies.
 Port behavior in slices through normal entry points and keep the desktop, home and worker on the same behavior contracts.
 
 <a id="r02"></a>
 ### R02 · Repository checks
 
-Keep the product spec and its acceptance criteria in this repository. Require the case IDs, linked inventory and design references to resolve. Treat these structural checks separately from passing a product journey.
+Keep the product spec and its acceptance criteria in this repository. Require the case IDs, acceptance links and design references to resolve. Treat these structural checks separately from passing a product journey.
 Use the [repository instructions](../AGENTS.md) and the single `scripts/check` gate.
 Run isolated scenario tests where they close a parity or recovery gap.
-Regenerate and verify the inventory with the command in its header when changing the baseline.
 Keep release, CI and evidence boundaries covered where they protect shipped behavior.
-Infinitary's delivery rituals and toolchain commands are reference for the parity audit. Orbist's repo rules are defined here and in AGENTS.md.

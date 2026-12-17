@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -8,7 +7,6 @@ use sha2::{Digest, Sha256};
 
 const EVIDENCE: &str = "parity";
 const MANIFEST: &str = "reuse.toml";
-const LOCK: &str = "infinitary.lock";
 const DOCUMENTATION: &str = "README.md";
 const TOKEN_PREFIXES: [&str; 6] = ["sk-", "ghp_", "gho_", "github_pat_", "xoxb-", "AKIA"];
 const MARKERS: [&str; 2] = ["canary", "PRIVATE KEY-----"];
@@ -59,33 +57,24 @@ struct Licenses {
     allow: Vec<String>,
 }
 
-struct Policy {
-    allowed: Vec<String>,
-    pins: BTreeMap<String, String>,
-}
-
 pub(super) fn check(workspace: &Path, checkout: &Path) -> Result<bool, String> {
     let evidence = checkout.join(EVIDENCE);
     let inventory: Inventory = toml::from_str(&super::read_text(&evidence.join(MANIFEST))?)
         .map_err(|error| format!("{MANIFEST}: {error}"))?;
     let deny: Deny = toml::from_str(&super::read_text(&workspace.join("deny.toml"))?)
         .map_err(|error| format!("deny.toml: {error}"))?;
-    let policy = Policy {
-        allowed: deny.licenses.allow,
-        pins: pins(&super::read_text(&evidence.join(LOCK))?),
-    };
     let mut findings = Vec::new();
     for fixture in &inventory.fixture {
         let content = fs::read(evidence.join(&fixture.path)).unwrap_or_default();
         findings.extend(
-            judge_fixture(fixture, &content, &policy)
+            judge_fixture(fixture, &content, &deny.licenses)
                 .into_iter()
                 .map(|reason| format!("{}: {reason}", fixture.path)),
         );
     }
     for dependency in &inventory.dependency {
         findings.extend(
-            judge_dependency(dependency, checkout, &policy)
+            judge_dependency(dependency, checkout, &deny.licenses)
                 .into_iter()
                 .map(|reason| format!("{}: {reason}", dependency.name)),
         );
@@ -105,33 +94,32 @@ pub(super) fn check(workspace: &Path, checkout: &Path) -> Result<bool, String> {
     Ok(findings.is_empty())
 }
 
-fn pins(lock: &str) -> BTreeMap<String, String> {
-    let value = |name: &str| {
-        lock.lines()
-            .find_map(|line| line.strip_prefix(name))
-            .map(str::to_owned)
-    };
-    value("repo=").zip(value("commit=")).into_iter().collect()
-}
-
-fn judge_source(origin: &str, revision: &str, license: &str, policy: &Policy) -> Vec<&'static str> {
+fn judge_source(
+    origin: &str,
+    revision: &str,
+    license: &str,
+    licenses: &Licenses,
+) -> Vec<&'static str> {
     let mut reasons = Vec::new();
     if origin.is_empty() {
         reasons.push("missing origin");
     }
     if revision.is_empty() {
         reasons.push("missing revision");
-    } else if policy.pins.get(origin).is_some_and(|pin| pin != revision) {
-        reasons.push("revision differs from the pin");
     }
-    if !policy.allowed.iter().any(|allowed| allowed == license) {
+    if !licenses.allow.iter().any(|allowed| allowed == license) {
         reasons.push("license is not allowed");
     }
     reasons
 }
 
-fn judge_fixture(fixture: &Fixture, content: &[u8], policy: &Policy) -> Vec<&'static str> {
-    let mut reasons = judge_source(&fixture.origin, &fixture.revision, &fixture.license, policy);
+fn judge_fixture(fixture: &Fixture, content: &[u8], licenses: &Licenses) -> Vec<&'static str> {
+    let mut reasons = judge_source(
+        &fixture.origin,
+        &fixture.revision,
+        &fixture.license,
+        licenses,
+    );
     let digest: String = Sha256::digest(content)
         .iter()
         .fold(String::new(), |mut hex, byte| {
@@ -167,13 +155,13 @@ fn judge_fixture(fixture: &Fixture, content: &[u8], policy: &Policy) -> Vec<&'st
 fn judge_dependency(
     dependency: &Dependency,
     checkout: &Path,
-    policy: &Policy,
+    licenses: &Licenses,
 ) -> Vec<&'static str> {
     let mut reasons = judge_source(
         &dependency.origin,
         &dependency.revision,
         &dependency.license,
-        policy,
+        licenses,
     );
     if dependency.notice.is_empty() || !checkout.join(&dependency.notice).is_file() {
         reasons.push("missing notice");
@@ -214,7 +202,7 @@ fn evidence_files(evidence: &Path) -> Result<Vec<PathBuf>, String> {
             let relative = path
                 .strip_prefix(evidence)
                 .map_err(|error| format!("{}: {error}", path.display()))?;
-            if ![MANIFEST, LOCK, DOCUMENTATION]
+            if ![MANIFEST, DOCUMENTATION]
                 .iter()
                 .any(|own| relative == Path::new(own))
             {

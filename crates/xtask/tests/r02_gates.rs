@@ -8,7 +8,6 @@ use tempfile::TempDir;
 const PRODUCT: &str =
     "<a id=\"r02\"></a>\n### R02 · Checks\n[Design](../design/gpui-redesign/design.md#boards)\n";
 const ROW: &str = "| [R02](product.md#r02) | Run checks |\n";
-const GENERATOR: &str = "docs/generate-infinitary-coverage.py";
 
 fn write(root: &Path, name: &str, contents: &str) {
     let path = root.join(name);
@@ -35,7 +34,6 @@ fn fixture() -> TempDir {
         true,
     );
     write(root, "docs/product.md", PRODUCT);
-    write(root, "docs/infinitary-coverage.md", "[R02](product.md#r02)");
     write(root, "docs/acceptance.md", ROW);
     write(
         root,
@@ -91,11 +89,6 @@ fn require_case_set() {
 #[test]
 fn resolve_document_links() {
     for (file, broken, expected) in [
-        (
-            "docs/infinitary-coverage.md",
-            "[R01](product.md#r02)",
-            "does not match",
-        ),
         (
             "docs/product.md",
             "[Design](../design/missing.md)",
@@ -336,112 +329,6 @@ fn preserve_failed_run() {
     assert!(fs::read_to_string(path).unwrap().contains("0 of "));
 }
 
-#[test]
-fn verify_pinned_inventory() {
-    let dir = fixture();
-    let root = dir.path();
-    write(root, "docs/README.md", "## Tools\n- `testing.md`: local\n");
-    write(root, "docs/testing.md", "reference");
-    write(
-        root,
-        "docs/contract.json",
-        r#"{"title":"","generated":"","jsonSchemaDialect":"","protocolVersion":"1","versionRule":{"viewFloor":1,"majorsBehind":0},"capabilities":{},"connection":{},"requests":{},"pushes":{}}"#,
-    );
-    write(root, "src/shared/contract-changes/one.md", "change");
-    run(
-        Command::new("git").current_dir(root).args([
-            "add",
-            "docs/README.md",
-            "docs/testing.md",
-            "docs/contract.json",
-            "src",
-        ]),
-        true,
-    );
-    run(
-        Command::new("git").current_dir(root).args([
-            "-c",
-            "user.name=Test",
-            "-c",
-            "user.email=test@example.invalid",
-            "commit",
-            "--no-gpg-sign",
-            "-qm",
-            "baseline",
-        ]),
-        true,
-    );
-    let pin = run(
-        Command::new("git")
-            .current_dir(root)
-            .args(["rev-parse", "HEAD"]),
-        true,
-    );
-    let source = include_str!("../../../docs/generate-infinitary-coverage.py");
-    let generator = source.replace(
-        "def generate(source):",
-        &format!(
-            "BASELINE = '{}'\nPAGES = {{'R02': 'testing'}}\nORDERS = FAMILIES = {{}}\ndef generate(source):",
-            pin.trim()
-        ),
-    );
-    write(root, GENERATOR, &generator);
-    write(
-        root,
-        "docs/product.md",
-        include_str!("../../../docs/product.md"),
-    );
-    write(root, "docs/README.md", "dirty");
-    let mut cmd = Command::new("python3");
-    cmd.current_dir(root).args([GENERATOR, "--source", "."]);
-    run(&mut cmd, true);
-    cmd.arg("--check");
-    run(&mut cmd, true);
-    let inventory = root.join("docs/infinitary-coverage.md");
-    let original = fs::read_to_string(&inventory).unwrap();
-    fs::write(
-        &inventory,
-        original.replace("product.md#r02", "product.md#r01"),
-    )
-    .unwrap();
-    assert!(run(&mut cmd, false).contains("Stale inventory"));
-    fs::write(inventory, original).unwrap();
-    write(
-        root,
-        GENERATOR,
-        &generator.replace(pin.trim(), &"0".repeat(40)),
-    );
-    assert!(run(&mut cmd, false).contains("git"));
-}
-
-#[cfg(unix)]
-#[test]
-fn distinguish_reference_tooling() {
-    let dir = gate_fixture();
-    let root = dir.path();
-    let inventory = include_str!("../../../docs/infinitary-coverage.md");
-    for page in ["delivery-rigor.md", "test-cohorts.md", "public-ci.md"] {
-        let row = inventory.lines().find(|line| line.contains(page)).unwrap();
-        assert!(row.contains("[R02](product.md#r02)"));
-    }
-    let baseline = run(&mut gate(root), true);
-    write(
-        root,
-        "docs/infinitary-coverage.md",
-        "[R02](product.md#r02)\nUpstream requires npm run cohorts\n",
-    );
-    executable(
-        root,
-        "bin/npm",
-        "#!/bin/sh\ntouch .git/unexpected\nexit 1\n",
-    );
-    assert_eq!(
-        without_timings(&baseline),
-        without_timings(&run(&mut gate(root), true))
-    );
-    assert!(!root.join(".git/unexpected").exists());
-}
-
 #[cfg(unix)]
 #[test]
 fn protect_release_boundaries() {
@@ -487,18 +374,13 @@ fn protect_release_boundaries() {
 }
 
 const ORIGIN: &str = "https://example.invalid/origin";
-const PIN: &str = "9a264649d50f83aa83a28be23c86149672cfe161";
+const REVISION: &str = "test-revision";
 
 fn reuse(root: &Path, manifest: &str, success: bool) -> String {
     write(
         root,
-        "parity/infinitary.lock",
-        &format!("repo={ORIGIN}\ncommit={PIN}\n"),
-    );
-    write(
-        root,
         "parity/reuse.toml",
-        &format!("{manifest}\norigin = '{ORIGIN}'\nrevision = '{PIN}'\n"),
+        &format!("{manifest}\norigin = '{ORIGIN}'\nrevision = '{REVISION}'\n"),
     );
     run(
         Command::new(env!("CARGO_BIN_EXE_xtask"))

@@ -5,7 +5,7 @@ use std::{fmt::Write, fs, path::Path, process::Command};
 use sha2::{Digest, Sha256};
 use tempfile::TempDir;
 
-const PIN: &str = "9a264649d50f83aa83a28be23c86149672cfe161";
+const REVISION: &str = "test-revision";
 const ORIGIN: &str = "https://example.invalid/upstream.git";
 const CASES: &str = "{\"fn\":\"splitTaskKey\",\"args\":[\"AB-1\"]}\n";
 
@@ -23,7 +23,7 @@ struct Evidence<'a> {
 const CLEAN: Evidence<'static> = Evidence {
     content: CASES,
     recorded: CASES,
-    revision: PIN,
+    revision: REVISION,
     capture: "recorded",
 };
 
@@ -39,7 +39,7 @@ fn digest(content: &str) -> String {
 fn dependency(origin: &str, license: &str, notice: &str) -> String {
     format!(
         "[[dependency]]\nname = \"upstream\"\norigin = \"{origin}\"\n\
-         revision = \"{PIN}\"\nlicense = \"{license}\"\nnotice = \"{notice}\"\n"
+         revision = \"{REVISION}\"\nlicense = \"{license}\"\nnotice = \"{notice}\"\n"
     )
 }
 
@@ -52,10 +52,6 @@ impl Checkout {
     fn new(evidence: &Evidence<'_>, dependencies: &str) -> Self {
         let directory = TempDir::new().unwrap();
         let root = directory.path();
-        write(
-            &root.join("parity/infinitary.lock"),
-            &format!("repo={ORIGIN}\ncommit={PIN}\n"),
-        );
         write(&root.join("parity/unit/cases.jsonl"), evidence.content);
         write(&root.join("notices/upstream.txt"), "Copyright upstream\n");
         let fixture = format!(
@@ -119,10 +115,10 @@ fn reject_tainted_fixture() {
     for (evidence, reason) in [
         (
             Evidence {
-                revision: "0000000000000000000000000000000000000000",
+                revision: "",
                 ..CLEAN
             },
-            "revision differs from the pin",
+            "missing revision",
         ),
         (
             Evidence {
@@ -185,7 +181,7 @@ fn verify_system1_provenance() {
         content: "{\"tool\":\"list\",\"tools\":[]}\n",
         recorded: "{\"tool\":\"list\",\"tools\":[]}\n",
         capture: "authored",
-        revision: PIN,
+        revision: REVISION,
     };
     for (path, reason) in [
         ("notices/upstream.txt", "missing notice"),

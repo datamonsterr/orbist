@@ -198,6 +198,18 @@ pub enum LocalRequest {
         identity: String,
         change: AccountAction,
     },
+    StartAccountSignIn {
+        provider: String,
+        #[serde(default)]
+        device: bool,
+    },
+    AccountSignInCode {
+        session: String,
+        code: String,
+    },
+    CancelAccountSignIn {
+        session: String,
+    },
     EnableIntegration {
         name: String,
         enabled: bool,
@@ -295,6 +307,37 @@ pub struct LocalView {
     pub decisions: Vec<DecisionView>,
     pub logins: Vec<LoginView>,
     pub machines: Vec<MachineView>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sign_ins: Vec<AccountSignInView>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AccountSignInState {
+    Waiting,
+    SignedIn,
+    Failed,
+    Missing,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountSignInView {
+    pub session: String,
+    pub provider: String,
+    pub account: String,
+    pub state: AccountSignInState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_code: Option<String>,
+    #[serde(default)]
+    pub needs_code: bool,
+    #[serde(default)]
+    pub detail: String,
+    #[serde(default)]
+    pub recovery: String,
+    #[serde(default)]
+    pub install: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

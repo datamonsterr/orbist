@@ -413,6 +413,7 @@ mod tests {
             decisions: Vec::new(),
             logins: Vec::new(),
             machines: Vec::new(),
+            sign_ins: Vec::new(),
         }
     }
 

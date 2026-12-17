@@ -50,3 +50,40 @@ fn models_and_usage_explain_routes_and_cost(cx: &mut TestAppContext) {
     click(cx, "Period: 7 days");
     assert_seen(cx, &["Spent: $42.10 in 7 days"]);
 }
+
+#[gpui::test]
+fn claude_chip_opens_sign_in_without_prefilling_the_composer(cx: &mut TestAppContext) {
+    let (shell, cx) = open_settings(cx, FixtureWorkspace::sample(), SettingsTab::Intelligence);
+    click(cx, "Add account: Claude");
+    assert_seen(cx, &["Claude", "Starting…", "Tab: Accounts"]);
+    assert_eq!(
+        shell.read_with(cx, orbist_desktop::ui::Shell::composer_text),
+        ""
+    );
+}
+
+#[gpui::test]
+fn submit_and_dismiss_a_sign_in_code(cx: &mut TestAppContext) {
+    let (_, cx) = open_settings(cx, FixtureWorkspace::sample(), SettingsTab::Intelligence);
+    click(cx, "Add account: Claude");
+    click(cx, "Refresh");
+    assert_seen(cx, &["Claude · claude-1", "Waiting for sign-in…", "Cancel"]);
+    click(cx, "Sign-in code");
+    common::type_into(cx, "sample-code");
+    click(cx, "Submit");
+    assert_seen(cx, &["Signed in", "Done"]);
+    click(cx, "Done");
+    assert!(!common::seen(cx, "Signed in"));
+}
+
+#[gpui::test]
+fn switch_codex_to_device_code_and_cancel(cx: &mut TestAppContext) {
+    let (_, cx) = open_settings(cx, FixtureWorkspace::sample(), SettingsTab::Intelligence);
+    click(cx, "Add account: Codex");
+    click(cx, "Refresh");
+    click(cx, "Use a device code instead");
+    click(cx, "Refresh");
+    assert_seen(cx, &["Device code", "Copy Device code"]);
+    click(cx, "Cancel");
+    assert!(!common::seen(cx, "Device code"));
+}

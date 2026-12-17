@@ -73,7 +73,7 @@ Give **Global** (for cross-project briefings) or a project's **first mate** a go
 - **Planned installer runtime**: `curl`, `python3`, and `sha256sum` or `shasum` on macOS/Linux/WSL; PowerShell 5.1+ on Windows
 - **Optional**:
   - **Chromium** for [`design/gpui-redesign/orbist.html`](./design/gpui-redesign/orbist.html) and `cargo xtask snapshot`
-  - **Node 24 + npm** for `scripts/record-parity --check` and mobile CSP checks
+  - **Node 24** for mobile CSP checks
   - **Xcode 27.1** (iOS 18+) or **JDK 21 + Android SDK `android-37.2` + Go** (Android 10+) for mobile samples
 
 ## Installation
@@ -168,7 +168,6 @@ Useful targeted commands while iterating:
 - `scripts/check --quick` — fast structural, format, and xtask checks (skips Clippy and workspace tests)
 - `cargo test -p orbist-routing` — focused placement tests
 - `cargo xtask snapshot` — offscreen GPUI visual capture (requires GPU + Chromium)
-- `INFINITARY_DIR=/path/to/infinitary-fork scripts/record-parity --check` — verify task-key parity (requires Node 24 + npm)
 
 See [`docs/development.md`](./docs/development.md) for the full workflow and [`docs/acceptance.md`](./docs/acceptance.md) for implemented vs. open journeys.
 
@@ -180,14 +179,13 @@ See [`docs/development.md`](./docs/development.md) for the full workflow and [`d
 - [Mobile guide & verification](./docs/mobile.md)
 - [Release plan](./docs/release.md)
 - [GPUI design spec](./design/gpui-redesign/design.md) & [interactive reference](./design/gpui-redesign/orbist.html)
-- [Migration inventory](./docs/infinitary-coverage.md)
 
 ## Reference Revisions
 
 | Source | What to carry forward |
 | --- | --- |
-| [Infinitary fork](https://github.com/datamonsterr/infinitary-apps/tree/9a264649d50f83aa83a28be23c86149672cfe161) | Product behavior and wire contracts. See [original notices](./notices/). |
-| [Orbist redesign](https://github.com/datamonsterr/infinitary-apps/tree/bd9e59befa2fc7ddd17a1a6239a2b3c3cd397c38/design/gpui-redesign) | Original canvas, visual tokens, and brand. Orbist's interaction guide records subsequent decisions. |
+| [Infinitary](https://github.com/infinitary-labs/infinitary-apps) | Product behavior and wire contracts. See [original notices](./notices/). |
+| [Orbist redesign](./design/gpui-redesign/canvas) | Preserved design canvas, visual tokens and brand. |
 | [Sorcar](https://github.com/datamonsterr/sorcar/tree/5c0aa87df5a0759a148f5e8ef49af0a89872bcbe) | Recorded examples and Rust replay; GPUI kit and supervisor client reference. |
 | [Orca](https://github.com/stablyai/orca/tree/c19ce4fcc3c412d771d19264180d0866e9598f4f/src/shared/agent-launch/permissions) | Workspace trust, permission scope, worktrees, instant account switching (`Auto`/`Pinned`/`system`), shared Codex session layout across `CODEX_HOME`, and `agy acp` steering (`session/prompt` with `session/cancel` fallback). |
 | [SO](https://github.com/datamonsterr/so/tree/446d988220f8554d493c6517c468e47d2efaf9cf/crates/so-router/src) | Reference only for separating eligibility from ranking and fencing single-holder login leases by epoch. Orbist owns its orchestrator and native drivers and runs without SO. |

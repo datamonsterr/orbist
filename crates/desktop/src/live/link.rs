@@ -24,6 +24,7 @@ use orbist_store::{Change, Record, Scope};
 use orbist_system1::{Scope as System1Scope, Snapshot as System1Snapshot};
 
 use super::cards::CardProjection;
+use crate::sources::SignIn;
 #[cfg(windows)]
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
@@ -225,6 +226,7 @@ pub(super) struct Mirror {
     pub refused: Option<String>,
     pub failures: Vec<Failure>,
     pub version: u64,
+    pub starting: Option<String>,
     pub invite: Option<(String, u64)>,
     minutes: Option<u64>,
     pub tailscale: TailscaleProbe,
@@ -559,6 +561,7 @@ enum Job {
     Changed,
     Retry,
     Rejoin(PathBuf),
+    SignIn(SignIn),
     Request(LocalRequest, Sender<Result<LocalReply, String>>),
     Settle(Sender<()>),
     Stop(Sender<()>),
@@ -623,6 +626,24 @@ impl Worker {
                     }
                     self.retry = PeerRetryOwner::new();
                     self.restart();
+                }
+                Ok(Job::SignIn(request)) => {
+                    let starting = matches!(request, SignIn::Start { .. });
+                    let result = self.sign_in(request);
+                    due = Instant::now() + self.owed.take().unwrap_or_else(|| self.step());
+                    let mut mirror = held(&self.mirror);
+                    if starting {
+                        mirror.starting = None;
+                    }
+                    if let Err(error) = result {
+                        mirror.failures.push(Failure {
+                            error,
+                            draft: None,
+                            kept: None,
+                        });
+                    }
+                    mirror.version += 1;
+                    continue;
                 }
                 Ok(Job::Request(request, done)) => {
                     let result = self.request(&request);
@@ -709,6 +730,28 @@ impl Worker {
                 }
             }
         }
+    }
+
+    fn sign_in(&mut self, action: SignIn) -> Result<LocalReply, String> {
+        orbist_trace::skip!("Sign-in dispatch carries private one-time codes");
+        if held(&self.mirror).remote {
+            return Err(tr!("Sign in on the host computer").to_owned());
+        }
+        let request = match action {
+            SignIn::Start {
+                provider,
+                device,
+                replace,
+            } => {
+                if let Some(session) = replace {
+                    self.request(&LocalRequest::CancelAccountSignIn { session })?;
+                }
+                LocalRequest::StartAccountSignIn { provider, device }
+            }
+            SignIn::Submit(session, code) => LocalRequest::AccountSignInCode { session, code },
+            SignIn::Cancel(session) => LocalRequest::CancelAccountSignIn { session },
+        };
+        self.request(&request)
     }
 
     fn request(&mut self, request: &LocalRequest) -> Result<LocalReply, String> {
@@ -999,6 +1042,7 @@ impl Link {
             refused: None,
             failures: Vec::new(),
             version: 0,
+            starting: None,
             invite: None,
             minutes: None,
             tailscale: TailscaleProbe::default(),
@@ -1037,6 +1081,28 @@ impl Link {
 
     pub(super) fn edit_system1(&self, request: LocalRequest) -> Result<(), String> {
         self.request(request).map(drop)
+    }
+
+    pub(super) fn send_sign_in_without_replay(&self, request: SignIn) -> Result<(), String> {
+        orbist_trace::event!("desktop.sign_in_requested");
+        let mut mirror = self.mirror();
+        if mirror.remote {
+            return Err(tr!("Sign in on the host computer").to_owned());
+        }
+        if mirror.state != State::Connected {
+            return Err(tr!("The Orbist service is not connected").to_owned());
+        }
+        let starting = match &request {
+            SignIn::Start { provider, .. } => Some(provider.clone()),
+            _ => None,
+        };
+        self.jobs
+            .send(Job::SignIn(request))
+            .map_err(|error| error.to_string())?;
+        if starting.is_some() {
+            mirror.starting = starting;
+        }
+        Ok(())
     }
 
     pub(super) fn request(&self, request: LocalRequest) -> Result<LocalReply, String> {
@@ -1140,6 +1206,7 @@ mod tests {
             refused: None,
             failures: Vec::new(),
             version: 0,
+            starting: None,
             invite: None,
             minutes: None,
             tailscale: TailscaleProbe::default(),

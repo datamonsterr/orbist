@@ -207,6 +207,7 @@ fn greeting_composer(shell: &Shell) -> AnyElement {
 }
 
 pub fn greeting(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Greeting reflects whether a first mate can run");
     let starts = STARTS
         .iter()
         .enumerate()
@@ -256,11 +257,21 @@ pub fn greeting(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
             .font_weight(FontWeight::LIGHT)
             .child(tr!("What should we work on first?")),
         )
-        .child(
+        .child(if shell.workspace.quotas().is_empty() {
+            let add = tr!("Add an account for your first mate");
+            button(add, add)
+                .text_color(theme::accent())
+                .child(add)
+                .on_click(cx.listener(|shell, _, window, cx| {
+                    shell.show_settings(crate::pages::SettingsTab::Intelligence, window, cx);
+                }))
+                .into_any_element()
+        } else {
             div()
                 .text_color(theme::muted())
-                .child(tr!("Tell me in the message box.")),
-        )
+                .child(tr!("Tell me in the message box."))
+                .into_any_element()
+        })
         .child(
             div()
                 .mt(px(10.0))

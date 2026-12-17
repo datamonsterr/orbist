@@ -252,6 +252,10 @@ fn search_project_scope(cx: &mut TestAppContext) {
 fn remap_shortcuts(cx: &mut TestAppContext) {
     let mut keymap = Keymap::default();
     assert_eq!(
+        keymap.record(Command::Search, &primary_key("shift-=")),
+        Err(Command::ZoomIn)
+    );
+    assert_eq!(
         keymap.record(Command::Search, &primary_key("j")),
         Err(Command::Cards)
     );
@@ -323,6 +327,41 @@ fn overlay_availability(cx: &mut TestAppContext) {
         shell.read_with(cx, |shell, _| shell.session().focus().clone()),
         Focus::Composer
     );
+}
+
+#[gpui::test]
+fn desktop_zoom(cx: &mut TestAppContext) {
+    let (shell, cx) = open(cx, FixtureWorkspace::sample());
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.session().focus().clone()),
+        Focus::Composer
+    );
+    for (key, percent) in [
+        ("=", 110),
+        ("shift-=", 120),
+        ("-", 110),
+        ("0", 100),
+        ("-", 90),
+        ("-", 80),
+        ("-", 80),
+        ("0", 100),
+        ("+", 110),
+        ("=", 120),
+        ("=", 130),
+        ("=", 140),
+        ("=", 150),
+        ("=", 150),
+        ("0", 100),
+    ] {
+        press(cx, &primary_key(key));
+        assert_eq!(
+            shell.read_with(cx, |shell, _| shell.sources().appearance().scale),
+            percent,
+            "{key}"
+        );
+        let rem = cx.update(|window, _| f32::from(window.rem_size()));
+        assert!((rem - 16.0 * f32::from(percent) / 100.0).abs() < 0.01);
+    }
 }
 
 #[gpui::test]

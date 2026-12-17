@@ -94,7 +94,7 @@ fn compare_minimal_slice() {
 }
 
 #[test]
-fn replay_pinned_typescript() {
+fn replay_split_task_key() {
     let journeys = recorded(INPUTS, CASES).unwrap();
     assert_eq!(journeys.len(), INPUTS.lines().count());
     assert!(journeys.len() > 1);

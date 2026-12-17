@@ -159,6 +159,12 @@ The separate desktop walk compares J12 states under Xvfb and Mesa software Vulka
 Use `cargo xtask snapshot [STATE ...]` for focused iteration. Before UI handoff, capture full evidence with `cargo xtask snapshot`, which renders every state in [visual-states.toml](../design/gpui-redesign/visual-states.toml) offscreen to `target/visual/<state>.png` and its canvas boards to `<state>.reference.png`.
 It needs a GPU adapter and Chromium; set `CHROMIUM` to use another browser binary.
 
+### Live testing with dev-watch
+
+On Linux (kernel 5.3+, Python 3.9+), run `scripts/dev-watch -- --debug` to build and launch immediately, then rebuild after saves under `crates/`, `src/` or either root Cargo file. The default incremental dev build **replaces your installed `~/.local/bin/orbist`**. Use `--prefix DIR` for a custom installer prefix or `--release` for optimized builds. Put watcher options before `--`.
+
+The watcher reuses the running desktop's arguments unless you supply new ones. Run with the same data directory settings as your desktop. The desktop restarts its own local service on the first build and after changes outside `crates/desktop/`. Independent headless services stay running. Failed builds leave the app running. Ctrl+C stops watching and leaves the last build installed and running.
+
 ### Personal cloud
 
 The desktop reads the optional cloud view from the local service. An older home can omit this view. The default service starts on Local without account credentials. A host with configured providers can call [`start_with_cloud`](../crates/headless/src/lib.rs) and supply a factory that opens [`CloudRuntime`](../crates/headless/src/service/cloud.rs) for its state directory. Supply only resources authorized for that workspace. Reopen durable stores on restart and keep unlocked proof material in the host process. Unconfigured services refuse operations that need external authorization.
@@ -174,7 +180,7 @@ There are no live-account agent tests.
 
 ## Checks by [acceptance case](acceptance.md)
 
-- **I01, I08, R01** — Run `INFINITARY_DIR=/path/to/infinitary-fork scripts/record-parity --check` with Node 24 and npm. The checkout must contain the [pinned commit](../parity/infinitary.lock). This checks task keys only. Session recovery, store migrations and adapter binding still need live journeys.
+- **I01, I08, R01** — Replay [task key fixtures](../parity/README.md) with `cargo test -p orbist-domain --test split_task_key_oracle_replay`. Session recovery, store migrations and adapter binding still need live journeys.
 - **I02, I05, I09, N01** — Open the [preview](../design/gpui-redesign/orbist.html) in Chromium. For native GPUI 0.3 on Debian use `build-essential pkg-config libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libfontconfig1-dev libfreetype-dev`. Native accessibility, tool isolation and diagnostics need the running app.
 - **I03, I04, I06, N03, N04, N07** — Use focused Cargo tests for `orbist-domain`, `orbist-policy` and `orbist-routing`. Exercise provider access, delivery, revocation, sync and measured capacity only with disposable accounts and projects.
 - **I07, N02, N05, N06** — Verify peer identities with Tailscale and pinned SSH host keys. The command below runs compiled Rust tests on two Linux x86-64 hosts. Pairing, phone clients, failover and interrupted effects still require the connected runtime.

@@ -486,6 +486,20 @@ fn import_options() -> gpui::Div {
         )
 }
 
+fn add_agent(cx: &mut Context<Shell>) -> gpui::Stateful<gpui::Div> {
+    orbist_trace::skip!("The first-run choice and settings navigation record their actions");
+    let name = tr!("Work locally and add an agent account");
+    button(name, name)
+        .mt(px(8.0))
+        .text_size(size_of(13.0))
+        .text_color(theme::accent())
+        .child(name)
+        .on_click(cx.listener(|shell, _, window, cx| {
+            shell.account_choice(SignInChoice::Skip, window, cx);
+            shell.show_settings(crate::pages::SettingsTab::Intelligence, window, cx);
+        }))
+}
+
 fn account(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     orbist_trace::skip!("Sign-in step render; choices are traced where handled");
     let options = [
@@ -545,6 +559,9 @@ fn account(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                 .child(text),
         )
         .children(options.map(|(name, choice, key)| choice_button(name, choice, &key, cx)))
+        .when(shell.workspace.quotas().is_empty(), |body| {
+            body.child(add_agent(cx))
+        })
         .children(shell.workspace.desktop_key().map(|_| {
             let name = tr!("Connect to another computer");
             button(name, name)

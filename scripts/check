@@ -128,11 +128,12 @@ run_check 'Skill symlink' check_skill_symlink
 run_check 'Product and design references' python3 scripts/check-spec
 if [[ ${GITHUB_ACTIONS:-} != true || -z ${CHECK_BASE:-} || $CHECK_BASE =~ ^0+$ ]] ||
     ! git diff --quiet "$CHECK_BASE" -- ios/ android/ src/shared/i18n/messages/ \
-        scripts/check-mobile packaging/release-identity.json notices/ docs/infinitary-coverage.md; then
+        scripts/check-mobile packaging/release-identity.json notices/; then
     run_check 'Mobile compatibility' python3 scripts/check-mobile
 fi
 run_check 'Release notes' python3 scripts/release-notes.py validate
 PYTHONDONTWRITEBYTECODE=1 run_check 'Release notes tests' python3 -m unittest scripts/release_notes_test.py
+run_check 'Dev watch' python3 -B -m unittest scripts/dev_watch_test.py
 run_check 'Debug trace replay' python3 -B -m unittest scripts/debug_trace_test.py
 run_check 'System 1 offline goldens' python3 -B -m unittest discover -s evals/system1
 run_check 'Installer syntax' sh -n packaging/install/install.sh

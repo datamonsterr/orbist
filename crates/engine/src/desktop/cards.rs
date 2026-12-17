@@ -8,6 +8,43 @@ use crate::{
     work,
 };
 
+fn recovery_cards(
+    home: &mut Coordinator,
+    task: &TaskId,
+    add: &mut impl FnMut(CardKind, &str, String),
+) -> Result<(), ReplicaError> {
+    orbist_trace::skip!("Read-only projection of held operations and restore results");
+    if let Some(result) = super::restore::notice(home, &task.0)? {
+        match result {
+            super::restore::Restore::CheckoutBusy { at, runs } => add(
+                CardKind::Attention,
+                &format!("rewind/{at}"),
+                format!(
+                    "Checkout busy. In use by {}. Rewind the conversation only? Files will stay unchanged.",
+                    runs.join(", ")
+                ),
+            ),
+            super::restore::Restore::Copy(path) => add(
+                CardKind::Evidence,
+                "recovered",
+                format!("Checkpoint restored separately to {path}"),
+            ),
+        }
+    }
+    let journal = Journal(home);
+    for (id, action) in execution::pending_effects(&journal, &task.0)? {
+        add(
+            CardKind::Attention,
+            &format!("effect/{id}"),
+            format!(
+                "Uncertain outcome for {}. Work is held. Reconcile to check the result without repeating the action.",
+                super::scrubbed(&action)
+            ),
+        );
+    }
+    Ok(())
+}
+
 pub fn task_cards(
     home: &mut Coordinator,
     task: &TaskId,
@@ -27,6 +64,7 @@ pub fn task_cards(
         });
     };
 
+    recovery_cards(home, task, &mut add)?;
     let journal = Journal(home);
     let reason = execution::held_reason(&journal, &task.0)?;
     if reason.as_deref() == Some("spent") {
@@ -55,7 +93,27 @@ pub fn task_cards(
         add(CardKind::Attention, "pool", "Account pool on hold.".into());
     }
     if let Some(run) = run.filter(|run| run.state == RunState::Failed) {
-        if run.detail == AgentError::NoLogin.to_string() {
+        if let Some(attempt) = execution::tracked_attempt(&journal, &task.0)?
+            && !attempt.finished
+            && attempt.recovery_state == orbist_domain::recovery::RecoveryState::Interrupted
+            && attempt.consecutive_recoveries >= orbist_domain::recovery::MAX_AUTO_RECOVERIES
+        {
+            let point = super::checkpoints::latest(home, run)?
+                .and_then(|last| i64::try_from(last.captured_at).ok())
+                .and_then(|ms| jiff::Timestamp::from_millisecond(ms).ok())
+                .map_or_else(
+                    || "No confirmed checkpoint.".into(),
+                    |at| format!("Review checkpoint {at}."),
+                );
+            add(
+                CardKind::Attention,
+                "checkpoint",
+                format!(
+                    "Interrupted after {} automatic recoveries. {point} Retry to continue.",
+                    attempt.consecutive_recoveries
+                ),
+            );
+        } else if run.detail == AgentError::NoLogin.to_string() {
             add(
                 CardKind::Attention,
                 "login",

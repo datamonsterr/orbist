@@ -46,6 +46,7 @@ sha2 = "0.11"
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 
 [dev-dependencies]
+orbist-policy = { path = "../policy" }
 base64 = "0.22"
 tiny_http = "0.12"
 orbist-headless = { path = "../headless", features = ["testing"] }

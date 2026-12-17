@@ -141,19 +141,21 @@ impl Service {
     ) -> Result<(Self, mpsc::UnboundedReceiver<Report>), ReplicaError> {
         let term = home.authority_generation();
         let (reports, received) = mpsc::unbounded_channel();
-        let setup = Setup {
-            data: &data,
-            programs: &programs,
-        };
-        let recovered = desktop::recover_runs(home, setup);
-        orbist_trace::event!("service.recovery", "success": recovered.is_ok());
-        if let Err(error) = recovered {
-            eprintln!("cannot recover the runs: {error}");
-        } else {
-            cloud.sample_health(home, 0);
-        }
-        if let Err(error) = adopt_selection(home) {
-            eprintln!("cannot carry the selected conversation over: {error}");
+        if term.is_some() {
+            let setup = Setup {
+                data: &data,
+                programs: &programs,
+            };
+            let recovered = desktop::recover_runs(home, setup);
+            orbist_trace::event!("service.recovery", "success": recovered.is_ok());
+            if let Err(error) = recovered {
+                eprintln!("cannot recover the runs: {error}");
+            } else {
+                cloud.sample_health(home, 0);
+            }
+            if let Err(error) = adopt_selection(home) {
+                eprintln!("cannot carry the selected conversation over: {error}");
+            }
         }
         let mut recovery = view::Recovery::default();
         let (views, _) = watch::channel(view::read_with(home, Some(&mut recovery), Some(&cloud))?);
@@ -288,6 +290,18 @@ impl Service {
         orbist_trace::skip!(
             "Reply payloads are sensitive and already covered by service request traces"
         );
+        if self.term.is_none() && caller.origin() == "local" {
+            let inner = match &request {
+                LocalRequest::Keyed { request, .. } => request.as_ref(),
+                request => request,
+            };
+            if let LocalRequest::ManualTakeover { confirmed } = inner {
+                reply
+                    .send(done(home.manual_takeover(*confirmed).map(drop)))
+                    .ok();
+                return;
+            }
+        }
         let read_only = matches!(answer, LocalReply::View(_) | LocalReply::Records { .. });
         reply
             .send(
@@ -655,7 +669,13 @@ impl Service {
             LocalRequest::View | LocalRequest::Watch | LocalRequest::Records { .. }
         );
         if !(self.may_publish(home) || self.term.is_none() && read_only) {
-            reply.send(refused(&Refusal::StaleGeneration)).ok();
+            let leader = home.redirect();
+            let refusal = if leader.is_empty() {
+                refused(&Refusal::StaleGeneration)
+            } else {
+                refused(&orbist_fleet::SessionError::NotLeader { leader })
+            };
+            reply.send(refusal).ok();
             return;
         }
         if steering::is_steer(&request) && !crate::remote::can_steer(home, caller) {

@@ -66,6 +66,21 @@ class PhoneOutboxTest {
         fun rawSnapshot(hostPin: String, phonePin: String): OutboxSnapshot? = data[hostPin to phonePin]
     }
 
+    @Test fun lostDeviceWaitsAcrossRestartAndClearsOnlyOnItsReceipt() = runTest {
+        val storage = FakeOutboxStorage()
+        fun open() = PhoneOutbox(hostPin, phonePin, storage, ioDispatcher = StandardTestDispatcher(testScheduler))
+        val box = open()
+        box.recordVerifiedSession(authority())
+        assertTrue(box.updateTrust(DeviceTrust(9, listOf(TrustRow("7", "Tablet")), emptyList()), pairingId))
+        assertTrue(box.queueLoss("7", true))
+        val restarted = open()
+        val loss = requireNotNull(restarted.state().lost)
+        assertTrue(loss.notify)
+        assertFalse(restarted.deliveredLoss("other"))
+        assertTrue(restarted.deliveredLoss(loss.key))
+        assertNull(restarted.state().lost)
+    }
+
     @Test fun enqueueAndRestartPreservesFifoAndScope() = runTest {
         val storage = FakeOutboxStorage()
         var clock = 100L

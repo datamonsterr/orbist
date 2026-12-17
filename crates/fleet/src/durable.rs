@@ -298,7 +298,7 @@ impl<F: Follower + Send> Durable for Replicated<F> {
         }
         if self.receiver(target).is_none() {
             return Err(MoveError::Unreachable);
-        };
+        }
         let mut moving = HomeMove::start(self, id, source, target)?;
         moving.drive_with(self, None, projects, now)?;
         Ok(moving)
@@ -320,7 +320,7 @@ impl<F: Follower + Send> Durable for Replicated<F> {
         if self.receiver(&moving.target).is_none() {
             moving.cancel(self)?;
             return Err(MoveError::Unreachable);
-        };
+        }
         moving.drive_with(self, None, projects, now)?;
         Ok(moving)
     }

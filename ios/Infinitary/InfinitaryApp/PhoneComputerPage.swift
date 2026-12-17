@@ -71,6 +71,8 @@ struct PhoneComputerPage: View {
     /// Opens a way in to join one more computer, after Settings closes.
     let add: (PhoneAddWay) -> Void
     @Environment(\.dismiss) private var dismiss
+    @State private var notifyOnReturn = false
+    @State private var deviceProblem = false
     @State private var leaving = false
     @State private var forgetting = false
     /// The computer the open confirmation names.
@@ -81,6 +83,31 @@ struct PhoneComputerPage: View {
     var body: some View {
         VStack(alignment: .leading, spacing: PhoneTheme.space5) {
             computers
+            if let box = model.outbox(for: session) {
+                VStack(alignment: .leading) {
+                    if box.snapshot?.lost != nil { Text("Lost device revocation pending") }
+                    if let trust = box.snapshot?.trust, box.snapshot?.identityBlocked == false {
+                        ForEach(trust.challenges) { row in
+                            Button("Approve \(row.name) · \(row.role ?? "") · #\(row.id)") {
+                                Task { do { try await box.approveDevice(row) } catch { deviceProblem = true } }
+                            }.disabled(!session.canChange)
+                        }
+                        if !trust.devices.isEmpty && box.snapshot?.lost == nil {
+                            Toggle("Alert when the computer returns", isOn: $notifyOnReturn)
+                            ForEach(trust.devices) { row in
+                                Button("Revoke lost device · \(row.name)", role: .destructive) {
+                                    Task { do { try await box.revokeLost(row.id, notify: notifyOnReturn) } catch { deviceProblem = true } }
+                                }
+                            }
+                        }
+                    }
+                    if deviceProblem { Text("Device change unavailable. Check access and try again.") }
+                }
+                .task(id: session.contact) { await box.readDevices() }
+                .alert("Computer back online", isPresented: Binding(get: { box.computerReturned }, set: { _ in box.dismissReturn() })) {
+                    Button("OK") { box.dismissReturn() }
+                }
+            }
             // INF-4207 piece 9: while the home is out of reach, a computer that keeps a copy can take over. It
             // stays through a reopen's Reaching, as Face ID makes, so a takeover under way keeps its row.
             if session.homeLost, let standbys = session.mac.standbys, !standbys.isEmpty {

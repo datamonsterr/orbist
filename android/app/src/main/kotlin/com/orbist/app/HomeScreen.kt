@@ -1257,6 +1257,39 @@ internal fun ComputerPanel(home: PhoneHome, session: PhoneSession, onClose: () -
                 onClose(); home.addAnother()
             }
             TailscaleSection(home)
+            val outbox by remember(session) { home.outboxFlow(session) }.collectAsState(initial = null)
+            outbox?.let { box ->
+                val state by box.state.collectAsState()
+                val returned by box.computerReturned.collectAsState()
+                val actions = rememberCoroutineScope()
+                var notify by remember(session) { mutableStateOf(false) }
+                var failed by remember(session) { mutableStateOf(false) }
+                LaunchedEffect(box, inReach, state.pairingId) { if (inReach) box.readDevices(session) }
+                if (state.lost != null) Text("Lost device revocation pending")
+                if (!state.identityBlocked) state.trust?.let { trust ->
+                    trust.challenges.forEach { row ->
+                        androidx.compose.material3.TextButton(
+                            enabled = inReach,
+                            onClick = { actions.launch { failed = runCatching { box.approveDevice(session, row) }.isFailure } },
+                        ) { Text("Approve ${row.name} · ${row.role} · #${row.id}") }
+                    }
+                    if (trust.devices.isNotEmpty() && state.lost == null) {
+                        Text("Alert when the computer returns")
+                        androidx.compose.material3.Switch(checked = notify, onCheckedChange = { notify = it })
+                        trust.devices.forEach { row ->
+                            androidx.compose.material3.TextButton(onClick = {
+                                actions.launch { failed = !box.revokeLost(row.id, notify) }
+                            }) { Text("Revoke lost device · ${row.name}") }
+                        }
+                    }
+                }
+                if (failed) Text("Device change unavailable. Check access and try again.")
+                if (returned) AlertDialog(
+                    onDismissRequest = { box.computerReturned.value = false },
+                    title = { Text("Computer back online") },
+                    confirmButton = { androidx.compose.material3.TextButton(onClick = { box.computerReturned.value = false }) { Text("OK") } },
+                )
+            }
             // While the home is out of reach, a computer that keeps a copy can take over. It stays through a reopen's
             // Reaching, as the screen lock's question makes, so a takeover under way keeps its row.
             val standbys = PhoneStandby.of(mac)

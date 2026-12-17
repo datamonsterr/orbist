@@ -411,11 +411,11 @@ fn fake_provider_and_managed_witness_vote_endpoint() -> Test {
         watermark: 10,
     }
     .into_signed(Some(b"witness-hmac-key"))?;
-    let reply = fake
+    let outcome = fake
         .vote(&authed_ballot)?
         .decode(Some(b"witness-hmac-key"))?;
-    assert!(reply.granted);
-    assert_eq!(reply.promised, 2);
+    assert!(outcome.granted);
+    assert_eq!(outcome.promised, 2);
 
     drop(fake);
     let reopened = FakeProvider::open("cloud-witness", &db_path)?.with_key(b"witness-hmac-key");

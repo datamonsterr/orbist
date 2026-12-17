@@ -534,6 +534,7 @@ fn live_home_move_mid_move_reopen_fallback_cancel_retry_and_takeover(cx: &mut Te
     standby_link
         .lock()
         .accept_moves_into(folder.path().join("stage"));
+    assert!(home_link.confirm(&[standby_link.clone(), witness_link.clone()]));
     let home_dir = folder.path().join("home-service");
     let home_service = Embedded::start_durable(
         &home_dir,

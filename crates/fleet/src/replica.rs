@@ -518,11 +518,6 @@ impl Replica {
         }
     }
 
-    pub fn set_witness_reachable(&mut self, reachable: Option<bool>) {
-        orbist_trace::skip!("Records observed witness reachability for StandbyView");
-        self.witness_reachable = reachable;
-    }
-
     fn persist(&mut self, applied: u64) -> Result<(), ReplicaError> {
         orbist_trace::skip!("Replica step records authority changes after atomic persistence");
         let mut confirmed_ms = self.confirmed_ms;

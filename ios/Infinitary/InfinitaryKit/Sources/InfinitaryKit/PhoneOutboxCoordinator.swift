@@ -119,6 +119,29 @@ public final class PhoneOutboxSessionCoordinator {
     }
 
     #if canImport(Network)
+    public private(set) var computerReturned = false
+
+    public func readDevices() async {
+        guard let session, session.canChange, let pairing = session.orbistPairingId else { return }
+        let trust = try? await session.deviceTrust()
+        guard session.canChange, pairing == session.orbistPairingId else { return }
+        snapshot = try? await outbox.updateTrust(trust, pairing: pairing)
+    }
+
+    public func revokeLost(_ id: String, notify: Bool) async throws {
+        snapshot = try await outbox.queueLoss(id, notify: notify)
+        if let token = sessionIdentifier { startDrainIfNeeded(sessionToken: token, epoch: sessionEpoch) }
+    }
+
+    public func approveDevice(_ row: DeviceTrust.Row) async throws {
+        guard let session, let trust = snapshot?.trust, let device = row.device, trust.challenges.contains(row),
+              session.orbistPairingId == snapshot?.pairingID else { throw PhoneOutboxError.identityMismatch }
+        try await session.manageDevice(device, challenge: row.id, key: UUID().uuidString, revision: trust.revision)
+        await readDevices()
+    }
+
+    public func dismissReturn() { computerReturned = false }
+
     public func bind(session: ReadOnlySession) {
         guard !isPurged else { return }
         if self.session !== session {
@@ -536,7 +559,7 @@ public final class PhoneOutboxSessionCoordinator {
 
     private func startDrainIfNeeded(sessionToken: ObjectIdentifier, epoch: UInt64) {
         guard !isDraining, canDispatch(sessionToken: sessionToken, epoch: epoch) != nil else { return }
-        guard pending.contains(where: { $0.status == .queued }) else { return }
+        guard snapshot?.lost != nil || pending.contains(where: { $0.status == .queued }) else { return }
 
         let token = UUID()
         drainToken = token
@@ -555,6 +578,21 @@ public final class PhoneOutboxSessionCoordinator {
                   self.drainToken == token,
                   let grant = self.canDispatch(sessionToken: sessionToken, epoch: epoch) {
                 let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+                if let loss = self.snapshot?.lost {
+                    #if canImport(Network)
+                    guard let session = self.session else { return }
+                    do {
+                        try await session.manageDevice(loss.device, challenge: nil, key: loss.key, revision: loss.revision)
+                        guard self.drainToken == token, session.orbistPairingId == grant.normalizedPairingID else { return }
+                        self.snapshot = try await self.outbox.deliveredLoss(loss.key)
+                        self.computerReturned = loss.notify
+                        await self.readDevices()
+                        continue
+                    } catch { return }
+                    #else
+                    return
+                    #endif
+                }
                 let dispatch: PhoneOutboxDispatch?
                 do {
                     dispatch = try await self.outbox.beginNextSend(verified: grant, nowMs: nowMs)

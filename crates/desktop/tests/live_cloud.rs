@@ -254,3 +254,57 @@ fn keyboard_opens_the_setup_session_for_the_local_computer(cx: &mut gpui::TestAp
     common::assert_seen(cx, &["Machine setup · This computer"]);
     assert_eq!(home.cloud().expect("view").sessions.len(), 1);
 }
+
+#[test]
+fn trusted_devices_require_a_displayed_challenge_and_confirmed_revocation() -> anyhow::Result<()> {
+    use orbist_cloud::{Id, PrivateKey};
+    use orbist_desktop::{
+        cloud::{Action, State},
+        live::Home,
+    };
+    use orbist_headless::{CloudRuntime, testing::Embedded};
+    let folder = tempfile::tempdir()?;
+    let path = folder.path();
+    let mut runtime = CloudRuntime::open(path)?;
+    let id = Id::new(7)?;
+    let key = PrivateKey::generate();
+    let challenge = runtime
+        .offer_device(
+            id,
+            &serde_json::to_string(&key.public())?,
+            "reader",
+            "tablet",
+            u64::MAX,
+        )
+        .map_err(anyhow::Error::msg)?;
+    let _service = Embedded::start_with_cloud(path, Programs::none(), runtime)?;
+    let home = Home::connect(path, path)?;
+    home.settle();
+    let mut state = State::default();
+    let view = home.cloud().expect("trust view");
+    assert!(
+        view.challenges
+            .iter()
+            .any(|c| c.id == challenge && c.device == id)
+    );
+    state.apply(&Action::Approve(id, challenge), home.as_ref());
+    state.apply(&Action::Revoke(id), home.as_ref());
+    assert!(
+        home.cloud()
+            .expect("approved")
+            .devices
+            .iter()
+            .any(|d| d.id == id)
+    );
+    state.apply(&Action::ReviewRevoke(id), home.as_ref());
+    state.apply(&Action::Revoke(id), home.as_ref());
+    assert!(
+        !home
+            .cloud()
+            .expect("removed")
+            .devices
+            .iter()
+            .any(|d| d.id == id)
+    );
+    Ok(())
+}

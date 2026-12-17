@@ -1393,6 +1393,14 @@ class PhoneSession(
     // MARK: asks and changes
 
     /** A read of the computer's; no read is queued or retried, and one sent while out of reach fails at once. */
+    internal suspend fun manageDevice(id: String, challenge: String?, key: String, revision: Long) {
+        val change = PhoneJson.obj(
+            "device" to JsonPrimitive(id), "challenge" to challenge?.let(::JsonPrimitive),
+            "key" to JsonPrimitive(key), "revision" to JsonPrimitive(revision),
+        )
+        invoke(if (challenge == null) "inf:devices:revoke" else "inf:devices:approve", true, listOf(change))
+    }
+
     suspend fun read(channel: String, args: List<JsonElement> = emptyList()): JsonElement = invoke(channel, changes = false, args)
 
     /**

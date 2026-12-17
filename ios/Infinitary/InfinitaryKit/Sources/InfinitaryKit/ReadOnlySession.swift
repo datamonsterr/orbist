@@ -452,6 +452,17 @@ import Observation
         }
     }
 
+    func deviceTrust() async throws -> DeviceTrust {
+        let data = try await invoke("inf:devices:trust", changes: false, args: [])
+        return try JSONDecoder().decode(DeviceTrust.self, from: data)
+    }
+
+    func manageDevice(_ id: String, challenge: String?, key: String, revision: UInt64) async throws {
+        var change: [String: Any] = ["device": id, "revision": revision, "key": key]
+        if let challenge { change["challenge"] = challenge }
+        _ = try await invoke(challenge == nil ? "inf:devices:revoke" : "inf:devices:approve", changes: true, args: [change])
+    }
+
     private func invoke(_ channel: String, changes: Bool, args: [Any], waits: Bool = true) async throws -> Data {
         guard !Task.isCancelled, contact == "in-reach", let socket, !removed else { throw PhoneError.unavailable }
         let optional = ["inf:automation:", "inf:integrations:", "inf:knowledge:", "inf:devices:trust", "inf:devices:approve", "inf:devices:revoke"]

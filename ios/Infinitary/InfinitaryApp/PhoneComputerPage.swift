@@ -105,9 +105,6 @@ struct PhoneComputerPage: View {
                     if deviceProblem { Text("Device change unavailable. Check access and try again.") }
                 }
                 .task(id: session.contact) { await box.readDevices() }
-                .alert("Computer back online", isPresented: Binding(get: { box.computerReturned }, set: { _ in box.dismissReturn() })) {
-                    Button("OK") { box.dismissReturn() }
-                }
             }
             // INF-4207 piece 9: while the home is out of reach, a computer that keeps a copy can take over. It
             // stays through a reopen's Reaching, as Face ID makes, so a takeover under way keeps its row.

@@ -281,6 +281,16 @@ impl Service {
         home.may_publish(self.term)
     }
 
+    fn stale(home: &Coordinator) -> LocalReply {
+        orbist_trace::skip!("Formats a refusal for a stale authority without logging addresses");
+        let leader = home.redirect();
+        if leader.is_empty() {
+            refused(&Refusal::StaleGeneration)
+        } else {
+            refused(&orbist_fleet::SessionError::NotLeader { leader })
+        }
+    }
+
     fn publish_reply(
         &self,
         home: &Coordinator,
@@ -296,12 +306,7 @@ impl Service {
                 if self.may_publish(home) || (self.term.is_none() && read_only) {
                     answer
                 } else {
-                    let redirect = home.redirect();
-                    if redirect.is_empty() {
-                        refused(&Refusal::StaleGeneration)
-                    } else {
-                        refused(&orbist_fleet::SessionError::NotLeader { leader: redirect })
-                    }
+                    Self::stale(home)
                 },
             )
             .ok();
@@ -450,7 +455,7 @@ impl Service {
         LocalReply::Done
     }
 
-    pub(crate) fn advance_home_moves(&mut self, home: &mut Coordinator) {
+    pub(crate) fn advance_home_moves(home: &mut Coordinator) {
         orbist_trace::skip!(
             "Periodic home move advancement; individual transitions trace in Coordinator"
         );
@@ -668,13 +673,7 @@ impl Service {
             LocalRequest::View | LocalRequest::Watch | LocalRequest::Records { .. }
         );
         if !(self.may_publish(home) || self.term.is_none() && read_only) {
-            let leader = home.redirect();
-            let refusal = if leader.is_empty() {
-                refused(&Refusal::StaleGeneration)
-            } else {
-                refused(&orbist_fleet::SessionError::NotLeader { leader })
-            };
-            reply.send(refusal).ok();
+            reply.send(Self::stale(home)).ok();
             return;
         }
         if steering::is_steer(&request) && !crate::remote::can_steer(home, caller) {

@@ -711,7 +711,10 @@ where
         others: followers,
         declared: standbys,
     };
-    lead_or_follow(transport, directory, agents, cluster, offers).await
+    Box::pin(lead_or_follow(
+        transport, directory, agents, cluster, offers,
+    ))
+    .await
 }
 
 async fn follow<T>(
@@ -739,7 +742,14 @@ where
         others,
         declared: Vec::new(),
     };
-    lead_or_follow(transport, directory, agents, cluster, Vec::new()).await
+    Box::pin(lead_or_follow(
+        transport,
+        directory,
+        agents,
+        cluster,
+        Vec::new(),
+    ))
+    .await
 }
 
 struct Cluster {
@@ -1263,7 +1273,7 @@ async fn coordinate<T: Transport>(
             Some(report) = reports.recv() => service.take(&mut coordinator, report),
             _ = beat.tick() => {
                 heartbeat = true;
-                service.advance_home_moves(&mut coordinator);
+                Service::advance_home_moves(&mut coordinator);
                 coordinate_heartbeat(
                     transport,
                     &mut coordinator,

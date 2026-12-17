@@ -2531,3 +2531,105 @@ async fn advertised_phone_channels_check_grants_and_pause_durably() {
         true
     );
 }
+
+#[tokio::test]
+async fn trusted_phone_reconnects_to_revoke_a_lost_device_before_replay() -> anyhow::Result<()> {
+    use orbist_cloud::{Id, PrivateKey};
+    use orbist_mobile::outbox::{Action, Outbox, Status};
+    use orbist_protocol::cloud::Change;
+
+    let folder = tempfile::tempdir()?;
+    let state = folder.path().join("state");
+    fs::create_dir_all(&state)?;
+    let device = Id::new(7)?;
+    let mut cloud = crate::CloudRuntime::open(&state)?;
+    let public = serde_json::to_string(&PrivateKey::generate().public())?;
+    let challenge = cloud
+        .offer_device(device, &public, "reader", "tablet", u64::MAX)
+        .map_err(anyhow::Error::msg)?;
+    drop(cloud);
+    let start = || {
+        Embedded::start_with_phone_durable(
+            &state,
+            Programs::none(),
+            Arc::new(|_| Box::pin(async { None })),
+            None,
+            Store::open(&state.join("home.redb")).unwrap(),
+        )
+    };
+    let (service, address) = start()?;
+    let LocalReply::Output(invitation) = call(&state, &LocalRequest::InvitePhone).await? else {
+        anyhow::bail!("missing invitation")
+    };
+    let part = |name: &str| {
+        invitation["link"]
+            .as_str()
+            .unwrap()
+            .split(['?', '&'])
+            .find_map(|p| p.strip_prefix(name))
+            .unwrap()
+            .to_owned()
+    };
+    let phone = Handset::new();
+    let pin = part("key=");
+    assert!(
+        phone
+            .pair(address, &pin, &part("code="))
+            .await?
+            .starts_with("HTTP/1.1 201")
+    );
+    let hello = json!({"t":"hello","as":"view","system":"android","protocolVersion":"16.0.0"});
+    let mut socket = phone.connect(address, &pin).await?;
+    let paired = exchange(&mut socket, hello.clone()).await?;
+    assert_eq!(
+        invoke(&mut socket, 1, "inf:devices:trust", json!([])).await["ok"],
+        false
+    );
+    assert_eq!(
+        call(
+            &state,
+            &LocalRequest::SetPhoneApprover {
+                pin: tls::pin(&phone.certificate)?,
+                enabled: true
+            }
+        )
+        .await?,
+        LocalReply::Done
+    );
+    let trust = invoke(&mut socket, 2, "inf:devices:trust", json!([])).await;
+    let approve = json!([{"key":"approve","revision":trust["value"]["revision"],"device":"7","challenge":challenge.get().to_string()}]);
+    assert_eq!(
+        invoke(&mut socket, 3, "inf:devices:approve", approve).await["ok"],
+        true
+    );
+    let list = invoke(&mut socket, 4, "inf:devices:trust", json!([])).await;
+    assert_eq!(list["value"]["devices"][0]["name"], "tablet");
+    drop(socket);
+    drop(service);
+
+    let mut pending = Outbox::open(folder.path(), "workspace", "manager", &[3; 32])?;
+    pending.queue("lost-7", Action::Revoke("tablet".into()))?;
+    assert_eq!(pending.status("lost-7"), Some(Status::Pending));
+    let revoke = json!([{"key":"lost-7","device":"7","revision":list["value"]["revision"]}]);
+    let (_service, address) = start()?;
+    let mut socket = phone.connect(address, &pin).await?;
+    let welcome = exchange(&mut socket, hello).await?;
+    assert_eq!(welcome["orbistPairingId"], paired["orbistPairingId"]);
+    for id in [5, 6] {
+        assert_eq!(
+            invoke(&mut socket, id, "inf:devices:revoke", revoke.clone()).await["ok"],
+            true
+        );
+    }
+    let LocalReply::View(view) = call(&state, &LocalRequest::View).await? else {
+        anyhow::bail!("missing view")
+    };
+    let cloud = view.cloud.as_deref().unwrap();
+    assert!(cloud.devices.iter().all(|d| d.id != device));
+    let replay = LocalRequest::QueueMobile(Change::new(cloud, device)).keyed("lost-ask".into());
+    assert!(matches!(
+        call(&state, &replay).await?,
+        LocalReply::Refused { .. }
+    ));
+    Ok(())
+}

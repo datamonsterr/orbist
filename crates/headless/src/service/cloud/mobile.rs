@@ -11,6 +11,25 @@ const KEY: &str = "personal-cloud/mobile";
 pub(super) const WRITER: &str = "writer";
 
 impl Runtime {
+    fn check_candidate(&self, device: Id, public_key: &str, target: &str) -> Result<()> {
+        orbist_trace::skip!(
+            "Checks bound recipient and device id against private membership history"
+        );
+        if matches!(target, "" | "." | "..") || target.contains(['/', '\\', ':']) {
+            return Err(UNAUTHORIZED);
+        }
+        if self.vault.is_some() {
+            let recipient: Recipient =
+                serde_json::from_str(public_key).map_err(|_| UNAUTHORIZED)?;
+            if self.members.iter().any(|known| {
+                known.id == device || known.recipient == recipient || known.name == target
+            }) {
+                return Err(UNAUTHORIZED);
+            }
+        }
+        Ok(())
+    }
+
     pub fn offer_device(
         &mut self,
         device: Id,
@@ -19,6 +38,8 @@ impl Runtime {
         target: &str,
         expires: u64,
     ) -> Result<Id> {
+        orbist_trace::skip!("Challenge payloads contain private device details");
+        self.check_candidate(device, public_key, target)?;
         let (authority, _) = self.mobile.as_mut().ok_or(UNAUTHORIZED)?;
         let mut next = authority.clone();
         let challenge = next
@@ -40,6 +61,7 @@ impl Runtime {
 
     fn admit(&mut self, next: &mut Authority, device: Id, challenge: &Challenge) -> Result<()> {
         let now = crate::view::millis() / 1000;
+        self.check_candidate(device, &challenge.public_key, &challenge.target)?;
         let (vault, sync) = (&self.vault, &mut self.sync);
         orbist_trace::skip!("Preflight enrollment before granting custody keys");
         let name = challenge.target.clone();
@@ -81,6 +103,7 @@ impl Runtime {
             id: device,
             name: name.clone(),
             recipient,
+            revoked: false,
         });
         vault.save_members(&members).map_err(|_| UNAUTHORIZED)?;
         self.members = members;
@@ -144,7 +167,9 @@ impl Runtime {
                 }
                 self.phones.remove(&id);
                 self.mobile_devices.remove(&id);
-                self.members.retain(|m| m.id != id);
+                if let Some(member) = self.members.iter_mut().find(|m| m.id == id) {
+                    member.revoked = true;
+                }
                 self.release(Resource::Phones, id, view.workspace);
                 self.release(Resource::Computers, id, view.workspace);
                 if let Some(vault) = &self.vault {

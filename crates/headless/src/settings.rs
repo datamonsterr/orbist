@@ -329,14 +329,7 @@ fn start_home_move(home: &mut Coordinator, target: &str) -> Outcome {
     orbist_trace::skip!(
         "Delegates to Coordinator::start_home_move which records fleet.home_move_started"
     );
-    let target = desktop::fleet::resolve_member(home, target)
-        .map(|node| {
-            home.member_name(&node)
-                .filter(|name| !name.is_empty())
-                .unwrap_or(&node.0)
-                .to_owned()
-        })
-        .unwrap_or_else(|| target.to_owned());
+    let target = member_name(home, target);
     let projects = desktop::fleet::home_move_projects(home).map_err(text)?;
     let now = crate::view::millis();
     let id = format!("move-{now}");
@@ -364,16 +357,22 @@ fn retry_home_move(home: &mut Coordinator, id: &str) -> Outcome {
     start_home_move(home, &target)
 }
 
-fn appoint_node(home: &mut Coordinator, node: &str, witness: bool) -> Outcome {
-    orbist_trace::skip!("Delegates to Coordinator appoint helpers which record the transition");
-    let resolved = desktop::fleet::resolve_member(home, node)
-        .map(|key| {
+fn member_name(home: &Coordinator, node: &str) -> String {
+    orbist_trace::skip!("Read-only resolution of a member key to the replica name");
+    desktop::fleet::resolve_member(home, node).map_or_else(
+        || node.to_owned(),
+        |key| {
             home.member_name(&key)
                 .filter(|name| !name.is_empty())
                 .unwrap_or(&key.0)
                 .to_owned()
-        })
-        .unwrap_or_else(|| node.to_owned());
+        },
+    )
+}
+
+fn appoint_node(home: &mut Coordinator, node: &str, witness: bool) -> Outcome {
+    orbist_trace::skip!("Coordinator records voter changes");
+    let resolved = member_name(home, node);
     if witness {
         home.appoint_witness(&resolved).map_err(text)
     } else {
@@ -559,6 +558,17 @@ pub(crate) fn answer(
         LocalRequest::RemoveIntegration { name } => {
             desktop::remove_integration(home, &name).map_err(text)
         }
+        other => return fleet_request(home, data, other),
+    };
+    done.map_or_else(
+        |reason| LocalReply::Refused { reason },
+        |()| LocalReply::Done,
+    )
+}
+
+fn fleet_request(home: &mut Coordinator, data: &Path, request: LocalRequest) -> LocalReply {
+    orbist_trace::skip!("Fleet transitions trace in the coordinator");
+    let done = match request {
         LocalRequest::Fleet(action) => desktop::fleet::apply(home, &action, crate::view::millis()),
         LocalRequest::StartHomeMove { target } => start_home_move(home, &target),
         LocalRequest::CancelHomeMove { id } => home.cancel_home_move(&id).map_err(text),
@@ -567,14 +577,7 @@ pub(crate) fn answer(
             home.manual_takeover(confirmed).map(drop).map_err(text)
         }
         LocalRequest::PlannedTakeover { target } => {
-            let resolved = desktop::fleet::resolve_member(home, &target)
-                .map(|key| {
-                    home.member_name(&key)
-                        .filter(|name| !name.is_empty())
-                        .unwrap_or(&key.0)
-                        .to_owned()
-                })
-                .unwrap_or(target);
+            let resolved = member_name(home, &target);
             home.planned_takeover(&resolved).map_err(text)
         }
         LocalRequest::AppointStandby { node } => appoint_node(home, &node, false),

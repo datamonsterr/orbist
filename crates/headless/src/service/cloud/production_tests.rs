@@ -408,6 +408,7 @@ fn phone_management_requires_opt_in_and_replays_one_revoke() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn stock_service_approves_wraps_keys_and_revokes_devices() {
     let folder = tempfile::tempdir().unwrap();
     let mut runtime = Runtime::open(folder.path()).unwrap();
@@ -510,7 +511,29 @@ fn stock_service_approves_wraps_keys_and_revokes_devices() {
         Reply::Refused { .. }
     ));
     drop((home, service));
-    let reopened = Runtime::open(folder.path()).unwrap();
+    let mut reopened = Runtime::open(folder.path()).unwrap();
+    assert!(
+        reopened
+            .offer_device(
+                Id::new(10).unwrap(),
+                &serde_json::to_string(&recipient).unwrap(),
+                "reader",
+                "renamed",
+                u64::MAX
+            )
+            .is_err()
+    );
+    assert!(
+        reopened
+            .offer_device(
+                phone,
+                &serde_json::to_string(&PrivateKey::generate().public()).unwrap(),
+                "reader",
+                "replacement",
+                u64::MAX
+            )
+            .is_err()
+    );
     assert!(!reopened.phones.contains_key(&phone));
     assert!(reopened.phones.contains_key(&Id::new(8).unwrap()));
     assert!(

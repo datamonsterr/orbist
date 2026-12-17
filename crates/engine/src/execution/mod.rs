@@ -128,7 +128,6 @@ pub use recovery::{
 pub(crate) use recovery::{
     finish_change, recovery_change, reset_attempt, tracked as tracked_attempt,
 };
-pub(crate) use routing::check_destination;
 pub use routing::{
     AGED_AFTER_SECS, Blocked, Capacity, Context, Demand, Doubt, Gauge, Launch, PlacementReview,
     Routed, Selection, Station, TELEMETRY_FRESH_SECS, TELEMETRY_PROTOCOL, Telemetry,
@@ -138,6 +137,7 @@ pub use routing::{
     selection, set_backlog, set_capacity, set_context, set_demand, set_explicit_only, set_long_job,
     set_selection, set_terms, shortfall, telemetry, terms, withdraw_account,
 };
+pub(crate) use routing::{check_destination, held};
 pub use scope::{
     RoleBinding, account_models, bind_role, in_scope, list_account_models, role_binding,
     set_task_project, set_use_on,

@@ -285,7 +285,7 @@ pub enum Blocked {
     Journal(#[from] ReplicaError),
 }
 
-fn held(reason: HoldReason) -> &'static str {
+pub(crate) fn held(reason: HoldReason) -> &'static str {
     match reason {
         HoldReason::NoWorkers => "no machine",
         HoldReason::UnknownPin => "unknown pin",

@@ -419,6 +419,14 @@ pub(crate) fn answer(
         LocalRequest::ReadSystem1 { .. } | LocalRequest::EditSystem1 { .. } => {
             return crate::system1::settings(home, data, &request);
         }
+        LocalRequest::MachinePolicy { node, update } => {
+            return output(desktop::machine::configure(
+                home,
+                data,
+                node.as_deref(),
+                update,
+            ));
+        }
         LocalRequest::AddProject { folder, goal } => add_project(home, &folder, &goal),
         LocalRequest::RemoveProject { project } => {
             let id = ProjectId(project);

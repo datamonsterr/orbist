@@ -8,6 +8,7 @@ mod decisions;
 pub mod fleet;
 mod host;
 mod journal;
+pub mod machine;
 mod projects;
 mod records;
 mod routes;

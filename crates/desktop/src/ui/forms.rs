@@ -123,6 +123,11 @@ impl Shell {
     pub(super) fn drafted(&self, intent: &Intent, cx: &Context<Self>) -> Option<Intent> {
         orbist_trace::skip!("Drafted field contents remain private until submission");
         match intent {
+            Intent::EditLimit(node, key, field) => Some(Intent::Limit(
+                node.clone(),
+                key,
+                field.read(cx).value().trim().to_owned(),
+            )),
             Intent::RenameDevice(name, field) | Intent::AddressDevice(name, field) => {
                 let value = field.read(cx).value().trim().to_owned();
                 let action = if matches!(intent, Intent::RenameDevice(..)) {

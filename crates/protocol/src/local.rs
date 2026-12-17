@@ -24,6 +24,10 @@ pub struct DesktopRequest {
 #[strum(serialize_all = "snake_case")]
 pub enum LocalRequest {
     Fleet(crate::fleet::Action),
+    MachinePolicy {
+        node: Option<String>,
+        update: Option<serde_json::Value>,
+    },
     CloudStatus(Id),
     PlanCloud(Change<RouteChange>),
     ApplyCloud(Change<ApprovedPlan>),

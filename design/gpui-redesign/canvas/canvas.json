@@ -526,6 +526,14 @@
    "title": "Mobile — Task Record, Actions & Accessibility",
    "page": "mobile"
   },
+  "Set-Capacity.dc.html": {
+   "x": 960,
+   "y": 1680,
+   "w": 880,
+   "h": 760,
+   "title": "Devices — Workload and caps",
+   "page": "v1"
+  },
   "Set-Configuration.dc.html": {
    "x": 0,
    "y": 1680,
@@ -592,6 +600,7 @@
   "Mobile-Conversation.dc.html",
   "Mobile-Offline.dc.html",
   "Mobile-TaskRecord.dc.html",
+  "Set-Capacity.dc.html",
   "Set-Configuration.dc.html"
  ],
  "notes": {

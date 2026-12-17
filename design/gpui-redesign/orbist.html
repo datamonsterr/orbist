@@ -592,6 +592,22 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
           </div>
           <div class="panel pad stack" id="device-detail"></div>
         </div>
+        <details class="panel pad stack" open>
+          <summary>Workload · This computer</summary>
+          <p>Participation determines who may assign work. Workload limits every launch, including pinned work.</p>
+          <label>Preset <select><option>Auto · Balanced</option><option>Dedicated</option><option>Balanced</option><option>Background</option><option>Paused</option></select></label>
+          <form class="stack" onsubmit="event.preventDefault();this.querySelector('output').value='Overrides saved'">
+            <label class="row spread">CPU · millicores <input type="number" min="1" max="1000000000" placeholder="Auto" value="2000"></label>
+            <label class="row spread">RAM · MiB <input type="number" min="1" max="1000000000" placeholder="Auto" value="4096"></label>
+            <label class="row spread">Disk · MiB <input type="number" min="1" max="1000000000" placeholder="Auto" value=""></label>
+            <label class="row spread">Network · kbps <input type="number" min="1" max="1000000000" placeholder="Auto" value=""></label>
+            <label class="row spread">GPU · milli-devices <input type="number" min="1" max="1000000000" placeholder="Auto" value=""></label>
+            <label class="row spread">Minimum battery · % <input type="number" min="1" max="100" placeholder="Auto" value="20"></label>
+            <label class="row spread">Maximum temperature · °C <input type="number" min="1" max="125" placeholder="Auto" value="85"></label>
+            <label class="row spread">Hours · UTC <input type="text" value="9-17" placeholder="0-24"></label>
+            <div class="row"><button type="submit">Save</button> <button type="reset">Reset</button> <output>Override · RAM 4096 MiB</output></div>
+          </form>
+        </details>
       </section>
       <section class="settings-section" id="phones" aria-labelledby="phones-title">
         <header class="section-head row spread wrap"><h2 id="phones-title">Phones</h2><span class="quiet small">One-use link, good for 10 minutes</span></header>

@@ -1,8 +1,10 @@
 use std::path::PathBuf;
 
+use crate::flows::{Pairing, Profile};
 use orbist_domain::projects::NavigationTarget;
 use orbist_engine::desktop;
-use orbist_engine::execution::{self, Allowance, Harness, Model};
+use orbist_engine::desktop::machine::{Enrollment as Registration, Policy, Profile as Access};
+use orbist_engine::execution::{self, Allowance, Harness, Model, Preset};
 use orbist_engine::work;
 use orbist_fleet::Liveness;
 use orbist_protocol::fleet::DeviceControlView;
@@ -697,6 +699,68 @@ impl Home {
     }
 }
 
+fn workload(preset: Preset) -> Workload {
+    orbist_trace::skip!("Pure mapping to desktop workload labels");
+    match preset {
+        Preset::Dedicated => Workload::Dedicated,
+        Preset::Balanced => Workload::Balanced,
+        Preset::Background => Workload::Background,
+        Preset::Paused => Workload::Paused,
+    }
+}
+
+fn enrollment(saved: Registration) -> Enrollment {
+    orbist_trace::skip!("Project the installed enrollment state into Devices");
+    let profile = |p| match p {
+        Access::Personal => Profile::Personal,
+        Access::Worker => Profile::Worker,
+        Access::Restricted => Profile::Restricted,
+    };
+    match saved {
+        Registration::Discovered => Enrollment::default(),
+        Registration::Waiting(p) => Enrollment {
+            state: Pairing::Waiting,
+            chosen: Some(profile(p)),
+        },
+        Registration::Paired(p) => Enrollment {
+            state: Pairing::Paired,
+            chosen: Some(profile(p)),
+        },
+        Registration::Revoked => Enrollment {
+            state: Pairing::Revoked,
+            chosen: None,
+        },
+    }
+}
+
+impl Home {
+    fn policy(
+        &self,
+        node: Option<String>,
+        update: Option<&Policy>,
+    ) -> Result<(Policy, Preset), String> {
+        orbist_trace::skip!("The coordinator records policy reads and writes");
+        match self.link.request(LocalRequest::MachinePolicy {
+            node,
+            update: update.map(encoded).transpose()?,
+        })? {
+            LocalReply::Output(value) => serde_json::from_value(value).map_err(|e| e.to_string()),
+            _ => Err("Invalid machine policy response".into()),
+        }
+    }
+
+    fn edit_policy(
+        &self,
+        node: Option<String>,
+        edit: impl FnOnce(&mut Policy) -> Result<(), String>,
+    ) -> Result<(), String> {
+        orbist_trace::skip!("The service checks the revision when committing this edit");
+        let (mut policy, _) = self.policy(node.clone(), None)?;
+        edit(&mut policy)?;
+        self.policy(node, Some(&policy)).map(drop)
+    }
+}
+
 impl DeviceSource for Home {
     fn local_configuration(&self) -> Option<crate::configuration::Local> {
         use orbist_system1::Scope as ScopeTarget;
@@ -908,16 +972,34 @@ impl DeviceSource for Home {
                 Some((format!("{} · {constraint}", r.task), r.detail))
             })
             .collect();
+        let settings = if remote {
+            None
+        } else {
+            self.policy(None, None).ok()
+        };
+        let (policy, recommended) = settings.clone().unwrap_or_default();
         DeviceBoard {
+            policies: settings
+                .into_iter()
+                .map(|(p, r)| (None, self.computer.clone(), p, r))
+                .chain(fleet.workers.iter().filter_map(|w| {
+                    if remote {
+                        return None;
+                    }
+                    let node = Some(w.id.0.clone());
+                    let (p, r) = self.policy(node.clone(), None).ok()?;
+                    Some((node, w.name.clone(), p, r))
+                }))
+                .collect(),
             requests,
             devices,
             standby: live_standby(&self.computer, &fleet),
             placement: Placement {
-                recommended: Workload::Balanced,
-                chosen: None,
+                recommended: workload(recommended),
+                chosen: policy.chosen.map(|_| workload(policy.capacity.preset)),
             },
             configuration: Configuration::machine_default(&self.computer),
-            enrollment: None,
+            enrollment: policy.enrollment.map(enrollment),
             moving: None,
             refusals,
             mates: Vec::new(),
@@ -928,8 +1010,41 @@ impl DeviceSource for Home {
         }
     }
 
-    fn set_preset(&self, _preset: Workload) {}
-    fn set_enrollment(&self, _enrollment: Option<Enrollment>) {}
+    fn set_preset(&self, preset: Workload) {
+        orbist_trace::skip!("The coordinator records the installed preset");
+        report(
+            self.set_limit(None, "Preset", preset.name()),
+            "apply workload",
+        );
+    }
+
+    fn set_limit(&self, node: Option<String>, key: &str, value: &str) -> Result<(), String> {
+        orbist_trace::skip!("The coordinator validates and records resource overrides");
+        self.edit_policy(node, |policy| policy.edit(key, value))
+    }
+
+    fn set_enrollment(&self, enrollment: Option<Enrollment>) {
+        orbist_trace::skip!("The coordinator records the installed enrollment profile");
+        report(
+            self.edit_policy(None, |policy| {
+                policy.enrollment = enrollment.map(|e| {
+                    let profile = e.chosen.map(|p| match p {
+                        Profile::Personal => Access::Personal,
+                        Profile::Worker => Access::Worker,
+                        Profile::Restricted => Access::Restricted,
+                    });
+                    match (e.state, profile) {
+                        (Pairing::Waiting, Some(p)) => Registration::Waiting(p),
+                        (Pairing::Paired, Some(p)) => Registration::Paired(p),
+                        (Pairing::Revoked, _) => Registration::Revoked,
+                        _ => Registration::Discovered,
+                    }
+                });
+                Ok(())
+            }),
+            "apply enrollment",
+        );
+    }
     fn retry_move(&self) {}
 
     fn device_action(&self, name: &str, action: DeviceAction) {

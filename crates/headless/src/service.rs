@@ -451,8 +451,13 @@ impl Service {
             return;
         }
         let recorded = match report {
-            Report::Authorize(_, answer) => {
-                answer.send(authority).ok();
+            Report::Authorize(task, answer) => {
+                let authorized =
+                    authority.and_then(|()| match desktop::machine::blocked(home, &task) {
+                        Ok(None) => Ok(()),
+                        _ => Err(Refusal::Revoked),
+                    });
+                answer.send(authorized).ok();
                 return;
             }
             Report::SignIn => return,

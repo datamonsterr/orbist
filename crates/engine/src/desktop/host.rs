@@ -671,6 +671,10 @@ pub fn prepare_runs(home: &mut Coordinator, setup: Setup<'_>) -> Result<Vec<Orde
         if super::fleet::place(home, &run, local_ready, home.now().0)? {
             continue;
         }
+        if let Some(reason) = super::machine::blocked(home, &run.task)? {
+            super::fleet::hold(home, &run, reason)?;
+            continue;
+        }
         if let Some(order) = prepare(home, setup, &installed, run)? {
             orbist_trace::event!("run.started", "task": order.task, "harness": order.harness,
                 "resumed": order.resume.is_some(), "has_instructions": order.instructions.is_some());

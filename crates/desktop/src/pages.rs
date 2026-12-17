@@ -87,6 +87,12 @@ pub enum Intent {
     Delivery(usize, usize),
     Autonomy(usize, usize),
     Preset(Workload),
+    EditLimit(
+        Option<String>,
+        &'static str,
+        gpui::Entity<gpui_component::input::InputState>,
+    ),
+    Limit(Option<String>, &'static str, String),
     Discover,
     DecideDesktop(orbist_protocol::DesktopRequest, bool),
     InvitePhone,
@@ -464,6 +470,10 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         Intent::Project(project, change) => change_project(sources, state, *project, change),
         Intent::Delivery(project, delivery) => sources.set_delivery(*project, *delivery),
         Intent::Autonomy(project, autonomy) => sources.set_autonomy(*project, *autonomy),
+        Intent::Limit(node, key, value) => {
+            state.settings_error = sources.set_limit(node.clone(), key, value).err()
+        }
+        Intent::EditLimit(..) => {}
         Intent::Preset(preset) => sources.set_preset(*preset),
         Intent::Discover => sources.set_enrollment(Some(Enrollment::default())),
         Intent::DecideDesktop(request, allow) => sources.decide_desktop(request, *allow),

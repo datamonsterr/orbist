@@ -73,6 +73,7 @@ macro_rules! operation_only {
             | Request::ChangeDeviceAddress { .. }
             | Request::SaveSecret { .. }
             | Request::RemoveSecret { .. }
+            | Request::MachinePolicy { .. }
             | Request::SetRoutingMode { .. }
             | Request::SetProviderMode { .. }
             | Request::DecideRoute { .. }

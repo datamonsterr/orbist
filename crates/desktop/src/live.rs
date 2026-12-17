@@ -742,7 +742,17 @@ impl Workspace for LiveWorkspace {
         })
     }
 
-    fn ask(&self, mate: &str, text: &str) -> bool {
+    fn voice_model(&self) -> Option<PathBuf> {
+        orbist_trace::skip!("Local model paths are private");
+        Some(self.home.folder.join("ggml-tiny.bin"))
+    }
+
+    fn capture(&self, mate: &str, capture: Capture) -> bool {
+        let text = match &capture {
+            Capture::Typed(text) | Capture::Spoken(text) => text.clone(),
+            Capture::Silence | Capture::FailedTranscription { .. } => String::new(),
+        };
+        let typed = matches!(capture, Capture::Typed(_));
         if self.store_recovery().is_some() {
             return false;
         }
@@ -762,9 +772,9 @@ impl Workspace for LiveWorkspace {
         let command = Command::Ask {
             request: RequestId(request_id.clone()),
             target,
-            capture: Capture::Typed(text.to_owned()),
+            capture,
         };
-        let draft = Some((mate.to_owned(), text.to_owned()));
+        let draft = (!text.is_empty()).then(|| (mate.to_owned(), text.clone()));
         let result = self.home.link.send(LocalRequest::Submit(command), draft);
         orbist_trace::event!(
             "desktop.ask",
@@ -772,7 +782,7 @@ impl Workspace for LiveWorkspace {
             "request": request_id,
             "remote": remote,
             "length": text.len(),
-            "text": (remote && result.is_ok()).then_some(text),
+            "text": (typed && remote && result.is_ok()).then_some(text),
             "ok": result.is_ok()
         );
         if let Err(error) = &result {

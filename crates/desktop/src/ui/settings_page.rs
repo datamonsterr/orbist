@@ -429,8 +429,9 @@ pub(super) fn command_icon(command: Command) -> &'static str {
 }
 
 fn talk_row() -> gpui::Stateful<gpui::Div> {
+    orbist_trace::skip!("Static keyboard help for local recording");
     let name = tr!("Talk to your first mate");
-    let reason = tr!("Voice input is not available yet");
+    let reason = "Alt+M to record or accept, Alt+B to abandon";
     control("talk", Role::Label, format!("{name}: {reason}"))
         .flex()
         .items_center()

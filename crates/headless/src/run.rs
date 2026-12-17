@@ -679,18 +679,16 @@ struct Cluster {
 
 async fn confirm_authority<T: Transport + 'static>(
     replica: &Link,
-    mut peers: Vec<Remote<T>>,
+    peers: Vec<Remote<T>>,
 ) -> Result<(), RunError> {
     orbist_trace::skip!("Startup replication; Link::confirm traces an unconfirmed authority");
     let link = replica.clone();
     tokio::task::spawn_blocking(move || {
-        let mut replica = link.lock();
-        if replica.authority().is_some()
-            && let Err(error) = replica.replicate(&mut peers)
+        if link.lock().authority().is_some()
+            && let Err(error) = link.replicate(&peers)
         {
             eprintln!("{error}");
         }
-        drop(replica);
         link.confirm(&peers);
     })
     .await

@@ -29,9 +29,9 @@ impl Watchdog {
         let link = replica;
         let mut replica = link.lock();
         if replica.authority().is_some() {
-            self.quiet = Duration::ZERO;
-            replica.replicate(peers)?;
             drop(replica);
+            self.quiet = Duration::ZERO;
+            link.replicate(peers)?;
             link.confirm(peers);
             return Ok(Tick::Leading);
         }

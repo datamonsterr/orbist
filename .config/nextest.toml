@@ -27,3 +27,16 @@ priority = 90
 [[profile.ci.overrides]]
 filter = 'binary(=model) | binary(=rollout) | binary(=n06_service_loss) | binary(=n08_installers)'
 priority = 80
+
+[[profile.ci.overrides]]
+filter = '''binary(=enrollment) & (
+    test(=a_suspended_home_wakes_as_a_follower_and_never_takes_authority_back)
+    | test(=a_restarted_old_coordinator_rejoins_as_a_follower)
+    | test(=rejoining_home_refuses_writes_and_recovers_only_the_successors_runs)
+    | test(=a_worker_keeps_its_session_on_the_standby_that_takes_over)
+)'''
+slow-timeout = { period = "45s", terminate-after = 3 }
+
+[[profile.ci.overrides]]
+filter = 'binary(=enrollment)'
+slow-timeout = { period = "30s", terminate-after = 2 }

@@ -594,6 +594,70 @@ impl Link {
         self.replica.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    pub fn replicate(&self, peers: &[impl Follower]) -> Result<(), ReplicaError> {
+        orbist_trace::skip!(
+            "Replicates committed entries without holding the replica lock across peer RPCs; step records authority changes"
+        );
+        let committed = {
+            let replica = self.lock();
+            if replica.authority().is_none() {
+                return Err(ReplicaError::NotLeader);
+            }
+            replica.node.commit()
+        };
+        self.send_unlocked(peers)?;
+        if self.lock().node.commit() > committed {
+            self.send_unlocked(peers)?;
+        }
+        Ok(())
+    }
+
+    fn send_unlocked(&self, peers: &[impl Follower]) -> Result<(), ReplicaError> {
+        orbist_trace::skip!(
+            "Sends replication frames without holding the replica lock across network I/O; step records authority changes"
+        );
+        for peer in peers {
+            let watermark = {
+                let replica = self.lock();
+                if replica.authority().is_none() {
+                    return Err(ReplicaError::NotLeader);
+                }
+                replica.node.watermark_for(peer.id())
+            };
+            if let Some(mark) = watermark {
+                let _reply = peer.call(Request::Watermark(mark));
+                continue;
+            }
+            let mut mismatches = 0;
+            loop {
+                let append = {
+                    let replica = self.lock();
+                    if replica.authority().is_none() {
+                        return Err(ReplicaError::NotLeader);
+                    }
+                    replica.node.append_for(peer.id())
+                };
+                let Some(append) = append else {
+                    break;
+                };
+                let carried = append.len();
+                let Some(Reply::Append(reply)) = peer.call(Request::Append(append)) else {
+                    break;
+                };
+                self.lock().step(|node| node.on_append_reply(&reply))??;
+                if reply.is_mismatch() {
+                    mismatches += 1;
+                    if mismatches >= APPEND_ATTEMPTS {
+                        break;
+                    }
+                } else if carried < APPEND_BATCH {
+                    break;
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub fn confirm(&self, peers: &[impl Follower]) -> bool {
         let started = Instant::now();
         let (term, topology, local) = {

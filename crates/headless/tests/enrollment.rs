@@ -6,7 +6,7 @@ use std::{
     fs,
     io::{BufRead, BufReader},
     net::{SocketAddr, TcpListener},
-    path::{Path, PathBuf},
+    path::Path,
     process::{Child, Command, Output, Stdio},
     sync::{
         Arc,
@@ -20,15 +20,25 @@ mod ports;
 
 use ports::{EPHEMERAL_START, free_address};
 
-const PATIENCE: Duration = Duration::from_secs(300);
+const PATIENCE: Duration = Duration::from_secs(45);
 
 struct Running {
-    child: Child,
+    child: RefCell<Child>,
     lines: Receiver<String>,
     skipped: RefCell<Vec<String>>,
+    stderr: Receiver<String>,
+    stderr_skipped: RefCell<Vec<String>>,
 }
 
 impl Running {
+    fn drain_stderr(&self) -> Vec<String> {
+        let mut collected = self.stderr_skipped.borrow_mut();
+        while let Ok(line) = self.stderr.try_recv() {
+            collected.push(line);
+        }
+        collected.clone()
+    }
+
     fn line_starting(&self, prefix: &str) -> String {
         let mut skipped = self.skipped.borrow_mut();
         if let Some(at) = skipped.iter().position(|line| line.starts_with(prefix)) {
@@ -38,11 +48,53 @@ impl Running {
         loop {
             let remaining = deadline
                 .checked_duration_since(Instant::now())
-                .unwrap_or_else(|| panic!("no line starting {prefix:?} before deadline"));
-            let line = self
-                .lines
-                .recv_timeout(remaining)
-                .unwrap_or_else(|error| panic!("no line starting {prefix:?}: {error}"));
+                .unwrap_or_else(|| {
+                    let status = self.child.borrow_mut().try_wait().ok().flatten();
+                    let stderr = self.drain_stderr();
+                    panic!(
+                        "timed out after {PATIENCE:?} waiting for stdout line starting \
+                         {prefix:?}; status={status:?}; stdout={skipped:?}; stderr={stderr:?}"
+                    );
+                });
+            let line = self.lines.recv_timeout(remaining).unwrap_or_else(|error| {
+                let status = self.child.borrow_mut().try_wait().ok().flatten();
+                let stderr = self.drain_stderr();
+                panic!(
+                    "no stdout line starting {prefix:?} within {PATIENCE:?}: {error}; \
+                     status={status:?}; stdout={skipped:?}; stderr={stderr:?}"
+                );
+            });
+            if let Some(rest) = line.strip_prefix(prefix) {
+                return rest.to_owned();
+            }
+            skipped.push(line);
+        }
+    }
+
+    #[cfg(unix)]
+    fn stderr_line_starting(&self, prefix: &str) -> String {
+        let mut skipped = self.stderr_skipped.borrow_mut();
+        if let Some(at) = skipped.iter().position(|line| line.starts_with(prefix)) {
+            return skipped.remove(at)[prefix.len()..].to_owned();
+        }
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            let remaining = deadline
+                .checked_duration_since(Instant::now())
+                .unwrap_or_else(|| {
+                    let status = self.child.borrow_mut().try_wait().ok().flatten();
+                    panic!(
+                        "timed out after {PATIENCE:?} waiting for stderr line starting \
+                         {prefix:?}; status={status:?}; stderr={skipped:?}"
+                    );
+                });
+            let line = self.stderr.recv_timeout(remaining).unwrap_or_else(|error| {
+                let status = self.child.borrow_mut().try_wait().ok().flatten();
+                panic!(
+                    "no stderr line starting {prefix:?} within {PATIENCE:?}: {error}; \
+                     status={status:?}; stderr={skipped:?}"
+                );
+            });
             if let Some(rest) = line.strip_prefix(prefix) {
                 return rest.to_owned();
             }
@@ -60,8 +112,9 @@ fn generation(running: &Running, state: &str) -> u64 {
 
 impl Drop for Running {
     fn drop(&mut self) {
-        self.child.kill().ok();
-        self.child.wait().ok();
+        let child = self.child.get_mut();
+        child.kill().ok();
+        child.wait().ok();
     }
 }
 
@@ -86,20 +139,35 @@ fn coordinator(state: &Path, offers: &[&str]) -> Running {
 }
 
 fn start(mut command: Command) -> Running {
-    let mut child = command.stdout(Stdio::piped()).spawn().unwrap();
-    let output = BufReader::new(child.stdout.take().unwrap());
-    let (sender, lines) = channel();
+    let mut child = command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let stdout = BufReader::new(child.stdout.take().unwrap());
+    let stderr = BufReader::new(child.stderr.take().unwrap());
+    let (stdout_tx, lines) = channel();
     std::thread::spawn(move || {
-        for line in output.lines().map_while(Result::ok) {
-            if sender.send(line).is_err() {
+        for line in stdout.lines().map_while(Result::ok) {
+            if stdout_tx.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    let (stderr_tx, stderr_lines) = channel();
+    std::thread::spawn(move || {
+        for line in stderr.lines().map_while(Result::ok) {
+            if stderr_tx.send(line).is_err() {
                 break;
             }
         }
     });
     Running {
-        child,
+        child: RefCell::new(child),
         lines,
         skipped: RefCell::default(),
+        stderr: stderr_lines,
+        stderr_skipped: RefCell::default(),
     }
 }
 
@@ -114,18 +182,13 @@ fn join(state: &Path, name: &str, token: &str) -> Output {
         .unwrap()
 }
 
-fn scratch() -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("orbist-headless-{}", std::process::id()));
-    fs::remove_dir_all(&dir).ok();
-    fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
 #[test]
 fn a_worker_process_enrolls_with_a_coordinator_process() {
-    let dir = scratch();
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = scratch.path();
     let home = coordinator(&dir.join("home"), &["box=worker"]);
     let token = home.line_starting("offer box ");
+    home.line_starting("listening ");
 
     let joined = join(&dir.join("box"), "box", &token);
     assert!(joined.status.success(), "{joined:?}");
@@ -144,7 +207,6 @@ fn a_worker_process_enrolls_with_a_coordinator_process() {
     let stolen = join(&dir.join("thief"), "thief", &token);
     assert!(!stolen.status.success());
     assert!(String::from_utf8_lossy(&stolen.stderr).contains("already used"));
-    fs::remove_dir_all(&dir).ok();
 }
 
 fn member(command: &str, state: &Path, name: &str, port: &str, flags: &[String]) -> Running {
@@ -163,8 +225,8 @@ fn member(command: &str, state: &Path, name: &str, port: &str, flags: &[String])
 
 #[test]
 fn a_standby_process_takes_over_when_the_coordinator_dies() {
-    let dir = std::env::temp_dir().join(format!("orbist-replicas-{}", std::process::id()));
-    fs::remove_dir_all(&dir).ok();
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = scratch.path();
     let [desk, spare, judge] = [free_address(), free_address(), free_address()];
     let port = |address: &str| address.rsplit(':').next().unwrap().to_owned();
     let flags = |home: String, peer: String| ["--home".to_owned(), home, "--peer".to_owned(), peer];
@@ -202,7 +264,6 @@ fn a_standby_process_takes_over_when_the_coordinator_dies() {
     home.line_starting("listening ");
     drop(home);
     assert!(generation(&standby, "leading") > 1);
-    fs::remove_dir_all(&dir).ok();
 }
 
 fn three_voters(dir: &Path) -> (impl Fn() -> Running + '_, [Running; 2]) {
@@ -245,9 +306,9 @@ fn three_voters(dir: &Path) -> (impl Fn() -> Running + '_, [Running; 2]) {
 
 #[test]
 fn a_worker_keeps_its_session_on_the_standby_that_takes_over() {
-    let dir = std::env::temp_dir().join(format!("orbist-takeover-{}", std::process::id()));
-    fs::remove_dir_all(&dir).ok();
-    let (start_home, followers) = three_voters(&dir);
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = scratch.path();
+    let (start_home, followers) = three_voters(dir);
     let home = start_home();
     home.line_starting("replicated");
     let token = home.line_starting("offer box ");
@@ -269,7 +330,6 @@ fn a_worker_keeps_its_session_on_the_standby_that_takes_over() {
         assert_eq!(spare.line_starting("session box: "), "ok");
     }
     drop((worker, third));
-    fs::remove_dir_all(&dir).ok();
 }
 
 #[cfg(unix)]
@@ -296,7 +356,7 @@ fn leave_orphan(path: &Path) {
 }
 
 #[cfg(unix)]
-fn counting_agent(state: &Path) -> PathBuf {
+fn counting_agent(state: &Path) -> std::path::PathBuf {
     let bin = support::agent(
         state,
         r#"
@@ -352,7 +412,10 @@ fn rejoining_home_refuses_writes_and_recovers_only_the_successors_runs() {
             if view.runs.iter().any(|r| r.task == task && r.ended > 0) {
                 break task;
             }
-            assert!(Instant::now() < deadline, "{view:?}");
+            assert!(
+                Instant::now() < deadline,
+                "timed out after {PATIENCE:?} waiting for task {task:?} to finish: {view:?}"
+            );
         }
     };
     let first = run(&mut leader, "before-return");
@@ -398,8 +461,8 @@ fn rejoining_home_refuses_writes_and_recovers_only_the_successors_runs() {
 
 #[test]
 fn a_restarted_old_coordinator_rejoins_as_a_follower() {
-    let dir = std::env::temp_dir().join(format!("orbist-rejoin-{}", std::process::id()));
-    fs::remove_dir_all(&dir).ok();
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = scratch.path();
     let [desk, spare, judge] = [free_address(), free_address(), free_address()];
     let port = |address: &str| address.rsplit(':').next().unwrap().to_owned();
     let flags = |home: String, peer: String| ["--home".to_owned(), home, "--peer".to_owned(), peer];
@@ -436,6 +499,7 @@ fn a_restarted_old_coordinator_rejoins_as_a_follower() {
     };
     let home = start_desk();
     home.line_starting("replicated");
+    home.line_starting("listening ");
     drop(home);
     let taken = generation(&standby, "leading");
     assert!(taken > 1);
@@ -444,12 +508,12 @@ fn a_restarted_old_coordinator_rejoins_as_a_follower() {
     assert!(followed >= taken, "{followed} < {taken}");
     drop(standby);
     assert!(generation(&returned, "leading") > followed);
-    fs::remove_dir_all(&dir).ok();
 }
 
 #[cfg(unix)]
 fn signal(running: &Running, signal: rustix::process::Signal) {
-    let pid = rustix::process::Pid::from_raw(i32::try_from(running.child.id()).unwrap()).unwrap();
+    let pid = rustix::process::Pid::from_raw(i32::try_from(running.child.borrow().id()).unwrap())
+        .unwrap();
     rustix::process::kill_process(pid, signal).unwrap();
 }
 
@@ -594,6 +658,7 @@ fn keyed_home(dir: &Path) -> anyhow::Result<(Running, String)> {
         .args(["--offer", "box=worker"]);
     let home = start(command);
     let token = home.line_starting("offer box ");
+    home.line_starting("listening ");
     Ok((home, token))
 }
 
@@ -692,12 +757,8 @@ fn ssh_enrollment_checks_the_host_key_before_pairing() -> anyhow::Result<()> {
     )?;
     let mut command = Command::new(sshd);
     command.args(["-D", "-e", "-f"]).arg(config);
-    let mut server = start(command);
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    while std::net::TcpStream::connect(&address).is_err() {
-        assert!(server.child.try_wait()?.is_none() && std::time::Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    let server = start(command);
+    server.stderr_line_starting("Server listening on ");
     let (_home, token) = keyed_home(root)?;
     for name in ["client", "host"] {
         let key = russh::keys::load_secret_key(root.join(name), None)?;
@@ -1042,11 +1103,13 @@ fn installer_checks_the_home_tls_pin_before_saving_or_applying() -> anyhow::Resu
         .arg(dir.path())
         .args(["--enroll-listen", "127.0.0.1:0"]);
     let home = start(command);
+    let enroll_address = home.line_starting("enroll ");
+    home.line_starting("listening ");
     let status = Command::new(if cfg!(windows) { "python" } else { "python3" })
         .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
         .args(["-B", "scripts/install_test.py", "PinnedEnrollment"])
         .env("ORBIST_TEST_BINARY", env!("CARGO_BIN_EXE_orbist-headless"))
-        .env("ORBIST_TEST_ADDRESS", home.line_starting("enroll "))
+        .env("ORBIST_TEST_ADDRESS", enroll_address)
         .env("ORBIST_TEST_PIN", pin)
         .status()?;
     assert!(status.success(), "installer TLS check failed with {status}");

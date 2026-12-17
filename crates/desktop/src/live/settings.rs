@@ -106,6 +106,18 @@ impl Home {
         }
         let target = NavigationTarget::Project(saved.id);
         let waiting = work::tasks(&self.coordinator(), target).map_or(0, |tasks| tasks.len());
+        let batch = orbist_engine::execution::forge::live::releases(&self.coordinator())
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|r| r.project == saved.id && r.mode == 2)
+            .map(|r| {
+                format!(
+                    "{} · {}",
+                    r.task.0,
+                    r.card().lead.lines().next().unwrap_or_default()
+                )
+            })
+            .collect();
         ProjectSettings {
             project,
             instructions: present("AGENTS.md"),
@@ -119,18 +131,7 @@ impl Home {
             cost_limit: settings.cost_limit,
             cap: settings.cap,
             grants: settings.grants.clone(),
-            batch: orbist_engine::execution::forge::live::releases(&self.coordinator())
-                .unwrap_or_default()
-                .into_iter()
-                .filter(|r| r.project == saved.id && r.mode == 2)
-                .map(|r| {
-                    format!(
-                        "{} · {}",
-                        r.task.0,
-                        r.card().lead.lines().next().unwrap_or_default()
-                    )
-                })
-                .collect(),
+            batch,
             id: saved.id.0,
             accounts: u8::try_from(self.accounts().len()).unwrap_or(u8::MAX),
             remote: String::new(),

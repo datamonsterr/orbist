@@ -37,6 +37,12 @@ if [[ ! -f $pub ]]; then
   trap 'rm -rf "$dir"' EXIT
   password=$(head -c 32 /dev/urandom | base64)
   printf '%s\n%s\n' "$password" "$password" | minisign -G -p "$pub" -s "$dir/key"
+  # minisign 2 writes a key the updater and the release job's minisign 0.11 cannot read.
+  if [[ $(sed -n 2p "$pub") != RW* ]]; then
+    rm -f "$pub"
+    echo "Use minisign 0.12 or earlier (for example: mise exec minisign@0.12 -- $0)." >&2
+    exit 1
+  fi
   gh secret set MINISIGN_SECRET_KEY --repo "$repo" < "$dir/key"
   gh secret set MINISIGN_PASSWORD --repo "$repo" --body "$password"
   echo "Created $pub. Commit it so builds embed the update key."

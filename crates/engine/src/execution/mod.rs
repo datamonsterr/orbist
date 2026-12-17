@@ -43,7 +43,7 @@ mod usage;
 mod vault;
 
 pub use crate::desktop::dispatch_recovery;
-pub use actions::{ACTIONS, ActionError, act, mcp_request};
+pub use actions::{ACTIONS, ActionError, act, mcp_request, reconcile_action};
 pub use adapters::{
     Authentication, Harness, Host, Method, Probe, SignIn, SignInError, connect, mask_account_label,
     sign_ins,
@@ -70,6 +70,7 @@ pub use drivers::{
     driver_name, native_offer, normalize_cli_version, probe_harness_version, record_attempt_stamp,
     record_discovery, record_reported, reports,
 };
+pub(crate) use effects::pending_effects;
 pub use effects::{
     Admission, Committed, EffectError, EffectPhase, EffectRecord, ExternalService, awaits_outcome,
     effect, invoke, reconcile,
@@ -149,6 +150,7 @@ pub use settings::{
 };
 pub use shared_state::{share_state, shared_state};
 pub use steering::{AcpCall, Transcript, prompt_turn, steer_calls, steer_turn, transcript};
+pub(crate) use switching::session_change;
 pub use switching::{
     AgentSession, SwitchError, agent_session, keep_session, resolve_mode, switch_login,
 };
@@ -170,4 +172,7 @@ pub use usage::{
     system1_breakdown, system1_receipts, system1_totals,
 };
 
-pub use vault::{ChildGrant, ChildOutput, DeviceVault, Keyring, LaunchError, Vault, VaultError};
+pub use vault::{
+    ChildGrant, ChildOutput, DeviceVault, Keyring, LaunchError, SecretRead, TaskVault, Vault,
+    VaultError,
+};

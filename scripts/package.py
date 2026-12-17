@@ -118,6 +118,7 @@ def dmg(args, stage, output):
         "CFBundleShortVersionString": version,
         "CFBundleVersion": version,
         "CFBundleIconFile": "Orbist.icns",
+        "NSMicrophoneUsageDescription": "Orbist records your voice when you choose Talk to compose an ask.",
     }))
     icon = ROOT / "ios/Infinitary/InfinitaryApp/Assets.xcassets/AppIcon.appiconset/AppIcon.png"
     icons = stage / "Orbist.iconset"

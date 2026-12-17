@@ -7,6 +7,7 @@ rust_i18n::i18n!("locales", fallback = "en");
 
 pub mod announce;
 pub mod assets;
+pub mod audio;
 pub mod brand;
 pub mod card;
 pub mod cases;
@@ -14,6 +15,7 @@ pub mod cloud;
 pub mod configuration;
 pub mod cues;
 pub mod deck;
+mod dictation;
 pub mod fixture;
 mod fixture_cloud;
 pub mod fixture_settings;

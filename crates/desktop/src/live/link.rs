@@ -766,7 +766,7 @@ impl Worker {
     }
 
     fn request(&mut self, request: &LocalRequest) -> Result<LocalReply, String> {
-        orbist_trace::skip!("Service dispatch records operation without input values");
+        orbist_trace::skip!("Credential requests must never be replayed or logged");
         let Some(socket) = self.socket.clone() else {
             return Err(tr!("The Orbist service is not connected").to_owned());
         };
@@ -793,6 +793,9 @@ impl Worker {
                         | LocalRequest::ConfigureIntegration { .. }
                         | LocalRequest::SetIntegrationPolicy { .. }
                         | LocalRequest::CheckIntegration { .. }
+                        | LocalRequest::StoreCredential { .. }
+                        | LocalRequest::CustomEndpoint { .. }
+                        | LocalRequest::RemoveSecret { .. }
                 ) {
                     self.sync().map_err(|error| error.to_string())?;
                 }

@@ -100,6 +100,7 @@ fn agent(note: &str) -> &'static str {
 }
 
 fn secret(secret: &Secret, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Render credential labels without values");
     let used = secret.use_note != UNUSED;
     let name = secret.name.clone();
     row(format!("{name}: {}", secret.use_note))
@@ -137,6 +138,14 @@ fn secret(secret: &Secret, cx: &mut Context<Shell>) -> AnyElement {
                         ),
                 ),
         )
+        .when(cfg!(unix), |row| {
+            row.child(outline(
+                tr!("{name}: Check secret", name = name),
+                tr!("Check secret"),
+                Intent::CheckSecret(name.clone()),
+                cx,
+            ))
+        })
         .child(
             outline(
                 tr!("{name}: Copy value", name = name),
@@ -201,7 +210,18 @@ fn chips(
         .into_any_element()
 }
 
-fn history(board: &SecretBoard, cx: &mut Context<Shell>) -> AnyElement {
+fn history(confirm: Option<bool>, board: &SecretBoard, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Access counts are private settings data");
+    let export = if confirm == Some(true) {
+        tr!("Confirm export")
+    } else {
+        tr!("Export history")
+    };
+    let delete = if confirm == Some(false) {
+        tr!("Confirm delete")
+    } else {
+        tr!("Delete history")
+    };
     let most = board.reads.iter().copied().max().unwrap_or(1).max(1);
     let bars = board.reads.iter().map(|reads| {
         div()
@@ -238,18 +258,26 @@ fn history(board: &SecretBoard, cx: &mut Context<Shell>) -> AnyElement {
         )
         .child(
             outline(
-                tr!("Export history"),
-                tr!("Export history"),
-                Intent::Ask(tr!("Export the secret access history").to_owned()),
+                export,
+                export,
+                if confirm == Some(true) {
+                    Intent::ExportHistory
+                } else {
+                    Intent::ReviewHistory(true)
+                },
                 cx,
             )
             .child(icon("download", 13.0, theme::muted())),
         )
         .child(
             outline(
-                tr!("Delete history"),
-                tr!("Delete history"),
-                Intent::DeleteHistory,
+                delete,
+                delete,
+                if confirm == Some(false) {
+                    Intent::DeleteHistory
+                } else {
+                    Intent::ReviewHistory(false)
+                },
                 cx,
             )
             .border_color(theme::danger_edge())
@@ -259,6 +287,7 @@ fn history(board: &SecretBoard, cx: &mut Context<Shell>) -> AnyElement {
 }
 
 pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
+    orbist_trace::skip!("Render only access metadata");
     let board = shell.sources().secrets();
     let open: Vec<_> = board
         .secrets
@@ -334,11 +363,20 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
         ),
         vec![
             keyring(&board, cx),
+            super::quiet(shell.pages.vault_notice.clone().unwrap_or_default()).into_any_element(),
             section(tr!("Add secret"), add(shell, cx)),
             section(tr!("Secrets"), divided(open)),
             pair,
             section(tr!("Move from another tool"), bring),
-            section(tr!("Access, history & recovery"), history(&board, cx)),
+            section(
+                tr!("Access, history & recovery"),
+                history(shell.pages.history_confirmation, &board, cx),
+            ),
+            div()
+                .flex()
+                .flex_col()
+                .children(board.scopes.into_iter().map(super::quiet))
+                .into_any_element(),
         ],
     )
 }

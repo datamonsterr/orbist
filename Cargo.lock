@@ -6114,6 +6114,7 @@ dependencies = [
  "orbist-fleet",
  "orbist-headless",
  "orbist-net",
+ "orbist-policy",
  "orbist-protocol",
  "orbist-remote",
  "orbist-routing",
@@ -6126,11 +6127,13 @@ dependencies = [
  "secrecy",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
  "strum_macros",
  "tempfile",
  "tiny_http",
  "tokio",
  "tray-icon",
+ "ureq",
  "url",
 ]
 
@@ -6258,6 +6261,7 @@ dependencies = [
  "tokio-tungstenite",
  "ureq",
  "widestring",
+ "zbus 5.19.0",
  "zeroize",
 ]
 

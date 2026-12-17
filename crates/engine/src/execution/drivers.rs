@@ -89,6 +89,13 @@ pub fn driver_name(harness: Harness) -> Option<String> {
 }
 
 #[must_use]
+pub fn normalize_cli_version(version: &str) -> Option<String> {
+    orbist_trace::skip!("Pure CLI version normalization");
+    let trimmed = version.trim();
+    (!trimmed.is_empty() && !trimmed.eq_ignore_ascii_case("unknown")).then(|| trimmed.to_owned())
+}
+
+#[must_use]
 pub fn probe_harness_version(programs: &Programs, harness: Harness) -> Option<String> {
     orbist_trace::skip!(
         "Cached version probe that is polled frequently; discover consumers record installs"

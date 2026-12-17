@@ -236,6 +236,8 @@ fn a_launched_codex_agent_is_configured_with_the_actions() {
     let script = format!(
         r#"#!/bin/sh
 [ "$1" = --version ] && echo 9.9 && exit 0
+# Only record agent launches. The quota reader also starts app-server.
+[ "$2" = -c ] || exit 0
 record='{}'
 printf '%s\n' "$@" > "$record.$$" && /bin/mv "$record.$$" "$record"
 "#,

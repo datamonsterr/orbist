@@ -10,10 +10,13 @@ mod host;
 mod journal;
 mod projects;
 mod records;
+mod routes;
 mod runner;
+pub use routes::{RouteDetails, latest_route, route_details};
 
 pub use activity::{
-    DailyUsage, Member, Spend, Trace, jobs, members, remove_job, spends, traces, usage_by_day,
+    CostKind, DailyUsage, Member, Spend, Trace, jobs, members, remove_job, spends, traces,
+    usage_by_day,
 };
 pub use approvals::{
     Approval, Ruled, approve_proxy, decide, decide_approval, decide_waiting, load_policy,
@@ -22,8 +25,8 @@ pub use approvals::{
 pub use cards::{task_cards, upgrade_card};
 pub use catalog::{
     Account, AccountChange, Listed, Rule, Runbook, Secret, Slot, accounts, change_account,
-    integrations, remove_integration, remove_rule, remove_secret, rules, runbooks, save_rule,
-    save_secret, secrets, slots,
+    integrations, refresh_account_versions, remove_integration, remove_rule, remove_secret, rules,
+    runbooks, save_rule, save_secret, secrets, slots,
 };
 pub use checkpoints::{
     CaptureError, RecoveryView, capture_run, capture_runs, recovery_summary, recovery_view,

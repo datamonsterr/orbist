@@ -41,7 +41,9 @@ pub fn agent(dir: &Path, body: &str) -> PathBuf {
     let bin = dir.join("bin");
     fs::create_dir_all(&bin).unwrap();
     let program = bin.join("claude");
-    let script = format!("#!/bin/sh\n[ \"$1\" = --version ] && echo 9.9 && exit 0\n{body}");
+    let script = format!(
+        "#!/bin/sh\n[ \"$1\" = --version ] && echo 9.9 && exit 0\n[ \"$*\" = 'auth status --json' ] && echo '{{\"loggedIn\":true}}' && exit 0\n{body}"
+    );
     fs::write(&program, script).unwrap();
     fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
     bin

@@ -14,7 +14,7 @@ use orbist_net::{MemoryNetwork, MemoryTransport, Transport};
 use orbist_protocol::{
     Capture, Command as WorkCommand, DeviceKey, NodeKey, PeerIdentity, RequestId, Role, TailnetId,
     Timestamp,
-    fleet::{Action, Placement},
+    fleet::{Action, Participation, Placement},
     workload::{Batch, Event, Order, Poll, Profile, Started},
 };
 use orbist_remote::control::{Report, RunScope, Status};
@@ -1169,5 +1169,134 @@ async fn lost_refusal_blocks_reassignment_until_replay_and_fences_the_delayed_or
     assert_eq!(admit(&mut b)?, refusal);
     assert_eq!(b.executions(), 0);
     assert_eq!(c.executions(), 1);
+    Ok(())
+}
+
+#[test]
+fn constraint_maps_live_wait_reasons() {
+    assert_eq!(
+        desktop::fleet::constraint("Offline. Reconnect the worker."),
+        Some("Availability")
+    );
+    assert_eq!(
+        desktop::fleet::constraint("No eligible worker. Stale readings. Refresh the worker."),
+        Some("Availability")
+    );
+    assert_eq!(
+        desktop::fleet::constraint("The project folder is unavailable."),
+        Some("Locality")
+    );
+    assert_eq!(
+        desktop::fleet::constraint(
+            "No eligible worker. The project repository is not approved on the worker."
+        ),
+        Some("Locality")
+    );
+    assert_eq!(
+        desktop::fleet::constraint("local sign in missing"),
+        Some("Capability")
+    );
+    assert_eq!(
+        desktop::fleet::constraint("no sign-in for this account"),
+        Some("Capability")
+    );
+    assert_eq!(
+        desktop::fleet::constraint("Account exhausted. No eligible sibling."),
+        Some("Quota")
+    );
+    assert_eq!(desktop::fleet::constraint("over budget"), Some("Policy"));
+    assert_eq!(
+        desktop::fleet::constraint(
+            "No eligible worker. The account lease is held by another computer. Move the account to this computer in Devices or choose its holder."
+        ),
+        Some("Policy")
+    );
+    assert_eq!(desktop::fleet::constraint("busy"), Some("Capacity"));
+    assert_eq!(
+        desktop::fleet::constraint("No eligible worker. All worker slots are reserved."),
+        Some("Capacity")
+    );
+    assert_eq!(
+        desktop::fleet::constraint(
+            "No eligible worker. Check connectivity, project access, provider and capacity in Devices."
+        ),
+        None
+    );
+    assert_eq!(desktop::fleet::constraint(""), None);
+    assert_eq!(
+        desktop::fleet::constraint("Assigned. Waiting for the provider to start."),
+        None
+    );
+}
+
+#[tokio::test]
+async fn place_attributes_specific_worker_constraint_instead_of_vague_message() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("orbist.redb");
+    let repo_dir = dir.path().join("git-proj");
+
+    let network = MemoryNetwork::new();
+    let home_net = network.bind(identity("home"), address(1));
+    let worker_net = network.bind(identity("worker-attr"), address(2));
+    let mut device = Device::new(DeviceKey::generate()?, Role::Worker);
+    let mut coord = Coordinator::restore(
+        home_net.local_identity().clone(),
+        home_net.local_address(),
+        Store::open(&db)?,
+    )?;
+
+    let (git_id, repo) = register_git_project(&mut coord, &repo_dir)?;
+    device.accept_offer(coord.issue_offer("worker-attr", Role::Worker, LATER)?);
+    let worker_key = worker_net.local_identity().node_key.clone();
+    let prof = vec![profile_for(git_id.0, &repo)];
+
+    let _ = poll_worker(
+        &mut coord,
+        &home_net,
+        &mut device,
+        &worker_net,
+        &poll_with(prof.clone(), 0, 5_000, None),
+        5_000,
+    )
+    .await?;
+    let task = submit_task(&mut coord, git_id, "req-attr", "check")?;
+    desktop::queue_run(&mut coord, &task.0)?;
+    let programs = Programs::none();
+    assert!(desktop::prepare_runs(&mut coord, setup_empty(dir.path(), &programs))?.is_empty());
+    let (state, detail) = run_detail(&coord, &task)?;
+    assert_eq!(state, RunState::Waiting);
+    assert!(detail.contains("No eligible worker"), "{detail}");
+    assert_eq!(desktop::fleet::constraint(&detail), Some("Capacity"));
+
+    let _ = poll_worker(
+        &mut coord,
+        &home_net,
+        &mut device,
+        &worker_net,
+        &poll_with(prof, 2, 6_000, None),
+        6_000,
+    )
+    .await?;
+    desktop::fleet::set_participation(&mut coord, &worker_key, Participation::ExplicitOnly)?;
+    assert!(desktop::prepare_runs(&mut coord, setup_empty(dir.path(), &programs))?.is_empty());
+    let (_, detail) = run_detail(&coord, &task)?;
+    assert!(detail.contains("No eligible worker"), "{detail}");
+    assert_eq!(desktop::fleet::constraint(&detail), Some("Policy"));
+
+    desktop::fleet::set_participation(&mut coord, &worker_key, Participation::Automatic)?;
+    let other_prof = vec![profile_for(git_id.0 + 1, "other-repo")];
+    let _ = poll_worker(
+        &mut coord,
+        &home_net,
+        &mut device,
+        &worker_net,
+        &poll_with(other_prof, 2, 7_000, None),
+        7_000,
+    )
+    .await?;
+    assert!(desktop::prepare_runs(&mut coord, setup_empty(dir.path(), &programs))?.is_empty());
+    let (_, detail) = run_detail(&coord, &task)?;
+    assert!(detail.contains("No eligible worker"), "{detail}");
+    assert_eq!(desktop::fleet::constraint(&detail), Some("Locality"));
     Ok(())
 }

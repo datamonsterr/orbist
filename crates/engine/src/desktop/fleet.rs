@@ -36,6 +36,101 @@ const MAX_AGE_MS: u64 = 15_000;
 const ORIGIN: &str = "desktop/origin/";
 const WAKE: &str = "desktop/wake/";
 const RETIRE_PREVIEW: &str = "desktop/retirement_preview/";
+const VAGUE_NO_WORKER: &str =
+    "No eligible worker. Check connectivity, project access, provider and capacity in Devices.";
+const LEASE_HELD_ELSEWHERE: &str = "The account lease is held by another computer. Move the account to this computer in Devices or choose its holder.";
+const CONSTRAINT_RULES: [(&str, &[&str]); 6] = [
+    (
+        "Locality",
+        &[
+            "project folder",
+            "git repository",
+            "original computer",
+            "without git",
+            "not approved",
+            "approve this git repository",
+            "approve a git project",
+        ],
+    ),
+    (
+        "Capability",
+        &[
+            "no sign-in",
+            "sign in",
+            "not installed on this computer",
+            "pinned account is not available",
+            "cannot run the required tool",
+        ],
+    ),
+    (
+        "Capacity",
+        &[
+            "capacity exhausted",
+            "all worker slots are reserved",
+            "all crew slots are busy",
+            "waiting for the provider's active account",
+            "higher priority",
+            "busy",
+        ],
+    ),
+    (
+        "Quota",
+        &[
+            "account exhausted",
+            "quota exhausted",
+            "quota shortfall",
+            "rate limit",
+            "usage limit",
+            "exhausted",
+            "allowance",
+            "cut off",
+        ],
+    ),
+    (
+        "Policy",
+        &[
+            "account not allowed",
+            "over budget",
+            "exceed the runtime limit",
+            "project access has been revoked",
+            "trust revoked",
+            "observation only",
+            "explicit-only",
+            "explicit selection required",
+            "account lease is held by another computer",
+            "login held elsewhere",
+            "account out of scope",
+            "caller revoked",
+            "consent",
+        ],
+    ),
+    (
+        "Availability",
+        &[
+            "offline",
+            "paused",
+            "stale readings",
+            "has not reported its settings",
+            "machine unavailable",
+            "model unavailable",
+        ],
+    ),
+];
+
+#[must_use]
+pub fn constraint(reason: &str) -> Option<&'static str> {
+    orbist_trace::skip!("Pure classification of a run wait reason into a constraint label");
+    let lower = reason.trim().to_ascii_lowercase();
+    if lower.is_empty()
+        || lower.contains("check connectivity, project access, provider and capacity")
+    {
+        return None;
+    }
+    CONSTRAINT_RULES
+        .iter()
+        .find(|(_, patterns)| patterns.iter().any(|pattern| lower.contains(pattern)))
+        .map(|(label, _)| *label)
+}
 
 fn mode_key(node: &NodeKey) -> String {
     orbist_trace::skip!("Pure journal key formatter for a participation record");
@@ -373,6 +468,64 @@ fn rank_worker<'a>(
     workers.iter().find(|w| w.id.0 == best).map(|w| &w.id)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Blocker {
+    Availability,
+    Locality,
+    Capability,
+    Policy,
+    Capacity,
+}
+
+fn blocker_rank(reason: &str) -> Blocker {
+    orbist_trace::skip!("Pure blocker ranking for fleet placement attribution");
+    match constraint(reason) {
+        Some("Capacity") => Blocker::Capacity,
+        Some("Policy" | "Quota") => Blocker::Policy,
+        Some("Capability") => Blocker::Capability,
+        Some("Locality") => Blocker::Locality,
+        _ => Blocker::Availability,
+    }
+}
+
+fn record_blocker<'a>(best: &mut Option<(Blocker, &'a str)>, rank: Blocker, reason: &'a str) {
+    orbist_trace::skip!("Pure selection of the furthest placement blocker");
+    if best.as_ref().is_none_or(|(current, _)| rank > *current) {
+        *best = Some((rank, reason));
+    }
+}
+
+fn missing_candidate_reason(
+    home: &Coordinator,
+    worker: &fleet::Worker,
+    project: ProjectId,
+    repo: &str,
+    mode: &str,
+) -> (Blocker, &'static str) {
+    orbist_trace::skip!("Pure attribution when a worker has no matching profile");
+    let Some((_, profiles, _, _)) = home.worker_profiles().find(|(n, _, _, _)| *n == &worker.id)
+    else {
+        return (
+            Blocker::Availability,
+            "The worker has not reported its settings yet.",
+        );
+    };
+    if mode.strip_prefix("Pinned:").is_some()
+        && profiles
+            .iter()
+            .any(|p| p.project == project.0 && p.repository == repo)
+    {
+        return (
+            Blocker::Capability,
+            "The pinned account is not available on the worker.",
+        );
+    }
+    (
+        Blocker::Locality,
+        "The project repository is not approved on the worker.",
+    )
+}
+
 pub(super) fn place(
     home: &mut Coordinator,
     run: &Run,
@@ -416,16 +569,24 @@ pub(super) fn place(
     let workers = workers(home, now)?;
     let holders = lease_holders(home)?;
     let mut choices = BTreeMap::new();
+    let mut best_blocker: Option<(Blocker, &str)> = None;
     for worker in &workers {
-        if pin.is_some_and(|id| *id != worker.id)
-            || (pin.is_none() && worker.mode == Participation::ExplicitOnly)
-        {
+        if pin.is_some_and(|id| *id != worker.id) {
+            continue;
+        }
+        if pin.is_none() && worker.mode == Participation::ExplicitOnly {
+            record_blocker(
+                &mut best_blocker,
+                Blocker::Policy,
+                "Explicit-only participation. Pin this project or allow automatic placement in Devices.",
+            );
             continue;
         }
         if let Some(reason) = &worker.reason {
             if pin.is_some() {
                 return hold(home, run, reason);
             }
+            record_blocker(&mut best_blocker, blocker_rank(reason), reason.as_str());
             continue;
         }
         if let Some(profile) = candidate(home, worker, project, &repository, &mode) {
@@ -434,23 +595,27 @@ pub(super) fn place(
                 .is_some_and(|holder| *holder != worker.id.0 && *holder != worker.name)
             {
                 if pin.is_some() {
-                    return hold(
-                        home,
-                        run,
-                        "The account lease is held by another computer. Move the account to this computer in Devices or choose its holder.",
-                    );
+                    return hold(home, run, LEASE_HELD_ELSEWHERE);
                 }
+                record_blocker(&mut best_blocker, Blocker::Policy, LEASE_HELD_ELSEWHERE);
                 continue;
             }
             choices.insert(worker.id.0.as_str(), profile);
+        } else {
+            let (rank, reason) =
+                missing_candidate_reason(home, worker, project, &repository, &mode);
+            record_blocker(&mut best_blocker, rank, reason);
         }
     }
     let Some(node) = rank_worker(&workers, &choices) else {
-        return hold(
-            home,
-            run,
-            "No eligible worker. Check connectivity, project access, provider and capacity in Devices.",
-        );
+        let message = match best_blocker {
+            Some((_, reason)) => format!("No eligible worker. {reason}"),
+            None if pin.is_some() => {
+                "No eligible worker. The worker has not reported its settings yet.".to_owned()
+            }
+            None => VAGUE_NO_WORKER.to_owned(),
+        };
+        return hold(home, run, &message);
     };
     let attempt = next_attempt(home, &task.id).ok_or(ReplicaError::Contested)?;
     let order = task_order(home, &task, node, choices[node.0.as_str()], attempt)?;
@@ -834,6 +999,10 @@ pub fn view(home: &Coordinator, now: u64) -> Result<fleet::View, ReplicaError> {
         proposals: moves::proposals(home, now)?,
         authority: home.authority_generation(),
         home_address: home.address().to_string(),
+        home_device: Some((
+            home.identity().node_key.clone(),
+            home.identity().device_name.clone(),
+        )),
         devices: device_views(home, now)?,
         standby: home.standby_status(),
         ..fleet::View::default()

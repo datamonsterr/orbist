@@ -101,6 +101,7 @@ pub enum Intent {
     RenameDevice(String, gpui::Entity<gpui_component::input::InputState>),
     AddressDevice(String, gpui::Entity<gpui_component::input::InputState>),
     EndConnection(String),
+    ProviderMode(String, bool),
     RoutingMode(usize),
     Menu(String),
     Model(ModelSlot, String),
@@ -486,6 +487,9 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         Intent::RetryMove => sources.retry_move(),
         Intent::Device(name, action) => sources.device_action(name, action.clone()),
         Intent::EndConnection(address) => sources.end_connection(address),
+        Intent::ProviderMode(provider, one_active) => {
+            sources.set_provider_mode(provider, *one_active);
+        }
         Intent::Refresh => sources.refresh_accounts(),
         Intent::SignIn(op) => state.settings_error = sources.account_sign_in(op.clone()).err(),
         Intent::Account(id, change) => sources.change_account(id, *change),

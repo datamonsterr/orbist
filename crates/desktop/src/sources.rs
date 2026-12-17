@@ -1,7 +1,5 @@
 use crate::card::Fact;
-use crate::flows::{
-    Build, Configuration, Constraint, Enrollment, Placement, Project, Voice, Workload,
-};
+use crate::flows::{Build, Configuration, Enrollment, Placement, Project, Voice, Workload};
 use crate::locale::LOCALES;
 
 pub const THEMES: [&str; 6] = [
@@ -163,7 +161,7 @@ pub struct DeviceBoard {
     pub configuration: Configuration,
     pub enrollment: Option<Enrollment>,
     pub moving: Option<(String, u8)>,
-    pub refusals: Vec<Constraint>,
+    pub refusals: Vec<(String, String)>,
     pub mates: Vec<Mate>,
     pub update: Option<(String, String)>,
     pub connections: Vec<(String, String)>,
@@ -312,10 +310,19 @@ pub trait ModelSource {
     fn set_reporting(&self, on: bool);
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CostKind {
+    #[default]
+    Unknown,
+    Reported,
+    Estimated,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Amount {
     pub tokens: String,
     pub cost: String,
+    pub cost_kind: CostKind,
 }
 
 impl Amount {
@@ -475,8 +482,12 @@ pub struct Account {
     pub provider: String,
     pub name: String,
     pub plan: String,
-    pub used: u8,
-    pub expected: u8,
+    pub method: String,
+    pub version: String,
+    pub holder: Option<String>,
+    pub first_mate: bool,
+    pub used: Option<u8>,
+    pub expected: Option<u8>,
     pub reset: Option<String>,
     pub machines: Vec<String>,
     pub active: bool,
@@ -490,8 +501,9 @@ impl Account {
     }
 
     #[must_use]
-    pub const fn behind(&self) -> bool {
-        self.used > self.expected.saturating_add(4)
+    pub fn behind(&self) -> bool {
+        orbist_trace::skip!("Derives the pace color while drawing account rows");
+        matches!((self.used,self.expected), (Some(used),Some(expected)) if used > expected.saturating_add(4))
     }
 }
 
@@ -500,6 +512,7 @@ pub struct IntelligenceBoard {
     pub starting: Option<String>,
     pub sign_ins: Vec<orbist_protocol::AccountSignInView>,
     pub remote: bool,
+    pub provider_modes: std::collections::BTreeMap<String, bool>,
     pub accounts: Vec<Account>,
     pub as_of: String,
     pub mate_model: String,
@@ -541,6 +554,7 @@ pub struct ForgeBoard {
 pub trait IntelligenceSource {
     fn account_sign_in(&self, request: SignIn) -> Result<(), String>;
     fn intelligence(&self) -> IntelligenceBoard;
+    fn set_provider_mode(&self, provider: &str, one_active: bool);
     fn refresh_accounts(&self);
     fn change_account(&self, id: &str, change: AccountChange);
 }

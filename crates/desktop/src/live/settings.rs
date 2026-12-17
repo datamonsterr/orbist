@@ -21,16 +21,17 @@ use crate::flows::{
 };
 use crate::sources::{
     Account, AccountChange, Action, Amount, Appearance, AppearanceSource, AutomationSource, Call,
-    Day, DecisionTarget, Device, DeviceAction, DeviceBoard, DeviceSource, Identity, Integration,
-    IntegrationSource, IntelligenceBoard, IntelligenceSource, Level, ModelBoard, ModelSlot,
-    ModelSource, ModelSpend, ObserveSource, PanelEntry, PanelSource, PhoneInvite, Process,
-    ProjectChange, ProjectSettings, ProjectSource, REASONING, Rule, RuleChoice, RuleDraft, Runbook,
-    RunbookSource, Secret, SecretBoard, SecretSource, Server, Shortage, Standby, System1Config,
-    System1Snapshot, System1Usage, TailscaleState, TaskSpend, Tone, Trace, Turn, UsageBoard,
-    UsageSource, WorkShare, cycle_panel, default_panels, move_panel,
+    CostKind, Day, DecisionTarget, Device, DeviceAction, DeviceBoard, DeviceSource, Identity,
+    Integration, IntegrationSource, IntelligenceBoard, IntelligenceSource, Level, ModelBoard,
+    ModelSlot, ModelSource, ModelSpend, ObserveSource, PanelEntry, PanelSource, PhoneInvite,
+    Process, ProjectChange, ProjectSettings, ProjectSource, REASONING, Rule, RuleChoice, RuleDraft,
+    Runbook, RunbookSource, Secret, SecretBoard, SecretSource, Server, Shortage, Standby,
+    System1Config, System1Snapshot, System1Usage, TailscaleState, TaskSpend, Tone, Trace, Turn,
+    UsageBoard, UsageSource, WorkShare, cycle_panel, default_panels, move_panel,
 };
 
 const MATE_SLOT: &str = "mate";
+const TASK_KINDS: [&str; 5] = ["Plan", "Build", "Fix", "Research", "Review"];
 
 fn report<T: Default, E: std::fmt::Display>(outcome: Result<T, E>, doing: &str) -> T {
     outcome.unwrap_or_else(|error| {
@@ -79,6 +80,26 @@ fn expand(folder: &str) -> PathBuf {
 }
 
 impl Home {
+    fn shortage(&self, account: &desktop::Account) -> Option<Shortage> {
+        orbist_trace::skip!("Derives shortage advice only from a confirmed zero");
+
+        let meter = self.meter(&account.sign_in.identity);
+        if meter.standing?.allowance != Allowance::Fresh(0) {
+            return None;
+        }
+        let remedy = if meter.reset.is_some() {
+            tr!("Wait for reset or switch accounts")
+        } else {
+            tr!("Choose another account")
+        };
+        Some(Shortage {
+            affected: account.label.clone(),
+            shortfall: tr!("No allowance left").to_owned(),
+            resets: meter.reset,
+            remedy: remedy.to_owned(),
+        })
+    }
+
     fn listed_projects(&self) -> Vec<desktop::Project> {
         report(desktop::projects(&self.coordinator()), "list the projects")
     }
@@ -177,6 +198,7 @@ impl Home {
     }
 
     fn reslot(&self, slot: ModelSlot, edit: impl FnOnce(&mut Model)) {
+        orbist_trace::skip!("Model selection dispatch records the change");
         let slots = self.slots();
         let chosen = match slot {
             ModelSlot::Level(index) => slots
@@ -187,7 +209,14 @@ impl Home {
             ModelSlot::Decisions => slots
                 .iter()
                 .find(|slot| slot.name.eq_ignore_ascii_case("decisions")),
-            ModelSlot::Task(_) | ModelSlot::Image => None,
+            ModelSlot::Task(index) => TASK_KINDS.get(index).and_then(|name| {
+                slots
+                    .iter()
+                    .find(|slot| slot.name.eq_ignore_ascii_case(name))
+            }),
+            ModelSlot::Image => slots
+                .iter()
+                .find(|slot| slot.name.eq_ignore_ascii_case("image")),
         };
         if let Some(chosen) = chosen {
             let mut model = chosen.model.clone();
@@ -206,6 +235,7 @@ impl Home {
     }
 
     pub(super) fn meter(&self, identity: &str) -> Meter {
+        orbist_trace::skip!("Projects current allowance for every status bar redraw");
         let now = now_millis();
         let standing =
             execution::standing(&desktop::Journal(&mut self.coordinator()), identity, now);
@@ -217,6 +247,7 @@ impl Home {
             }
         };
         Meter {
+            standing: Some(standing),
             used: standing
                 .percent
                 .map(|left| 100_u8.saturating_sub(u8::try_from(left).unwrap_or(100))),
@@ -558,7 +589,7 @@ impl Home {
         let mut home_accounts: Vec<String> = self
             .accounts()
             .into_iter()
-            .map(|account| account.sign_in.identity)
+            .map(|account| account.label)
             .collect();
         if home_accounts.is_empty() {
             home_accounts = view_logins;
@@ -862,6 +893,21 @@ impl DeviceSource for Home {
                 Some((fingerprint.to_owned(), format!("{:?}", desktop.role)))
             })
             .collect();
+        let refusals = report(desktop::runs(&self.coordinator()), "list held runs")
+            .into_iter()
+            .filter(|r| {
+                matches!(
+                    r.state,
+                    desktop::RunState::Failed
+                        | desktop::RunState::Waiting
+                        | desktop::RunState::WaitingOnUser
+                )
+            })
+            .filter_map(|r| {
+                let constraint = desktop::fleet::constraint(&r.detail)?;
+                Some((format!("{} · {constraint}", r.task), r.detail))
+            })
+            .collect();
         DeviceBoard {
             requests,
             devices,
@@ -873,7 +919,7 @@ impl DeviceSource for Home {
             configuration: Configuration::machine_default(&self.computer),
             enrollment: None,
             moving: None,
-            refusals: Vec::new(),
+            refusals,
             mates: Vec::new(),
             update: None,
             connections,
@@ -1104,45 +1150,106 @@ impl ModelSource for Home {
     }
 
     fn models(&self) -> ModelBoard {
+        orbist_trace::skip!("Read-only models and routing settings projection");
         let prefs = self.prefs.borrow();
-        let (routing_mode, summarize, reporting) =
-            (prefs.routing_mode, prefs.summarize, prefs.reporting);
-        drop(prefs);
-        let slots = self.slots();
-        let decisions = slots
+        let mode = report(
+            execution::routing_mode(&desktop::Journal(&mut self.coordinator())),
+            "read routing mode",
+        );
+        let routing_mode = crate::sources::ROUTING_MODES
             .iter()
-            .find(|slot| slot.name.eq_ignore_ascii_case("decisions"))
-            .map_or_else(String::new, |slot| slot.model.name.clone());
+            .position(|name| Some(*name) == mode.as_deref())
+            .unwrap_or(prefs.routing_mode);
+        let slots = self.slots();
+        let lookup = |name: &str| {
+            slots
+                .iter()
+                .find(|slot| slot.name.eq_ignore_ascii_case(name) && !slot.vanished)
+        };
+        let chosen = |name: &str| {
+            lookup(name).map_or_else(
+                || tr!("Not configured").to_owned(),
+                |slot| slot.model.name.clone(),
+            )
+        };
+        let mut route = report(
+            desktop::latest_route(&mut self.coordinator()),
+            "read route details",
+        );
+        let detail = |name: &str| {
+            route
+                .iter()
+                .find(|(label, _)| label == name)
+                .map(|(_, value)| value.clone())
+        };
+        let compare = detail("Preview").unwrap_or_else(|| tr!("Local and upstream").to_owned());
+        let ask_above = detail("Budget").unwrap_or_else(|| tr!("Not configured").to_owned());
+        if route.is_empty() {
+            route.push((tr!("Route").into(), tr!("No recent tasks").into()));
+        }
+        let system1 = self.system1_snapshot();
+        let skills = match system1.as_ref() {
+            Some(s) if s.effective.skills && s.effective.enabled => tr!("Enabled"),
+            Some(_) => tr!("Disabled"),
+            None => tr!("Not configured"),
+        }
+        .to_owned();
         let levels = slots
-            .into_iter()
+            .iter()
             .filter(|slot| slot.name != MATE_SLOT)
             .map(|slot| Level {
-                name: slot.name,
-                preferred: slot.model.name,
-                fallback: String::new(),
-                reasoning: slot.model.reasoning.unwrap_or_default(),
+                name: slot.name.clone(),
+                preferred: if slot.vanished {
+                    tr!("Unavailable").to_owned()
+                } else {
+                    slot.model.name.clone()
+                },
+                fallback: chosen(&format!("{}-fallback", slot.name)),
+                reasoning: slot
+                    .model
+                    .reasoning
+                    .clone()
+                    .unwrap_or_else(|| tr!("Default").to_owned()),
+            })
+            .collect();
+        let tasks = TASK_KINDS
+            .iter()
+            .map(|name| crate::sources::TaskRoute {
+                kind: (*name).to_owned(),
+                model: chosen(name),
+                reasoning: lookup(name)
+                    .and_then(|s| s.model.reasoning.clone())
+                    .unwrap_or_else(|| tr!("Default").to_owned()),
             })
             .collect();
         ModelBoard {
-            system1: self.system1_snapshot(),
+            system1,
             levels,
-            decisions,
-            decisions_uses: String::new(),
-            web_search: String::new(),
-            image: String::new(),
+            decisions: chosen("decisions"),
+            decisions_uses: tr!("Task complexity and family").to_owned(),
+            web_search: chosen("web"),
+            image: chosen("image"),
             routing_mode,
-            compare: String::new(),
-            tasks: Vec::new(),
-            ask_above: String::new(),
-            summarize,
-            reporting,
-            skills: String::new(),
-            route: Vec::new(),
+            compare,
+            tasks,
+            ask_above,
+            summarize: prefs.summarize,
+            reporting: prefs.reporting,
+            skills,
+            route,
         }
     }
 
     fn set_routing_mode(&self, mode: usize) {
-        self.change(|prefs| prefs.routing_mode = mode);
+        orbist_trace::skip!("The engine records successful routing mode changes");
+        if let Some(name) = crate::sources::ROUTING_MODES.get(mode) {
+            report(
+                self.send(&LocalRequest::SetRoutingMode {
+                    mode: (*name).to_owned(),
+                }),
+                "set routing mode",
+            );
+        }
     }
 
     fn set_model(&self, slot: ModelSlot, model: &str) {
@@ -1169,42 +1276,76 @@ const DAY: u64 = 86_400_000;
 #[derive(Clone, Copy, Default)]
 struct Used {
     tokens: u64,
-    money: Option<u64>,
+    reported_money: Option<u64>,
+    estimated_money: Option<u64>,
 }
 
 impl Used {
     fn of<'a>(spends: impl IntoIterator<Item = &'a desktop::Spend>) -> Self {
-        spends
-            .into_iter()
-            .fold(Self::default(), |used, spend| Self {
+        orbist_trace::skip!("Pure usage aggregation for display");
+        spends.into_iter().fold(Self::default(), |used, spend| {
+            let (reported_money, estimated_money) = match (spend.money, spend.cost_kind) {
+                (Some(money), Some(desktop::CostKind::Reported)) => (
+                    Some(
+                        used.reported_money
+                            .unwrap_or_default()
+                            .saturating_add(money),
+                    ),
+                    used.estimated_money,
+                ),
+                (Some(money), Some(desktop::CostKind::Estimated) | None) => (
+                    used.reported_money,
+                    Some(
+                        used.estimated_money
+                            .unwrap_or_default()
+                            .saturating_add(money),
+                    ),
+                ),
+                (None, _) => (used.reported_money, used.estimated_money),
+            };
+            Self {
                 tokens: used.tokens.saturating_add(spend.cost),
-                money: spend.money.map_or(used.money, |money| {
-                    Some(used.money.unwrap_or_default().saturating_add(money))
-                }),
-            })
+                reported_money,
+                estimated_money,
+            }
+        })
     }
 
     fn split(self, parts: u64) -> Self {
+        orbist_trace::skip!("Pure usage average helper for display");
         let parts = parts.max(1);
         Self {
             tokens: self.tokens / parts,
-            money: self.money.map(|money| money / parts),
+            reported_money: self.reported_money.map(|money| money / parts),
+            estimated_money: self.estimated_money.map(|money| money / parts),
         }
     }
 
     fn amount(self) -> Amount {
+        orbist_trace::skip!("Pure display formatting for usage amounts");
+        let (money, cost_kind) = match (self.reported_money, self.estimated_money) {
+            (Some(reported), None) => (Some(reported), CostKind::Reported),
+            (None, Some(estimated)) => (Some(estimated), CostKind::Estimated),
+            (Some(reported), Some(estimated)) => (
+                Some(reported.saturating_add(estimated)),
+                CostKind::Estimated,
+            ),
+            (None, None) => (None, CostKind::Unknown),
+        };
         Amount {
             tokens: self.tokens.to_string(),
-            cost: self.money.map_or_else(
+            cost: money.map_or_else(
                 || "—".to_owned(),
                 |micros| format!("${}.{:02}", micros / 1_000_000, micros % 1_000_000 / 10_000),
             ),
+            cost_kind,
         }
     }
 }
 
 #[derive(Default)]
 pub(super) struct Meter {
+    standing: Option<execution::Standing>,
     pub(super) used: Option<u8>,
     pub(super) reset: Option<String>,
 }
@@ -1479,15 +1620,7 @@ impl UsageSource for Home {
                 .collect(),
             shortages: providers
                 .iter()
-                .filter(|account| {
-                    matches!(account.allowance, Allowance::Fresh(0) | Allowance::Stale(0))
-                })
-                .map(|account| Shortage {
-                    affected: account.sign_in.identity.clone(),
-                    shortfall: tr!("No allowance left").to_owned(),
-                    resets: None,
-                    remedy: tr!("Choose another account").to_owned(),
-                })
+                .filter_map(|account| self.shortage(account))
                 .collect(),
         }
     }
@@ -1678,52 +1811,114 @@ impl IntelligenceSource for Home {
             .iter()
             .find(|account| account.first_mate)
             .map_or_else(String::new, |account| {
-                format!(
-                    "{:?} · {}",
-                    account.sign_in.harness, account.sign_in.identity
-                )
+                format!("{:?} · {}", account.sign_in.harness, account.label)
             });
         let mate_model = self
             .slots()
             .into_iter()
             .find(|slot| slot.name == MATE_SLOT)
             .map_or_else(String::new, |slot| slot.model.name);
+        let mut latest = None;
+        let mut failed = false;
         IntelligenceBoard {
             remote,
             starting,
             sign_ins,
+            provider_modes: accounts
+                .iter()
+                .map(|a| {
+                    let name = format!("{:?}", a.sign_in.harness);
+                    let mode = report(
+                        execution::provider_mode(
+                            &desktop::Journal(&mut self.coordinator()),
+                            &name.to_ascii_lowercase(),
+                        ),
+                        "read provider mode",
+                    );
+                    (name, mode == "one_active")
+                })
+                .collect(),
             accounts: accounts
                 .into_iter()
                 .map(|account| {
                     let meter = self.meter(&account.sign_in.identity);
-                    let used = meter.used.unwrap_or_default();
+                    let standing = meter.standing;
+                    latest = latest.max(standing.and_then(|value| value.read_at));
+                    failed |= standing.is_none_or(|value| value.failed);
                     Account {
                         provider: format!("{:?}", account.sign_in.harness),
-                        name: account.sign_in.identity,
-                        plan: match account.allowance {
+                        name: account.label,
+                        method: match account.sign_in.method {
+                            execution::Method::Subscription => tr!("Subscription"),
+                            execution::Method::Key => tr!("Key"),
+                            execution::Method::CustomEndpoint => tr!("Custom endpoint"),
+                        }
+                        .to_owned(),
+                        version: account.cli_version.unwrap_or_default(),
+                        holder: account.holder,
+                        first_mate: account.first_mate,
+                        plan: match standing.map_or(Allowance::Unknown, |value| value.allowance) {
                             Allowance::Unknown => tr!("allowance unknown").to_owned(),
                             Allowance::Fresh(left) => tr!("{left} left", left = left),
                             Allowance::Stale(left) => tr!("{left} left, stale", left = left),
                         },
-                        used,
-                        expected: used,
+                        used: meter.used,
+                        expected: standing.and_then(|value| value.expected),
                         reset: meter.reset,
-                        machines: vec![self.computer.clone()],
+                        machines: account.machines,
                         active: !account.paused,
                         paused: account.paused,
                     }
                 })
                 .collect(),
-            as_of: String::new(),
+            as_of: {
+                let time = latest.map_or_else(
+                    || tr!("unknown").to_owned(),
+                    |ms| {
+                        format!(
+                            "{:02}:{:02}:{:02} UTC",
+                            ms / 3_600_000 % 24,
+                            ms / 60_000 % 60,
+                            ms / 1000 % 60
+                        )
+                    },
+                );
+                if failed {
+                    tr!("{time} · Refresh failed", time = time)
+                } else {
+                    time
+                }
+            },
             mate_model,
             mate_account,
         }
     }
 
-    fn refresh_accounts(&self) {}
+    fn set_provider_mode(&self, provider: &str, one_active: bool) {
+        orbist_trace::skip!("The service traces provider setting dispatch");
+        report(
+            self.send(&LocalRequest::SetProviderMode {
+                provider: provider.to_owned(),
+                one_active,
+            }),
+            "set provider mode",
+        );
+    }
+    fn refresh_accounts(&self) {
+        orbist_trace::event!("desktop.refresh_accounts");
+        report(self.send(&LocalRequest::RefreshQuota), "refresh accounts");
+    }
 
     fn change_account(&self, id: &str, change: AccountChange) {
-        let identity = id.split_once(" · ").map_or(id, |(_, identity)| identity);
+        orbist_trace::skip!("The service records account changes without credentials");
+        let Some(account) = self
+            .accounts()
+            .into_iter()
+            .find(|account| format!("{:?} · {}", account.sign_in.harness, account.label) == id)
+        else {
+            return;
+        };
+        let identity = account.sign_in.identity;
         let change = match change {
             AccountChange::Activate => AccountAction::Activate,
             AccountChange::Pause => AccountAction::Pause,
@@ -1731,10 +1926,7 @@ impl IntelligenceSource for Home {
             AccountChange::FirstMate => AccountAction::FirstMate,
         };
         report(
-            self.send(&LocalRequest::ChangeAccount {
-                identity: identity.to_owned(),
-                change,
-            }),
+            self.send(&LocalRequest::ChangeAccount { identity, change }),
             "change the account",
         );
     }

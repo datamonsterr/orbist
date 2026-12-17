@@ -206,6 +206,7 @@ impl Home {
     }
 
     pub(super) fn meter(&self, identity: &str) -> Meter {
+        orbist_trace::skip!("Projects current allowance for every status bar redraw");
         let now = now_millis();
         let standing =
             execution::standing(&desktop::Journal(&mut self.coordinator()), identity, now);
@@ -217,6 +218,7 @@ impl Home {
             }
         };
         Meter {
+            standing: Some(standing),
             used: standing
                 .percent
                 .map(|left| 100_u8.saturating_sub(u8::try_from(left).unwrap_or(100))),
@@ -1205,6 +1207,7 @@ impl Used {
 
 #[derive(Default)]
 pub(super) struct Meter {
+    standing: Option<execution::Standing>,
     pub(super) used: Option<u8>,
     pub(super) reset: Option<String>,
 }
@@ -1479,14 +1482,22 @@ impl UsageSource for Home {
                 .collect(),
             shortages: providers
                 .iter()
-                .filter(|account| {
-                    matches!(account.allowance, Allowance::Fresh(0) | Allowance::Stale(0))
-                })
-                .map(|account| Shortage {
-                    affected: account.sign_in.identity.clone(),
-                    shortfall: tr!("No allowance left").to_owned(),
-                    resets: None,
-                    remedy: tr!("Choose another account").to_owned(),
+                .filter_map(|account| {
+                    let meter = self.meter(&account.sign_in.identity);
+                    if meter.standing?.allowance != Allowance::Fresh(0) {
+                        return None;
+                    }
+                    let remedy = if meter.reset.is_some() {
+                        tr!("Wait for reset or switch accounts")
+                    } else {
+                        tr!("Choose another account")
+                    };
+                    Some(Shortage {
+                        affected: account.label.clone(),
+                        shortfall: tr!("No allowance left").to_owned(),
+                        resets: meter.reset,
+                        remedy: remedy.to_owned(),
+                    })
                 })
                 .collect(),
         }
@@ -1665,16 +1676,15 @@ impl IntelligenceSource for Home {
             .iter()
             .find(|account| account.first_mate)
             .map_or_else(String::new, |account| {
-                format!(
-                    "{:?} · {}",
-                    account.sign_in.harness, account.sign_in.identity
-                )
+                format!("{:?} · {}", account.sign_in.harness, account.label)
             });
         let mate_model = self
             .slots()
             .into_iter()
             .find(|slot| slot.name == MATE_SLOT)
             .map_or_else(String::new, |slot| slot.model.name);
+        let mut latest = None;
+        let mut failed = false;
         IntelligenceBoard {
             remote,
             starting,
@@ -1683,34 +1693,73 @@ impl IntelligenceSource for Home {
                 .into_iter()
                 .map(|account| {
                     let meter = self.meter(&account.sign_in.identity);
-                    let used = meter.used.unwrap_or_default();
+                    let standing = meter.standing;
+                    latest = latest.max(standing.and_then(|value| value.read_at));
+                    failed |= standing.is_none_or(|value| value.failed);
                     Account {
                         provider: format!("{:?}", account.sign_in.harness),
-                        name: account.sign_in.identity,
-                        plan: match account.allowance {
+                        name: account.label,
+                        method: match account.sign_in.method {
+                            execution::Method::Subscription => tr!("Subscription"),
+                            execution::Method::Key => tr!("Key"),
+                            execution::Method::CustomEndpoint => tr!("Custom endpoint"),
+                        }
+                        .to_owned(),
+                        version: account.cli_version.unwrap_or_default(),
+                        holder: account.holder,
+                        first_mate: account.first_mate,
+                        plan: match standing.map_or(Allowance::Unknown, |value| value.allowance) {
                             Allowance::Unknown => tr!("allowance unknown").to_owned(),
                             Allowance::Fresh(left) => tr!("{left} left", left = left),
                             Allowance::Stale(left) => tr!("{left} left, stale", left = left),
                         },
-                        used,
-                        expected: used,
+                        used: meter.used,
+                        expected: standing.and_then(|value| value.expected),
                         reset: meter.reset,
-                        machines: vec![self.computer.clone()],
+                        machines: account.machines,
                         active: !account.paused,
                         paused: account.paused,
                     }
                 })
                 .collect(),
-            as_of: String::new(),
+            as_of: {
+                let time = latest.map_or_else(
+                    || tr!("unknown").to_owned(),
+                    |ms| {
+                        format!(
+                            "{:02}:{:02}:{:02} UTC",
+                            ms / 3_600_000 % 24,
+                            ms / 60_000 % 60,
+                            ms / 1000 % 60
+                        )
+                    },
+                );
+                if failed {
+                    tr!("{time} · Refresh failed", time = time)
+                } else {
+                    time
+                }
+            },
             mate_model,
             mate_account,
         }
     }
 
-    fn refresh_accounts(&self) {}
+    fn refresh_accounts(&self) {
+        orbist_trace::event!("desktop.refresh_accounts");
+        report(self.send(&LocalRequest::RefreshQuota), "refresh accounts");
+    }
 
     fn change_account(&self, id: &str, change: AccountChange) {
-        let identity = id.split_once(" · ").map_or(id, |(_, identity)| identity);
+        orbist_trace::skip!("The service records account changes without credentials");
+        let Some(account) = self
+            .accounts()
+            .into_iter()
+            .find(|account| format!("{:?} · {}", account.sign_in.harness, account.label) == id)
+        else {
+            return;
+        };
+        let identity = account.sign_in.identity;
         let change = match change {
             AccountChange::Activate => AccountAction::Activate,
             AccountChange::Pause => AccountAction::Pause,
@@ -1718,10 +1767,7 @@ impl IntelligenceSource for Home {
             AccountChange::FirstMate => AccountAction::FirstMate,
         };
         report(
-            self.send(&LocalRequest::ChangeAccount {
-                identity: identity.to_owned(),
-                change,
-            }),
+            self.send(&LocalRequest::ChangeAccount { identity, change }),
             "change the account",
         );
     }

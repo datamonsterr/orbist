@@ -870,6 +870,10 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     ["Work", "projects", "Projects", "folder", "One line each. Open a project for its settings.", [
       ["Your projects", [["orbist", "~/work/orbist · 1 repo", "Pull request"], ["fieldnotes", "~/notes · no repo", "Folder"]]], ["Add project", [["Find a repo, clone a URL or pick a folder", "", "Add"]]]]],
     ["Work", "intelligence", "Intelligence", "pulse", "Your AI subscriptions, by computer.", [
+      ["Accounts", [
+        ["Claude · Personal", "Subscription · CLI 2.1 · Held by laptop · Use on laptop, studio", "75% used · 56% expected · behind"],
+        ["Codex · Work", "Key •••• · CLI unknown · Held by studio · Use on studio", "allowance unknown"],
+        ["<span id='quota-time'>As of 09:40</span>", "Last confirmed reading", "<button id='quota-refresh'>Refresh</button>"]]],
       ["First mate", [["Model", "Which model does what, and when to ask you", "Claude"]]], ["Limits", [["Spend limit", "", "None"]]]]],
     ["Work", "runbooks", "Runbooks", "history", "Written guidance your first mate follows. Turn off what you do not want.", [
       ["Runbooks", [["Review before merge", "", "On"], ["Release notes", "", "Off"]]]]],
@@ -882,7 +886,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       ["Data", [["Website sign-ins", "Lent for one task", "Keyring"]]]]],
     ["Connections", "devices", "Devices", "devices", "Where your first mates live and which devices reach them.", null],
     ["Records", "usage", "Usage", "pulse", "What the crew spent, by day, work and model.", [
-      ["Tokens per model", [["gpt-5.5-codex", "", "7.0M"], ["claude-sonnet-5-5", "", "5.7M"]]], ["Recent tasks", [["Fit routing on one row", "FM3K-112 · codex", "307k"]]]]]
+      ["Tokens per model", [["gpt-5.5-codex", "", "7.0M"], ["claude-sonnet-5-5", "", "5.7M"]]], ["Recent tasks", [["Fit routing on one row", "FM3K-112 · codex", "307k · $1.84 estimated"], ["Review", "Claude", "$0.25 reported"]]]]]
   ];
   let settingsPage = "general";
 
@@ -948,6 +952,9 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       return `<div class="list-row"><span class="grow">${name}</span><kbd>${cap}${hint}</kbd></div>`;
     }).join(""))).join("");
     $("settings-page").innerHTML = html;
+    if (id === "intelligence") $("quota-refresh").onclick = () => {
+      $("quota-time").textContent = "As of " + new Date().toLocaleTimeString();
+    };
     if (id === "general") {
       $("release-channel").onchange = event => { state.releaseChannel = event.target.value; save(); };
       $("auto-update").onchange = event => { state.autoUpdate = event.target.checked; save(); };

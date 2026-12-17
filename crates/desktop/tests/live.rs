@@ -548,7 +548,7 @@ fn signed_in(first: &Served, harnesses: &[Harness]) {
         arguments: vec![
             "-c".into(),
             format!(
-                "printf '%s' '{{\"window\":1,\"remaining\":250,\"limit\":1000,\"resets_at\":{resets}}}'"
+                "printf '%s' '{{\"window\":1,\"remaining\":250,\"limit\":1000,\"window_ms\":18000000,\"resets_at\":{resets}}}'"
             ),
         ],
     };
@@ -570,12 +570,62 @@ fn account_allowance_reaches_the_status_bar_meter(cx: &mut TestAppContext) {
     signed_in(&first, &[Harness::Claude, Harness::Codex]);
     let accounts = first.intelligence().accounts;
     let claude = &accounts[0];
-    assert_eq!((claude.used, claude.expected), (75, 75));
+    assert_eq!((claude.used, claude.expected), (Some(75), Some(56)));
     assert_eq!(claude.reset.as_deref(), Some("in 2h 10m"));
-    assert_eq!((accounts[1].used, accounts[1].reset.as_deref()), (0, None));
-    let (_shell, cx) = window(cx, &first);
+    assert_eq!(
+        (accounts[1].used, accounts[1].reset.as_deref()),
+        (None, None)
+    );
+    assert!(first.usage(7, 0).shortages.is_empty());
+    let (shell, cx) = window(cx, &first);
     press(cx, "enter");
     assert_seen(cx, &["Claude quota 75% used"]);
+    common::show_settings(&shell, cx, SettingsTab::Intelligence);
+    assert_seen(
+        cx,
+        &[
+            "Codex · Codex-team quota unknown",
+            "Claude · Claude-team pace: 75% used, 56% expected, behind, resets in 2h 10m",
+        ],
+    );
+    assert_eq!(claude.method, "Subscription");
+    assert_eq!(claude.version, "2");
+    assert!(!claude.machines.is_empty());
+    let as_of = first.intelligence().as_of;
+    assert!(as_of.ends_with(" UTC"));
+    click(cx, "Refresh");
+    first.settle();
+    let refreshed = first.intelligence();
+    assert_eq!(refreshed.accounts[0].used, Some(75));
+    assert_eq!(refreshed.as_of, format!("{as_of} · Refresh failed"));
+}
+
+#[gpui::test]
+fn a_late_read_cannot_undo_a_live_shortage(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let first = home(folder.path());
+    signed_in(&first, &[Harness::Claude]);
+    first.seed(|engine| {
+        spend(&mut desktop::Journal(engine), "Claude-team", "spent", 250).expect("deplete")
+    });
+    signed_in(&first, &[Harness::Claude]);
+    assert_eq!(first.intelligence().accounts[0].used, Some(100));
+    let (shell, cx) = window(cx, &first);
+    press(cx, "enter");
+    common::show_settings(&shell, cx, SettingsTab::Usage);
+    assert_seen(
+        cx,
+        &[
+            "Affected: Claude-team",
+            "Resets: in 2h 10m",
+            "Remedy: Wait for reset or switch accounts",
+        ],
+    );
+    first.seed(|engine| {
+        orbist_engine::execution::mark_stale(&mut desktop::Journal(engine), "Claude-team")
+            .expect("stale")
+    });
+    assert!(first.usage(7, 0).shortages.is_empty());
 }
 
 #[cfg(unix)]

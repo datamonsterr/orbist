@@ -57,6 +57,7 @@ Compare task-kind and review routing, cheap decision models, user-selected accou
 Each Active, Preview or Upstream route explains its model and account, skipped options, whether allowance is known, and why it waited.
 Verify [workspace sign-in](#n10) grants no harness or integration access. Share one provider account explicitly across two workspaces and verify both consume the same allowance under [N07](#n07).
 Test exhausted, unknown and stale allowance data and a disappearing model. Cache successful CLI version probes by executable identity. Retry failed probes. Count repeated usage snapshots once, distinguish cache reads and writes and keep estimates separate from reported charges. Unknown usage stays unknown.
+In [live Intelligence and Usage](../crates/desktop/tests/live.rs), show sign-in method, masked key label, CLI version, current holder and eligible computers. Compare usage with the elapsed share of a known window. Show the last successful read and retain it as stale when refresh fails. Only confirmed exhaustion triggers a shortage. Show reset time or unknown and offer waiting or switching accounts as appropriate.
 
 <a id="i04"></a>
 ### I04 · Projects, delivery and automation

@@ -468,8 +468,12 @@ pub struct Account {
     pub provider: String,
     pub name: String,
     pub plan: String,
-    pub used: u8,
-    pub expected: u8,
+    pub method: String,
+    pub version: String,
+    pub holder: Option<String>,
+    pub first_mate: bool,
+    pub used: Option<u8>,
+    pub expected: Option<u8>,
     pub reset: Option<String>,
     pub machines: Vec<String>,
     pub active: bool,
@@ -483,8 +487,9 @@ impl Account {
     }
 
     #[must_use]
-    pub const fn behind(&self) -> bool {
-        self.used > self.expected.saturating_add(4)
+    pub fn behind(&self) -> bool {
+        orbist_trace::skip!("Derives the pace color while drawing account rows");
+        matches!((self.used,self.expected), (Some(used),Some(expected)) if used > expected.saturating_add(4))
     }
 }
 

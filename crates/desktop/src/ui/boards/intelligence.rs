@@ -78,6 +78,7 @@ fn mark(provider: &str, lit: bool) -> AnyElement {
 }
 
 fn pace(account: &Account) -> AnyElement {
+    orbist_trace::skip!("Draws optional quota and pace observations");
     let fill = if account.behind() {
         theme::ember()
     } else {
@@ -91,22 +92,22 @@ fn pace(account: &Account) -> AnyElement {
         .h(px(4.0))
         .rounded_full()
         .bg(theme::track())
-        .child(
+        .children(account.used.map(|used| {
             div()
                 .h_full()
-                .w(part(account.used))
+                .w(part(used))
                 .rounded_full()
-                .bg(fill.opacity(0.7)),
-        )
-        .child(
+                .bg(fill.opacity(0.7))
+        }))
+        .children(account.expected.map(|expected| {
             div()
                 .absolute()
                 .top(px(-5.0))
-                .left(part(account.expected))
+                .left(part(expected))
                 .w(px(2.0))
                 .h(px(14.0))
-                .bg(fill),
-        )
+                .bg(fill)
+        }))
         .into_any_element()
 }
 
@@ -175,93 +176,135 @@ fn row_menu(account: &Account, cx: &mut Context<Shell>) -> AnyElement {
 
 fn account_row(account: &Account, state: &PageState, cx: &mut Context<Shell>) -> AnyElement {
     let id = account.id();
-    let others = account.machines.join(", ");
+    let others = if account.machines.is_empty() {
+        tr!("None").to_owned()
+    } else {
+        account.machines.join(", ")
+    };
+    let version = if account.version.trim().is_empty() {
+        tr!("unknown")
+    } else {
+        account.version.as_str()
+    };
+    let details = tr!(
+        "{method} · CLI {version} · Held by {holder} · Use on {others}",
+        method = account.method,
+        version = version,
+        holder = account.holder.as_deref().unwrap_or(tr!("None")),
+        others = others
+    );
     let reset = account
         .reset
         .clone()
-        .unwrap_or_else(|| tr!("no reset").to_owned());
-    let standing = if account.behind() {
-        tr!("behind")
-    } else {
-        tr!("on pace or ahead")
+        .unwrap_or_else(|| tr!("time unknown").to_owned());
+    orbist_trace::skip!("Draws account metadata without recording identities");
+    let spoken = match (account.used, account.expected) {
+        (Some(used), Some(expected)) => tr!(
+            "{id} pace: {a0}% used, {a1}% expected, {standing}, resets {reset}",
+            id = id,
+            a0 = used,
+            a1 = expected,
+            standing = if account.behind() {
+                tr!("behind")
+            } else {
+                tr!("on pace or ahead")
+            },
+            reset = reset
+        ),
+        (Some(used), None) => tr!(
+            "{id} pace: {used}% used, expected unknown, resets {reset}",
+            id = id,
+            used = used,
+            reset = reset
+        ),
+        (None, _) => tr!("{a0} quota unknown", a0 = id),
     };
-    let spoken = tr!(
-        "{id} pace: {a0}% used, {a1}% expected, {standing}, resets {reset}",
-        id = id,
-        a0 = account.used,
-        a1 = account.expected,
-        standing = standing,
-        reset = reset
-    );
     let menu = tr!("menu {id}", id = id);
     let open = state.menu.as_deref() == Some(menu.as_str());
     let dim = account.paused;
-    row(format!("{id}: {others}"))
-        .flex_nowrap()
-        .child(mark(&account.provider, account.active))
+    div()
+        .flex()
+        .flex_col()
         .child(
-            div()
-                .w(px(130.0))
-                .flex_none()
-                .flex()
-                .flex_col()
-                .gap(px(2.0))
+            row(format!("{id}: {others}"))
+                .flex_nowrap()
+                .child(mark(&account.provider, account.active))
                 .child(
                     div()
-                        .text_size(size_of(14.0))
-                        .text_color(if dim { theme::idle() } else { theme::text() })
-                        .child(account.name.clone()),
+                        .w(px(130.0))
+                        .flex_none()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.0))
+                        .child(
+                            div()
+                                .text_size(size_of(14.0))
+                                .text_color(if dim { theme::idle() } else { theme::text() })
+                                .child(account.name.clone()),
+                        )
+                        .child(mono(account.plan.clone(), 11.5).text_color(theme::quiet())),
                 )
-                .child(mono(account.plan.clone(), 11.5).text_color(theme::quiet())),
-        )
-        .child(
-            control(
-                gpui::SharedString::from(spoken.clone()),
-                gpui::Role::Image,
-                spoken,
-            )
-            .flex_1()
-            .flex()
-            .items_center()
-            .child(pace(account)),
-        )
-        .child(
-            mono(format!("{}%", account.used), 12.5)
-                .w(px(40.0))
-                .flex_none(),
-        )
-        .child(
-            mono(reset, 12.0)
-                .w(px(52.0))
-                .flex_none()
-                .text_color(theme::quiet()),
-        )
-        .child(
-            div()
-                .w(px(8.0))
-                .flex_none()
-                .children(account.active.then(|| {
-                    control(
-                        gpui::SharedString::from(tr!("active {id}", id = id)),
-                        gpui::Role::Image,
-                        tr!("{id}: active", id = id),
-                    )
-                    .size(px(7.0))
-                    .rounded_full()
-                    .bg(theme::accent())
-                })),
-        )
-        .child(
-            div()
-                .relative()
-                .flex_none()
                 .child(
-                    act(tr!("{id}: More", id = id), Intent::Menu(menu.clone()), cx)
-                        .size(px(28.0))
-                        .child(icon("dots", 16.0, theme::muted())),
+                    control(
+                        gpui::SharedString::from(spoken.clone()),
+                        gpui::Role::Image,
+                        spoken,
+                    )
+                    .flex_1()
+                    .flex()
+                    .items_center()
+                    .child(pace(account)),
                 )
-                .children(open.then(|| row_menu(account, cx))),
+                .child(
+                    mono(
+                        account
+                            .used
+                            .map_or_else(|| tr!("unknown").to_owned(), |used| format!("{used}%")),
+                        12.5,
+                    )
+                    .w(px(58.0))
+                    .flex_none(),
+                )
+                .child(
+                    mono(reset, 12.0)
+                        .w(px(84.0))
+                        .flex_none()
+                        .text_color(theme::quiet()),
+                )
+                .child(
+                    div()
+                        .w(px(8.0))
+                        .flex_none()
+                        .children(account.active.then(|| {
+                            control(
+                                gpui::SharedString::from(tr!("active {id}", id = id)),
+                                gpui::Role::Image,
+                                tr!("{id}: active", id = id),
+                            )
+                            .size(px(7.0))
+                            .rounded_full()
+                            .bg(theme::accent())
+                        })),
+                )
+                .child(
+                    div()
+                        .relative()
+                        .flex_none()
+                        .child(
+                            act(tr!("{id}: More", id = id), Intent::Menu(menu.clone()), cx)
+                                .size(px(28.0))
+                                .child(icon("dots", 16.0, theme::muted())),
+                        )
+                        .children(open.then(|| row_menu(account, cx))),
+                ),
         )
+        .child(
+            label(details.clone())
+                .text_size(size_of(12.0))
+                .text_color(theme::quiet())
+                .child(details),
+        )
+        .children(account.first_mate.then(|| quiet(tr!("First mate"))))
         .into_any_element()
 }
 
@@ -292,12 +335,10 @@ fn computers(
     state: &PageState,
     cx: &mut Context<Shell>,
 ) -> Vec<AnyElement> {
+    orbist_trace::skip!("Groups accounts by holder for display");
     let mut machines: Vec<&str> = Vec::new();
     for account in &board.accounts {
-        let home = account
-            .machines
-            .first()
-            .map_or("this computer", String::as_str);
+        let home = account.holder.as_deref().unwrap_or(tr!("Unassigned"));
         if !machines.contains(&home) {
             machines.push(home);
         }
@@ -308,13 +349,7 @@ fn computers(
             let rows: Vec<_> = board
                 .accounts
                 .iter()
-                .filter(|account| {
-                    account
-                        .machines
-                        .first()
-                        .map_or(tr!("this computer"), String::as_str)
-                        == machine
-                })
+                .filter(|account| account.holder.as_deref().unwrap_or(tr!("Unassigned")) == machine)
                 .map(|account| account_row(account, state, cx))
                 .collect();
             let name = if machine == "this computer" {

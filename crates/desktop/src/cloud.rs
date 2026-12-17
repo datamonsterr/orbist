@@ -90,7 +90,7 @@ impl State {
                 self.message = Some(tr!("Waiting for confirmation"));
             }
             Ok(LocalReply::Identity(identity)) if identity.issuer.is_none() => {
-                *self = Self::default()
+                *self = Self::default();
             }
             Ok(LocalReply::Identity(_)) => {
                 self.account = false;

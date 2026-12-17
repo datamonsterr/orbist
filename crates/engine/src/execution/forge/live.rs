@@ -4,6 +4,7 @@ use orbist_domain::{projects::ProjectId, tasks::TaskId};
 use orbist_fleet::{Coordinator, ReplicaError};
 use orbist_protocol::{CardKind, CardView};
 use serde::{Deserialize, Serialize};
+use std::fmt::Write;
 
 use crate::{desktop, journal, work};
 
@@ -52,6 +53,7 @@ pub struct Release {
     pub approved: bool,
     pub hold: String,
     pub manual_merge: bool,
+    pub rigor: usize,
     pub version: u64,
 }
 
@@ -105,10 +107,38 @@ impl Release {
             approved: false,
             pending: false,
             hold: String::new(),
-            manual_merge: false,
+            manual_merge: desktop::task_of(home, &run.task)?.is_some_and(|task| {
+                task.input
+                    .to_ascii_lowercase()
+                    .contains("review before merge")
+            }),
+            rigor: project.settings.rigor,
             version: 0,
         };
         staged.save(home)
+    }
+
+    #[must_use]
+    pub fn authorized(&self, settings: &desktop::Settings) -> bool {
+        orbist_trace::skip!("Read-only grant and task override check before claiming an action");
+        if self.mode == 2 && settings.grants.iter().any(|key| key == "batch-paused") {
+            return false;
+        }
+        if self.approved {
+            return true;
+        }
+        if !matches!(settings.autonomy, 1 | 2) {
+            return false;
+        }
+        let key = match self.step {
+            Step::Open => "pr",
+            Step::Check => "check",
+            Step::Review => "review",
+            Step::Merge if !self.manual_merge && self.rigor < 2 => "merge",
+            Step::Merge | Step::Complete | Step::Cancelled => return false,
+            Step::Deploy => "deploy",
+        };
+        settings.grants.iter().any(|grant| grant == key)
     }
 
     pub fn save(&mut self, home: &mut Coordinator) -> Result<(), ReplicaError> {
@@ -133,6 +163,18 @@ impl Release {
             self.step.label()
         };
         let mut lead = format!("{mode} · {action}\nRevision {}", self.head);
+        if self.manual_merge || self.rigor == 2 {
+            lead.push_str("\nReview before merge");
+        }
+        if matches!(
+            self.step,
+            Step::Review | Step::Merge | Step::Deploy | Step::Complete
+        ) {
+            lead.push_str("\nChecks passed");
+        }
+        if self.step == Step::Deploy && !self.pending {
+            lead.push_str("\nRelease waiting for deployment");
+        }
         for (label, value) in [
             ("PR", &self.pr),
             ("Reviewed by", &self.reviewer),
@@ -140,7 +182,7 @@ impl Release {
             ("Held", &self.hold),
         ] {
             if !value.is_empty() {
-                lead.push_str(&format!("\n{label} · {value}"));
+                let _written = write!(lead, "\n{label} · {value}");
             }
         }
         let active = !self.pending && !matches!(self.step, Step::Complete | Step::Cancelled);

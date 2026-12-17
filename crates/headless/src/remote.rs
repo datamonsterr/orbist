@@ -3361,7 +3361,11 @@ fn remote_roles_cannot_run_or_see_forge_sign_in() {
         LocalRequest::CancelForgeSignIn {
             session: "forge-1".into(),
         },
-        LocalRequest::Deliver { task:"task".into(),update:"head".into(),action:"Merge".into() },
+        LocalRequest::Deliver {
+            task: "task".into(),
+            update: "head".into(),
+            action: "Merge".into(),
+        },
         LocalRequest::DisconnectForge {
             forge: "github".into(),
         },

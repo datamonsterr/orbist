@@ -16,7 +16,7 @@ use crate::sources::{AUTONOMY, COST_LIMITS, DELIVERIES, ProjectChange, ProjectSe
 use crate::theme;
 
 const DELIVERY_GLYPHS: [&str; 3] = ["pr", "merge", "batch"];
-const DELIVERY_NOTES: [&str; 3] = ["Opened for review", "Merged here", "Grouped into one"];
+const DELIVERY_NOTES: [&str; 3] = ["Opened for review", "Merged here", "Grouped by project"];
 
 fn repositories(count: usize) -> String {
     match count {
@@ -637,6 +637,7 @@ fn crew(index: usize, settings: &ProjectSettings, cx: &mut Context<Shell>) -> An
 }
 
 fn runs(
+    shell: &Shell,
     index: usize,
     settings: &ProjectSettings,
     view: &orbist_protocol::fleet::View,
@@ -672,6 +673,21 @@ fn runs(
         ),
         setting("coin", tr!("Cost limit"), spoken, limit),
     ]);
+    if settings.cost_limit == 1 {
+        rows.push(detail(
+            "coin",
+            "Ledger units",
+            &settings
+                .cap
+                .map_or_else(|| "Set cap to run".into(), |value| value.to_string()),
+            vec![
+                field("Project cap", &shell.forms.cap)
+                    .w(px(120.))
+                    .into_any_element(),
+                outline("Save project cap", "Save", Intent::SetCap(index), cx).into_any_element(),
+            ],
+        ));
+    }
     divided(rows).into_any_element()
 }
 
@@ -735,11 +751,57 @@ pub fn page(
             tr!("Where changes go"),
             deliveries(index, settings.delivery, cx),
         ));
+        let grants = [
+            ("pr", "Open PR"),
+            ("check", "Check"),
+            ("review", "Independent review"),
+            ("merge", "Merge"),
+            ("deploy", "Deploy"),
+        ]
+        .map(|(key, name)| {
+            let on = settings.grants.iter().any(|grant| grant == key);
+            setting(
+                "shield",
+                name,
+                format!("{name}, {on}"),
+                super::switch(
+                    name,
+                    on,
+                    Intent::Project(index, ProjectChange::Grant(key.into(), !on)),
+                    cx,
+                ),
+            )
+        });
+        body.push(section(
+            "Standing grants",
+            divided(grants).into_any_element(),
+        ));
+        if settings.delivery == 2 || !settings.batch.is_empty() {
+            let paused = settings.grants.iter().any(|a| a == "batch-paused");
+            let mut rows = vec![setting(
+                "batch",
+                "Pause batch",
+                format!("Pause batch, {paused}"),
+                super::switch(
+                    "Pause batch",
+                    paused,
+                    Intent::Project(index, ProjectChange::Grant("batch-paused".into(), !paused)),
+                    cx,
+                ),
+            )];
+            rows.extend(
+                settings
+                    .batch
+                    .iter()
+                    .map(|member| detail("pr", "Task", member, vec![])),
+            );
+            body.push(section("Batch", divided(rows).into_any_element()));
+        }
     }
     body.push(section(tr!("Rigor"), rigor(index, &settings, cx)));
     body.push(section(
         tr!("Runs on"),
-        runs(index, &settings, &shell.sources().fleet(), cx),
+        runs(shell, index, &settings, &shell.sources().fleet(), cx),
     ));
     body.push(section(
         tr!("How the crew works"),

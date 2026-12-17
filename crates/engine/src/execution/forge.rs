@@ -63,7 +63,10 @@ pub fn connect_forge(
         }
     };
     orbist_trace::event!("forge.connected","method":method);
-    journal.record(&[journal::put(IDENTITY.to_owned(), &identity)?,journal::put("forge/method".into(),&method)?])?;
+    journal.record(&[
+        journal::put(IDENTITY.to_owned(), &identity)?,
+        journal::put("forge/method".into(), &method)?,
+    ])?;
     Ok(identity)
 }
 
@@ -147,7 +150,7 @@ fn hold_delivery(
     Err(ForgeError::Held)
 }
 
-pub fn method(home:&Coordinator) -> Result<Option<ForgeMethod>,ReplicaError>{
+pub fn method(home: &Coordinator) -> Result<Option<ForgeMethod>, ReplicaError> {
     orbist_trace::skip!("Credential source lookup contains no credentials");
-    journal::get(home,"forge/method")
+    journal::get(home, "forge/method")
 }

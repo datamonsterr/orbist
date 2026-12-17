@@ -59,8 +59,8 @@ pub use crew::{
     reviews, revise_plan, run_plan,
 };
 pub use delivery::{
-    DeliveryError, Waiting, verified_head, delivery_evidence, head, mergeable, propose_head, record_review,
-    record_verification, request_review,
+    DeliveryError, Waiting, delivery_evidence, head, mergeable, propose_head, record_review,
+    record_verification, request_review, verified_head,
 };
 pub use drift::{Drift, Reading, Sources, spec_drift};
 pub use evidence::{

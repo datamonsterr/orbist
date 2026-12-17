@@ -222,7 +222,9 @@ impl Queue {
             else {
                 continue;
             };
-            if !r.approved {
+            if !r.authorized(&project.settings)
+                || (r.step == Step::Review && project.at_limit(home)?)
+            {
                 continue;
             }
             if home.check_caller(&r.task.0).is_err() || !work::project_enabled(home, r.project)? {
@@ -289,8 +291,12 @@ fn settle(home: &mut Coordinator, mut r: Release, result: ResultOfStep) -> anyho
         }
         ResultOfStep::Checked => {
             work::record_verification(home, &r.task, &r.head, true)?;
-            work::request_review(home, &r.task)?;
-            r.step = Step::Review;
+            if r.rigor == 0 && !r.manual_merge {
+                r.step = Step::Merge;
+            } else {
+                work::request_review(home, &r.task)?;
+                r.step = Step::Review;
+            }
         }
         ResultOfStep::Reviewed(account, approved, tokens) => {
             execution::spend(

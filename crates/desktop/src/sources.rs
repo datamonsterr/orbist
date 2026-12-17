@@ -67,6 +67,9 @@ pub struct ProjectSettings {
     pub working: u8,
     pub rigor: usize,
     pub cost_limit: usize,
+    pub cap: Option<u64>,
+    pub grants: Vec<String>,
+    pub batch: Vec<String>,
     pub id: u64,
     pub accounts: u8,
     pub remote: String,
@@ -91,6 +94,8 @@ pub enum ProjectChange {
     Tag(String),
     Rigor(usize),
     CostLimit(usize),
+    Cap(u64),
+    Grant(String, bool),
     Remove,
 }
 

@@ -84,7 +84,9 @@ pub fn task_cards(
     if !checks.is_empty() {
         add(CardKind::Evidence, "evidence", checks.join("\n"));
     }
-    if let Some(delivery) = execution::forge::live::release(home, task)? { cards.push(delivery.card()); }
+    if let Some(delivery) = execution::forge::live::release(home, task)? {
+        cards.push(delivery.card());
+    }
     Ok(cards)
 }
 

@@ -144,10 +144,10 @@ pub fn mergeable(home: &Coordinator, task: &TaskId) -> Result<String, DeliveryEr
     if !allows(home, &task.0, "merge")? {
         return Err(DeliveryError::Waiting(Waiting::Grant));
     }
-    verified_head(home,task)
+    verified_head(home, task)
 }
 
-pub fn verified_head(home:&Coordinator,task:&TaskId)->Result<String,DeliveryError>{
+pub fn verified_head(home: &Coordinator, task: &TaskId) -> Result<String, DeliveryError> {
     orbist_trace::skip!("Live delivery checks authority separately for each revision");
     let change = load(home, task)?;
     let wait = |waiting| Err(DeliveryError::Waiting(waiting));

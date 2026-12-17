@@ -1146,7 +1146,7 @@ pub fn health(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> (Head, Ve
     if let Some(session) = session {
         rows.push(session_row(session, index, sample, cx));
     }
-    if session.is_none() && history.is_some() {
+    if session.is_none() {
         rows.push(
             row(tr!("Machine setup"))
                 .child(titled(

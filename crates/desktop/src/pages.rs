@@ -545,7 +545,7 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
                         preview
                             .get("warning")
                             .and_then(|w| w.as_str())
-                            .unwrap_or("Import preview ready")
+                            .unwrap_or_else(|| tr!("Import preview ready"))
                             .to_owned(),
                     );
                 }

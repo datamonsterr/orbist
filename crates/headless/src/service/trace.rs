@@ -157,9 +157,7 @@ pub(crate) fn begin(caller: &Caller, mut request: &Request) -> Option<Pending> {
             | Request::CommandRecord { .. }
             | Request::DiscoverDevices
             | Request::MachineConfiguration { .. } => {
-                orbist_trace::skip!(
-                    "Read-only queries and watches repeat without changing service state"
-                );
+                orbist_trace::skip!("Repeated read-only queries and watches");
                 return None;
             }
             operation_only!() => request!(),
@@ -177,6 +175,9 @@ pub(crate) fn begin(caller: &Caller, mut request: &Request) -> Option<Pending> {
                 request!("task": task, "text": message);
             }
             Request::SteerRun { task, .. }
+            | Request::ReconcileEffect { task, .. }
+            | Request::RestoreCheckpoint { task, .. }
+            | Request::RewindConversation { task, .. }
             | Request::Stop { task }
             | Request::Retry { task }
             | Request::Follow { task, .. } => {

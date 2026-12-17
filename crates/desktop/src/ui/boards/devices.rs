@@ -357,7 +357,7 @@ fn device_row(
         i64::try_from(ms)
             .ok()
             .and_then(|s| jiff::Timestamp::from_millisecond(s).ok())
-            .map(|ts| ts.strftime("%R UTC").to_string())
+            .map(|ts| ts.strftime(tr!("%R UTC")).to_string())
     });
     let revision_summary = match (&device.desired_revision, &device.applied_revision) {
         (Some(desired), Some(applied)) if device.drift => Some(tr!(
@@ -1034,7 +1034,7 @@ pub fn view(
             }
             if item.pending {
                 detail.push_str(" · ");
-                detail.push_str(&tr!("Pending"));
+                detail.push_str(tr!("Pending"));
             }
             let mut line = row(format!("{}: {}: {}", config.node.0, item.key, item.value))
                 .child(titled(format!("{} · {}", item.key, item.value), detail));

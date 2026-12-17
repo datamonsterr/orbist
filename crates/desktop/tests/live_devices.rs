@@ -748,7 +748,7 @@ fn live_n12_remote_pressure_maintenance_and_reclaim(cx: &mut TestAppContext) {
     let unsupported = served
         .cloud_request(orbist_protocol::LocalRequest::Maintain(
             orbist_protocol::cloud::Change::new(
-                &cloud_view,
+                &served.cloud().expect("cloud view"),
                 orbist_protocol::cloud::MaintenanceRequest {
                     device: legacy_id,
                     action: orbist_protocol::cloud::Action::Reclaim(
@@ -821,7 +821,7 @@ fn live_n11_remote_setup_import_and_machine_memory(cx: &mut TestAppContext) {
     let started = served
         .cloud_request(orbist_protocol::LocalRequest::StartSetup(
             orbist_protocol::cloud::Change::new(
-                &cloud_view,
+                &served.cloud().expect("cloud view"),
                 orbist_protocol::cloud::SetupRequest {
                     device: studio_id,
                     template: orbist_protocol::cloud::Id::default(),

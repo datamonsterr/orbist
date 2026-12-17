@@ -1,4 +1,4 @@
-mod capture;
+pub(crate) mod capture;
 pub mod local;
 
 use crate::flows::Download;

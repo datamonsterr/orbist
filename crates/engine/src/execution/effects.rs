@@ -70,6 +70,28 @@ pub fn awaits_outcome(
     Ok(false)
 }
 
+pub(crate) fn pending_effects(
+    journal: &impl Durable,
+    task: &str,
+) -> Result<Vec<(String, String)>, ReplicaError> {
+    orbist_trace::skip!(
+        "Read only held effect identifiers and action names, never their arguments"
+    );
+    let mut pending = Vec::new();
+    for row in journal.records(Scope::Effects)? {
+        let record: EffectRecord = serde_json::from_value(row.value)?;
+        if record.result.is_none()
+            && !record.awaits_retry()
+            && let Ok(operation) =
+                serde_json::from_str::<orbist_policy::Operation>(&record.operation)
+            && operation.task == task
+        {
+            pending.push((row.key, operation.action));
+        }
+    }
+    Ok(pending)
+}
+
 pub fn effect(journal: &impl Durable, id: &str) -> Result<Option<EffectRecord>, ReplicaError> {
     journal
         .records(Scope::Effects)?

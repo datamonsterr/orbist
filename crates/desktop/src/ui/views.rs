@@ -202,6 +202,7 @@ fn greeting_composer(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                 .child(Input::new(&shell.composer).appearance(false)),
         )
         .child(shell.talk_control(cx))
+        .child(shell.dictation.control(cx))
         .into_any_element()
 }
 

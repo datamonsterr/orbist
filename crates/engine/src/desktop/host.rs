@@ -224,6 +224,9 @@ pub(crate) fn working(journal: &impl Durable, task: &str) -> Result<bool, Replic
 
 pub fn queue_run(home: &mut Coordinator, task: &str) -> Result<(), ReplicaError> {
     orbist_trace::event!("run.queued", "task": task);
+    if !execution::pending_effects(&Journal(home), task)?.is_empty() {
+        return Err(ReplicaError::Unreplicated);
+    }
     let mut journal = Journal(home);
     let attempt = execution::tracked_attempt(&journal, task)?
         .map(|known| execution::reset_attempt(&journal, task, known.point))
@@ -354,6 +357,9 @@ fn recovery_state(home: &Coordinator, task: &str) -> Result<RecoveryState, Repli
 }
 
 fn recover_run(home: &mut Coordinator, mut run: Run, answered: bool) -> Result<(), ReplicaError> {
+    if !execution::pending_effects(&Journal(home), &run.task)?.is_empty() {
+        return refuse(home, run, "Uncertain effect. Reconcile before retrying.");
+    }
     let known = execution::tracked_attempt(&Journal(home), &run.task)?;
     if run.state == RunState::Working && known.as_ref().is_some_and(|attempt| attempt.finished) {
         run.state = RunState::Done;
@@ -635,6 +641,9 @@ pub fn prepare_runs(home: &mut Coordinator, setup: Setup<'_>) -> Result<Vec<Orde
     let mut waiting = Vec::new();
     for run in journal::list::<Run>(home, RUNS)? {
         if !matches!(run.state, RunState::Waiting | RunState::WaitingOnUser) {
+            continue;
+        }
+        if !execution::pending_effects(&Journal(home), &run.task)?.is_empty() {
             continue;
         }
         match home.check_caller(&run.task) {

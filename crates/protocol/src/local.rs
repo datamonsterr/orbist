@@ -87,6 +87,18 @@ pub enum LocalRequest {
         approval: String,
         allow: bool,
     },
+    ReconcileEffect {
+        task: String,
+        effect: String,
+    },
+    RestoreCheckpoint {
+        task: String,
+        at: u64,
+    },
+    RewindConversation {
+        task: String,
+        at: u64,
+    },
     Retry {
         task: String,
     },

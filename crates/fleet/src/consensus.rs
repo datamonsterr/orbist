@@ -312,6 +312,18 @@ impl<T: Clone> Node<T> {
     }
 
     #[must_use]
+    pub fn matched(&self, peer: &str) -> u64 {
+        orbist_trace::skip!("Read-only peer replication index for standby status");
+        self.volatile.matched.get(peer).copied().unwrap_or(0)
+    }
+
+    #[must_use]
+    pub fn behind(&self) -> u64 {
+        orbist_trace::skip!("Read-only local replication lag for standby status");
+        self.state.watermark.1.saturating_sub(self.position().1)
+    }
+
+    #[must_use]
     pub fn position(&self) -> (u64, u64) {
         self.log
             .last()

@@ -371,6 +371,18 @@ impl Coordinator {
     }
 
     #[must_use]
+    pub fn standby_status(&self) -> Option<orbist_protocol::fleet::StandbyView> {
+        orbist_trace::skip!("Read-only standby status for the Devices board");
+        self.store.as_ref().and_then(|store| store.standby_status())
+    }
+
+    #[must_use]
+    pub fn address(&self) -> SocketAddr {
+        orbist_trace::skip!("Read-only coordinator listen address for display");
+        self.address
+    }
+
+    #[must_use]
     pub fn may_publish(&self, term: Option<u64>) -> bool {
         orbist_trace::skip!(
             "Frequent check of the heartbeat's authority confirmation before releasing output"
@@ -584,6 +596,68 @@ impl Coordinator {
         self.members.get(node).map(|member| member.name.as_str())
     }
 
+    #[must_use]
+    pub fn member_address(&self, node: &NodeKey) -> Option<&str> {
+        orbist_trace::skip!("Read-only lookup of a member's saved address");
+        self.members
+            .get(node)
+            .map(|member| member.address.as_str())
+            .filter(|address| !address.is_empty())
+    }
+
+    pub fn rename_member(&mut self, node: &NodeKey, name: &str) -> Result<(), Refusal> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(Refusal::OutOfScope);
+        }
+        let mut member = self
+            .members
+            .get(node)
+            .filter(|member| !member.revoked)
+            .ok_or(Refusal::OutOfScope)?
+            .clone();
+        member.name = name.to_owned();
+        let change = member.change(node, self.clock).map_err(unavailable)?;
+        self.commit(&[change]).map_err(unavailable)?;
+        self.members.insert(node.clone(), member);
+        orbist_trace::event!("fleet.member_renamed");
+        Ok(())
+    }
+
+    pub fn set_member_address(&mut self, node: &NodeKey, address: &str) -> Result<(), Refusal> {
+        let address = address.trim();
+        if address.is_empty() {
+            return Err(Refusal::OutOfScope);
+        }
+        let mut member = self
+            .members
+            .get(node)
+            .filter(|member| !member.revoked)
+            .ok_or(Refusal::OutOfScope)?
+            .clone();
+        member.address = address.to_owned();
+        let change = member.change(node, self.clock).map_err(unavailable)?;
+        self.commit(&[change]).map_err(unavailable)?;
+        self.members.insert(node.clone(), member);
+        orbist_trace::event!("fleet.member_address_changed");
+        Ok(())
+    }
+
+    pub fn record_member_address(
+        &mut self,
+        node: &NodeKey,
+        address: SocketAddr,
+    ) -> Result<(), Refusal> {
+        orbist_trace::skip!("Delegates to set_member_address when the member has no saved address");
+        let Some(member) = self.members.get(node).filter(|member| !member.revoked) else {
+            return Ok(());
+        };
+        if !member.address.is_empty() {
+            return Ok(());
+        }
+        self.set_member_address(node, &address.to_string())
+    }
+
     pub(crate) fn workers(&self) -> Vec<(NodeKey, String)> {
         self.members
             .iter()
@@ -651,6 +725,7 @@ impl Coordinator {
             running: Vec::new(),
             capabilities: advertisement.capabilities.clone(),
             name: session.peer.device_name.clone(),
+            address: String::new(),
         };
         let changes = vec![
             offer.change(now).map_err(unavailable)?,

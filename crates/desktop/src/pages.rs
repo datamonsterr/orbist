@@ -480,7 +480,7 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         | Intent::ShowCommand(..)
         | Intent::ShowActions(..) => view(intent, state),
         Intent::RetryMove => sources.retry_move(),
-        Intent::Device(name, action) => sources.device_action(name, *action),
+        Intent::Device(name, action) => sources.device_action(name, action.clone()),
         Intent::EndConnection(address) => sources.end_connection(address),
         Intent::Refresh => sources.refresh_accounts(),
         Intent::SignIn(op) => state.settings_error = sources.account_sign_in(op.clone()).err(),

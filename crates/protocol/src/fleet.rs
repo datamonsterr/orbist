@@ -117,6 +117,65 @@ pub struct Proposal {
     pub action: Action,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum DeviceControlView {
+    UpdateWaiting { version: String },
+    UpdateSent { version: String },
+    UpdateDone { version: String },
+    UpdateFailed { version: String, reason: String },
+    RestartWaiting,
+    RestartSent,
+    RestartDone,
+    RestartFailed { reason: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceView {
+    pub node: NodeKey,
+    pub name: String,
+    pub role: crate::Role,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub address: String,
+    pub online: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub accounts: Vec<String>,
+    #[serde(default)]
+    pub control_supported: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub control: Option<DeviceControlView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ElectionView {
+    pub deposed: String,
+    pub votes: Vec<String>,
+    pub won: bool,
+    pub required: usize,
+    #[serde(default)]
+    pub stale: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StandbyView {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub active: String,
+    #[serde(default)]
+    pub commit_index: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_confirmed_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub standby: Option<String>,
+    #[serde(default)]
+    pub standby_behind: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub witness: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub election: Option<ElectionView>,
+    #[serde(default)]
+    pub contested: bool,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct View {
     pub learning: bool,
@@ -128,6 +187,12 @@ pub struct View {
     pub last_confirmed_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub waiting_for_copy: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub home_address: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub devices: Vec<DeviceView>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub standby: Option<StandbyView>,
 }
 
 impl View {

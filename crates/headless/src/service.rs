@@ -209,12 +209,15 @@ impl Service {
         orbist_trace::skip!(
             "Reply payloads are sensitive and already covered by service request traces"
         );
+        let read_only = matches!(answer, LocalReply::View(_) | LocalReply::Records { .. });
         reply
-            .send(if self.may_publish(home) {
-                answer
-            } else {
-                refused(&Refusal::StaleGeneration)
-            })
+            .send(
+                if self.may_publish(home) || (self.term.is_none() && read_only) {
+                    answer
+                } else {
+                    refused(&Refusal::StaleGeneration)
+                },
+            )
             .ok();
     }
 
@@ -456,7 +459,11 @@ impl Service {
         caller: &cloud::Caller,
     ) {
         orbist_trace::skip!("Per-request dispatch on the service hot path");
-        if !self.may_publish(home) {
+        let read_only = matches!(
+            request,
+            LocalRequest::View | LocalRequest::Watch | LocalRequest::Records { .. }
+        );
+        if !self.may_publish(home) && !(self.term.is_none() && read_only) {
             reply.send(refused(&Refusal::StaleGeneration)).ok();
             return;
         }

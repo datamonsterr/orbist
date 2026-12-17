@@ -7,7 +7,7 @@ use std::{
 };
 
 use orbist_engine::execution::Programs;
-use orbist_fleet::Coordinator;
+use orbist_fleet::{Coordinator, Durable};
 use orbist_protocol::{NodeKey, PeerIdentity, TailnetId};
 use orbist_store::Store;
 use tokio::sync::mpsc;
@@ -46,20 +46,21 @@ pub struct Embedded {
     thread: Option<JoinHandle<()>>,
 }
 
-async fn serve(
+async fn serve_with<S: Durable + 'static>(
     directory: PathBuf,
     programs: Programs,
     mut jobs: mpsc::UnboundedReceiver<Job>,
     phones: Phones,
     ready: Ready,
     cloud: crate::CloudRuntime,
+    store: S,
 ) -> io::Result<()> {
+    orbist_trace::skip!("Test harness helper running an embedded service over custom storage");
     let identity = PeerIdentity {
         node_key: NodeKey("loopback-embedded".to_owned()),
         tailnet_id: TailnetId("local".to_owned()),
         device_name: "embedded".to_owned(),
     };
-    let store = Store::open(&directory.join("orbist.redb")).map_err(io::Error::other)?;
     let store = Staged::new(store);
     let batch = store.batch();
     let address = SocketAddr::from(([127, 0, 0, 1], 0));
@@ -102,6 +103,19 @@ async fn serve(
     }
 }
 
+async fn serve(
+    directory: PathBuf,
+    programs: Programs,
+    jobs: mpsc::UnboundedReceiver<Job>,
+    phones: Phones,
+    ready: Ready,
+    cloud: crate::CloudRuntime,
+) -> io::Result<()> {
+    orbist_trace::skip!("Test harness helper opening the default store for Embedded");
+    let store = Store::open(&directory.join("orbist.redb")).map_err(io::Error::other)?;
+    serve_with(directory, programs, jobs, phones, ready, cloud, store).await
+}
+
 fn not_started(reason: &str) -> io::Error {
     io::Error::other(format!("the embedded service did not start: {reason}"))
 }
@@ -117,6 +131,43 @@ impl Embedded {
         cloud: crate::CloudRuntime,
     ) -> io::Result<Self> {
         Self::launch(directory, programs, Phones::default(), cloud).map(|(service, _)| service)
+    }
+
+    pub fn start_durable<S: Durable + 'static>(
+        directory: &Path,
+        programs: Programs,
+        store: S,
+    ) -> io::Result<Self> {
+        orbist_trace::skip!("Test harness helper launching Embedded with custom durable storage");
+        let cloud = crate::CloudRuntime::open(directory)?;
+        let (jobs, incoming) = mpsc::unbounded_channel();
+        let (ready, wait) = channel();
+        let folder = directory.to_path_buf();
+        let thread = thread::spawn(move || {
+            let result = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .and_then(|runtime| {
+                    runtime.block_on(serve_with(
+                        folder,
+                        programs,
+                        incoming,
+                        Phones::default(),
+                        ready.clone(),
+                        cloud,
+                        store,
+                    ))
+                });
+            if let Err(error) = result {
+                ready.send(Err(error)).ok();
+            }
+        });
+        wait.recv()
+            .map_err(|_| not_started("the service thread ended"))??;
+        Ok(Self {
+            jobs: Some(jobs),
+            thread: Some(thread),
+        })
     }
 
     #[cfg(all(test, unix))]

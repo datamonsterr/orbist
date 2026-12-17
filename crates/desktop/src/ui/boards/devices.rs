@@ -232,6 +232,35 @@ fn topology(devices: &[Device]) -> AnyElement {
         .into_any_element()
 }
 
+fn unavailable_item(spoken: String, glyph: &str, entry: &str, reason: &str) -> AnyElement {
+    orbist_trace::skip!("unavailable_item only renders a disabled menu entry with its reason");
+    control(SharedString::from(spoken.clone()), Role::Button, spoken)
+        .w_full()
+        .px(px(12.0))
+        .py(px(6.0))
+        .flex()
+        .flex_col()
+        .items_start()
+        .gap(px(2.0))
+        .text_color(theme::quiet())
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.0))
+                .text_size(size_of(13.0))
+                .child(icon(glyph, 14.0, theme::quiet()))
+                .child(entry.to_owned()),
+        )
+        .child(
+            div()
+                .pl(px(24.0))
+                .text_size(size_of(11.0))
+                .child(reason.to_owned()),
+        )
+        .into_any_element()
+}
+
 fn device_menu(device: &Device, fleet: &View, cx: &mut Context<Shell>) -> AnyElement {
     orbist_trace::skip!(
         "device_menu only builds view elements from current state and changes nothing"
@@ -240,6 +269,7 @@ fn device_menu(device: &Device, fleet: &View, cx: &mut Context<Shell>) -> AnyEle
     let ask = |text: &str| Intent::Ask(format!("{text} {name}"));
     let act_on = |action| Intent::Device(name.clone(), action);
     let phone = device.phone;
+    let unavailable = device.control_unavailable.as_deref();
     let remove = if let Some(worker) = fleet.workers.iter().find(|w| !phone && w.id.0 == name) {
         (
             "trash",
@@ -271,6 +301,15 @@ fn device_menu(device: &Device, fleet: &View, cx: &mut Context<Shell>) -> AnyEle
         .into_iter()
         .filter(|(_, entry, _)| !phone || *entry == tr!("Remove"))
         .map(|(glyph, entry, intent)| {
+            let controlled = entry == tr!("Update app") || entry == tr!("Restart Orbist");
+            if let Some(reason) = unavailable.filter(|_| controlled) {
+                return unavailable_item(
+                    format!("{name}: {entry} — {reason}"),
+                    glyph,
+                    entry,
+                    reason,
+                );
+            }
             item(format!("{name}: {entry}"), glyph, entry, intent, cx)
                 .when(entry == tr!("Remove"), |line| {
                     line.text_color(theme::lava())
@@ -297,64 +336,71 @@ fn device_row(
     } else {
         theme::muted()
     };
-    let accounts = if device.accounts.is_empty() {
-        tr!("no accounts").to_owned()
-    } else {
-        device.accounts.join(", ")
-    };
-    row(format!(
-        "{}: {}, {}, {accounts}",
-        device.name, device.address, device.status
-    ))
-    .child(icon(
-        if device.phone { "phone" } else { "monitor" },
-        15.0,
-        theme::quiet(),
-    ))
-    .child(
-        div()
-            .flex_1()
-            .min_w(px(120.0))
-            .flex()
-            .items_center()
-            .gap(px(10.0))
-            .child(div().text_size(size_of(14.0)).child(device.name.clone()))
-            .child(
-                div()
-                    .text_size(size_of(12.5))
-                    .text_color(theme::quiet())
-                    .child(device.role.clone()),
-            ),
-    )
-    .children((!device.phone).then(|| {
-        super::link(
-            tr!("{name}: Health and history", name = device.name),
-            tr!("Health"),
-            Intent::Open(crate::pages::SettingsTab::DeviceHealth(index)),
-            cx,
+    let mut parts = Vec::new();
+    if !device.address.is_empty() {
+        parts.push(device.address.clone());
+    }
+    if !device.status.is_empty() {
+        parts.push(device.status.clone());
+    }
+    if !device.phone {
+        let accounts = if device.accounts.is_empty() {
+            tr!("no accounts").to_owned()
+        } else {
+            device.accounts.join(", ")
+        };
+        parts.push(accounts);
+    }
+    row(format!("{}: {}", device.name, parts.join(", ")))
+        .child(icon(
+            if device.phone { "phone" } else { "monitor" },
+            15.0,
+            theme::quiet(),
+        ))
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(120.0))
+                .flex()
+                .items_center()
+                .gap(px(10.0))
+                .child(div().text_size(size_of(14.0)).child(device.name.clone()))
+                .child(
+                    div()
+                        .text_size(size_of(12.5))
+                        .text_color(theme::quiet())
+                        .child(device.role.clone()),
+                ),
         )
-    }))
-    .child(mono(device.address.clone(), 12.0).text_color(theme::quiet()))
-    .child(
-        div()
-            .w(px(130.0))
-            .flex()
-            .items_center()
-            .gap(px(8.0))
-            .child(dot(color, 6.0))
-            .child(mono(device.status.clone(), 12.0).text_color(color)),
-    )
-    .child(
-        div()
-            .relative()
-            .child(
-                act(tr!("{a0}: More", a0 = device.name), Intent::Menu(menu), cx)
-                    .size(px(28.0))
-                    .child(icon("dots", 16.0, theme::muted())),
+        .children((!device.phone).then(|| {
+            super::link(
+                tr!("{name}: Health and history", name = device.name),
+                tr!("Health"),
+                Intent::Open(crate::pages::SettingsTab::DeviceHealth(index)),
+                cx,
             )
-            .children(open.then(|| device_menu(device, fleet, cx))),
-    )
-    .into_any_element()
+        }))
+        .child(mono(device.address.clone(), 12.0).text_color(theme::quiet()))
+        .child(
+            div()
+                .w(px(130.0))
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .child(dot(color, 6.0))
+                .child(mono(device.status.clone(), 12.0).text_color(color)),
+        )
+        .child(
+            div()
+                .relative()
+                .child(
+                    act(tr!("{a0}: More", a0 = device.name), Intent::Menu(menu), cx)
+                        .size(px(28.0))
+                        .child(icon("dots", 16.0, theme::muted())),
+                )
+                .children(open.then(|| device_menu(device, fleet, cx))),
+        )
+        .into_any_element()
 }
 
 fn yours(
@@ -797,10 +843,12 @@ pub fn view(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head,
     body.extend(super::fleet::devices(&fleet, cx));
     body.push(adders(shell, board.invite.as_ref(), cx));
     body.extend(pairing(board.enrollment, cx));
-    body.push(section(
-        tr!("Connections from other devices"),
-        connections(&board, cx),
-    ));
+    if !board.connections.is_empty() {
+        body.push(section(
+            tr!("Connections from other devices"),
+            connections(&board, cx),
+        ));
+    }
     body.push(section(
         tr!("Tailscale on this computer"),
         tailscale(&board.tailscale),

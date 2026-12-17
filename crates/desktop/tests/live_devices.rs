@@ -1,0 +1,461 @@
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+#![cfg(unix)]
+
+mod common;
+
+use std::net::SocketAddr;
+use std::rc::Rc;
+
+use common::served::Served;
+use common::{assert_seen, click, open_with, press, seen, show_settings};
+use gpui::{Entity, TestAppContext, VisualTestContext};
+use orbist_desktop::live::{Home, LiveWorkspace};
+use orbist_desktop::pages::SettingsTab;
+use orbist_desktop::sources::{DeviceAction, DeviceSource};
+use orbist_desktop::ui::Shell;
+use orbist_engine::execution::{
+    Authentication, Harness, Host, Method, Probe, Programs, Scrubber, connect,
+};
+use orbist_fleet::{Device, Link, Replica, Replicated, Topology, exchange};
+use orbist_net::{MemoryNetwork, MemoryTransport, Transport};
+use orbist_protocol::{
+    DEVICE_CONTROL, DeviceControl, DeviceKey, NodeKey, PeerIdentity, Role, TailnetId, Timestamp,
+};
+use orbist_store::Store;
+use secrecy::SecretString;
+
+fn window<'a>(
+    cx: &'a mut TestAppContext,
+    home: &Rc<Home>,
+) -> (Entity<Shell>, &'a mut VisualTestContext) {
+    open_with(cx, Rc::new(LiveWorkspace::new(Rc::clone(home))))
+}
+
+fn bind(network: &MemoryNetwork, name: &str, last: u8) -> MemoryTransport {
+    let identity = PeerIdentity {
+        node_key: NodeKey(format!("node-{name}")),
+        tailnet_id: TailnetId("local".to_owned()),
+        device_name: name.to_owned(),
+    };
+    network.bind(identity, SocketAddr::from(([100, 64, 4, last], 4100)))
+}
+
+struct Installed;
+
+impl Host for Installed {
+    fn probe(&mut self, _harness: Harness) -> Option<Probe> {
+        Some(Probe {
+            version: "2".into(),
+            methods: vec![Method::Subscription],
+        })
+    }
+
+    fn authenticate(&mut self, harness: Harness, _method: Method) -> Authentication {
+        Authentication::Identity(format!("{harness:?}-team"))
+    }
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("after 1970")
+        .as_millis() as u64
+}
+
+fn run_exchange(
+    coordinator: &mut orbist_fleet::Coordinator,
+    home: &MemoryTransport,
+    device: &mut Device,
+    peer: &MemoryTransport,
+    now: Timestamp,
+) {
+    std::thread::scope(|scope| {
+        scope
+            .spawn(|| {
+                let rt = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .expect("exchange runtime");
+                rt.block_on(exchange(coordinator, home, device, peer, now))
+                    .expect("exchange succeeds");
+            })
+            .join()
+            .expect("exchange thread");
+    });
+}
+
+#[gpui::test]
+fn live_devices_rows_and_control_actions_over_a_two_computer_fleet(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let served = Served::new(folder.path(), Programs::none());
+
+    let (home_transport, studio_transport, studio, legacy_node) = served.seed(move |coordinator| {
+        let scrubber =
+            Scrubber::new([SecretString::from("unused-secret".to_owned())]).expect("scrubber");
+        let journal = &mut orbist_engine::desktop::Journal(coordinator);
+        connect(
+            journal,
+            &mut Installed,
+            &scrubber,
+            Harness::Claude,
+            Method::Subscription,
+        )
+        .expect("connect home account");
+
+        let network = MemoryNetwork::new();
+        let home_transport = network.bind(coordinator.identity().clone(), coordinator.address());
+        let studio_transport = bind(&network, "studio", 2);
+        let legacy_transport = bind(&network, "legacy", 3);
+        let studio_node = studio_transport.local_identity().node_key.clone();
+        let legacy_node = legacy_transport.local_identity().node_key.clone();
+
+        let mut studio = Device::new(DeviceKey::generate().unwrap(), Role::Worker);
+        let mut legacy = Device::new(DeviceKey::generate().unwrap(), Role::Worker);
+
+        let now = now_ms();
+        let studio_offer = coordinator
+            .issue_offer("studio", Role::Worker, Timestamp(now + 1_000_000))
+            .expect("studio offer");
+        studio.accept_offer(studio_offer);
+
+        let legacy_offer = coordinator
+            .issue_offer("legacy", Role::Worker, Timestamp(now + 1_000_000))
+            .expect("legacy offer");
+        legacy.accept_offer(legacy_offer);
+
+        run_exchange(
+            coordinator,
+            &home_transport,
+            &mut studio,
+            &studio_transport,
+            Timestamp(now),
+        );
+        run_exchange(
+            coordinator,
+            &home_transport,
+            &mut legacy,
+            &legacy_transport,
+            Timestamp(now),
+        );
+
+        coordinator
+            .set_member_address(&studio_node, "100.64.4.2:4100")
+            .expect("studio address");
+        coordinator
+            .set_member_address(&legacy_node, "100.64.4.3:4100")
+            .expect("legacy address");
+        coordinator
+            .withdraw_capability(&legacy_node, DEVICE_CONTROL)
+            .expect("withdraw capability");
+        (home_transport, studio_transport, studio, legacy_node)
+    });
+
+    let (shell, cx) = window(cx, &served);
+    press(cx, "enter");
+    show_settings(&shell, cx, SettingsTab::Devices);
+
+    // AC 1: Every live computer row has non-blank address, accounts, and status.
+    let board = served.devices();
+    assert!(board.devices.len() >= 3);
+    for computer in board.devices.iter().filter(|d| !d.phone) {
+        assert!(
+            !computer.address.is_empty(),
+            "address blank for {}",
+            computer.name
+        );
+        assert!(
+            !computer.status.is_empty(),
+            "status blank for {}",
+            computer.name
+        );
+    }
+    let home_row = &board.devices[0];
+    assert!(
+        home_row.accounts.iter().any(|a| a.contains("Claude-team")),
+        "home accounts should include connected account: {:?}",
+        home_row.accounts
+    );
+    let studio_row = board
+        .devices
+        .iter()
+        .find(|d| d.name == "studio")
+        .expect("studio row");
+    assert_eq!(studio_row.address, "100.64.4.2:4100");
+    assert_eq!(studio_row.status, "Up to date");
+    assert!(studio_row.control_unavailable.is_none());
+
+    let legacy_row = board
+        .devices
+        .iter()
+        .find(|d| d.name == "legacy")
+        .expect("legacy row");
+    assert!(
+        legacy_row.control_unavailable.is_some(),
+        "unsupported peer must report unavailable reason"
+    );
+
+    // AC 2 (unsupported peer): menu shows unavailable reason and sends no request.
+    click(cx, "legacy: More");
+    assert_seen(
+        cx,
+        &[
+            "legacy: Update app — Peer does not support remote update or restart",
+            "legacy: Restart Orbist — Peer does not support remote update or restart",
+        ],
+    );
+    served.device_action("legacy", DeviceAction::Update);
+    served.settle();
+    let legacy_order = served.seed({
+        let legacy_node = legacy_node.clone();
+        move |coordinator| coordinator.control(&legacy_node).expect("control lookup")
+    });
+    assert!(
+        legacy_order.is_none(),
+        "must not send control order to unsupported peer"
+    );
+
+    // AC 2 (supported peer): Update app changes status & progress and reports outcome.
+    click(cx, "studio: More");
+    click(cx, "studio: Update app");
+    served.settle();
+    cx.run_until_parked();
+
+    let after_order = served.devices();
+    let studio_row = after_order
+        .devices
+        .iter()
+        .find(|d| d.name == "studio")
+        .expect("studio row");
+    assert_eq!(studio_row.status, "Updating 0%");
+    assert_eq!(studio_row.progress, Some(0));
+
+    let (home_transport, studio_transport, mut studio) = served.seed(move |coordinator| {
+        let mut studio = studio;
+        let now = now_ms();
+        run_exchange(
+            coordinator,
+            &home_transport,
+            &mut studio,
+            &studio_transport,
+            Timestamp(now),
+        );
+        let order = studio.take_control().expect("studio got update order");
+        assert!(matches!(order.action, DeviceControl::Update { .. }));
+        studio.report_control(order.id, None);
+        run_exchange(
+            coordinator,
+            &home_transport,
+            &mut studio,
+            &studio_transport,
+            Timestamp(now + 1),
+        );
+        (home_transport, studio_transport, studio)
+    });
+
+    let after_update = served.devices();
+    let studio_row = after_update
+        .devices
+        .iter()
+        .find(|d| d.name == "studio")
+        .expect("studio row");
+    assert!(
+        studio_row.status.starts_with("Updated to "),
+        "unexpected update outcome: {}",
+        studio_row.status
+    );
+    assert_eq!(studio_row.progress, None);
+
+    // AC 2 (supported peer): Restart Orbist changes status and reports outcome.
+    click(cx, "studio: More");
+    click(cx, "studio: Restart Orbist");
+    served.settle();
+    cx.run_until_parked();
+
+    let after_restart_order = served.devices();
+    let studio_row = after_restart_order
+        .devices
+        .iter()
+        .find(|d| d.name == "studio")
+        .expect("studio row");
+    assert_eq!(studio_row.status, "Restarting");
+
+    served.seed(move |coordinator| {
+        let now = now_ms();
+        run_exchange(
+            coordinator,
+            &home_transport,
+            &mut studio,
+            &studio_transport,
+            Timestamp(now),
+        );
+        let order = studio.take_control().expect("studio got restart order");
+        assert_eq!(order.action, DeviceControl::Restart);
+        studio.report_control(order.id, None);
+        run_exchange(
+            coordinator,
+            &home_transport,
+            &mut studio,
+            &studio_transport,
+            Timestamp(now + 1),
+        );
+    });
+
+    let after_restart = served.devices();
+    let studio_row = after_restart
+        .devices
+        .iter()
+        .find(|d| d.name == "studio")
+        .expect("studio row");
+    assert_eq!(studio_row.status, "Restarted");
+
+    // Rename & Change address persist durably on the live coordinator.
+    served.device_action("studio", DeviceAction::Rename("studio-pro".to_owned()));
+    served.settle();
+    served.device_action(
+        "studio-pro",
+        DeviceAction::ChangeAddress("100.64.4.99:4100".to_owned()),
+    );
+    served.settle();
+
+    let renamed_board = served.devices();
+    let renamed = renamed_board
+        .devices
+        .iter()
+        .find(|d| d.name == "studio-pro")
+        .expect("renamed studio row");
+    assert_eq!(renamed.address, "100.64.4.99:4100");
+}
+
+#[gpui::test]
+fn live_standby_shows_blocked_election_and_goes_quiet_after_failover(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let topology = Topology {
+        data_voters: vec!["home".to_owned(), "standby".to_owned()],
+        witness: Some("cloud-witness".to_owned()),
+    };
+
+    let home_link = Link::new(
+        Replica::open(
+            "home",
+            Store::open(&folder.path().join("home-replica.redb")).unwrap(),
+            topology.clone(),
+        )
+        .unwrap(),
+    );
+    let standby_link = Link::new(
+        Replica::open(
+            "standby",
+            Store::open(&folder.path().join("standby-replica.redb")).unwrap(),
+            topology.clone(),
+        )
+        .unwrap(),
+    );
+    let witness_link = Link::new(
+        Replica::open(
+            "cloud-witness",
+            Store::open(&folder.path().join("witness-replica.redb")).unwrap(),
+            topology,
+        )
+        .unwrap(),
+    );
+
+    // Home commits a real replicated entry to standby and witness.
+    {
+        let mut home_peers = [standby_link.clone(), witness_link.clone()];
+        home_link
+            .lock()
+            .submit(&[], &mut home_peers)
+            .expect("replicate initial commit");
+    }
+
+    // Home dies; standby campaigns while witness is unreachable -> blocked election (N05-E18).
+    {
+        let mut isolated: [Link; 0] = [];
+        let blocked = standby_link.lock().campaign(&mut isolated);
+        assert!(blocked.is_err(), "isolated standby must be blocked");
+    }
+
+    let service_dir = folder.path().join("standby-service");
+    let _service = orbist_headless::testing::Embedded::start_durable(
+        &service_dir,
+        Programs::none(),
+        Replicated::new(standby_link.clone(), vec![witness_link.clone()]),
+    )
+    .expect("embedded standby service");
+    let live_home = Home::connect(&service_dir, &service_dir).expect("connect to standby service");
+    live_home.settle();
+
+    let (shell, cx) = window(cx, &live_home);
+    press(cx, "enter");
+    show_settings(&shell, cx, SettingsTab::Devices);
+
+    let board = live_home.devices();
+    assert!(
+        board.standby.checkpoint.contains("event "),
+        "checkpoint should include real event index: {}",
+        board.standby.checkpoint
+    );
+    assert_eq!(
+        board.standby.witness.as_deref(),
+        Some("cloud-witness, voting only")
+    );
+    assert_eq!(
+        board.standby.election.as_deref(),
+        Some("blocked: only one vote is reachable")
+    );
+    assert!(
+        board.standby.remedy.is_some(),
+        "blocked election must show a remedy"
+    );
+    assert_seen(
+        cx,
+        &[
+            "Witness: cloud-witness, voting only",
+            "Election: blocked: only one vote is reachable",
+        ],
+    );
+
+    // Witness reconnects; standby campaigns and wins failover -> Standby section goes quiet!
+    drop(shell);
+    cx.update(|window, _| window.remove_window());
+    cx.run_until_parked();
+    drop(live_home);
+    drop(_service);
+
+    {
+        let mut peers = [witness_link.clone()];
+        standby_link
+            .lock()
+            .campaign(&mut peers)
+            .expect("standby wins failover with witness");
+    }
+
+    let promoted_dir = folder.path().join("promoted-service");
+    let _promoted_service = orbist_headless::testing::Embedded::start_durable(
+        &promoted_dir,
+        Programs::none(),
+        Replicated::new(standby_link.clone(), vec![witness_link.clone()]),
+    )
+    .expect("embedded promoted standby service");
+    let promoted_home =
+        Home::connect(&promoted_dir, &promoted_dir).expect("connect to promoted service");
+    promoted_home.settle();
+
+    let (shell, cx) = window(cx, &promoted_home);
+    press(cx, "enter");
+    show_settings(&shell, cx, SettingsTab::Devices);
+
+    let after = promoted_home.devices();
+    assert_eq!(after.standby.active, "standby");
+    assert!(
+        after.standby.election.is_none(),
+        "successful failover must be quiet (no election banner): {:?}",
+        after.standby.election
+    );
+    assert!(
+        after.standby.remedy.is_none(),
+        "successful failover must be quiet (no remedy): {:?}",
+        after.standby.remedy
+    );
+    assert!(!seen(cx, "Election: blocked: only one vote is reachable"));
+}

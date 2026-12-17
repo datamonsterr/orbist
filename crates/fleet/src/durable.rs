@@ -93,6 +93,11 @@ pub trait Durable: Send {
         (None, false)
     }
 
+    fn standby_status(&self) -> Option<orbist_protocol::fleet::StandbyView> {
+        orbist_trace::skip!("Read-only standby status for non-replicated storage");
+        None
+    }
+
     fn authority(&self) -> Option<u64> {
         Some(0)
     }
@@ -182,6 +187,11 @@ impl<F: Follower + Send> Durable for Replicated<F> {
     fn copy_status(&self) -> (Option<u64>, bool) {
         orbist_trace::skip!("Read-only replica status for the fleet view");
         self.home.lock().copy_status()
+    }
+
+    fn standby_status(&self) -> Option<orbist_protocol::fleet::StandbyView> {
+        orbist_trace::skip!("Read-only standby status from the local replica");
+        Some(self.home.lock().standby_status())
     }
 
     fn confirms_authority(&self, term: u64) -> bool {

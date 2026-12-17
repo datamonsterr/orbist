@@ -67,6 +67,10 @@ macro_rules! operation_only {
             | Request::DismissProposal { .. }
             | Request::RemoveJob { .. }
             | Request::Revoke { .. }
+            | Request::DeviceUpdate { .. }
+            | Request::DeviceRestart { .. }
+            | Request::RenameDevice { .. }
+            | Request::ChangeDeviceAddress { .. }
             | Request::SaveSecret { .. }
             | Request::RemoveSecret { .. }
             | Request::ChangeAccount { .. }

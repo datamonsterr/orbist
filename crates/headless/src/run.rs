@@ -1203,19 +1203,34 @@ async fn follow_orders<T: Transport>(
     let Some(order) = device.take_control() else {
         return;
     };
-    let DeviceControl::Update { version } = order.action else {
-        return;
-    };
-    let followed = updater.map_or_else(
-        || update::follow_without_feed(&version),
-        |updater| updater.follow_version(&version),
-    );
-    device.report_control(order.id, followed.failure);
-    if let Err(error) = device.sync(transport).await {
-        eprintln!("cannot report the version: {error}");
-    }
-    if let Some(updater) = updater.filter(|_| followed.restart) {
-        updater.relaunch();
+    match order.action {
+        DeviceControl::Update { version } => {
+            orbist_trace::event!("worker.control_update");
+            let followed = updater.map_or_else(
+                || update::follow_without_feed(&version),
+                |updater| updater.follow_version(&version),
+            );
+            device.report_control(order.id, followed.failure);
+            if let Err(error) = device.sync(transport).await {
+                eprintln!("cannot report the version: {error}");
+            }
+            if let Some(updater) = updater.filter(|_| followed.restart) {
+                updater.relaunch();
+            }
+        }
+        DeviceControl::Restart => {
+            orbist_trace::event!("worker.control_restart", "configured": updater.is_some());
+            let failure = updater
+                .is_none()
+                .then(|| "restart is not configured on this computer".to_owned());
+            device.report_control(order.id, failure);
+            if let Err(error) = device.sync(transport).await {
+                eprintln!("cannot report the restart: {error}");
+            }
+            if let Some(updater) = updater {
+                updater.relaunch();
+            }
+        }
     }
 }
 

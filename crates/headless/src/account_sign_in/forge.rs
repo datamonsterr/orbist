@@ -498,3 +498,12 @@ fn launch(session: &Session, programs: &Programs, wake: Wake) -> Result<JoinHand
 
 #[cfg(test)]
 mod tests;
+
+pub(crate) fn github(data:&Path, programs:&Programs, existing:bool, args:&[&str])->Option<String>{
+    orbist_trace::skip!("Private vendor output is consumed only by delivery workers");
+    let root=folder(data,&GITHUB);
+    let mut cli=command(&GITHUB,programs,(!existing).then_some(root.as_path()),args).ok()?;
+    cli.env("GH_PROMPT_DISABLED","1").env("GH_HOST","github.com");
+    let output=quiet(cli)?;
+    output.status.success().then(||String::from_utf8_lossy(&output.stdout).trim().to_owned())
+}

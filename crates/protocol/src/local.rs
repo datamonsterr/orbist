@@ -256,6 +256,7 @@ pub enum LocalRequest {
     CancelForgeSignIn {
         session: String,
     },
+    Deliver { task:String, update:String, action:String },
     DisconnectForge {
         forge: String,
     },

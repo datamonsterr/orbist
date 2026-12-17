@@ -382,6 +382,8 @@ fn allowed(role: Role, request: &LocalRequest) -> bool {
         | LocalRequest::CancelAccountSignIn { .. }
         | LocalRequest::StartForgeSignIn { .. }
         | LocalRequest::CancelForgeSignIn { .. }
+        | LocalRequest::Deliver { .. }
+        | LocalRequest::EditProject { .. }
         | LocalRequest::DisconnectForge { .. }
         | LocalRequest::ExpireSession { .. }
         | LocalRequest::TeachLesson { .. }
@@ -3359,6 +3361,7 @@ fn remote_roles_cannot_run_or_see_forge_sign_in() {
         LocalRequest::CancelForgeSignIn {
             session: "forge-1".into(),
         },
+        LocalRequest::Deliver { task:"task".into(),update:"head".into(),action:"Merge".into() },
         LocalRequest::DisconnectForge {
             forge: "github".into(),
         },

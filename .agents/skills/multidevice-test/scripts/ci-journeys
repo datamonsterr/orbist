@@ -5,10 +5,15 @@ set -euo pipefail
 root="$(git rev-parse --show-toplevel)"
 branch="${GITHUB_HEAD_REF:-${GITHUB_REF_NAME:-$(git -C "$root" rev-parse --abbrev-ref HEAD)}}"
 round="ci-${GITHUB_RUN_ID:-local}-${GITHUB_RUN_ATTEMPT:-1}"
+rotation=()
+if [[ -n ${MDT_COORDINATOR:-} ]]; then
+  rotation=(--container-coordinator "$MDT_COORDINATOR")
+  round+="-$MDT_COORDINATOR"
+fi
 status=0
 python3 "$root/.agents/skills/multidevice-test/scripts/run-round" \
   --branch "$branch" --source "$root" --tier containers --artifacts local \
-  --only J01,J01b,J02,J03,J04,J05,J06,J07,J08,J09,J10 --round-id "$round" --strict || status=$?
+  --only J01,J01b,J02,J03,J04,J05,J06,J07,J08,J09,J10 --round-id "$round" "${rotation[@]}" --strict || status=$?
 report="$root/.agents/skills/multidevice-test/state/rounds/$round/report.md"
 if [ -f "$report" ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
   cat "$report" >> "$GITHUB_STEP_SUMMARY"

@@ -175,7 +175,31 @@ def affected_packages(metadata, paths):
     return affected
 
 
-def selection(affected):
+def journeys_required(metadata, paths):
+    if not paths:
+        return True
+    rust = []
+    for path in paths:
+        parts = path.split("/")
+        if {"assets", "fixtures"} & set(parts):
+            return True
+        # Container preflight reads the acceptance map before running journeys.
+        if path.startswith("docs/") and path.endswith(".md") and path != "docs/acceptance.md":
+            continue
+        if path in {"README.md", "CHANGELOG.md", "scripts/test-ios-phone"}:
+            continue
+        if path.startswith("ios/Infinitary/") and path.endswith(".swift") and parts[-1] != "Package.swift":
+            continue
+        if path.startswith(("android/app/src/", "android/kit/src/", "android/benchmark/src/")) and path.endswith(".kt"):
+            continue
+        if len(parts) < 4 or parts[0] != "crates" or parts[2] not in {"src", "tests"} or not path.endswith(".rs"):
+            return True
+        rust.append(path)
+    return bool(rust and affected_packages(metadata, rust) & {"orbist-desktop", "orbist-headless"})
+
+
+def selection(metadata, paths):
+    affected = affected_packages(metadata, paths)
     suites = [suite for suite, packages in SUITES.items() if affected.intersection(packages)]
     platform = [
         {"os": runner, "suite": suite}
@@ -190,7 +214,7 @@ def selection(affected):
         "run_windows": "orbist-desktop" in affected,
         "run_model": "orbist-fleet" in affected,
         "run_release": bool(affected & {"orbist-desktop", "xtask"}),
-        "run_journeys": bool(affected & {"orbist-desktop", "orbist-headless"}),
+        "run_journeys": journeys_required(metadata, paths),
     }
 
 
@@ -200,7 +224,7 @@ if __name__ == "__main__":
         check(metadata["packages"])
         if len(sys.argv) > 1:
             paths = changed_files() if sys.argv[1] == "--scope" else []
-            for key, value in selection(affected_packages(metadata, paths)).items():
+            for key, value in selection(metadata, paths).items():
                 print(f"{key}={json.dumps(value)}")
     else:
         live = sys.argv[2] if len(sys.argv) == 3 else None

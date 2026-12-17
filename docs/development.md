@@ -63,19 +63,19 @@ Target half the elapsed time from instruction to merge. Run `scripts/pr-cycle PR
 
 [CI](../.github/workflows/ci.yml) starts scope and lint together. Scope validates the [test inventory](../scripts/ci_tests.py) against locked Cargo metadata and rejects missing, duplicate or stale targets. On PRs only, it compares both sides of renames between `CHECK_BASE` and the checked-out merge commit. Declared workspace dependencies include optional, target-specific, development and build edges. Every suite containing a changed package or a transitive dependent runs in full. The fleet sweep follows fleet, Windows desktop follows desktop, release checks follow desktop and xtask, and journeys follow both application binaries.
 
-Only `README.md` and `docs/development.md` are ignored. Other paths outside known crates, manifests, fixtures, assets, unknown or empty diffs and all non-PR events select everything. Several tests embed files from docs or other crates. Review these inputs before expanding the allowlist. Reproduce a selection with `GITHUB_EVENT_NAME=pull_request CHECK_BASE=origin/main python3 scripts/ci_tests.py --scope`. The required `check` job demands successful scope and lint, success for each selected job and a skipped result for each excluded job. Superseded PRs cancel. Main runs have independent concurrency groups.
+For the Rust suites, only `README.md` and `docs/development.md` are ignored. Other paths outside known crates, manifests, fixtures, assets, unknown or empty diffs and all non-PR events select everything. Several tests embed files from docs or other crates. Review these inputs before expanding the allowlist. Reproduce a selection with `GITHUB_EVENT_NAME=pull_request CHECK_BASE=origin/main python3 scripts/ci_tests.py --scope`. The required `check` job demands successful scope and lint, success for each selected job and a skipped result for each excluded job. Superseded PRs cancel. Main runs have independent concurrency groups.
 
 Lint runs the script tests, dependency licenses and `scripts/check --ci-lint`, including formatting, Rust comments, trace coverage, strict scenario coverage, visual verdicts and Clippy. Only workspace tests move to the matrix. Linux app covers desktop and headless. Linux core covers the remaining workspace. On macOS and Windows, app runs headless, store and native installers. Core tests engine, net and protocol. Fleet runs in macOS core and on a dedicated Windows runner.
 
 Cargo uses the runner's available parallelism by default. [Nextest](../.config/nextest.toml) uses one thread per available CPU, schedules long enrollment cases early, serializes account binaries and runs without retries or fail-fast. Manual live journeys use one thread. Each suite also runs Cargo doctests with the same packages and features. Windows compiles all desktop test targets and tests library pipe timeouts with bundled LLD. Shipped Windows releases still use the default MSVC linker.
 
-The CI release build uses sccache for workspace libraries only. It keys the cache on the desktop locale tree as well as compiler inputs because the translation macro reads files directly. The final executable still links locally with the release profile. Only main can populate this cache. At 350 MB of sccache entries or when usage data is incomplete, the build reads existing entries without adding more.
+When journeys are excluded, the CI release build uses sccache for workspace libraries only. It keys the cache on the desktop locale tree as well as compiler inputs because the translation macro reads files directly. The final executable still links locally with the release profile. Only main can populate this cache. At 350 MB of sccache entries or when usage data is incomplete, the build reads existing entries without adding more.
 
 The CI release build uploads the production binary for one day. The boundary job builds the development control, checks both markers and exercises the downloaded binary under Xvfb. It reads the Linux app dependency cache. Three model jobs run the extended searches. Three data voters and two machines each get a runner. The witness and equal-generation cases run sequentially on the third runner. Each search runs four seeds concurrently.
 
 The [CI cache action](../.github/actions/ci-rust-cache/action.yml) shares registry archives and indexes per OS and lockfile. App populates them. Rust-cache handles Cargo git, extracted native sources and compiled dependencies by build family. Bump the shared key when changing a selection. Windows uses a ReFS Dev Drive. The locked aws-lc-sys crate includes prebuilt NASM objects. The [toolchain](../.github/actions/rust-toolchain/action.yml) cache uses OS, architecture, the complete pin including components, and any cross target. [CI tools](../.github/actions/ci-tool/action.yml) use exact binary versions. [Desktop packages](../.github/actions/desktop-libs/action.yml) use apt's resolved install plan, with three attempts for update and installation. PRs only restore these caches. Main writes them.
 
-`ORBIST_RUNNER_LINUX` overrides scope and check. `ORBIST_RUNNER_LINUX_LARGE` overrides other Linux CI jobs except the separate journeys workflow. Both default to `ubuntu-24.04`. Fork PRs always use hosted labels. [Warm PR 49959498474](https://github.com/orbister/orbist/actions/runs/49959498474) spent 41 seconds in gates, including 11 seconds on inventory with rustup. Scope now only checks out, restores Rust and validates the inventory. Nextest and deny installation took 0.4–2.8 seconds. Desktop and display downloads took under one and about two seconds respectively. Cache overhead can exceed these smaller savings. Compare step times after a main save and watch for eviction.
+`ORBIST_RUNNER_LINUX` overrides scope and check. `ORBIST_RUNNER_LINUX_LARGE` overrides other Linux CI jobs including the standalone journey build. The shared journey build defaults to `blacksmith-16vcpu-ubuntu-2404` for trusted runs. Other Linux jobs default to `ubuntu-24.04`. Fork PRs always use hosted labels. [Warm PR 49959498474](https://github.com/orbister/orbist/actions/runs/49959498474) spent 41 seconds in gates, including 11 seconds on inventory with rustup. Scope now only checks out, restores Rust and validates the inventory. Nextest and deny installation took 0.4–2.8 seconds. Desktop and display downloads took under one and about two seconds respectively. Cache overhead can exceed these smaller savings. Compare step times after a main save and watch for eviction.
 
 ### CI runner estimates
 
@@ -85,12 +85,13 @@ Expected elapsed times below use that warm baseline, excluding queueing. Scope a
 | --- | --- | ---: | ---: |
 | Scope / lint / check | ubuntu-24.04 | 10–20s / 2m / 2s | 0 |
 | Linux core / app | ubuntu-24.04 | 4m09 / 4m07 | 0 |
-| Release build / boundary | ubuntu-24.04 | 3m12 / 3m35 | 0 |
+| Boundary-only build / boundary | ubuntu-24.04 | 3m12 / 3m35 | 0 |
 | Model three voters / two machines / witness + equal | ubuntu-24.04 | 3m34 / 2m44 / 3m14 | 0 |
 | Platform core / app | macos-15 | 3m51 / 3m44 | 0 |
 | Platform core / app / fleet | windows-2025 | 4m02 / 3m27 / 3m10 | 0 |
 | Windows desktop | windows-2025 | 3m25 | 0 |
-| Journeys desktop / containers | ubuntu-24.04 | 2m53 / 10m12 observed | 0 |
+| Shared journey and boundary build | blacksmith-16vcpu-ubuntu-2404 | 2–3m | 2–3 |
+| Journeys desktop / each of three rotations | ubuntu-24.04 | 2m40 / 2–3m | 0 |
 | Mobile reuse checks, iOS result | ubuntu-24.04 | <30 s | 0 |
 | Mobile Android | ubuntu-24.04 | 3–5 min | 0 |
 | iOS host / device | xcode-27 | ~2.2 / ~1.9 min plus PR-only tests | 0 |
@@ -112,23 +113,29 @@ The pinned Rust toolchain cross-compiles Intel Mac binaries on Apple Silicon and
 
 Each Linux and macOS architecture builds desktop and headless separately. Windows builds desktop only. Linux builds and checks each executable in Debian 11 for glibc 2.31 compatibility. The [Debian builder](../.github/actions/release-debian/action.yml) caches only the base image with archived apt dependencies, keyed by image digest, architecture and Dockerfile. A failed digest lookup builds without cache. Main dispatches can prime the paid runner caches, including Cargo downloads keyed by lockfile, OS and target architecture. Never reuse the cached CI boundary binary for distribution.
 
-[Earlier hosted release 49957163727](https://github.com/orbister/orbist/actions/runs/49957163727) took 351–741 seconds on Linux, 628–1477 on macOS and 588–1237 on Windows for clean builds. The estimates below assume roughly 3× throughput on larger runners. These are planning figures pending a completed Blacksmith run. Paid minutes sum elapsed runner time across the matrix before billing adjustments. Build times include clean compilation even with warm downloads.
+[Earlier hosted release 49957163727](https://github.com/orbister/orbist/actions/runs/49957163727) took 351–741 seconds on Linux, 628–1477 on macOS and 588–1237 on Windows for clean builds. Build rows below use elapsed times from [Blacksmith dry run 49983950538](https://github.com/orbister/orbist/actions/runs/49983950538), listed in x86_64 then arm64 order. Paid minutes sum elapsed runner time across the matrix before billing adjustments. Build times include clean compilation even with warm downloads.
 
 | Release job | Runner | Estimated time per job | Paid minutes per run |
 | --- | --- | ---: | ---: |
 | Identity / check / package / publish | ubuntu-24.04 | 5s–1m | 0 |
 | Installer / archive | Hosted Linux, Windows and macOS on both architectures | 15–75s | 0 |
-| Linux desktop / headless, both architectures | blacksmith-16vcpu-ubuntu-2404 and -arm | 4m / 2m | ~12 |
-| macOS desktop / headless, both architectures | blacksmith-12vcpu-macos-15 | 6–8m / 3–7m | ~24 |
-| Windows desktop, both architectures | blacksmith-16vcpu-windows-2025 | 3–7m | ~10 |
+| Linux desktop / headless, both architectures | blacksmith-16vcpu-ubuntu-2404 and -arm | 2m55 / 1m56 and 4m38 / 3m27 | ~13 |
+| macOS desktop / headless, both architectures | blacksmith-12vcpu-macos-15 | 2m13 / 1m40 and 2m06 / 1m29 | ~7.5 |
+| Windows desktop, both architectures | blacksmith-16vcpu-windows-2025 | 3m42 and 4m32 | ~8.2 |
 
 Once all builds and installer tests pass, each platform downloads its own unsigned binaries, restores executable permissions on Unix, signs when enabled and archives them. Linux smoke tests both archives on Debian 12 and Ubuntu 22.04. Only unsigned, non-preview tags skip these matrices for a source-only release. Packaging verifies the archives, [release notes](release.md), manifests and checksums before tag publication. Dry runs stop at the release artifact.
 
 ### CI journeys
 
-The `journeys` job calls the [journeys workflow](../.github/workflows/journeys.yml), which has two jobs on GitHub-hosted `ubuntu-24.04`. It follows changes affecting desktop or headless. `containers` builds the release binaries and makes the runner the container host by pointing SSH for `tophost` at localhost ([`ci-container-host`](../.agents/skills/multidevice-test/scripts/ci-container-host)). It serves the release to the containers as `file://` and runs [`ci-journeys`](../.agents/skills/multidevice-test/scripts/ci-journeys), which calls `run-round --tier containers --strict` with seed `20261215`, no Tailscale key and no provider credentials. `desktop-walk` renders the J12 states under xvfb with Mesa's software Vulkan driver and compares them with the stored fixtures in `crates/desktop/tests/fixtures/j12`: a fixture fails when more than 1% of its pixels differ by more than 24 in any channel. Both jobs upload their evidence when they fail.
+[Journeys](../.github/workflows/journeys.yml) run on all non-PR events. For PRs, the [selector](../scripts/ci_tests.py) follows declared dependencies of desktop and headless. It ignores reviewed Markdown and native-only paths. The acceptance map used in preflight, fixtures, assets, build and workflow inputs, journey tooling and unknown paths keep journeys enabled.
 
-The container round covers J01, J01b and J02 to J10 over three coordinator rotations and takes about seven minutes after the build, so each selected run exercises the whole set. The job builds the binaries inside Debian 11, as the release does, so they run on the stock Debian 12 and Ubuntu 22.04 images in J01b. To run it locally, use `scripts/ci-journeys` from a checkout with release binaries, Docker and SSH access to the container host. To record new J12 fixtures after an intended UI change, download the `desktop-walk` artifact from the failing run into `crates/desktop/tests/fixtures/j12`, or run the test under the same driver with `ORBIST_UPDATE_J12=1`.
+The [shared builder](../.github/actions/journey-build/action.yml) compiles both executables together against glibc 2.31. CI publishes one same-run artifact for the boundary check and all rotations. Standalone dispatch or a selection without the boundary build creates its own artifact. Fork PRs use hosted Ubuntu. Distribution still uses independent clean builds. The Debian builder and Cargo dependencies have separate caches. Hosted jobs cache apt downloads and the three Docker base images by resolved digest. Only main writes caches.
+
+Each hosted container job runs J01, J01b and J02 through J10 in order, with one of c1, c2 and c3 as coordinator. Isolated runners keep the Docker networks, fault injection, SSH and round state separate. Each runs [ci-container-host](../.agents/skills/multidevice-test/scripts/ci-container-host) and [ci-journeys](../.agents/skills/multidevice-test/scripts/ci-journeys) in strict mode with seed `20261215`, local files and no provider or Tailscale credentials. Locally, omit `MDT_COORDINATOR` to run all three rotations with prebuilt binaries, Docker and SSH access.
+
+[PR run 49989521234](https://github.com/orbister/orbist/actions/runs/49989521234) spent 282 seconds building and 258 seconds running three rotations. Its logs only report the whole round. Each new job logs elapsed time by journey. The warm estimates above allow for repeated host setup and artifact transfer. The build and longest dependent job add together for an estimated 4–6 minutes before queueing. Confirm on hosted runners.
+
+The separate desktop walk compares J12 states under Xvfb and Mesa software Vulkan. A fixture fails when more than 1% of pixels differ by more than 24 in any channel. Failed jobs upload evidence. To record new J12 fixtures after an intended UI change, download the desktop-walk artifact into `crates/desktop/tests/fixtures/j12` or set `ORBIST_UPDATE_J12=1` under the same driver.
 
 ## Desktop
 

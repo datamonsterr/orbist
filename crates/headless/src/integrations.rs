@@ -88,13 +88,15 @@ fn request(endpoint: &Integration, method: &str, params: &Value) -> Option<Value
 
 fn pin(data: &Path, integration: &Integration) -> PathBuf {
     use sha2::{Digest, Sha256};
-    use std::fmt::Write;
     orbist_trace::skip!("Local authorization key contains only a digest");
     let key = json!([integration.name, integration.command, integration.url]).to_string();
-    let hex = Sha256::digest(key).iter().fold(String::new(), |mut out, byte| {
-        let _ = write!(out, "{byte:02x}");
-        out
-    });
+    let hex = Sha256::digest(key)
+        .iter()
+        .fold(String::new(), |mut out, byte| {
+            out.push(char::from(b"0123456789abcdef"[usize::from(byte >> 4)]));
+            out.push(char::from(b"0123456789abcdef"[usize::from(byte & 15)]));
+            out
+        });
     data.join("mcp").join(hex)
 }
 
@@ -369,7 +371,7 @@ mod tests {
     #[test]
     fn local_mcp_discovery_consent_and_withdrawal() {
         let temp = tempfile::tempdir().unwrap();
-        let program = temp.path().join("mcp");
+        let program = temp.path().join("server");
         std::fs::write(
             &program,
             r#"#!/bin/sh

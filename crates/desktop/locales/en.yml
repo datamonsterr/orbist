@@ -1369,6 +1369,7 @@ _version: 1
 "Run": "Run"
 "Signed-in integrations": "Signed-in integrations"
 "Signed-in integrations: {on} of {all}": "Signed-in integrations: {on} of {all}"
+"{count} saved integrations. Remove settings from each integration’s menu.": "{count} saved integrations. Remove settings from each integration’s menu."
 "The Orbist service sent an unexpected reply": "The Orbist service sent an unexpected reply"
 "Add image service": "Add image service"
 "Save image service": "Save image service"

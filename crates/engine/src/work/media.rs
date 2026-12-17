@@ -95,11 +95,11 @@ fn media_key(kind: MediaKind) -> String {
 
 fn vault_key(kind: MediaKind, name: &str, endpoint: &str) -> String {
     use sha2::{Digest, Sha256};
-    use std::fmt::Write;
     orbist_trace::skip!("Bind credentials to the exact provider name and endpoint");
     let id = Sha256::digest(json!([name, endpoint]).to_string().as_bytes());
     let hex = id.iter().fold(String::new(), |mut out, byte| {
-        let _ = write!(out, "{byte:02x}");
+        out.push(char::from(b"0123456789abcdef"[usize::from(byte >> 4)]));
+        out.push(char::from(b"0123456789abcdef"[usize::from(byte & 15)]));
         out
     });
     format!("media-{}-{hex}", kind_label(kind))

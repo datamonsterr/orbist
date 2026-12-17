@@ -298,33 +298,38 @@ fn live_sync_policy_excludes_categories_and_persists_across_restart(cx: &mut gpu
     let home = Home::connect(path, path).expect("home");
     home.settle();
 
-    let (shell, cx) = common::open_with(cx, Rc::new(LiveWorkspace::new(Rc::clone(&home))));
-    common::press(cx, "escape");
-    common::show_settings(&shell, cx, SettingsTab::PersonalCloud);
-    cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(3600.0)));
-    cx.run_until_parked();
-    common::assert_seen(
-        cx,
-        &["Sync policy", "Retention · Keep last 10 verified copies"],
-    );
+    {
+        let (shell, cx) = common::open_with(cx, Rc::new(LiveWorkspace::new(Rc::clone(&home))));
+        common::press(cx, "escape");
+        common::show_settings(&shell, cx, SettingsTab::PersonalCloud);
+        cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(3600.0)));
+        cx.run_until_parked();
+        common::assert_seen(
+            cx,
+            &["Sync policy", "Retention · Keep last 10 verified copies"],
+        );
 
-    common::click(cx, "History, on");
-    common::click(cx, "Retention: Keep 1");
-    common::assert_seen(cx, &["Retention · Keep last 1 verified copies"]);
+        common::click(cx, "History, on");
+        common::click(cx, "Retention: Keep 1");
+        common::assert_seen(cx, &["Retention · Keep last 1 verified copies"]);
 
-    let view = home.cloud().expect("updated cloud");
-    assert!(view.sync.policy.excluded.contains(&Category::History));
-    assert_eq!(view.sync.policy.retention, 1);
+        let view = home.cloud().expect("updated cloud");
+        assert!(view.sync.policy.excluded.contains(&Category::History));
+        assert_eq!(view.sync.policy.retention, 1);
 
-    common::click(cx, "Sync now");
-    let synced = home.cloud().expect("synced view").sync;
-    let (rev, _) = synced.last.expect("confirmed copy");
-    let entries = latest_categories(path, pin, rev);
-    assert!(!entries.iter().any(|(c, _)| *c == Category::History));
+        common::click(cx, "Sync now");
+        let synced = home.cloud().expect("synced view").sync;
+        let (rev, _) = synced.last.expect("confirmed copy");
+        let entries = latest_categories(path, pin, rev);
+        assert!(!entries.iter().any(|(c, _)| *c == Category::History));
 
-    drop(shell);
+        drop(shell);
+        cx.update(|window, _| window.remove_window());
+        cx.run_until_parked();
+    }
     drop(home);
     drop(service);
+    cx.run_until_parked();
 
     let reopened_runtime = CloudRuntime::open(path).expect("reopen runtime");
     let _service2 =
@@ -480,69 +485,74 @@ fn live_privacy_and_offline_modes_block_network_and_survive_restart(cx: &mut gpu
     let service = Embedded::start_with_cloud(path, Programs::none(), runtime).expect("service");
     let home = Home::connect(path, path).expect("home");
     home.settle();
-    let (shell, cx) = common::open_with(cx, Rc::new(LiveWorkspace::new(Rc::clone(&home))));
-    common::press(cx, "escape");
-    common::show_settings(&shell, cx, SettingsTab::PersonalCloud);
-    cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(3600.0)));
-    cx.run_until_parked();
+    {
+        let (shell, cx) = common::open_with(cx, Rc::new(LiveWorkspace::new(Rc::clone(&home))));
+        common::press(cx, "escape");
+        common::show_settings(&shell, cx, SettingsTab::PersonalCloud);
+        cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(3600.0)));
+        cx.run_until_parked();
 
-    common::click(cx, "Network mode: Privacy");
-    common::assert_seen(
-        cx,
-        &[
-            "Direct sync and authorized providers stay active. Orbist services and diagnostics are blocked.",
-        ],
-    );
-    assert_eq!(home.cloud().expect("privacy").network, NetworkMode::Privacy);
-    assert!(
-        home.cloud_request(
-            LocalRequest::SignIn(Change::new(&home.cloud().expect("v"), SignInChoice::Google))
-                .keyed("priv-signin".into()),
+        common::click(cx, "Network mode: Privacy");
+        common::assert_seen(
+            cx,
+            &[
+                "Direct sync and authorized providers stay active. Orbist services and diagnostics are blocked.",
+            ],
+        );
+        assert_eq!(home.cloud().expect("privacy").network, NetworkMode::Privacy);
+        assert!(
+            home.cloud_request(
+                LocalRequest::SignIn(Change::new(&home.cloud().expect("v"), SignInChoice::Google))
+                    .keyed("priv-signin".into()),
+            )
+            .is_err()
+        );
+
+        common::click(cx, "Network mode: Offline");
+        common::assert_seen(
+            cx,
+            &[
+                "Strict offline mode. Zero outbound traffic, including discovery, providers, push, and diagnostics.",
+            ],
+        );
+        assert_eq!(home.cloud().expect("offline").network, NetworkMode::Offline);
+        assert!(
+            home.cloud_request(
+                LocalRequest::SignIn(Change::new(&home.cloud().expect("v"), SignInChoice::Google))
+                    .keyed("off-signin".into()),
+            )
+            .is_err()
+        );
+        orbist_desktop::sources::IntelligenceSource::account_sign_in(
+            home.as_ref(),
+            orbist_desktop::sources::SignIn::Start {
+                provider: "google".into(),
+                device: false,
+                replace: None,
+            },
         )
-        .is_err()
-    );
+        .expect("queued");
+        home.settle();
 
-    common::click(cx, "Network mode: Offline");
-    common::assert_seen(
-        cx,
-        &[
-            "Strict offline mode. Zero outbound traffic, including discovery, providers, push, and diagnostics.",
-        ],
-    );
-    assert_eq!(home.cloud().expect("offline").network, NetworkMode::Offline);
-    assert!(
-        home.cloud_request(
-            LocalRequest::SignIn(Change::new(&home.cloud().expect("v"), SignInChoice::Google))
-                .keyed("off-signin".into()),
-        )
-        .is_err()
-    );
-    orbist_desktop::sources::IntelligenceSource::account_sign_in(
-        home.as_ref(),
-        orbist_desktop::sources::SignIn::Start {
-            provider: "google".into(),
-            device: false,
-            replace: None,
-        },
-    )
-    .expect("queued");
-    home.settle();
+        let events: Vec<_> = std::iter::from_fn(|| trace.try_recv().ok()).collect();
+        assert!(
+            events
+                .iter()
+                .any(|e| e["event"] == "cloud.network_mode" && e["fields"]["mode"] == "offline")
+        );
+        assert!(
+            events
+                .iter()
+                .any(|e| e["event"] == "network.blocked" && e["fields"]["surface"] == "sign_in")
+        );
 
-    let events: Vec<_> = std::iter::from_fn(|| trace.try_recv().ok()).collect();
-    assert!(
-        events
-            .iter()
-            .any(|e| e["event"] == "cloud.network_mode" && e["fields"]["mode"] == "offline")
-    );
-    assert!(
-        events
-            .iter()
-            .any(|e| e["event"] == "network.blocked" && e["fields"]["surface"] == "sign_in")
-    );
-
-    drop(shell);
+        drop(shell);
+        cx.update(|window, _| window.remove_window());
+        cx.run_until_parked();
+    }
     drop(home);
     drop(service);
+    cx.run_until_parked();
 
     let _service2 = Embedded::start_with_cloud(
         path,
@@ -622,33 +632,40 @@ fn live_kit_export_and_unlock_keeps_isolated_workspaces_locked(cx: &mut gpui::Te
     let home = Home::connect(path, path).expect("home");
     home.settle();
 
-    let (shell, cx) = common::open_with(cx, Rc::new(LiveWorkspace::new(Rc::clone(&home))));
-    common::click(cx, "Continue with Google");
-    common::show_settings(&shell, cx, SettingsTab::PersonalCloud);
-    cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(3600.0)));
-    cx.run_until_parked();
-    common::assert_seen(
-        cx,
-        &[
-            "Request recovery kit",
-            "Locked workspace #2",
-            "Locked workspace #3",
-        ],
-    );
+    let exported = {
+        let (shell, cx) = common::open_with(cx, Rc::new(LiveWorkspace::new(Rc::clone(&home))));
+        common::click(cx, "Continue with Google");
+        common::show_settings(&shell, cx, SettingsTab::PersonalCloud);
+        cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(3600.0)));
+        cx.run_until_parked();
+        common::assert_seen(
+            cx,
+            &[
+                "Request recovery kit",
+                "Locked workspace #2",
+                "Locked workspace #3",
+            ],
+        );
 
-    common::click(cx, "Request recovery kit");
-    common::click(cx, "Export recovery kit");
-    common::assert_seen(cx, &["Confirm offline storage before exporting your kit."]);
-    common::click(cx, "Confirm offline storage, off");
-    common::click(cx, "Export recovery kit");
-    common::assert_seen(cx, &["Recovery kit exported", "Copy recovery kit"]);
-    common::click(cx, "Copy recovery kit");
-    let exported = cx
-        .read_from_clipboard()
-        .and_then(|item| item.text())
-        .expect("copied kit");
-    assert!(exported.starts_with("orbist-kit-v1:"));
-    common::click(cx, "Done");
+        common::click(cx, "Request recovery kit");
+        common::click(cx, "Export recovery kit");
+        common::assert_seen(cx, &["Confirm offline storage before exporting your kit."]);
+        common::click(cx, "Confirm offline storage, off");
+        common::click(cx, "Export recovery kit");
+        common::assert_seen(cx, &["Recovery kit exported", "Copy recovery kit"]);
+        common::click(cx, "Copy recovery kit");
+        let exported = cx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .expect("copied kit");
+        assert!(exported.starts_with("orbist-kit-v1:"));
+        common::click(cx, "Done");
+
+        drop(shell);
+        cx.update(|window, _| window.remove_window());
+        cx.run_until_parked();
+        exported
+    };
 
     let acct_bytes = {
         let encoded = exported.strip_prefix("orbist-kit-v1:").expect("prefix");
@@ -657,9 +674,9 @@ fn live_kit_export_and_unlock_keeps_isolated_workspaces_locked(cx: &mut gpui::Te
     let account_key = PrivateKey::from_vault(&acct_bytes).expect("acct key");
     let locked_default = make_locked(default_ws, &account_key, "acct", false);
     let locked_isolated = make_locked(isolated_ws, &iso_key, "iso", true);
-    drop(shell);
     drop(home);
     drop(service);
+    cx.run_until_parked();
 
     let mut rt2 = CloudRuntime::open(path).expect("rt2");
     rt2.locked_workspaces.insert(default_ws, locked_default);

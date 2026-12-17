@@ -9,8 +9,14 @@ on:
       - '!ios/Infinitary/InfinitaryApp/Fonts/Font-licenses.txt'
       - 'crates/mobile/Cargo.toml'
       - 'crates/mobile/src/**'
+      - 'crates/headless/Cargo.toml'
+      - 'crates/headless/src/phone/**'
+      - 'crates/protocol/Cargo.toml'
+      - 'crates/protocol/src/**'
       - 'rust-toolchain.toml'
       - 'scripts/test-ios-phone'
+      - 'scripts/test-ios-workspace'
+      - 'scripts/test-ios-coordinator'
       - 'scripts/build-phone-tailscale.sh'
       - '.github/workflows/mobile-ios.yml'
   push:
@@ -105,6 +111,16 @@ jobs:
         env:
           ORBIST_PHONE_HOST: ${{ github.workspace }}/target/debug/orbist-mobile
         run: scripts/test-ios-phone --all
+      - name: Test InfinitaryKit against private coordinator
+        if: github.event_name == 'pull_request'
+        env:
+          ORBIST_HEADLESS: ${{ github.workspace }}/target/debug/orbist-headless
+        run: |
+          cargo build --locked -p orbist-headless --target-dir target
+          scripts/test-ios-coordinator
+      - name: Test InfinitaryUI on iOS Simulator
+        if: github.event_name == 'pull_request'
+        run: scripts/test-ios-workspace
       - name: Exclude the Swift index from the build cache
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.swiftpm.outputs.cache-hit != 'true'
         working-directory: ios/Infinitary/InfinitaryKit/.build/debug

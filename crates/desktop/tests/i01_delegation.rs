@@ -55,6 +55,9 @@ fn fresh_without_import(cx: &mut TestAppContext) {
             "Continue with GitHub",
             "Continue with Google",
             "Skip and work locally",
+            "Start with defaults or preview an import. Replace the paths before running. Local files may contain secrets or private instructions. Review before sharing.",
+            "Copy local preview",
+            "Copy Git preview",
         ],
     );
     press(cx, "right left enter");

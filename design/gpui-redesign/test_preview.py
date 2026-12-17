@@ -47,6 +47,19 @@ def legacy(page):
 
 
 def configuration(page):
+    page.evaluate("localStorage.clear()")
+    page.reload()
+    expect(page.locator("#overlay")).to_contain_text("secrets or private instructions")
+    page.context.grant_permissions(["clipboard-read", "clipboard-write"])
+    page.click("#preview-git")
+    assert page.evaluate("navigator.clipboard.readText()") == (
+        "orbist --headless config migrate --source CHECKOUT_PATH --repo NEW_FOLDER --json"
+    )
+    page.click("#preview-local")
+    assert page.evaluate("navigator.clipboard.readText()") == (
+        "orbist --headless config migrate --source HOME_PATH --repo NEW_FOLDER --local --json"
+    )
+    page.keyboard.press("Escape")
     page.click("#open-devices")
     page.click('#device-detail [data-action="health"]')
     expect(page.locator("#home-configuration")).to_have_count(0)
@@ -55,12 +68,25 @@ def configuration(page):
     page.click('#device-detail [data-action="health"]')
     card = page.locator("#home-configuration")
     expect(card).to_contain_text("Drift detected")
+    expect(card).to_contain_text("settings.model")
+    expect(card).to_contain_text(".orbist/config.toml:project.orbist")
     page.click('[data-action="home-repair"]')
+    expect(card).to_contain_text("Drift detected")
+    page.click('[data-action="home-cancel"]')
+    expect(card).to_contain_text("Drift detected")
+    page.click('[data-action="home-repair"]')
+    page.click('[data-action="home-confirm"]')
     expect(card).to_contain_text("Up to date")
     expect(card).to_contain_text("Desired 18 · Applied 18")
     page.click('[data-action="home-rollback"]')
+    expect(card).to_contain_text("Desired 18 · Applied 18")
+    page.click('[data-action="home-confirm"]')
     expect(card).to_contain_text("Desired 18 · Applied 17")
     expect(card).to_contain_text("Update pending")
+    card.get_by_role("button", name="Apply").click()
+    expect(card).to_contain_text("Desired 18 · Applied 17")
+    card.get_by_role("button", name="Confirm").click()
+    expect(card).to_contain_text("Up to date")
 
 
 def preferences(page):

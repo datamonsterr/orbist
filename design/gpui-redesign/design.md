@@ -160,13 +160,13 @@ On a running task show provider start, progress and attempt history. Keep Stop r
 
 Separate what a machine may access from how much work it accepts. Show Dedicated, Balanced, Background and Paused with the recommended preset first. Keep build and agent concurrency, resource limits, power rules and operating hours under advanced controls.
 For each setting, show the effective tool, skill, environment reference or MCP revision, its source and where it runs. Mark pending changes while offline. Resolve conflicts with a comparison before applying either version.
-On the local coordinator, open **Health and history → Configuration** to compare desired and applied revisions per managed account for the selected project. Show drift and interrupted deployments separately. Offer Repair for missing managed files, Apply for a pending revision and Roll back when a previous snapshot exists. Leave edited files for review. Recheck after each action. Never show local recovery actions on a remote device.
+On the local coordinator, open **Health and history → Configuration** to compare desired and applied revisions per managed account for the selected project. List each effective value with its winning module and layer under the target computer and account. Show drift and interrupted deployments separately. Offer Repair for missing managed files, Apply for a pending revision and Roll back when a previous snapshot exists. Leave edited files for review. Show the selected operation and its effect before confirmation. Cancel returns to inspection. Recheck after each action. Never show local recovery actions on a remote device.
 
 In the device detail show the active coordinator, standby readiness, last confirmed checkpoint and any voting-only witness. If no current standby can safely take over, show what is waiting and how to restore authority. Successful failover is quiet.
 
 ## Stage views and functions
 
-On first launch offer GitHub and Google for an Orbist account. Explain encrypted sync and workspace recovery before the choice. Give **Skip and work locally** equal keyboard access. Skip goes straight to the fresh workspace without a reminder. Cancellation or failure keeps Skip available. Sign-in can be revisited in Devices and leaves Local selected until a cloud is chosen. Agent logins stay separate.
+On first launch offer GitHub and Google for an Orbist account. Explain encrypted sync and workspace recovery before the choice. Give **Skip and work locally** equal keyboard access. Skip goes straight to the fresh workspace without a reminder. Cancellation or failure keeps Skip available. Sign-in can be revisited in Devices and leaves Local selected until a cloud is chosen. Agent logins stay separate. Offer read-only Git and local migration preview commands. Warn about secrets and private instructions before copying. Never scan or import a home on first run.
 
 | View | What the redesign decides |
 | --- | --- |
@@ -248,7 +248,38 @@ The desktop target is Rust and GPUI. These visual choices still need a decision 
 
 ## The canvas source
 
-Each `.dc.html` file is one board in the canvas's Design Component format; `canvas.json` lays the boards out on six pages (Overview, Settings, Panels, Stage views, Cards and notes, Personal cloud and devices · v1).
+Each `.dc.html` file is one board in the canvas's Design Component format; `canvas.json` lays the boards out on seven pages (Overview, Settings, Panels, Stage views, Cards and notes, Personal cloud and devices · v1, Mobile).
 The files render inside the canvas editor, which serves the `support.js` they load; the canvas link above shows the original import. The new boards are static studies. Settings studies show the 760 px content column inside the existing Devices view.
 
 Interface text comes from `crates/desktop/locales` through `tr!`, keyed by the English wording; `tests/i02_locales.rs` fails on view text that bypasses it.
+
+## Mobile (iOS & Android)
+
+The seventh [canvas page](canvas/canvas.json) has four mobile boards. Try the [interactive preview](mobile.html) with the keyboard up, at 360 × 720 and 640 × 360, and at 1.35× text size. It uses fictional data and simulates the [coordinator capabilities](../../docs/mobile-plan.md#connecting-the-engine). [I07](../../docs/product.md#i07), [N10](../../docs/product.md#n10) and [the phone grant](../../docs/adr/0007-phone-wire-and-trust.md) govern what a phone can do.
+
+### Home and scope
+
+Keep the [Filter button and Home, Tasks and Activity pill](canvas/Mobile-Shell.dc.html). Show computer, project and Connected or Last contact time below the pill in portrait and alongside it in landscape. Preserve the native light and dark palettes, hairlines, cyan accent, Space Grotesk and JetBrains Mono. Use at least 44 pt on iOS and 48 dp on Android for each target, including icons, tabs, segments and Point at. Sheets keep focus until dismissed and return it to the opener. Keep the active controls above the keyboard and let the content scroll.
+
+All projects reads across projects. New asks there go to Global. A focused project shows only its own last turn, history, cards and tasks. Keep unsent text, edits and photos in memory per computer and scope. Switching away and back restores the original draft. A late response must never overwrite a different draft.
+
+### Conversation
+
+Open [Conversation](canvas/Mobile-Conversation.dc.html) from the last turn or the composer icon, including before the first send. In Everything, search the loaded rounds. Count each matching round once, even if both sides match. Show the count and total loaded, for example “1 matching round in 2 loaded rounds”. Provide one clear button. Protocol 16 returns only a boolean for more pages. Offer Load earlier even with no matches. Replace it with “Reading earlier rounds…” while loading. For a partial read, show “Only your last two messages could be read.” without a paging button.
+
+In Cards, put Waiting on you above Answered. Open the exact current card on Home. Never offer bulk approval. A decision reply records the user's answer for the first mate. Execution approval stays on the computer.
+
+### Offline delivery
+
+[Pending asks](canvas/Mobile-Offline.dc.html) appear in Everything and count toward the composer badge. Require a verified pairing with full access and the welcome capabilities `orbist-workspace-v1` and `orbist-keyed-asks-v1`. The authenticated welcome also identifies the pairing with an opaque `orbistPairingId` that changes on re-pair. Protocol version alone cannot establish support. Hide Queue and explain why if the host lacks support or the identity cannot be verified.
+
+- Queue requires an explicit tap. Save only text, leaving photos intact in the draft. Drain queued entries in order on a verified reconnect to the original computer, with the original phone identity, project and key. Ordinary drafts stay unsent.
+- Order first attempts by queue time. A missing reply leaves that entry uncertain. Later queued asks can proceed on reconnect. Only an uncertain delivery can offer Retry, online and with the same key. Confirm before removing one locally. “Discard this entry locally? Work may already have started.”
+- A verified change to read-only access makes queued and uncertain entries terminal refusals. Restoring write access cannot revive them. A network interruption alone pauses delivery. In the preview, Read only simulates this access change for the selected computer. Keep reading and local recovery available, disable remote writes and explain why. Hide Queue if this computer goes offline while read-only.
+- Keep refused asks with a removed project visible under All projects. Explain where Copy to draft will put the text before the user taps it. Append to the All projects draft only when the original project is confirmed gone. Preserve unsent text and photos. Leave the entry in place until Discard.
+- Explain terminal refusals in plain language. Offer Copy to draft and Discard. An identity change turns all queued and uncertain entries for that computer into terminal `home_changed` refusals. Never forward or retry them, even on reconnect. Pause sending until the original pin and pairing verify again or the user pairs anew. In the preview, Connected simulates verification of the original pairing. To pair again, choose Add a phone on the computer, then scan the QR code or paste the new link.
+- On revocation, purge cached data, pending entries and drafts. Return to Join. A new pairing starts empty. [Offline decisions and schedule changes](../../docs/acceptance.md) still require the N10 grant, revision and expiry checks.
+
+### Task record
+
+Follow the [native record](canvas/Mobile-TaskRecord.dc.html). Show available Info, Timeline, Cards, Files, Activity and Crewmate tabs in a scrollable strip. In the preview, use a tablist with arrow keys and linked panels. Info keeps the original note and offers Continue when eligible. Crewmate holds text-only Steer and Stop for active coordinator work. Keep the footer visible above the keyboard, including at large text sizes. Disable unavailable controls with a reason. Never send Drop task to the coordinator. Its run allowlist accepts only `start-task`, `continue-task` and `start-again`.

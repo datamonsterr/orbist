@@ -273,26 +273,37 @@ type Tests = BTreeMap<String, Status>;
 fn parse_tests(source: &str) -> Result<Tests, String> {
     let file = syn::parse_file(source).map_err(|error| error.to_string())?;
     let mut tests = Tests::new();
-    for item in file.items {
-        let syn::Item::Fn(function) = item else {
-            continue;
-        };
-        if !function.attrs.iter().any(|attr| {
-            attr.path()
-                .segments
-                .last()
-                .is_some_and(|part| part.ident == "test")
-        }) {
-            continue;
-        }
-        let status = function
-            .attrs
-            .iter()
-            .find_map(ignore_reason)
-            .map_or(Status::Active, Status::Ignored);
-        tests.insert(function.sig.ident.to_string(), status);
-    }
+    collect_tests(file.items, &mut tests);
     Ok(tests)
+}
+
+fn collect_tests(items: Vec<syn::Item>, tests: &mut Tests) {
+    for item in items {
+        match item {
+            syn::Item::Mod(module) => {
+                if let Some((_, nested)) = module.content {
+                    collect_tests(nested, tests);
+                }
+            }
+            syn::Item::Fn(function) => {
+                if !function.attrs.iter().any(|attr| {
+                    attr.path()
+                        .segments
+                        .last()
+                        .is_some_and(|part| part.ident == "test")
+                }) {
+                    continue;
+                }
+                let status = function
+                    .attrs
+                    .iter()
+                    .find_map(ignore_reason)
+                    .map_or(Status::Active, Status::Ignored);
+                tests.insert(function.sig.ident.to_string(), status);
+            }
+            _ => {}
+        }
+    }
 }
 
 fn verify_test(

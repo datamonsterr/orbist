@@ -369,8 +369,9 @@ impl Backend for Companion {
         ready((status.as_u16(), reply))
     }
 
-    fn authorize(&mut self, pin: &str) -> impl Future<Output = Option<String>> + Send {
-        ready(self.host.lock().ok().and_then(|inner| {
+    fn authorize(&mut self, pin: &str) -> impl Future<Output = Result<Option<String>>> + Send {
+        orbist_trace::skip!("Validates companion phone grant under host mutex");
+        ready(self.host.lock().map(|inner| {
             let phone = inner.data.phones.get(pin)?;
             if self.grant.get_or_insert_with(|| phone.id.clone()) != &phone.id {
                 return None;

@@ -1,0 +1,6 @@
+"phoneFilterPairedHome" = "페어링된 홈";
+"phoneFilterAsksGoToGlobal" = "요청은 전체로 이동";
+"phoneFilterCapTasksAndQueue" = "작업 제어 및 대기열 텍스트";
+"phoneFilterCapTasksOnly" = "작업 제어 · 대기열 텍스트 미지원";
+"phoneFilterCapReadOnly" = "읽기 전용 · 작업 제어 및 대기열 텍스트 꺼짐";
+"phoneFilterCapLegacy" = "레거시 호스트 · 작업 제어 및 대기열 텍스트 미지원";

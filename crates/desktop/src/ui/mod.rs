@@ -1390,19 +1390,40 @@ impl Shell {
             return;
         };
         let action = match intent {
-            Intent::Configuration(name, op)
+            Intent::ReviewConfiguration(name, op)
                 if self.configuration.local.as_ref() == Some(&local) =>
             {
-                Some((name.clone(), *op))
+                self.configuration.review = Some((name.clone(), *op));
+                return;
+            }
+            Intent::Configuration(name, op)
+                if self.configuration.local.as_ref() == Some(&local)
+                    && self.configuration.review.as_ref() == Some(&(name.clone(), *op)) =>
+            {
+                let Some(row) = self
+                    .configuration
+                    .rows
+                    .iter()
+                    .find(|row| row.account == *name && row.settings.is_some())
+                else {
+                    return;
+                };
+                let Some(report) = &row.report else { return };
+                Some((name.clone(), *op, report.clone()))
             }
             Intent::Open(SettingsTab::DeviceHealth(_)) => None,
             _ => return,
         };
+        self.configuration.review = None;
         self.configuration.busy = true;
         self.configuration.rows.clear();
         self.configuration.local = Some(local.clone());
         let check = cx.background_spawn(async move {
-            local.check(action.as_ref().map(|(name, op)| (name.as_str(), *op)))
+            local.check(
+                action
+                    .as_ref()
+                    .map(|(name, op, report)| (name.as_str(), *op, report)),
+            )
         });
         cx.spawn(async move |shell, cx| {
             let rows = check.await;
@@ -1466,7 +1487,9 @@ impl Shell {
         }
         if matches!(
             intent,
-            Intent::Open(SettingsTab::DeviceHealth(_)) | Intent::Configuration(..)
+            Intent::Open(SettingsTab::DeviceHealth(_))
+                | Intent::ReviewConfiguration(..)
+                | Intent::Configuration(..)
         ) {
             self.check_configuration(intent, cx);
         }

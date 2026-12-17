@@ -339,8 +339,13 @@ jobs:
           grep -q "^test result: ok. ${#cases[@]} passed;" result
         shell: bash
 
+  journeys:
+    needs: gates
+    if: needs.gates.outputs.run_heavy == 'true'
+    uses: ./.github/workflows/journeys.yml
+
   check:
-    needs: [gates, lint, linux, release-build, release-boundary, platform, windows-desktop, model-sweep]
+    needs: [gates, lint, linux, release-build, release-boundary, platform, windows-desktop, model-sweep, journeys]
     if: always()
     runs-on: *linux
     timeout-minutes: 5
@@ -362,6 +367,7 @@ jobs:
           verify_result "${{ needs.gates.outputs.run_heavy }}" "${{ needs.windows-desktop.result }}"
           verify_result "${{ needs.gates.outputs.run_release }}" "${{ needs.release-build.result }}"
           verify_result "${{ needs.gates.outputs.run_release }}" "${{ needs.release-boundary.result }}"
+          verify_result "${{ needs.gates.outputs.run_heavy }}" "${{ needs.journeys.result }}"
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: &source github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')

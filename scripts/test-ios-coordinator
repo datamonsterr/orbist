@@ -1,0 +1,165 @@
+#!/usr/bin/env python3
+"""InfinitaryKit against a private, disposable orbist-headless coordinator (OrbistWorkspaceHostTests).
+
+Starts its own coordinator in a short /tmp folder with a loopback phone port, a stand-in crewmate and no providers,
+adds the empty Moonrise and Harbor projects, writes a one-use invitation to a 0600 file, then runs
+
+    swift test --package-path ios/Infinitary/InfinitaryKit --filter OrbistWorkspaceHostTests
+
+and fails unless testPairScopedMessages passed. It never builds: set ORBIST_HEADLESS to an orbist-headless
+executable or build target/debug/orbist-headless first. The invitation, its key and code never reach the output.
+Everything it started or wrote is removed on success, failure or interruption.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+PASSED = re.compile(r"Test Case .*[^\w]OrbistWorkspaceHostTests[ .]testPairScopedMessages[^\w]+passed ")
+
+
+def until(what: str, check, timeout: float = 60) -> None:
+    deadline = time.monotonic() + timeout
+    while not check():
+        if time.monotonic() > deadline:
+            raise RuntimeError(f"timed out waiting for {what}")
+        time.sleep(0.25)
+
+
+class Host:
+    def __init__(self, binary: Path, root: Path) -> None:
+        self.binary, self.root = binary, root
+        self.state, self.hold = root / "state", root / "hold"
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            self.port = probe.getsockname()[1]
+        for folder in ("programs", "home", "work/Moonrise", "work/Harbor"):
+            (root / folder).mkdir(parents=True)
+        crewmate = root / "programs/claude"
+        crewmate.write_text('#!/bin/sh\n[ "$1" = --version ] && echo 9.9 && exit 0\nread line\n'
+                            f"while [ -e '{self.hold}' ]; do /bin/sleep 1; done\nexit 0\n")
+        crewmate.chmod(0o755)
+        self.hold.touch()
+        self.process: subprocess.Popen[bytes] | None = None
+
+    def start(self) -> None:
+        argv = [str(self.binary), "coordinator", "--node", "loopback", "--name", "desk", "--tailnet", "acme",
+                "--port", "0", "--state", str(self.state), "--confine-programs", str(self.root / "programs"),
+                "--phone-listen", f"127.0.0.1:{self.port}"]
+        env = {"HOME": str(self.root / "home"), "PATH": "/usr/bin:/bin", "TMPDIR": str(self.root)}
+        with (self.root / "coordinator.log").open("ab") as log:
+            self.process = subprocess.Popen(argv, cwd=self.root, env=env, stdin=subprocess.DEVNULL, stdout=log,
+                                            stderr=subprocess.STDOUT, start_new_session=True)
+
+        def ready() -> bool:
+            if self.process.poll() is not None:
+                raise RuntimeError(f"the coordinator exited with code {self.process.returncode}")
+            try:
+                self.call("view")
+                with socket.create_connection(("127.0.0.1", self.port), timeout=2):
+                    return True
+            except OSError:
+                return False
+
+        until("the coordinator and its phone port", ready)
+
+    def call(self, op: str, **body: object) -> dict:
+        message = json.dumps({"type": op, **({"body": body} if body else {})}).encode()
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as line:
+            line.settimeout(60)
+            line.connect(str(self.state / "local.sock"))
+            line.sendall(struct.pack(">I", len(message)) + message)
+            with line.makefile("rb") as reply:
+                head = reply.read(4)
+                if len(head) != 4:
+                    raise OSError("the local socket closed")
+                answer = json.loads(reply.read(struct.unpack(">I", head)[0]))
+        if answer.get("type") == "refused":
+            raise RuntimeError(f"{op} was refused")
+        return answer
+
+    def stop(self) -> None:
+        self.hold.unlink(missing_ok=True)
+        process, self.process = self.process, None
+        if process is None or process.poll() is not None:
+            return
+        try:
+            self.call("shutdown")
+            process.wait(timeout=30)
+        except (OSError, RuntimeError, subprocess.TimeoutExpired):
+            pass
+        for sig in (signal.SIGTERM, signal.SIGKILL):
+            try:
+                os.killpg(process.pid, sig)
+                process.wait(timeout=10)
+            except (ProcessLookupError, subprocess.TimeoutExpired):
+                pass
+
+
+def main() -> int:
+    target = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target"))
+    binary = Path(os.environ.get("ORBIST_HEADLESS") or target / "debug/orbist-headless").resolve()
+    if not (binary.is_file() and os.access(binary, os.X_OK)):
+        print(f"No executable orbist-headless at {binary}; set ORBIST_HEADLESS or build it first", file=sys.stderr)
+        return 2
+    root = Path(tempfile.mkdtemp(prefix="oic-", dir="/tmp"))
+    host: Host | None = None
+    swift: subprocess.Popen[str] | None = None
+    secrets: list[str] = []
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    try:
+        host = Host(binary, root)
+        host.start()
+        for name in ("Moonrise", "Harbor"):
+            host.call("add_project", folder=str(root / "work" / name), goal=f"{name} work")
+        link = host.call("invite_phone")["body"]["link"]
+        secrets.extend([link, *re.findall(r"(?:key|code)=([^&]+)", link)])
+        invite = root / "invite"
+        with os.fdopen(os.open(invite, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as file:
+            file.write(link)
+        env = {**os.environ, "ORBIST_WORKSPACE_INVITE_FILE": str(invite)}
+        swift = subprocess.Popen(["swift", "test", "--package-path", str(ROOT / "ios/Infinitary/InfinitaryKit"),
+                                  "--filter", "OrbistWorkspaceHostTests"],
+                                 cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        passed = False
+        for line in swift.stdout:
+            for secret in secrets:
+                line = line.replace(secret, "[redacted]")
+            print(line, end="")
+            passed = passed or bool(PASSED.search(line))
+        swift.wait()
+        if swift.returncode != 0 or not passed:
+            print("Missing XCTest pass for OrbistWorkspaceHostTests.testPairScopedMessages", file=sys.stderr)
+            return 1
+        print("PASS: InfinitaryKit against a private coordinator")
+        return 0
+    except Exception as failure:  # report without the invitation, then clean up
+        text = str(failure)
+        for secret in secrets:
+            text = text.replace(secret, "[redacted]")
+        print(f"FAIL: {type(failure).__name__}: {text}", file=sys.stderr)
+        return 1
+    finally:
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        if swift and swift.poll() is None:
+            swift.kill()
+            swift.wait()
+        if host:
+            host.stop()
+        shutil.rmtree(root, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

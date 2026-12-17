@@ -40,6 +40,7 @@ use crate::{local::call, service::Service, staged::Staged, testing::Embedded};
 use handset::{Handset, Socket, exchange};
 use orbist_mobile::tls;
 use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
 #[derive(Default)]
 struct Recording {
@@ -650,6 +651,7 @@ async fn offline_phone_cannot_replay_after_revocation() -> Result<(), Box<dyn st
     Ok(())
 }
 
+#[allow(clippy::too_many_lines)]
 #[tokio::test]
 async fn re_pairing_the_same_phone_stops_the_running_turn_once() -> anyhow::Result<()> {
     let home = Home::start(Some("read line\necho $$ >> launches\nexec /bin/sleep 120"));
@@ -692,21 +694,68 @@ async fn re_pairing_the_same_phone_stops_the_running_turn_once() -> anyhow::Resu
         LocalReply::Done
     );
     let mut paired = handset.joined(&home).await;
+    let before = paired.view().await;
+    assert_eq!(before.tasks.len(), 1);
+    assert_eq!(status(&before, &task), Some(CrewStatus::Failed));
+    assert_eq!(fs::read_to_string(&launches)?.lines().count(), 1);
+    let caller = |task: &str| {
+        let task = task.to_owned();
+        home.service
+            .run(move |home| home.check_caller(&task))
+            .unwrap()
+    };
+    assert_eq!(caller(&task), Err(orbist_protocol::Refusal::Revoked));
+    let PhoneReply::Accepted { task: fresh } = paired.ask(message("run", "run once", vec![])).await
+    else {
+        anyhow::bail!("a new grant did not start its own task for a reused key")
+    };
+    assert_ne!(fresh, task);
     assert_eq!(
         paired.ask(message("run", "run once", vec![])).await,
         PhoneReply::Done
     );
+    let after = paired.view().await;
+    assert_eq!(after.tasks.len(), 2);
+    assert_eq!(status(&after, &task), Some(CrewStatus::Failed));
+    let started = fresh.clone();
+    let fresh_launches = tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            let started = started.clone();
+            let directory = home
+                .service
+                .run(move |home| {
+                    orbist_engine::desktop::runs(home)
+                        .unwrap()
+                        .into_iter()
+                        .find(|run| run.task == started)
+                        .map(|run| run.directory)
+                })
+                .unwrap()
+                .filter(|directory| !directory.as_os_str().is_empty());
+            if let Some(launches) = directory.map(|directory| directory.join("launches"))
+                && launches.exists()
+            {
+                return launches;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await?;
+    assert_ne!(fresh_launches, launches);
+    assert_eq!(fs::read_to_string(&fresh_launches)?.lines().count(), 1);
+    assert_eq!(fs::read_to_string(&launches)?.lines().count(), 1);
     assert_eq!(
         status(&paired.view().await, &task),
         Some(CrewStatus::Failed)
     );
-    assert_eq!(fs::read_to_string(launches)?.lines().count(), 1);
+    assert_eq!(caller(&task), Err(orbist_protocol::Refusal::Revoked));
+    assert_eq!(caller(&fresh), Ok(()));
+    let device = paired.pin.clone();
     assert_eq!(
-        home.service
-            .run(move |home| home.check_caller(&task))
-            .unwrap(),
-        Err(orbist_protocol::Refusal::Revoked)
+        home.local(LocalRequest::RemovePhone { device }).await,
+        LocalReply::Done
     );
+    assert_eq!(caller(&fresh), Err(orbist_protocol::Refusal::Revoked));
     Ok(())
 }
 
@@ -904,6 +953,1128 @@ async fn unkeyed_native_message_replays_only_in_its_own_session() -> anyhow::Res
     exchange(&mut again, hello).await?;
     assert_eq!(exchange(&mut again, frame).await?["value"]["ok"], true);
     assert_eq!(board(&mut again).await.len(), 2);
+    Ok(())
+}
+
+#[tokio::test]
+async fn welcome_advertises_workspace_capabilities_and_rotates_pairing_id() -> anyhow::Result<()> {
+    let home = Home::start(None);
+    let phone = Handset::new();
+    let (pin, code) = home.link().await;
+    assert!(
+        phone
+            .pair(home.address, &pin, &code)
+            .await?
+            .starts_with("HTTP/1.1 201")
+    );
+    let hello = json!({"t":"hello","as":"view","system":"android","protocolVersion":"16.0.0"});
+    let mut ws = phone.connect(home.address, &pin).await?;
+    let welcome = exchange(&mut ws, hello.clone()).await?;
+    let changes = welcome["changes"]
+        .as_array()
+        .ok_or_else(|| anyhow::anyhow!("missing changes"))?;
+    assert!(changes.iter().any(|c| c == "orbist-workspace-v1"));
+    assert!(changes.iter().any(|c| c == "orbist-keyed-asks-v1"));
+    let first_id = welcome["orbistPairingId"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .ok_or_else(|| anyhow::anyhow!("missing orbistPairingId"))?
+        .to_owned();
+    assert_ne!(first_id, code);
+    assert_ne!(first_id, super::hashed(&code));
+    drop(ws);
+
+    let mut reconnected = phone.connect(home.address, &pin).await?;
+    let second_welcome = exchange(&mut reconnected, hello.clone()).await?;
+    assert_eq!(second_welcome["orbistPairingId"], first_id);
+    drop(reconnected);
+
+    let (_, next_code) = home.link().await;
+    let body =
+        json!({"code":next_code,"system":"android","kind":"view","name":"Pocket","again":true})
+            .to_string();
+    let mut stream = phone.dial(home.address, &pin).await?;
+    let req = format!(
+        "POST /pair HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    stream.write_all(req.as_bytes()).await?;
+    let mut response = String::new();
+    stream.read_to_string(&mut response).await?;
+    assert!(response.starts_with("HTTP/1.1 201"), "{response}");
+
+    let mut rotated = phone.connect(home.address, &pin).await?;
+    let third_welcome = exchange(&mut rotated, hello).await?;
+    let rotated_id = third_welcome["orbistPairingId"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .ok_or_else(|| anyhow::anyhow!("missing rotated orbistPairingId"))?;
+    assert_ne!(rotated_id, first_id);
+    Ok(())
+}
+
+async fn invoke(ws: &mut Socket, id: u64, channel: &str, args: Value) -> Value {
+    let frame = json!({"t":"invoke","id":id,"channel":channel,"args":args});
+    exchange(ws, frame).await.unwrap()
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn scoped_conversation_paging_ties_and_bad_project_fail_closed() -> anyhow::Result<()> {
+    let home = Home::start(None);
+    let project_dir = home.folder.path().join("garden");
+    fs::create_dir_all(&project_dir)?;
+    assert_eq!(
+        home.local(LocalRequest::AddProject {
+            folder: project_dir.display().to_string(),
+            goal: "Garden".to_owned(),
+        })
+        .await,
+        LocalReply::Done
+    );
+    let LocalReply::View(local_view) = home.local(LocalRequest::View).await else {
+        anyhow::bail!("view failed");
+    };
+    let project_id = local_view
+        .mates
+        .iter()
+        .find(|m| m.id != "global")
+        .ok_or_else(|| anyhow::anyhow!("missing added project"))?
+        .id
+        .clone();
+
+    let mut ws = Handset::new().native(&home).await;
+
+    let board_reply = invoke(&mut ws, 1, "inf:tasks:board", json!([])).await;
+    assert_eq!(board_reply["ok"], true);
+    let projects = board_reply["value"]["projects"]
+        .as_array()
+        .ok_or_else(|| anyhow::anyhow!("missing projects"))?;
+    let added = projects
+        .iter()
+        .find(|p| p["id"] == project_id)
+        .ok_or_else(|| anyhow::anyhow!("empty project missing from board"))?;
+    let project_key = added["key"]
+        .as_str()
+        .filter(|k| !k.is_empty())
+        .ok_or_else(|| anyhow::anyhow!("missing project key"))?
+        .to_owned();
+    assert!(added["repo"]["name"].is_string());
+
+    assert_eq!(
+        invoke(
+            &mut ws,
+            2,
+            "inf:converse",
+            json!([{"text":"global ask","images":[],"key":"g-1"}])
+        )
+        .await["value"]["ok"],
+        true
+    );
+    assert_eq!(
+        invoke(
+            &mut ws,
+            3,
+            "inf:converse",
+            json!([{"text":"garden ask","focusedProjectId":project_id,"images":[],"key":"p-1"}])
+        )
+        .await["value"]["ok"],
+        true
+    );
+
+    let global_turn = invoke(
+        &mut ws,
+        4,
+        "inf:conversation:last-turn",
+        json!([{"projectId":"global"}]),
+    )
+    .await;
+    assert_eq!(global_turn["value"]["you"], "global ask");
+
+    let project_turn = invoke(
+        &mut ws,
+        5,
+        "inf:conversation:last-turn",
+        json!([{"projectId":project_id}]),
+    )
+    .await;
+    assert_eq!(project_turn["value"]["you"], "garden ask");
+
+    let missing_state = invoke(
+        &mut ws,
+        6,
+        "inf:conversation:state",
+        json!([{"projectId":"project/999"}]),
+    )
+    .await;
+    assert_eq!(missing_state["ok"], true);
+    assert_eq!(missing_state["value"], json!({"busy": false}));
+    assert_eq!(
+        invoke(
+            &mut ws,
+            7,
+            "inf:conversation:last-turn",
+            json!([{"projectId":null}])
+        )
+        .await["ok"],
+        false
+    );
+    assert_eq!(
+        invoke(
+            &mut ws,
+            8,
+            "inf:conversation:thread",
+            json!([{"projectId":"unknown","limit":10}])
+        )
+        .await["ok"],
+        false
+    );
+
+    let garden_task_id = board(&mut ws)
+        .await
+        .into_iter()
+        .find(|t| t["title"] == "garden ask")
+        .ok_or_else(|| anyhow::anyhow!("missing garden task"))?["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    home.service
+        .run_with_service(move |home, _| {
+            orbist_engine::desktop::record_turn(
+                home,
+                &garden_task_id,
+                &orbist_engine::desktop::Turn {
+                    message: "checked garden".to_owned(),
+                    tokens: 10,
+                    calls: Vec::new(),
+                },
+            )
+        })
+        .unwrap()?;
+
+    let feed = invoke(&mut ws, 9, "inf:feed:recent", json!([])).await;
+    let feed_items = feed["value"]
+        .as_array()
+        .ok_or_else(|| anyhow::anyhow!("missing feed"))?;
+    assert!(feed_items.iter().any(|item| {
+        item["taskKey"]
+            .as_str()
+            .is_some_and(|k| k.starts_with(&format!("{project_key}-")))
+    }));
+
+    let page1 = invoke(&mut ws, 10, "inf:conversation:thread", json!([{"limit":1}])).await;
+    assert_eq!(page1["ok"], true);
+    assert_eq!(page1["value"]["more"], true);
+    let r1 = &page1["value"]["rounds"][0];
+    let at1 = r1["at"]
+        .as_f64()
+        .ok_or_else(|| anyhow::anyhow!("missing at"))?;
+    assert!(at1 > 0.0);
+    let id1 = r1["id"]
+        .as_str()
+        .ok_or_else(|| anyhow::anyhow!("missing id"))?;
+
+    let page2 = invoke(
+        &mut ws,
+        11,
+        "inf:conversation:thread",
+        json!([{"limit":10,"before":{"at":at1,"id":id1}}]),
+    )
+    .await;
+    assert_eq!(page2["ok"], true);
+    assert_eq!(page2["value"]["more"], false);
+    let r2 = page2["value"]["rounds"]
+        .as_array()
+        .ok_or_else(|| anyhow::anyhow!("missing rounds"))?;
+    assert_eq!(r2.len(), 1);
+    assert_ne!(r2[0]["id"], id1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn keyed_replay_rejects_changed_payload_or_scope_and_persists_across_reconnect()
+-> anyhow::Result<()> {
+    let home = Home::start(None);
+    let project_dir = home.folder.path().join("orchard");
+    fs::create_dir_all(&project_dir)?;
+    assert_eq!(
+        home.local(LocalRequest::AddProject {
+            folder: project_dir.display().to_string(),
+            goal: "Orchard".to_owned(),
+        })
+        .await,
+        LocalReply::Done
+    );
+    let LocalReply::View(local_view) = home.local(LocalRequest::View).await else {
+        anyhow::bail!("view failed");
+    };
+    let project_id = local_view
+        .mates
+        .iter()
+        .find(|m| m.id != "global")
+        .ok_or_else(|| anyhow::anyhow!("missing added project"))?
+        .id
+        .clone();
+
+    let phone = Handset::new();
+    let (pin, code) = home.link().await;
+    assert!(
+        phone
+            .pair(home.address, &pin, &code)
+            .await?
+            .starts_with("HTTP/1.1 201")
+    );
+    let hello = json!({"t":"hello","as":"view","system":"android","protocolVersion":"16.0.0"});
+    let mut ws = phone.connect(home.address, &pin).await?;
+    exchange(&mut ws, hello.clone()).await?;
+
+    let ask = json!([{"text":"water orchard","focusedProjectId":project_id,"images":[],"key":"k-replay"}]);
+    assert_eq!(
+        invoke(&mut ws, 1, "inf:converse", ask.clone()).await["value"]["ok"],
+        true
+    );
+    drop(ws);
+
+    let mut ws2 = phone.connect(home.address, &pin).await?;
+    exchange(&mut ws2, hello).await?;
+    assert_eq!(
+        invoke(&mut ws2, 1, "inf:converse", ask).await["value"]["ok"],
+        true
+    );
+    assert_eq!(board(&mut ws2).await.len(), 1);
+
+    let changed_text = json!([{"text":"prune orchard","focusedProjectId":project_id,"images":[],"key":"k-replay"}]);
+    assert_eq!(
+        invoke(&mut ws2, 2, "inf:converse", changed_text).await["ok"],
+        false
+    );
+
+    let changed_scope = json!([{"text":"water orchard","images":[],"key":"k-replay"}]);
+    assert_eq!(
+        invoke(&mut ws2, 3, "inf:converse", changed_scope).await["ok"],
+        false
+    );
+    assert_eq!(board(&mut ws2).await.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn tasks_search_detail_crewmate_live_and_state_guards() -> anyhow::Result<()> {
+    let home = Home::start(None);
+    let mut ws = Handset::new().native(&home).await;
+
+    let jpeg = STANDARD.encode([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+    assert_eq!(
+        invoke(
+            &mut ws,
+            1,
+            "inf:converse",
+            json!([{"text":"inspect garden","images":[{"mimeType":"image/jpeg","data":jpeg,"name":"p.jpg"}],"key":"photo-1"}])
+        )
+        .await["value"]["ok"],
+        true
+    );
+    assert_eq!(
+        invoke(
+            &mut ws,
+            2,
+            "inf:converse",
+            json!([{"text":"Photos from the phone: keep this literal","images":[],"key":"lit-1"}])
+        )
+        .await["value"]["ok"],
+        true
+    );
+
+    let tasks = board(&mut ws).await;
+    assert_eq!(tasks.len(), 2);
+    let photo_task = tasks
+        .iter()
+        .find(|t| t["title"] == "inspect garden")
+        .ok_or_else(|| anyhow::anyhow!("missing photo task"))?;
+    let photo_task_id = photo_task["id"].as_str().unwrap().to_owned();
+    assert!(
+        !photo_task["title"]
+            .as_str()
+            .unwrap()
+            .contains("phone/photos")
+    );
+    assert!(photo_task["blockedBy"].is_array());
+    assert!(photo_task["startedAt"].is_null());
+
+    let lit_task = tasks
+        .iter()
+        .find(|t| t["title"] == "Photos from the phone: keep this literal")
+        .ok_or_else(|| anyhow::anyhow!("missing literal task"))?;
+    assert_eq!(
+        lit_task["title"],
+        "Photos from the phone: keep this literal"
+    );
+
+    let over_utf16 = format!("{}a", "😀".repeat(100));
+    assert_eq!(over_utf16.encode_utf16().count(), 201);
+    assert_eq!(
+        invoke(&mut ws, 3, "inf:tasks:search", json!([over_utf16])).await["ok"],
+        false
+    );
+    let exact_utf16 = "😀".repeat(100);
+    assert_eq!(exact_utf16.encode_utf16().count(), 200);
+    let empty_search = invoke(&mut ws, 4, "inf:tasks:search", json!([exact_utf16])).await;
+    assert_eq!(empty_search["ok"], true);
+    assert_eq!(empty_search["value"], json!([]));
+
+    let found = invoke(&mut ws, 5, "inf:tasks:search", json!(["inspect"])).await;
+    assert_eq!(found["value"].as_array().unwrap().len(), 1);
+    assert_eq!(found["value"][0]["id"], photo_task_id);
+
+    let detail = invoke(&mut ws, 6, "inf:tasks:detail", json!([photo_task_id])).await;
+    assert_eq!(detail["ok"], true);
+    assert!(
+        !detail["value"]["goal"]
+            .as_str()
+            .unwrap()
+            .contains("phone/photos")
+    );
+
+    let crew = invoke(&mut ws, 7, "inf:tasks:crewmate", json!([photo_task_id])).await;
+    assert_eq!(crew["ok"], true);
+    assert_eq!(crew["value"]["taskId"], photo_task_id);
+    assert!(crew["value"]["lines"].is_array());
+
+    let live = invoke(
+        &mut ws,
+        8,
+        "inf:tasks:crewmate:live",
+        json!([photo_task_id]),
+    )
+    .await;
+    assert_eq!(live["ok"], true);
+    assert!(live["value"]["text"].is_string());
+
+    assert_eq!(
+        invoke(
+            &mut ws,
+            9,
+            "inf:task:steer",
+            json!([photo_task_id, "hurry"])
+        )
+        .await["ok"],
+        false
+    );
+    assert_eq!(
+        invoke(&mut ws, 10, "inf:task:interrupt", json!([photo_task_id])).await["ok"],
+        false
+    );
+    let lit_id = lit_task["id"].as_str().unwrap().to_owned();
+    let finish_id = lit_id.clone();
+    home.service.run_with_service(move |coordinator, _| {
+        orbist_engine::work::finish_task(
+            coordinator,
+            &orbist_domain::tasks::TaskId(finish_id),
+            None,
+        )
+        .unwrap();
+    });
+    let landed_detail = invoke(&mut ws, 13, "inf:tasks:detail", json!([lit_id])).await;
+    assert_eq!(landed_detail["value"]["status"], "done");
+    assert_eq!(landed_detail["value"]["moves"]["start-task"]["ok"], false);
+    assert_eq!(
+        landed_detail["value"]["moves"]["continue-task"]["ok"],
+        false
+    );
+    assert_eq!(landed_detail["value"]["flags"]["ready"], false);
+    for move_name in ["continue-task", "start-task", "start-again", "bad-move"] {
+        assert_eq!(
+            invoke(&mut ws, 14, "inf:task:run", json!([lit_id, move_name])).await["ok"],
+            false,
+            "landed task must refuse {move_name}"
+        );
+    }
+
+    assert_eq!(detail["value"]["moves"]["start-task"]["ok"], false);
+    assert_eq!(detail["value"]["moves"]["continue-task"]["ok"], true);
+    assert_eq!(detail["value"]["flags"]["ready"], true);
+    assert_eq!(
+        invoke(
+            &mut ws,
+            11,
+            "inf:task:run",
+            json!([photo_task_id, "continue-task"])
+        )
+        .await["ok"],
+        true
+    );
+    assert_eq!(
+        invoke(
+            &mut ws,
+            12,
+            "inf:task:run",
+            json!([photo_task_id, "bad-move"])
+        )
+        .await["ok"],
+        false
+    );
+
+    let active_home = Home::start(Some("read line\nexec /bin/sleep 30\n"));
+    let mut active_ws = Handset::new().native(&active_home).await;
+    assert_eq!(
+        invoke(
+            &mut active_ws,
+            1,
+            "inf:converse",
+            json!([{"text":"running work","images":[],"key":"run-1"}])
+        )
+        .await["value"]["ok"],
+        true
+    );
+    let active_id = {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let tasks = board(&mut active_ws).await;
+            if let Some(t) = tasks.iter().find(|t| t["activity"] == "running") {
+                break t["id"].as_str().unwrap().to_owned();
+            }
+            assert!(Instant::now() < deadline, "{tasks:?}");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    let active_detail = invoke(&mut active_ws, 2, "inf:tasks:detail", json!([active_id])).await;
+    assert_eq!(active_detail["value"]["status"], "active");
+    assert_eq!(active_detail["value"]["activity"], "running");
+    assert!(
+        active_detail["value"]["startedAt"]
+            .as_u64()
+            .is_some_and(|s| s > 0)
+    );
+    let active_live = invoke(
+        &mut active_ws,
+        3,
+        "inf:tasks:crewmate:live",
+        json!([active_id]),
+    )
+    .await;
+    assert!(
+        active_live["value"]["since"]
+            .as_u64()
+            .is_some_and(|s| s > 0)
+    );
+    assert_eq!(
+        invoke(
+            &mut active_ws,
+            4,
+            "inf:task:run",
+            json!([active_id, "continue-task"])
+        )
+        .await["ok"],
+        false
+    );
+    assert_eq!(
+        invoke(
+            &mut active_ws,
+            5,
+            "inf:task:steer",
+            json!([active_id, "focus"])
+        )
+        .await["value"]["ok"],
+        true
+    );
+    assert_eq!(
+        invoke(&mut active_ws, 6, "inf:task:interrupt", json!([active_id])).await["value"]["ok"],
+        true
+    );
+    let stopped_task = {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let tasks = board(&mut active_ws).await;
+            if let Some(t) = tasks
+                .iter()
+                .find(|t| t["id"] == active_id && t["activity"] == "interrupted")
+            {
+                break t.clone();
+            }
+            assert!(Instant::now() < deadline, "{tasks:?}");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    assert_eq!(stopped_task["moves"]["continue-task"]["ok"], true);
+    assert_eq!(stopped_task["moves"]["start-task"]["ok"], false);
+    assert_eq!(stopped_task["flags"]["ready"], true);
+    assert_eq!(
+        invoke(
+            &mut active_ws,
+            7,
+            "inf:task:steer",
+            json!([active_id, "too late"])
+        )
+        .await["ok"],
+        false
+    );
+    assert_eq!(
+        invoke(&mut active_ws, 8, "inf:task:interrupt", json!([active_id])).await["ok"],
+        false
+    );
+    assert_eq!(
+        invoke(
+            &mut active_ws,
+            9,
+            "inf:task:run",
+            json!([active_id, "start-task"])
+        )
+        .await["value"]["ok"],
+        true
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn approvals_are_refused_and_asking_task_rejects_working_only_steer() -> anyhow::Result<()> {
+    let home = Home::start(Some("read line\nexec /bin/sleep 30\n"));
+    let mut ws = Handset::new().native(&home).await;
+    assert_eq!(
+        invoke(
+            &mut ws,
+            1,
+            "inf:converse",
+            json!([{"text":"needs approval","images":[],"key":"appr-1"}])
+        )
+        .await["value"]["ok"],
+        true
+    );
+    let task_id = {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let tasks = board(&mut ws).await;
+            if let Some(t) = tasks.iter().find(|t| t["activity"] == "running") {
+                break t["id"].as_str().unwrap().to_owned();
+            }
+            assert!(Instant::now() < deadline, "{tasks:?}");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    let approval_task = task_id.clone();
+    home.service.run_with_service(move |coordinator, _| {
+        let ask = orbist_engine::execution::Ask {
+            tool: "request_approval".to_owned(),
+            detail: "Run rm -rf".to_owned(),
+        };
+        orbist_engine::desktop::request_approval(coordinator, &approval_task, &ask).unwrap();
+    });
+
+    let cards = invoke(&mut ws, 2, "inf:cards:list", json!([])).await["value"]
+        .as_array()
+        .cloned()
+        .unwrap();
+    let card_id = cards
+        .iter()
+        .find(|c| c["taskId"] == task_id && c["title"] == "Approval")
+        .expect("approval card")["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    assert_eq!(
+        invoke(&mut ws, 3, "inf:cards:reply", json!([card_id, "approve"])).await["ok"],
+        false
+    );
+    assert_eq!(
+        invoke(&mut ws, 4, "inf:cards:act", json!([card_id, "approve"])).await["ok"],
+        false
+    );
+    assert_eq!(
+        invoke(&mut ws, 5, "inf:task:steer", json!([task_id, "proceed"])).await["ok"],
+        false
+    );
+    assert_eq!(
+        invoke(&mut ws, 6, "inf:task:interrupt", json!([task_id])).await["ok"],
+        false
+    );
+    assert_eq!(
+        invoke(
+            &mut ws,
+            7,
+            "inf:task:run",
+            json!([task_id, "continue-task"])
+        )
+        .await["ok"],
+        false
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn thread_paging_handles_tied_timestamps_and_double_before() -> anyhow::Result<()> {
+    let home = Home::start(None);
+    home.service
+        .run_with_service(|coordinator, _| {
+            for idx in ["tie-1", "tie-2", "tie-3"] {
+                orbist_engine::work::submit_at(
+                    coordinator,
+                    "local",
+                    &orbist_protocol::Command::Ask {
+                        request: orbist_protocol::RequestId(idx.to_owned()),
+                        target: NavigationTarget::Global,
+                        capture: orbist_protocol::Capture::Typed(idx.to_owned()),
+                    },
+                    Some(1_700_000_000_000),
+                )
+                .unwrap();
+            }
+        })
+        .unwrap();
+
+    let mut ws = Handset::new().native(&home).await;
+    let p1 = invoke(&mut ws, 1, "inf:conversation:thread", json!([{"limit":1}])).await;
+    assert_eq!(p1["value"]["more"], true);
+    let r1 = &p1["value"]["rounds"][0];
+    let id1 = r1["id"].as_str().unwrap().to_owned();
+    let at1 = r1["at"].as_f64().unwrap();
+
+    let p2 = invoke(
+        &mut ws,
+        2,
+        "inf:conversation:thread",
+        json!([{"limit":1,"before":{"at":at1,"id":id1}}]),
+    )
+    .await;
+    assert_eq!(p2["value"]["more"], true);
+    let r2 = &p2["value"]["rounds"][0];
+    let id2 = r2["id"].as_str().unwrap().to_owned();
+    assert!(id1 > id2);
+
+    let p3 = invoke(
+        &mut ws,
+        3,
+        "inf:conversation:thread",
+        json!([{"limit":5,"before":{"at":at1,"id":id2}}]),
+    )
+    .await;
+    assert_eq!(p3["value"]["more"], false);
+    let r3 = p3["value"]["rounds"].as_array().unwrap();
+    assert_eq!(r3.len(), 1);
+    let id3 = r3[0]["id"].as_str().unwrap().to_owned();
+    assert!(id2 > id3);
+    Ok(())
+}
+
+#[tokio::test]
+async fn stale_project_warm_up_reads_fail_closed_and_reject_malformed_types() -> anyhow::Result<()>
+{
+    let home = Home::start(Some("read line\nexec /bin/sleep 30\n"));
+    let mut ws = Handset::new().native(&home).await;
+    assert_eq!(
+        invoke(
+            &mut ws,
+            1,
+            "inf:converse",
+            json!([{"text":"active global work","images":[],"key":"g-1"}])
+        )
+        .await["value"]["ok"],
+        true
+    );
+
+    let turn = invoke(
+        &mut ws,
+        2,
+        "inf:conversation:last-turn",
+        json!([{"projectId":"project/999"}]),
+    )
+    .await;
+    assert_eq!(turn["ok"], true);
+    assert!(turn["value"].is_null());
+
+    let state = invoke(
+        &mut ws,
+        3,
+        "inf:conversation:state",
+        json!([{"projectId":"project/999"}]),
+    )
+    .await;
+    assert_eq!(state["ok"], true);
+    assert_eq!(state["value"], json!({"busy": false}));
+
+    let thread = invoke(
+        &mut ws,
+        4,
+        "inf:conversation:thread",
+        json!([{"projectId":"project/999","limit":10}]),
+    )
+    .await;
+    assert_eq!(thread["ok"], false);
+
+    let ask = invoke(
+        &mut ws,
+        5,
+        "inf:converse",
+        json!([{"text":"should fail","focusedProjectId":"project/999","key":"g-2"}]),
+    )
+    .await;
+    assert_eq!(ask["ok"], false);
+
+    for (idx, bad) in [json!(7), json!(""), Value::Null, json!(["project/1"])]
+        .into_iter()
+        .enumerate()
+    {
+        let base = (idx as u64 + 1) * 10;
+        assert_eq!(
+            invoke(
+                &mut ws,
+                base,
+                "inf:conversation:last-turn",
+                json!([{"projectId":bad}])
+            )
+            .await["ok"],
+            false
+        );
+        assert_eq!(
+            invoke(
+                &mut ws,
+                base + 1,
+                "inf:conversation:state",
+                json!([{"projectId":bad}])
+            )
+            .await["ok"],
+            false
+        );
+        assert_eq!(
+            invoke(
+                &mut ws,
+                base + 2,
+                "inf:conversation:thread",
+                json!([{"projectId":bad,"limit":5}])
+            )
+            .await["ok"],
+            false
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn new_grant_for_same_phone_does_not_inherit_old_request_keys() -> anyhow::Result<()> {
+    let home = Home::start(None);
+    let handset = Handset::new();
+    let mut ws1 = handset.native(&home).await;
+    assert_eq!(
+        invoke(
+            &mut ws1,
+            1,
+            "inf:converse",
+            json!([{"text":"first pairing ask","images":[],"key":"same-key"}])
+        )
+        .await["value"]["ok"],
+        true
+    );
+    drop(ws1);
+
+    let pin = orbist_mobile::tls::pin(&handset.certificate)?;
+    assert_eq!(
+        home.local(LocalRequest::RemovePhone { device: pin }).await,
+        LocalReply::Done
+    );
+
+    let mut ws2 = handset.native(&home).await;
+    let second = invoke(
+        &mut ws2,
+        2,
+        "inf:converse",
+        json!([{"text":"second pairing ask","images":[],"key":"same-key"}]),
+    )
+    .await;
+    assert_eq!(second["value"]["ok"], true);
+    let tasks = board(&mut ws2).await;
+    assert_eq!(tasks.len(), 2);
+    Ok(())
+}
+
+#[tokio::test]
+async fn legacy_no_date_round_keeps_stable_order_after_starting() -> anyhow::Result<()> {
+    let home = Home::start(Some("read line\nexec /bin/sleep 30\n"));
+    home.service
+        .run_with_service(move |home, _| {
+            for idx in ["legacy-1", "legacy-2"] {
+                orbist_engine::work::submit(
+                    home,
+                    "local",
+                    &orbist_protocol::Command::Ask {
+                        request: orbist_protocol::RequestId(idx.to_owned()),
+                        target: NavigationTarget::Global,
+                        capture: orbist_protocol::Capture::Typed(idx.to_owned()),
+                    },
+                )
+                .unwrap();
+            }
+        })
+        .unwrap();
+
+    let mut ws = Handset::new().native(&home).await;
+    let p1 = invoke(&mut ws, 1, "inf:conversation:thread", json!([{"limit":1}])).await;
+    let r1 = &p1["value"]["rounds"][0];
+    let id1 = r1["id"].as_str().unwrap().to_owned();
+    assert_eq!(r1["at"], 0);
+
+    let start_id = "t1".to_owned();
+    assert_ne!(start_id, id1);
+    home.service
+        .run_with_service(move |home, _| {
+            orbist_engine::desktop::queue_run(home, &start_id).unwrap();
+        })
+        .unwrap();
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let tasks = board(&mut ws).await;
+        if tasks
+            .iter()
+            .any(|t| t["id"] == "t1" && t["startedAt"].as_u64().is_some_and(|s| s > 0))
+        {
+            break;
+        }
+        assert!(Instant::now() < deadline, "{tasks:?}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    let p2 = invoke(
+        &mut ws,
+        2,
+        "inf:conversation:thread",
+        json!([{"limit":1,"before":{"at":0,"id":id1}}]),
+    )
+    .await;
+    let r2 = p2["value"]["rounds"].as_array().unwrap();
+    assert_eq!(r2.len(), 1);
+    assert_ne!(r2[0]["id"], id1);
+    assert_eq!(r2[0]["at"], 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn multiline_text_and_literal_marker_with_photos_preserved_and_paths_hidden()
+-> anyhow::Result<()> {
+    let home = Home::start(None);
+    let mut ws = Handset::new().native(&home).await;
+    let jpeg = STANDARD.encode([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+    let text = "line one\nline two\n\nPhotos from the phone:\nnot a path";
+    assert_eq!(
+        invoke(
+            &mut ws,
+            1,
+            "inf:converse",
+            json!([{"text":text,"images":[{"mimeType":"image/jpeg","data":jpeg,"name":"p.jpg"}],"key":"multi-1"}])
+        )
+        .await["value"]["ok"],
+        true
+    );
+
+    let thread = invoke(&mut ws, 2, "inf:conversation:thread", json!([{"limit":5}])).await;
+    let you_thread = thread["value"]["rounds"][0]["you"].as_str().unwrap();
+    assert_eq!(you_thread, text);
+    assert!(!you_thread.contains("phone/photos"));
+
+    let last = invoke(&mut ws, 3, "inf:conversation:last-turn", json!([])).await;
+    let you_last = last["value"]["you"].as_str().unwrap();
+    assert_eq!(you_last, text);
+    assert!(!you_last.contains("phone/photos"));
+
+    let tasks = board(&mut ws).await;
+    assert_eq!(tasks[0]["goal"], text);
+    assert!(!tasks[0]["title"].as_str().unwrap().contains("phone/photos"));
+
+    let id = tasks[0]["id"].as_str().unwrap().to_owned();
+    home.service
+        .run_with_service(move |home, _| {
+            orbist_engine::desktop::record_turn(
+                home,
+                &id,
+                &orbist_engine::desktop::Turn {
+                    message: "checked".into(),
+                    tokens: 0,
+                    calls: vec![],
+                },
+            )
+            .unwrap();
+        })
+        .unwrap();
+    let detail = invoke(&mut ws, 4, "inf:tasks:detail", json!([tasks[0]["id"]])).await;
+    assert_eq!(detail["value"]["activityLog"][0]["at"], 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn nonconversation_change_does_not_emit_firstmate_reply() -> anyhow::Result<()> {
+    let home = Home::start(None);
+    let mut ws = Handset::new().native(&home).await;
+    let project_dir = home.folder.path().join("garden");
+    fs::create_dir_all(&project_dir)?;
+    assert_eq!(
+        home.local(LocalRequest::AddProject {
+            folder: project_dir.to_string_lossy().into_owned(),
+            goal: "Grow".into(),
+        })
+        .await,
+        LocalReply::Done
+    );
+
+    let mut saw_board = false;
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline {
+        let Ok(Some(Ok(tokio_tungstenite::tungstenite::Message::Text(text)))) =
+            tokio::time::timeout(
+                Duration::from_millis(300),
+                futures_util::StreamExt::next(&mut ws),
+            )
+            .await
+        else {
+            if saw_board {
+                break;
+            }
+            continue;
+        };
+        let frame: Value = serde_json::from_str(&text)?;
+        if frame["t"] == "push" && frame["channel"] == "inf:tasks" {
+            saw_board = true;
+        }
+        assert_ne!(
+            frame["payload"]["type"], "firstmate_reply",
+            "unexpected firstmate_reply on nonconversation change: {frame}"
+        );
+    }
+    assert!(saw_board);
+    Ok(())
+}
+async fn closing_code(ws: &mut Socket, wait: Duration) -> anyhow::Result<Option<u16>> {
+    let deadline = tokio::time::Instant::now() + wait;
+    loop {
+        let Ok(next) = tokio::time::timeout_at(deadline, futures_util::StreamExt::next(ws)).await
+        else {
+            return Ok(None);
+        };
+        match next {
+            None | Some(Err(_)) => return Ok(None),
+            Some(Ok(tokio_tungstenite::tungstenite::Message::Close(close))) => {
+                return Ok(Some(close.map_or(1005, |close| u16::from(close.code))));
+            }
+            Some(Ok(frame)) if frame.is_text() => {
+                let frame: Value = serde_json::from_str(frame.to_text()?)?;
+                anyhow::ensure!(
+                    frame["t"] != "unpaired",
+                    "an unavailable home sent unpaired"
+                );
+            }
+            Some(Ok(_)) => {}
+        }
+    }
+}
+
+#[allow(clippy::too_many_lines)]
+#[tokio::test]
+async fn a_closed_job_queue_never_unpairs_an_open_phone_socket() -> anyhow::Result<()> {
+    let home = Home::start(None);
+    let (pin, code) = home.link().await;
+    let state = home.state();
+    let views = home
+        .service
+        .run_with_service(|_, service| service.views())
+        .ok_or_else(|| anyhow::anyhow!("no views"))?;
+    let whois: super::Whois = Arc::new(|_| Box::pin(async { None }));
+    let started = super::listen::start(
+        &state,
+        SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+        views,
+        whois,
+        None,
+    )
+    .await?;
+    assert!(started.pin == pin, "the listener serves another identity");
+    let address = started.address;
+    let mut jobs = started.jobs;
+    let Home {
+        folder: _folder,
+        service,
+        address: door,
+        ..
+    } = home;
+    let service = Arc::new(service);
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let forwarder = {
+        let service = Arc::clone(&service);
+        tokio::spawn(async move {
+            let forward = async {
+                while let Some(job) = jobs.recv().await {
+                    let service = Arc::clone(&service);
+                    tokio::task::spawn_blocking(move || service.run_with_service(job))
+                        .await
+                        .ok();
+                }
+            };
+            tokio::select! {
+                () = forward => {}
+                _ = stopped => {}
+            }
+        })
+    };
+    let phone = Handset::new();
+    let paired = phone.pair(address, &pin, &code).await?;
+    assert!(paired.starts_with("HTTP/1.1 201"), "pairing failed");
+    let device = tls::pin(&phone.certificate)?;
+    let grant = {
+        let device = device.clone();
+        service
+            .run(move |home| {
+                super::phone(home, &device)
+                    .ok()
+                    .flatten()
+                    .map(|known| known.grant)
+            })
+            .flatten()
+            .ok_or_else(|| anyhow::anyhow!("not paired"))?
+    };
+    let hello = json!({"t":"hello","as":"view","system":"android","protocolVersion":"16.0.0"});
+    let mut idle = phone.connect(address, &pin).await?;
+    assert_eq!(exchange(&mut idle, hello.clone()).await?["t"], "welcome");
+    let mut asking = phone.connect(address, &pin).await?;
+    assert_eq!(exchange(&mut asking, hello.clone()).await?["t"], "welcome");
+    stop.send(()).ok();
+    forwarder.await?;
+    futures_util::SinkExt::send(
+        &mut asking,
+        tokio_tungstenite::tungstenite::Message::text(
+            json!({"t":"invoke","id":1,"channel":"inf:tasks:board","args":[]}).to_string(),
+        ),
+    )
+    .await?;
+    assert_ne!(
+        closing_code(&mut asking, Duration::from_secs(5)).await?,
+        Some(4401)
+    );
+    assert_ne!(
+        closing_code(&mut idle, Duration::from_secs(5)).await?,
+        Some(4401)
+    );
+    let kept = {
+        let device = device.clone();
+        service
+            .run(move |home| {
+                super::phone(home, &device)
+                    .ok()
+                    .flatten()
+                    .map(|known| known.grant)
+            })
+            .flatten()
+    };
+    assert!(
+        kept.as_deref() == Some(grant.as_str()),
+        "the grant was lost while the job queue was closed"
+    );
+    let mut again = phone.connect(door, &pin).await?;
+    assert_eq!(exchange(&mut again, hello).await?["t"], "welcome");
+    assert_eq!(
+        call(&state, &LocalRequest::RemovePhone { device }).await?,
+        LocalReply::Done
+    );
+    assert_eq!(
+        closing_code(&mut again, Duration::from_secs(5)).await?,
+        Some(4401)
+    );
     Ok(())
 }
 

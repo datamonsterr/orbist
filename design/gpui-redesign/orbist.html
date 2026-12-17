@@ -595,7 +595,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         </div>
       </section>
       <section class="settings-section" id="phone" aria-labelledby="phone-title">
-        <header class="section-head row spread wrap"><h2 id="phone-title">Pair a phone</h2><span class="quiet small">iOS and Android · Interactive demo</span></header>
+        <header class="section-head row spread wrap"><h2 id="phone-title">Pair a phone</h2><span class="quiet small">iOS and Android · <a href="mobile.html">Open Mobile preview</a></span></header>
         <div class="device-layout">
           <div class="panel pad stack">
             <p class="eyebrow" id="phone-host"></p>
@@ -1380,7 +1380,12 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       <button class="button" id="google">Continue with Google <kbd>${keyPrefix}2</kbd></button>
       <div class="row spread wrap"><span class="quiet small">Preview only · No real sign-in</span>
         <button class="plain" data-action="close">Skip · Stay local <kbd>Esc</kbd></button></div>
+      <p class="muted small">Start with defaults or preview an import. Replace the paths before running. Local files may contain secrets or private instructions. Review before sharing.</p>
+      <div class="row wrap"><button class="button" id="preview-git">Copy Git preview</button>
+        <button class="button" id="preview-local">Copy local preview</button></div>
     </div>`, { label: "First run", kind: "signin", focus: "github" });
+    $("preview-git").onclick = () => navigator.clipboard.writeText("orbist --headless config migrate --source CHECKOUT_PATH --repo NEW_FOLDER --json");
+    $("preview-local").onclick = () => navigator.clipboard.writeText("orbist --headless config migrate --source HOME_PATH --repo NEW_FOLDER --local --json");
     for (const provider of ["GitHub", "Google"]) {
       $(provider.toLowerCase()).onclick = () => {
         cloud.account = provider;
@@ -1418,8 +1423,19 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     ].join("");
     return `<h3>Configuration</h3><div class="panel" id="home-configuration">
       ${setting("code", "Codex · " + status, "Desired 18 · Applied " + homeRevision, buttons)}
+      ${setting("code", "settings.model = gpt-5", ".orbist/config.toml:project.orbist · Studio · Codex", "")}
       ${setting("pulse", "Current project", "Managed accounts", '<button class="button" data-action="health" type="button">Check configuration</button>')}
     </div>`;
+  }
+  function reviewHome(button, revision) {
+    const panel = $("home-configuration");
+    const warning = revision === 17 ? "Restore the previous managed files. Git history stays unchanged." :
+      "Update managed files on this computer. Local edits block replacement.";
+    panel.querySelectorAll("button").forEach(item => item.hidden = true);
+    panel.insertAdjacentHTML("beforeend", setting("shield", button.textContent + " · Codex", warning,
+      `<button class="button" data-action="home-cancel">Cancel</button>
+       <button class="button" data-action="home-confirm" data-revision="${revision}">Confirm</button>`));
+    panel.querySelector('[data-action="home-cancel"]').focus();
   }
   function updateHome(revision) {
     homeRevision = revision;
@@ -1919,7 +1935,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     "unsent-copy": () => navigator.clipboard?.writeText(unsentWords),
     "unsent-discard": () => showService(""),
     close: () => overlay.close(), setup: openSetup, health: openHealth,
-    "home-repair": () => updateHome(18), "home-rollback": () => updateHome(17),
+    "home-repair": button => reviewHome(button, 18), "home-rollback": button => reviewHome(button, 17),
+    "home-cancel": () => openHealth(), "home-confirm": button => updateHome(Number(button.dataset.revision)),
     add: openAdd, board: openBoard, history: openHistory, settings: openSettings,
     devices: () => { const opener = inSettings ? previousSettingsFocus : returnFocus; showSettings(opener); focusAfterClose($("settings-title")); },
     switch: button => goToMate(button.dataset.id),

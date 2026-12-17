@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="task_control_drop_unsupported">이 컴퓨터는 작업 버리기를 지원하지 않습니다.</string>
+    <string name="task_control_action_unsupported">이 컴퓨터는 이 작업을 지원하지 않습니다.</string>
+    <string name="task_control_steer_inactive">선원에게 지시를 보내려면 작업을 계속하세요.</string>
+    <string name="task_control_steer_waiting">지시 보내기는 선원이 작업 중일 때만 사용할 수 있습니다.</string>
+    <string name="task_control_steer_starting">지시를 보내려면 선원이 실행될 때까지 기다리세요.</string>
+    <string name="task_control_steer_unavailable">지시 보내기는 선원이 작업 중일 때만 사용할 수 있습니다.</string>
+    <string name="task_control_read_only">이 휴대전화는 읽기 전용 권한이므로 변경 사항을 보낼 수 없습니다.</string>
+    <string name="task_control_steer_too_long">지시는 16,384바이트 이하여야 합니다.</string>
+    <string name="task_control_card_unavailable">이 카드는 더 이상 사용할 수 없습니다.</string>
+    <string name="task_control_task_removed">이 작업은 컴퓨터에서 제거되었습니다.</string>
+    <string name="task_control_continue_unavailable">지금은 이 작업을 계속할 수 없습니다.</string>
+</resources>

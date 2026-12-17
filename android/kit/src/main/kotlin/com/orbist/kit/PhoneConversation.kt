@@ -285,4 +285,32 @@ object PhoneConversation {
     fun waiting(cards: List<PhoneCard>, focus: String? = null, board: PhoneBoard? = null): List<PhoneCard> =
         cards.filter { (it.awaiting == null || it.sentBackAt != null) && it.value["ended"].isNull && !PhoneProjectFocus.holdsBack(it, focus, board) }
             .sortedByDescending { it.value["createdAt"].numeric ?: 0.0 }
+
+    /**
+     * Searches loaded rounds across visible words, non-withdrawn replies, cards and answers (case-insensitive, ignoring
+     * blank queries, excluding withdrawn reply text and hidden replaced text), counting each round at most once.
+     */
+    fun matches(round: PhoneConversationRound, query: String): Boolean {
+        val needle = query.trim().lowercase()
+        if (needle.isEmpty()) return true
+        if (round.shown.lowercase().contains(needle)) return true
+        if (round.files.any { it.shownName.lowercase().contains(needle) }) return true
+        round.reply?.let { reply ->
+            val visibleReply = if (reply.withdrawn == true) reply.shown else reply.whole
+            if (visibleReply.lowercase().contains(needle)) return true
+        }
+        round.card?.let { card ->
+            if (card.title.lowercase().contains(needle)) return true
+            if (card.taskKey?.lowercase()?.contains(needle) == true) return true
+        }
+        round.answer?.let { answer ->
+            if (answer.text.lowercase().contains(needle)) return true
+        }
+        return false
+    }
+
+    fun search(rounds: List<PhoneConversationRound>, query: String): List<PhoneConversationRound> {
+        if (query.isBlank()) return rounds
+        return rounds.filter { matches(it, query) }
+    }
 }

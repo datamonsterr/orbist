@@ -1,0 +1,9 @@
+"taskControlDropUnsupported" = "此电脑不支持放弃任务。";
+"taskControlSteerRequiresWorking" = "仅在船员工作时可用引导。";
+"taskControlStopRequiresWorking" = "仅在船员工作时可用停止。";
+"taskControlContinueUnavailable" = "目前无法继续此任务。";
+"taskControlMoveUnsupported" = "此主机不支持移动任务。";
+"taskControlPinUnsupported" = "此主机不支持置顶任务。";
+"taskControlShowCardUnavailable" = "请从主页显示此卡片。";
+"taskControlReadOnly" = "此连接已关闭更改权限。";
+"taskControlTaskRemoved" = "此任务已不在看板上。";

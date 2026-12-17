@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="task_control_drop_unsupported">Máy tính này không hỗ trợ hủy bỏ tác vụ.</string>
+    <string name="task_control_action_unsupported">Máy tính này không hỗ trợ thao tác này.</string>
+    <string name="task_control_steer_inactive">Tiếp tục tác vụ để điều hướng thủy thủ.</string>
+    <string name="task_control_steer_waiting">Điều hướng chỉ khả dụng khi thủy thủ đang làm việc.</string>
+    <string name="task_control_steer_starting">Hãy đợi thủy thủ bắt đầu chạy để điều hướng.</string>
+    <string name="task_control_steer_unavailable">Điều hướng chỉ khả dụng khi thủy thủ đang làm việc.</string>
+    <string name="task_control_read_only">Điện thoại này chỉ có quyền đọc và không thể gửi thay đổi.</string>
+    <string name="task_control_steer_too_long">Nội dung điều hướng phải từ 16.384 byte trở xuống.</string>
+    <string name="task_control_card_unavailable">Thẻ này không còn khả dụng.</string>
+    <string name="task_control_task_removed">Tác vụ này đã bị xóa trên máy tính.</string>
+    <string name="task_control_continue_unavailable">Hiện không thể tiếp tục tác vụ này.</string>
+</resources>

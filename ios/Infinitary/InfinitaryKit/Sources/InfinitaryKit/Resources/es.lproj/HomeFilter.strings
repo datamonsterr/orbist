@@ -1,0 +1,6 @@
+"phoneFilterPairedHome" = "Equipo emparejado";
+"phoneFilterAsksGoToGlobal" = "Los pedidos van a Global";
+"phoneFilterCapTasksAndQueue" = "Acciones de tarea y texto encolado";
+"phoneFilterCapTasksOnly" = "Acciones de tarea · texto encolado no admitido";
+"phoneFilterCapReadOnly" = "Solo lectura · acciones de tarea y texto encolado desactivados";
+"phoneFilterCapLegacy" = "Host heredado · acciones de tarea y texto encolado no admitidos";

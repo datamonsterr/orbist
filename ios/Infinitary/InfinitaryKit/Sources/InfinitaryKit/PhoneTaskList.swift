@@ -126,6 +126,18 @@ public struct PhoneTaskList: Sendable {
 
     public static let maxDepth = 3
 
+    public enum SearchInput: Equatable, Sendable {
+        case empty
+        case valid(String)
+        case tooLong
+    }
+
+    public static func searchInput(_ raw: String, limit: Int = PhoneWorkspaceContract.maxTaskSearchUnits) -> SearchInput {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return .empty }
+        return trimmed.utf16.count <= limit ? .valid(trimmed) : .tooLong
+    }
+
     public init(board raw: PhoneBoard?, cards: [PhoneCard], query: String = "", tag asked: String? = nil,
                 earlier: [PhoneTask] = [], project focus: String? = nil) {
         let board = raw?.presenting(cards)

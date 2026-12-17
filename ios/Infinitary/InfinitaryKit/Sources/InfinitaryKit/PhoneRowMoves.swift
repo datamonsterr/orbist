@@ -243,16 +243,26 @@ public enum PhoneRowMoves {
     }
 
     /// `home` is the group the row lists under, or would list under when it is pinned (`PhoneTaskList.Part.home(of:)`).
-    public static func rowControls(_ task: PhoneTask, home: PhoneTaskGroup?) -> Controls {
-        Controls(start: home == .backlog ? rowStart(task) : nil,
-                 pin: cardOnly(task) ? nil : task.pinnedAt == nil ? .pin : .unpin)
+    public static func rowControls(_ task: PhoneTask, home: PhoneTaskGroup?, coordinator: Bool = false) -> Controls {
+        var start = home == .backlog ? rowStart(task) : nil
+        if coordinator, home == .backlog {
+            let reason = start?.reason
+                ?? PhoneRecord.controlWord("taskControlMoveUnsupported", fallback: "This host doesn't support moving tasks.")
+            start = Start(label: start?.label ?? PhoneTaskRowWords.start, reason: reason)
+        }
+        return Controls(start: start,
+                        pin: cardOnly(task) ? nil : task.pinnedAt == nil ? .pin : .unpin)
+    }
+
+    public static func allowsCoordinatorRun(_ op: String) -> Bool {
+        op == "continue-task" || op == "start-again"
     }
 
     /// The long press, which stands in for resting the pointer on the Mac's row: the task board's menu for the row
     /// (`menu`), or Open record where the board has none, Done and Dropped among them, with every control the Tasks panel
     /// shows on that row (`rowControls`). The row's Start takes the board's Start now's place and runs as the row's does,
     /// at once and with no ask, and says so as the board's moves do; Pin or Unpin joins a menu that lacks it, before Drop task.
-    public static func longPress(_ task: PhoneTask, lane: Lane?, controls: Controls) -> [Item] {
+    public static func longPress(_ task: PhoneTask, lane: Lane?, controls: Controls, coordinator: Bool = false) -> [Item] {
         var items = lane.map { menu(task, lane: $0) } ?? []
         if items.isEmpty { items = [.entry(openEntry)] }
         // The board keeps its moves before the line above Drop task.
@@ -266,6 +276,36 @@ public enum PhoneRowMoves {
         if let pin = controls.pin, !items.contains(where: { $0.id == .pin }) {
             items.insert(.entry(pinEntry(pinned: pin == .unpin)), at: moves())
         }
-        return items
+        guard coordinator else { return items }
+        let dropReason = PhoneRecord.controlWord("taskControlDropUnsupported", fallback: "This host doesn't support dropping tasks.")
+        let pinReason = PhoneRecord.controlWord("taskControlPinUnsupported", fallback: "This host doesn't support pinning tasks.")
+        let moveReason = PhoneRecord.controlWord("taskControlMoveUnsupported", fallback: "This host doesn't support moving tasks.")
+        return items.map { item in
+            guard case .entry(let entry) = item else { return item }
+            switch entry.id {
+            case .open, .card:
+                return item
+            case .continue:
+                let eligible = task.status == "active"
+                    && task.activity == "interrupted"
+                    && task.moves?["continue-task"]?.ok == true
+                    && task.workPosture?.crashHeld != true
+                if eligible { return item }
+                return .entry(Entry(
+                    id: entry.id,
+                    label: entry.label,
+                    detail: PhoneRecord.controlWord("taskControlContinueUnavailable", fallback: "This task cannot continue right now."),
+                    disabled: true,
+                    danger: entry.danger,
+                    target: entry.target
+                ))
+            case .pin:
+                return .entry(Entry(id: entry.id, label: entry.label, detail: pinReason, disabled: true, danger: entry.danger, target: entry.target))
+            case .drop:
+                return .entry(Entry(id: entry.id, label: entry.label, detail: dropReason, disabled: true, danger: entry.danger, target: entry.target))
+            case .queue, .unqueue, .start, .rowStart:
+                return .entry(Entry(id: entry.id, label: entry.label, detail: moveReason, disabled: true, danger: entry.danger, target: entry.target))
+            }
+        }
     }
 }

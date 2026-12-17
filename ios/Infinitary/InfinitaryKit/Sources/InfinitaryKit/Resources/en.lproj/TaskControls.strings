@@ -1,0 +1,9 @@
+"taskControlDropUnsupported" = "This host doesn't support dropping tasks.";
+"taskControlSteerRequiresWorking" = "Steer is available only while the crewmate is working.";
+"taskControlStopRequiresWorking" = "Stop is available only while the crewmate is working.";
+"taskControlContinueUnavailable" = "This task cannot continue right now.";
+"taskControlMoveUnsupported" = "This host doesn't support moving tasks.";
+"taskControlPinUnsupported" = "This host doesn't support pinning tasks.";
+"taskControlShowCardUnavailable" = "Show this card from Home.";
+"taskControlReadOnly" = "Changes are off on this connection.";
+"taskControlTaskRemoved" = "This task is no longer on the board.";

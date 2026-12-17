@@ -73,6 +73,12 @@ After both jobs succeed, dry runs (`preview`) and signed tags (`release`) run in
 
 Once all builds and installer tests pass, each platform downloads its own unsigned binaries, restores executable permissions on Unix, signs when enabled and archives them. Linux smoke tests both archives on Debian 12 and Ubuntu 22.04. Only unsigned, non-preview tags skip these matrices for a source-only release. Packaging verifies the archives, [release notes](release.md), manifests and checksums before tag publication. Dry runs stop at the release artifact.
 
+### CI journeys
+
+The `journeys` job calls the [journeys workflow](../.github/workflows/journeys.yml), which has two jobs on GitHub-hosted `ubuntu-24.04`. It runs and is skipped together with macOS and Windows. `containers` builds the release binaries and makes the runner the container host by pointing SSH for `tophost` at localhost ([`ci-container-host`](../.agents/skills/multidevice-test/scripts/ci-container-host)). It serves the release to the containers as `file://` and runs [`ci-journeys`](../.agents/skills/multidevice-test/scripts/ci-journeys), which calls `run-round --tier containers --strict` with seed `20261215`, no Tailscale key and no provider credentials. `desktop-walk` renders the J12 states under xvfb with Mesa's software Vulkan driver and compares them with the stored fixtures in `crates/desktop/tests/fixtures/j12`: a fixture fails when more than 1% of its pixels differ by more than 24 in any channel. Both jobs upload their evidence when they fail.
+
+The container round covers J01, J01b and J02 to J10 over three coordinator rotations and takes about seven minutes after the build, so every PR runs the whole set. The job builds the binaries inside Debian 11, as the release does, so they run on the stock Debian 12 and Ubuntu 22.04 images in J01b. To run it locally, use `scripts/ci-journeys` from a checkout with release binaries, Docker and SSH access to the container host. To record new J12 fixtures after an intended UI change, download the `desktop-walk` artifact from the failing run into `crates/desktop/tests/fixtures/j12`, or run the test under the same driver with `ORBIST_UPDATE_J12=1`.
+
 ## Desktop
 
 `cargo run -p orbist-desktop` opens the native shell over fixture data.

@@ -171,6 +171,15 @@ impl Replica {
         Ok(self.store.records(scope)?)
     }
 
+    pub(crate) fn records_with_prefix(
+        &self,
+        scope: Scope,
+        prefix: &str,
+    ) -> Result<Vec<Record>, ReplicaError> {
+        orbist_trace::skip!("Read-only store prefix scan");
+        Ok(self.store.records_with_prefix(scope, prefix)?)
+    }
+
     pub fn submit(
         &mut self,
         changes: &[Change],

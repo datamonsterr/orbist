@@ -1,0 +1,9 @@
+"taskControlDropUnsupported" = "Este ordenador no admite descartar tareas.";
+"taskControlSteerRequiresWorking" = "Orientar solo está disponible mientras el tripulante trabaja.";
+"taskControlStopRequiresWorking" = "Detener solo está disponible mientras el tripulante trabaja.";
+"taskControlContinueUnavailable" = "Esta tarea no se puede continuar ahora mismo.";
+"taskControlMoveUnsupported" = "Este host no admite mover tareas.";
+"taskControlPinUnsupported" = "Este host no admite fijar tareas.";
+"taskControlShowCardUnavailable" = "Muestra esta tarjeta desde Inicio.";
+"taskControlReadOnly" = "Los cambios están desactivados en esta conexión.";
+"taskControlTaskRemoved" = "Esta tarea ya no está en el tablero.";

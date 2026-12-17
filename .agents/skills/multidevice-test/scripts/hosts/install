@@ -100,6 +100,22 @@ rm -f "$SRC"
     return {"ok": True, "host": host, "mode": "scp", "installed": installed}
 
 
+def _copy_release_into(cname: str, release_dir: Path) -> None:
+    """Copy a file:// release into a container on a docker host that shares this filesystem."""
+    quoted = shlex.quote(str(release_dir))
+    script = f"""
+set -euo pipefail
+docker exec {shlex.quote(cname)} mkdir -p {quoted}
+docker cp {quoted}/. {shlex.quote(cname)}:{quoted}
+docker exec {shlex.quote(cname)} chmod -R a+rX {quoted}
+"""
+    res = lib.ssh_run_root_script("tophost", script, timeout=120)
+    if res["exit_code"] != 0:
+        lib.fail_json(
+            f"Copying the file:// release into {cname} failed: {(res['stderr'] or res['stdout']).strip()}"
+        )
+
+
 def _manifest_install(
     host: str,
     manifest_url: str,
@@ -147,6 +163,8 @@ def _manifest_install(
             inner = f"ORBIST_MANIFEST_URL={shlex.quote(manifest_url)} sh -s -- {flags_str}"
             if lib.is_container(host):
                 cname = lib.container_name(host)
+                if manifest_url.startswith("file://"):
+                    _copy_release_into(cname, Path(manifest_url[len("file://"):]).parent)
                 remote = (
                     f"sudo -n docker exec -i -u {lib.TEST_USER} -e HOME=/home/{lib.TEST_USER} "
                     f"-e ORBIST_MANIFEST_URL={shlex.quote(manifest_url)} "

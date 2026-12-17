@@ -19,8 +19,9 @@ import Observation
     @ObservationIgnored private var cardTaskIDs: Set<String> = []
 
     /// `open` is the session's open stack, `cards` every card it holds, open or past.
-    func settle(board: PhoneBoard?, open: [PhoneCard], cards: [PhoneCard], saved: String?, letThrough: PhoneProjectFocus.LetThrough) {
-        let pills = board.map(PhoneProjectFocus.pills) ?? .none
+    func settle(board: PhoneBoard?, open: [PhoneCard], cards: [PhoneCard], saved: String?,
+                letThrough: PhoneProjectFocus.LetThrough, includeEmpty: Bool = false) {
+        let pills = board.map { PhoneProjectFocus.pills($0, includeEmpty: includeEmpty) } ?? .none
         projectPills = pills
         projectFilterShown = pills.shown
         let focus = PhoneProjectFocus.held(saved, pills: board == nil ? nil : pills)

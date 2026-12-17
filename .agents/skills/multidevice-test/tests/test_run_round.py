@@ -412,6 +412,50 @@ class RoundTests(unittest.TestCase):
         self.assertEqual(result2["journeys"][0]["status"], "infra_error")
         self.assertEqual(result2["journeys"][0]["steps"][-1]["step_id"], "teardown-netfault")
 
+    def test_j05_mock_half_runs_on_containers_once_with_strict_exit(self):
+        commands = {
+            "orbist": {"options": ["--snapshot"]},
+            "{headless} coordinator": {
+                "options": ["--node", "--name", "--state", "--bind", "--port", "--offer", "--pin"]
+            },
+            "{headless} worker": {
+                "options": ["--node", "--name", "--state", "--bind", "--port", "--pin", "--join", "--once"]
+            },
+            "{headless} remote-key": {"options": ["--state"]},
+        }
+        client = mock.Mock()
+        client.init.return_value = {
+            "hosts": [
+                {"name": "c1", "lan_ip": "172.18.0.2"},
+                {"name": "c2", "lan_ip": "172.18.0.3"},
+                {"name": "c3", "lan_ip": "172.18.0.4"},
+            ]
+        }
+        client.install.return_value = {"installed": ["orbist"]}
+        client.serve_release.return_value = {"manifest_url": "file:///release/update-manifest.json"}
+        client.collect_logs.return_value = {"exit_code": 0, "ok": True}
+
+        def exec_ok(host, argv, timeout=None):
+            joined = " ".join(argv)
+            if "remote-key" in joined:
+                return {"exit_code": 0, "stdout": "A" * 40 + "\n", "stderr": ""}
+            if "python3 -c" in joined:
+                return {
+                    "exit_code": 0,
+                    "stdout": "__MDT_BG_PID__=101\noffer c3 tok_1\nlistening 172.18.0.2:14000\n",
+                    "stderr": "",
+                }
+            return {"exit_code": 0, "stdout": "enrolled\n", "stderr": ""}
+
+        client.exec.side_effect = exec_ok
+        result, _ = self.run_round(
+            client, commands, "--only", "J05", "--rotations", "1", "--strict", expected_exit=0
+        )
+        journey, = result["journeys"]
+        self.assertEqual((journey["id"], journey["status"], journey["coordinator"]), ("J05", "pass", "c1"))
+        self.assertNotIn("real-sso-and-cli-login", [s["step_id"] for s in journey["steps"]])
+        self.assertEqual(result["overall_result"], "pass")
+
     def test_j08_and_j09_start_standby_and_witness_before_coordinator(self):
         root = Path(__file__).resolve().parents[1]
         j08 = json.loads((root / "journeys/J08-coordinator-failover.json").read_text(encoding="utf-8"))

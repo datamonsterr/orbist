@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="task_control_drop_unsupported">此电脑不支持放弃任务。</string>
+    <string name="task_control_action_unsupported">此电脑不支持此操作。</string>
+    <string name="task_control_steer_inactive">继续任务以引导船员。</string>
+    <string name="task_control_steer_waiting">仅在船员工作时可用引导。</string>
+    <string name="task_control_steer_starting">请等待船员开始运行后再引导。</string>
+    <string name="task_control_steer_unavailable">仅在船员工作时可用引导。</string>
+    <string name="task_control_read_only">此手机只有读取权限，无法发送更改。</string>
+    <string name="task_control_steer_too_long">引导内容不得超过 16,384 字节。</string>
+    <string name="task_control_card_unavailable">此卡片已不再可用。</string>
+    <string name="task_control_task_removed">此任务已在电脑上移除。</string>
+    <string name="task_control_continue_unavailable">目前无法继续此任务。</string>
+</resources>

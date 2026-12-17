@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mobile — Task Record, Actions &amp; Accessibility</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+  @font-face{font-family:"Space Grotesk";src:url("../../../android/app/src/main/res/font/space_grotesk.ttf") format("truetype");font-weight:300 700;font-display:swap}
+  @font-face{font-family:"JetBrains Mono";src:url("../../../android/app/src/main/res/font/jetbrains_mono.ttf") format("truetype");font-weight:400 600;font-display:swap}
+  *{box-sizing:border-box}
+  x-dc{display:block}
+  helmet{display:none}
+  body{margin:0;background:#05070d;color:#e9eef8;font:14px/1.45 "Space Grotesk",system-ui,sans-serif}
+  .board{width:1280px;min-height:1380px;padding:40px 44px;background:#05070d}
+  .board-head{display:flex;align-items:baseline;justify-content:space-between;margin-bottom:28px;border-bottom:1px solid rgba(150,180,255,.16);padding-bottom:14px;gap:24px}
+  .board-head h1{margin:0;font:400 26px/1.2 "Space Grotesk",system-ui,sans-serif;letter-spacing:-.02em}
+  .board-head p{margin:4px 0 0;color:#98a4bd;font-size:13px}
+  .board-head code{font:400 11.5px "JetBrains Mono",ui-monospace,monospace;color:#7fdcff;white-space:nowrap}
+  .grid{display:flex;gap:32px;align-items:flex-start;flex-wrap:wrap}
+  .frame-col{display:flex;flex-direction:column;gap:10px}
+  .frame-label{font:500 11px/1.3 "JetBrains Mono",ui-monospace,monospace;letter-spacing:.08em;text-transform:uppercase;color:#7a86a0;max-width:360px}
+  .phone{
+    --bg:#05070d;--panel:#0a0e18;--surface:#0f1424;--raised:#161c30;
+    --ink:#e9eef8;--sec:#98a4bd;--muted:#7a86a0;
+    --line:rgba(150,180,255,.2);--line-s:rgba(150,180,255,.28);
+    --accent:#7fdcff;--accent-dim:rgba(127,220,255,.14);--on-accent:#05070d;
+    --warn:#ffa257;--warn-dim:rgba(255,162,87,.14);
+    --danger:#ff6b52;--danger-dim:rgba(255,107,82,.14);
+    width:360px;height:780px;background:var(--bg);color:var(--ink);
+    border:1px solid var(--line-s);border-radius:30px;overflow:hidden;
+    display:flex;flex-direction:column;box-shadow:0 24px 48px -24px rgba(0,0,0,.65)
+  }
+  .phone.light{
+    --bg:#eef1f7;--panel:#f7f9fc;--surface:#ffffff;--raised:#e7ecf5;
+    --ink:#151b2b;--sec:#4d5a75;--muted:#6c7891;
+    --line:rgba(30,50,90,.18);--line-s:rgba(30,50,90,.28);
+    --accent:#0e8fd0;--accent-dim:rgba(14,143,208,.12);--on-accent:#ffffff;
+    --warn:#d97a1f;--warn-dim:rgba(217,122,31,.12);
+    --danger:#cf4a2e;--danger-dim:rgba(207,74,46,.12);
+    box-shadow:0 18px 36px -18px rgba(20,30,60,.25)
+  }
+  .phone.landscape{width:640px;height:360px;border-radius:24px}
+  .nav-bar{min-height:48px;padding:6px 14px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--line);flex:0 0 auto}
+  .back-btn{min-height:44px;display:inline-flex;align-items:center;gap:6px;color:var(--accent);font:500 14px "Space Grotesk",system-ui,sans-serif}
+  .scroll{flex:1;padding:14px 16px;display:flex;flex-direction:column;gap:12px;overflow:hidden;min-height:0}
+  .head-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .state-pill{padding:3px 10px;border-radius:999px;font:500 12px "Space Grotesk",system-ui,sans-serif;display:inline-flex;align-items:center;gap:6px;background:var(--warn-dim);color:var(--warn)}
+  .state-pill.accent{background:var(--accent-dim);color:var(--accent)}
+  .state-pill.muted{background:var(--raised);color:var(--sec)}
+  .task-key{font:400 12px "JetBrains Mono",ui-monospace,monospace;color:var(--muted)}
+  .task-title{margin:0;font:600 20px/1.25 "Space Grotesk",system-ui,sans-serif;letter-spacing:-.01em}
+  .tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);overflow-x:auto;flex:0 0 auto}
+  .tab{min-width:44px;min-height:44px;padding:0 10px;display:inline-flex;align-items:center;justify-content:center;font:500 13px "Space Grotesk",system-ui,sans-serif;color:var(--sec);border-bottom:2px solid transparent;white-space:nowrap;flex:0 0 auto}
+  .tab.active{color:var(--ink);border-bottom-color:var(--accent)}
+  .tabpanel{display:flex;flex-direction:column;gap:12px}
+  .update-card{padding:12px;border-radius:14px;border:1px solid var(--line);background:var(--surface);display:flex;flex-direction:column;gap:6px}
+  .eyebrow{font:500 10.5px "JetBrains Mono",ui-monospace,monospace;letter-spacing:.09em;text-transform:uppercase;color:var(--muted)}
+  .fact-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .fact{padding:10px;border-radius:12px;border:1px solid var(--line);background:var(--panel)}
+  .fact small{display:block;font:400 11px "JetBrains Mono",ui-monospace,monospace;color:var(--muted)}
+  .fact strong{display:block;font:500 14px "Space Grotesk",system-ui,sans-serif;margin-top:2px}
+  .log-line{font:400 12.5px/1.5 "JetBrains Mono",ui-monospace,monospace;color:var(--sec)}
+  .foot{padding:12px 14px 16px;background:var(--panel);border-top:1px solid var(--line);display:flex;flex-direction:column;gap:10px;flex:0 0 auto}
+  .action-row{display:flex;gap:8px;justify-content:space-between;flex-wrap:wrap}
+  .btn{min-height:44px;padding:0 14px;border-radius:10px;border:1px solid var(--line);background:var(--surface);color:var(--ink);font:500 13.5px "Space Grotesk",system-ui,sans-serif;display:inline-flex;align-items:center;justify-content:center}
+  .btn.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+  .btn.danger{border-color:var(--danger);color:var(--danger);background:var(--danger-dim)}
+  .btn.disabled{opacity:.48;color:var(--muted);border-style:dashed}
+  .steer-box{min-height:52px;border-radius:26px;border:1px solid var(--line-s);background:var(--surface);padding:4px 4px 4px 14px;display:flex;align-items:center;justify-content:space-between;gap:8px}
+  .send-circle{width:44px;height:44px;border-radius:50%;background:var(--accent);color:var(--on-accent);display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto}
+  .reason{font:400 12px/1.4 "Space Grotesk",system-ui,sans-serif;color:var(--warn)}
+  .hint{font:400 11.5px/1.35 "JetBrains Mono",ui-monospace,monospace;color:var(--muted)}
+  .large .task-title{font-size:23px;line-height:1.26}
+  .large .tabs{gap:2px}
+  .large .tab{min-width:44px;min-height:48px;padding:0 5px;font-size:13.5px}
+  .large .btn{min-height:48px;font-size:16px;padding:8px 16px;white-space:normal;text-align:center}
+  .large .update-card{font-size:16.5px;line-height:1.45}
+  .kb{height:108px;background:var(--panel);border-top:1px solid var(--line);padding:8px 14px;display:flex;flex-direction:column;justify-content:space-between;flex:0 0 auto}
+  .kb-row{display:flex;gap:6px;justify-content:center}
+  .key{flex:1;max-width:44px;height:28px;border-radius:6px;background:var(--raised);border:1px solid var(--line);display:flex;align-items:center;justify-content:center;font:400 12px "Space Grotesk",system-ui,sans-serif;color:var(--sec)}
+</style>
+</helmet>
+<body>
+<main class="board">
+  <header class="board-head">
+    <div>
+      <h1>Mobile — Task Record, Actions &amp; Accessibility</h1>
+      <p>Allowlist-gated actions (Drop task disabled with reason), text-only Steer (never overwrites note), accessible tablist/tabpanel, preserved tabs at 1.35× large text, and 640×360 landscape.</p>
+    </div>
+    <code>Allowlist · Text-only Steer · Tablist A11y · 640×360</code>
+  </header>
+
+  <div class="grid">
+    <!-- Frame 1: Crewmate tab with text-only Steer & Stop -->
+    <div class="frame-col">
+      <span class="frame-label">1 · 360dp Dark · Crewmate (Text-only Steer &amp; Stop)</span>
+      <section class="phone" aria-label="Task record crewmate tab">
+        <div class="nav-bar"><span class="back-btn">‹ Tasks</span><span class="task-key">Moonrise</span></div>
+        <div class="scroll">
+          <div>
+            <div class="head-row">
+              <span class="state-pill"><span style="width:6px;height:6px;border-radius:50%;background:currentColor"></span>Working</span>
+              <span class="task-key">ORB-24</span>
+              <span class="task-key">· Claude</span>
+            </div>
+            <h2 class="task-title">Garden club hero photo &amp; contrast pass</h2>
+          </div>
+          <div class="tabs" role="tablist" aria-label="Task sections">
+            <span class="tab" role="tab" aria-selected="false">Info</span>
+            <span class="tab" role="tab" aria-selected="false">Timeline</span>
+            <span class="tab" role="tab" aria-selected="false">Files</span>
+            <span class="tab" role="tab" aria-selected="false">Cards 2</span>
+            <span class="tab active" role="tab" aria-selected="true">Crewmate</span>
+          </div>
+          <div class="tabpanel" role="tabpanel" aria-label="Crewmate">
+            <div class="update-card">
+              <span class="eyebrow">Running on Northstar</span>
+              <div class="log-line">14:30  Verified light palette contrast on headers</div>
+              <div class="log-line">14:31  Prepared sunflower &amp; vegetable bed options</div>
+            </div>
+          </div>
+        </div>
+        <div class="foot">
+          <div class="action-row" style="align-items:center">
+            <span style="font-size:12.5px;color:var(--sec)">Crewmate is working</span>
+            <span class="btn danger">Stop</span>
+          </div>
+          <div class="steer-box">
+            <span style="font-size:13.5px;color:var(--ink)">Keep caption under 2 lines</span>
+            <span class="send-circle" aria-label="Send steer">↑</span>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- Frame 2: Info tab (Star chart SC-12 note only) with Continue & disabled Drop task -->
+    <div class="frame-col">
+      <span class="frame-label">2 · 360dp Light · Info (SC-12 Note · Drop Disabled)</span>
+      <section class="phone light" aria-label="Task record info tab">
+        <div class="nav-bar"><span class="back-btn">‹ Tasks</span><span class="task-key">Star chart</span></div>
+        <div class="scroll">
+          <div>
+            <div class="head-row">
+              <span class="state-pill muted">Stopped</span>
+              <span class="task-key">SC-12</span>
+              <span class="task-key">· Codex</span>
+            </div>
+            <h2 class="task-title">Export constellation SVG labels</h2>
+          </div>
+          <div class="tabs" role="tablist" aria-label="Task sections">
+            <span class="tab active" role="tab" aria-selected="true">Info</span>
+            <span class="tab" role="tab" aria-selected="false">Timeline</span>
+            <span class="tab" role="tab" aria-selected="false">Files</span>
+            <span class="tab" role="tab" aria-selected="false">Cards 0</span>
+            <span class="tab" role="tab" aria-selected="false">Crewmate</span>
+          </div>
+          <div class="tabpanel" role="tabpanel" aria-label="Info">
+            <div class="update-card">
+              <span class="eyebrow">Note · 13:50</span>
+              <span>Paused after exporting 14 of 18 constellation paths.</span>
+            </div>
+            <div class="fact-grid">
+              <div class="fact"><small>Project</small><strong>Star chart</strong></div>
+              <div class="fact"><small>Host</small><strong>Northstar · 13:50</strong></div>
+            </div>
+            <div class="update-card" style="border-color:var(--warn);background:var(--warn-dim)">
+              <span class="eyebrow" style="color:var(--warn)">Unavailable action</span>
+              <span class="reason" style="color:var(--ink)">Northstar doesn’t support dropping tasks.</span>
+            </div>
+          </div>
+        </div>
+        <div class="foot">
+          <div class="action-row">
+            <span class="btn disabled" aria-disabled="true">Drop task</span>
+            <span class="btn primary">Continue</span>
+          </div>
+          <div class="hint">Northstar doesn’t support dropping tasks.</div>
+        </div>
+      </section>
+    </div>
+
+    <!-- Frame 3: Large Text 1.35x Accessibility Check (keeps tab row!) -->
+    <div class="frame-col">
+      <span class="frame-label">3 · 360dp Dark · Large Text 1.35× (Tabs Preserved)</span>
+      <section class="phone large" aria-label="Large text accessibility check">
+        <div class="nav-bar"><span class="back-btn">‹ Tasks</span><span class="task-key">ORB-24</span></div>
+        <div class="scroll">
+          <div>
+            <div class="head-row">
+              <span class="state-pill accent">Asking you</span>
+            </div>
+            <h2 class="task-title">Pick the photo for the garden club’s home page</h2>
+          </div>
+          <div class="tabs" role="tablist" aria-label="Task sections">
+            <span class="tab active" role="tab" aria-selected="true">Info</span>
+            <span class="tab" role="tab" aria-selected="false">Timeline</span>
+            <span class="tab" role="tab" aria-selected="false">Files</span>
+            <span class="tab" role="tab" aria-selected="false">Cards 2</span>
+            <span class="tab" role="tab" aria-selected="false">Crewmate</span>
+          </div>
+          <div class="tabpanel" role="tabpanel" aria-label="Info">
+            <div class="update-card">
+              <span class="eyebrow">Note · 14:31</span>
+              <span>Two photos are ready for the garden club header. Show the card on Home to record your choice.</span>
+            </div>
+          </div>
+        </div>
+        <div class="foot">
+          <div class="action-row" style="flex-direction:column">
+            <span class="btn primary" style="width:100%">Show card on Home</span>
+            <span class="btn disabled" style="width:100%" aria-disabled="true">Drop task</span>
+          </div>
+          <div class="hint">Northstar doesn’t support dropping tasks.</div>
+        </div>
+      </section>
+    </div>
+
+    <!-- Frame 4: 640x360 Landscape TaskRecord + Keyboard Up -->
+    <div class="frame-col">
+      <span class="frame-label">4 · 640×360 Landscape · Crewmate Steer + Keyboard Up</span>
+      <section class="phone landscape" aria-label="Landscape task record crewmate">
+        <div class="nav-bar" style="min-height:44px;padding:4px 14px">
+          <span class="back-btn">‹ Tasks</span>
+          <span style="font:600 14px 'Space Grotesk',system-ui,sans-serif">ORB-24 · Moonrise</span>
+          <span class="state-pill">Working</span>
+        </div>
+        <div class="tabs" role="tablist" aria-label="Task sections" style="padding:0 16px">
+          <span class="tab" role="tab" aria-selected="false">Info</span>
+          <span class="tab" role="tab" aria-selected="false">Timeline</span>
+          <span class="tab" role="tab" aria-selected="false">Files</span>
+          <span class="tab" role="tab" aria-selected="false">Cards 2</span>
+          <span class="tab active" role="tab" aria-selected="true">Crewmate</span>
+        </div>
+        <div class="foot" style="flex:1;justify-content:center;border-top:none;background:var(--bg);padding:8px 14px">
+          <div style="display:flex;gap:8px;align-items:center">
+            <div class="steer-box" style="flex:1">
+              <span style="font-size:13.5px;color:var(--ink)">Keep caption under 2 lines</span>
+              <span class="send-circle" aria-label="Send steer">↑</span>
+            </div>
+            <span class="btn danger">Stop</span>
+          </div>
+        </div>
+        <div class="kb" aria-hidden="true">
+          <div class="kb-row"><span class="key">Q</span><span class="key">W</span><span class="key">E</span><span class="key">R</span><span class="key">T</span><span class="key">Y</span><span class="key">U</span><span class="key">I</span><span class="key">O</span><span class="key">P</span></div>
+          <div class="kb-row"><span class="key">A</span><span class="key">S</span><span class="key">D</span><span class="key">F</span><span class="key">G</span><span class="key">H</span><span class="key">J</span><span class="key">K</span><span class="key">L</span></div>
+          <div class="kb-row"><span class="key" style="max-width:220px">space</span><span class="key" style="max-width:80px;color:var(--accent)">steer</span></div>
+        </div>
+      </section>
+    </div>
+  </div>
+</main>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":1450}}'>
+class Component extends DCLogic { renderVals() { return {}; } }
+</script>
+</body>
+</html>

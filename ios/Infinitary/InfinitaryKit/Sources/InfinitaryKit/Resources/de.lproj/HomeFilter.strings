@@ -1,0 +1,6 @@
+"phoneFilterPairedHome" = "Gekoppelter Host";
+"phoneFilterAsksGoToGlobal" = "Anfragen gehen an Global";
+"phoneFilterCapTasksAndQueue" = "Aufgabenaktionen und eingereihter Text";
+"phoneFilterCapTasksOnly" = "Aufgabenaktionen · eingereihter Text nicht unterstützt";
+"phoneFilterCapReadOnly" = "Nur lesen · Aufgabenaktionen und eingereihter Text aus";
+"phoneFilterCapLegacy" = "Älterer Host · Aufgabenaktionen und eingereihter Text nicht unterstützt";

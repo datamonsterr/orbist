@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="task_control_drop_unsupported">Этот компьютер не поддерживает удаление задач.</string>
+    <string name="task_control_action_unsupported">Этот компьютер не поддерживает это действие.</string>
+    <string name="task_control_steer_inactive">Продолжите задачу, чтобы направить члена экипажа.</string>
+    <string name="task_control_steer_waiting">Направление доступно только пока член экипажа работает.</string>
+    <string name="task_control_steer_starting">Дождитесь запуска члена экипажа, чтобы направить его.</string>
+    <string name="task_control_steer_unavailable">Направление доступно только пока член экипажа работает.</string>
+    <string name="task_control_read_only">У этого телефона доступ только для чтения, и он не может отправлять изменения.</string>
+    <string name="task_control_steer_too_long">Текст направления должен быть не длиннее 16 384 байт.</string>
+    <string name="task_control_card_unavailable">Эта карточка больше недоступна.</string>
+    <string name="task_control_task_removed">Эта задача удалена на компьютере.</string>
+    <string name="task_control_continue_unavailable">Эту задачу сейчас нельзя продолжить.</string>
+</resources>

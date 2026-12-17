@@ -37,7 +37,7 @@ public enum PhoneProjectFocus {
     /// its own state (`PhoneTask.group`, the Mac's `nowGroupOf`), not the Working tree Tasks draws it in, a task
     /// resting at Working's end (`PhoneTaskList.rest`) counts in none, as the Mac's `countsAsWorking` reads it, and the
     /// rest of Working splits into working now and idle by its row's mark (`light`, the Mac's `workingLightOf`).
-    public static func pills(_ board: PhoneBoard) -> Pills {
+    public static func pills(_ board: PhoneBoard, includeEmpty: Bool = false) -> Pills {
         var counts: [String: (waiting: Int, working: Int, idle: Int, listed: Int)] = [:]
         var waiting = 0, working = 0, idle = 0
         for task in board.tasks {
@@ -53,6 +53,7 @@ public enum PhoneProjectFocus {
         let projects = board.projects.filter { project in
             guard project.archived != true else { return false }
             if let repo = project.repo, repo.kind != "personal" { return true }
+            if includeEmpty, project.repo?.kind != "personal" { return true }
             return (counts[project.id]?.listed ?? 0) + (board.closedLeftOut?.done[project.id]?.count ?? 0) > 0
         }.map { project in
             Pill(id: project.id, key: project.key ?? "", name: project.name,
@@ -83,8 +84,8 @@ public enum PhoneProjectFocus {
     /// The Mac's `heldFocus`: the saved project while it still has a pill and the pills show, otherwise All projects
     /// (nil), so a removed or archived project lets go without anyone writing it. Before the first board read the saved
     /// project holds, as the plan asks, so a relaunch opens on it.
-    public static func held(_ saved: String?, board: PhoneBoard?) -> String? {
-        held(saved, pills: board.map(pills))
+    public static func held(_ saved: String?, board: PhoneBoard?, includeEmpty: Bool = false) -> String? {
+        held(saved, pills: board.map { pills($0, includeEmpty: includeEmpty) })
     }
 
     /// `held` from the board's pills, read once for both; nil pills is a board not yet read.
@@ -153,10 +154,12 @@ public enum PhoneProjectFocus {
     /// The captain's answer "Its own, saved on the phone for each computer": one focus per kept computer, by its pin,
     /// kept on the phone alone; nothing is written to the computer.
     public static func saved(computer pin: String, in defaults: UserDefaults = .standard) -> String? {
-        defaults.string(forKey: savedKey + pin)
+        guard pin != "sample" else { return nil }
+        return defaults.string(forKey: savedKey + pin)
     }
 
     public static func save(_ focus: String?, computer pin: String, in defaults: UserDefaults = .standard) {
+        guard pin != "sample" else { return }
         if let focus { defaults.set(focus, forKey: savedKey + pin) } else { defaults.removeObject(forKey: savedKey + pin) }
     }
 

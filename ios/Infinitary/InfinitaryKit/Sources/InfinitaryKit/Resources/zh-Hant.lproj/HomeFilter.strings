@@ -1,0 +1,6 @@
+"phoneFilterPairedHome" = "已配對主機";
+"phoneFilterAsksGoToGlobal" = "請求發往全域";
+"phoneFilterCapTasksAndQueue" = "任務操作與佇列文字";
+"phoneFilterCapTasksOnly" = "任務操作 · 不支援佇列文字";
+"phoneFilterCapReadOnly" = "唯讀 · 任務操作與佇列文字已關閉";
+"phoneFilterCapLegacy" = "舊版主機 · 不支援任務操作與佇列文字";

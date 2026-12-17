@@ -1,0 +1,9 @@
+"taskControlDropUnsupported" = "此電腦不支援放棄任務。";
+"taskControlSteerRequiresWorking" = "僅在船員工作時可用引導。";
+"taskControlStopRequiresWorking" = "僅在船員工作時可用停止。";
+"taskControlContinueUnavailable" = "目前無法繼續此任務。";
+"taskControlMoveUnsupported" = "此主機不支援移動任務。";
+"taskControlPinUnsupported" = "此主機不支援釘選任務。";
+"taskControlShowCardUnavailable" = "請從首頁顯示此卡片。";
+"taskControlReadOnly" = "此連線已關閉變更權限。";
+"taskControlTaskRemoved" = "此任務已不在看板上。";

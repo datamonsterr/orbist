@@ -18,6 +18,9 @@ use tokio::time::timeout;
 use tokio_rustls::TlsAcceptor;
 
 const TIMEOUT: Duration = Duration::from_secs(10);
+const PART_THRESHOLD: usize = 65_536;
+const PART_SIZE: usize = 32_768;
+const MAX_FRAME_BYTES: usize = 64 << 20;
 
 pub const VERSION: &str = "16.0.0";
 
@@ -58,7 +61,7 @@ pub trait Backend: Clone + Send + Sync + 'static {
     const LIMIT: usize = 65536;
     fn host_pin(&self) -> &str;
     fn pair(&self, pin: String, body: Value) -> impl Future<Output = (u16, Value)> + Send;
-    fn authorize(&mut self, pin: &str) -> impl Future<Output = Option<String>> + Send;
+    fn authorize(&mut self, pin: &str) -> impl Future<Output = Result<Option<String>>> + Send;
     fn subscribe(&self) -> Result<(Self::Changes, u64)>;
     fn invoke(
         &self,
@@ -68,6 +71,10 @@ pub trait Backend: Clone + Send + Sync + 'static {
         args: Vec<Value>,
     ) -> impl Future<Output = Result<Value>> + Send;
     fn leave(&self, pin: String) -> impl Future<Output = Result<()>> + Send;
+    fn pairing_id(&self) -> Option<String> {
+        orbist_trace::skip!("Legacy companion backends have no coordinator pairing id");
+        None
+    }
     fn change(
         &mut self,
         pin: String,
@@ -76,6 +83,7 @@ pub trait Backend: Clone + Send + Sync + 'static {
 }
 
 pub async fn serve_connection<B: Backend>(tcp: TcpStream, tls: TlsAcceptor, mut host: B) {
+    orbist_trace::skip!("Handles TLS handshake, pairing, and WebSocket upgrade authorization");
     let Ok(Ok(stream)) = timeout(TIMEOUT, tls.accept(tcp)).await else {
         return;
     };
@@ -117,8 +125,10 @@ pub async fn serve_connection<B: Backend>(tcp: TcpStream, tls: TlsAcceptor, mut 
                         return StatusCode::BAD_REQUEST.into_response();
                     };
 
-                    let Some(system) = host.authorize(&pin).await else {
-                        return StatusCode::UNAUTHORIZED.into_response();
+                    let system = match host.authorize(&pin).await {
+                        Ok(Some(system)) => system,
+                        Ok(None) => return StatusCode::UNAUTHORIZED.into_response(),
+                        Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
                     };
                     ws.max_message_size(B::LIMIT)
                         .max_frame_size(B::LIMIT)
@@ -145,6 +155,7 @@ async fn session<B: Backend>(
     pin: String,
     system: String,
 ) -> Result<()> {
+    orbist_trace::skip!("Transport session delegates authorization and invocations to Backend");
     let Some(Ok(Message::Text(text))) = timeout(TIMEOUT, ws.recv()).await? else {
         return Ok(());
     };
@@ -157,16 +168,27 @@ async fn session<B: Backend>(
         return close(&mut ws, 1008, "invalid hello").await;
     }
 
+    let frame_parts = hello["changes"].as_array().is_some_and(|changes| {
+        changes
+            .iter()
+            .any(|change| change.as_str() == Some("frame-parts"))
+    });
+
     let (mut changes, seq) = host.subscribe()?;
-    if host.authorize(&pin).await.as_ref() != Some(&system) {
-        return close(&mut ws, 4401, "removed").await;
+    match host.authorize(&pin).await {
+        Ok(Some(current)) if current == system => {}
+        Ok(_) => return close(&mut ws, 4401, "removed").await,
+        Err(_) => return close(&mut ws, 1012, "unavailable").await,
     }
-    let welcome = json!({
+    let mut welcome = json!({
         "t":"welcome", "epoch":host.host_pin(), "seq":seq, "catchUp":"reload",
         "access":"full", "protocolVersion":VERSION, "name":"Orbist",
         "changes":B::FEATURES
     });
-    send(&mut ws, welcome).await?;
+    if let Some(pairing_id) = host.pairing_id() {
+        welcome["orbistPairingId"] = json!(pairing_id);
+    }
+    send(&mut ws, welcome, false).await?;
     loop {
         let outgoing = tokio::select! {
             change = host.change(pin.clone(), &mut changes) => change,
@@ -181,12 +203,14 @@ async fn session<B: Backend>(
                 _ => break,
             },
         };
-        if host.authorize(&pin).await.as_ref() != Some(&system) {
-            return close(&mut ws, 4401, "removed").await;
+        match host.authorize(&pin).await {
+            Ok(Some(current)) if current == system => {}
+            Ok(_) => return close(&mut ws, 4401, "removed").await,
+            Err(_) => return close(&mut ws, 1012, "unavailable").await,
         }
         let outgoing = outgoing?;
         if !outgoing.is_null() {
-            send(&mut ws, outgoing).await?;
+            send(&mut ws, outgoing, frame_parts).await?;
         }
     }
     Ok(())
@@ -227,8 +251,28 @@ async fn respond(host: &impl Backend, pin: &str, mut frame: Value) -> Result<Val
     }
 }
 
-async fn send(ws: &mut WebSocket, frame: Value) -> Result<()> {
-    timeout(TIMEOUT, ws.send(Message::Text(frame.to_string().into()))).await??;
+async fn send(ws: &mut WebSocket, frame: Value, frame_parts: bool) -> Result<()> {
+    orbist_trace::skip!(
+        "Serializes and chunks outbound WebSocket frames without logging payload contents"
+    );
+    let text = frame.to_string();
+    if !frame_parts || text.len() <= PART_THRESHOLD {
+        timeout(TIMEOUT, ws.send(Message::Text(text.into()))).await??;
+        return Ok(());
+    }
+    ensure!(text.len() <= MAX_FRAME_BYTES, "frame exceeds maximum size");
+    let header = json!({"t": "parts", "bytes": text.len()}).to_string();
+    timeout(TIMEOUT, ws.send(Message::Text(header.into()))).await??;
+    let mut offset = 0;
+    while offset < text.len() {
+        let mut end = (offset + PART_SIZE).min(text.len());
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        let piece = &text[offset..end];
+        timeout(TIMEOUT, ws.send(Message::Text(piece.into()))).await??;
+        offset = end;
+    }
     Ok(())
 }
 

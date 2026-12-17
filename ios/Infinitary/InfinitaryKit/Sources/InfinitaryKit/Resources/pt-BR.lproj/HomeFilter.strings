@@ -1,0 +1,6 @@
+"phoneFilterPairedHome" = "Host pareado";
+"phoneFilterAsksGoToGlobal" = "Pedidos vão para Global";
+"phoneFilterCapTasksAndQueue" = "Ações de tarefa e texto na fila";
+"phoneFilterCapTasksOnly" = "Ações de tarefa · texto na fila sem suporte";
+"phoneFilterCapReadOnly" = "Somente leitura · ações de tarefa e texto na fila desativados";
+"phoneFilterCapLegacy" = "Host legado · ações de tarefa e texto na fila sem suporte";

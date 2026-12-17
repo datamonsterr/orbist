@@ -79,7 +79,10 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.Role
@@ -90,21 +93,31 @@ import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.orbist.kit.EnqueueRejectReason
+import com.orbist.kit.EnqueueResult
+import com.orbist.kit.OutboxScope
 import com.orbist.kit.PhoneError
 import com.orbist.kit.PhoneIntent
 import com.orbist.kit.PhoneLastRound
 import com.orbist.kit.PhoneLastTurn
 import com.orbist.kit.PhoneLimits
 import com.orbist.kit.PhoneMessages
+import com.orbist.kit.PhoneOutbox
+import com.orbist.kit.PhoneOutboxCoordinator
 import com.orbist.kit.PhonePictureBudget
+import com.orbist.kit.PhoneReach
 import com.orbist.kit.PhoneRequest
 import com.orbist.kit.PhoneSession
 import com.orbist.kit.PhoneTakeBack
 import com.orbist.kit.TurnMark
 import dev.chrisbanes.haze.HazeState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -136,10 +149,15 @@ fun MessageBox(
     pastCard: String? = null,
     short: Boolean = false,
     aside: Boolean = false,
+    sendScope: kotlinx.coroutines.CoroutineScope = rememberCoroutineScope(),
+    outbox: PhoneOutboxCoordinator? = null,
 ) {
     val palette = LocalPalette.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
+    val currentDraftState by rememberUpdatedState(draft)
     val lastTurn by session.lastTurn.collectAsState()
     val busy by session.firstmateBusy.collectAsState()
     val sets by session.homeTakesPictureSets.collectAsState()
@@ -148,47 +166,73 @@ fun MessageBox(
     val messageLine by session.messageLine.collectAsState()
     val intents by session.intents.collectAsState()
     val takesBack by session.homeTakesBack.collectAsState()
+    val reach by session.reach.collectAsState()
+    val mac by session.mac.collectAsState()
+    val outboxState = outbox?.state?.collectAsState()?.value
+    val offline = !session.isSample && reach != PhoneReach.InReach && reach != PhoneReach.Removed
+    val canShowQueue = offline &&
+        outboxState != null &&
+        !outboxState.lockedOrCorrupt &&
+        !outboxState.identityBlocked &&
+        outboxState.offlineQueueAllowed &&
+        !outboxState.pairingId.isNullOrBlank()
+    var queuing by draft.queuing
     val field = draft.text
     val text = field.text.toString()
     var replacing by draft.replacing
     val photos = draft.photos
-    var problem by remember { mutableStateOf<String?>(null) }
+    var problem by draft.problem
     // Photos still being read, from the picker and pastes alike: Send waits for every one of them.
-    var adding by remember { mutableIntStateOf(0) }
+    var adding by draft.adding
     val loading = adding > 0
-    var sending by remember { mutableStateOf<String?>(null) }
+    var sending by draft.sending
 
     val turn = remember(lastTurn) { lastTurn?.let { runCatching { PhoneLastTurn.read(it) }.getOrNull() } }
     // The sent words stand as the newest round until the computer's own last turn moves past the mark taken at the tap.
     // A message whose answer was lost stands, marked sending, until the snapshot after reconnecting settles it: the
     // session's ledger lets it go, and a message taken back is back in the box (INF-2553).
-    var sentFrom by remember { mutableStateOf<TurnMark?>(null) }
-    var lost by remember { mutableStateOf(false) }
-    LaunchedEffect(lastTurn) { if (sending != null && TurnMark.of(lastTurn) != sentFrom) sending = null }
-    LaunchedEffect(intents, lost) { if (lost && intents.none { it.kind is PhoneIntent.Kind.Send }) { lost = false; sending = null } }
+    var sentFrom by draft.sentFrom
+    var lost by draft.lost
+    LaunchedEffect(lastTurn, draft) { if (draft.sending.value != null && TurnMark.of(lastTurn) != draft.sentFrom.value) draft.sending.value = null }
+    LaunchedEffect(intents, lost, draft, focus) {
+        if (draft.lost.value && intents.none { (it.kind as? PhoneIntent.Kind.Send)?.scope == focus }) {
+            draft.lost.value = false
+            draft.sending.value = null
+        }
+    }
 
     /**
      * Reads the photos into the box. A picture a keyboard hands over can be read only until the InputContentInfo inside
      * `grant` is collected, so the read holds `grant` until it ends.
      */
-    fun addPhotos(picked: List<Uri>, grant: Any? = null) {
+    fun addPhotos(picked: List<Uri>, grant: Any? = null, targetDraft: MessageDraft = draft) {
         scope.launch {
-            adding++
+            targetDraft.adding.value++
             try {
-                problem = addPickedPhotos(context.contentResolver, picked, { photos }, { photos.add(it) }, sets, PhoneMessages.`phoneComposerPhotoFailed`())
+                targetDraft.problem.value = addPickedPhotos(
+                    context.contentResolver,
+                    picked,
+                    { targetDraft.photos },
+                    { targetDraft.photos.add(it) },
+                    sets,
+                    PhoneMessages.`phoneComposerPhotoFailed`(),
+                )
             } finally {
-                adding--
+                targetDraft.adding.value--
                 Reference.reachabilityFence(grant)
             }
         }
     }
 
+    var pickerTargetDraft by remember { mutableStateOf<MessageDraft?>(null) }
     val picker = rememberLauncherForActivityResult(
         // The picker takes no fewer than two; one more than the room left is weighed and refused like any other.
         PhonePictureBudget.selectionLimit(photos.map { it.data.size }, sets)
             ?.let { ActivityResultContracts.PickMultipleVisualMedia(maxOf(2, it)) } ?: ActivityResultContracts.PickMultipleVisualMedia(),
     ) { picked ->
-        if (picked.isNotEmpty()) addPhotos(picked)
+        val target = pickerTargetDraft ?: draft
+        pickerTargetDraft = null
+        if (picked.isNotEmpty()) addPhotos(picked, targetDraft = target)
     }
 
     /**
@@ -252,7 +296,74 @@ fun MessageBox(
 
     // A read-only computer that hears messages takes plain words alone, so photos held from before hold Send until they
     // are removed rather than being dropped unsent; one that does not hear messages takes nothing from this box.
-    val canSend = canMessage && (canChange || photos.isEmpty()) && (text.isNotBlank() || photos.isNotEmpty()) && !loading && sending == null
+    val canSend = canMessage && (canChange || photos.isEmpty()) && (text.isNotBlank() || photos.isNotEmpty()) && !loading && sending == null && !queuing
+    val canQueue = canShowQueue && text.isNotBlank() && !loading && !queuing && replacing == null
+
+    fun queueAsk() {
+        val coordinator = outbox ?: return
+        if (!canQueue) return
+        val wordsSnapshot = text
+        val trimmed = wordsSnapshot.trim()
+        if (trimmed.isEmpty()) return
+        if (trimmed.toByteArray(Charsets.UTF_8).size > PhoneOutbox.MAX_ASK_UTF8_BYTES) {
+            problem = PhoneMessages.`phoneComposerTooLong`()
+            return
+        }
+        val targetDraft = draft
+        val targetScope = if (focus == null) OutboxScope.Global else OutboxScope.fromProjectId(focus)
+        targetDraft.queuing.value = true
+        val job = runCatching {
+            coordinator.launchEnqueue(trimmed, targetScope) { result ->
+                try {
+                    when (result) {
+                        is EnqueueResult.Queued -> {
+                            withContext(Dispatchers.Main.immediate) {
+                                // Persist before clearing text, and never clobber if the user typed more while persisting.
+                                if (targetDraft.text.text.toString() == wordsSnapshot) {
+                                    targetDraft.text.clearText()
+                                    targetDraft.problem.value = null
+                                }
+                                if (scope.isActive && currentDraftState === targetDraft && targetDraft.text.text.isEmpty() && targetDraft.photos.isEmpty()) {
+                                    keyboardController?.hide()
+                                    focusManager.clearFocus()
+                                }
+                            }
+                        }
+                        is EnqueueResult.Rejected -> {
+                            val message = when (result.reason) {
+                                EnqueueRejectReason.TextTooLarge -> PhoneMessages.`phoneComposerTooLong`()
+                                EnqueueRejectReason.IdentityBlocked -> context.getString(R.string.identity_changed_banner_body)
+                                EnqueueRejectReason.LockedOrCorrupt -> context.getString(R.string.offline_locked_banner_body)
+                                EnqueueRejectReason.UnsupportedOrReadOnly -> context.getString(R.string.offline_unsupported_banner_body, mac.name)
+                                EnqueueRejectReason.ProjectNotFound -> context.getString(R.string.pending_reason_project_missing, mac.name)
+                                EnqueueRejectReason.BlankText, EnqueueRejectReason.InvalidScope, EnqueueRejectReason.QueueFull ->
+                                    context.getString(R.string.pending_reason_rejected, mac.name)
+                            }
+                            withContext(Dispatchers.Main.immediate) {
+                                targetDraft.problem.value = message
+                            }
+                        }
+                        is EnqueueResult.StorageError -> {
+                            withContext(Dispatchers.Main.immediate) {
+                                targetDraft.problem.value = result.message
+                            }
+                        }
+                    }
+                } finally {
+                    withContext(NonCancellable + Dispatchers.Main.immediate) {
+                        targetDraft.queuing.value = false
+                    }
+                }
+            }
+        }.onFailure {
+            targetDraft.queuing.value = false
+        }.getOrNull()
+        job?.invokeOnCompletion { error ->
+            if (error != null) {
+                targetDraft.queuing.value = false
+            }
+        }
+    }
 
     fun send() {
         if (!canSend || sending != null) return
@@ -275,24 +386,31 @@ fun MessageBox(
             }),
         )
         val mark = TurnMark.of(lastTurn)
-        field.clearText(); photos.clear(); problem = null; replacing = null
-        sending = words.trim().ifEmpty { PhoneMessages.`phoneComposerPictureOnly`() }
-        sentFrom = mark
-        lost = false
-        scope.launch {
+        val targetDraft = draft
+        val targetFocus = focus
+        targetDraft.text.clearText(); targetDraft.photos.clear(); targetDraft.problem.value = null; targetDraft.replacing.value = null
+        targetDraft.sending.value = words.trim().ifEmpty { PhoneMessages.`phoneComposerPictureOnly`() }
+        targetDraft.sentFrom.value = mark
+        targetDraft.lost.value = false
+        sendScope.launch {
             try {
-                val intent = PhoneIntent.Kind.Send(words.trim(), mark)
+                val intent = PhoneIntent.Kind.Send(words.trim(), mark, targetFocus)
                 val restore: () -> Unit = {
-                    field.setTextAndPlaceCursorAtEnd(if (field.text.isEmpty()) words else words + "\n" + field.text)
-                    val kept = PhonePictureBudget.kept(pictures + photos, sets) { it.data.size }
-                    photos.clear(); photos.addAll(kept)
+                    targetDraft.text.setTextAndPlaceCursorAtEnd(if (targetDraft.text.text.isEmpty()) words else words + "\n" + targetDraft.text.text)
+                    val kept = PhonePictureBudget.kept(pictures + targetDraft.photos, sets) { it.data.size }
+                    targetDraft.photos.clear(); targetDraft.photos.addAll(kept)
+                    if (replaced != null && targetDraft.replacing.value == null) targetDraft.replacing.value = replaced
                 }
                 if (replaced != null) session.replace(replaced, intent, args, restore)
                 else session.change(intent, PhoneRequest.`converse`, args, restore = restore)
+                if (currentDraftState === targetDraft && targetDraft.text.text.isEmpty() && targetDraft.photos.isEmpty()) {
+                    keyboardController?.hide()
+                    focusManager.clearFocus()
+                }
             } catch (error: kotlinx.coroutines.CancellationException) { throw error } catch (error: Exception) {
                 // A lost answer leaves the message standing until the session settles it. Any other failure is a
                 // refusal: the session already said why in the change notice and the restore above put the message back.
-                if (error is PhoneError.Unconfirmed) lost = true else sending = null
+                if (error is PhoneError.Unconfirmed) targetDraft.lost.value = true else targetDraft.sending.value = null
             }
         }
     }
@@ -331,9 +449,45 @@ fun MessageBox(
                 Spacer(Modifier.size(PhoneTheme.space2))
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
+                val openConversationLabel = stringResource(R.string.open_conversation)
+                val pendingCount = outboxState?.pendingCountFor(OutboxScope.fromProjectId(focus)) ?: 0
+                val openConversationDescription = if (pendingCount > 0) {
+                    "$openConversationLabel, ${androidx.compose.ui.res.pluralStringResource(R.plurals.pending_asks_badge, pendingCount, pendingCount)}"
+                } else {
+                    openConversationLabel
+                }
+                Box(contentAlignment = Alignment.TopEnd) {
+                    IconButton(
+                        onClick = openConversation,
+                        modifier = Modifier.size(48.dp).testTag("open-conversation")
+                            .semantics { contentDescription = openConversationDescription },
+                    ) {
+                        Icon(
+                            PhoneIcons.messageSquare,
+                            contentDescription = null,
+                            tint = if (pendingCount > 0) palette.warning else palette.secondary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    if (pendingCount > 0) {
+                        Text(
+                            pendingCount.toString(),
+                            style = PhoneFonts.micro,
+                            color = palette.onAccent,
+                            modifier = Modifier
+                                .padding(top = 4.dp, end = 4.dp)
+                                .background(palette.warning, CircleShape)
+                                .padding(horizontal = 5.dp, vertical = 1.dp)
+                                .testTag("pending-count-badge"),
+                        )
+                    }
+                }
                 if (canChange) {
                     IconButton(
-                        onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                        onClick = {
+                            pickerTargetDraft = draft
+                            picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        },
                         enabled = !loading && PhonePictureBudget.hasRoom(photos.map { it.data.size }, sets),
                         modifier = Modifier.size(48.dp).testTag("photos-button")
                             .semantics { contentDescription = PhoneMessages.`phoneComposerPhotos`() },
@@ -360,17 +514,45 @@ fun MessageBox(
                             },
                     )
                 }
-                IconButton(
-                    onClick = ::send, enabled = canSend,
-                    modifier = Modifier.size(48.dp)
-                        .testTag("send-button").semantics { contentDescription = PhoneMessages.`phoneCommonSend`() },
-                ) { Icon(PhoneIcons.send, contentDescription = null, tint = if (canSend) palette.onAccent else palette.muted, modifier = Modifier.size(40.dp)
-                    .background(if (canSend) palette.accent else palette.raised, CircleShape).padding(10.dp)) }
+                if (canShowQueue) {
+                    val queueLabel = stringResource(R.string.queue_ask)
+                    val queueDesc = stringResource(R.string.queue_ask_accessibility)
+                    Box(
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .padding(end = 4.dp)
+                            .background(if (canQueue) palette.warning else palette.raised, RoundedCornerShape(999.dp))
+                            .clickable(enabled = canQueue, role = Role.Button, onClick = ::queueAsk)
+                            .padding(horizontal = 14.dp)
+                            .testTag("queue-ask")
+                            .semantics { contentDescription = queueDesc },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            queueLabel,
+                            style = PhoneFonts.subheadline,
+                            color = if (canQueue) palette.onAccent else palette.muted,
+                        )
+                    }
+                } else {
+                    IconButton(
+                        onClick = ::send, enabled = canSend,
+                        modifier = Modifier.size(48.dp)
+                            .testTag("send-button").semantics { contentDescription = PhoneMessages.`phoneCommonSend`() },
+                    ) { Icon(PhoneIcons.send, contentDescription = null, tint = if (canSend) palette.onAccent else palette.muted, modifier = Modifier.size(40.dp)
+                        .background(if (canSend) palette.accent else palette.raised, CircleShape).padding(10.dp)) }
+                }
             }
         }
         val line = when {
             loading -> PhoneMessages.`phoneComposerAddingPhotos`()
             problem != null -> problem
+            offline && canShowQueue && photos.isNotEmpty() -> stringResource(R.string.offline_queue_photos_hint)
+            offline && canShowQueue && replacing != null -> stringResource(R.string.offline_queue_edit_hint)
+            offline && outboxState?.identityBlocked == true -> stringResource(R.string.identity_changed_banner_body)
+            offline && outboxState?.lockedOrCorrupt == true -> stringResource(R.string.offline_locked_banner_body)
+            offline && !canShowQueue && outboxState != null && !outboxState.offlineQueueAllowed ->
+                stringResource(R.string.offline_unsupported_banner_body, mac.name)
             // Reading only, the first mate still hears plain words, and the line says so rather than that changes are off.
             else -> messageLine ?: changesOff
         }
@@ -533,7 +715,26 @@ private fun TakeBackMenu(open: Boolean, close: () -> Unit, moves: TakeBackMoves)
  * message they replace, go in the activity's saved state; a photo can pass the size Android lets that state hold, so the
  * photos are retained in memory instead and go with the process.
  */
-class MessageDraft(val text: TextFieldState, val replacing: MutableState<String?>, val photos: SnapshotStateList<PhonePhoto>)
+class MessageDraft(
+    val text: TextFieldState = TextFieldState(),
+    val replacing: MutableState<String?> = mutableStateOf(null),
+    val photos: SnapshotStateList<PhonePhoto> = mutableStateListOf(),
+    val problem: MutableState<String?> = mutableStateOf(null),
+    val sending: MutableState<String?> = mutableStateOf(null),
+    val sentFrom: MutableState<TurnMark?> = mutableStateOf(null),
+    val lost: MutableState<Boolean> = mutableStateOf(false),
+    val adding: MutableState<Int> = mutableIntStateOf(0),
+    val queuing: MutableState<Boolean> = mutableStateOf(false),
+)
+
+class MessageDraftStore {
+    private val drafts = HashMap<String, MessageDraft>()
+
+    fun forScope(homeKey: String, focus: String?): MessageDraft {
+        val key = "$homeKey\u0000${focus ?: "__all__"}"
+        return drafts.getOrPut(key) { MessageDraft() }
+    }
+}
 
 @Composable
 fun rememberMessageDraft(): MessageDraft {

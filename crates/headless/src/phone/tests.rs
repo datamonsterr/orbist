@@ -2313,7 +2313,7 @@ fn re_elected_home_publishes_only_through_a_service_started_for_its_new_term() {
 #[tokio::test]
 async fn pin_and_unpin_notes_persist_across_restart_and_sync_to_phone() {
     let home = Home::start(None);
-    let handset = Handset::new("phone");
+    let handset = Handset::new();
     let mut phone = handset.joined(&home).await;
     let note = orbist_protocol::PinnedNoteView {
         id: "note-t1".into(),

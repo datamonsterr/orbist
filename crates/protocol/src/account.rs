@@ -1,6 +1,3 @@
-//! Account helpers shared by the service, the engine and the desktop.
-
-/// Only links on these vendor domains are offered or opened for a sign-in.
 const VENDOR_DOMAINS: [&str; 6] = [
     "claude.ai",
     "claude.com",
@@ -10,7 +7,6 @@ const VENDOR_DOMAINS: [&str; 6] = [
     "auth.openai.com",
 ];
 
-/// A masked account reference for traces and reports, e.g. `p***@example.com`.
 #[must_use]
 pub fn mask_account(account: &str) -> String {
     orbist_trace::skip!("mask_account is a pure read over its arguments and records nothing");
@@ -30,8 +26,6 @@ pub fn mask_account(account: &str) -> String {
     format!("{prefix}***")
 }
 
-/// The first HTTPS link in `text` whose host is a vendor domain or one of its
-/// subdomains.
 #[must_use]
 pub fn vendor_url(text: &str) -> Option<String> {
     orbist_trace::skip!("Pure link filter");
@@ -57,7 +51,6 @@ pub fn vendor_url(text: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// Whether `url` is, in full, a sign-in link that may be opened in a browser.
 #[must_use]
 pub fn is_vendor_url(url: &str) -> bool {
     orbist_trace::skip!("Pure link check");

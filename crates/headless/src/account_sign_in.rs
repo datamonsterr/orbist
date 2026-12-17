@@ -1,8 +1,3 @@
-//! Native account sign-in. Orbist runs the vendor CLI login inside the new
-//! account's private home and relays what the CLI shows. It never handles the
-//! vendor tokens: the CLI writes them into that home and `connect` records the
-//! account once the vendor's own status check agrees.
-
 use std::{
     collections::BTreeMap,
     fs,
@@ -249,13 +244,11 @@ impl SignIns {
         let signed_in = matches!(held.settled, Some((AccountSignInState::SignedIn, _)));
         orbist_trace::event!("account.sign_in_closed", "session": session, "signed_in": signed_in);
         if !signed_in && held.finished_or_missing() {
-            // Nothing runs in this home any more, and no account refers to it.
             fs::remove_dir_all(&held.root).ok();
         }
         Ok(())
     }
 
-    /// Record every finished CLI login through `connect`.
     pub(crate) fn settle(&mut self, home: &mut Coordinator) -> bool {
         orbist_trace::skip!("Polled on every service pass; settle records each outcome");
         let mut changed = false;
@@ -323,7 +316,6 @@ fn settle(home: &mut Coordinator, id: &str, session: &mut Session) {
     session.settled = Some(settled);
 }
 
-/// Pick the next free `<provider>-<n>` id and create its private home.
 fn new_account(home: &Coordinator, logins: &Path, provider: &str) -> Result<String, String> {
     orbist_trace::skip!("Creates a private login folder; the start event records the session");
     let taken: Vec<String> = desktop::accounts(home)
@@ -359,7 +351,6 @@ fn private_folder(path: &Path) -> io::Result<()> {
     }
 }
 
-/// The vendor CLI with the same isolated environment Orbist uses to run it.
 fn vendor_command(
     session: &Session,
     programs: &Programs,
@@ -466,7 +457,6 @@ fn watch(
     }
 }
 
-/// Stop the CLI and anything it started, such as a wrapped native binary.
 fn stop(child: &mut std::process::Child) {
     orbist_trace::skip!("Process cleanup; watch records the cancelled outcome");
     #[cfg(unix)]
@@ -527,7 +517,6 @@ fn relay(mut output: impl Read, progress: &Mutex<Progress>, wake: &(dyn Fn() + S
     }
 }
 
-/// Drop terminal control sequences. Hyperlink targets stay as text.
 pub(crate) fn plain(raw: &[u8]) -> String {
     orbist_trace::skip!("Pure terminal text cleanup");
     let text = String::from_utf8_lossy(raw);
@@ -577,7 +566,6 @@ pub(crate) fn plain(raw: &[u8]) -> String {
 
 pub(crate) use orbist_protocol::account::vendor_url;
 
-/// A device code such as `ABCD-1234` shown for the user to type elsewhere.
 pub(crate) fn device_code(text: &str) -> Option<String> {
     orbist_trace::skip!("Pure device code parse");
     text.split_whitespace()
@@ -612,7 +600,6 @@ fn asks_for_code(text: &str) -> bool {
 
 type Attached = (Box<dyn Read + Send>, Option<Box<dyn Write + Send>>);
 
-/// Give the CLI a terminal: Claude prints nothing to plain pipes.
 #[cfg(unix)]
 fn attach(command: &mut Command) -> io::Result<Attached> {
     use rustix::{
@@ -620,7 +607,9 @@ fn attach(command: &mut Command) -> io::Result<Attached> {
         pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt},
         termios::{Winsize, tcsetwinsize},
     };
-    orbist_trace::skip!("Terminal plumbing for the vendor CLI");
+    orbist_trace::skip!(
+        "Claude needs a terminal for output and wide columns keep sign-in links intact"
+    );
     let main = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY)?;
     rustix::io::fcntl_setfd(&main, rustix::io::FdFlags::CLOEXEC)?;
     grantpt(&main)?;
@@ -631,7 +620,6 @@ fn attach(command: &mut Command) -> io::Result<Attached> {
         OFlags::RDWR | OFlags::NOCTTY | OFlags::CLOEXEC,
         Mode::empty(),
     )?;
-    // Wide enough that a sign-in link never wraps.
     tcsetwinsize(
         &side,
         Winsize {

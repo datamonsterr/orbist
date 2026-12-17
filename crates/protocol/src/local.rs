@@ -198,18 +198,15 @@ pub enum LocalRequest {
         identity: String,
         change: AccountAction,
     },
-    /// Run the vendor CLI login for a new account in its own private home.
     StartAccountSignIn {
         provider: String,
         #[serde(default)]
         device: bool,
     },
-    /// Relay the one-time code the vendor page shows back to the waiting CLI.
     AccountSignInCode {
         session: String,
         code: String,
     },
-    /// Stop a sign-in and forget it, or dismiss a finished one.
     CancelAccountSignIn {
         session: String,
     },
@@ -323,7 +320,6 @@ pub enum AccountSignInState {
     Missing,
 }
 
-/// A vendor CLI login in progress. Orbist never sees the vendor tokens.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AccountSignInView {
     pub session: String,
@@ -338,10 +334,8 @@ pub struct AccountSignInView {
     pub needs_code: bool,
     #[serde(default)]
     pub detail: String,
-    /// The command that finishes this sign-in from a terminal.
     #[serde(default)]
     pub recovery: String,
-    /// The vendor's official install command when the CLI is missing.
     #[serde(default)]
     pub install: String,
 }

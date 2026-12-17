@@ -1365,7 +1365,7 @@ impl IntegrationSource for Home {
 impl IntelligenceSource for Home {
     fn account_sign_in(&self, request: crate::sources::SignIn) -> Result<(), String> {
         orbist_trace::skip!("The link records dispatch without sign-in credentials");
-        self.link.account_sign_in(request)
+        self.link.send_sign_in_without_replay(request)
     }
     fn intelligence(&self) -> IntelligenceBoard {
         orbist_trace::skip!("Live account projection includes sensitive sign-in data");

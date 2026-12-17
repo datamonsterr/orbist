@@ -1083,8 +1083,7 @@ impl Link {
         self.request(request).map(drop)
     }
 
-    // Sign-in codes must never enter the persistent outbox or be replayed.
-    pub(super) fn account_sign_in(&self, request: SignIn) -> Result<(), String> {
+    pub(super) fn send_sign_in_without_replay(&self, request: SignIn) -> Result<(), String> {
         orbist_trace::event!("desktop.sign_in_requested");
         let mut mirror = self.mirror();
         if mirror.remote {

@@ -97,8 +97,6 @@ pub fn connect(
             return Err(SignInError::Failed(scrubber.text(&reason)));
         }
     };
-    // One record per account so a harness can hold several. Replace the same
-    // account's earlier record, including the legacy one-per-harness key.
     let key = format!("{PREFIX}{}/{}", harness as u8, sign_in.identity);
     let mut changes: Vec<_> = journal
         .records_with_prefix(orbist_store::Scope::Engine, PREFIX)?

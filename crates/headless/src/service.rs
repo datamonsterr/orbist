@@ -44,7 +44,6 @@ pub(crate) enum Report {
         Result<Turn, execution::DriveError>,
         Option<Box<(execution::Operation, execution::System1Receipt)>>,
     ),
-    /// An account sign-in changed; the next pass settles and republishes it.
     SignIn,
 }
 

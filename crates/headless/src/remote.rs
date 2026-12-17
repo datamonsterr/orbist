@@ -377,7 +377,6 @@ fn allowed(role: Role, request: &LocalRequest) -> bool {
         | LocalRequest::DecideDesktop { .. }
         | LocalRequest::AllowDesktop { .. }
         | LocalRequest::ForgetDesktop { .. }
-        // A vendor login runs where its credential lives (ADR 0013).
         | LocalRequest::StartAccountSignIn { .. }
         | LocalRequest::AccountSignInCode { .. }
         | LocalRequest::CancelAccountSignIn { .. } => false,
@@ -385,8 +384,6 @@ fn allowed(role: Role, request: &LocalRequest) -> bool {
     }
 }
 
-/// Strip what only the local owner may see: cloud state, and sign-in links
-/// and one-time codes.
 fn for_peer(view: &mut LocalView) {
     orbist_trace::skip!("Pure view redaction on every remote view");
     view.cloud = None;

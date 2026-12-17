@@ -18,8 +18,6 @@ use crate::service::{
 
 const PATIENCE: Duration = Duration::from_secs(20);
 
-/// A fake vendor CLI. It records the environment it ran with so the test can
-/// prove the login stayed inside the account home.
 fn fake(bin: &Path, name: &str, body: &str) {
     let path = bin.join(name);
     fs::write(
@@ -225,7 +223,10 @@ fn claude_sign_in_relays_the_pasted_code_and_registers_the_account() {
     );
     assert!(!recorded.contains(&root), "account paths stay private");
     assert!(!recorded.contains("\"claude-1\""), "accounts are masked");
-    assert!(recorded.contains("\"cla***\""), "the connect event names the masked account");
+    assert!(
+        recorded.contains("\"cla***\""),
+        "the connect event names the masked account"
+    );
 
     assert_eq!(
         bench.call(LocalRequest::CancelAccountSignIn { session }),

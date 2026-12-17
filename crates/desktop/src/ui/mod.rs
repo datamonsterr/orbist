@@ -1480,7 +1480,6 @@ impl Shell {
                 }
             }
         }
-        // The service filters sign-in links too; never open anything else.
         if let Intent::OpenSignInUrl(url) = intent
             && orbist_protocol::account::is_vendor_url(url)
         {

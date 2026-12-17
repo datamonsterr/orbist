@@ -54,6 +54,7 @@ Use the design boards for layout and interaction while preserving inherited acti
 ### I03 · Accounts, routing and usage
 
 Run Claude and Codex cloud work only through the user’s signed-in CLI. Keep subscription tokens out of storage and relay. Codex 0.173 lacks exec --cloud, 0.177.4 uses --env. Claude 2.1.337 reserves --environment for self-hosted pools, so configure the hosted environment in Claude before launching. Follow [one-task provisioning, bootstrap and rotation](provider-cloud.md). Scoped MCP and hooks connect outbound. Gated PreToolUse fails closed on relay failure.
+In Intelligence, Custom API checks an HTTPS or loopback base URL with GET `/models`. Enter a key to save after success or leave it blank to reuse the credential for that exact base. No First Mate is needed. See the [live restart journey](../crates/desktop/tests/live.rs).
 
 Keep Infinitary UX parity except for Orbist's native drivers and account switching under [N03](#n03), smart distribution under [N07](#n07) and runtime ownership under [R01](#r01).
 Orbist lifts Infinitary's role restriction. Select Antigravity (`agy acp`) as the global first mate, any project's first mate or a crewmate.
@@ -88,6 +89,8 @@ Verify supported hooks and reporting for heavy tasks and macOS background servic
 
 <a id="i06"></a>
 ### I06 · Permission, consent and privacy
+
+Settings → Secrets shows the local service keyring status, active provider logins and verified API bases. Check again probes the keyring. Read history lists each stored credential disclosure by name, time and scope, including clipboard, granted child and API reads. Confirm export to write only those fields or confirm deletion to clear history. See the [live vault journey](../crates/desktop/tests/live.rs).
 
 Treat discovery, import, deployment, code execution, publishing and privilege escalation as separate grants. Validate repository identity, revision, paths, hashes and executable content before use. Reject escaping links, unexpected commands, embedded credentials and credentials disguised as configuration. Recheck grants at execution. Never inherit credentials through shared assets or grant a repository authority to raise its own privileges.
 

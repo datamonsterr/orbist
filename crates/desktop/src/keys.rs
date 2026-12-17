@@ -18,12 +18,15 @@ pub enum Command {
     FindInCard,
     PointAt,
     MainMessage,
+    ZoomIn,
+    ZoomOut,
+    ResetZoom,
     Open,
     Dismiss,
 }
 
 impl Command {
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 21] = [
         Self::Search,
         Self::Cards,
         Self::Board,
@@ -40,12 +43,16 @@ impl Command {
         Self::FindInCard,
         Self::PointAt,
         Self::MainMessage,
+        Self::ZoomIn,
+        Self::ZoomOut,
+        Self::ResetZoom,
         Self::Open,
         Self::Dismiss,
     ];
 
     #[must_use]
     pub fn name(self) -> &'static str {
+        orbist_trace::skip!("Static command label lookup");
         match self {
             Self::Search => tr!("Search"),
             Self::Cards => tr!("Open cards"),
@@ -63,6 +70,9 @@ impl Command {
             Self::FindInCard => tr!("Find in this card"),
             Self::PointAt => tr!("Point at a part"),
             Self::MainMessage => tr!("Main message"),
+            Self::ZoomIn => tr!("Zoom in"),
+            Self::ZoomOut => tr!("Zoom out"),
+            Self::ResetZoom => tr!("Reset zoom"),
             Self::Open => tr!("Open"),
             Self::Dismiss => tr!("Close"),
         }
@@ -70,6 +80,7 @@ impl Command {
 
     #[must_use]
     pub fn default_keystroke(self) -> &'static str {
+        orbist_trace::skip!("Static platform key binding lookup");
         let mac = cfg!(target_os = "macos");
         let pick = |cmd, ctrl| if mac { cmd } else { ctrl };
         match self {
@@ -89,6 +100,9 @@ impl Command {
             Self::FindInCard => pick("cmd-f", "ctrl-f"),
             Self::PointAt => pick("cmd-shift-a", "ctrl-shift-a"),
             Self::MainMessage => pick("cmd-l", "ctrl-l"),
+            Self::ZoomIn => pick("cmd-=", "ctrl-="),
+            Self::ZoomOut => pick("cmd--", "ctrl--"),
+            Self::ResetZoom => pick("cmd-0", "ctrl-0"),
             Self::Open => "enter",
             Self::Dismiss => "escape",
         }
@@ -108,6 +122,8 @@ impl Command {
 #[must_use]
 pub fn keycap_for(keystroke: &str) -> String {
     let mac = cfg!(target_os = "macos");
+    orbist_trace::skip!("Formatting a keycap for display only");
+    let keystroke = keystroke.replace("--", "-−");
     let parts: Vec<String> = keystroke
         .split('-')
         .map(|part| match part {
@@ -166,10 +182,27 @@ impl Keymap {
             .map_or_else(|| tr!("unbound").to_owned(), |stroke| keycap_for(&stroke))
     }
 
+    pub(crate) fn matches(&self, command: Command, stroke: &str) -> bool {
+        orbist_trace::skip!("Pure shortcut lookup without recording typed keys");
+        let default = command.default_keystroke();
+        let binding = self
+            .changes
+            .get(&command)
+            .map_or(Some(default), Option::as_deref);
+        binding == Some(stroke)
+            || (command == Command::ZoomIn
+                && binding == Some(default)
+                && matches!(
+                    stroke.strip_prefix(default.trim_end_matches('=')),
+                    Some("shift-=" | "+" | "shift-+")
+                ))
+    }
+
     pub fn record(&mut self, command: Command, keystroke: &str) -> Result<(), Command> {
+        orbist_trace::skip!("Shortcut collision check and assignment exclude user input");
         if let Some(other) = Command::ALL
             .into_iter()
-            .find(|other| *other != command && self.keystroke(*other).as_deref() == Some(keystroke))
+            .find(|other| *other != command && self.matches(*other, keystroke))
         {
             return Err(other);
         }

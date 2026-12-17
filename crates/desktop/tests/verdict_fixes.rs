@@ -127,6 +127,9 @@ fn viewer_covers_the_window_with_zoom_keys(cx: &mut TestAppContext) {
     );
     press(cx, "+");
     assert_seen(cx, &["Zoom 125%"]);
+    press(cx, &primary_key("="));
+    assert_seen(cx, &["Zoom 150%"]);
+    assert_eq!(cx.update(|window, _| f32::from(window.rem_size())), 16.0);
     press(cx, "0");
     assert_seen(cx, &["Zoom 100%"]);
     press(cx, "escape");

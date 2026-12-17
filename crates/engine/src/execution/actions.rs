@@ -326,6 +326,7 @@ fn call(server: &Path, command: &[String], tool: &str, arguments: &Value) -> Opt
 
 impl Action<'_> {
     fn perform(&self) -> Option<String> {
+        orbist_trace::skip!("action.execute records the outcome after invocation");
         match &self.target {
             Target::Push {
                 git,
@@ -362,7 +363,7 @@ impl Action<'_> {
                 arguments,
             } => call(server, command, tool, arguments),
             Target::SignIn { opener, url } => {
-                output(Command::new(opener).args(OPENER.1).arg(url)).map(|_| url.clone())
+                super::opener::run_opener(opener, OPENER.1, url).map(|()| url.clone())
             }
         }
     }

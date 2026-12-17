@@ -399,6 +399,7 @@ _version: 1
 "Installing update…": "Instalando actualización…"
 "Checking for updates…": "Buscando actualizaciones…"
 "Update failed. Try again later.": "La actualización falló. Inténtalo más tarde."
+"Update failed: {reason}": "La actualización falló: {reason}"
 "Restart to finish updating": "Reinicia para completar la actualización"
 "Update available": "Actualización disponible"
 "No new updates": "No hay actualizaciones nuevas"

@@ -1278,6 +1278,7 @@ fn tool(label: &str, glyph: &str, color: gpui::Hsla) -> gpui::Stateful<gpui::Div
 const MORE: &str = "browser-more";
 
 fn more(open: bool, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Renders browser overflow menu items; clicks open URLs via opener");
     let items = [
         (tr!("Copy page address"), "copy", None),
         (
@@ -1307,7 +1308,7 @@ fn more(open: bool, cx: &mut Context<Shell>) -> AnyElement {
                         .on_click(cx.listener(move |shell, _, _, cx| {
                             shell.pages.menu = None;
                             match url {
-                                Some(url) => cx.open_url(url),
+                                Some(url) => super::open_url(url, cx),
                                 None => cx.write_to_clipboard(gpui::ClipboardItem::new_string(
                                     BROWSER_ADDRESS.to_owned(),
                                 )),

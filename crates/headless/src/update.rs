@@ -13,10 +13,10 @@ use std::{
 };
 
 use orbist_engine::execution::{
-    ArtifactKind, FleetPeers, HostError, Installation, MemberStanding, Phase, ReleaseChannel,
-    ReleaseHost, UpdateError, UpdateState, answer_member, check_updates, is_proposal,
-    offer_release, recheck_fleet, recover_update, register_install, release_version, roll_fleet,
-    scheduled_check, select_channel, set_automatic, update_state,
+    ArtifactKind, FeedError, FleetPeers, HostError, Installation, MemberStanding, Phase,
+    ReleaseChannel, ReleaseHost, UpdateError, UpdateState, answer_member, check_updates,
+    is_proposal, offer_release, recheck_fleet, recover_update, register_install, release_version,
+    roll_fleet, scheduled_check, select_channel, set_automatic, update_state,
 };
 use orbist_fleet::{Caller, ControlState, Coordinator, Follower, Link, ReplicaError};
 use orbist_store::{Store, StoreError};
@@ -35,6 +35,8 @@ pub(crate) enum CheckError {
     Store(#[from] StoreError),
     #[error(transparent)]
     Host(#[from] HostError),
+    #[error(transparent)]
+    Feed(#[from] FeedError),
     #[error(transparent)]
     Update(#[from] UpdateError),
     #[error(transparent)]
@@ -155,9 +157,7 @@ impl Updater {
 
     fn fetch(&self, install: &str, host: &mut ReleaseHost) -> Result<Store, CheckError> {
         orbist_trace::skip!("ReleaseHost records feed lookup without exposing its URL");
-        let manifest = host
-            .channel_latest(self.channel, self.manifest.as_deref())
-            .ok_or(CheckError::Unreachable)?;
+        let manifest = host.fetch_channel(self.channel, self.manifest.as_deref())?;
         let mut journal = self.open(install)?;
         if self.key.is_some() && !ReleaseHost::packaged(&self.program) {
             recover_update(&mut journal, install, host)?;

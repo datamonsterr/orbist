@@ -129,6 +129,10 @@ fn eventually(what: &str, met: impl Fn() -> bool) {
 
 fn assert_isolated(bench: &Bench) {
     let root = bench.root();
+    assert!(
+        !root.join("cli-opened-browser").exists(),
+        "gh login must not open its own browser"
+    );
     let env = fs::read_to_string(root.join("env.txt")).unwrap();
     let shown = root.display().to_string();
     assert!(
@@ -136,6 +140,14 @@ fn assert_isolated(bench: &Bench) {
             .any(|line| line == format!("GH_CONFIG_DIR={shown}"))
     );
     assert!(env.lines().any(|line| line == format!("HOME={shown}")));
+    assert!(
+        env.lines()
+            .any(|line| line == format!("GH_BROWSER={}", crate::account_sign_in::NO_BROWSER))
+    );
+    assert!(
+        env.lines()
+            .any(|line| line == format!("BROWSER={}", crate::account_sign_in::NO_BROWSER))
+    );
     for leaked in [
         "GH_TOKEN=",
         "GITHUB_TOKEN=",

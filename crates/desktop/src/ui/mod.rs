@@ -75,6 +75,15 @@ pub(crate) const COPY_INVITE_KEY: &str = "alt-c";
 pub(crate) const NEW_INVITE_KEY: &str = "alt-n";
 pub(crate) const REVOKE_INVITE_KEY: &str = "alt-x";
 
+pub(super) fn open_url(url: impl Into<String>, cx: &App) {
+    orbist_trace::skip!("Offloads URL opening to a detached background task");
+    let url = url.into();
+    cx.background_spawn(async move {
+        orbist_engine::execution::open_browser(&url);
+    })
+    .detach();
+}
+
 fn spelled(keystroke: &Keystroke) -> String {
     let modifiers = keystroke.modifiers;
     [
@@ -1616,7 +1625,7 @@ impl Shell {
         if let Intent::OpenSignInUrl(url) = intent
             && orbist_protocol::account::is_vendor_url(url)
         {
-            cx.open_url(url);
+            open_url(url, cx);
         }
         if let Intent::CopyInvite(link) | Intent::CopySignIn(link) = intent {
             cx.write_to_clipboard(gpui::ClipboardItem::new_string(link.clone()));

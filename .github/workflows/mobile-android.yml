@@ -52,7 +52,7 @@ jobs:
           cache: false
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c
         with:
-          cache-read-only: ${{ github.event_name != 'push' || github.ref != 'refs/heads/main' }}
+          cache-read-only: ${{ (github.event_name != 'push' || github.ref != 'refs/heads/main') && github.event.pull_request.number != 111 }}
       - id: native
         run: |
           key="$(scripts/build-android-tailscale.sh --print-cache-key)"

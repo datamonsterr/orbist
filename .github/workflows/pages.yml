@@ -2,19 +2,35 @@ name: Public site
 
 on:
   pull_request:
-    paths:
+    paths: &site
       - 'site/**'
       - 'packaging/store-listings.json'
       - 'release-notes/**'
-      - 'packaging/install/**'
+      - 'packaging/install/install.sh'
+      - 'packaging/install/install.ps1'
+      - 'packaging/release-identity.json'
+      - 'crates/xtask/src/**'
+      - 'crates/xtask/tests/n08_pages.rs'
+      - 'crates/xtask/build.rs'
+      - 'scripts/ci-rust/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.cargo/**'
+      - 'rust-toolchain.toml'
+      - 'crates/*/Cargo.toml'
       - 'scripts/release-notes.py'
       - '.github/workflows/pages.yml'
   push:
     branches: [main]
+    paths: *site
   workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
@@ -46,20 +62,39 @@ jobs:
         if: steps.site.outputs.ready == 'true'
         with:
           node-version: '24'
+          package-manager-cache: false
+        id: node
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
         if: steps.site.outputs.ready == 'true'
         with:
           package_json_file: site/package.json
+      - id: pnpm
+        if: steps.site.outputs.ready == 'true'
+        run: echo "store=$(pnpm --dir site store path)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        id: store
+        if: steps.site.outputs.ready == 'true'
+        with:
+          path: ${{ steps.pnpm.outputs.store }}
+          key: site-${{ runner.os }}-${{ runner.arch }}-${{ steps.node.outputs.node-version }}-${{ hashFiles('site/package.json', 'site/pnpm-lock.yaml') }}
+      - uses: ./scripts/ci-rust
+        if: steps.site.outputs.ready == 'true'
       - name: Build Astro and Starlight
         if: steps.site.outputs.ready == 'true'
         run: |
           node --test site/stores.test.mjs
           pnpm --dir site install --frozen-lockfile
-          export ORBIST_PAGES=1 CHROMIUM="$(command -v google-chrome)"
+          CHROMIUM="$(command -v google-chrome)"
+          export ORBIST_PAGES=1 CHROMIUM
           SITE_BASE=/ SITE_URL=https://preview.example.org pnpm --dir site build
           SITE_BASE=/ SITE_URL=https://preview.example.org cargo test --locked -p xtask --test n08_pages
           pnpm --dir site build
           cargo test --locked -p xtask --test n08_pages
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.site.outputs.ready == 'true' && steps.store.outputs.cache-hit != 'true'
+        with:
+          path: ${{ steps.pnpm.outputs.store }}
+          key: ${{ steps.store.outputs.cache-primary-key }}
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5
         if: steps.site.outputs.ready == 'true'
         with:

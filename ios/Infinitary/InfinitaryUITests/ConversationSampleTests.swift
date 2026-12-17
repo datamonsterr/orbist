@@ -104,8 +104,10 @@ import XCTest
     func testEachProjectSearchFindsOnlyItsRoundsOnItsSideAtLargeText() {
         launchSample(textSize: "UICTContentSizeCategoryXXXL")
         defer { XCUIDevice.shared.orientation = .portrait }
-        turnPhone(to: .landscapeLeft, in: app, moving: app.buttons["project-filter"])
+        // The layout a quarter turn will show is read before the turn: after it, the window's sides have swapped already.
         XCTAssertEqual(phoneTurnedLayout(app), .onItsSide, app.debugDescription)
+        turnPhone(to: .landscapeLeft, in: app, moving: app.buttons["project-filter"])
+        XCTAssertEqual(phoneShownLayout(app), .onItsSide, "Turned, the app shows the layout read before the turn")
 
         choose("p-observatory")
         send("Quill orbit dome")
@@ -185,9 +187,17 @@ import XCTest
     }
 
     private func type(_ words: String, into box: XCUIElement) {
-        tap(box)
+        focus(box)
         box.typeText(words)
         XCTAssertTrue(holds(box, words), "The message box holds \(words)")
+    }
+
+    /// Taps `box` until it takes the keyboard: a tap right after a sheet closes or the screen settles can miss.
+    private func focus(_ box: XCUIElement) {
+        tap(box)
+        if waitFor(NSPredicate(format: "hasKeyboardFocus == true"), box) { return }
+        tap(box)
+        XCTAssertTrue(waitFor(NSPredicate(format: "hasKeyboardFocus == true"), box), "\(box) takes the keyboard\n\(app.debugDescription)")
     }
 
     private func send(_ words: String) {

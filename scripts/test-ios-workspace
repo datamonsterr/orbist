@@ -49,6 +49,9 @@ else
     echo "Selected iOS 18+ iPhone simulator UDID=$SIMULATOR_UDID"
 fi
 
+# A cold simulator can make the first UI-test launch time out; boot it and wait until it is ready first.
+xcrun simctl bootstatus "$SIMULATOR_UDID" -b || echo "Simulator warm-up did not finish; continuing" >&2
+
 if [[ -n ${RUNNER_TEMP:-} ]]; then
     derived_data="$RUNNER_TEMP/DerivedData-simulator-tests"
 else

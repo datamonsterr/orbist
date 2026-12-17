@@ -250,7 +250,9 @@ fn settings_pages_show_what_the_engine_holds(cx: &mut TestAppContext) {
         )
         .expect("a rule");
     });
-    first.add_secret("DEPLOY_KEY", "sk-never-stored");
+    first
+        .add_secret("DEPLOY_KEY", "sk-never-stored")
+        .expect("store credential");
     first.settle();
 
     let integration = first.integrations().remove(0);
@@ -282,12 +284,7 @@ fn settings_pages_show_what_the_engine_holds(cx: &mut TestAppContext) {
     let reopened = home(folder.path());
     assert_eq!(reopened.rules()[0].state(), "On");
     assert_eq!(reopened.secrets().secrets.len(), 1);
-    let stored = fs::read(folder.path().join("home/orbist.redb")).expect("a stored home");
-    assert!(
-        !stored
-            .windows(b"sk-never-stored".len())
-            .any(|window| window == b"sk-never-stored")
-    );
+    assert_vault_after_restart(&reopened, folder.path());
 
     let (shell, cx) = window(cx, &reopened);
     press(cx, "enter");
@@ -1443,6 +1440,62 @@ fn live_devices_and_models_name_each_independent_hold(cx: &mut TestAppContext) {
     }
 }
 
+#[test]
+fn custom_api_reuses_a_vault_key_only_for_its_reviewed_base() {
+    use std::io::{BufRead, BufReader, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("loopback");
+    let base = format!("http://{}/v1", listener.local_addr().expect("address"));
+    let server = std::thread::spawn(move || {
+        for _ in 0..2 {
+            let (mut stream, _) = listener.accept().expect("request");
+            let mut lines = BufReader::new(&stream).lines().map_while(Result::ok);
+            assert_eq!(lines.next().as_deref(), Some("GET /v1/models HTTP/1.1"));
+            assert!(
+                lines
+                    .take_while(|line| !line.is_empty())
+                    .any(|line| line.eq_ignore_ascii_case("Authorization: Bearer planted-api-key"))
+            );
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}")
+                .expect("reply");
+        }
+    });
+    let folder = tempfile::tempdir().expect("home");
+    let first = home(folder.path());
+    first
+        .custom_endpoint(&base, "planted-api-key".into())
+        .expect("connect");
+    drop(first);
+    let second = home(folder.path());
+    assert!(
+        second
+            .custom_endpoint(&format!("{base}/changed"), String::new())
+            .is_err()
+    );
+    second.custom_endpoint(&base, String::new()).expect("reuse");
+    server.join().expect("models requests");
+    assert!(!format!("{:?}", second.secrets()).contains("planted-api-key"));
+}
+
+fn assert_vault_after_restart(reopened: &Home, folder: &Path) {
+    reopened.check_keyring();
+    reopened
+        .check_secret("DEPLOY_KEY")
+        .expect("authorized child");
+    assert!(reopened.secrets().scopes[0].contains("/bin/sh test"));
+    let export = fs::read_to_string(reopened.export_history().expect("private export"))
+        .expect("read export");
+    assert!(export.contains("DEPLOY_KEY") && !export.contains("sk-never-stored"));
+    reopened.delete_history();
+    assert_eq!(reopened.secrets().scopes, [] as [String; 0]);
+    let stored = fs::read(folder.join("home/orbist.redb")).expect("a stored home");
+    assert!(
+        !stored
+            .windows(b"sk-never-stored".len())
+            .any(|window| window == b"sk-never-stored")
+    );
+}
+
 struct TestRecording(orbist_protocol::Capture);
 
 impl orbist_desktop::audio::local::Recording for TestRecording {
@@ -1544,7 +1597,7 @@ fn completion_card_opens_automatically_and_notification_focuses_it(cx: &mut Test
         let run = desktop::Run {
             task: "t1".into(),
             state: desktop::RunState::Done,
-            detail: "Release notes summarized".into(),
+            detail: "Release notes summarized https://example.com/notes".into(),
             account: "acct".into(),
             provider: "claude".into(),
             directory: Path::new("").into(),
@@ -1604,6 +1657,8 @@ fn completion_card_opens_automatically_and_notification_focuses_it(cx: &mut Test
     });
     press(cx, "escape");
     assert_seen(cx, &["Unpin"]);
+    let notes = first.seed(|engine| desktop::pinned_notes(engine).expect("saved notes"));
+    assert_eq!(notes[0].links, ["https://example.com/notes"]);
 }
 
 #[gpui::test]

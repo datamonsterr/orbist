@@ -54,7 +54,21 @@ pub fn pinned_notes(home: &Coordinator) -> Result<Vec<PinnedNoteView>, ReplicaEr
 
 pub fn pin_note(home: &mut Coordinator, note: &PinnedNoteView) -> Result<(), ReplicaError> {
     orbist_trace::event!("note.pinned", "id": note.id, "task": note.task);
-    let change = journal::put(format!("{PINNED_NOTES}{}", note.id), note)?;
+    let mut note = note.clone();
+    if note.pr.is_none() {
+        note.pr = execution::forge::live::release(home, &TaskId(note.task.clone()))?
+            .map(|release| release.pr)
+            .filter(|pr| !pr.is_empty());
+    }
+    if note.files.is_empty()
+        && let Some(run) = super::host::run_of(home, &note.task)?
+        && let Some(checkpoint) = super::checkpoints::latest(home, &run)?
+        && checkpoint.base.is_some()
+    {
+        note.files.extend(checkpoint.files.into_keys());
+        note.files.extend(checkpoint.deleted);
+    }
+    let change = journal::put(format!("{PINNED_NOTES}{}", note.id), &note)?;
     super::records::commit(home, &[change])
 }
 
@@ -162,6 +176,9 @@ pub fn task_cards(
     let checks = work::evidence(home, task)?;
     if !checks.is_empty() {
         add(CardKind::Evidence, "evidence", checks.join("\n"));
+    }
+    if let Some(delivery) = execution::forge::live::release(home, task)? {
+        cards.push(delivery.card());
     }
     Ok(cards)
 }

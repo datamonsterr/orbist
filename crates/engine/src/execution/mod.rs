@@ -10,7 +10,7 @@ mod drivers;
 mod effects;
 mod endpoints;
 mod explain;
-mod forge;
+pub mod forge;
 mod gate;
 mod holds;
 mod hooks;
@@ -173,4 +173,7 @@ pub use usage::{
     system1_breakdown, system1_receipts, system1_totals,
 };
 
-pub use vault::{ChildGrant, ChildOutput, DeviceVault, Keyring, LaunchError, Vault, VaultError};
+pub use vault::{
+    ChildGrant, ChildOutput, DeviceVault, Keyring, LaunchError, SecretRead, TaskVault, Vault,
+    VaultError,
+};

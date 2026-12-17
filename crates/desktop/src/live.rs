@@ -9,7 +9,7 @@ use anyhow::Context as _;
 use orbist_domain::decisions::{DecisionCard, decision_order};
 use orbist_domain::projects::{NavigationTarget, ProjectId};
 use orbist_engine::desktop;
-use orbist_engine::execution::{Custodian, Harness};
+use orbist_engine::execution::Harness;
 use orbist_fleet::{Coordinator, ReplicaError};
 use orbist_protocol::{
     Capture, CardKind, CardView, Command, CrewStatus, DecisionView, LocalRequest, LocalView,
@@ -142,7 +142,7 @@ pub struct Home {
     computer: String,
     upgrade: RefCell<Option<CardView>>,
     requests: RefCell<u64>,
-    custodian: RefCell<Custodian>,
+    vault_status: RefCell<Option<(&'static str, bool)>>,
 }
 
 impl Home {
@@ -197,7 +197,7 @@ impl Home {
             computer: "This computer".to_owned(),
             upgrade: RefCell::default(),
             requests: RefCell::new(0),
-            custodian: RefCell::new(Custodian::default()),
+            vault_status: RefCell::default(),
         }))
     }
 
@@ -588,6 +588,55 @@ impl LiveWorkspace {
         }
     }
 
+    fn pin_output(&self, card: &Card) -> Result<(), String> {
+        orbist_trace::skip!("pin_note traces the request before sending it");
+        let mate = self
+            .shown
+            .as_ref()
+            .and_then(|view| {
+                let task = card.task.as_deref().unwrap_or(&card.id);
+                view.mates
+                    .iter()
+                    .find(|mate| mate.crew.iter().any(|crew| crew.task == task))
+                    .map(|mate| mate.id.clone())
+            })
+            .unwrap_or_else(|| GLOBAL.to_owned());
+        self.pin_note(orbist_protocol::PinnedNoteView {
+            id: format!("note/{}", card.id),
+            task: card.task.clone().unwrap_or_else(|| card.id.clone()),
+            mate,
+            title: card.title.clone(),
+            summary: card.lead.clone(),
+            links: card
+                .lead
+                .split_whitespace()
+                .filter(|word| word.starts_with("https://") || word.starts_with("http://"))
+                .map(str::to_owned)
+                .collect(),
+            files: Vec::new(),
+            pr: None,
+        })
+    }
+
+    fn approval_request(id: String, answer: &str) -> (&'static str, LocalRequest) {
+        orbist_trace::skip!("decide traces the selected approval action");
+        if answer == "Always for this project" {
+            (
+                "approve_always",
+                LocalRequest::ApproveAlways { approval: id },
+            )
+        } else {
+            let allow = answer == "Allow once";
+            (
+                if allow { "approve" } else { "deny" },
+                LocalRequest::Approve {
+                    approval: id,
+                    allow,
+                },
+            )
+        }
+    }
+
     fn add_mate(&mut self, target: NavigationTarget, project: Option<&desktop::Project>) {
         orbist_trace::skip!("Assembles a mate view from the already shown state for display only");
         let id = target.conversation().0;
@@ -957,45 +1006,21 @@ impl Workspace for LiveWorkspace {
             } else if card.chip == Chip::Attention && answer == "Retry" {
                 let task = id.strip_prefix("checkpoint/").unwrap_or(&id).to_owned();
                 ("retry", LocalRequest::Retry { task })
+            } else if card.chip == Chip::Merge
+                && let Some(task) = id.strip_prefix("delivery/")
+            {
+                (
+                    "deliver",
+                    LocalRequest::Deliver {
+                        task: task.to_owned(),
+                        update: self.updates.get(&id).cloned().unwrap_or_default(),
+                        action: answer.to_owned(),
+                    },
+                )
             } else if card.chip == Chip::RequiredAction {
-                if answer == "Always for this project" {
-                    (
-                        "approve_always",
-                        LocalRequest::ApproveAlways { approval: id },
-                    )
-                } else {
-                    let allow = answer == "Allow once";
-                    (
-                        if allow { "approve" } else { "deny" },
-                        LocalRequest::Approve {
-                            approval: id,
-                            allow,
-                        },
-                    )
-                }
+                Self::approval_request(id, answer)
             } else if card.chip == Chip::Note && answer == "Pin to canvas" {
-                let mate = self
-                    .shown
-                    .as_ref()
-                    .and_then(|view| {
-                        let task = card.task.as_deref().unwrap_or(&card.id);
-                        view.mates
-                            .iter()
-                            .find(|mate| mate.crew.iter().any(|crew| crew.task == task))
-                            .map(|mate| mate.id.clone())
-                    })
-                    .unwrap_or_else(|| GLOBAL.to_owned());
-                let note = orbist_protocol::PinnedNoteView {
-                    id: format!("note/{}", card.id),
-                    task: card.task.clone().unwrap_or_else(|| card.id.clone()),
-                    mate,
-                    title: card.title.clone(),
-                    summary: card.lead.clone(),
-                    links: Vec::new(),
-                    files: Vec::new(),
-                    pr: None,
-                };
-                let _pinned = self.home.send(&LocalRequest::PinNote { note });
+                self.pin_output(card)?;
                 (
                     "pin_note",
                     LocalRequest::Decide {

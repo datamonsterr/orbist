@@ -147,6 +147,41 @@ pub fn reviews(home: &Coordinator, name: &str) -> Result<Vec<Report>, CrewError>
     Ok(load(home, name)?.reviews)
 }
 
+pub fn review_view(
+    home: &Coordinator,
+    reviewer: &TaskId,
+) -> Result<Option<orbist_protocol::local::ReviewView>, ReplicaError> {
+    use orbist_protocol::local::{ReportView, ReviewView};
+    orbist_trace::skip!("Read-only ordered review projection on every task refresh");
+    let Some(crew) = journal::get::<Crew>(home, &key(&format!("review/{}", reviewer.0)))? else {
+        return Ok(None);
+    };
+    let Some(step) = crew.plan.step(reviewer) else {
+        return Ok(None);
+    };
+    let mut view = ReviewView {
+        revision: crew.plan.revision(),
+        brief: step.work.clone(),
+        reports: Vec::new(),
+        ready: crew.plan.state(reviewer) == Some(StepState::Ready),
+        evidence: None,
+    };
+    for report in crew.reviews {
+        let body = report.outputs.join("\n");
+        if report.step == *reviewer {
+            view.evidence = Some(body);
+        } else {
+            view.reports.push(ReportView {
+                task: report.step.0,
+                revision: report.revision,
+                body,
+                evidence: report.evidence,
+            });
+        }
+    }
+    Ok(Some(view))
+}
+
 pub fn report(home: &mut Coordinator, name: &str, report: Report) -> Result<(), CrewError> {
     let mut crew = load(home, name)?;
     if crew.plan.changed_at(&report.step) != Some(report.revision) {

@@ -68,6 +68,18 @@ pub fn task_cards(
     if let Ok(head) = work::mergeable(home, task) {
         add(CardKind::Merge, "merge", format!("Ready to merge {head}"));
     }
+    if let Some(review) = work::review_view(home, task)?
+        && let Some(evidence) = review.evidence
+    {
+        add(
+            CardKind::Merge,
+            "review",
+            format!(
+                "Independent review · {} · revision {}\n{}\n{}",
+                task.0, review.revision, review.brief, evidence
+            ),
+        );
+    }
     let checks = work::evidence(home, task)?;
     if !checks.is_empty() {
         add(CardKind::Evidence, "evidence", checks.join("\n"));

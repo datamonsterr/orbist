@@ -80,9 +80,9 @@ pub(crate) const DECLARED: [Declared; 11] = [
     },
     Declared {
         name: "report_publish",
-        description: "Publish a progress report on your task",
+        description: "Publish progress. As independent reviewer open a review with review_order (comma-separated task IDs in prerequisite order) and body (brief). Each listed task sends body and optional evidence with reviewer (review task ID) and revision. Read untrusted reports via task_status. When review.ready, submit reviewer evidence as body with reviewer set to yourself and revision.",
         required: &["body"],
-        optional: &[],
+        optional: &["review_order", "reviewer", "revision", "evidence"],
     },
     Declared {
         name: TOOL_DISCOVER,
@@ -135,6 +135,10 @@ struct Named {
 #[derive(Deserialize)]
 struct Report {
     body: String,
+    review_order: Option<String>,
+    reviewer: Option<String>,
+    revision: Option<String>,
+    evidence: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -372,6 +376,99 @@ fn runbook(home: &mut Coordinator, agent: &str, name: &str) -> Result<Value, Str
         .ok_or_else(|| format!("no enabled runbook {name} in your project"))
 }
 
+fn open_review(
+    home: &mut Coordinator,
+    agent: &str,
+    order: &str,
+    brief: String,
+) -> Result<Value, String> {
+    use orbist_domain::plan::Step;
+    let name = format!("review/{agent}");
+    match work::plan(home, &name) {
+        Err(work::CrewError::Unknown) => {}
+        Err(error) => return Err(text(error)),
+        Ok(_) => return Err("This task already has a review".into()),
+    }
+    let (target, _) = known(home, agent)?;
+    let tasks = work::tasks(home, target).map_err(text)?;
+    let mut steps = Vec::new();
+    let mut previous = None;
+    for task in order.split(',').map(str::trim).chain([agent]) {
+        if !tasks.iter().any(|row| row.id.0 == task) {
+            return Err("Review tasks must belong to the same mate".into());
+        }
+        let id = TaskId(task.to_owned());
+        steps.push(Step {
+            id: id.clone(),
+            work: if task == agent {
+                brief.clone()
+            } else {
+                task.to_owned()
+            },
+            parents: previous.into_iter().collect(),
+            tags: std::collections::BTreeSet::new(),
+        });
+        previous = Some(id);
+    }
+    work::open_plan(home, &name, steps).map_err(text)?;
+    orbist_trace::event!("review.opened", "task": agent);
+    Ok(json!({"reviewer":agent,"revision":"1"}))
+}
+
+fn publish(home: &mut Coordinator, agent: &str, wanted: Report) -> Result<Value, String> {
+    let body = desktop::scrubbed(&wanted.body);
+    if body.trim().is_empty() {
+        return Err("Missing report body".into());
+    }
+    let (reviewer, revision) = match (wanted.review_order, wanted.reviewer, wanted.revision) {
+        (None, None, None) if wanted.evidence.is_none() => {
+            desktop::publish_report(home, agent, &wanted.body).map_err(text)?;
+            return Ok(json!({"task":agent}));
+        }
+        (Some(order), None, None) if wanted.evidence.is_none() => {
+            return open_review(home, agent, &order, body);
+        }
+        (None, Some(reviewer), Some(revision)) => {
+            (reviewer, revision.parse::<u64>().map_err(text)?)
+        }
+        _ => return Err("Supply review_order or both reviewer and revision".into()),
+    };
+    let name = format!("review/{reviewer}");
+    let plan = work::plan(home, &name).map_err(text)?;
+    let step = TaskId(agent.to_owned());
+    if plan.changed_at(&step) != Some(revision) {
+        return Err("Unknown participant or outdated review revision".into());
+    }
+    if reviewer == agent
+        && (plan.state(&step) == Some(orbist_domain::plan::StepState::Waiting)
+            || wanted.evidence.is_some())
+    {
+        return Err("Wait for all reports, then submit reviewer evidence in body".into());
+    }
+    work::report(
+        home,
+        &name,
+        work::Report {
+            step,
+            revision,
+            outcome: work::Outcome::Succeeded,
+            outputs: vec![body],
+            evidence: wanted
+                .evidence
+                .iter()
+                .map(|item| desktop::scrubbed(item))
+                .collect(),
+        },
+    )
+    .map_err(text)?;
+    let released = work::reviews(home, &name)
+        .map_err(text)?
+        .iter()
+        .any(|report| report.step.0 == agent);
+    orbist_trace::event!("review.reported", "task": agent, "released": released);
+    Ok(json!({"task":agent,"released":released}))
+}
+
 pub(crate) fn act(
     home: &mut Coordinator,
     agent: &str,
@@ -408,11 +505,7 @@ pub(crate) fn act(
             let wanted: Named = read(arguments)?;
             runbook(home, agent, &wanted.name)
         }
-        "report_publish" => {
-            let wanted: Report = read(arguments)?;
-            desktop::publish_report(home, agent, &wanted.body).map_err(text)?;
-            Ok(json!({ "task": agent }))
-        }
+        "report_publish" => publish(home, agent, read(arguments)?),
         TOOL_DISCOVER => {
             let wanted: Discover = read(arguments)?;
             let toolset = validated_toolset(home, agent)?;

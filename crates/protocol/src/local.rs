@@ -409,7 +409,26 @@ pub enum CrewStatus {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReportView {
+    pub task: String,
+    pub revision: u64,
+    pub body: String,
+    pub evidence: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReviewView {
+    pub revision: u64,
+    pub brief: String,
+    pub reports: Vec<ReportView>,
+    pub ready: bool,
+    pub evidence: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CrewView {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review: Option<ReviewView>,
     pub task: String,
     pub title: String,
     pub status: CrewStatus,

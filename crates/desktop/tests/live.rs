@@ -1572,6 +1572,7 @@ fn removal_confirmations_keep_live_home_on_cancel(cx: &mut TestAppContext) {
     let first = home(folder.path());
     let (shell, cx) = window(cx, &first);
     press(cx, "enter");
+    cx.simulate_resize(gpui::size(gpui::px(1440.), gpui::px(2400.)));
     common::show_settings(&shell, cx, SettingsTab::General);
     for (button, title, confirm) in [
         (

@@ -289,7 +289,11 @@ impl Plan {
             writeln!(out, "  {}", path.display())?;
         }
         for account in &self.accounts {
-            writeln!(out, "  keyring orbist / {account:?}")?;
+            writeln!(
+                out,
+                "  keyring orbist / {}",
+                serde_json::to_string(account)?
+            )?;
         }
         if self.task {
             writeln!(out, "  Scheduled task Orbist")?;
@@ -333,7 +337,7 @@ impl Plan {
         self.apply(remove)
     }
 
-    #[allow(clippy::zombie_processes)] // Removal helpers must outlive this executable.
+    #[allow(clippy::zombie_processes)]
     fn apply(&self, mut remove: impl FnMut(&str) -> anyhow::Result<()>) -> anyhow::Result<()> {
         orbist_trace::skip!("Removal must not recreate the trace directory");
         if let Some((platform, path)) = &self.unit {
@@ -435,11 +439,9 @@ fn registered_uninstaller(program: &Path) -> anyhow::Result<Option<PathBuf>> {
 
 #[derive(clap::Parser)]
 struct Options {
-    /// Only list what would be removed.
-    #[arg(long)]
+    #[arg(long, help = "Only list what would be removed")]
     dry_run: bool,
-    /// Skip confirmation.
-    #[arg(long)]
+    #[arg(long, help = "Skip confirmation")]
     yes: bool,
 }
 
@@ -470,7 +472,6 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn isolated_clean() -> anyhow::Result<()> {
-        // Set HOME only in a child test process. Never inherit a real state override.
         if env::var_os("ORBIST_TEST_TEMP_HOME").is_none() {
             let temp = tempfile::tempdir()?;
             let status = Command::new(env::current_exe()?)
@@ -524,7 +525,7 @@ mod tests {
             let lines = std::str::from_utf8(&listing)?;
             for item in owned {
                 let path = home.join(item);
-                let target = if item.ends_with(".desktop") {
+                let target = if path.extension().is_some_and(|ext| ext == "desktop") {
                     path.as_path()
                 } else {
                     path.parent().context("parent")?

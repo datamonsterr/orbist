@@ -475,3 +475,5 @@ _version: 1
 "Confirm uninstall": "Confirmar desinstalación"
 "Reset this computer": "Restablecer este equipo"
 "Remove the app": "Eliminar la aplicación"
+"Missing confirmation pipe": "Falta el canal de confirmación"
+"Already quitting": "Orbist ya se está cerrando"

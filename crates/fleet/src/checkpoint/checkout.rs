@@ -197,7 +197,7 @@ fn directory() -> io::Result<PathBuf> {
     resolve(
         CONFIGURED.get().map(PathBuf::as_path),
         std::env::var_os(LEASES_ENV),
-        home_directory(),
+        home_directory().as_deref(),
     )
 }
 
@@ -222,7 +222,7 @@ pub fn default_directory(home: &Path) -> PathBuf {
 fn resolve(
     configured: Option<&Path>,
     environment: Option<std::ffi::OsString>,
-    home: Option<PathBuf>,
+    home: Option<&Path>,
 ) -> io::Result<PathBuf> {
     orbist_trace::skip!("Pure lease directory precedence selection");
     if let Some(directory) = configured {
@@ -231,8 +231,7 @@ fn resolve(
     if let Some(directory) = environment.filter(|value| !value.is_empty()) {
         return Ok(directory.into());
     }
-    home.as_deref()
-        .map(default_directory)
+    home.map(default_directory)
         .ok_or_else(|| io::Error::other("no home directory"))
 }
 
@@ -560,16 +559,13 @@ mod tests {
 
     #[test]
     fn the_registry_directory_follows_configuration_then_environment_then_home() {
-        let home = Some(PathBuf::from("/home/me"));
+        let home = Some(Path::new("/home/me"));
         let env = || Some("/lease/env".into());
         assert_eq!(
-            resolve(Some(Path::new("/set")), env(), home.clone()).unwrap(),
+            resolve(Some(Path::new("/set")), env(), home).unwrap(),
             Path::new("/set")
         );
-        assert_eq!(
-            resolve(None, env(), home.clone()).unwrap(),
-            Path::new("/lease/env")
-        );
+        assert_eq!(resolve(None, env(), home).unwrap(), Path::new("/lease/env"));
         assert_eq!(
             resolve(None, Some("".into()), home).unwrap(),
             Path::new("/home/me/.orbist/checkout-leases")

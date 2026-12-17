@@ -1441,3 +1441,5 @@ _version: 1
 "Confirm uninstall": "Confirm uninstall"
 "Reset this computer": "Reset this computer"
 "Remove the app": "Remove the app"
+"Missing confirmation pipe": "Missing confirmation pipe"
+"Already quitting": "Already quitting"

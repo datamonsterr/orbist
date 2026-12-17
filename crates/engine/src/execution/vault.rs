@@ -84,7 +84,6 @@ impl Keyring {
             keyring::Entry::store_status()
                 .as_ref()
                 .map_err(unavailable)?;
-            // Windows supports only a target regex. Filter by exact decoded service below.
             let filter = if cfg!(windows) {
                 std::collections::HashMap::new()
             } else {

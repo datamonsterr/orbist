@@ -842,12 +842,10 @@ fn destructive_confirmation(
         .into_any_element()
 }
 
-#[allow(clippy::zombie_processes)] // This child must outlive the desktop.
+#[allow(clippy::zombie_processes)]
 pub(super) fn remove_after_exit(uninstall: bool) -> std::io::Result<()> {
     use std::io::Write;
     use std::process::{ChildStdin, Command, Stdio};
-    // Keep the pipe open until process exit. read_line waits for EOF before
-    // accepting the confirmation, so desktop database handles close first.
     static CONFIRMATION: std::sync::OnceLock<ChildStdin> = std::sync::OnceLock::new();
     orbist_trace::event!("desktop.removal_confirmed", "uninstall": uninstall);
     let mut child = Command::new(std::env::current_exe()?)
@@ -857,11 +855,11 @@ pub(super) fn remove_after_exit(uninstall: bool) -> std::io::Result<()> {
     let mut input = child
         .stdin
         .take()
-        .ok_or_else(|| std::io::Error::other("Missing confirmation pipe"))?;
+        .ok_or_else(|| std::io::Error::other(tr!("Missing confirmation pipe")))?;
     input.write_all(b"yes")?;
     CONFIRMATION
         .set(input)
-        .map_err(|_| std::io::Error::other("Already quitting"))
+        .map_err(|_| std::io::Error::other(tr!("Already quitting")))
 }
 
 fn live_start_over(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {

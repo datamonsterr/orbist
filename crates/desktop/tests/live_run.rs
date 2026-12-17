@@ -52,7 +52,7 @@ fn agent(folder: &Path, body: &str) {
     let program = bin.join("claude");
     fs::write(
         &program,
-        format!("#!/bin/sh\n[ \"$1\" = --version ] && echo 9.9 && exit 0\n{body}"),
+        format!("#!/bin/sh\n[ \"$1\" = --version ] && echo 9.9 && exit 0\n[ \"$*\" = 'auth status --json' ] && echo '{{\"loggedIn\":true}}' && exit 0\n{body}"),
     )
     .expect("a fake agent");
     fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).expect("executable");

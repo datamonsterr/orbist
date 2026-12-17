@@ -99,3 +99,7 @@ class Session(unittest.TestCase):
                 session.main()
             finally:
                 turn.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

@@ -487,6 +487,7 @@ fn import_options() -> gpui::Div {
 }
 
 fn account(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Rendering the sign-in step records nothing; choices are traced where they are handled");
     let options = [
         (
             tr!("Continue with GitHub"),

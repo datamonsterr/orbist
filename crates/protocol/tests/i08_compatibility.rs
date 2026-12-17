@@ -401,3 +401,59 @@ fn data_management_local_requests_roundtrip() -> serde_json::Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn task_board_fields_default_for_older_peers_and_roundtrip() -> serde_json::Result<()> {
+    use orbist_protocol::{CrewStatus, CrewView, PlanStepState, PlanStepView, RunView};
+
+    let legacy_crew: CrewView = serde_json::from_value(json!({
+        "task": "t1",
+        "title": "Legacy task",
+        "status": "queued",
+        "note": ""
+    }))?;
+    assert_eq!(legacy_crew.status, CrewStatus::Queued);
+    assert!(legacy_crew.dependencies.is_empty());
+    assert!(!legacy_crew.ready);
+    assert!(legacy_crew.tags.is_empty());
+    assert!(!legacy_crew.backlogged);
+    assert!(legacy_crew.steps.is_empty());
+    assert_eq!(legacy_crew.copy_path, None);
+
+    let legacy_run: RunView = serde_json::from_value(json!({
+        "task": "t1",
+        "status": "working",
+        "detail": "",
+        "account": "a1",
+        "provider": "claude",
+        "started": 1,
+        "ended": 0,
+        "tools": 8,
+        "tool_limit": 8,
+        "tools_held": false
+    }))?;
+    assert_eq!(legacy_run.directory, None);
+
+    let rich = CrewView {
+        review: None,
+        task: "t4".into(),
+        title: "Join release".into(),
+        status: CrewStatus::Blocked,
+        note: "Waiting on t2, t3".into(),
+        dependencies: vec!["t2".into(), "t3".into()],
+        ready: false,
+        tags: vec!["release".into()],
+        backlogged: true,
+        steps: vec![PlanStepView {
+            id: "t4".into(),
+            title: "Ship release".into(),
+            state: PlanStepState::Waiting,
+            parents: vec!["t2".into(), "t3".into()],
+            tags: vec!["release".into()],
+        }],
+        copy_path: Some("/tmp/copies/t4".into()),
+    };
+    let encoded = serde_json::to_string(&rich)?;
+    assert_eq!(serde_json::from_str::<CrewView>(&encoded)?, rich);
+    Ok(())
+}

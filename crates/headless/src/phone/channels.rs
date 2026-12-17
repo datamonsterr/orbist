@@ -134,7 +134,7 @@ fn task_with_meta(
 ) -> Value {
     orbist_trace::skip!("Pure JSON projection of a phone task");
     let status = match row.status {
-        CrewStatus::Queued => "open",
+        CrewStatus::Queued | CrewStatus::Blocked => "open",
         CrewStatus::Working | CrewStatus::Asking | CrewStatus::Failed => "active",
         CrewStatus::Landed => "done",
     };
@@ -152,7 +152,7 @@ fn task_with_meta(
         obj.insert("startedAt".into(), json!(started));
     }
     let activity = match row.status {
-        CrewStatus::Queued => None,
+        CrewStatus::Queued | CrewStatus::Blocked => None,
         CrewStatus::Working => Some("running"),
         CrewStatus::Asking | CrewStatus::Landed => Some("idle"),
         CrewStatus::Failed => Some("interrupted"),
@@ -171,8 +171,8 @@ fn task_with_meta(
     obj.insert(
         "flags".into(),
         json!({
-            "blocked": row.status == CrewStatus::Asking,
-            "held": false,
+            "blocked": matches!(row.status, CrewStatus::Asking | CrewStatus::Blocked),
+            "held": row.status == CrewStatus::Blocked,
             "needsYou": row.status == CrewStatus::Asking,
             "ready": retry
         }),

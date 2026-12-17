@@ -1,9 +1,9 @@
-use crate::card::Card;
+use crate::card::{Card, StepState};
 use crate::cases::crew_card;
 use crate::fixture_settings::FixtureSettings;
 use crate::model::{
-    CrewState, Crewmate, Event, FirstMate, PodSize, Provider, Quota, ServiceNotice, Speaker,
-    StoreRecovery, Turn, Workspace,
+    CrewState, Crewmate, Event, FirstMate, PlanStep, PodSize, Provider, Quota, ServiceNotice,
+    Speaker, StoreRecovery, Turn, Workspace,
 };
 use crate::settings::{Control, SettingsRow, SettingsSection};
 use crate::sources::SettingsSources;
@@ -36,6 +36,15 @@ struct Sample {
 
 impl Sample {
     fn build(&self) -> Crewmate {
+        orbist_trace::skip!("Builds fixture Crewmate from static sample data");
+        let steps = (0..self.steps.1)
+            .map(|index| PlanStep {
+                id: format!("{}-{}", self.key, index + 1),
+                title: format!("Step {}", index + 1),
+                state: StepState::in_plan(index, self.steps.0, self.state == CrewState::Landed),
+                parents: Vec::new(),
+            })
+            .collect();
         Crewmate {
             key: self.key.to_owned(),
             title: self.title.to_owned(),
@@ -48,6 +57,9 @@ impl Sample {
             files: self.files.to_owned(),
             steps_done: self.steps.0,
             steps_total: self.steps.1,
+            steps,
+            dependencies: Vec::new(),
+            copy_path: None,
         }
     }
 }
@@ -153,6 +165,19 @@ const BOARD_FAILURE: Sample = Sample {
     elapsed: "14 min",
     files: "9 files",
     steps: (3, 7),
+};
+
+const BOARD_BLOCKED: Sample = Sample {
+    key: "ORB-28",
+    title: "Publish release summary",
+    provider: Provider::Grok,
+    state: CrewState::Blocked,
+    size: PodSize::Small,
+    note: "Waiting on ORB-26",
+    machine: "Awaiting placement",
+    elapsed: "—",
+    files: "—",
+    steps: (0, 2),
 };
 
 fn turn(speaker: Speaker, text: &str) -> Turn {
@@ -412,6 +437,7 @@ impl FixtureWorkspace {
 
     #[must_use]
     pub fn every_state() -> Self {
+        orbist_trace::skip!("Builds fixture workspace covering every crew state");
         let mut workspace = Self::sample();
         if let Some(orbist) = workspace
             .first_mates
@@ -419,6 +445,7 @@ impl FixtureWorkspace {
             .find(|mate| mate.id == "orbist")
         {
             orbist.crew.push(BOARD_FAILURE.build());
+            orbist.crew.push(BOARD_BLOCKED.build());
         }
         workspace
     }

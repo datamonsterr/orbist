@@ -26,14 +26,6 @@ pub const BROWSER_ADDRESS: &str = "localhost:5173/cards";
 const TABS: [&str; 7] = [
     "Info", "Timeline", "Cards", "Files", "Activity", "Crewmate", "Browser",
 ];
-const STEPS: [&str; 6] = [
-    "Read the task",
-    "Make the plan",
-    "Change the code",
-    "Run checks",
-    "Review",
-    "Hand over",
-];
 
 fn close(cx: &mut Context<Shell>) -> AnyElement {
     button("close-stage", Command::Dismiss.accessible_label())
@@ -105,8 +97,10 @@ fn chip_as(
 }
 
 fn sentence(state: CrewState) -> &'static str {
+    orbist_trace::skip!("Pure sentence-case state label");
     match state {
         CrewState::Queued => tr!("Queued"),
+        CrewState::Blocked => tr!("Blocked"),
         CrewState::Working => tr!("Working"),
         CrewState::Asking => tr!("Asking"),
         CrewState::Failed => tr!("Failed"),
@@ -115,8 +109,10 @@ fn sentence(state: CrewState) -> &'static str {
 }
 
 fn word(state: CrewState) -> &'static str {
+    orbist_trace::skip!("Pure lowercase state word");
     match state {
         CrewState::Queued => tr!("queued"),
+        CrewState::Blocked => tr!("blocked"),
         CrewState::Working => tr!("working"),
         CrewState::Asking => tr!("asking"),
         CrewState::Failed => tr!("failed"),
@@ -449,9 +445,15 @@ fn column(
 }
 
 fn board_columns(shell: &Shell, members: &[Crewmate], cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Pure task board column layout");
     let backlogged = |crew: &&Crewmate| shell.workspace.backlogged(&crew.key);
     let inside = |state: CrewState| members.iter().filter(move |crew| crew.state == state);
-    let backlog = || inside(CrewState::Queued).filter(backlogged).collect();
+    let queued_or_blocked = || {
+        members
+            .iter()
+            .filter(|crew| matches!(crew.state, CrewState::Queued | CrewState::Blocked))
+    };
+    let backlog = || queued_or_blocked().filter(backlogged).collect();
     let columns: Vec<AnyElement> = match shell.views.board.view {
         1 => vec![column(
             tr!("Backlog"),
@@ -489,7 +491,7 @@ fn board_columns(shell: &Shell, members: &[Crewmate], cx: &mut Context<Shell>) -
                 tr!("Queued"),
                 tr!("Queued"),
                 CrewState::Queued,
-                inside(CrewState::Queued)
+                queued_or_blocked()
                     .filter(|crew| !backlogged(crew))
                     .collect(),
                 cx,
@@ -783,6 +785,7 @@ fn model_switch(cx: &mut Context<Shell>) -> impl IntoElement {
 }
 
 fn facts(shell: &Shell, crew: &Crewmate, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Pure task record facts grid");
     let target = shell
         .workspace
         .first_mate(shell.session.active())
@@ -818,6 +821,16 @@ fn facts(shell: &Shell, crew: &Crewmate, cx: &mut Context<Shell>) -> AnyElement 
         ("branch", tr!("Goes into"), target),
     ]
     .into_iter()
+    .chain(
+        (!crew.dependencies.is_empty())
+            .then(|| ("branch", tr!("Depends on"), crew.dependencies.join(", "))),
+    )
+    .chain(
+        crew.copy_path
+            .as_ref()
+            .filter(|path| !path.is_empty())
+            .map(|path| ("folder", tr!("Working copy"), path.clone())),
+    )
     .chain(budget_of(shell, &crew.key).map(|value| ("intelligence", tr!("Tools"), value)))
     .chain(
         shell
@@ -859,48 +872,65 @@ fn facts(shell: &Shell, crew: &Crewmate, cx: &mut Context<Shell>) -> AnyElement 
 }
 
 fn plan(crew: &Crewmate) -> AnyElement {
-    let steps = (0..crew.steps_total).zip(STEPS).map(|(step, name)| {
-        let state = StepState::in_plan(step, crew.steps_done, crew.state == CrewState::Landed);
+    orbist_trace::skip!("Pure plan step strip rendering from real engine steps");
+    let steps_done = crew
+        .steps
+        .iter()
+        .filter(|step| step.state == StepState::Done)
+        .count();
+    let steps_total = crew.steps.len();
+    let steps = crew.steps.iter().map(|step| {
+        let state = step.state;
         let (fill, text) = match state {
             StepState::Done => (theme::accent(), theme::text()),
             StepState::Current => (theme::ember(), theme::text()),
-            StepState::Waiting | StepState::Failed => (theme::track(), theme::quiet()),
+            StepState::Waiting => (theme::track(), theme::quiet()),
+            StepState::Failed => (theme::lava(), theme::lava()),
         };
-        div()
-            .flex_1()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .gap(px(6.0))
-            .child(div().h(px(4.0)).rounded(px(2.0)).bg(fill))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(4.0))
-                    .child(mark(
-                        Cue::step(state),
-                        if state == StepState::Waiting {
-                            theme::quiet()
-                        } else {
-                            fill
-                        },
-                        7.0,
-                    ))
-                    .child(
-                        div()
-                            .truncate()
-                            .text_size(size_of(11.5))
-                            .text_color(text)
-                            .child(crate::locale::shown(name)),
-                    ),
-            )
+        let label = if step.parents.is_empty() {
+            step.title.clone()
+        } else {
+            format!("{} ({})", step.title, step.parents.join(", "))
+        };
+        control(
+            SharedString::from(format!("plan-step-{}", step.id)),
+            Role::Label,
+            label,
+        )
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap(px(6.0))
+        .child(div().h(px(4.0)).rounded(px(2.0)).bg(fill))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(4.0))
+                .child(mark(
+                    Cue::step(state),
+                    if state == StepState::Waiting {
+                        theme::quiet()
+                    } else {
+                        fill
+                    },
+                    7.0,
+                ))
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(size_of(11.5))
+                        .text_color(text)
+                        .child(step.title.clone()),
+                ),
+        )
     });
-    let summary = tr!(
-        "{a0} of {a1} done",
-        a0 = crew.steps_done,
-        a1 = crew.steps_total
-    );
+    let summary = if steps_total == 0 {
+        tr!("No plan steps").to_owned()
+    } else {
+        tr!("{a0} of {a1} done", a0 = steps_done, a1 = steps_total)
+    };
     control("plan", Role::Group, tr!("Plan"))
         .flex()
         .flex_col()
@@ -922,6 +952,7 @@ fn tab_body(
     tab: usize,
     cx: &mut Context<Shell>,
 ) -> Vec<AnyElement> {
+    orbist_trace::skip!("Pure task record tab body rendering");
     if tab == 0 {
         return vec![
             facts(shell, crew, cx),
@@ -940,7 +971,15 @@ fn tab_body(
             a0 = crew.elapsed,
             a1 = crew.machine
         ),
-        "Files" => tr!("{a0} changed", a0 = crew.files),
+        "Files" => {
+            if crew.files.is_empty()
+                && let Some(path) = crew.copy_path.as_deref().filter(|path| !path.is_empty())
+            {
+                tr!("Working copy: {a0}", a0 = path)
+            } else {
+                tr!("{a0} changed", a0 = crew.files)
+            }
+        }
         "Crewmate" => tr!(
             "{a0}, size {a1}",
             a0 = crew.provider.name(),

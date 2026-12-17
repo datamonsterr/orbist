@@ -453,3 +453,254 @@ fn a_system_login_with_no_known_quota_still_has_a_meter_and_menu(cx: &mut TestAp
     home.settle();
     assert_eq!(workspace.login_mode("global"), "Pinned:system-claude");
 }
+
+#[gpui::test]
+fn diamond_plan_shows_blocked_then_ready_and_matches_engine_steps(cx: &mut TestAppContext) {
+    use orbist_domain::{plan::Step, projects::NavigationTarget};
+    use orbist_engine::work;
+    use orbist_protocol::{Capture, Command, RequestId};
+
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    agent(folder.path(), ANSWERS);
+    let served = open(folder.path());
+
+    let (root, left, right, join) = served.seed(|home| {
+        let submit = |home: &mut _, id: &str, text: &str| {
+            let command = Command::Ask {
+                request: RequestId(id.to_owned()),
+                target: NavigationTarget::Global,
+                capture: Capture::Typed(text.to_owned()),
+            };
+            work::submit(home, "local", &command)
+                .expect("submit")
+                .expect("receipt")
+                .task
+        };
+        let root = submit(home, "req-root", "build schema");
+        let left = submit(home, "req-left", "wire api");
+        let right = submit(home, "req-right", "paint board");
+        let join = submit(home, "req-join", "ship release");
+        work::open_plan(
+            home,
+            "diamond",
+            [
+                Step {
+                    id: root.clone(),
+                    work: "Build schema".into(),
+                    parents: std::collections::BTreeSet::new(),
+                    tags: ["core".into()].into_iter().collect(),
+                },
+                Step {
+                    id: left.clone(),
+                    work: "Wire API".into(),
+                    parents: [root.clone()].into_iter().collect(),
+                    tags: ["backend".into()].into_iter().collect(),
+                },
+                Step {
+                    id: right.clone(),
+                    work: "Paint board".into(),
+                    parents: [root.clone()].into_iter().collect(),
+                    tags: ["ui".into()].into_iter().collect(),
+                },
+                Step {
+                    id: join.clone(),
+                    work: "Ship release".into(),
+                    parents: [left.clone(), right.clone()].into_iter().collect(),
+                    tags: ["release".into()].into_iter().collect(),
+                },
+            ],
+        )
+        .expect("open diamond plan");
+        (root.0, left.0, right.0, join.0)
+    });
+
+    let before = LiveWorkspace::new(Rc::clone(&served));
+    let find = |ws: &LiveWorkspace, key: &str| {
+        ws.first_mates()[0]
+            .crew
+            .iter()
+            .find(|c| c.key == key)
+            .expect("crewmate")
+            .clone()
+    };
+    assert_eq!(find(&before, &root).state, CrewState::Queued);
+    assert_eq!(find(&before, &left).state, CrewState::Blocked);
+    assert_eq!(find(&before, &right).state, CrewState::Blocked);
+    assert_eq!(find(&before, &join).state, CrewState::Blocked);
+    assert_eq!(before.task_tags(&left), vec!["backend"]);
+    assert_eq!(before.task_tags(&right), vec!["ui"]);
+    assert_eq!(before.task_tags(&join), vec!["release"]);
+
+    let (shell, visual) = common::open_with(cx, Rc::new(before));
+    common::press(visual, "enter");
+    visual.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.show_stage(Stage::Board, window, cx);
+        });
+    });
+    visual.run_until_parked();
+    common::assert_seen(visual, &["Tag backend", "Tag ui", "Tag release"]);
+
+    visual.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.show_stage(Stage::Record(join.clone()), window, cx);
+        });
+    });
+    visual.run_until_parked();
+    let expected_deps = format!("Depends on: {left}, {right}");
+    common::assert_seen(
+        visual,
+        &[
+            &expected_deps,
+            "Tags: release",
+            "Build schema",
+            &format!("Wire API ({root})"),
+            &format!("Paint board ({root})"),
+            &format!("Ship release ({left}, {right})"),
+        ],
+    );
+    for invented in [
+        "Read the task",
+        "Make the plan",
+        "Change the code",
+        "Run checks",
+        "Review",
+        "Hand over",
+    ] {
+        assert!(!common::seen(visual, invented), "invented step {invented}");
+    }
+
+    let root_for_run = root.clone();
+    served.seed(move |home| {
+        desktop::queue_run(home, &root_for_run).expect("queue root");
+    });
+
+    let deadline = Instant::now() + Duration::from_secs(300);
+    let final_ws = loop {
+        served.settle();
+        let ws = LiveWorkspace::new(Rc::clone(&served));
+        ws.pump();
+        let ws = LiveWorkspace::new(Rc::clone(&served));
+        if [&root, &left, &right, &join]
+            .iter()
+            .all(|k| find(&ws, k).state == CrewState::Landed)
+        {
+            break ws;
+        }
+        assert!(Instant::now() < deadline, "{:?}", ws.first_mates()[0].crew);
+        std::thread::sleep(Duration::from_millis(20));
+    };
+
+    for key in [&root, &left, &right, &join] {
+        assert_eq!(find(&final_ws, key).state, CrewState::Landed);
+        let notes = fs::read_to_string(folder.path().join(format!("home/copies/{key}/notes.txt")))
+            .expect("notes written");
+        assert_eq!(
+            notes.lines().count(),
+            1,
+            "task {key} must release and run exactly once"
+        );
+    }
+}
+
+#[gpui::test]
+fn parallel_crewmates_editing_same_relative_path_show_distinct_copies(cx: &mut TestAppContext) {
+    use std::process::Command as ProcessCommand;
+
+    const WRITE_SHARED: &str = r#"
+read line
+pwd > shared.txt
+printf '{"type":"result","is_error":false,"session_id":"s1","result":"edited shared.txt"}\n'
+"#;
+
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let repo = folder.path().join("repo");
+    fs::create_dir_all(&repo).expect("repo dir");
+    let git = |args: &[&str]| {
+        let status = ProcessCommand::new("git")
+            .args(args)
+            .current_dir(&repo)
+            .status()
+            .expect("run git");
+        assert!(status.success(), "git {args:?} failed");
+    };
+    git(&["init", "-q"]);
+    git(&["config", "user.email", "test@orbist.dev"]);
+    git(&["config", "user.name", "Orbist Test"]);
+    fs::write(repo.join("shared.txt"), "base\n").expect("seed file");
+    git(&["add", "shared.txt"]);
+    git(&["commit", "-q", "-m", "init"]);
+
+    agent(folder.path(), WRITE_SHARED);
+    let served = open(folder.path());
+    let repo_for_seed = repo.clone();
+    let project_id = served.seed(move |home| {
+        let id = orbist_engine::work::register(
+            home,
+            &repo_for_seed,
+            std::slice::from_ref(&repo_for_seed),
+        )
+        .expect("register project");
+        orbist_engine::work::finish_setup(home, id).expect("finish setup");
+        orbist_engine::work::create_project(home, id, "parallel edits").expect("create project");
+        id.0
+    });
+    let mate_id = format!("project/{project_id}");
+
+    let ws = LiveWorkspace::new(Rc::clone(&served));
+    assert!(ws.ask(&mate_id, "first edit to shared.txt"));
+    assert!(ws.ask(&mate_id, "second edit to shared.txt"));
+
+    let deadline = Instant::now() + Duration::from_secs(300);
+    let settled_ws = loop {
+        served.settle();
+        let ws = LiveWorkspace::new(Rc::clone(&served));
+        ws.pump();
+        let ws = LiveWorkspace::new(Rc::clone(&served));
+        let mate = ws.first_mates().iter().find(|m| m.id == mate_id);
+        if let Some(mate) = mate
+            && mate.crew.len() == 2
+            && mate.crew.iter().all(|c| c.state == CrewState::Landed)
+        {
+            break ws;
+        }
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(20));
+    };
+
+    let mate = settled_ws
+        .first_mates()
+        .iter()
+        .find(|m| m.id == mate_id)
+        .expect("project mate");
+    let first = &mate.crew[0];
+    let second = &mate.crew[1];
+    let first_copy = first.copy_path.clone().expect("first copy path");
+    let second_copy = second.copy_path.clone().expect("second copy path");
+    assert_ne!(first_copy, second_copy, "copies must be distinct");
+
+    let first_content =
+        fs::read_to_string(Path::new(&first_copy).join("shared.txt")).expect("first shared.txt");
+    let second_content =
+        fs::read_to_string(Path::new(&second_copy).join("shared.txt")).expect("second shared.txt");
+    assert_ne!(
+        first_content.trim(),
+        second_content.trim(),
+        "each isolated copy must preserve its own edit"
+    );
+
+    let (shell, visual) = common::open_with(cx, Rc::new(settled_ws));
+    common::press(visual, "enter");
+    for (key, copy) in [(&first.key, &first_copy), (&second.key, &second_copy)] {
+        let mate_id = mate_id.clone();
+        let key = key.clone();
+        visual.update(|window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.activate(&mate_id, window, cx);
+                shell.show_stage(Stage::Record(key), window, cx);
+            });
+        });
+        visual.run_until_parked();
+        common::assert_seen(visual, &[&format!("Working copy: {copy}")]);
+    }
+}

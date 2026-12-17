@@ -306,3 +306,87 @@ fn ordered_review_handoff_over_stdio() {
                 && card.lead.contains(&reviewer))
     );
 }
+
+#[test]
+fn diamond_plan_blocks_then_releases_each_node_once() {
+    use orbist_protocol::{CrewStatus, PlanStepState};
+
+    let temp = tempfile::tempdir().unwrap();
+    let state = temp.path().join("home");
+    let bin = temp.path().join("bin");
+    let (_home, _) = coordinator(&state, &bin, &[]);
+    let root = asked(&state);
+    let mut actions = Actions::start(&state, &root);
+
+    let left = said(&actions.call("task_create", &json!({"text":"wire api","backlog":"true"})))
+        ["task"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let right =
+        said(&actions.call("task_create", &json!({"text":"paint board","backlog":"true"})))["task"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+    let join =
+        said(&actions.call("task_create", &json!({"text":"ship release","backlog":"true"})))["task"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+
+    let steps = json!([
+        {"id": root, "work": "Build schema", "parents": [], "tags": ["core"]},
+        {"id": left, "work": "Wire API", "parents": [root], "tags": ["backend"]},
+        {"id": right, "work": "Paint board", "parents": [root], "tags": ["ui"]},
+        {"id": join, "work": "Ship release", "parents": [left, right], "tags": ["release"]}
+    ]);
+    let opened = said(&actions.call(
+        "crew_launch",
+        &json!({"plan": "diamond", "action": "open", "steps": steps.to_string()}),
+    ));
+    assert_eq!(opened["ready"], json!([root]));
+
+    assert_eq!(
+        actions.call("crew_launch", &json!({"task": left}))["isError"],
+        true
+    );
+
+    let view = Client::connect(&state).view_after(&LocalRequest::View);
+    let crew = &view.mates[0].crew;
+    let join_view = crew.iter().find(|c| c.task == join).unwrap();
+    assert_eq!(join_view.status, CrewStatus::Blocked);
+    assert_eq!(join_view.tags, vec!["release"]);
+    assert!(!join_view.ready);
+    assert!(join_view.backlogged);
+    assert_eq!(join_view.dependencies.len(), 2);
+    assert_eq!(
+        join_view
+            .steps
+            .iter()
+            .map(|s| s.title.as_str())
+            .collect::<Vec<_>>(),
+        vec!["Build schema", "Wire API", "Paint board", "Ship release"]
+    );
+    assert_eq!(join_view.steps[0].state, PlanStepState::Ready);
+    assert_eq!(join_view.steps[3].state, PlanStepState::Waiting);
+
+    let revised_steps = json!([
+        {"id": root, "work": "Build schema", "parents": [], "tags": ["core"]},
+        {"id": left, "work": "Wire API v2", "parents": [root], "tags": ["api"]},
+        {"id": right, "work": "Paint board", "parents": [root], "tags": ["ui"]},
+        {"id": join, "work": "Ship release", "parents": [left, right], "tags": ["release"]}
+    ]);
+    let revised = said(&actions.call(
+        "crew_launch",
+        &json!({"plan": "diamond", "action": "revise", "steps": revised_steps.to_string()}),
+    ));
+    assert_eq!(revised["revision"], json!(2));
+    let after_revise = Client::connect(&state).view_after(&LocalRequest::View);
+    let left_view = after_revise.mates[0]
+        .crew
+        .iter()
+        .find(|c| c.task == left)
+        .unwrap();
+    assert!(left_view.tags.contains(&"backend".to_owned()));
+    assert!(left_view.tags.contains(&"api".to_owned()));
+}

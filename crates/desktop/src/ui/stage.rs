@@ -31,8 +31,9 @@ struct Scene {
 }
 
 pub fn state_color(state: CrewState) -> Hsla {
+    orbist_trace::skip!("Pure theme color lookup for crew state");
     match state {
-        CrewState::Queued => theme::queued(),
+        CrewState::Queued | CrewState::Blocked => theme::queued(),
         CrewState::Working => theme::ember(),
         CrewState::Asking | CrewState::Landed => theme::accent(),
         CrewState::Failed => theme::lava(),
@@ -99,6 +100,7 @@ fn ticked(brush: Brush, middle: (f32, f32), radius: f32, diameter: f32, window: 
 }
 
 fn ring(state: CrewState, diameter: f32, elapsed: f32) -> AnyElement {
+    orbist_trace::skip!("Pure canvas ring drawing for crew state");
     let color = state_color(state);
     canvas(
         |_, _, _| (),
@@ -113,6 +115,20 @@ fn ring(state: CrewState, diameter: f32, elapsed: f32) -> AnyElement {
                     ..brush
                 }
                 .circle(middle, radius, window),
+                CrewState::Blocked => {
+                    Brush {
+                        width: 1.6,
+                        dashes: &[4.0, 4.0],
+                        ..brush
+                    }
+                    .circle(middle, radius, window);
+                    Brush {
+                        color: color.opacity(0.45),
+                        width: 1.0,
+                        ..brush
+                    }
+                    .circle(middle, radius * 0.82, window);
+                }
                 CrewState::Working => {
                     Brush {
                         color: color.opacity(0.18),

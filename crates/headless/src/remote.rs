@@ -3172,6 +3172,7 @@ mod tests {
             tool_limit: 0,
             tools_held: false,
             recovery: None,
+            directory: None,
         });
         view
     }

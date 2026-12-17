@@ -602,6 +602,11 @@ pub(super) fn refuse(home: &mut Coordinator, run: Run, reason: &str) -> Result<(
         ..run
     };
     save(home, &failed)?;
+    if let Err(work::CrewError::Journal(error)) =
+        work::advance_plans_for_task(home, &TaskId(failed.task.clone()), work::Outcome::Failed)
+    {
+        return Err(error);
+    }
     orbist_trace::event!(
         "run.failed",
         "task": failed.task,
@@ -660,6 +665,9 @@ pub fn prepare_runs(home: &mut Coordinator, setup: Setup<'_>) -> Result<Vec<Orde
         });
     let mut orders = Vec::new();
     for run in waiting {
+        if work::is_task_blocked(home, &TaskId(run.task.clone()))? {
+            continue;
+        }
         if let Some(known) = execution::tracked_attempt(&Journal(home), &run.task)? {
             let state = known.effective_state(recovery_state(home, &run.task)?);
             if state != RecoveryState::Interrupted {
@@ -1367,6 +1375,17 @@ pub fn settle_run(
     changes.extend(execution::finish_change(&Journal(home), task)?);
     commit(home, &changes)?;
     finish_checkpoint(home, &done, &turn.session)?;
+    match work::advance_plans_for_task(home, &TaskId(task.to_owned()), work::Outcome::Succeeded) {
+        Ok(released) => {
+            for next in released {
+                if run_of(home, &next.0)?.is_none() {
+                    queue_run(home, &next.0)?;
+                }
+            }
+        }
+        Err(work::CrewError::Journal(error)) => return Err(error),
+        Err(_) => {}
+    }
     orbist_trace::event!("recovery.attempt_finished", "task": task);
     orbist_trace::event!(
         "chat.assistant",

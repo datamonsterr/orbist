@@ -6161,6 +6161,7 @@ dependencies = [
  "keyring-core",
  "minisign",
  "minisign-verify",
+ "open",
  "orbist-cloud",
  "orbist-domain",
  "orbist-fleet",

@@ -18,11 +18,11 @@ use orbist_protocol::{
 use orbist_remote::cards::{CardChange, Unservable};
 use orbist_store::{Change, Record, Scope, Store};
 
-use crate::card::{Card, Chip, Hotkey, primary, secondary};
+use crate::card::{Card, Chip};
 use crate::cases::crew_card;
 use crate::model::{
-    CrewState, Crewmate, Event, Failure, FirstMate, Notice, PodSize, Provider, Quota, Resume,
-    ServiceNotice, Speaker, Turn, Unsent, Workspace,
+    Crewmate, Event, Failure, FirstMate, Notice, PodSize, Provider, Quota, Resume, ServiceNotice,
+    Speaker, Turn, Unsent, Workspace,
 };
 use crate::settings::SettingsSection;
 use crate::sources::SettingsSources;
@@ -133,11 +133,17 @@ pub struct Home {
     desktop: Store,
     prefs: RefCell<Prefs>,
     computer: String,
+    upgrade: RefCell<Option<CardView>>,
     requests: RefCell<u64>,
     custodian: RefCell<Custodian>,
 }
 
 impl Home {
+    pub fn show_upgrade(&self, upgrade: Option<&orbist_engine::execution::Upgrade>) {
+        orbist_trace::skip!("The updater records availability and dismissal of this notice");
+        self.upgrade.replace(upgrade.map(desktop::upgrade_card));
+    }
+
     pub fn open(folder: &Path) -> anyhow::Result<Rc<Self>> {
         let data = folder.to_owned();
         Self::supervised(folder, Box::new(move || service::find_or_start(&data)))
@@ -182,6 +188,7 @@ impl Home {
             desktop,
             prefs: RefCell::new(prefs),
             computer: "This computer".to_owned(),
+            upgrade: RefCell::default(),
             requests: RefCell::new(0),
             custodian: RefCell::new(Custodian::default()),
         }))
@@ -321,9 +328,15 @@ fn order_cards(cards: &mut [Card], source: &[(u64, CardView)], mate: &MateView) 
             id: &card.id,
             task_id: &card.task,
             created_at: *seq,
-            urgent: card.kind == CardKind::Approval,
-            pending: card.kind != CardKind::Outcome,
-            actionable: card.kind != CardKind::Outcome,
+            urgent: matches!(
+                card.kind,
+                CardKind::Approval | CardKind::Attention | CardKind::Consent
+            ),
+            pending: !matches!(
+                card.kind,
+                CardKind::Outcome | CardKind::Evidence | CardKind::WhatsNew
+            ),
+            actionable: card.kind != CardKind::Unknown,
         })
         .collect();
     let order = decision_order(&decisions, |task| {
@@ -478,11 +491,6 @@ impl LiveWorkspace {
         for task in seen.map_or(&[][..], |mate| &mate.crew) {
             let key = task.task.clone();
             let run = view.and_then(|view| view.runs.iter().find(|run| run.task == key));
-            let asked: Option<&CardView> = self
-                .projected_cards
-                .iter()
-                .map(|(_, card)| card)
-                .find(|card| card.task == key);
             let state = runs::state_of(task.status);
             let mate = Crewmate {
                 key: key.clone(),
@@ -502,29 +510,17 @@ impl LiveWorkspace {
                 steps_total: 0,
             };
             let byline = format!("{key} · {}", mate.machine);
-            match asked {
-                Some(asked) if asked.kind == CardKind::Question => {
-                    let card = Card::new(&key, Chip::Decision, &mate.title, &byline)
-                        .lead(&asked.lead)
-                        .action(primary("Answer"))
-                        .action(secondary("Not now", Hotkey::Primary("shift-m")));
-                    cards.push(card);
-                    self.updates.insert(key.clone(), asked.update.clone());
+            for (_, row) in self
+                .projected_cards
+                .iter()
+                .filter(|(_, row)| row.task == key)
+            {
+                if row.kind == CardKind::Outcome {
+                    cards.push(crew_card(&mate));
+                } else {
+                    cards.push(cards::render(row, &mate.title, &byline));
                 }
-                Some(asked) if asked.kind == CardKind::Approval => {
-                    let card = Card::new(&asked.id, Chip::RequiredAction, &mate.title, &byline)
-                        .lead(&asked.lead)
-                        .action(primary("Allow once"))
-                        .action(secondary("Deny", Hotkey::Primary("shift-m")));
-                    cards.push(card);
-                    self.updates.insert(asked.id.clone(), asked.update.clone());
-                }
-                _ => {
-                    if matches!(state, CrewState::Landed | CrewState::Failed) {
-                        cards.push(crew_card(&mate));
-                    }
-                    self.updates.insert(key.clone(), format!("{key}:{state:?}"));
-                }
+                self.updates.insert(row.id.clone(), row.update.clone());
             }
             crew.push(mate);
         }
@@ -589,7 +585,14 @@ impl Workspace for LiveWorkspace {
     }
 
     fn deck(&self, id: &str) -> Vec<Card> {
-        self.cards.get(id).cloned().unwrap_or_default()
+        orbist_trace::skip!("Read-only deck including the local installed release");
+        let mut deck = self.cards.get(id).cloned().unwrap_or_default();
+        if id == GLOBAL
+            && let Some(row) = self.home.upgrade.borrow().as_ref()
+        {
+            deck.push(cards::render(row, "What’s New", &self.home.computer));
+        }
+        deck
     }
 
     fn resume(&self) -> Option<Resume> {
@@ -729,6 +732,23 @@ impl Workspace for LiveWorkspace {
     }
 
     fn decide(&self, card: &Card, answer: &str, replies: bool) -> Result<(), String> {
+        if self
+            .home
+            .upgrade
+            .borrow()
+            .as_ref()
+            .is_some_and(|row| row.id == card.id)
+        {
+            self.home.show_upgrade(None);
+            return Ok(());
+        }
+        if self
+            .projected_cards
+            .iter()
+            .any(|(_, row)| row.id == card.id && row.kind == CardKind::Unknown)
+        {
+            return Err("Unsupported card kind".into());
+        }
         let id = card.id.clone();
         let question = self.updates.get(&card.id).filter(|_| replies);
         let (kind, request) = if card.chip == Chip::Attention && answer == "Retry" {

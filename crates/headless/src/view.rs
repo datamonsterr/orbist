@@ -173,6 +173,7 @@ fn mate(
     name: &str,
     view: &mut LocalView,
 ) -> Result<(), ReplicaError> {
+    orbist_trace::skip!("Read-only per-mate projection during service refresh");
     let id = target.conversation().0;
     let mut crew = Vec::new();
     for task in work::tasks(home, target)? {
@@ -224,6 +225,7 @@ fn mate(
                 update: format!("{key}:{status:?}"),
             });
         }
+        view.cards.extend(desktop::task_cards(home, &task.id, run)?);
         crew.push(CrewView {
             title: task.input.lines().next().unwrap_or_default().to_owned(),
             task: key,

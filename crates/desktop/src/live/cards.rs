@@ -1,6 +1,26 @@
 use anyhow::anyhow;
-use orbist_protocol::CardView;
+use orbist_protocol::{CardKind, CardView};
 use orbist_remote::cards::{CardChange, MachineCards, Unservable};
+
+use crate::card::{Card, Chip, Hotkey, primary, secondary};
+
+pub(super) fn render(row: &CardView, title: &str, byline: &str) -> Card {
+    orbist_trace::skip!("Pure card presentation; decisions are traced on submission");
+    let card = |chip| Card::new(&row.id, chip, title, byline).lead(&row.lead);
+    match row.kind {
+        CardKind::Question => card(Chip::Decision)
+            .action(primary("Answer"))
+            .action(secondary("Not now", Hotkey::Primary("shift-m"))),
+        CardKind::Approval => card(Chip::RequiredAction)
+            .action(primary("Allow once"))
+            .action(secondary("Deny", Hotkey::Primary("shift-m"))),
+        CardKind::Merge => card(Chip::Merge).action(primary("Acknowledge")),
+        CardKind::Attention => card(Chip::Attention).action(primary("Acknowledge")),
+        CardKind::Consent => card(Chip::Secrets).action(primary("Acknowledge")),
+        CardKind::Evidence | CardKind::WhatsNew => card(Chip::Note).action(primary("Dismiss")),
+        CardKind::Outcome | CardKind::Unknown => card(Chip::Note),
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CardCursor {
@@ -172,6 +192,19 @@ mod tests {
             lead: lead.to_owned(),
             update: lead.to_owned(),
         }
+    }
+
+    #[test]
+    fn unknown_card_is_a_read_only_note() -> anyhow::Result<()> {
+        let row = serde_json::from_value(serde_json::json!({
+            "id":"c", "task":"t", "kind":"outcome", "card_kind":"future",
+            "lead":"Readable", "update":"u", "actions":["Allow once"]
+        }))?;
+        let note = super::render(&row, "Task", "Here");
+        assert_eq!(note.chip, crate::card::Chip::Note);
+        assert_eq!(note.lead, "Readable");
+        assert!(note.actions.is_empty());
+        Ok(())
     }
 
     #[test]

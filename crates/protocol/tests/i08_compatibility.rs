@@ -256,3 +256,53 @@ fn an_older_peer_still_reads_a_plain_busy_refusal() -> serde_json::Result<()> {
     assert_eq!(named.clone().for_peer(true), named);
     Ok(())
 }
+
+#[test]
+fn extended_cards_preserve_baseline_tags_and_ignore_future_kinds() -> Result<(), serde_json::Error>
+{
+    use orbist_protocol::{CardKind, CardView};
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    enum LegacyKind {
+        Question,
+        Approval,
+        Outcome,
+    }
+    #[derive(serde::Deserialize)]
+    struct LegacyCard {
+        kind: LegacyKind,
+        lead: String,
+    }
+
+    let mut wire = json!({"id":"c", "task":"t", "kind":"question", "lead":"hello", "update":"u"});
+    let mut card: CardView = serde_json::from_value(wire.clone())?;
+    assert_eq!(serde_json::to_value(&card)?, wire);
+    for kind in [
+        CardKind::Merge,
+        CardKind::Evidence,
+        CardKind::Attention,
+        CardKind::Consent,
+        CardKind::WhatsNew,
+    ] {
+        card.kind = kind;
+        let encoded = serde_json::to_value(&card)?;
+        let baseline: LegacyCard = serde_json::from_value(encoded.clone())?;
+        assert!(matches!(baseline.kind, LegacyKind::Outcome));
+        assert_eq!(baseline.lead, "hello");
+        assert_eq!(serde_json::from_value::<CardView>(encoded)?, card);
+    }
+    wire["kind"] = json!("future");
+    assert_eq!(
+        serde_json::from_value::<CardView>(wire.clone())?.kind,
+        CardKind::Unknown
+    );
+    wire["kind"] = json!("outcome");
+    for extension in ["future", "approval", "question"] {
+        wire["card_kind"] = json!(extension);
+        assert_eq!(
+            serde_json::from_value::<CardView>(wire.clone())?.kind,
+            CardKind::Unknown
+        );
+    }
+    Ok(())
+}

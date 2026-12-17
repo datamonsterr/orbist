@@ -39,7 +39,7 @@ Preserve teach/learn workflows, task commands, runbooks and task retention/expor
 
 Reach cards, task board, task detail, browser, file and image viewer, knowledge, project focus, search, Settings and panels from their normal entry points.
 Exercise stack/list/conversation views, card threads, evidence, questions, plans, results, risk and merge, attention, ended and past cards, and required actions.
-Record exactly which card update a view saw and which decision it made across reconnect. Order visible pending decisions by urgency, then oldest first with ID as the tie-breaker. Wrap keyboard navigation and advance focus after resolution.
+Record exactly which card update a view saw and which decision it made across reconnect. Order visible pending decisions by urgency, then oldest first with ID as the tie-breaker. Approvals, consent holds and account attention are urgent. Questions and merge reviews follow. Evidence, outcomes and installed-release notes are informational. Acknowledging a hold or merge review records the update seen without granting consent, releasing the hold or merging. Wrap keyboard navigation and advance focus after resolution.
 Check keyboard remapping, focus, scope, recall, global overlay where supported, voices and notices, appearance, language, audio and reduced motion.
 Use the design boards for layout and interaction while preserving inherited actions and states.
 
@@ -116,6 +116,7 @@ If an Orbist migration is interrupted or reading a newer store is unsafe, preser
 Exercise export, retention and reset with explicit scope and confirmation for destructive actions.
 Check contract requests, pushes, worker orders, effect/reach boundaries, advertised capability and named-change negotiation, replay, unknown response fields and supported versions against the supported schemas and rules.
 At the baseline, workers require home major 16 while view compatibility includes major 15.
+[Live cards](../crates/desktop/tests/live.rs) use an [additive wire extension](../crates/protocol/tests/i08_compatibility.rs) without a major bump. Keep the original question, approval and outcome shapes. Send merge, evidence, attention, consent and whats_new as an outcome with optional `card_kind`, readable `lead` and the observed `update`. Baseline decoders see an outcome. Show unknown kinds as generic notes with no actions.
 Exercise out-of-window reads and the specific allowed update and plain-message exceptions.
 When upgraded data cannot be opened or restored, hold local and remote starts until manual recovery. Maintain platform install/update behavior and rejection of untrusted or incompatible packages.
 

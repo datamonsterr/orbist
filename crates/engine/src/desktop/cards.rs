@@ -144,7 +144,7 @@ pub fn task_cards(
         );
     }
     let checks = work::evidence(home, task)?;
-    if !checks.is_empty() {
+    if checks.len() > work::criteria(home, task)?.len() {
         add(CardKind::Evidence, "evidence", checks.join("\n"));
     }
     Ok(cards)

@@ -1015,11 +1015,11 @@ impl Service {
             run.state,
             RunState::Waiting | RunState::WaitingOnUser | RunState::Working
         ) {
-            let summary = match desktop::recovery_summary(home, run, view::millis()) {
+            let checkpoint = match desktop::checkpoint_result(home, run) {
                 Ok(summary) => summary,
                 Err(error) => return refused(&error),
             };
-            if let Some(at) = summary.confirmed_at
+            if let Some(at) = checkpoint
                 && !self.confirm_stop(task, run.started, at)
             {
                 return refused(&format!(

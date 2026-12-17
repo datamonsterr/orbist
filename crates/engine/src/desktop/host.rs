@@ -949,9 +949,18 @@ pub(super) fn with_definition(
     home: &Coordinator,
     task: &work::Task,
     prompt: &str,
+    resumed: bool,
 ) -> Result<String, ReplicaError> {
     orbist_trace::skip!("Pure prompt formatting, criteria may contain private text");
-    let criteria = work::criteria(home, &task.id)?.join("\n");
+    let criteria = work::criteria(home, &task.id)?;
+    let criteria = if resumed
+        && criteria.len() == 1
+        && task.input.trim().lines().next() == Some(criteria[0].as_str())
+    {
+        "Use the original task objective".to_owned()
+    } else {
+        criteria.join("\n")
+    };
     Ok(format!(
         "Acceptance criteria\n{criteria}\n\nIf the machine is busy or the task is Held, wait for the notice; do not retry or raise limits.\n\n{prompt}"
     ))
@@ -1242,7 +1251,7 @@ fn prepare(
     } else {
         compose_prompt(prompt, resume.is_some(), &messages)
     };
-    let prompt = with_definition(home, &task, &prompt)?;
+    let prompt = with_definition(home, &task, &prompt, resume.is_some())?;
     let started = now();
     record_local_attempt(
         home,

@@ -152,7 +152,7 @@ pub(crate) fn read_with(
         .collect();
     view.cards.sort_by_key(|card| {
         if card.kind == CardKind::Outcome {
-            ready.get(card.task.as_str()).copied().unwrap_or(u64::MAX)
+            ready.get(card.task.as_str()).copied().unwrap_or(0)
         } else {
             0
         }
@@ -364,13 +364,6 @@ fn mate(
             note,
         });
     }
-    crew.sort_by_key(|item| {
-        snapshot
-            .runs
-            .iter()
-            .find(|r| r.task == item.task && r.state == RunState::Done && r.ended > 0)
-            .map_or(0, |r| r.ended)
-    });
     view.mates.push(MateView {
         login_mode: desktop::login_mode(home, &id)?,
         draft: work::draft(home, target)?,

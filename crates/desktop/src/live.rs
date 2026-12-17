@@ -410,7 +410,12 @@ fn append_review(note: &mut String, key: &str, review: &orbist_protocol::local::
     }
 }
 
-fn order_cards(cards: &mut [Card], source: &[(u64, CardView)], mate: &MateView) {
+fn order_cards(
+    cards: &mut [Card],
+    source: &[(u64, CardView)],
+    mate: &MateView,
+    view: Option<&LocalView>,
+) {
     orbist_trace::skip!(
         "order_cards is a pure decision or conversion and the caller records the outcome"
     );
@@ -439,7 +444,19 @@ fn order_cards(cards: &mut [Card], source: &[(u64, CardView)], mate: &MateView) 
         .enumerate()
         .map(|(i, id)| (id, i))
         .collect();
-    cards.sort_by_key(|card| ranks.get(card.id.as_str()).copied().unwrap_or(usize::MAX));
+    cards.sort_by_key(|card| {
+        let age_order = view
+            .and_then(|v| {
+                v.runs
+                    .iter()
+                    .find(|run| run.task == card.id && run.status == CrewStatus::Landed)
+            })
+            .map_or(0, |run| run.ended);
+        (
+            ranks.get(card.id.as_str()).copied().unwrap_or(usize::MAX),
+            age_order,
+        )
+    });
 }
 
 fn classify_store_recovery(reason: &str) -> Option<StoreRecoveryKind> {
@@ -600,11 +617,7 @@ impl LiveWorkspace {
             let key = task.task.clone();
             let run = view.and_then(|view| view.runs.iter().find(|run| run.task == key));
             let state = runs::state_of(task.status);
-            let mut note = if task.status == CrewStatus::Asking
-                || task.note.starts_with("Awaiting review")
-                || task.note.contains(" · Acceptance criteria · ")
-                || task.note.contains(" · No automated check · ")
-            {
+            let mut note = if task.status == CrewStatus::Asking {
                 task.note.clone()
             } else {
                 runs::note_of(state, run)
@@ -633,7 +646,14 @@ impl LiveWorkspace {
                 .filter(|(_, row)| row.task == key)
             {
                 let mut card = if row.kind == CardKind::Outcome {
-                    crew_card(&mate)
+                    let mut card = crew_card(&mate);
+                    if task.note.starts_with("Awaiting review")
+                        || task.note.contains(" · Acceptance criteria · ")
+                        || task.note.contains(" · No automated check · ")
+                    {
+                        card.lead.clone_from(&task.note);
+                    }
+                    card
                 } else {
                     cards::render(row, &mate.title, &byline)
                 };
@@ -659,7 +679,7 @@ impl LiveWorkspace {
             })
             .collect();
         if let Some(mate) = seen {
-            order_cards(&mut cards, &self.projected_cards, mate);
+            order_cards(&mut cards, &self.projected_cards, mate, view);
         }
         self.add_notices(&id);
         self.cards.insert(id.clone(), cards);
@@ -1278,7 +1298,7 @@ mod tests {
             Card::new("a3", Chip::RequiredAction, "Approval three", "t3 · local"),
             Card::new("hidden", Chip::RequiredAction, "Hidden", "other · local"),
         ];
-        order_cards(&mut cards, &projected, &mate);
+        order_cards(&mut cards, &projected, &mate, None);
         let ids: Vec<&str> = cards.iter().map(|card| card.id.as_str()).collect();
         assert_eq!(ids, ["a3", "t1", "t2", "hidden"]);
     }

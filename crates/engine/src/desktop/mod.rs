@@ -30,7 +30,8 @@ pub use catalog::{
     runbooks, save_rule, save_secret, secrets, slots,
 };
 pub use checkpoints::{
-    CaptureError, RecoveryView, capture_run, capture_runs, recovery_summary, recovery_view,
+    CaptureError, RecoveryView, capture_run, capture_runs, checkpoint_result, recovery_summary,
+    recovery_view,
 };
 pub use commands::{allow_task_commands, export_history, run_task_command};
 pub use decisions::{Decision, answer, decisions, record_decision};

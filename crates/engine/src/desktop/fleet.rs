@@ -390,6 +390,7 @@ fn task_order(
             home,
             task,
             &work::preference_prompt(home, ProjectId(profile.project), &task.input)?,
+            false,
         )?,
         instructions: work::instructions(home, task.target)?,
         handoff: None,

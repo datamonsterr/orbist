@@ -1599,6 +1599,9 @@ fn completion_card_opens_automatically_and_notification_focuses_it(cx: &mut Test
     );
     click(cx, "Pin to canvas, ⏎");
     first.settle();
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| shell.tick(window, cx));
+    });
     press(cx, "escape");
     assert_seen(cx, &["Unpin"]);
 }

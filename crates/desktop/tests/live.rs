@@ -778,6 +778,7 @@ fn live_cards_follow_delivery_holds_and_installed_release() {
     let workspace = LiveWorkspace::new(Rc::clone(&first));
     assert!(workspace.ask("global", "ship the change"));
     assert!(workspace.ask("global", "check access"));
+    first.settle();
     let notice = first.seed(|engine| {
         let task = TaskId("t1".into());
         work::grant(engine, "t1", "merge").expect("grant");
@@ -851,12 +852,18 @@ fn live_cards_follow_delivery_holds_and_installed_release() {
             "Acknowledge" | "Dismiss"
         ));
     }
+    let urgent = cards
+        .iter()
+        .take_while(|c| c.chip != Chip::Merge)
+        .collect::<Vec<_>>();
+    for id in ["allowance/t1", "consent/t2", "pool/t2"] {
+        assert!(urgent.iter().any(|card| card.id == id));
+    }
     assert!(
-        cards[..3]
+        urgent
             .iter()
             .all(|c| matches!(c.chip, Chip::Attention | Chip::Secrets))
     );
-    assert_eq!(cards[3].chip, Chip::Merge);
     workspace
         .decide(cards.last().expect("upgrade"), "Dismiss", false)
         .expect("dismiss");

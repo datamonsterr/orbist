@@ -59,6 +59,20 @@ pub(crate) enum Report {
     BeforeSleep(tokio::sync::oneshot::Sender<()>),
 }
 
+impl Report {
+    fn authority(&self, home: &Coordinator) -> Result<(), Refusal> {
+        orbist_trace::skip!("Read-only caller check before processing service reports");
+        match self {
+            Self::Authorize(task, _) | Self::Ask(task, ..) | Self::Done(task, ..) => {
+                home.check_caller(task)
+            }
+            Self::Session(..) | Self::SignIn | Self::Quota(..) => Ok(()),
+            #[cfg(target_os = "linux")]
+            Self::BeforeSleep(_) => Ok(()),
+        }
+    }
+}
+
 struct Reporter {
     task: String,
     reports: mpsc::UnboundedSender<Report>,
@@ -467,14 +481,7 @@ impl Service {
             }
             return;
         }
-        let authority = match &report {
-            Report::Authorize(task, _) | Report::Ask(task, ..) | Report::Done(task, ..) => {
-                home.check_caller(task)
-            }
-            Report::Session(..) | Report::SignIn | Report::Quota(..) => Ok(()),
-            #[cfg(target_os = "linux")]
-            Report::BeforeSleep(_) => Ok(()),
-        };
+        let authority = report.authority(home);
         if !matches!(authority, Ok(()) | Err(Refusal::Revoked)) {
             self.deferred.push(report);
             return;

@@ -195,6 +195,7 @@ pub enum DestructivePrompt {
 }
 
 #[derive(Clone, Debug)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct PageState {
     pub settings_error: Option<String>,
     pub history_confirmation: Option<bool>,

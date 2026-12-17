@@ -59,6 +59,15 @@ impl HarnessQuotaReader {
         account: &str,
         include_models: bool,
     ) -> Result<HarnessSnapshot, String> {
+        if account.is_empty()
+            || account.contains(['/', '\\'])
+            || matches!(account, "." | "..")
+            || std::path::Path::new(account)
+                .file_name()
+                .is_none_or(|name| name != account)
+        {
+            return Err("Invalid account directory".into());
+        }
         let masked = orbist_protocol::account::mask_account(account);
         let outcome = match self.harness {
             Harness::Codex => self.read_codex(account, include_models),
@@ -184,7 +193,13 @@ impl HarnessQuotaReader {
         if output.get("loggedIn").and_then(Value::as_bool) == Some(false) {
             return Err("claude account is not signed in".to_owned());
         }
-        let reading = parse_claude_quota(&output);
+        let mut reading = parse_claude_quota(&output);
+        if reading.is_none() && account != "system-claude" {
+            let credentials = root.join(".credentials.json");
+            if credentials.is_file() {
+                reading = claude_usage(&credentials, self.timeout)?;
+            }
+        }
         let models = if include_models {
             parse_models_list(&output)
         } else {
@@ -192,6 +207,40 @@ impl HarnessQuotaReader {
         };
         Ok(HarnessSnapshot { reading, models })
     }
+}
+
+fn claude_usage(file: &std::path::Path, timeout: Duration) -> Result<Option<Reading>, String> {
+    orbist_trace::skip!("OAuth credentials and provider responses must stay out of recordings");
+    let credentials: Value = serde_json::from_reader(
+        std::fs::File::open(file)
+            .map_err(|_| "Cannot read Claude credentials")?
+            .take(MAX_OUTPUT_BYTES),
+    )
+    .map_err(|_| "Invalid Claude credentials")?;
+    let Some(token) = credentials
+        .pointer("/claudeAiOauth/accessToken")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+    else {
+        return Ok(None);
+    };
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .https_only(true)
+        .proxy(None)
+        .max_redirects(0)
+        .timeout_global(Some(timeout))
+        .build()
+        .into();
+    let response = agent
+        .get("https://api.anthropic.com/api/oauth/usage")
+        .header("Authorization", format!("Bearer {token}"))
+        .header("anthropic-beta", "oauth-2025-04-20")
+        .call()
+        .map_err(|_| "Claude usage unavailable")?;
+    let payload: Value =
+        serde_json::from_reader(response.into_body().into_reader().take(MAX_OUTPUT_BYTES))
+            .map_err(|_| "Invalid Claude usage response")?;
+    Ok(parse_claude_quota(&payload))
 }
 
 impl QuotaReader for HarnessQuotaReader {
@@ -388,13 +437,13 @@ fn parse_window_ms(value: &Value) -> Option<u64> {
 fn percent_to_u64(value: &Value) -> Option<u64> {
     orbist_trace::skip!("Pure percentage normalizer for harness quota responses");
     if let Some(whole) = value.as_u64() {
-        return Some(whole.min(100));
+        return (whole <= 100).then_some(whole);
     }
     let float = value.as_f64()?;
-    if !float.is_finite() {
+    if !(0.0..=100.0).contains(&float) {
         return None;
     }
-    let clamped = float.clamp(0.0, 100.0).round();
+    let clamped = float.round();
     format!("{clamped:.0}").parse::<u64>().ok()
 }
 
@@ -416,6 +465,7 @@ fn parse_quota_window(window: &Value, default_window_ms: Option<u64>) -> Option<
         return Some(Reading {
             window: window_id(resets_at, explicit_window),
             remaining,
+            percentage: false,
             limit: object.get("limit").and_then(Value::as_u64),
             resets_at,
             window_ms,
@@ -430,6 +480,7 @@ fn parse_quota_window(window: &Value, default_window_ms: Option<u64>) -> Option<
         return Some(Reading {
             window: window_id(resets_at, explicit_window),
             remaining: 100_u64.saturating_sub(used),
+            percentage: true,
             limit: Some(100),
             resets_at,
             window_ms,
@@ -442,6 +493,7 @@ fn parse_quota_window(window: &Value, default_window_ms: Option<u64>) -> Option<
     Some(Reading {
         window: window_id(resets_at, explicit_window),
         remaining,
+        percentage: true,
         limit: Some(100),
         resets_at,
         window_ms,

@@ -40,6 +40,8 @@ pub struct Reading {
     pub resets_at: Option<u64>,
     #[serde(default)]
     pub window_ms: Option<u64>,
+    #[serde(default)]
+    pub percentage: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,6 +85,8 @@ struct Meter {
     first_remaining: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     window_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    percentage: bool,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -226,9 +230,18 @@ pub fn apply_reading(
     now: u64,
 ) -> Result<(), ReplicaError> {
     let mut ledger = ledger(journal, account)?;
+    if ledger.meter.is_some_and(|meter| meter.read_at > now) {
+        return Ok(());
+    }
     let masked = orbist_protocol::account::mask_account(account);
     match outcome {
         Ok(Some(reading)) => {
+            if ledger
+                .sample
+                .is_some_and(|known| known.window > reading.window)
+            {
+                return Ok(());
+            }
             let same_window = ledger
                 .sample
                 .is_some_and(|known| known.window == reading.window);
@@ -245,6 +258,7 @@ pub fn apply_reading(
                 first_at,
                 first_remaining,
                 window_ms: reading.window_ms,
+                percentage: reading.percentage,
             });
             ledger.failed = false;
             accept(
@@ -412,7 +426,10 @@ fn charge_once(ledger: &mut Ledger, charge: &str, amount: u64, at: u64) -> bool 
         },
     );
     ledger.unresolved.remove(charge);
-    if let Some(sample) = &mut ledger.sample {
+    // A token receipt cannot be subtracted from a provider percentage.
+    if !ledger.meter.is_some_and(|m| m.percentage)
+        && let Some(sample) = &mut ledger.sample
+    {
         sample.remaining = sample.remaining.saturating_sub(amount);
     }
     true

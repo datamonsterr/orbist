@@ -411,6 +411,7 @@ fn expected_pace_as_of_failure_retention_and_legacy_ledger() {
             limit: Some(100),
             resets_at: Some(resets_at),
             window_ms: Some(window_ms),
+            percentage: true,
         })),
         7 * hour,
     )
@@ -432,6 +433,7 @@ fn expected_pace_as_of_failure_retention_and_legacy_ledger() {
             limit: Some(100),
             resets_at: Some(resets_at),
             window_ms: Some(window_ms),
+            percentage: true,
         })),
         7 * hour + 60_000,
     )
@@ -577,6 +579,11 @@ fi
     assert_eq!(codex_standing.expected, Some(60));
     assert_eq!(codex_standing.read_at, Some(now));
     assert!(!codex_standing.failed);
+    spend(&mut journal, "codex-1", "tokens", 900).unwrap();
+    assert_eq!(
+        standing(&journal, "codex-1", now).unwrap().percent,
+        Some(65)
+    );
 
     let agy_reader = HarnessQuotaReader::new(Harness::Antigravity, data.clone(), programs.clone());
     let agy_snap = agy_reader.read_snapshot("agy-1", true).unwrap();

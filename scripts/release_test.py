@@ -51,8 +51,10 @@ class ReleaseTest(unittest.TestCase):
         self.assertIn("sha256sum --check SHA256SUMS", source)
         debian = Path(".github/actions/release-debian/action.yml").read_text()
         self.assertIn("release-debian-${{ runner.arch }}-${{ steps.base.outputs.digest }}", debian)
-        self.assertIn("if: &save github.ref == 'refs/heads/main'", debian)
-        self.assertIn("if: *save\n      uses: actions/cache/save@", debian)
+        save = "if: github.ref == 'refs/heads/main' && steps.base.outputs.digest != ''"
+        self.assertEqual(debian.count(save), 2)
+        self.assertNotIn("&save", debian)
+        self.assertIn(save + " && steps.image.outputs.cache-hit != 'true'\n      uses: actions/cache/save@", debian)
         self.assertIn("if: github.ref == 'refs/heads/main'", before.split("actions/cache/save@")[1])
         self.assertIn("~/.cargo/git/db", before)
         self.assertIn("targets: ${{ matrix.target }}", before)

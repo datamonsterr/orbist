@@ -795,17 +795,15 @@ fn restore_button(
         .filter(|_| matches!(crew.state, CrewState::Failed | CrewState::Landed))
         .map(|at| {
             let task = crew.key.clone();
-            button(
-                "restore-checkpoint",
-                "Restore checkpoint to a separate folder",
-            )
-            .p(px(10.0))
-            .child(mono("Restore checkpoint to a separate folder", 12.0))
-            .on_click(cx.listener(move |shell, _, window, cx| {
-                if shell.workspace.restore_checkpoint(&task, at).is_ok() {
-                    shell.open_overlay(Overlay::Cards, window, cx);
-                }
-            }))
+            let label = tr!("Restore checkpoint to a separate folder");
+            button("restore-checkpoint", label)
+                .p(px(10.0))
+                .child(mono(label, 12.0))
+                .on_click(cx.listener(move |shell, _, window, cx| {
+                    if shell.workspace.restore_checkpoint(&task, at).is_ok() {
+                        shell.open_overlay(Overlay::Cards, window, cx);
+                    }
+                }))
         })
 }
 

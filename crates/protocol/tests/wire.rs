@@ -68,3 +68,12 @@ fn system1_local_wire() {
     assert_eq!(serde_json::to_string(&read).unwrap(), wire);
     assert_eq!(serde_json::from_str::<LocalRequest>(wire).unwrap(), read);
 }
+
+#[test]
+fn refresh_quota_local_wire() {
+    use orbist_protocol::LocalRequest;
+    let wire = r#"{"type":"refresh_quota"}"#;
+    let refresh = LocalRequest::RefreshQuota;
+    assert_eq!(serde_json::to_string(&refresh).unwrap(), wire);
+    assert_eq!(serde_json::from_str::<LocalRequest>(wire).unwrap(), refresh);
+}

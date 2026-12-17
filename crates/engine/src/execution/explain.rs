@@ -4,7 +4,7 @@ use orbist_routing::routes::{self, Job, Kind, Level, Mode, Rotation, Route, Rule
 use orbist_system1::{Candidate, Tier};
 use serde::{Deserialize, Serialize};
 
-use super::{Allowance, allowance, routing::withdrawn};
+use super::{Allowance, quota, routing::withdrawn};
 use crate::journal;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -92,8 +92,26 @@ pub fn keep_route_candidates(
     journal.record(&[journal::put(format!("{CANDIDATES}{account}"), &candidates)?])
 }
 
+pub fn routing_mode(journal: &impl Durable) -> Result<Option<String>, ReplicaError> {
+    orbist_trace::skip!("Reads the persisted routing preference without taking a turn");
+    journal::read(journal, "routing-mode")
+}
+
+pub fn set_routing_mode(journal: &mut impl Durable, mode: &str) -> Result<(), ReplicaError> {
+    journal.record(&[journal::put("routing-mode".into(), &mode)?])?;
+    orbist_trace::event!("routing.mode_changed","mode":mode);
+    Ok(())
+}
+
 pub fn route_job(journal: &impl Durable, task: &str) -> Result<Option<RouteJob>, ReplicaError> {
-    journal::read(journal, &format!("route-job/{task}"))
+    orbist_trace::skip!("Combines saved jobs with the current routing preference");
+    let mut job: Option<RouteJob> = journal::read(journal, &format!("route-job/{task}"))?;
+    if let Some(job) = &mut job
+        && let Some(mode) = routing_mode(journal)?
+    {
+        job.mode = mode;
+    }
+    Ok(job)
 }
 
 pub fn keep_route_job(
@@ -129,12 +147,15 @@ fn mode(name: &str) -> Mode {
 }
 
 fn certainty(journal: &impl Durable, account: &str) -> Result<(String, bool), ReplicaError> {
-    Ok(match allowance(journal, account)? {
-        Allowance::Unknown => ("unknown".to_owned(), true),
-        Allowance::Stale(_) => ("stale".to_owned(), true),
-        Allowance::Fresh(0) => ("exhausted".to_owned(), true),
-        Allowance::Fresh(left) => (format!("known:{left}"), false),
-    })
+    orbist_trace::skip!("Derives route certainty from the time-aware ledger");
+    Ok(
+        match quota::standing(journal, account, quota::wall_clock())?.allowance {
+            Allowance::Unknown => ("unknown".to_owned(), true),
+            Allowance::Stale(_) => ("stale".to_owned(), true),
+            Allowance::Fresh(0) => ("exhausted".to_owned(), true),
+            Allowance::Fresh(left) => (format!("known:{left}"), false),
+        },
+    )
 }
 
 fn route(option: &RouteOption) -> Route<'_> {

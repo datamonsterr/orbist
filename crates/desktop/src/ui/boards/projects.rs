@@ -787,7 +787,7 @@ pub fn page(
             let mut rows = vec![setting(
                 "batch",
                 tr!("Pause batch"),
-                tr!(tr!("Pause batch, {paused}"), paused = paused),
+                tr!("Pause batch, {paused}", paused = paused),
                 super::switch(
                     tr!("Pause batch"),
                     paused,

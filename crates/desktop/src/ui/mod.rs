@@ -1883,7 +1883,8 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !event.modifiers.modified() {
+        orbist_trace::skip!("Releasing Shift during steering leaves focus and draft text private");
+        if !event.modifiers.modified() && !self.steering.focus_handle(cx).is_focused(window) {
             self.session.end_switch();
             self.remember_view();
             self.sync_focus(window, cx);

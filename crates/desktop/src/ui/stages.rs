@@ -970,7 +970,7 @@ fn steer_composer(shell: &Shell, key: &str, cx: &mut Context<Shell>) -> AnyEleme
         .px(px(16.))
         .py(px(8.))
         .child(
-            div()
+            control("steer-input", Role::Group, tr!("Message to crewmate"))
                 .flex_1()
                 .min_w_0()
                 .child(gpui_component::input::Input::new(&shell.steering)),

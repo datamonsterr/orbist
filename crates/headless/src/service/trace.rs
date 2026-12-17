@@ -108,6 +108,25 @@ fn desktop_request(value: &str) -> Option<&str> {
     Some(value)
 }
 
+fn system1_hook(name: &str) -> &str {
+    orbist_trace::skip!("Only allowlisted System1 hook names are attached to service.request");
+    match name {
+        "UserPromptSubmit" | "execute.after" | "PostToolUse" | "launch" | "close" | "policy"
+        | "delivered" | "result" => name,
+        _ => "unknown",
+    }
+}
+
+fn maintain_action(action: &Action) -> &'static str {
+    orbist_trace::skip!("Maps maintenance action enum to a static trace label");
+    match action {
+        Action::Sleep => "sleep",
+        Action::Wake => "wake",
+        Action::LimitConcurrency(_) => "limit_concurrency",
+        Action::Reclaim(_) => "reclaim",
+    }
+}
+
 pub(crate) fn begin(caller: &Caller, mut request: &Request) -> Option<Pending> {
     if !orbist_trace::enabled() {
         return None;
@@ -187,12 +206,7 @@ pub(crate) fn begin(caller: &Caller, mut request: &Request) -> Option<Pending> {
                 request!("tool": tool);
             }
             Request::System1Hook { event } => {
-                let hook = match event.event.as_str() {
-                    name @ ("UserPromptSubmit" | "execute.after" | "PostToolUse" | "launch"
-                    | "close" | "policy" | "delivered" | "result") => name,
-                    _ => "unknown",
-                };
-                request!("hook": hook);
+                request!("hook": system1_hook(&event.event));
             }
             Request::SetPower(change) => {
                 let power = &change.value;
@@ -200,13 +214,10 @@ pub(crate) fn begin(caller: &Caller, mut request: &Request) -> Option<Pending> {
                     "wake": power.wake, "sleep": power.sleep, "start_hour": power.start_hour, "end_hour": power.end_hour);
             }
             Request::Maintain(change) => {
-                let action = match change.value.action {
-                    Action::Sleep => "sleep",
-                    Action::Wake => "wake",
-                    Action::LimitConcurrency(_) => "limit_concurrency",
-                    Action::Reclaim(_) => "reclaim",
-                };
-                request!("action": action, "device": change.value.device.get());
+                request!(
+                    "action": maintain_action(&change.value.action),
+                    "device": change.value.device.get()
+                );
             }
         }
     }

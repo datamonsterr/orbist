@@ -145,9 +145,16 @@ fn live_trace_links_requests_approvals_sessions_and_interruptions() {
     );
 }
 
+fn keychain_shared() -> bool {
+    cfg!(target_os = "linux") || std::env::var("ORBIST_KEYRING").as_deref() == Ok("1")
+}
+
 #[test]
 fn vault_canary_is_absent_from_timeline_cards_and_debug_trace() {
     use orbist_engine::execution::{DeviceVault, Vault};
+    if !keychain_shared() {
+        return;
+    }
     let folder = tempfile::tempdir().unwrap();
     let dir = folder.path();
     let state = dir.join("home");

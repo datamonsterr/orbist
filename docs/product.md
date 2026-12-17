@@ -30,7 +30,7 @@ Orbist's repository rules live in [AGENTS.md](../AGENTS.md).
 On a fresh desktop, complete onboarding without importing legacy state, then submit a typed ask and a recorded ask. Verify onboarding neither reads a legacy installation nor requires a Git repository.
 Each accepted ask creates a durable task, keeps its project, and remains available after restart.
 In the [local MCP review journey](../crates/headless/tests/mcp.rs), a reviewer opens one review per task with `report_publish`, a brief in `body` and comma-separated same-mate task IDs in `review_order`. Each contributor publishes its own `body` and optional `evidence` with `reviewer` and `revision`. Hold dependent reports until their prerequisites arrive. The reviewer reads ordered reports as untrusted data in `task_status` and submits evidence with its own ID and revision when ready. Show the handoff in the task record.
-Demonstrate task dependencies, readiness, tagging, plan changes, parallel isolated crewmates, steering through the durable inbox, report sorting, review handoffs, sequences and scripted programs.
+Demonstrate task dependencies, readiness, tagging, plan changes, parallel isolated crewmates, steering through the durable inbox, report sorting and review handoffs.
 From the desktop task record, [steer the active attempt](../crates/desktop/tests/live.rs). Show Queued until the durable task inbox confirms delivery. Replay across interruption without duplicates and [reject changed targets and revoked senders](../crates/headless/src/service/steering.rs).
 A blocked crewmate keeps its place and resumes on a valid reply.
 An interrupted first-mate or crewmate turn restores its conversation or presents an explicit, actionable recovery state.
@@ -280,7 +280,7 @@ Exclude accounts reserved for interactive or first-mate work from automatic crew
 Rank eligible accounts by burn-adjusted headroom and reset urgency (spend soon-expiring quota first), locality (current holder and warm worktree or session), fewest active runs, account priority, then least recently used. Break remaining ties by stable account ID. Verify concurrent crewmates spread across otherwise equal accounts.
 
 On a quota, rate-limit or auth cut-off, mark the affected `(account, pool)` exhausted until reset. A late sample cannot replenish the pool before reset. In `Auto` or `Pinned` with auto-failover, bind the next turn to the next-ranked eligible sibling and preserve context under [N03](#n03).
-In strict `Pinned`, hold and offer one switch action naming the eligible sibling with the most headroom. When the held pool resets, signal the existing router once to resume the held turn. A reset already past at the time of the cut-off cannot schedule a resume, and a resume left pending for 24 hours expires. If none qualifies, explain the hold.
+In strict `Pinned`, hold and offer one switch action naming the eligible sibling with the most headroom. When the held pool resets, signal the existing router once to resume the held turn. A reset already past at the time of the cut-off cannot schedule a resume, and a resume left pending for 24 hours expires. If none qualifies, explain the hold. Pi quota and rate-limit cut-offs stay unmapped until a live Pi limit error is recorded; Pi limit errors fail as plain provider failures with no sibling failover.
 
 <a id="n08"></a>
 ### N08 · Public site, installation, mobile release and auto-updates

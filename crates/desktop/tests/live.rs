@@ -1099,3 +1099,44 @@ fn keyboard_preferences_survive_restart(cx: &mut TestAppContext) {
         assert!(!shell.keymap().changed(Command::Cards));
     });
 }
+
+#[gpui::test]
+fn refresh_reads_the_connected_codex_window(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt;
+    let folder = tempfile::tempdir().expect("temporary home");
+    let program = folder.path().join("codex");
+    let reset = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_secs()
+        + 7200;
+    let script = r#"#!/bin/sh
+if [ "$1" = --version ]; then echo "codex 2"; exit 0; fi
+while read -r line; do
+  case "$line" in
+    *account/rateLimits/read*) echo '{"id":2,"result":{"rateLimits":{"primary":{"usedPercent":73,"windowDurationMins":300,"resetsAt":RESET}}}}' ;;
+    *model/list*) echo '{"id":3,"result":{"data":[{"id":"current","model":"current"}]}}' ;;
+    *initialized*) ;;
+    *initialize*) echo '{"id":1,"result":{}}' ;;
+  esac
+done
+"#;
+    fs::write(&program, script.replace("RESET", &reset.to_string())).expect("write CLI");
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).expect("executable");
+    let first = Served::new(
+        folder.path(),
+        Programs::confined(folder.path(), folder.path()),
+    );
+    signed_in(&first, &[Harness::Codex]);
+    let (shell, cx) = window(cx, &first);
+    press(cx, "enter");
+    common::show_settings(&shell, cx, SettingsTab::Intelligence);
+    assert_seen(cx, &["Codex · Codex-team quota unknown"]);
+    click(cx, "Refresh");
+    first.settle();
+    let board = first.intelligence();
+    assert!(board.as_of.ends_with(" UTC"), "{board:?}");
+    assert_eq!(board.accounts[0].used, Some(73));
+    assert_eq!(board.accounts[0].expected, Some(60));
+    assert!(board.accounts[0].behind());
+}

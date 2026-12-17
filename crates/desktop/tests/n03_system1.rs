@@ -205,6 +205,7 @@ mod recorded {
                     "opencode 0.2.0".into(),
                 ],
             }],
+            sign_ins: vec![],
         }
     }
 

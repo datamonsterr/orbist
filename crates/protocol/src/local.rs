@@ -198,6 +198,21 @@ pub enum LocalRequest {
         identity: String,
         change: AccountAction,
     },
+    /// Run the vendor CLI login for a new account in its own private home.
+    StartAccountSignIn {
+        provider: String,
+        #[serde(default)]
+        device: bool,
+    },
+    /// Relay the one-time code the vendor page shows back to the waiting CLI.
+    AccountSignInCode {
+        session: String,
+        code: String,
+    },
+    /// Stop a sign-in and forget it, or dismiss a finished one.
+    CancelAccountSignIn {
+        session: String,
+    },
     EnableIntegration {
         name: String,
         enabled: bool,
@@ -295,6 +310,40 @@ pub struct LocalView {
     pub decisions: Vec<DecisionView>,
     pub logins: Vec<LoginView>,
     pub machines: Vec<MachineView>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sign_ins: Vec<AccountSignInView>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AccountSignInState {
+    Waiting,
+    SignedIn,
+    Failed,
+    Missing,
+}
+
+/// A vendor CLI login in progress. Orbist never sees the vendor tokens.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountSignInView {
+    pub session: String,
+    pub provider: String,
+    pub account: String,
+    pub state: AccountSignInState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_code: Option<String>,
+    #[serde(default)]
+    pub needs_code: bool,
+    #[serde(default)]
+    pub detail: String,
+    /// The command that finishes this sign-in from a terminal.
+    #[serde(default)]
+    pub recovery: String,
+    /// The vendor's official install command when the CLI is missing.
+    #[serde(default)]
+    pub install: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

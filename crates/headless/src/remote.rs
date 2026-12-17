@@ -1891,6 +1891,7 @@ mod tests {
                 name: marker.to_owned(),
                 drivers: Vec::new(),
             }],
+            sign_ins: Vec::new(),
         }
     }
 

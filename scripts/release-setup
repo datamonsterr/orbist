@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# One-time repository setup for ADR 0017 releases. Safe to rerun.
+# Sets Blacksmith runner variables, creates the nightly and release environments,
+# and creates the update signing key when packaging/minisign.pub is missing.
+set -euo pipefail
+repo=${ORBIST_REPO:-orbister/orbist}
+root=$(git rev-parse --show-toplevel)
+
+declare -A runners=(
+  [ORBIST_RUNNER_LINUX]=blacksmith-4vcpu-ubuntu-2404
+  [ORBIST_RUNNER_LINUX_LARGE]=blacksmith-8vcpu-ubuntu-2404
+  [ORBIST_RUNNER_LINUX_ARM]=blacksmith-4vcpu-ubuntu-2404-arm
+  [ORBIST_RUNNER_MACOS_ARM]=blacksmith-6vcpu-macos-27
+  [ORBIST_RUNNER_WINDOWS]=blacksmith-4vcpu-windows-2025
+)
+for name in "${!runners[@]}"; do
+  gh variable set "$name" --repo "$repo" --body "${runners[$name]}"
+done
+
+me=$(gh api user --jq .id)
+policy='{"protected_branches":false,"custom_branch_policies":true}'
+for env in nightly release; do
+  if [[ $env == release ]]; then
+    body=$(printf '{"reviewers":[{"type":"User","id":%s}],"deployment_branch_policy":%s}' "$me" "$policy")
+  else
+    body=$(printf '{"deployment_branch_policy":%s}' "$policy")
+  fi
+  gh api --method PUT "repos/$repo/environments/$env" --input - <<< "$body" > /dev/null
+  gh api --method POST "repos/$repo/environments/$env/deployment-branch-policies" \
+    -f name=main -f type=branch > /dev/null 2>&1 || true
+done
+
+pub=$root/packaging/minisign.pub
+if [[ ! -f $pub ]]; then
+  command -v minisign > /dev/null || { echo "Install minisign first." >&2; exit 1; }
+  dir=$(mktemp -d)
+  trap 'rm -rf "$dir"' EXIT
+  password=$(head -c 32 /dev/urandom | base64)
+  printf '%s\n%s\n' "$password" "$password" | minisign -G -p "$pub" -s "$dir/key"
+  gh secret set MINISIGN_SECRET_KEY --repo "$repo" < "$dir/key"
+  gh secret set MINISIGN_PASSWORD --repo "$repo" --body "$password"
+  echo "Created $pub. Commit it so builds embed the update key."
+fi
+echo "Done. Desktop code signing stays off until DESKTOP_SIGNING=true (see docs/release.md)."

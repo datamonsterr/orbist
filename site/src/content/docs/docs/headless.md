@@ -53,7 +53,7 @@ The Unix installer requires `curl`, `tar`, `awk` and either `sha256sum` or `shas
 Once the [planned installer](../installation/#options) is published, install to `~/.local/bin/orbist` with
 
 ```sh
-curl -fsSL https://datamonsterr.github.io/orbist/install.sh | sh -s -- --headless --yes
+curl -fsSL https://orbister.github.io/orbist/install.sh | sh -s -- --headless --yes
 ```
 
 ## Start at boot

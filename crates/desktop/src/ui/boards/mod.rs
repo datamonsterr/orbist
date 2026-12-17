@@ -100,6 +100,7 @@ pub fn act(
     let keyboard = matches!(
         &intent,
         Intent::System1(_)
+            | Intent::Update(_)
             | Intent::Fleet(_)
             | Intent::SavingsSource(_)
             | Intent::Cloud(_)

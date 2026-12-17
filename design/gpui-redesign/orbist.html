@@ -189,6 +189,8 @@
   .settings-nav [aria-current="location"] { color: var(--cyan); background: #7fdcff0d; }
   .settings-main { width: min(100%, 1170px); margin-inline: auto; padding: 31px clamp(18px, 4vw, 64px) 48px; }
   .settings-main h1 { margin: 5px 0 7px; }
+  #release-channel { width: auto; }
+  #update-notes { flex-basis: 10em; }
   .settings-section { margin-top: 28px; scroll-margin-top: 61px; }
   @media (min-width: 651px) {
     .settings-nav { position: sticky; top: 49px; align-self: start; min-height: calc(100dvh - 49px); }
@@ -424,6 +426,16 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       <button class="plain switcher-button" type="button" id="open-switcher" aria-label="Switch first mate by recent use" title="Switch first mate by recent use"><svg class="i" aria-hidden="true"><use href="#i-switch"/></svg><span class="action-text">Switch first mate</span> <kbd data-key="."></kbd></button>
     </div>
   </header>
+
+  <aside class="topbar row wrap" id="update-banner" aria-label="Desktop update" hidden>
+    <strong class="cyan" id="update-status" role="status"></strong>
+    <details class="grow" id="update-notes">
+      <summary>What’s new</summary>
+      <p class="small muted">Choose Stable or Nightly in Settings. Install updates automatically and restart when you’re ready.</p>
+    </details>
+    <button class="button primary" id="update-action" type="button">Update now</button>
+    <button class="plain" id="update-later" type="button">Later</button>
+  </aside>
 
   <main class="workspace" id="workspace">
     <nav class="rail" aria-label="Stage panels">
@@ -844,7 +856,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       ["Working files", [["Keep a closed task’s working files", "", "On"], ["How long to keep working files", "", "7 days"]]],
       ["Claude Code policy", [["Claude crewmates", "Claude Code’s reviewer checks each action", "Auto mode"], ["Claude first mate", "Its tools are refused; choose a model that is not Claude", "Stopped"]]],
       ["Sharing", [["Diagnostics", "Crash and error reports, never your work", "On"], ["Contribution", "", "Off"], ["What would leave this computer", "", "3 sent"], ["Website sign-ins", "Kept in Secrets", "Secrets"]]],
-      ["Version", [["Orbist", "", "0.8.19"], ["Update channel", "", "Alpha"]]],
+      ["Updates", []],
       ["Start over", [["Purge task data", "", "Purge"], ["Delete all local data", "", "Delete"]]]]],
     ["You", "appearance", "Appearance", "orbit", "Size, color, fonts and sound.", [
       ["Appearance", [["Interface size", "", "100%"], ["Window wash", "", "40%"]]],
@@ -872,6 +884,44 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   ];
   let settingsPage = "general";
 
+  const updateVersion = "v0.2.0";
+  let updateReady = false, updated = false;
+  function updateRows() {
+    return setting("branch", "Release channel", "Nightly includes early builds and stable releases.",
+      `<select class="select" id="release-channel" aria-label="Release channel">${options(["Stable", "Nightly"], state.releaseChannel)}</select>`) +
+      setting("shield", "Install updates automatically", "You choose when to restart.",
+        `<input type="checkbox" role="switch" aria-label="Install updates automatically" id="auto-update"${state.autoUpdate ? " checked" : ""}>`) +
+      setting("orbit", "Orbist", updated ? updateVersion : "v0.1.0",
+        '<button class="button" type="button" id="check-updates">Check for updates</button>');
+  }
+  function showUpdate() {
+    $("update-banner").hidden = false;
+    $("update-status").textContent = updated ? `Orbist ${updateVersion} installed` :
+      updateReady ? `Orbist ${updateVersion} ready to restart` : `Orbist ${updateVersion} available`;
+    $("update-action").textContent = updateReady ? "Restart now" : "Update now";
+    $("update-action").hidden = updated;
+    $("update-later").textContent = updated ? "Done" : "Later";
+    $("update-notes").querySelector("summary").textContent = updated ? "What’s changed" : "What’s new";
+    $("update-notes").open = updated;
+    window.scrollTo(0, 0);
+    (updated ? $("update-later") : $("update-action")).focus();
+  }
+  $("update-action").onclick = () => {
+    if (updateReady) {
+      updated = true;
+      if (inSettings && settingsPage === "general") renderSettings();
+    } else updateReady = true;
+    showUpdate();
+  };
+  $("update-later").onclick = () => {
+    if (!updated) {
+      state.dismissedUpdate = updateVersion;
+      save();
+    }
+    $("update-banner").hidden = true;
+    (inSettings ? $("settings-title") : $("tab-" + state.active)).focus();
+  };
+
   function renderSettings() {
     const [group, id, title, , lede, sections] = settingsPages.find(page => page[1] === settingsPage);
     $("settings-pages").innerHTML = settingsPages.map(([name, key, label, glyph], index) =>
@@ -888,10 +938,20 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     }
     const panel = (heading, rows) => `<section class="settings-section"><header class="section-head"><h2>${heading}</h2></header><div class="panel list">${rows}</div></section>`;
     const row = ([label, hint, value]) => `<div class="list-row"><span class="grow">${label}${hint ? `<br><span class="small quiet">${hint}</span>` : ""}</span><span class="mono quiet">${value}</span></div>`;
-    let html = (sections || []).map(([heading, rows]) => panel(heading, rows.map(row).join(""))).join("");
+    let html = (sections || []).map(([heading, rows]) => panel(heading, heading === "Updates" ? updateRows() : rows.map(row).join(""))).join("");
     if (id === "appearance") html += panel("Motion", `<label class="list-row"><input id="motion-control" type="checkbox"${state.motion ? " checked" : ""}><span class="grow">Reduce motion<br><span class="small quiet">Keep orbit state cues still</span></span></label>`);
     if (id === "keyboard") html = panel("Keys", shortcuts.map(([keys, name]) => `<div class="list-row"><span class="grow">${name}</span><kbd>${keyPrefix}${keys}</kbd></div>`).join(""));
     $("settings-page").innerHTML = html;
+    if (id === "general") {
+      $("release-channel").onchange = event => { state.releaseChannel = event.target.value; save(); };
+      $("auto-update").onchange = event => { state.autoUpdate = event.target.checked; save(); };
+      $("check-updates").onclick = () => {
+        if (updated) return announce(`Orbist ${updateVersion} is up to date.`, true);
+        if (state.dismissedUpdate === updateVersion) return announce(`Orbist ${updateVersion} was dismissed.`, true);
+        if (state.autoUpdate) updateReady = true;
+        showUpdate();
+      };
+    }
   }
 
   function showSettings(opener, page = "devices") {

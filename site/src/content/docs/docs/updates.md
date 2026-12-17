@@ -7,7 +7,7 @@ The Foundation stage ships source archives only. This page describes the planned
 
 ## Choose a channel
 
-Stable follows regular releases. Alpha offers earlier builds for testing. Switching from Alpha to Stable will wait for Stable to catch up, avoiding a downgrade. Auto-update is a separate opt-in setting.
+Stable follows regular releases. Nightly takes the newest version across both channels, including a stable release that supersedes its nightlies. If you switch back to Stable, Orbist waits for Stable to catch up before updating. Auto-update is a separate opt-in setting.
 
 ## Apply a release
 

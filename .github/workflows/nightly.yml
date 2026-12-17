@@ -1,0 +1,54 @@
+name: Nightly
+
+on:
+  schedule:
+    - cron: '0 2 * * *'
+  workflow_dispatch:
+
+permissions: {}
+concurrency: orbist-channel-release
+
+jobs:
+  tag:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ${{ vars.ORBIST_RUNNER_LINUX || 'ubuntu-24.04' }}
+    permissions:
+      actions: read
+      contents: write
+    outputs:
+      tag: ${{ steps.create.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: create
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          head=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          [[ $head == "$GITHUB_SHA" ]] || { echo "::notice::main advanced"; exit 0; }
+          if [[ -n $(git tag --contains HEAD --list 'v*-nightly.*') ]]; then
+            echo "::notice::No new commits since nightly"
+            exit 0
+          fi
+          ci=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=main&event=push&head_sha=$head" \
+            --jq '.workflow_runs[0].conclusion')
+          [[ $ci == success ]] || { echo "::error::CI has not passed on $head"; exit 1; }
+          tag=$(python3 scripts/release-notes.py next-nightly)
+          gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$tag" -f sha="$head"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+  release:
+    needs: tag
+    if: needs.tag.outputs.tag != ''
+    permissions:
+      contents: write
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/release.yml
+    with:
+      tag: ${{ needs.tag.outputs.tag }}
+      channel: nightly
+      dry_run: false
+    secrets: inherit

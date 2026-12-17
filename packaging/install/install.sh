@@ -9,7 +9,7 @@ pin=
 channel=stable
 version=
 prefix=${HOME}/.local
-base=https://github.com/datamonsterr/orbist/releases
+base=
 headless=false
 dry=false
 yes=false
@@ -32,13 +32,13 @@ while [ "$#" -gt 0 ]; do
         --yes) yes=true ;;
         --help)
             cat <<'EOF'
-Usage: install.sh [--channel stable|alpha] [--version vX.Y.Z] [--headless]
+Usage: install.sh [--channel stable|nightly] [--version vX.Y.Z] [--headless]
                   [--prefix DIR] [--base-url URL] [--dry-run] [--yes] [--help]
                   [--trusted-home REPO] [--enroll-home ADDRESS --pin FINGERPRINT]
 --trusted-home authorizes account inheritance, executable hooks and coding tool installs.
 Installs to DIR/bin/orbist (default ~/.local/bin/orbist).
-Alpha requires --version vX.Y.Z or vX.Y.Z-alpha.N.
-Use a releases base URL or set ORBIST_MANIFEST_URL to a trusted manifest.
+Nightly also accepts stable releases. Pin a tag with --version.
+Use a mirror base URL or set ORBIST_MANIFEST_URL to a trusted manifest.
 Requires curl, tar, awk and sha256sum or shasum. --yes skips confirmation.
 EOF
             exit ;;
@@ -51,17 +51,18 @@ if { [ -n "$enroll_home" ] && [ -z "$pin" ]; } || { [ -z "$enroll_home" ] && [ -
 fi
 
 case $channel in
-    stable) ;;
-    alpha) [ -n "$version" ] || fail "Alpha requires --version vX.Y.Z" ;;
-    *) fail "Expected --channel stable or alpha" ;;
+    stable|nightly) ;;
+    alpha) channel=nightly ;;
+    *) fail "Expected --channel stable or nightly" ;;
 esac
-release=latest/download
 if [ -n "$version" ]; then
     pattern='^v[0-9]+\.[0-9]+\.[0-9]+'
-    if [ "$channel" = alpha ]; then pattern="$pattern(-alpha\.[0-9]+)?"; fi
-    case $version in *[!v0-9.alph-]*) fail "Invalid version" ;; esac
+    if [ "$channel" = nightly ]; then pattern="$pattern(-nightly\.[0-9]{8}\.[0-9]+|-alpha\.[0-9]+)?"; fi
+    case $version in *[!v0-9.alphnigty-]*) fail "Invalid version" ;; esac
     printf '%s\n' "$version" | grep -Eq "${pattern}$" || fail "Invalid version for $channel"
-    release=download/$version
+    release=${base:-https://github.com/orbister/orbist/releases}/download/$version
+else
+    release=${base:-https://orbister.github.io/orbist}/updates/$channel
 fi
 case $(uname -s) in
     Darwin) os=macos ;;
@@ -74,7 +75,7 @@ case $(uname -m) in
     *) fail "Requires x86_64 or arm64" ;;
 esac
 case $prefix in /*) ;; *) prefix=$PWD/$prefix ;; esac
-manifest=${ORBIST_MANIFEST_URL:-$base/$release/update-manifest.json}
+manifest=${ORBIST_MANIFEST_URL:-$release/update-manifest.json}
 target=$prefix/bin/orbist
 printf 'Orbist %s %s/%s headless=%s\nManifest: %s\nInstall to: %s\n' "$channel" "$os" "$arch" "$headless" "$manifest" "$target"
 headless_help() {
@@ -149,10 +150,17 @@ fetch() {
         *) fail "Use HTTPS or file:// for offline testing." ;;
     esac
 }
-guidance="Foundation has no published binary yet. Run git clone https://github.com/datamonsterr/orbist.git then cd orbist && cargo build --workspace to build the Rust libraries."
+verify_signature() {
+    [ -n "${ORBIST_UPDATE_KEY:-}" ] || return 0
+    command -v minisign >/dev/null || fail "Install minisign to verify Orbist."
+    fetch "$1.minisig" "$2.minisig" || fail "Signature unavailable"
+    minisign -Vm "$2" -P "$ORBIST_UPDATE_KEY" || fail "Signature verification failed"
+}
+guidance="Foundation has no published binary yet. Run git clone https://github.com/orbister/orbist.git then cd orbist && cargo build --workspace to build the Rust libraries."
 if command -v python3 >/dev/null; then
     python=true
     fetch "$manifest" "$work/manifest" || fail "Manifest unavailable. $guidance"
+    verify_signature "$manifest" "$work/manifest"
     python3 - "$work/manifest" "$channel" "$version" "$os" "$arch" "$headless" > "$work/artifact" <<'PY' || fail "$guidance"
 import json, re, sys
 
@@ -161,10 +169,12 @@ kind = "headless" if headless == "true" else "desktop"
 with open(path, encoding="utf-8") as source:
     data = json.load(source)
 pattern = r"v[0-9]+\.[0-9]+\.[0-9]+"
-if channel == "alpha":
-    pattern += r"(-alpha\.[0-9]+)?"
+if channel == "nightly" and data.get("channel") in ("nightly", "alpha"):
+    pattern += r"(-nightly\.[0-9]{8}\.[0-9]+|-alpha\.[0-9]+)"
+elif data.get("channel") != "stable":
+    sys.exit("Unexpected manifest schema, channel or version")
 if (type(data.get("schemaVersion")) is not int or data["schemaVersion"] != 1
-        or data.get("channel") != channel or not re.fullmatch(pattern, data.get("version", ""))
+        or not re.fullmatch(pattern, data.get("version", ""))
         or version and data["version"] != version or not isinstance(data.get("artifacts"), list)):
     sys.exit("Unexpected manifest schema, channel or version")
 matches = [item for item in data["artifacts"] if item.get("os") == system
@@ -187,6 +197,7 @@ else
         *.json) fetch "${manifest%.json}.txt" "$work/manifest" || need_python ;;
         *) need_python ;;
     esac
+    verify_signature "${manifest%.json}.txt" "$work/manifest"
     kind=desktop
     if "$headless"; then kind=headless; fi
     local_url=false
@@ -199,9 +210,14 @@ else
         BEGIN { schema = "Unexpected manifest schema, channel or version" }
         /[^ -~]|^ |  | $/ { reject(schema) }
         NR == 1 {
-            if (NF != 4 || $1 != "orbist-manifest" || $2 !~ /^1$/ || $3 != channel ||
-                $4 !~ /^v[0-9]+\.[0-9]+\.[0-9]+(-alpha\.[0-9]+)?$/ ||
-                (channel == "stable" && $4 ~ /-/) || (pin != "" && $4 != pin)) reject(schema)
+            if (NF != 4 || $1 != "orbist-manifest" || $2 !~ /^1$/ ||
+                (pin != "" && $4 != pin)) reject(schema)
+            split($4, parts, /\./)
+            if ($3 == "stable") {
+                if ($4 !~ /^v[0-9]+\.[0-9]+\.[0-9]+$/) reject(schema)
+            } else if (channel != "nightly" || $3 !~ /^(nightly|alpha)$/ ||
+                       $4 !~ /^v[0-9]+\.[0-9]+\.[0-9]+(-nightly\.[0-9]+\.[0-9]+|-alpha\.[0-9]+)$/ ||
+                       ($4 ~ /-nightly/ && length(parts[4]) != 8)) reject(schema)
             next
         }
         {
@@ -238,6 +254,8 @@ else
     digest=$(shasum -a 256 < "$work/archive")
 fi
 [ "${digest%% *}" = "$expected" ] || fail "SHA256 mismatch. Refusing to extract."
+
+verify_signature "$url" "$work/archive"
 
 binary=$work/orbist
 if "$python"; then

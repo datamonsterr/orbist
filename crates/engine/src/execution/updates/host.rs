@@ -12,7 +12,10 @@ use flate2::read::GzDecoder;
 use minisign_verify::{PublicKey, Signature};
 use thiserror::Error;
 
-use super::{ArtifactKind, Drain, InstallError, InstallStep, UpdateHost};
+use super::{
+    ArtifactKind, Drain, InstallError, InstallStep, ReleaseChannel, ReleaseManifest, UpdateHost,
+    verify,
+};
 
 const DOWNLOAD_LIMIT: u64 = 1 << 30;
 const METADATA_LIMIT: u64 = 1 << 20;
@@ -28,7 +31,7 @@ pub enum HostError {
 
 pub struct ReleaseHost {
     program: PathBuf,
-    key: PublicKey,
+    key: Option<PublicKey>,
     agent: ureq::Agent,
     drain: Drain,
     manifest: Option<(String, String)>,
@@ -74,13 +77,41 @@ fn unpack(archive: &[u8]) -> io::Result<Vec<u8>> {
 
 impl ReleaseHost {
     pub fn new(program: &Path, key: &str) -> Result<Self, HostError> {
+        orbist_trace::skip!("Delegates to the keyed update host constructor");
+        Self::for_updates(program, Some(key))
+    }
+
+    #[must_use]
+    pub fn configured_key() -> Option<String> {
+        orbist_trace::skip!("Update key configuration must stay out of traces");
+        env::var("ORBIST_UPDATE_KEY")
+            .ok()
+            .or_else(|| option_env!("ORBIST_EMBEDDED_UPDATE_KEY").map(str::to_owned))
+            .filter(|key| !key.trim().is_empty())
+    }
+
+    #[must_use]
+    pub fn packaged(program: &Path) -> bool {
+        orbist_trace::skip!("Avoid recording executable paths or environment values");
+        program.starts_with("/usr") || env::var("ORBIST_PACKAGED").as_deref() == Ok("1")
+    }
+
+    pub fn for_updates(program: &Path, key: Option<&str>) -> Result<Self, HostError> {
+        orbist_trace::skip!("Host configuration contains the update verification key");
+        let key = key
+            .map(|key| {
+                PublicKey::from_base64(key.trim())
+                    .or_else(|_| PublicKey::decode(key.trim()))
+                    .map_err(|_| HostError::Key)
+            })
+            .transpose()?;
         let agent = ureq::Agent::config_builder()
             .timeout_global(Some(DOWNLOAD_TIMEOUT))
             .build()
             .into();
         Ok(Self {
             program: program.to_owned(),
-            key: PublicKey::from_base64(key).map_err(|_| HostError::Key)?,
+            key,
             agent,
             drain: Drain::Quiet,
             manifest: None,
@@ -127,9 +158,47 @@ impl ReleaseHost {
         Some(manifest)
     }
 
+    pub fn channel_latest(
+        &mut self,
+        channel: ReleaseChannel,
+        override_url: Option<&str>,
+    ) -> Option<String> {
+        let first = override_url.map_or_else(|| channel.feed_url(), str::to_owned);
+        let stable = (override_url.is_none() && channel == ReleaseChannel::Nightly)
+            .then(|| ReleaseChannel::Stable.feed_url());
+        self.manifest = std::iter::once(first)
+            .chain(stable)
+            .filter_map(|url| {
+                let raw = String::from_utf8(self.get(&url, METADATA_LIMIT)?).ok()?;
+                let offered: ReleaseManifest = serde_json::from_str(&raw).ok()?;
+                let version = offered.candidate(channel)?;
+                if offered.schema_version != verify::SCHEMA
+                    || !offered.release_notes_url.starts_with("https://")
+                {
+                    return None;
+                }
+                let signature = if self.key.is_some() {
+                    let signature = self.signature(&url)?;
+                    if !self.signed(raw.as_bytes(), &signature) {
+                        return None;
+                    }
+                    signature
+                } else {
+                    String::new()
+                };
+                Some((version, (raw, signature)))
+            })
+            .max_by(|a, b| a.0.cmp_precedence(&b.0))
+            .map(|(_, manifest)| manifest);
+        orbist_trace::event!("update.feed", "found": self.manifest.is_some());
+        self.manifest.as_ref().map(|(raw, _)| raw.clone())
+    }
+
     fn signed(&self, payload: &[u8], signature: &str) -> bool {
+        orbist_trace::skip!("Do not record signature or payload data");
+        let Some(key) = &self.key else { return false };
         Signature::decode(signature)
-            .is_ok_and(|signature| self.key.verify(payload, &signature, false).is_ok())
+            .is_ok_and(|signature| key.verify(payload, &signature, false).is_ok())
     }
 
     fn staged(&self) -> PathBuf {
@@ -186,7 +255,11 @@ impl ReleaseHost {
             .output()
             .map_err(failed)?;
         let reported = String::from_utf8_lossy(&output.stdout);
-        let matches = reported.split_whitespace().any(|word| word == version);
+        orbist_trace::skip!("Health probe output may contain private command data");
+        let expected = version.strip_prefix('v').unwrap_or(version);
+        let matches = reported
+            .split_whitespace()
+            .any(|word| word.strip_prefix('v').unwrap_or(word) == expected);
         (output.status.success() && matches)
             .then_some(())
             .ok_or_else(|| InstallError::Failed("health check failed".to_owned()))
@@ -241,6 +314,10 @@ impl UpdateHost for ReleaseHost {
     }
 
     fn restore(&mut self, _version: &str) -> bool {
+        orbist_trace::skip!("Recovery reports rollback status without executable paths");
+        if self.key.is_none() || Self::packaged(&self.program) {
+            return false;
+        }
         let _discarded = fs::remove_file(self.staged()).is_ok();
         let previous = self.previous();
         if previous.exists() {
@@ -251,6 +328,10 @@ impl UpdateHost for ReleaseHost {
     }
 
     fn apply(&mut self, version: &str, step: InstallStep<'_>) -> Result<(), InstallError> {
+        orbist_trace::skip!("Installation steps may include raw archive data");
+        if self.key.is_none() || Self::packaged(&self.program) {
+            return Err(InstallError::Failed("notify-only installation".to_owned()));
+        }
         match step {
             InstallStep::Stage(archive) => self.stage(archive).map_err(failed),
             InstallStep::Swap => self.swap().map_err(failed),

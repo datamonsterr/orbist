@@ -77,12 +77,19 @@ fn run_window(home: Rc<Home>) {
             ..Default::default()
         };
         let opened = cx.open_window(options, |window, cx| {
-            let shell = cx
-                .new(|cx| Shell::new(Rc::new(LiveWorkspace::new(home)), Motion::Live, window, cx));
+            let shell = cx.new(|cx| {
+                Shell::new(
+                    Rc::new(LiveWorkspace::new(home.clone())),
+                    Motion::Live,
+                    window,
+                    cx,
+                )
+            });
             shell.update(cx, |shell, cx| {
                 shell.sync_focus(window, cx);
                 shell.watch_tray(chosen, window, cx);
                 shell.watch_runs(window, cx);
+                shell.watch_updates(home, cx);
                 let (post, clicked) = announce::notifier();
                 shell.watch_notices(post, clicked, window, cx);
             });

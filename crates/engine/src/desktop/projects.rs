@@ -21,6 +21,8 @@ pub struct Settings {
     pub autonomy: usize,
     pub rigor: usize,
     pub cost_limit: usize,
+    #[serde(default)]
+    pub ask_before_tools: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,6 +68,7 @@ pub fn projects(home: &Coordinator) -> Result<Vec<Project>, ReplicaError> {
                 autonomy: 1,
                 rigor: 1,
                 cost_limit: 0,
+                ask_before_tools: false,
             });
             Ok(Project {
                 id: ProjectId(registered.id),

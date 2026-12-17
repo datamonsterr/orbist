@@ -611,10 +611,26 @@ fn rigor(index: usize, settings: &ProjectSettings, cx: &mut Context<Shell>) -> A
 }
 
 fn crew(index: usize, settings: &ProjectSettings, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Pure project crew settings rendering");
     let autonomy = segmented(
         tr!("Autonomy"),
         choices(AUTONOMY, |value| Intent::Autonomy(index, value)),
         settings.autonomy,
+        cx,
+    );
+    let ask_before_tools = segmented(
+        tr!("Ask before tools"),
+        vec![
+            (
+                tr!("Off").to_owned(),
+                Intent::Project(index, ProjectChange::AskBeforeTools(false)),
+            ),
+            (
+                tr!("On").to_owned(),
+                Intent::Project(index, ProjectChange::AskBeforeTools(true)),
+            ),
+        ],
+        usize::from(settings.ask_before_tools),
         cx,
     );
     divided([
@@ -623,6 +639,12 @@ fn crew(index: usize, settings: &ProjectSettings, cx: &mut Context<Shell>) -> An
             tr!("Autonomy"),
             tr!("Setting Autonomy").to_owned(),
             autonomy,
+        ),
+        setting(
+            "shield",
+            tr!("Ask before tools"),
+            tr!("Setting Ask before tools").to_owned(),
+            ask_before_tools,
         ),
         detail(
             "doc",

@@ -149,6 +149,7 @@ impl Home {
             working_branch: String::new(),
             default_branch: String::new(),
             tag_notes: Vec::new(),
+            ask_before_tools: settings.ask_before_tools,
         }
     }
 
@@ -369,6 +370,9 @@ impl ProjectSource for Home {
             }
             ProjectChange::CostLimit(limit) => {
                 self.edit_project(project, ProjectEdit::CostLimit(*limit));
+            }
+            ProjectChange::AskBeforeTools(enabled) => {
+                self.edit_project(project, ProjectEdit::AskBeforeTools(*enabled));
             }
             ProjectChange::Remove => report(self.forget(project), "remove the project"),
         }

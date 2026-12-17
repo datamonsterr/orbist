@@ -812,6 +812,7 @@ mod tests {
             tasks: Vec::new(),
             activity: Vec::new(),
             moves: Vec::new(),
+            pinned_notes: Vec::new(),
         };
         assert!(
             read(&home, &view, "inf:tasks:board", &[], "host").is_err(),
@@ -834,6 +835,7 @@ mod tests {
             }],
             activity: Vec::new(),
             moves: Vec::new(),
+            pinned_notes: Vec::new(),
         };
         assert!(
             write(&view, "inf:task:interrupt", &[json!("t1")], "k1".into()).is_err(),

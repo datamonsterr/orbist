@@ -348,6 +348,9 @@ pub struct Card {
     pub claims: Vec<String>,
     pub verdict: String,
     pub patches: Vec<Detail>,
+    pub task: Option<String>,
+    pub risk: Option<String>,
+    pub command: Option<String>,
 }
 
 impl Card {
@@ -368,7 +371,31 @@ impl Card {
             claims: Vec::new(),
             verdict: String::new(),
             patches: Vec::new(),
+            task: None,
+            risk: None,
+            command: None,
         }
+    }
+
+    #[must_use]
+    pub fn task(mut self, task: &str) -> Self {
+        orbist_trace::skip!("Pure builder setting the card's task key");
+        self.task = Some(task.to_owned());
+        self
+    }
+
+    #[must_use]
+    pub fn risk(mut self, risk: Option<&str>) -> Self {
+        orbist_trace::skip!("Pure builder setting the card's risk class");
+        self.risk = risk.map(str::to_owned);
+        self
+    }
+
+    #[must_use]
+    pub fn command(mut self, command: Option<&str>) -> Self {
+        orbist_trace::skip!("Pure builder setting the card's raw command");
+        self.command = command.map(str::to_owned);
+        self
     }
 
     #[must_use]

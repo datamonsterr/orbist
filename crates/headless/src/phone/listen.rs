@@ -416,6 +416,7 @@ mod tests {
             sign_ins: Vec::new(),
             forge_sign_ins: Vec::new(),
             forge: None,
+            pinned_notes: Vec::new(),
         }
     }
 

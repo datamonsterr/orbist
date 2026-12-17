@@ -112,6 +112,7 @@ fn projects_keep_their_settings_beside_the_registration() {
         autonomy: 0,
         rigor: 2,
         cost_limit: 1,
+        ask_before_tools: false,
     };
     save_project(&mut engine, id, &settings).unwrap();
     drop(engine);

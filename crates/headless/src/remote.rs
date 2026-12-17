@@ -402,7 +402,10 @@ fn allowed(role: Role, request: &LocalRequest) -> bool {
         | LocalRequest::ExportData { .. }
         | LocalRequest::PreviewRetain { .. }
         | LocalRequest::ConfirmRetain { .. }
-        | LocalRequest::ResetData { .. } => false,
+        | LocalRequest::ResetData { .. }
+        | LocalRequest::PinNote { .. }
+        | LocalRequest::UnpinNote { .. }
+        | LocalRequest::ApproveAlways { .. } => false,
         _ => role.access() == Access::Work,
     }
 }
@@ -1939,6 +1942,7 @@ mod tests {
             sign_ins: Vec::new(),
             forge_sign_ins: Vec::new(),
             forge: None,
+            pinned_notes: Vec::new(),
         }
     }
 
@@ -3452,6 +3456,24 @@ fn remote_roles_cannot_refresh_quota_or_access_local_routing() {
             task: "test".into(),
         },
         LocalRequest::RefreshQuota,
+        LocalRequest::PinNote {
+            note: orbist_protocol::PinnedNoteView {
+                id: "note-1".into(),
+                task: "t1".into(),
+                mate: "global".into(),
+                title: "Summary".into(),
+                summary: "Done".into(),
+                links: Vec::new(),
+                files: Vec::new(),
+                pr: None,
+            },
+        },
+        LocalRequest::UnpinNote {
+            id: "note-1".into(),
+        },
+        LocalRequest::ApproveAlways {
+            approval: "t1/approval/0".into(),
+        },
     ] {
         for role in [
             Role::Worker,

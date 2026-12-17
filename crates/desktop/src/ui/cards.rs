@@ -17,7 +17,7 @@ use super::stage::state_color;
 use crate::card::{Action, Card, Chip, Fact, Figure, Hotkey, StepState, glyph, mask};
 use crate::deck::{Answer, CardSize, CardView};
 use crate::keys::{Command, keycap_for, labelled, primary_keystroke};
-use crate::model::{Provider, Speaker};
+use crate::model::{CrewState, Provider, Speaker};
 use crate::theme;
 
 pub fn hotkey_cap(hotkey: Hotkey) -> Option<String> {
@@ -1263,24 +1263,136 @@ pub fn stack(shell: &Shell, viewport: Size<Pixels>, cx: &mut Context<Shell>) -> 
     scrim().child(dialog).into_any_element()
 }
 
+fn inline_decision(shell: &Shell, card: &Card, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Renders the inline decision inside the task detail sheet");
+    let expanded = shell.command_expanded(&card.id);
+    let card_id = card.id.clone();
+    let command_block = card.command.as_ref().filter(|cmd| !cmd.is_empty()).map(|cmd| {
+        let toggle_label = if expanded {
+            tr!("Hide command")
+        } else {
+            tr!("Show command")
+        };
+        let toggle_id = SharedString::from(format!("toggle-cmd-{}", card.id));
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(6.0))
+            .child(
+                button(toggle_id, toggle_label.to_owned())
+                    .h(px(26.0))
+                    .px(px(8.0))
+                    .rounded(px(6.0))
+                    .border_1()
+                    .border_color(theme::hairline())
+                    .text_size(size_of(11.5))
+                    .text_color(theme::muted())
+                    .child(toggle_label)
+                    .on_click(cx.listener(move |shell, _, _, cx| {
+                        shell.toggle_command_expanded(&card_id, cx);
+                    })),
+            )
+            .children(expanded.then(|| {
+                div()
+                    .p(px(8.0))
+                    .rounded(px(8.0))
+                    .bg(theme::void())
+                    .border_1()
+                    .border_color(theme::hairline())
+                    .child(mono(cmd.clone(), 11.5).text_color(theme::ink()))
+            }))
+    });
+    let actions = card.actions.iter().enumerate().map(|(index, action)| {
+        let label = action.label.clone();
+        let cap = hotkey_cap(action.hotkey);
+        let id = SharedString::from(format!("inline-action-{index}"));
+        let accessible = cap
+            .as_deref()
+            .map_or_else(|| label.clone(), |cap| labelled(&label, cap));
+        button(id, accessible)
+            .h(px(30.0))
+            .px(px(10.0))
+            .rounded(px(8.0))
+            .border_1()
+            .border_color(if action.primary {
+                theme::accent()
+            } else {
+                theme::hairline_strong()
+            })
+            .text_size(size_of(12.5))
+            .child(label)
+            .children(cap.map(keycap))
+            .on_click(cx.listener(move |shell, _, window, cx| {
+                shell.act(index, window, cx);
+            }))
+    });
+    div()
+        .p(px(12.0))
+        .rounded(px(12.0))
+        .bg(theme::void().opacity(0.45))
+        .border_1()
+        .border_color(theme::accent().opacity(0.6))
+        .flex()
+        .flex_col()
+        .gap(px(10.0))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(8.0))
+                .child(div().text_size(size_of(13.0)).child(card.lead.clone()))
+                .children(card.risk.as_ref().map(|risk| {
+                    div()
+                        .px(px(7.0))
+                        .py(px(2.0))
+                        .rounded(px(6.0))
+                        .border_1()
+                        .border_color(theme::hairline_strong())
+                        .child(mono(risk.clone(), 10.5).text_color(theme::muted()))
+                })),
+        )
+        .children(command_block)
+        .child(div().flex().flex_wrap().gap(px(8.0)).children(actions))
+        .into_any_element()
+}
+
 pub fn detail(shell: &Shell, key: &str, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Pure task detail sheet rendering");
     let crew = shell
         .workspace
         .first_mate(shell.session.active())
         .and_then(|mate| mate.crew.iter().find(|crew| crew.key == key));
     let body = match crew {
         Some(crew) => {
-            let steps = (0..crew.steps_total).map(|step| {
-                div()
-                    .flex_1()
-                    .h(px(4.0))
-                    .rounded(px(2.0))
-                    .bg(if step < crew.steps_done {
-                        theme::accent()
-                    } else {
-                        theme::track()
-                    })
+            let waiting_card = (crew.state == CrewState::Asking)
+                .then(|| shell.detail_card(key))
+                .flatten();
+            let steps = (crew.steps_total > 0).then(|| {
+                let bars = (0..crew.steps_total).map(|step| {
+                    div()
+                        .flex_1()
+                        .h(px(4.0))
+                        .rounded(px(2.0))
+                        .bg(if step < crew.steps_done {
+                            theme::accent()
+                        } else {
+                            theme::track()
+                        })
+                });
+                div().flex().gap(px(3.0)).children(bars)
             });
+            let mut facts = Vec::new();
+            if !crew.machine.trim().is_empty() {
+                facts.push(crew.machine.clone());
+            }
+            if !crew.elapsed.trim().is_empty() {
+                facts.push(crew.elapsed.clone());
+            }
+            if !crew.files.trim().is_empty() {
+                facts.push(crew.files.clone());
+            }
+            facts.push(tr!("size {a0}", a0 = crew.size.letter()).to_owned());
             let color = state_color(crew.state);
             sheet(560.0)
                 .child(div().text_size(size_of(15.0)).child(crew.title.clone()))
@@ -1288,26 +1400,17 @@ pub fn detail(shell: &Shell, key: &str, cx: &mut Context<Shell>) -> AnyElement {
                     mono(format!("{} · {}", crew.key, crew.provider.name()), 11.5)
                         .text_color(color),
                 )
-                .child(
-                    div()
-                        .text_size(size_of(13.5))
-                        .text_color(theme::muted())
-                        .child(crew.note.clone()),
+                .children(waiting_card.as_ref().map(|card| inline_decision(shell, card, cx)))
+                .children(
+                    (waiting_card.is_none() && !crew.note.trim().is_empty()).then(|| {
+                        div()
+                            .text_size(size_of(13.5))
+                            .text_color(theme::muted())
+                            .child(crew.note.clone())
+                    }),
                 )
-                .child(div().flex().gap(px(3.0)).children(steps))
-                .child(
-                    mono(
-                        tr!(
-                            "{a0} · {a1} · {a2} · size {a3}",
-                            a0 = crew.machine,
-                            a1 = crew.elapsed,
-                            a2 = crew.files,
-                            a3 = crew.size.letter()
-                        ),
-                        12.0,
-                    )
-                    .text_color(theme::quiet()),
-                )
+                .children(steps)
+                .child(mono(facts.join(" · "), 12.0).text_color(theme::quiet()))
                 .child(div().flex().justify_end().child(close(cx)))
         }
         None => sheet(560.0)

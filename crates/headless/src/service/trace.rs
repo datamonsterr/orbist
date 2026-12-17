@@ -100,6 +100,9 @@ macro_rules! operation_only {
             | Request::CloseTask { .. }
             | Request::RetainTasks { .. }
             | Request::ExportHistory
+            | Request::PinNote { .. }
+            | Request::UnpinNote { .. }
+            | Request::ApproveAlways { .. }
     };
 }
 

@@ -225,6 +225,8 @@ pub struct Shell {
     notice: Option<String>,
     zoom: u16,
     missing: HashSet<String>,
+    expanded_commands: HashSet<String>,
+    left_canvas: HashSet<String>,
     changes: HashMap<String, Change>,
     revision: u32,
     resumed: bool,
@@ -363,6 +365,8 @@ impl Shell {
             notice: None,
             zoom: 100,
             missing: HashSet::new(),
+            expanded_commands: HashSet::new(),
+            left_canvas: HashSet::new(),
             changes: HashMap::new(),
             revision: 0,
             resumed,
@@ -734,6 +738,88 @@ impl Shell {
         cx.notify();
     }
 
+    #[must_use]
+    pub fn notify_enabled(&self) -> bool {
+        orbist_trace::skip!("Read-only check of the user's notification preference");
+        self.workspace
+            .general_settings()
+            .iter()
+            .flat_map(|section| &section.rows)
+            .find(|row| row.label == "Notify me when my first mate needs me")
+            .is_none_or(|row| matches!(row.control, crate::settings::Control::Switch(true)))
+    }
+
+    #[must_use]
+    pub(crate) fn detail_card(&self, key: &str) -> Option<Card> {
+        orbist_trace::skip!("Read-only lookup of a waiting decision card for task detail");
+        self.cards().into_iter().find(|card| {
+            matches!(card.chip, crate::card::Chip::RequiredAction | crate::card::Chip::Decision)
+                && (card.id == key || card.task.as_deref() == Some(key))
+        })
+    }
+
+    fn active_card(&self) -> Option<Card> {
+        orbist_trace::skip!("Read-only lookup of the active card in stack or detail");
+        match self.session.overlay() {
+            Some(Overlay::Cards) => self.current_card(),
+            Some(Overlay::Detail(key)) => self.detail_card(key),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub(crate) fn command_expanded(&self, card_id: &str) -> bool {
+        orbist_trace::skip!("Read-only check of collapsible raw command state");
+        self.expanded_commands.contains(card_id)
+    }
+
+    pub(crate) fn toggle_command_expanded(&mut self, card_id: &str, cx: &mut Context<Self>) {
+        orbist_trace::skip!("UI-only toggle of the collapsible raw command preview");
+        if !self.expanded_commands.remove(card_id) {
+            self.expanded_commands.insert(card_id.to_owned());
+        }
+        cx.notify();
+    }
+
+    #[must_use]
+    pub fn landed_left(&self, key: &str) -> bool {
+        orbist_trace::skip!("Read-only check of whether a finished crew node has left the canvas");
+        self.left_canvas.contains(key)
+            || self
+                .workspace
+                .pinned_notes(self.session.active())
+                .iter()
+                .any(|note| note.task == key)
+    }
+
+    #[must_use]
+    pub fn waiting_count(&self) -> usize {
+        orbist_trace::skip!("Read-only count of waiting decisions on the active mate");
+        let mut keys = HashSet::new();
+        if let Some(mate) = self.workspace.first_mate(self.session.active()) {
+            for crew in &mate.crew {
+                if crew.state == crate::model::CrewState::Asking {
+                    keys.insert(crew.key.clone());
+                }
+            }
+        }
+        for card in self.cards() {
+            if matches!(
+                card.chip,
+                crate::card::Chip::RequiredAction | crate::card::Chip::Decision
+            ) {
+                keys.insert(card.task.unwrap_or(card.id));
+            }
+        }
+        keys.len()
+    }
+
+    pub fn unpin_note(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        orbist_trace::event!("desktop.canvas_unpin", "id": id);
+        let _unpinned = self.workspace.unpin_note(id);
+        self.refresh(window, cx);
+    }
+
     pub fn watch_notices(
         &self,
         play: impl Fn(u8) + 'static,
@@ -742,6 +828,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        orbist_trace::skip!("Background notice loop; individual transitions record events");
         cx.spawn_in(window, async move |shell, cx| {
             orbist_trace::skip!("The audio backend records playback without notice text");
             let mut announced = HashSet::new();
@@ -762,7 +849,31 @@ impl Shell {
                         if volume > 0 && shell.sources().appearance().notice_sound {
                             play(volume);
                         }
-                        fresh.iter().for_each(&post);
+                        if shell.notify_enabled() {
+                            fresh.iter().for_each(&post);
+                        }
+                        let active_mate = shell.session.active().to_owned();
+                        for notice in &fresh {
+                            if let Some(task) = notice.id.strip_prefix("done/") {
+                                shell.left_canvas.insert(task.to_owned());
+                            }
+                            if shell.workspace.notice_mate(&notice.id).as_deref()
+                                == Some(active_mate.as_str())
+                            {
+                                shell.open_overlay(Overlay::Cards, window, cx);
+                                let cards = shell.cards();
+                                let wanted = notice
+                                    .id
+                                    .strip_prefix("done/")
+                                    .unwrap_or(&notice.id);
+                                if let Some(index) = cards.iter().position(|known| {
+                                    known.id == wanted
+                                        || known.task.as_deref() == Some(wanted)
+                                }) {
+                                    shell.select_card(index, window, cx);
+                                }
+                            }
+                        }
                     }
                     while let Some(id) = clicked() {
                         shell.follow_notice(&id, window, cx);
@@ -779,9 +890,13 @@ impl Shell {
     }
 
     pub fn follow_notice(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        orbist_trace::event!("desktop.follow_notice", "notice": id);
         let Some((mate, card)) = self.workspace.follow(id) else {
             return;
         };
+        if let Some(task) = id.strip_prefix("done/") {
+            self.left_canvas.insert(task.to_owned());
+        }
         self.activate(&mate, window, cx);
         self.open_overlay(Overlay::Cards, window, cx);
         let cards = self.workspace.deck(&mate);
@@ -789,7 +904,7 @@ impl Shell {
             .deck
             .visible(&cards)
             .iter()
-            .position(|known| known.id == card)
+            .position(|known| known.id == card || known.task.as_deref() == Some(card.as_str()))
         {
             self.select_card(index, window, cx);
         }
@@ -942,7 +1057,10 @@ impl Shell {
                 self.show_stage(Stage::Record(key), window, cx);
                 return;
             }
-        } else if self.session.overlay() == Some(&Overlay::Cards) {
+        } else if matches!(
+            self.session.overlay(),
+            Some(Overlay::Cards | Overlay::Detail(_))
+        ) {
             self.press(Hotkey::Enter, window, cx);
             return;
         } else if self.session.overlay().is_none() {
@@ -1092,8 +1210,8 @@ impl Shell {
         cx.notify();
     }
 
-    fn act(&mut self, action: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(card) = self.current_card() else {
+    pub(crate) fn act(&mut self, action: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(card) = self.active_card() else {
             return;
         };
         let Some(chosen) = card.actions.get(action) else {
@@ -1116,13 +1234,20 @@ impl Shell {
                 self.focus_reply(window, cx);
             }
         } else if self.deck.act(&card, action) {
+            if chosen.label == "Pin to canvas" || chosen.label == "Dismiss" {
+                if let Some(task) = &card.task {
+                    self.left_canvas.insert(task.clone());
+                }
+            }
             self.record(&card);
+            self.refresh(window, cx);
         }
         cx.notify();
     }
 
     fn press(&mut self, hotkey: Hotkey, window: &mut Window, cx: &mut Context<Self>) {
-        let action = self.current_card().and_then(|card| {
+        orbist_trace::skip!("Dispatches card hotkey to act(), which traces the action");
+        let action = self.active_card().and_then(|card| {
             card.actions
                 .iter()
                 .position(|action| action.hotkey == hotkey)
@@ -1778,13 +1903,16 @@ impl Shell {
             }
             return;
         }
-        if self.session.overlay() != Some(&Overlay::Cards) {
+        if !matches!(
+            self.session.overlay(),
+            Some(Overlay::Cards | Overlay::Detail(_))
+        ) {
             return;
         }
         for number in 1..=4_usize {
             if stroke == primary_keystroke(&number.to_string()) {
                 if self
-                    .current_card()
+                    .active_card()
                     .is_some_and(|card| !card.choices.is_empty())
                 {
                     self.choose(number - 1, cx);
@@ -1948,7 +2076,8 @@ impl Shell {
     }
 
     fn press_primary_key(&mut self, stroke: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let pressed = self.current_card().and_then(|card| {
+        orbist_trace::skip!("Dispatches primary card hotkey to act(), which traces the action");
+        let pressed = self.active_card().and_then(|card| {
             card.actions.iter().position(|action| match action.hotkey {
                 Hotkey::Primary(key) => primary_keystroke(key) == stroke,
                 Hotkey::PrimaryEnter => primary_keystroke("enter") == stroke,

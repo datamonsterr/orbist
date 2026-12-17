@@ -1,7 +1,6 @@
 # Reference-only boards without a standalone desktop capture
 # Brand.dc.html, Marks.dc.html and Gpui.dc.html are asset and implementation guides.
 # Pan-Anatomy.dc.html and Pan-Details.dc.html compare components across panel states.
-# Stg-Input.dc.html shows several mutually exclusive composer states together.
 # Mobile-Shell.dc.html, Mobile-Conversation.dc.html, Mobile-Offline.dc.html and
 # Mobile-TaskRecord.dc.html belong to the phone preview outside GPUI.
 
@@ -23,6 +22,11 @@ name = "main-reduced-motion"
 width = 1440
 height = 900
 design = "The crew's state language"
+
+[[state.board]]
+file = "Stg-Input.dc.html"
+width = 1440
+height = 1500
 
 [[state.board]]
 file = "Main.dc.html"

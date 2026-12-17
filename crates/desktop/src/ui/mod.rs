@@ -16,6 +16,7 @@ mod stage;
 mod stages;
 mod updates;
 mod views;
+mod voice;
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -191,6 +192,7 @@ impl Default for Views {
 }
 
 pub struct Shell {
+    talk: voice::Talk,
     updates: updates::Updates,
     views: Views,
     workspace: Rc<dyn Workspace>,
@@ -284,7 +286,7 @@ impl Shell {
         crate::locale::choose(&workspace.sources().appearance().language);
         let composer = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder(tr!("give your first mate a task, or hold right ⌥ to talk"))
+                .placeholder(tr!("give your first mate a task, or press Alt+M to talk"))
         });
         let steering = hinted(tr!("Message to crewmate"), window, cx);
         let query = hinted(tr!("Search commands, cards and settings"), window, cx);
@@ -328,6 +330,7 @@ impl Shell {
         ]);
         let (session, resumed) = restored(workspace.as_ref(), &composer, window, cx);
         let mut shell = Self {
+            talk: voice::Talk::default(),
             updates: updates::Updates::default(),
             views: Views::default(),
             keymap: workspace.keymap(),
@@ -570,18 +573,30 @@ impl Shell {
 
     fn ask(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.composer.read(cx).value().to_string();
-        if text.trim().is_empty()
-            || !self
-                .provider
-                .send(self.session.active(), &text)
-                .unwrap_or_else(|| self.workspace.ask(self.session.active(), &text))
-        {
+        if self.talk.recording.is_some() || self.talk.processing || text.trim().is_empty() {
+            return;
+        }
+        let sent = if let Some(sent) = self.provider.send(self.session.active(), &text) {
+            sent
+        } else if self.talk.spoken {
+            self.workspace.capture(
+                self.session.active(),
+                orbist_protocol::Capture::Spoken(text),
+            )
+        } else {
+            self.workspace.ask(self.session.active(), &text)
+        };
+        if !sent {
             return;
         }
         orbist_trace::skip!("Sending clears private composer history navigation");
         self.workspace.save_draft(self.session.active(), "");
         cx.notify();
         self.recall = None;
+        if self.talk.spoken {
+            self.notice = None;
+            self.talk.spoken = false;
+        }
         self.session.set_draft(String::new());
         self.composer
             .update(cx, |composer, cx| composer.set_value("", window, cx));
@@ -656,6 +671,8 @@ impl Shell {
         if self.provider.pump() {
             cx.notify();
         }
+        self.update_audio(window, cx);
+        self.check_microphone(cx);
         if self.workspace.pump() {
             self.refresh(window, cx);
         }
@@ -724,12 +741,14 @@ impl Shell {
 
     pub fn watch_notices(
         &self,
+        play: impl Fn(u8) + 'static,
         post: impl Fn(&Notice) + 'static,
         clicked: impl Fn() -> Option<String> + 'static,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         cx.spawn_in(window, async move |shell, cx| {
+            orbist_trace::skip!("The audio backend records playback without notice text");
             let mut announced = HashSet::new();
             loop {
                 cx.background_executor().timer(Duration::from_secs(2)).await;
@@ -744,6 +763,10 @@ impl Shell {
                         .collect();
                     if !fresh.is_empty() {
                         shell.refresh(window, cx);
+                        let volume = shell.sources().voice().chime();
+                        if volume > 0 && shell.sources().appearance().notice_sound {
+                            play(volume);
+                        }
                         fresh.iter().for_each(&post);
                     }
                     while let Some(id) = clicked() {
@@ -798,6 +821,8 @@ impl Shell {
 
     fn show_first_mate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         orbist_trace::skip!("Reset private recall position on conversation change");
+        self.talk.recording = None;
+        self.talk.spoken = false;
         self.recall = None;
         let draft = self.session.draft().to_owned();
         self.composer
@@ -1682,6 +1707,17 @@ impl Shell {
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         orbist_trace::skip!("Key dispatch leaves scale tracing to run_setting");
         let keystroke = &event.keystroke;
+        if !event.is_held
+            && !self.session.in_first_run()
+            && self.session.overlay().is_none()
+            && matches!(self.session.stage(), Stage::Orbit)
+        {
+            match spelled(keystroke).as_str() {
+                "alt-m" => return self.toggle_talk(window, cx),
+                "alt-b" if self.talk.recording.is_some() => return self.abandon(cx),
+                _ => {}
+            }
+        }
         if self.session.in_first_run() && !self.connects_first_run() && !event.is_held {
             for (key, choice) in [("1", SignInChoice::GitHub), ("2", SignInChoice::Google)] {
                 if spelled(keystroke) == primary_keystroke(key) {

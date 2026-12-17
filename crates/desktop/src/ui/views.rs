@@ -613,12 +613,25 @@ fn recovery_facts(recovery: &crate::model::StoreRecovery) -> AnyElement {
     let fact_row = |id: &'static str, label: &'static str, value: String| {
         control(id, Role::Label, format!("{label}: {value}"))
             .flex()
-            .justify_between()
-            .gap(px(16.0))
+            .flex_col()
+            .gap(px(2.0))
             .py(px(6.0))
-            .text_size(size_of(13.0))
-            .child(div().text_color(theme::muted()).child(label))
-            .child(div().text_color(theme::text()).child(value))
+            .min_w_0()
+            .w_full()
+            .child(
+                div()
+                    .text_size(size_of(12.0))
+                    .text_color(theme::muted())
+                    .child(label),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .text_size(size_of(13.0))
+                    .text_color(theme::text())
+                    .child(value),
+            )
     };
     div()
         .flex()

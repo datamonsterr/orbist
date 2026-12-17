@@ -421,6 +421,7 @@ _version: 1
 "Recover": "Recuperar"
 "Open this folder with a compatible Orbist build, or restore a known-good backup before retrying.": "Abre esta carpeta con una versión compatible de Orbist o restaura una copia de seguridad válida antes de reintentar."
 "Purge task data": "Purgar datos de tareas"
+"Purge": "Purgar"
 "Delete all local data": "Eliminar todos los datos locales"
 "Purge task data?": "¿Purgar los datos de tareas?"
 "Delete all local data?": "¿Eliminar todos los datos locales?"

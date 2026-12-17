@@ -256,10 +256,14 @@ fn control_of(row: &SettingsRow, cx: &mut Context<Shell>) -> Vec<AnyElement> {
             } else {
                 theme::text()
             };
-            let intent = match row.label.as_str() {
-                "Purge task data" => Some(Intent::PromptPurge),
-                "Delete all local data" => Some(Intent::PromptReset),
-                _ => None,
+            let intent = if row.label == "Purge task data" || row.label == tr!("Purge task data") {
+                Some(Intent::PromptPurge)
+            } else if row.label == "Delete all local data"
+                || row.label == tr!("Delete all local data")
+            {
+                Some(Intent::PromptReset)
+            } else {
+                None
             };
             let mut btn = button(
                 gpui::SharedString::from(format!("button-{}", row.label)),
@@ -826,6 +830,52 @@ fn destructive_confirmation(
         .into_any_element()
 }
 
+fn live_start_over(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Composes the live Start over section with destructive confirmation rows");
+    let rows = [
+        SettingsRow {
+            icon: "trash",
+            label: tr!("Purge task data").to_owned(),
+            hint: None,
+            keycap: None,
+            control: Control::Button {
+                action: tr!("Purge").to_owned(),
+                danger: true,
+            },
+        },
+        SettingsRow {
+            icon: "trash",
+            label: tr!("Delete all local data").to_owned(),
+            hint: None,
+            keycap: None,
+            control: Control::Button {
+                action: tr!("Delete").to_owned(),
+                danger: true,
+            },
+        },
+    ];
+    let mut card = div()
+        .rounded(px(12.0))
+        .border_1()
+        .border_color(theme::hairline())
+        .bg(theme::surface())
+        .children(
+            rows.iter()
+                .enumerate()
+                .map(|(index, row)| setting(row, index == 0, cx)),
+        );
+    if let Some(prompt) = &shell.pages.destructive {
+        card = card.child(destructive_confirmation(prompt, cx));
+    }
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(10.0))
+        .child(div().pl(px(4.0)).child(heading(tr!("Start over"))))
+        .child(card)
+        .into_any_element()
+}
+
 fn general(shell: &Shell, cx: &mut Context<Shell>) -> Vec<AnyElement> {
     orbist_trace::skip!("Composes General settings from current preferences");
     let sections = shell.workspace.general_settings().iter().map(|section| {
@@ -860,6 +910,7 @@ fn general(shell: &Shell, cx: &mut Context<Shell>) -> Vec<AnyElement> {
     let mut rows: Vec<_> = std::iter::once(organization()).chain(sections).collect();
     if shell.workspace.general_settings().is_empty() {
         rows.push(shell.update_settings(cx));
+        rows.push(live_start_over(shell, cx));
     }
     rows
 }

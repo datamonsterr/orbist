@@ -1309,6 +1309,7 @@ _version: 1
 "Recover": "Recover"
 "Open this folder with a compatible Orbist build, or restore a known-good backup before retrying.": "Open this folder with a compatible Orbist build, or restore a known-good backup before retrying."
 "Purge task data": "Purge task data"
+"Purge": "Purge"
 "Delete all local data": "Delete all local data"
 "Purge task data?": "Purge task data?"
 "Delete all local data?": "Delete all local data?"

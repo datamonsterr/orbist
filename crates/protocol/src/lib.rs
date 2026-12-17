@@ -21,9 +21,10 @@ pub use error::{ProtocolError, Refusal};
 pub use identity::{DeviceKey, IdentityProof, NodeKey, PeerIdentity, TailnetId, Transcript, nonce};
 pub use local::{
     AccountAction, AccountSignInState, AccountSignInView, ApprovalView, CardKind, CardView,
-    CrewStatus, CrewView, DecisionView, DesktopRequest, LocalReply, LocalRequest, LocalView,
-    LoginView, MachineView, MateView, MemberHealth, MemberHealthView, NoticeView, PlanStepState,
-    PlanStepView, ProjectEdit, RecoveryView, RuleEdit, RunView, StatusView, TurnView,
+    Credential, CrewStatus, CrewView, DecisionView, DesktopRequest, LocalReply, LocalRequest,
+    LocalView, LoginView, MachineView, MateView, MemberHealth, MemberHealthView, NoticeView,
+    PlanStepState, PlanStepView, ProjectEdit, RecoveryView, RuleEdit, RunView, StatusView,
+    TurnView,
 };
 pub use message::{
     AttemptReport, AttemptState, DriverReport, Envelope, Heartbeat, Message, PairingAccept,

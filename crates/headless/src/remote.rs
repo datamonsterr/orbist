@@ -381,11 +381,27 @@ fn allowed(role: Role, request: &LocalRequest) -> bool {
         | LocalRequest::SetProviderMode { .. }
         | LocalRequest::DecideRoute { .. }
         | LocalRequest::RefreshQuota
+        | LocalRequest::StoreCredential { .. }
+        | LocalRequest::CustomEndpoint { .. }
+        | LocalRequest::CheckSecret { .. }
+        | LocalRequest::RemoveSecret { .. }
+        | LocalRequest::SaveSecret { .. }
         | LocalRequest::StartAccountSignIn { .. }
         | LocalRequest::AccountSignInCode { .. }
         | LocalRequest::CancelAccountSignIn { .. }
         | LocalRequest::StartForgeSignIn { .. }
         | LocalRequest::CancelForgeSignIn { .. }
+        | LocalRequest::Deliver { .. }
+        | LocalRequest::EditProject {
+            edit:
+                orbist_protocol::ProjectEdit::Grant(..)
+                | orbist_protocol::ProjectEdit::Cap(..)
+                | orbist_protocol::ProjectEdit::CostLimit(..)
+                | orbist_protocol::ProjectEdit::Rigor(..)
+                | orbist_protocol::ProjectEdit::Delivery(..)
+                | orbist_protocol::ProjectEdit::Autonomy(..),
+            ..
+        }
         | LocalRequest::DisconnectForge { .. }
         | LocalRequest::ExpireSession { .. }
         | LocalRequest::TeachLesson { .. }
@@ -3306,6 +3322,16 @@ fn remote_roles_cannot_use_local_task_controls_or_read_lessons_and_command_recor
 #[test]
 fn remote_roles_cannot_run_or_see_account_sign_in() {
     let requests = [
+        LocalRequest::StoreCredential {
+            name: "KEY".into(),
+            value: orbist_protocol::Credential("private".into()),
+        },
+        LocalRequest::CustomEndpoint {
+            base: "https://example.org".into(),
+            key: orbist_protocol::Credential("private".into()),
+        },
+        LocalRequest::CheckSecret { name: "KEY".into() },
+        LocalRequest::RemoveSecret { name: "KEY".into() },
         LocalRequest::StartAccountSignIn {
             provider: "claude".into(),
             device: false,
@@ -3363,6 +3389,15 @@ fn remote_roles_cannot_run_or_see_forge_sign_in() {
         },
         LocalRequest::CancelForgeSignIn {
             session: "forge-1".into(),
+        },
+        LocalRequest::EditProject {
+            project: 1,
+            edit: orbist_protocol::ProjectEdit::Grant("merge".into(), true),
+        },
+        LocalRequest::Deliver {
+            task: "task".into(),
+            update: "head".into(),
+            action: "Merge".into(),
         },
         LocalRequest::DisconnectForge {
             forge: "github".into(),

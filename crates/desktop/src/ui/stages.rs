@@ -684,7 +684,8 @@ fn record_head(
     ]
 }
 
-fn rigor_of(shell: &Shell) -> String {
+fn project_choice(shell: &Shell, delivery: bool) -> String {
+    orbist_trace::skip!("Read-only stage projection of project choices");
     let name = shell
         .workspace
         .first_mate(shell.session.active())
@@ -697,7 +698,13 @@ fn rigor_of(shell: &Shell) -> String {
             name.as_deref()
                 .is_some_and(|name| name.eq_ignore_ascii_case(&project.project.name))
         })
-        .and_then(|project| RIGOR.get(project.rigor).copied())
+        .and_then(|project| {
+            if delivery {
+                crate::sources::DELIVERIES.get(project.delivery).copied()
+            } else {
+                RIGOR.get(project.rigor).copied()
+            }
+        })
         .map_or_else(
             || "—".to_owned(),
             |rigor| crate::locale::shown(rigor).to_owned(),
@@ -826,7 +833,7 @@ fn facts(shell: &Shell, crew: &Crewmate, cx: &mut Context<Shell>) -> AnyElement 
             crew.provider.name().to_owned(),
         ),
         ("usage", tr!("Spend"), spend_of(shell, &crew.key)),
-        ("shield", tr!("Rigor"), rigor_of(shell)),
+        ("shield", tr!("Rigor"), project_choice(shell, false)),
         (
             "tag",
             tr!("Tags"),
@@ -844,7 +851,7 @@ fn facts(shell: &Shell, crew: &Crewmate, cx: &mut Context<Shell>) -> AnyElement 
             tr!("Branch"),
             format!("{}-work", crew.key.to_lowercase()),
         ),
-        ("projects", tr!("Delivery"), tr!("Pull request").to_owned()),
+        ("projects", tr!("Delivery"), project_choice(shell, true)),
         ("monitor", tr!("Runs on"), crew.machine.clone()),
         ("branch", tr!("Goes into"), target),
     ]
@@ -1831,6 +1838,7 @@ fn wire_button(width: f32, edge: gpui::Hsla) -> gpui::Div {
 }
 
 fn wire_window() -> gpui::Div {
+    orbist_trace::skip!("Static preview illustration");
     let rows = [
         (tr!("Contract version matches"), tr!("ok"), theme::accent()),
         (tr!("Notes list every change"), tr!("ok"), theme::accent()),
@@ -1840,7 +1848,6 @@ fn wire_window() -> gpui::Div {
             theme::accent(),
         ),
         (tr!("Docs page named"), tr!("1 left"), theme::ember()),
-        (tr!("Batch merge"), tr!("waiting"), theme::quiet()),
     ];
     let header = div()
         .flex()

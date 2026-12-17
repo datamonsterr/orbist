@@ -768,6 +768,9 @@ printf '{"type":"result","is_error":false,"session_id":"s1","result":"edited sha
     }
 }
 
+#[path = "live_run/delivery.rs"]
+mod delivery;
+
 #[test]
 fn only_active_overrides_the_native_model_for_an_ordinary_ask() {
     use orbist_desktop::sources::ModelSource;

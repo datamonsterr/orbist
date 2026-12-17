@@ -19,6 +19,16 @@ pub struct DesktopRequest {
     pub role: Role,
 }
 
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Credential(pub String);
+
+impl std::fmt::Debug for Credential {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        orbist_trace::skip!("Never format a local credential");
+        f.write_str("[redacted]")
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, strum_macros::IntoStaticStr)]
 #[serde(tag = "type", content = "body", rename_all = "snake_case")]
 #[strum(serialize_all = "snake_case")]
@@ -247,6 +257,17 @@ pub enum LocalRequest {
         node: String,
         address: String,
     },
+    StoreCredential {
+        name: String,
+        value: Credential,
+    },
+    CustomEndpoint {
+        base: String,
+        key: Credential,
+    },
+    CheckSecret {
+        name: String,
+    },
     SaveSecret {
         name: String,
         use_note: String,
@@ -278,6 +299,11 @@ pub enum LocalRequest {
     },
     CancelForgeSignIn {
         session: String,
+    },
+    Deliver {
+        task: String,
+        update: String,
+        action: String,
     },
     DisconnectForge {
         forge: String,
@@ -353,6 +379,8 @@ pub enum ProjectEdit {
     Tag(String),
     Rigor(usize),
     CostLimit(usize),
+    Cap(u64),
+    Grant(String, bool),
     Delivery(usize),
     Autonomy(usize),
 }

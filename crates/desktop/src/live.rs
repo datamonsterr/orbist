@@ -9,7 +9,7 @@ use anyhow::Context as _;
 use orbist_domain::decisions::{DecisionCard, decision_order};
 use orbist_domain::projects::{NavigationTarget, ProjectId};
 use orbist_engine::desktop;
-use orbist_engine::execution::{Custodian, Harness};
+use orbist_engine::execution::Harness;
 use orbist_fleet::{Coordinator, ReplicaError};
 use orbist_protocol::{
     Capture, CardKind, CardView, Command, CrewStatus, DecisionView, LocalRequest, LocalView,
@@ -142,7 +142,7 @@ pub struct Home {
     computer: String,
     upgrade: RefCell<Option<CardView>>,
     requests: RefCell<u64>,
-    custodian: RefCell<Custodian>,
+    vault_status: RefCell<Option<(&'static str, bool)>>,
 }
 
 impl Home {
@@ -197,7 +197,7 @@ impl Home {
             computer: "This computer".to_owned(),
             upgrade: RefCell::default(),
             requests: RefCell::new(0),
-            custodian: RefCell::new(Custodian::default()),
+            vault_status: RefCell::default(),
         }))
     }
 
@@ -1007,6 +1007,17 @@ impl Workspace for LiveWorkspace {
             } else if card.chip == Chip::Attention && answer == "Retry" {
                 let task = id.strip_prefix("checkpoint/").unwrap_or(&id).to_owned();
                 ("retry", LocalRequest::Retry { task })
+            } else if card.chip == Chip::Merge
+                && let Some(task) = id.strip_prefix("delivery/")
+            {
+                (
+                    "deliver",
+                    LocalRequest::Deliver {
+                        task: task.to_owned(),
+                        update: self.updates.get(&id).cloned().unwrap_or_default(),
+                        action: answer.to_owned(),
+                    },
+                )
             } else if card.chip == Chip::RequiredAction {
                 let allow = answer == "Allow once";
                 (

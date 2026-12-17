@@ -206,6 +206,7 @@ pub enum LocalRequest {
         pid: u32,
     },
     CheckProcess {
+        pid: u32,
         scope: String,
     },
     SetHeavyConfig {

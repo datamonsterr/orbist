@@ -1836,12 +1836,10 @@ impl AutomationSource for Home {
         report(desktop::jobs(&self.coordinator()), "list the processes")
             .into_iter()
             .map(|job| {
-                let checked = checks
-                    .get(&job.identity.command)
-                    .cloned()
-                    .unwrap_or_default();
+                let name = format!("{} ({})", job.identity.command, job.pid);
+                let checked = checks.get(&name).cloned().unwrap_or_default();
                 Process {
-                    name: job.identity.command,
+                    name,
                     checked,
                     computer: self.computer.clone(),
                 }
@@ -1850,19 +1848,18 @@ impl AutomationSource for Home {
     }
 
     fn check_process(&self, name: &str) {
-        let mut scopes = Vec::new();
-        for job in report(desktop::jobs(&self.coordinator()), "list the processes") {
-            if job.identity.command == name && !scopes.contains(&job.scope) {
-                scopes.push(job.scope);
-            }
-        }
-        let mut terminated = 0_usize;
-        let mut unresolved = 0_usize;
-        for scope in scopes {
-            let cleanup = report(self.check_process_scope(&scope), "check the process");
-            terminated += cleanup.terminated.len();
-            unresolved += cleanup.unresolved.len();
-        }
+        let Some(job) = report(desktop::jobs(&self.coordinator()), "list the processes")
+            .into_iter()
+            .find(|job| format!("{} ({})", job.identity.command, job.pid) == name)
+        else {
+            return;
+        };
+        let cleanup = report(
+            self.check_process_scope(&job.scope, job.pid),
+            "check the process",
+        );
+        let terminated = cleanup.terminated.len();
+        let unresolved = cleanup.unresolved.len();
         let status = if unresolved > 0 {
             format!("checked just now ({unresolved} unresolved)")
         } else {
@@ -1881,7 +1878,11 @@ impl AutomationSource for Home {
 
     fn remove_process(&self, name: &str) {
         let jobs = report(desktop::jobs(&self.coordinator()), "list the processes");
-        for job in jobs.into_iter().filter(|job| job.identity.command == name) {
+        orbist_trace::skip!("Coordinator records removal by scope and PID");
+        for job in jobs
+            .into_iter()
+            .filter(|job| format!("{} ({})", job.identity.command, job.pid) == name)
+        {
             report(
                 self.send(&LocalRequest::RemoveJob {
                     scope: job.scope,

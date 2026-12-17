@@ -237,7 +237,7 @@ fn heavy_allowlist_hooks_service_report_and_scoped_process_check() {
 
     assert_eq!(
         client.call(&LocalRequest::SetHeavyConfig {
-            allowlist: vec!["echo".into()],
+            allowlist: vec!["echo hi".into()],
             pre_hook: Some("echo vetoed && exit 1".into()),
             post_hook: None,
         }),
@@ -256,7 +256,7 @@ fn heavy_allowlist_hooks_service_report_and_scoped_process_check() {
 
     assert_eq!(
         client.call(&LocalRequest::SetHeavyConfig {
-            allowlist: vec!["echo".into()],
+            allowlist: vec!["echo hi".into()],
             pre_hook: None,
             post_hook: Some("echo post-note && exit 1".into()),
         }),
@@ -283,7 +283,7 @@ fn heavy_allowlist_hooks_service_report_and_scoped_process_check() {
     let LocalReply::Output(report) = client.call(&LocalRequest::ServiceReport) else {
         panic!("expected service report");
     };
-    assert_eq!(report["config"]["allowlist"], json!(["echo"]));
+    assert_eq!(report["config"]["allowlist"], json!(["echo hi"]));
     assert_eq!(report["last"]["hook_failure"], "post-note");
     assert!(matches!(
         client.call(&LocalRequest::RunServiceAction {
@@ -294,12 +294,20 @@ fn heavy_allowlist_hooks_service_report_and_scoped_process_check() {
     ));
 
     let LocalReply::Output(cleaned) = client.call(&LocalRequest::CheckProcess {
+        pid: target_pid,
         scope: "scope-a".into(),
     }) else {
         panic!("expected cleanup output");
     };
     assert_eq!(cleaned["terminated"], json!([target_pid]));
-    assert_eq!(cleaned["unresolved"], json!([reused_pid]));
+    assert_eq!(cleaned["unresolved"], json!([]));
+    let LocalReply::Output(stale) = client.call(&LocalRequest::CheckProcess {
+        scope: "scope-a".into(),
+        pid: reused_pid,
+    }) else {
+        panic!("expected stale process report")
+    };
+    assert_eq!(stale["unresolved"], json!([reused_pid]));
 
     let _ = target_child.wait();
     assert!(reused_child.try_wait().unwrap().is_none());

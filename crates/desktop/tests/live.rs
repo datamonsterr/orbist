@@ -1094,7 +1094,7 @@ fn live_check_process_cleans_only_matching_scope_and_heavy_allowlist_enforced(
     );
     first
         .set_heavy_config(
-            vec!["echo".into()],
+            vec!["echo ok".into()],
             None,
             Some("echo hook-note && exit 1".into()),
         )
@@ -1134,7 +1134,7 @@ fn live_check_process_cleans_only_matching_scope_and_heavy_allowlist_enforced(
         started: target_identity.started.wrapping_add(777),
         command: "unrelated-job".to_owned(),
     };
-    let target_name = target_identity.command.clone();
+    let target_name = format!("{} ({target_pid})", target_identity.command);
 
     first.seed(move |engine| {
         register_job(
@@ -1177,7 +1177,7 @@ fn live_check_process_cleans_only_matching_scope_and_heavy_allowlist_enforced(
     assert_seen(
         cx,
         &[
-            "Allowed commands: echo",
+            "Allowed commands: echo ok",
             "echo ok: Hook: hook-note",
             &format!("{target_name}: Check"),
         ],

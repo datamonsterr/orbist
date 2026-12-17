@@ -162,9 +162,10 @@ impl Processes for HostProcesses {
 pub fn check_jobs(
     home: &mut Coordinator,
     scope: &str,
+    pid: u32,
     processes: &mut impl Processes,
 ) -> Result<Cleanup, ReplicaError> {
-    let cleanup = orbist_fleet::cleanup_jobs(&mut Journal(home), processes, scope)?;
+    let cleanup = orbist_fleet::cleanup_matching(&mut Journal(home), processes, scope, Some(pid))?;
     orbist_trace::event!(
         "jobs.check",
         "terminated": cleanup.terminated.len(),

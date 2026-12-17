@@ -379,33 +379,10 @@ fn save_heavy_status(home: &mut Coordinator, status: &HeavyStatus) -> Result<(),
     Ok(home.commit_with(None, &[change])?)
 }
 
-fn has_shell_chaining(command: &str) -> bool {
-    orbist_trace::skip!("Pure shell metacharacter check for allowlist prefix matching");
-    [";", "&&", "||", "|", "`", "$(", "\n", "\r"]
-        .iter()
-        .any(|token| command.contains(token))
-}
-
 #[must_use]
 pub fn allowlist_matches(allowlist: &[String], command: &str) -> bool {
-    orbist_trace::skip!("Pure command allowlist predicate; run_heavy records refusals");
-    let trimmed = command.trim();
-    if trimmed.is_empty() {
-        return false;
-    }
-    allowlist.iter().any(|entry| {
-        let entry = entry.trim();
-        if entry.is_empty() {
-            return false;
-        }
-        if trimmed == entry {
-            return true;
-        }
-        trimmed
-            .strip_prefix(entry)
-            .is_some_and(|rest| rest.starts_with(char::is_whitespace))
-            && !has_shell_chaining(trimmed)
-    })
+    orbist_trace::skip!("Exact command comparison before hooks or shell evaluation");
+    !command.trim().is_empty() && allowlist.iter().any(|entry| entry == command)
 }
 
 fn masked(scrubber: &Scrubber, text: &str) -> String {
@@ -508,9 +485,7 @@ pub fn run_heavy_command(
         );
         return Err(Refusal::OutOfScope.into());
     }
-    if execution::policy_revision(journal, "shell.run")? == 0 {
-        execution::permit(journal, "shell.run", Permission::Allow)?;
-    }
+    execution::permit(journal, "shell.run", Permission::Allow)?;
     let task_id = TaskId(task.to_owned());
     let record = command_record(home, &task_id)?;
     if !record.is_granted() && record.stopped.is_none() {
@@ -565,7 +540,7 @@ mod tests {
 
         let allowed = vec!["cargo test".to_owned(), "echo ok".to_owned()];
         assert!(allowlist_matches(&allowed, "cargo test"));
-        assert!(allowlist_matches(&allowed, "cargo test -p orbist-engine"));
+        assert!(!allowlist_matches(&allowed, "cargo test -p orbist-engine"));
         assert!(allowlist_matches(&allowed, "echo ok"));
         assert!(!allowlist_matches(&allowed, "cargo test; rm -rf /"));
         assert!(!allowlist_matches(&allowed, "cargo test && whoami"));

@@ -396,6 +396,7 @@ fn data_management_local_requests_roundtrip() -> serde_json::Result<()> {
             confirm_scopes: vec!["engine".into()],
         },
         LocalRequest::CheckProcess {
+            pid: 1,
             scope: "task-1".into(),
         },
         LocalRequest::SetHeavyConfig {

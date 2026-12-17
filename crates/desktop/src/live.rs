@@ -327,9 +327,14 @@ impl Home {
         }
     }
 
-    pub fn check_process_scope(&self, scope: &str) -> Result<orbist_fleet::Cleanup, String> {
+    pub fn check_process_scope(
+        &self,
+        scope: &str,
+        pid: u32,
+    ) -> Result<orbist_fleet::Cleanup, String> {
         orbist_trace::event!("desktop.check_process");
         match self.link.request(LocalRequest::CheckProcess {
+            pid,
             scope: scope.to_owned(),
         })? {
             orbist_protocol::LocalReply::Output(value) => {

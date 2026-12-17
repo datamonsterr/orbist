@@ -193,9 +193,10 @@ fn follow(home: &mut Coordinator, target: NavigationTarget, task: &str, notice: 
     work::follow(home, PRINCIPAL, &link).map_err(|refusal| format!("{refusal:?}"))
 }
 
-fn check_process(home: &mut Coordinator, scope: &str) -> Result<LocalReply, String> {
+fn check_process(home: &mut Coordinator, scope: &str, pid: u32) -> Result<LocalReply, String> {
     orbist_trace::skip!("Delegates to desktop::check_jobs which records cleanup outcomes");
-    let cleanup = desktop::check_jobs(home, scope, &mut desktop::HostProcesses).map_err(text)?;
+    let cleanup =
+        desktop::check_jobs(home, scope, pid, &mut desktop::HostProcesses).map_err(text)?;
     Ok(LocalReply::Output(
         serde_json::to_value(cleanup).map_err(text)?,
     ))
@@ -295,7 +296,9 @@ fn data_request(home: &mut Coordinator, data: &Path, request: &LocalRequest) -> 
                 |()| LocalReply::Done,
             ),
         ),
-        LocalRequest::CheckProcess { scope } => Some(data_reply(check_process(home, scope))),
+        LocalRequest::CheckProcess { scope, pid } => {
+            Some(data_reply(check_process(home, scope, *pid)))
+        }
         LocalRequest::RunHeavy {
             task,
             command,

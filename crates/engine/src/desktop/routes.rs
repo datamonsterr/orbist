@@ -55,7 +55,7 @@ pub fn route_details(home: &mut Coordinator, task: &str) -> Result<RouteDetails,
         .or_else(|| {
             decision
                 .as_ref()
-                .filter(|d| d.waiting_for_quota)
+                .filter(|d| d.waiting_for_quota && run.is_none())
                 .map(|_| "Waiting for quota")
         });
     let account = run

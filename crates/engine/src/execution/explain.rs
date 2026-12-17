@@ -4,7 +4,7 @@ use orbist_routing::routes::{self, Job, Kind, Level, Mode, Rotation, Route, Rule
 use orbist_system1::{Candidate, Tier};
 use serde::{Deserialize, Serialize};
 
-use super::{Allowance, allowance, routing::withdrawn};
+use super::{Allowance, quota, routing::withdrawn};
 use crate::journal;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -147,12 +147,15 @@ fn mode(name: &str) -> Mode {
 }
 
 fn certainty(journal: &impl Durable, account: &str) -> Result<(String, bool), ReplicaError> {
-    Ok(match allowance(journal, account)? {
-        Allowance::Unknown => ("unknown".to_owned(), true),
-        Allowance::Stale(_) => ("stale".to_owned(), true),
-        Allowance::Fresh(0) => ("exhausted".to_owned(), true),
-        Allowance::Fresh(left) => (format!("known:{left}"), false),
-    })
+    orbist_trace::skip!("Derives route certainty from the time-aware ledger");
+    Ok(
+        match quota::standing(journal, account, quota::wall_clock())?.allowance {
+            Allowance::Unknown => ("unknown".to_owned(), true),
+            Allowance::Stale(_) => ("stale".to_owned(), true),
+            Allowance::Fresh(0) => ("exhausted".to_owned(), true),
+            Allowance::Fresh(left) => (format!("known:{left}"), false),
+        },
+    )
 }
 
 fn route(option: &RouteOption) -> Route<'_> {

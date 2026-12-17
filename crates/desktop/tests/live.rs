@@ -627,6 +627,32 @@ fn a_late_read_cannot_undo_a_live_shortage(cx: &mut TestAppContext) {
             .expect("stale")
     });
     assert!(first.usage(7, 0).shortages.is_empty());
+    first.seed(|engine| {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_millis();
+        let reading = orbist_engine::execution::Reading {
+            window: 2,
+            remaining: 0,
+            limit: Some(100),
+            resets_at: None,
+            window_ms: None,
+            percentage: true,
+        };
+        orbist_engine::execution::apply_reading(
+            &mut desktop::Journal(engine),
+            "Claude-team",
+            Ok(Some(reading)),
+            u64::try_from(now).expect("clock"),
+        )
+        .expect("unknown reset");
+    });
+    common::show_settings(&shell, cx, SettingsTab::Usage);
+    assert_seen(
+        cx,
+        &["Resets: time unknown", "Remedy: Choose another account"],
+    );
 }
 
 #[cfg(unix)]

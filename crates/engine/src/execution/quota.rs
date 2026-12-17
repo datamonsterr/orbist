@@ -140,7 +140,8 @@ impl Stamp {
 
 const PRICED_TOKENS: u64 = 1_000_000;
 
-fn wall_clock() -> u64 {
+pub(super) fn wall_clock() -> u64 {
+    orbist_trace::skip!("Samples wall time for receipt and allowance freshness");
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .ok()
@@ -277,8 +278,9 @@ pub fn apply_reading(
             Ok(())
         }
         Ok(None) => {
-            if ledger.failed {
-                ledger.failed = false;
+            if ledger.sample.is_some() && ledger.fresh {
+                ledger.fresh = false;
+                ledger.failed = true;
                 store(journal, account, &ledger)?;
             }
             orbist_trace::event!("quota.unavailable", "account": masked);

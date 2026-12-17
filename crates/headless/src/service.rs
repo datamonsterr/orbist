@@ -52,7 +52,7 @@ pub(crate) enum Report {
         Option<Box<(execution::Operation, execution::System1Receipt)>>,
     ),
     SignIn,
-    Quota(Vec<QuotaResult>),
+    Quota(Instant, Vec<QuotaResult>),
 }
 
 struct Reporter {
@@ -329,7 +329,8 @@ impl Service {
         {
             return;
         }
-        self.quota_polled = Some(Instant::now());
+        let started = Instant::now();
+        self.quota_polled = Some(started);
         let targets = quota_targets(home);
         if targets.is_empty() {
             return;
@@ -349,7 +350,7 @@ impl Service {
                     (harness, account, outcome)
                 })
                 .collect();
-            drop(reports.send(Report::Quota(results)));
+            drop(reports.send(Report::Quota(started, results)));
         });
     }
 
@@ -455,9 +456,20 @@ impl Service {
                 return;
             }
             Report::SignIn => return,
-            Report::Quota(results) => {
+            Report::Quota(started, results) => {
                 self.quota_refreshing = false;
-                apply_quota_results(home, results, view::millis());
+                if self.quota_polled == Some(started) {
+                    let connected = quota_targets(home);
+                    let current = results
+                        .into_iter()
+                        .filter(|(harness, id, _)| {
+                            connected
+                                .iter()
+                                .any(|(known, name)| known == harness && id == name)
+                        })
+                        .collect();
+                    apply_quota_results(home, current, view::millis());
+                }
                 Ok(())
             }
             Report::Session(task, session) => {
@@ -1462,6 +1474,22 @@ done
         );
         let now = view::millis();
         let first = execution::standing(&desktop::Journal(&mut home), "codex-1", now).unwrap();
+        let old = service.quota_polled.unwrap() - Duration::from_secs(1);
+        service.take(
+            &mut home,
+            Report::Quota(
+                old,
+                vec![(
+                    execution::Harness::Codex,
+                    "codex-1".to_owned(),
+                    Err("late".into()),
+                )],
+            ),
+        );
+        assert_eq!(
+            execution::standing(&desktop::Journal(&mut home), "codex-1", now).unwrap(),
+            first
+        );
         assert_eq!(first.allowance, execution::Allowance::Fresh(60));
         assert_eq!(first.percent, Some(60));
         assert!(first.expected.is_some());

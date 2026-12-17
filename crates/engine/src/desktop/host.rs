@@ -194,6 +194,7 @@ impl Order {
 }
 
 pub(super) fn now() -> u64 {
+    orbist_trace::skip!("Reads wall time for quota and run projections");
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| since.as_secs())

@@ -1653,14 +1653,27 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       ["Computers", 10, Object.values(devices).map(device => device.name)],
       ["Phones", 2, phoneMode === "paired" ? ["iPhone", "Pixel"] : ["iPhone"]]
     ];
-    $("cloud-status").textContent = local ? "Local only" : cloud.primary + " · Last confirmed " + copy + (cloud.stalled ? " · Stalled" : "");
+    const networkMode = cloud.network || "Online";
+    const retention = cloud.retention || 10;
+    const excluded = new Set(cloud.excluded || []);
+    $("cloud-status").textContent = (local ? "Local only" : cloud.primary + " · Last confirmed " + copy + (cloud.stalled ? " · Stalled" : "")) + (networkMode === "Online" ? "" : " · " + networkMode);
     if (cloud.account) $("cloud-status").textContent += " · " + cloud.account + " · Mira";
     $("cloud-rows").innerHTML =
+      setting("shield", "Network mode",
+        networkMode === "Offline" ? "Strict offline mode. Zero outbound traffic." :
+        networkMode === "Privacy" ? "Orbist services and diagnostics are blocked." :
+        "All network features and Orbist services are enabled.",
+        `<select class="select" id="network-mode" aria-label="Network mode">${options(["Online", "Privacy", "Offline"], networkMode)}</select>`) +
       setting("pin", "Orbist account",
         cloud.account ? escape(cloud.account) + " · Mira" : "Optional for local work and self-hosting.",
         cloud.account ? '<button class="button" id="signout">Sign out</button>' : '<button class="button" id="signin">Sign in</button>') +
       setting("orbit", "Primary", local ? "Work stays on paired computers. No cloud recovery." : "Encrypted workspace sync · " + escape(cloud.primary),
         `<select class="select" id="primary" aria-label="Primary provider">${options(providers, cloud.primary)}</select>`) +
+      setting("sliders", "Sync policy",
+        `Keep last ${retention} verified copies` + (excluded.size ? ` · Excluded: ${[...excluded].join(", ")}` : " · All categories included"),
+        `<select class="select" id="retention" aria-label="Retention">${options(["1", "5", "10", "25"], String(retention))}</select>`) +
+      (cloud.stalled ? setting("alert", "Sync conflicts", "Resolve same-field choices before editing sync settings.",
+        '<button class="button" id="review-conflicts">Review conflicts</button>') : "") +
       (cloud.primary === "Orbist Managed" ? limits.map(([label, max, items], index) =>
         setting("devices", label + " · " + items.length + " / " + max,
           items.length >= max ? "Limit reached. Remove a device before pairing another." :
@@ -1684,6 +1697,24 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
           { label: `Orbist Managed · ${items.length} / ${max}` });
       };
     });
+    if ($("network-mode")) $("network-mode").onchange = event => {
+      cloud.network = event.target.value;
+      finishCloud("Network mode: " + cloud.network, "network-mode");
+    };
+    if ($("retention")) $("retention").onchange = event => {
+      cloud.retention = Number(event.target.value);
+      finishCloud("Retention: Keep " + cloud.retention, "retention");
+    };
+    if ($("review-conflicts")) $("review-conflicts").onclick = () => {
+      modal("Sync conflicts", `<div class="stack">
+        <p>Preferences · theme — Ours: "dusk" · Theirs: "dawn"</p>
+        <div class="row spread"><button class="button primary" id="resolve-conflict">Keep ours</button></div>
+      </div>`, { label: "Sync conflicts" });
+      $("resolve-conflict").onclick = () => {
+        cloud.stalled = false;
+        finishCloud("Conflict resolved", "cloud-rows");
+      };
+    };
     if ($("signout")) $("signout").onclick = () => {
       cloud.account = "";
       recordCloud("Signed out");

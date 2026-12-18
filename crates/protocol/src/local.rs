@@ -1,9 +1,10 @@
 use crate::cloud::{
     ApprovedPlan, ApprovedPrune, Change, CloudView, ConflictResolution, Decision, Destination,
     DeviceApproval, HealthView, HistoryPage, HistoryQuery, Id, IdentityView, InventoryEdit,
-    InventoryView, MaintenanceRequest, MovePlan, MoveStatus, PolicyChange, PowerChange, Preview,
-    RepoChoice, Resolution, RestoreRequest, RouteChange, ScanRequest, SessionView, SetupRequest,
-    SignInChoice, SyncConflicts, SyncState, UpgradeChoice,
+    InventoryView, KitExport, MaintenanceRequest, MovePlan, MoveStatus, NetworkMode, PolicyChange,
+    PowerChange, Preview, RepoChoice, Resolution, RestoreRequest, RouteChange, ScanRequest,
+    SessionView, SetupRequest, SignInChoice, SyncConflicts, SyncState, UnlockRequest,
+    UpgradeChoice,
 };
 use orbist_domain::projects::NavigationTarget;
 pub use orbist_system1::{Handle, HookEvent, HookResult, Overrides, Page, Scope, Snapshot};
@@ -84,6 +85,11 @@ pub enum LocalRequest {
     ResolveSync(Change<Resolution>),
     SyncConflicts(Id),
     ResolveConflicts(Change<ConflictResolution>),
+    SetNetworkMode(Change<NetworkMode>),
+    RequestKitExport(Id),
+    ExportAccountKit(Change<KitExport>),
+    RetireAccountKit(Change<bool>),
+    UnlockWorkspace(Change<UnlockRequest>),
     PreviewRestore(Change<RestoreRequest>),
     ConfirmRestore(Change<Id>),
     ScanMachine(Change<ScanRequest>),
@@ -453,6 +459,8 @@ pub enum LocalReply {
     Identity(IdentityView),
     Sync(SyncState),
     SyncConflicts(SyncConflicts),
+    KitRequest(Id),
+    AccountKit(String),
     RecoveryPreview(Preview),
     Restored(u64),
     Inventory(InventoryView),
@@ -757,6 +765,7 @@ impl LocalRequest {
     }
     #[must_use]
     pub fn is_cloud(&self) -> bool {
+        orbist_trace::skip!("Pure request classifier used for routing cloud operations");
         matches!(
             self,
             Self::CloudStatus(_)
@@ -774,6 +783,11 @@ impl LocalRequest {
                 | Self::ResolveSync(_)
                 | Self::SyncConflicts(_)
                 | Self::ResolveConflicts(_)
+                | Self::SetNetworkMode(_)
+                | Self::RequestKitExport(_)
+                | Self::ExportAccountKit(_)
+                | Self::RetireAccountKit(_)
+                | Self::UnlockWorkspace(_)
                 | Self::PreviewRestore(_)
                 | Self::ConfirmRestore(_)
                 | Self::ScanMachine(_)

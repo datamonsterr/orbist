@@ -645,3 +645,8 @@ _version: 1
 "Restart failed": "Falló el reinicio"
 "Version mismatch on {computer}. Update to {version} manually to resume work.": "Versiones distintas en {computer}. Actualiza manualmente a {version} para reanudar el trabajo."
 "Waiting for workers · {computer} needs to confirm {version}": "Esperando a los equipos · {computer} debe confirmar {version}"
+"Read earlier notes": "Leer notas anteriores"
+"Dismiss": "Descartar"
+"Restart Orbist": "Reiniciar Orbist"
+"on": "activado"
+"off": "desactivado"

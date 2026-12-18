@@ -1767,3 +1767,4 @@ _version: 1
 "Restart failed": "Restart failed"
 "Version mismatch on {computer}. Update to {version} manually to resume work.": "Version mismatch on {computer}. Update to {version} manually to resume work."
 "Waiting for workers · {computer} needs to confirm {version}": "Waiting for workers · {computer} needs to confirm {version}"
+"Read earlier notes": "Read earlier notes"

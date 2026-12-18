@@ -510,8 +510,8 @@ mod tests {
             channel: ReleaseChannel::Stable,
             highlights: vec![orbist_engine::execution::Change {
                 id: "history".into(),
-                title: "Update history".into(),
-                body: "Read earlier notes".into(),
+                title: tr!("Update history").into(),
+                body: tr!("Read earlier notes").into(),
                 docs_pages: vec!["docs/updates".into()],
             }],
             changes: 2,
@@ -528,17 +528,21 @@ mod tests {
         });
         cx.run_until_parked();
         cx.update(|window, cx| window.draw(cx).clear(cx));
+        let channel = tr!("Release channel");
         for label in [
-            "Release notes",
-            "Dismiss",
-            "Release channel: Stable",
-            "Release channel: Nightly",
-            "Install updates automatically, off",
-            "Check for updates",
-            "Open last release notes",
-            "Read docs/updates",
+            tr!("Release notes").to_owned(),
+            tr!("Dismiss").to_owned(),
+            format!("{channel}: {}", tr!("Stable")),
+            format!("{channel}: {}", tr!("Nightly")),
+            format!("{}, {}", tr!("Install updates automatically"), tr!("off")),
+            tr!("Check for updates").to_owned(),
+            tr!("Open last release notes").to_owned(),
+            tr!("Read {page}", page = "docs/updates"),
         ] {
-            assert!(cx.debug_bounds(label).is_some(), "missing {label}");
+            assert!(
+                cx.debug_bounds(crate::locale::intern(&label)).is_some(),
+                "{label}"
+            );
         }
         for failure in [Failure::Verification, Failure::Restart, Failure::RolledBack] {
             cx.update(|window, cx| {

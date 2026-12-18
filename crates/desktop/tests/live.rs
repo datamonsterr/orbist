@@ -2035,10 +2035,19 @@ esac
             live.settle();
             let board = live.intelligence();
             assert!(!format!("{board:?}").contains("planted-login-token"));
-            if board.accounts.iter().any(|a| a.provider == name) {
+            if board.accounts.iter().any(|a| a.provider == name)
+                && board.starting.is_none()
+                && board.sign_ins.iter().any(|login| {
+                    login.provider.eq_ignore_ascii_case(name)
+                        && login.state == orbist_protocol::AccountSignInState::SignedIn
+                })
+            {
                 break;
             }
-            assert!(std::time::Instant::now() < deadline, "login timed out");
+            assert!(
+                std::time::Instant::now() < deadline,
+                "{name} login timed out"
+            );
             std::thread::yield_now();
         }
         common::show_settings(&shell, cx, SettingsTab::Intelligence);

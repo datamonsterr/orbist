@@ -246,6 +246,10 @@ impl Service {
         batch: Batch,
         cloud: cloud::Runtime,
     ) -> Result<(Self, mpsc::UnboundedReceiver<Report>), ReplicaError> {
+        orbist_engine::execution::DeviceVault::new(&data)
+            .protect_output()
+            .map_err(|_| ReplicaError::Unconfirmed)?;
+        desktop::load_policy(home, &data)?;
         let term = home.authority_generation();
         let (reports, received) = mpsc::unbounded_channel();
         #[cfg(target_os = "linux")]
@@ -1140,7 +1144,15 @@ impl Service {
                 update,
                 answer,
             } => done(desktop::record_decision(home, &card, &update, &answer)),
-            LocalRequest::Approve { approval, allow } => self.approve(home, &approval, allow),
+            LocalRequest::Approve {
+                approval,
+                allow,
+                lifetime,
+            } => self.approve(home, &approval, allow, lifetime),
+            LocalRequest::ReadPermissions => desktop::permissions(home)
+                .and_then(|view| Ok(serde_json::to_value(view)?))
+                .map_or_else(|e| refused(&e), LocalReply::Output),
+            LocalRequest::RevokeAlways { id } => done(desktop::revoke_grant(home, &id)),
             LocalRequest::RestoreCheckpoint { task, at } => done(desktop::restore_checkpoint(
                 home, &self.data, &task, at, false,
             )),
@@ -1153,7 +1165,12 @@ impl Service {
                 &task,
                 &effect,
             )),
-            LocalRequest::ApproveAlways { approval } => self.approve_always(home, &approval),
+            LocalRequest::ApproveAlways { approval } => self.approve(
+                home,
+                &approval,
+                true,
+                orbist_protocol::local::ApprovalLifetime::AlwaysV1,
+            ),
             LocalRequest::PinNote { note } => done(desktop::pin_note(home, &note)),
             LocalRequest::UnpinNote { id } => done(desktop::unpin_note(home, &id)),
             LocalRequest::Retry { task } => retry(home, &task),
@@ -1390,7 +1407,13 @@ impl Service {
         }
     }
 
-    fn approve(&mut self, home: &mut Coordinator, id: &str, allow: bool) -> LocalReply {
+    fn approve(
+        &mut self,
+        home: &mut Coordinator,
+        id: &str,
+        allow: bool,
+        lifetime: orbist_protocol::local::ApprovalLifetime,
+    ) -> LocalReply {
         orbist_trace::event!("approval.local_decision", "approval_id": id, "allow": allow);
         let found = desktop::pending_approvals(home)
             .map(|pending| pending.into_iter().find(|approval| approval.id == id));
@@ -1404,44 +1427,21 @@ impl Service {
             Err(Refusal::Revoked) => false,
             Err(error) => return refused(&error),
         };
+        if allow
+            && lifetime == orbist_protocol::local::ApprovalLifetime::AlwaysV1
+            && !approval.current(home)
+        {
+            return refused(&"Command revision or scope changed. Review the new request.");
+        }
         match self.waiting.remove(id) {
-            Some(waiters) => done(desktop::decide_approval(home, &approval, allow).map(
-                |allowed| {
+            Some(waiters) => done(
+                desktop::decide(home, &approval, allow, lifetime, false).map(|allowed| {
                     for waiter in waiters {
                         waiter(allowed && self.may_publish(home));
                     }
-                },
-            )),
-            None => done(desktop::decide_waiting(home, &approval, allow).map(drop)),
-        }
-    }
-
-    fn approve_always(&mut self, home: &mut Coordinator, id: &str) -> LocalReply {
-        orbist_trace::event!("approval.local_always", "approval_id": id);
-        let found = desktop::pending_approvals(home)
-            .map(|pending| pending.into_iter().find(|approval| approval.id == id));
-        let approval = match found {
-            Ok(Some(approval)) => approval,
-            Ok(None) => return refused(&"nothing waits on this approval"),
-            Err(error) => return refused(&error),
-        };
-        let allow = match home.check_caller(&approval.task) {
-            Ok(()) => true,
-            Err(Refusal::Revoked) => false,
-            Err(error) => return refused(&error),
-        };
-        if !allow {
-            return self.approve(home, id, false);
-        }
-        match self.waiting.remove(id) {
-            Some(waiters) => done(desktop::decide_approval_always(home, &approval).map(
-                |allowed| {
-                    for waiter in waiters {
-                        waiter(allowed && self.may_publish(home));
-                    }
-                },
-            )),
-            None => done(desktop::decide_approval_always(home, &approval).map(drop)),
+                }),
+            ),
+            None => done(desktop::decide(home, &approval, allow, lifetime, true).map(drop)),
         }
     }
 }
@@ -1867,7 +1867,7 @@ pub(crate) mod tests {
 
     #[test]
     fn media_provider_roundtrip_records_usage_and_refuses_after_withdrawal() {
-        use std::io::{Read, Write};
+        use std::io::{BufRead, BufReader, Read, Write};
         use std::net::TcpListener;
 
         let folder = tempfile::tempdir().unwrap();
@@ -1877,15 +1877,27 @@ pub(crate) mod tests {
         let secret = "sk-headless-media-9";
         let server = std::thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
-            let mut buf = [0_u8; 4096];
-            let mut read = 0;
-            while !buf[..read].windows(4).any(|part| part == b"\r\n\r\n") {
-                let count = stream.read(&mut buf[read..]).unwrap();
-                assert!(count > 0, "request ended before its headers");
-                read += count;
+            let mut reader = BufReader::new((&mut stream).take(4096));
+            let mut headers = String::new();
+            while !headers.ends_with("\r\n\r\n") {
+                assert!(reader.read_line(&mut headers).unwrap() > 0);
             }
-            let req = String::from_utf8_lossy(&buf[..read]);
-            assert!(req.contains(&format!("Bearer {secret}")));
+            assert!(headers.contains(&format!("Bearer {secret}")));
+            let length = headers
+                .lines()
+                .filter_map(|line| line.split_once(':'))
+                .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
+                .expect("media request content length")
+                .1
+                .trim()
+                .parse::<usize>()
+                .unwrap();
+            assert!(length <= 4096);
+            let mut payload = vec![0; length];
+            reader.read_exact(&mut payload).unwrap();
+            let request: Value = serde_json::from_slice(&payload).unwrap();
+            assert_eq!(request["effect"], "search-effect-1");
+            assert_eq!(request["prompt"], "orbist");
             let body = format!("{{\"answer\":\"found {secret}\"}}");
             let reply = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",

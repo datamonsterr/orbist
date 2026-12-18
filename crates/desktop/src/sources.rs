@@ -563,6 +563,13 @@ pub struct SecretBoard {
 }
 
 pub trait SecretSource {
+    fn permissions(&self) -> orbist_protocol::local::PermissionView {
+        orbist_trace::skip!("Offline settings have no service grants");
+        orbist_protocol::local::PermissionView::default()
+    }
+    fn revoke_always(&self, _id: &str) {
+        orbist_trace::skip!("Offline settings have no service grants");
+    }
     fn secrets(&self) -> SecretBoard;
     fn end_access(&self, name: &str);
     fn add_secret(&self, name: &str, value: &str) -> Result<(), String>;

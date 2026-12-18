@@ -383,6 +383,8 @@ fn allowed(role: Role, request: &LocalRequest) -> bool {
         | LocalRequest::AllowDesktop { .. }
         | LocalRequest::ForgetDesktop { .. }
         | LocalRequest::MachinePolicy { .. }
+        | LocalRequest::SetRunLimits { .. }
+        | LocalRequest::ContextUsage
         | LocalRequest::SetRoutingMode { .. }
         | LocalRequest::SetProviderMode { .. }
         | LocalRequest::DecideRoute { .. }
@@ -3564,6 +3566,11 @@ fn remote_roles_cannot_refresh_quota_or_access_local_routing() {
             name: "project".into(),
             arguments: serde_json::json!({"action":"create"}),
         },
+        LocalRequest::SetRunLimits {
+            task: None,
+            limits: serde_json::json!({}),
+        },
+        LocalRequest::ContextUsage,
         LocalRequest::SetRoutingMode {
             mode: "Active".into(),
         },

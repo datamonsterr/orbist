@@ -294,6 +294,19 @@ fn settings_reply(result: Result<(), orbist_fleet::ReplicaError>) -> LocalReply 
 fn data_request(home: &mut Coordinator, request: &LocalRequest) -> Option<LocalReply> {
     orbist_trace::skip!("Dispatches local data requests to traced handlers");
     match request {
+        LocalRequest::SetRunLimits { task, limits } => Some(match decode(limits.clone()) {
+            Ok(policy) => settings_reply(execution::limits::configure(
+                &mut Journal(home),
+                task.as_deref(),
+                &policy,
+            )),
+            Err(reason) => LocalReply::Refused { reason },
+        }),
+        LocalRequest::ContextUsage => Some(data_reply(
+            execution::limits::usage(&Journal(home))
+                .map(|lines| LocalReply::Output(json!(lines)))
+                .map_err(text),
+        )),
         LocalRequest::SetRoutingMode { mode } => {
             if !matches!(mode.as_str(), "Active" | "Preview" | "Upstream") {
                 return Some(LocalReply::Refused {

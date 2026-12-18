@@ -146,6 +146,9 @@ pub fn route_details(home: &mut Coordinator, task: &str) -> Result<RouteDetails,
         "Availability weighting".into(),
         weighting(&journal, task)?.into(),
     ));
+    if let Some(summary) = execution::limits::cache_summary(&journal, task, host::now())? {
+        details.push(("Prompt cache".into(), summary));
+    }
     Ok(details)
 }
 

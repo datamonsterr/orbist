@@ -111,6 +111,7 @@ pub enum Intent {
     EndConnection(String),
     ProviderMode(String, bool),
     RoutingMode(usize),
+    RunLimits(Box<orbist_engine::execution::limits::Limits>),
     Menu(String),
     Model(ModelSlot, String),
     Reasoning(ModelSlot, usize),
@@ -544,6 +545,7 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         }
         Intent::SignIn(op) => state.settings_error = sources.account_sign_in(op.clone()).err(),
         Intent::Account(id, change) => sources.change_account(id, *change),
+        Intent::RunLimits(limits) => state.settings_error = sources.set_limits(limits).err(),
         Intent::RoutingMode(..)
         | Intent::Model(..)
         | Intent::Reasoning(..)

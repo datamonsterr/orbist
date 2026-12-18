@@ -11,9 +11,20 @@ use crate::{
 fn recovery_cards(
     home: &mut Coordinator,
     task: &TaskId,
+    run: Option<&Run>,
     add: &mut impl FnMut(CardKind, &str, String),
 ) -> Result<(), ReplicaError> {
     orbist_trace::skip!("Read-only projection of held operations and restore results");
+    if let Some(reason) = run
+        .filter(|r| r.state == RunState::Working && r.detail.starts_with("Approaching run limit"))
+        .map(|r| r.detail.clone())
+        .or(crate::journal::get(
+            home,
+            &format!("limit-notice/{}", task.0),
+        )?)
+    {
+        add(CardKind::Attention, "run-limit", reason);
+    }
     if let Some(result) = super::restore::notice(home, &task.0)? {
         match result {
             super::restore::Restore::CheckoutBusy { at, runs } => add(
@@ -99,7 +110,7 @@ pub fn task_cards(
         });
     };
 
-    recovery_cards(home, task, &mut add)?;
+    recovery_cards(home, task, run, &mut add)?;
     let journal = Journal(home);
     let reason = execution::held_reason(&journal, &task.0)?;
     if reason.as_deref() == Some("spent") {
@@ -157,6 +168,9 @@ pub fn task_cards(
         } else if run.detail == "Account exhausted. No eligible sibling." {
             add(CardKind::Attention, "exhausted", run.detail.clone());
         }
+    }
+    if let Some(reason) = work::command_record(home, task)?.notice {
+        add(CardKind::Attention, "command-limit", reason);
     }
     if let Ok(head) = work::mergeable(home, task) {
         add(CardKind::Merge, "merge", format!("Ready to merge {head}"));

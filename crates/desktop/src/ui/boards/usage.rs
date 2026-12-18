@@ -634,6 +634,7 @@ fn shortage(shortage: &Shortage) -> AnyElement {
 }
 
 pub fn view(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
+    orbist_trace::skip!("Display daily usage without recording task data");
     let view = state.usage;
     let board = shell.sources().usage(state.period, view.work);
     let mut body = vec![controls(shell, state, &board, cx)];
@@ -645,6 +646,16 @@ pub fn view(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head,
         ));
     }
     body.push(section(tr!("Daily usage"), chart(&board, view)));
+    if !board.context_days.is_empty() {
+        body.push(section(
+            tr!("Prompt cache and context"),
+            divided(board.context_days.iter().map(|line| {
+                row(line.clone())
+                    .child(mono(line.clone(), 12.0))
+                    .into_any_element()
+            })),
+        ));
+    }
     body.push(section(tr!("Where it went"), went(&board)));
     body.extend(models(&board, view, cx));
     body.push(section(tr!("Recent tasks"), recent(&board, view, cx)));

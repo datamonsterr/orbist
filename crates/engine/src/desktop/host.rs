@@ -24,7 +24,7 @@ use crate::{
 };
 
 pub(super) const RUNS: &str = "desktop/run/";
-const MAX_RUNS: usize = 4;
+use execution::limits::{self, Observation};
 const CONTINUE: &str =
     "Continue the task where you stopped. Do not repeat work that is already done.";
 const NATIVE: [(Harness, &str); 3] = [
@@ -142,6 +142,7 @@ impl Setup<'_> {
 }
 
 pub struct Order {
+    limits: limits::Limits,
     pub task: String,
     harness: Harness,
     launch: NativeLaunch,
@@ -282,6 +283,7 @@ fn queue_changes(
     Ok(vec![
         journal::put(format!("{RUNS}{task}"), &Run::waiting(task))?,
         restart,
+        journal::delete(format!("retry-limit/{task}")),
     ])
 }
 
@@ -472,6 +474,11 @@ fn hold_recovery(
 fn release(home: &mut Coordinator, setup: Setup<'_>, task: &str) -> Result<(), ReplicaError> {
     orbist_trace::event!("pool.released", "task": task);
     commit(home, &[execution::release_pool(task)])?;
+    finish_agent(home, setup, task)
+}
+
+fn finish_agent(home: &mut Coordinator, setup: Setup<'_>, task: &str) -> Result<(), ReplicaError> {
+    orbist_trace::skip!("Pool or limit settlement records why the login was released");
     match execution::finish_agent(&mut Journal(home), &setup.logins(), task) {
         Err(AgentError::Journal(error)) => Err(error),
         _ => Ok(()),
@@ -647,7 +654,20 @@ pub fn scrubbed(text: &str) -> String {
 pub fn prepare_runs(home: &mut Coordinator, setup: Setup<'_>) -> Result<Vec<Order>, ReplicaError> {
     super::fleet::reconcile(home, home.now().0)?;
     let mut waiting = Vec::new();
+    let mut retries = Vec::new();
     for run in journal::list::<Run>(home, RUNS)? {
+        if run.state == RunState::Failed
+            && journal::get::<bool>(home, &format!("retry-limit/{}", run.task))? == Some(true)
+        {
+            if home.check_caller(&run.task).is_ok()
+                && execution::pending_effects(&Journal(home), &run.task)?.is_empty()
+            {
+                let source = checkpoints::restart_source(home, &run)?;
+                requeue(&mut Journal(home), &run.task, source, None)?;
+                retries.push(Run::waiting(&run.task));
+            }
+            continue;
+        }
         if !matches!(run.state, RunState::Waiting | RunState::WaitingOnUser) {
             continue;
         }
@@ -663,6 +683,7 @@ pub fn prepare_runs(home: &mut Coordinator, setup: Setup<'_>) -> Result<Vec<Orde
             Err(_) => return Err(ReplicaError::Unreplicated),
         }
     }
+    waiting.extend(retries);
     if waiting.is_empty() {
         return Ok(Vec::new());
     }
@@ -1048,6 +1069,17 @@ fn launch_login(
                 .map_or(mode, |pin| pin.strip_suffix(":failover").unwrap_or(pin))
         });
     let mut chosen = chosen.to_owned();
+    if chosen == "Auto"
+        && execution::route_job(&Journal(home), task)?.is_none()
+        && let Some(cache) = limits::cache(&Journal(home), task)?
+        && cache.warm(&limits::policy(&Journal(home), task)?, now())
+        && execution::agent_session(&Journal(home), task)?
+            .is_some_and(|s| s.account == cache.account && s.confirmed.as_ref() == Some(&s.session))
+        && execution::in_scope(&Journal(home), &cache.account, task)?
+        && execution::available(&Journal(home), &cache.account, &cache.provider, now())?
+    {
+        chosen = cache.account;
+    }
     if let Ok(login) = execution::resolve_mode(&Journal(home), &chosen)
         && !execution::available(&Journal(home), &login.account, &login.provider, now())?
     {
@@ -1150,6 +1182,38 @@ fn apply_route_model(
     Ok(model)
 }
 
+fn local_slot(home: &mut Coordinator, busy: usize) -> Result<bool, ReplicaError> {
+    orbist_trace::skip!("Read available agent slots before admitting a local run");
+    let machine = home.identity().node_key.0.clone();
+    let capacity = execution::capacity(&Journal(home), &machine)?;
+    let slots = capacity.agent_slots(u32::try_from(busy).unwrap_or(u32::MAX));
+    Ok(slots.active < slots.capacity)
+}
+
+fn launch_limits(
+    home: &mut Coordinator,
+    run: &Run,
+    resuming: bool,
+    started: u64,
+) -> Result<limits::Limits, ReplicaError> {
+    orbist_trace::skip!("Cold starts are recorded in the usage ledger");
+    let limits = limits::policy(&Journal(home), &run.task)?;
+    if resuming
+        && let Some(cache) = limits::cache(&Journal(home), &run.task)?
+        && !cache.warm(&limits, started)
+    {
+        limits::observe(
+            &mut Journal(home),
+            &run.task,
+            &run.account,
+            &run.provider,
+            started,
+            &Observation::Cold(cache.input),
+        )?;
+    }
+    Ok(limits)
+}
+
 fn prepare(
     home: &mut Coordinator,
     setup: Setup<'_>,
@@ -1158,7 +1222,7 @@ fn prepare(
 ) -> Result<Option<Order>, ReplicaError> {
     orbist_trace::event!("run.prepared", "task": run.task);
     let busy = local_busy(home)?;
-    if busy.len() >= MAX_RUNS {
+    if !local_slot(home, busy.len())? {
         return Ok(None);
     }
     let Some(task) = task_of(home, &run.task)? else {
@@ -1230,6 +1294,7 @@ fn prepare(
             started,
         },
     )?;
+    let limits = launch_limits(home, &run, resume.is_some(), started)?;
     let working = Run {
         state: RunState::Working,
         started,
@@ -1237,6 +1302,7 @@ fn prepare(
     };
     save_started(home, &working, messages)?;
     Ok(Some(Order {
+        limits,
         task: task.id.0,
         harness,
         launch: native,
@@ -1278,6 +1344,7 @@ pub fn drive_checked(
             order.stop_switch(),
             check,
         )?;
+        process.monitor(order.limits.clone(), client);
         let opening = Opening {
             resume: order.resume.as_deref(),
             instructions: order.instructions.as_deref(),
@@ -1425,23 +1492,88 @@ fn settle_failed(
     reason: &DriveError,
 ) -> Result<(), ReplicaError> {
     orbist_trace::skip!(
-        "The caller's run outcome is recorded by refuse, save and forget_approvals"
+        "The caller's run outcome is recorded by suspend, refuse and forget_approvals"
     );
-    work::expire_session(&mut Journal(home), &TaskId(task.to_owned()))?;
     if matches!(reason, DriveError::Suspended) {
-        save(
-            home,
-            &Run {
-                state: RunState::WaitingOnUser,
-                detail: reason.to_string(),
-                ..run
-            },
-        )?;
-    } else {
-        forget_session(home, task)?;
-        refuse(home, run, &reason.to_string())?;
+        return suspend(home, run, reason.to_string());
     }
+    forget_session(home, task)?;
+    work::expire_session(&mut Journal(home), &TaskId(task.to_owned()))?;
+    refuse(home, run, &reason.to_string())?;
     super::approvals::forget_approvals(home, task)
+}
+
+pub fn observation(
+    home: &mut Coordinator,
+    task: &str,
+    event: &Observation,
+) -> Result<(), ReplicaError> {
+    orbist_trace::skip!("Forward driver events to context ledger or live card");
+    let Some(mut run) = run_of(home, task)?.filter(|r| r.state == RunState::Working) else {
+        return Ok(());
+    };
+    if let Observation::Warning(reason) = event {
+        run.detail = reason.map_or_else(String::new, |reason| {
+            format!("Approaching run limit: {reason}")
+        });
+        return save(home, &run);
+    }
+    limits::observe(
+        &mut Journal(home),
+        task,
+        &run.account,
+        &run.provider,
+        now(),
+        event,
+    )
+}
+
+fn interrupt(
+    home: &mut Coordinator,
+    setup: Setup<'_>,
+    mut run: Run,
+    reason: String,
+    timeout: bool,
+) -> Result<(), ReplicaError> {
+    let task = run.task.clone();
+    orbist_trace::event!("run.limit","task":task,"timeout":timeout);
+    let mut changes = vec![execution::release_pool(&task)];
+    if let Some(mut held) = execution::routed(&Journal(home), &task)? {
+        held.released = true;
+        changes.push(journal::put(format!("reservation/{task}"), &held)?);
+    }
+    run.detail = reason;
+    run.ended = now();
+    run.state = RunState::Failed;
+    let mut retry = false;
+    if timeout {
+        let state = recovery_state(home, &task)?;
+        if !execution::unreconciled(&Journal(home), &task)?
+            && execution::pending_effects(&Journal(home), &task)?.is_empty()
+            && let Ok(attempt) = execution::recovery_change(&Journal(home), &task, state)?
+        {
+            changes.push(attempt);
+            retry = true;
+        } else {
+            run.detail
+                .push_str(". Automatic recovery held. Review before retrying.");
+        }
+    }
+    changes.push(journal::put(format!("{RUNS}{task}"), &run)?);
+    changes.push(journal::put(format!("retry-limit/{task}"), &retry)?);
+    changes.push(journal::put(format!("limit-notice/{task}"), &run.detail)?);
+    commit(home, &changes)?;
+    finish_agent(home, setup, &task)?;
+    super::approvals::forget_approvals(home, &task)
+}
+
+fn suspend(home: &mut Coordinator, mut run: Run, detail: String) -> Result<(), ReplicaError> {
+    orbist_trace::event!("run.suspended","task":run.task);
+    work::expire_session(&mut Journal(home), &TaskId(run.task.clone()))?;
+    run.state = RunState::WaitingOnUser;
+    run.detail = detail;
+    save(home, &run)?;
+    super::approvals::forget_approvals(home, &run.task)
 }
 
 pub fn settle_run(
@@ -1453,6 +1585,12 @@ pub fn settle_run(
     let Some(run) = run_of(home, task)? else {
         return Ok(());
     };
+    if let Err(DriveError::Io(error)) = &outcome {
+        let timeout = error.kind() == std::io::ErrorKind::TimedOut;
+        if timeout || error.to_string().starts_with("Context ceiling reached") {
+            return interrupt(home, setup, run, error.to_string(), timeout);
+        }
+    }
     if let Err(DriveError::CutOff(signal)) = &outcome {
         if run.state != RunState::Working
             || execution::assignment(&Journal(home), task)?
@@ -1510,6 +1648,7 @@ pub fn settle_run(
     let mut changes = vec![
         super::records::turn_change(home, task, &observed)?,
         journal::delete(super::fleet::pending_prompt(task)),
+        journal::delete(format!("limit-notice/{task}")),
         journal::put(format!("{RUNS}{task}"), &done)?,
     ];
     changes.extend(execution::finish_change(&Journal(home), task)?);

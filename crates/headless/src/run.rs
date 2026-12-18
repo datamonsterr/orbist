@@ -1504,7 +1504,7 @@ impl WorkerHealth {
         }
     }
 
-    async fn poll(&mut self, device: &mut Device) {
+    async fn poll(&mut self, device: &mut Device, worker: Option<&Worker>) {
         orbist_trace::skip!(
             "Polls host pressure asynchronously without blocking worker heartbeats or failover"
         );
@@ -1518,6 +1518,9 @@ impl WorkerHealth {
             if let Some(reading) = handle.await.ok().flatten() {
                 self.sequence = self.sequence.saturating_add(1);
                 let ts_ms = now().0;
+                if let Some(worker) = worker {
+                    worker.trace_health(reading.free_mib);
+                }
                 device.set_health(orbist_protocol::HealthReport {
                     boot: self.boot,
                     sequence: self.sequence,
@@ -1591,7 +1594,7 @@ async fn work<T: Transport>(
     let mut login = None;
     let mut health = WorkerHealth::new();
     loop {
-        health.poll(&mut device).await;
+        health.poll(&mut device, worker.as_ref()).await;
         let synced = match worker.as_mut() {
             Some(worker) => {
                 let poll = worker.poll(&mut device, now().0)?;

@@ -308,7 +308,7 @@ pub(crate) fn placement(
     Ok(())
 }
 
-pub(crate) fn read_history(
+pub fn read_history(
     home: &orbist_fleet::Coordinator,
     node: &NodeKey,
     now: u64,

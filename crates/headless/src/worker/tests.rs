@@ -1828,3 +1828,32 @@ fn vault_value_is_removed_from_worker_output_and_report() -> TestResult {
     vault.remove("worker-canary")?;
     Ok(())
 }
+
+#[test]
+fn verified_diagnostics_controls_worker_health_trace() -> TestResult {
+    use orbist_protocol::control::{SettingKey, SettingValue};
+    orbist_trace::skip!("Check emitted worker events without logging host data");
+    let temp = tempfile::tempdir()?;
+    let data = temp.path();
+    let mut fleet = TestFleet::new(data)?;
+    let node = TestFleet::worker_node();
+    let mut worker = Worker::open(&data.join("worker"), &Programs::none(), &node)?;
+    for (base, value, expected) in [
+        (0, SettingValue::Quiet, false),
+        (1, SettingValue::Normal, true),
+    ] {
+        let edit = fleet
+            .coordinator
+            .edit_device(&node, SettingKey::Diagnostics, value, base)?;
+        desktop::install_revision(data, edit.desired, &edit.values)?;
+        worker.load_device_cap(data)?;
+        let mut events = orbist_trace::subscribe();
+        worker.trace_health(123456789);
+        let mut found = false;
+        while let Ok(event) = events.try_recv() {
+            found |= event["event"] == "worker.health" && event["fields"]["free_mib"] == 123456789;
+        }
+        assert_eq!(found, expected);
+    }
+    Ok(())
+}

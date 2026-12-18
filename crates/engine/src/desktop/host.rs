@@ -1362,7 +1362,23 @@ fn task_login(home: &mut Coordinator, task: &work::Task) -> Result<String, Repli
             mode = format!("Pinned:{}", default.sign_in.identity);
         }
     }
+    if mode == "Auto"
+        && let Some(reference) = preferred_pi(home)?
+    {
+        mode = format!("Pinned:{reference}");
+    }
     Ok(mode)
+}
+
+fn preferred_pi(home: &Coordinator) -> Result<Option<String>, ReplicaError> {
+    use orbist_protocol::control::SettingKey;
+    orbist_trace::skip!("Only a verified provider preference can select a local vault account");
+    let settings = home.device_settings(&home.identity().node_key)?;
+    Ok(settings
+        .installed
+        .get(&SettingKey::Reference)
+        .and_then(|value| value.pi_provider())
+        .map(execution::pi_reference))
 }
 
 fn local_slot(home: &Coordinator, busy: usize) -> Result<bool, ReplicaError> {
@@ -2017,5 +2033,39 @@ fn publish_living_spec_outcome(
             }
         }
     }
+    Ok(())
+}
+
+#[test]
+fn verified_reference_selects_the_pi_login_for_auto_tasks() -> Result<(), Box<dyn std::error::Error>>
+{
+    use orbist_protocol::{
+        NodeKey, PeerIdentity, TailnetId,
+        control::{SettingKey, SettingValue},
+    };
+    orbist_trace::skip!("Exercise revision verification and the actual task login decision");
+    let folder = tempfile::tempdir()?;
+    let store = orbist_store::Store::open(&folder.path().join("home.redb"))?;
+    let node = NodeKey("desk".into());
+    let identity = PeerIdentity {
+        node_key: node.clone(),
+        tailnet_id: TailnetId("network".into()),
+        device_name: "desk".into(),
+    };
+    let mut home = Coordinator::restore(identity, ([100, 64, 0, 1], 4100).into(), store)?;
+    let task = work::Task {
+        id: TaskId("test".into()),
+        target: NavigationTarget::Global,
+        input: String::new(),
+        workspace: "default".into(),
+    };
+    let edit = home.edit_device(&node, SettingKey::Reference, SettingValue::Kimi, 0)?;
+    assert_eq!(task_login(&mut home, &task)?, "Auto");
+    super::install_revision(folder.path(), edit.desired, &edit.values)?;
+    home.settle_local_settings(edit.desired, None)?;
+    assert_eq!(
+        task_login(&mut home, &task)?,
+        format!("Pinned:{}", execution::pi_reference("Kimi Code"))
+    );
     Ok(())
 }

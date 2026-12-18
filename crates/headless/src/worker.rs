@@ -104,6 +104,7 @@ pub(crate) struct Worker {
     updates_rx: Receiver<RunUpdate>,
     last_now_ms: u64,
     max_concurrent: u32,
+    quiet_health: bool,
     handoff: HandoffResolver,
     transfer_reply: Option<Transfer>,
     launch_time: fn() -> io::Result<u64>,
@@ -167,6 +168,7 @@ impl Worker {
             updates_tx,
             updates_rx,
             last_now_ms: 0,
+            quiet_health: false,
             max_concurrent: orbist_protocol::control::DEFAULT_WORKER_SLOTS,
             handoff: crate::transfer::imported,
             transfer_reply: None,
@@ -232,10 +234,19 @@ impl Worker {
         .map_err(io::Error::other)
     }
 
+    pub(crate) fn trace_health(&self, free_mib: u64) {
+        if !self.quiet_health {
+            orbist_trace::event!("worker.health", "free_mib": free_mib);
+        }
+    }
+
     pub(crate) fn load_device_cap(&mut self, data: &Path) -> io::Result<()> {
         orbist_trace::skip!("Worker advertises only the verified slot cap");
         let settings =
             orbist_engine::desktop::applied_device_settings(data).map_err(io::Error::other)?;
+        self.quiet_health = settings
+            .iter()
+            .any(|row| row.name == "device.Diagnostics" && row.value == "Quiet");
         self.max_concurrent = match settings
             .iter()
             .find(|row| row.name == "device.Cap")

@@ -20,12 +20,23 @@ fn now() -> u64 {
     crate::view::millis() / 1000
 }
 
+fn trace_readings(home: &Coordinator, node: &NodeKey) -> bool {
+    use orbist_protocol::control::{SettingKey, SettingValue};
+    orbist_trace::skip!("Health admission always runs even when diagnostic logging is quiet");
+    orbist_trace::enabled()
+        && home.device_settings(node).is_ok_and(|settings| {
+            settings.installed.get(&SettingKey::Diagnostics) != Some(&SettingValue::Quiet)
+        })
+}
+
 pub(in crate::service) fn ingest_remote(
     home: &mut Coordinator,
     node: &NodeKey,
     report: &HealthReport,
 ) -> Result<()> {
-    orbist_trace::event!("machine.remote_health", "node": node.0.clone(), "free_mib": report.free_mib);
+    if trace_readings(home, node) {
+        orbist_trace::event!("machine.remote_health", "node": node.0.clone(), "free_mib": report.free_mib);
+    }
     let grants: Vec<_> = orbist_engine::desktop::members(home)
         .map_err(|_| UNKNOWN)?
         .into_iter()
@@ -256,7 +267,7 @@ pub(super) fn ingest(
         .last()
         .filter(|last| last.sample.boot == boot)
         .map_or(1, |last| last.sample.sequence.saturating_add(1));
-    if orbist_trace::enabled() {
+    if trace_readings(home, &local) {
         trace_health(source, reading, cores);
     }
     let sample = health::Sample {

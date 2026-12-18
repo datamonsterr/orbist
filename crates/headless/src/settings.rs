@@ -12,6 +12,7 @@ use orbist_fleet::{Coordinator, MoveStatus};
 use orbist_protocol::{
     AccountAction, DEVICE_CONTROL, DeviceControl, KnowledgeKind, LocalReply, LocalRequest, NodeKey,
     ProjectEdit, RuleEdit,
+    control::{SettingKey, SettingValue},
 };
 use orbist_store::{Confirmation, Scope};
 use serde::de::DeserializeOwned;
@@ -577,7 +578,7 @@ fn device_request(
     orbist_trace::skip!("Carries setting and heavy payloads; the service records the operation");
     Some(match request {
         LocalRequest::DeviceConfig { device } => {
-            output(target(home, device.clone()).and_then(|node| config_view(home, &node)))
+            output(target(home, device.clone()).and_then(|node| config_view(home, data, &node)))
         }
         LocalRequest::SetDeviceSetting {
             device,
@@ -585,6 +586,16 @@ fn device_request(
             value,
             base_revision,
         } => output(target(home, device.clone()).and_then(|node| {
+            if (*key == SettingKey::Routing && node == home.identity().node_key)
+                || (*key == SettingKey::Reference
+                    && *value != SettingValue::Automatic
+                    && !references(home, data, &node)?[format!("{value:?}")]
+                        .as_bool()
+                        .unwrap_or(false))
+            {
+                orbist_trace::event!("device.setting_refused");
+                return Err("unsupported setting".into());
+            }
             let config = home.edit_device(&node, *key, *value, *base_revision)?;
             if node == home.identity().node_key {
                 let result = desktop::install_revision(data, config.desired, &config.values);
@@ -592,7 +603,7 @@ fn device_request(
                     .map_err(text)?;
                 result?;
             }
-            config_view(home, &node)
+            config_view(home, data, &node)
         })),
         LocalRequest::DeviceSignIn { device } => {
             output(target(home, Some(device.clone())).and_then(|node| {
@@ -612,8 +623,12 @@ fn device_request(
                 }
                 home.order_control(&node, DeviceControl::SignInCodex)
                     .map_err(text)?;
-                config_view(home, &node)
+                config_view(home, data, &node)
             }))
+        }
+        LocalRequest::ApplySetting { name, .. } if name.starts_with("device.") => {
+            orbist_trace::event!("device.setting_refused");
+            output(Err("unsupported setting".into()))
         }
         LocalRequest::ApplySetting {
             name,
@@ -1834,7 +1849,38 @@ fn target(home: &Coordinator, device: Option<NodeKey>) -> Result<NodeKey, String
     Ok(node)
 }
 
-fn config_view(home: &Coordinator, node: &NodeKey) -> Result<Value, String> {
+fn references(home: &Coordinator, data: &Path, node: &NodeKey) -> Result<Value, String> {
+    use execution::Vault;
+    orbist_trace::skip!("Expose availability only for built-in login and vault references");
+    let mut result = json!({});
+    if node == &home.identity().node_key {
+        let secrets = desktop::secrets(home).map_err(text)?;
+        let vault = execution::DeviceVault::new(data);
+        for value in SettingKey::Reference.choices() {
+            if let Some(provider) = value.pi_provider() {
+                let name = execution::pi_reference(provider);
+                let present = secrets.iter().any(|entry| {
+                    entry.protected && entry.name == name && entry.use_note == provider
+                }) && vault.contains(&name).unwrap_or(false);
+                result[format!("{value:?}")] = json!(present);
+            }
+        }
+    } else {
+        let profiles = home
+            .worker_profiles()
+            .find(|(worker, ..)| *worker == node)
+            .map_or(&[][..], |(_, profiles, ..)| profiles);
+        for value in SettingKey::Reference.choices() {
+            if let Some(name) = value.reference() {
+                result[format!("{value:?}")] =
+                    json!(profiles.iter().any(|profile| profile.account == name));
+            }
+        }
+    }
+    Ok(result)
+}
+
+fn config_view(home: &Coordinator, data: &Path, node: &NodeKey) -> Result<Value, String> {
     orbist_trace::skip!("Read-only effective device configuration");
     let config = home.device_settings(node).map_err(text)?;
     let mut resolved = serde_json::Map::new();
@@ -1859,7 +1905,11 @@ fn config_view(home: &Coordinator, node: &NodeKey) -> Result<Value, String> {
             orbist_fleet::ControlState::Done => "Signed in",
             orbist_fleet::ControlState::Failed(_) => "Failed",
         });
+    let history = orbist_engine::health::read_history(home, node, crate::view::millis() / 1000)
+        .map_err(text)?;
+    let free_mib = history.samples.last().map(|r| r.sample.pressure.free_mib);
+    let references = references(home, data, node)?;
     Ok(
-        json!({"target":node,"settings":resolved,"revision":config,"last_contact_ms":last,"sign_in":sign_in}),
+        json!({"target":node,"references":references,"free_mib":free_mib,"settings":resolved,"revision":config,"last_contact_ms":last,"sign_in":sign_in}),
     )
 }

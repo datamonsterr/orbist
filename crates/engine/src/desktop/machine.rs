@@ -436,7 +436,7 @@ pub fn device_layers(
     let config = home.device_settings(node)?;
     let resolved = device_resolution(home, node, &config)?;
     let preset = resolved.capacity.preset;
-    let rows = [
+    let mut rows = vec![
         (
             "Preset",
             format!("{preset:?}"),
@@ -450,6 +450,37 @@ pub fn device_layers(
             Some(resolved.ceiling.to_string()),
         ),
     ];
+    for (key, label) in [
+        (SettingKey::Mcp, "Mcp"),
+        (SettingKey::Permission, "Permission"),
+        (SettingKey::Reference, "Reference"),
+        (SettingKey::Diagnostics, "Diagnostics"),
+    ] {
+        let installed = config.installed.get(&key);
+        let value = installed.copied().unwrap_or(key.choices()[0]);
+        rows.push((
+            label,
+            format!("{value:?}"),
+            if installed.is_some() {
+                "Device"
+            } else {
+                "Default"
+            },
+            None,
+        ));
+    }
+    if node != &home.identity().node_key {
+        let participation = fleet::participation(home, node)?;
+        let mode = fleet::routing_mode(participation, &config);
+        let limit = (participation != orbist_protocol::fleet::Participation::Automatic)
+            .then(|| format!("{participation:?}"));
+        let source = if limit.is_none() && config.installed.contains_key(&SettingKey::Routing) {
+            "Device"
+        } else {
+            "Participation"
+        };
+        rows.push(("Routing", format!("{mode:?}"), source, limit));
+    }
     Ok(rows
         .into_iter()
         .map(|(key, value, source, policy_limit)| {

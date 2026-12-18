@@ -4177,6 +4177,26 @@ fn settings_reads_require_work_and_frames_cannot_forward_secrets_or_targets()
         Role::Witness,
         Role::Coordinator,
     ] {
+        for key in [
+            SettingKey::Routing,
+            SettingKey::Permission,
+            SettingKey::Mcp,
+            SettingKey::Diagnostics,
+            SettingKey::Reference,
+        ] {
+            for value in key.choices().iter().copied().chain([SettingValue::Two]) {
+                let frame = LocalRequest::SetDeviceSetting {
+                    device: None,
+                    key,
+                    value,
+                    base_revision: 0,
+                };
+                assert_eq!(
+                    allowed(role, &frame),
+                    role.access() == Access::Work && value != SettingValue::Two
+                );
+            }
+        }
         for frame in [&request, &edit] {
             assert_eq!(allowed(role, frame), role.access() == Access::Work);
             assert_eq!(

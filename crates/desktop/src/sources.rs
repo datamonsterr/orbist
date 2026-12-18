@@ -1,6 +1,5 @@
 use crate::card::Fact;
 use crate::flows::{Build, Configuration, Enrollment, Placement, Project, Voice, Workload};
-use crate::locale::LOCALES;
 
 pub const THEMES: [&str; 6] = [
     "Dark",
@@ -39,7 +38,6 @@ pub const APP_FONTS: [&str; 2] = ["Space Grotesk", "System"];
 pub const READING_FONTS: [&str; 3] = ["Same as the app font", "Source Serif", "System"];
 pub const CODE_FONTS: [&str; 3] = ["JetBrains Mono", "Fira Code", "System mono"];
 pub const STYLES: [&str; 3] = ["Orbist", "Deep field", "Rain"];
-pub const LANGUAGES: [&str; 2] = [LOCALES[0].0, LOCALES[1].0];
 
 pub trait AppearanceSource {
     fn appearance(&self) -> Appearance;

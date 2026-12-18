@@ -19,7 +19,7 @@
   <a href="./docs/development.md">Develop</a>
 </p>
 
-> **Early access.** Nightly desktop and headless builds for macOS, Linux and Windows are on [GitHub Releases](https://github.com/orbister/orbist/releases) and [the site](https://orbister.github.io/orbist/). Builds are unsigned for now; App Store / Google Play listings are pending.
+> **Early access.** The first stable release, [v0.1.0](https://github.com/orbister/orbist/releases/tag/v0.1.0), and daily nightlies ship desktop and headless builds for macOS, Linux and Windows. See [the site](https://orbister.github.io/orbist/). Builds are unsigned for now; App Store / Google Play listings are pending.
 
 ## Table of Contents
 
@@ -92,13 +92,13 @@ Built binaries live in `target/debug/orbist` (desktop + `--headless`) and `targe
 
 ### Install a release
 
-The Linux, WSL and Windows installers ask for a channel, stable or nightly. Pass `--channel nightly` (`-Channel nightly` on Windows) to skip the question. They verify SHA-256 checksums and minisign signatures; review [`install.sh`](./packaging/install/install.sh) or [`install.ps1`](./packaging/install/install.ps1) first if you prefer.
+The Linux, WSL and Windows installers ask for a channel and default to stable. Pass `--channel stable` or `--channel nightly` (`-Channel` on Windows) to skip the question. They verify SHA-256 checksums and minisign signatures; review [`install.sh`](./packaging/install/install.sh) or [`install.ps1`](./packaging/install/install.ps1) first if you prefer.
 
 | Target | Command |
 | --- | --- |
 | macOS (desktop) | `brew install --cask orbister/tap/orbist` |
 | Linux / WSL (desktop) | `curl -fsSL https://orbister.github.io/orbist/install.sh \| sh` |
-| Linux / WSL (headless) | `curl -fsSL https://orbister.github.io/orbist/install.sh \| sh -s -- --channel nightly --headless --yes` |
+| Linux / WSL (headless) | `curl -fsSL https://orbister.github.io/orbist/install.sh \| sh -s -- --headless --yes` |
 | Windows (PowerShell 5.1+) | `irm https://orbister.github.io/orbist/install.ps1 \| iex` |
 
 Packages are on [GitHub Releases](https://github.com/orbister/orbist/releases): `.deb` (`sudo apt install ./orbist-*.deb`), `.dmg` for macOS and a per-user `.exe` installer for Windows. Builds are unsigned for now: on macOS right-click Orbist and choose Open; Windows SmartScreen may warn. The desktop checks for updates every six hours and offers them from a banner; pick Stable or Nightly in Settings.

@@ -151,3 +151,54 @@ fn released_slot_reopens_pairing(cx: &mut TestAppContext) {
     assert_seen(cx, &["Computers · 3 / 10", "Phones · 1 / 2"]);
     assert!(!seen(cx, "Phone limit reached"));
 }
+
+#[gpui::test]
+fn selected_provider_explains_setup_before_sign_in(cx: &mut TestAppContext) {
+    use orbist_protocol::cloud::{ProviderKind, ProviderSetup};
+    let workspace = FixtureWorkspace::sample();
+    workspace.set_cloud_setup(
+        vec![],
+        vec![
+            ProviderSetup {
+                kind: ProviderKind::OrbistManaged,
+                missing: vec!["endpoint".into(), "session".into()],
+                problem: None,
+            },
+            ProviderSetup {
+                kind: ProviderKind::Cloudflare,
+                missing: vec!["scopes".into()],
+                problem: None,
+            },
+            ProviderSetup {
+                kind: ProviderKind::Docker,
+                missing: vec![],
+                problem: Some(Reason::Invalid),
+            },
+        ],
+    );
+    let (_, cx) = open_settings(cx, workspace, SettingsTab::PersonalCloud);
+    click(cx, "Primary: Orbist Managed");
+    let managed = "Add endpoint, session to personal-cloud/managed/ in the coordinator state directory. Restart Orbist.";
+    assert_seen(
+        cx,
+        &[
+            managed,
+            "Setup steps",
+            "This build has no GitHub or Google sign-in app.",
+        ],
+    );
+    click(cx, "Primary: Cloudflare");
+    assert!(!seen(cx, managed));
+    assert_seen(
+        cx,
+        &[
+            "Add scopes to personal-cloud/cloudflare/ in the coordinator state directory. Restart Orbist.",
+            "SQLite Durable Objects require \"SqliteObject\" in scopes and an empty sqlite-object file.",
+            "Setup steps",
+        ],
+    );
+    assert!(!seen(cx, "Enable encrypted sync"));
+    click(cx, "Primary: Docker");
+    assert_seen(cx, &["Invalid settings", "Setup steps"]);
+    assert!(!seen(cx, "Review destination"));
+}

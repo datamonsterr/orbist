@@ -1,4 +1,6 @@
-use super::super::common::{control, icon, keycap, mono, size_of};
+use super::super::common::{
+    control, disabled_sign_in, icon, keycap, mono, setup_steps, sign_in_note, size_of,
+};
 use super::{
     Head, Shell, act, card, divided, field, label, link, outline, row, section, segmented, switch,
     titled,
@@ -643,17 +645,27 @@ fn account(view: &CloudView, state: &State, cx: &mut Context<Shell>) -> AnyEleme
             cx,
         ));
     } else if state.account {
-        line = line
-            .child(action(
-                tr!("Continue with GitHub"),
-                Action::SignIn(SignInChoice::GitHub),
-                cx,
-            ))
-            .child(action(
-                tr!("Continue with Google"),
-                Action::SignIn(SignInChoice::Google),
-                cx,
-            ));
+        for (name, choice) in [
+            (tr!("Continue with GitHub"), SignInChoice::GitHub),
+            (tr!("Continue with Google"), SignInChoice::Google),
+        ] {
+            line = line.child(if crate::cloud::sign_in_enabled(view, &choice) {
+                action(name, Action::SignIn(choice), cx)
+            } else {
+                disabled_sign_in(name)
+                    .text_size(size_of(12.5))
+                    .into_any_element()
+            });
+        }
+        if let Some(note) = sign_in_note(view) {
+            line = line
+                .child(
+                    control("signin-note", Role::Label, note)
+                        .text_size(size_of(13.0))
+                        .child(note),
+                )
+                .child(setup_steps("sign-in-setup", title, cx));
+        }
     } else {
         line = line.child(action(tr!("Sign in"), Action::Account, cx));
     }
@@ -680,6 +692,31 @@ fn storage(shell: &Shell, view: &CloudView, cx: &mut Context<Shell>) -> AnyEleme
         rows.push(text(tr!(
             "Work stays on paired computers. No cloud recovery."
         )));
+    } else if let Some(setup) = view.provider_setup.iter().find(|setup| setup.kind == kind) {
+        let note = if let Some(problem) = setup.problem {
+            reason(problem)
+        } else {
+            let path = match kind {
+                ProviderKind::OrbistManaged => "personal-cloud/managed/",
+                ProviderKind::Cloudflare => "personal-cloud/cloudflare/",
+                ProviderKind::Docker => "personal-cloud/docker/",
+                ProviderKind::Local => unreachable!(),
+            };
+            tr!(
+                "Add {files} to {path} in the coordinator state directory. Restart Orbist.",
+                files = setup.missing.join(", "),
+                path = path
+            )
+        };
+        rows.push(text(note));
+        if kind == ProviderKind::Cloudflare && setup.problem.is_none() {
+            rows.push(text(tr!("SQLite Durable Objects require \"SqliteObject\" in scopes and an empty sqlite-object file.")));
+        }
+        rows.push(
+            row(provider(kind))
+                .child(setup_steps("provider-setup", provider(kind), cx))
+                .into_any_element(),
+        );
     } else if state.selected.is_some() && state.plan.is_none() && !state.account {
         if kind == ProviderKind::Cloudflare {
             rows.push(text(tr!("Authorize Workers Scripts Edit and D1 Edit in the Cloudflare vault. Select SQLite Durable Objects with sqlite-object. Restart to connect.")));

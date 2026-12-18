@@ -225,8 +225,12 @@ mod tests {
             vault: DeviceVault::new(path),
             builtin: Vec::new(),
         };
-        let client = configured(path, None, registration(Some("id"), Some("built"), Some("override")))
-            .ok_or_else(|| io::Error::other("no client"))?;
+        let client = configured(
+            path,
+            None,
+            registration(Some("id"), Some("built"), Some("override")),
+        )
+        .ok_or_else(|| io::Error::other("no client"))?;
         assert!(!client.available(Issuer::Google));
         assert!(store(path, "google", Some("bad\nvalue".into())).is_err());
         store(path, "google", Some("test-value".into()))?;

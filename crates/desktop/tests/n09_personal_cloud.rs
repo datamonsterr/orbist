@@ -161,7 +161,7 @@ fn selected_provider_explains_setup_before_sign_in(cx: &mut TestAppContext) {
         vec![
             ProviderSetup {
                 kind: ProviderKind::OrbistManaged,
-                missing: vec!["endpoint".into(), "session".into()],
+                missing: vec!["token".into(), "endpoint".into()],
                 problem: None,
             },
             ProviderSetup {
@@ -178,7 +178,7 @@ fn selected_provider_explains_setup_before_sign_in(cx: &mut TestAppContext) {
     );
     let (_, cx) = open_settings(cx, workspace, SettingsTab::PersonalCloud);
     click(cx, "Primary: Orbist Managed");
-    let managed = "Add endpoint, session to personal-cloud/managed/ in the coordinator state directory. Restart Orbist.";
+    let managed = "Add token, endpoint to personal-cloud/managed/ in the coordinator state directory. Restart Orbist.";
     assert_seen(
         cx,
         &[
@@ -200,5 +200,23 @@ fn selected_provider_explains_setup_before_sign_in(cx: &mut TestAppContext) {
     assert!(!seen(cx, "Enable encrypted sync"));
     click(cx, "Primary: Docker");
     assert_seen(cx, &["Invalid settings", "Setup steps"]);
+    assert!(!seen(cx, "Review destination"));
+}
+
+#[gpui::test]
+fn installed_files_pending_restart(cx: &mut TestAppContext) {
+    use orbist_protocol::cloud::{ProviderKind, ProviderSetup};
+    let workspace = FixtureWorkspace::sample();
+    workspace.set_cloud_setup(
+        vec![],
+        vec![ProviderSetup {
+            kind: ProviderKind::Docker,
+            missing: vec![],
+            problem: None,
+        }],
+    );
+    let (_, cx) = open_settings(cx, workspace, SettingsTab::PersonalCloud);
+    click(cx, "Primary: Docker");
+    assert_seen(cx, &["Restart Orbist", "Setup steps"]);
     assert!(!seen(cx, "Review destination"));
 }

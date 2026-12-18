@@ -1609,3 +1609,35 @@ fn strict_offline_and_privacy_modes_block_expected_network_paths() {
     assert_eq!(service2.network_gate().mode(), NetworkMode::Offline);
     drop(service2);
 }
+
+#[test]
+fn setup_is_local_and_never_saved_with_cloud_settings() {
+    let folder = tempfile::tempdir().unwrap();
+    let (mut home, mut service) = open_with(folder.path(), Runtime::default());
+    let mut saved = current(&service);
+    saved.revision = 1;
+    saved.sign_in = Some(vec![Issuer::Google]);
+    saved.provider_setup = vec![orbist_protocol::cloud::ProviderSetup {
+        kind: ProviderKind::Docker,
+        missing: vec!["port".into()],
+        problem: None,
+    }];
+    home.commit_with(None, &[put(STATE.into(), 1, &saved).unwrap()])
+        .unwrap();
+    let view = service.cloud.read(&mut home).unwrap();
+    assert_eq!(view.sign_in, Some(vec![]));
+    assert!(view.provider_setup.is_empty());
+    let skip = LocalRequest::SignIn(Change::new(&view, SignInChoice::Skip)).keyed("skip".into());
+    assert!(matches!(
+        call(&mut home, &mut service, skip),
+        Reply::Identity(_)
+    ));
+    let state = home
+        .records(Scope::Engine)
+        .unwrap()
+        .into_iter()
+        .find(|r| r.key == STATE)
+        .unwrap();
+    assert!(state.value.get("sign_in").is_none());
+    assert!(state.value.get("provider_setup").is_none());
+}

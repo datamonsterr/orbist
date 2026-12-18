@@ -695,6 +695,8 @@ fn storage(shell: &Shell, view: &CloudView, cx: &mut Context<Shell>) -> AnyEleme
     } else if let Some(setup) = view.provider_setup.iter().find(|setup| setup.kind == kind) {
         let note = if let Some(problem) = setup.problem {
             reason(problem)
+        } else if setup.missing.is_empty() {
+            tr!("Restart Orbist").to_owned()
         } else {
             let path = match kind {
                 ProviderKind::OrbistManaged => "personal-cloud/managed/",
@@ -709,7 +711,7 @@ fn storage(shell: &Shell, view: &CloudView, cx: &mut Context<Shell>) -> AnyEleme
             )
         };
         rows.push(text(note));
-        if kind == ProviderKind::Cloudflare && setup.problem.is_none() {
+        if kind == ProviderKind::Cloudflare {
             rows.push(text(tr!("SQLite Durable Objects require \"SqliteObject\" in scopes and an empty sqlite-object file.")));
         }
         rows.push(

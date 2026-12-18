@@ -305,7 +305,8 @@ impl OidcClient for HttpOidc {
     }
     fn available(&self, issuer: Issuer) -> bool {
         orbist_trace::skip!("Check the current client secret without recording it");
-        self.provider(issuer).is_ok_and(|p| self.secrets.secret(&p.secret).is_ok())
+        self.provider(issuer)
+            .is_ok_and(|p| self.secrets.secret(&p.secret).is_ok())
     }
     fn authenticate(&self, issuer: Issuer, nonce: &[u8; 32]) -> Result<Claims, Reason> {
         orbist_trace::skip!("OAuth exchanges contain authentication codes and tokens");

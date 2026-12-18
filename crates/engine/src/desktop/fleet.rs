@@ -565,6 +565,17 @@ fn worker_policy_blocker(
     )
 }
 
+fn no_worker_message(best: Option<(Blocker, &str)>, pinned: bool) -> String {
+    orbist_trace::skip!("Pure hold message; hold records the placement refusal");
+    match best {
+        Some((_, reason)) => format!("No eligible worker. {reason}"),
+        None if pinned => {
+            "No eligible worker. The worker has not reported its settings yet.".to_owned()
+        }
+        None => VAGUE_NO_WORKER.to_owned(),
+    }
+}
+
 pub(super) fn place(
     home: &mut Coordinator,
     run: &Run,
@@ -651,14 +662,7 @@ pub(super) fn place(
         }
     }
     let Some(node) = rank_worker(&workers, &choices) else {
-        let message = match best_blocker {
-            Some((_, reason)) => format!("No eligible worker. {reason}"),
-            None if pin.is_some() => {
-                "No eligible worker. The worker has not reported its settings yet.".to_owned()
-            }
-            None => VAGUE_NO_WORKER.to_owned(),
-        };
-        return hold(home, run, &message);
+        return hold(home, run, &no_worker_message(best_blocker, pin.is_some()));
     };
     let attempt = next_attempt(home, &task.id).ok_or(ReplicaError::Contested)?;
     let profile = choices[node.0.as_str()];

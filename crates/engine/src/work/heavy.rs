@@ -154,7 +154,7 @@ impl Hook for ShellHooks<'_> {
         let ran = LocalShell {
             directory: self.directory,
         }
-        .run(command);
+        .run(command, super::tools::CommandLimits::default());
         if ran.succeeded {
             Ok(())
         } else {
@@ -182,7 +182,7 @@ impl Hook for ShellHooks<'_> {
         let ran = LocalShell {
             directory: self.directory,
         }
-        .run(command);
+        .run(command, super::tools::CommandLimits::default());
         if ran.succeeded {
             Ok(())
         } else {

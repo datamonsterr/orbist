@@ -64,7 +64,7 @@ async fn sleeper(plan: &Path) -> TestResult {
         let marker = view_marker(&seen.borrow_and_update())
             .unwrap_or_default()
             .to_owned();
-        println!("view {marker}");
+        orbist_trace::out!("view {marker}");
     }
 }
 

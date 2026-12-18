@@ -68,7 +68,7 @@ fn advertise(address: SocketAddr, secret: [u8; 16]) -> io::Result<()> {
         }
         output.push('\n');
     }
-    println!("{output}{command}");
+    orbist_trace::out!("{output}{command}");
     Ok(())
 }
 
@@ -153,7 +153,7 @@ impl Request {
                 timeout(EXCHANGE, self.channel.send(bytes)).await,
                 Ok(Ok(()))
             ) {
-                eprintln!("LAN pairing interrupted; use the latest code");
+                orbist_trace::err!("LAN pairing interrupted; use the latest code");
             }
         });
         Ok(())

@@ -682,7 +682,7 @@ impl Worker {
         );
         let message = message.into();
         if self.last_logged_error.as_deref() != Some(message.as_str()) {
-            eprintln!("{message}");
+            orbist_trace::err!("{message}");
             self.last_logged_error = Some(message);
             self.logs += 1;
         }
@@ -972,7 +972,7 @@ impl Worker {
                 return Ok(FlushOutcome::Done { sent });
             }
             if let Some(error) = error {
-                eprintln!("The Orbist service refused a request: {error}");
+                orbist_trace::err!("The Orbist service refused a request: {error}");
                 let mut mirror = held(&self.mirror);
                 mirror.failures.push(Failure {
                     error,

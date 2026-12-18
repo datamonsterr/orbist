@@ -210,7 +210,7 @@ impl Embedded {
             )) && let Err(unsent) = failed.send(Err(error))
                 && let Err(error) = unsent.0
             {
-                eprintln!("embedded service: {error}");
+                orbist_trace::err!("embedded service: {error}");
             }
         });
         let door = match started.recv() {

@@ -520,7 +520,7 @@ impl Runtime {
     pub(super) fn sample_health(&self, home: &mut Coordinator, running_agents: usize) {
         if let Err(reason) = machine::ingest(home, self.host().as_ref(), running_agents) {
             orbist_trace::event!("machine.health_error");
-            eprintln!("Cannot record device health. {reason}");
+            orbist_trace::err!("Cannot record device health. {reason}");
         }
     }
 
@@ -528,7 +528,7 @@ impl Runtime {
         orbist_trace::skip!("Ingests remote health reports and settles maintenance controls");
         for (node, report) in home.take_health_reports() {
             if let Err(reason) = machine::ingest_remote(home, &node, &report) {
-                eprintln!("Cannot record remote health for {}: {reason}", node.0);
+                orbist_trace::err!("Cannot record remote health for {}: {reason}", node.0);
             }
         }
         let workers: Vec<_> = home
@@ -538,7 +538,7 @@ impl Runtime {
             .collect();
         for node in workers {
             if let Err(reason) = machine::settle_remote_maintenance(home, &node) {
-                eprintln!("Cannot settle remote maintenance for {}: {reason}", node.0);
+                orbist_trace::err!("Cannot settle remote maintenance for {}: {reason}", node.0);
             }
             if let Some(status) = home.status(&node, home.now())
                 && status.liveness == orbist_fleet::Liveness::Online

@@ -1146,6 +1146,7 @@ async fn scoped_conversation_paging_ties_and_bad_project_fail_closed() -> anyhow
                 &orbist_engine::desktop::Turn {
                     message: "checked garden".to_owned(),
                     tokens: 10,
+                    duration_ms: 0,
                     calls: Vec::new(),
                 },
             )
@@ -1888,6 +1889,7 @@ async fn multiline_text_and_literal_marker_with_photos_preserved_and_paths_hidde
                 &orbist_engine::desktop::Turn {
                     message: "checked".into(),
                     tokens: 0,
+                    duration_ms: 0,
                     calls: vec![],
                 },
             )
@@ -2308,4 +2310,110 @@ fn re_elected_home_publishes_only_through_a_service_started_for_its_new_term() {
         view(&mut next, &mut rebuilt),
         LocalReply::Refused { .. }
     ));
+}
+
+#[test]
+fn phone_diagnostic_rechecks_enrollment_after_restart() {
+    use super::{Phone, diagnostics, remove, save, serve};
+    use orbist_engine::execution::disclosure::UsageLog;
+    use orbist_protocol::PhoneDiagnostic;
+
+    let make_phone = |pin: &str, grant: &str, name: &str, system: PhoneSystem| Phone {
+        pin: pin.to_owned(),
+        grant: grant.to_owned(),
+        name: name.to_owned(),
+        system,
+        node: None,
+        push: None,
+    };
+    let make_event = |name: &str, device: &str, level: Option<&str>, at: u64| PhoneDiagnostic {
+        name: name.to_owned(),
+        device: device.to_owned(),
+        level: level.map(str::to_owned),
+        version: "0.1.0".to_owned(),
+        at,
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let phone_a = make_phone("phone-enrolled", "grant-a", "iPhone", PhoneSystem::Ios);
+    let phone_b = make_phone("phone-revoked", "grant-b", "Pixel", PhoneSystem::Android);
+
+    {
+        let (mut home, mut service) = crate::service::tests::open(dir.path());
+        save(&mut home, &phone_a).unwrap();
+        save(&mut home, &phone_b).unwrap();
+
+        let reply_a = serve(
+            &mut home,
+            &mut service,
+            &phone_a.pin,
+            PhoneRequest::Diagnostic {
+                event: make_event("ios_launch", "iphone", None, 1_700_000_000_000),
+            },
+        );
+        assert_eq!(reply_a, PhoneReply::Done);
+
+        let reply_b = serve(
+            &mut home,
+            &mut service,
+            &phone_b.pin,
+            PhoneRequest::Diagnostic {
+                event: make_event(
+                    "ios_scene_level",
+                    "android_phone",
+                    Some("full"),
+                    1_700_000_000_100,
+                ),
+            },
+        );
+        assert_eq!(reply_b, PhoneReply::Done);
+
+        remove(&mut home, &phone_b.pin).unwrap();
+
+        let refused = serve(
+            &mut home,
+            &mut service,
+            &phone_b.pin,
+            PhoneRequest::Diagnostic {
+                event: make_event("ios_opened", "android_phone", None, 1_700_000_000_200),
+            },
+        );
+        assert!(matches!(
+            refused,
+            PhoneReply::Refused {
+                code: PhoneRefusal::Unpaired,
+                ..
+            }
+        ));
+    }
+
+    let log = dir.path().join("diagnostics.jsonl");
+    {
+        let (home, _service) = crate::service::tests::open(dir.path());
+        assert_eq!(diagnostics::list(&home).unwrap().len(), 2);
+        assert!(!log.exists());
+    }
+
+    UsageLog::set_reporting(dir.path(), true).unwrap();
+    std::fs::create_dir(&log).unwrap();
+    let (mut home, mut service) = crate::service::tests::open(dir.path());
+    assert_eq!(diagnostics::list(&home).unwrap().len(), 2);
+    std::fs::remove_dir(&log).unwrap();
+    service.advance(&mut home);
+    let queued = diagnostics::list(&home).unwrap();
+    assert_eq!(queued.len(), 1);
+    assert_eq!(queued[0].1.pin, phone_b.pin);
+
+    save(
+        &mut home,
+        &make_phone(&phone_b.pin, "new-grant", "Pixel", PhoneSystem::Android),
+    )
+    .unwrap();
+    service.advance(&mut home);
+    assert_eq!(diagnostics::list(&home).unwrap().len(), 1);
+    let sent = std::fs::read_to_string(log).unwrap();
+    assert_eq!(sent.lines().count(), 1);
+    assert!(sent.contains("iphone"));
+    assert!(!sent.contains("android_phone"));
+    assert!(!sent.contains("grant-a"));
 }

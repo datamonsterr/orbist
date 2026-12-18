@@ -396,6 +396,14 @@ pub enum LocalRequest {
         confirmed: bool,
     },
     ExportHistory,
+    StartFreeze {
+        threshold_ms: u64,
+        limit: usize,
+    },
+    StopFreeze,
+    ExportCorpus {
+        path: String,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -465,6 +473,8 @@ pub enum LocalReply {
     Output(Value),
     Refused { reason: String },
     Records { records: Vec<Value> },
+    FreezeStopped { stalls: Vec<u64>, dropped: usize },
+    CorpusExported { path: String, events: usize },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

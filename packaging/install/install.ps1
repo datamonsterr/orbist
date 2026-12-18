@@ -25,11 +25,21 @@ Usage: install.ps1 [-Channel stable|nightly] [-Version vX.Y.Z] [-Headless]
 -TrustedHome reconciles the selected profile and authorizes coding tool installs
 unless -NoInstallTools is set or dependencies are declined interactively.
 Installs DIR\bin\orbist.exe under %LOCALAPPDATA%\Orbist by default.
+Asks for a channel unless -Channel, -Version or -Yes is given. The default is stable.
 Nightly also accepts stable releases. Pin a tag with -Version. -Yes skips confirmation.
 Use a mirror base URL
 or set ORBIST_MANIFEST_URL to a trusted manifest.
 '@
     return
+}
+$channelGiven = $PSBoundParameters -and $PSBoundParameters.ContainsKey('Channel')
+if (!$channelGiven -and !$Yes -and !$DryRun -and !$Version -and !$env:ORBIST_MANIFEST_URL) {
+    Write-Output 'Choose a channel:' '  1) stable   regular releases' '  2) nightly  newest builds'
+    $Channel = switch (Read-Host 'Channel [1]') {
+        { $_ -in '', '1', 'stable' } { 'stable'; break }
+        { $_ -in '2', 'nightly' } { 'nightly'; break }
+        default { throw 'Expected 1, 2, stable or nightly' }
+    }
 }
 $Channel = $Channel.ToLowerInvariant()
 if ($Channel -eq 'alpha') { $Channel = 'nightly' }
@@ -96,7 +106,7 @@ $stage = $null
 $protocol = [Net.ServicePointManager]::SecurityProtocol
 try {
     [Net.ServicePointManager]::SecurityProtocol = $protocol -bor [Net.SecurityProtocolType]::Tls12
-    try { Get-ReleaseFile $manifest $json } catch { throw "Manifest unavailable. $guidance $_" }
+    try { Get-ReleaseFile $manifest $json } catch { throw "Manifest unavailable for the $Channel channel. If no stable release exists yet, choose nightly. $guidance $_" }
     Confirm-Signature $manifest $json
     $data = Get-Content -LiteralPath $json -Raw -Encoding UTF8 | ConvertFrom-Json
     $pattern = $stable

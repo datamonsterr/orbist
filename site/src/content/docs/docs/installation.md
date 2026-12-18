@@ -31,7 +31,7 @@ Run `target/debug/orbist` after building. Linux builds need the desktop librarie
 
 ## Installers
 
-Nightly prereleases are published; the first stable release is pending. Until then add `--channel nightly` (`-Channel nightly` on Windows) to the commands below. Desktop builds are unsigned for now.
+Nightly prereleases are published; the first stable release is pending. Until then choose nightly when the installer asks for a channel, or pass `--channel nightly` (`-Channel nightly` on Windows) to skip the question. Desktop builds are unsigned for now.
 
 ### macOS, Linux and WSL
 

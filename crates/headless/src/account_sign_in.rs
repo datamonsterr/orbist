@@ -438,6 +438,14 @@ fn launch(
         relay(output, &reader_progress, &*reader_wake);
         finished.send(()).ok();
     });
+    let timer_wake = Arc::clone(&wake);
+    let timer_cancel = Arc::clone(&session.cancel);
+    thread::spawn(move || {
+        thread::sleep(SILENCE);
+        if !timer_cancel.load(Ordering::SeqCst) {
+            timer_wake();
+        }
+    });
     let cancel = Arc::clone(&session.cancel);
     let account = session.account.clone();
     let root = session.root.clone();
@@ -594,18 +602,97 @@ fn relay(mut output: impl Read, progress: &Mutex<Progress>, wake: &(dyn Fn() + S
     }
 }
 
-const SECRET_KEYS: [&str; 10] = [
-    "access_token",
-    "refresh_token",
-    "id_token",
-    "client_secret",
+const SECRET_MARKS: [&str; 10] = [
     "token",
     "secret",
     "password",
-    "api_key",
-    "authorization_code",
+    "passwd",
+    "verifier",
+    "session",
+    "apikey",
     "bearer",
+    "authorizationcode",
+    "credential",
 ];
+
+const REQUEST_KEYS: [&str; 18] = [
+    "responsetype",
+    "clientid",
+    "redirecturi",
+    "scope",
+    "state",
+    "codechallenge",
+    "codechallengemethod",
+    "nonce",
+    "prompt",
+    "loginhint",
+    "accesstype",
+    "audience",
+    "resource",
+    "responsemode",
+    "display",
+    "maxage",
+    "uilocales",
+    "claims",
+];
+
+const DECODE_ROUNDS: usize = 6;
+
+fn percent_decoded(text: &str) -> String {
+    orbist_trace::skip!("Pure percent decoding of link text");
+    let mut current = text.to_owned();
+    for _ in 0..DECODE_ROUNDS {
+        let bytes = current.as_bytes();
+        let mut out = Vec::with_capacity(bytes.len());
+        let mut at = 0;
+        while at < bytes.len() {
+            let pair = bytes
+                .get(at + 1..at + 3)
+                .and_then(|hex| std::str::from_utf8(hex).ok())
+                .and_then(|hex| u8::from_str_radix(hex, 16).ok());
+            match (bytes[at], pair) {
+                (b'%', Some(byte)) => {
+                    out.push(byte);
+                    at += 3;
+                }
+                (byte, _) => {
+                    out.push(byte);
+                    at += 1;
+                }
+            }
+        }
+        let next = String::from_utf8_lossy(&out).into_owned();
+        if next == current {
+            break;
+        }
+        current = next;
+    }
+    current
+}
+
+fn secret_key(key: &str) -> bool {
+    orbist_trace::skip!("Pure link policy; the caller records a fixed reason code");
+    if key.len() > 40 {
+        return false;
+    }
+    let key = key
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .collect::<String>()
+        .to_ascii_lowercase();
+    !REQUEST_KEYS.contains(&key.as_str()) && SECRET_MARKS.iter().any(|mark| key.contains(mark))
+}
+
+fn forbidden_pair(pair: &str) -> bool {
+    orbist_trace::skip!("Pure link policy; the caller records a fixed reason code");
+    let Some((key, value)) = pair.split_once('=') else {
+        return secret_key(pair);
+    };
+    if key.eq_ignore_ascii_case("code") {
+        return !value.eq_ignore_ascii_case("true");
+    }
+    secret_key(key)
+}
 
 fn refusal(url: &str) -> Option<&'static str> {
     orbist_trace::skip!("Pure link policy; the caller records a fixed reason code");
@@ -623,16 +710,36 @@ fn refusal(url: &str) -> Option<&'static str> {
     if !allowed {
         return Some("path");
     }
-    let query = query
-        .to_ascii_lowercase()
-        .replace("%3d", "=")
-        .replace("%26", "&")
-        .replace("%3f", "?");
-    let issued = query.split(['&', '?']).any(|pair| {
-        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
-        SECRET_KEYS.contains(&key) || (key == "code" && value != "true")
-    });
+    let query = percent_decoded(query);
+    let issued = query
+        .split(['&', '?', ';'])
+        .any(|pair| forbidden_pair(pair.trim()));
     issued.then_some("issued_secret")
+}
+
+enum Piece {
+    Link,
+    Word,
+    Other,
+}
+
+fn piece(more: &str, width: usize) -> Piece {
+    orbist_trace::skip!("Pure terminal text classification");
+    let size = more.chars().count();
+    let linked = size > 0
+        && size <= width
+        && more
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-._~%&=+/:?!$*,;".contains(c));
+    if !linked {
+        return Piece::Other;
+    }
+    let body = more.trim_end_matches(['.', ',', ':', ';', '!', '?']);
+    if size < width && body.chars().all(|c| c.is_ascii_alphabetic()) {
+        Piece::Word
+    } else {
+        Piece::Link
+    }
 }
 
 fn unwrapped(text: &str) -> String {
@@ -649,22 +756,29 @@ fn unwrapped(text: &str) -> String {
                 .split_whitespace()
                 .next_back()
                 .is_some_and(|last| last.contains("https://"));
+        let mut open = false;
         while wrapped && let Some(more) = lines.get(next).map(|more| more.trim_end()) {
-            let size = more.chars().count();
-            let linked = size > 0
-                && size <= width
-                && more
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || "-._~%&=+/:?!$*,;".contains(c));
-            let tail = more.chars().any(|c| !c.is_ascii_alphabetic());
-            if !linked || (size < width && !tail) {
-                break;
+            match piece(more, width) {
+                Piece::Other => {
+                    open = false;
+                    break;
+                }
+                Piece::Word => {
+                    open = true;
+                    break;
+                }
+                Piece::Link => {
+                    line.push_str(more);
+                    next += 1;
+                    open = more.chars().count() == width;
+                    if !open {
+                        break;
+                    }
+                }
             }
-            line.push_str(more);
-            next += 1;
-            if size < width {
-                break;
-            }
+        }
+        if open {
+            line.push('"');
         }
         out.push_str(&line);
         if next < lines.len() || text.ends_with('\n') {

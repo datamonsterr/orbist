@@ -573,6 +573,7 @@ fn claude_links_without_known_query_names_are_offered() {
         "https://accounts.google.com/o/oauth2/v2/auth?client_id=1&redirect_uri=x&response_type=code",
         "https://claude.ai/oauth/authorize?code=true",
         "https://claude.ai/oauth/authorize?new_param=1&another=two",
+        "https://claude.ai/oauth/authorize?code=true&state=abc%5Fdef&scope=user%3Aprofile%20user%3Ainference;nonce=1",
     ] {
         assert_eq!(
             offered(&format!("{link}\n")).as_deref(),
@@ -626,11 +627,92 @@ fn wrapped_links_are_joined_without_absorbing_following_text() {
     );
     assert_eq!(
         offered(
-            "https://claude.ai/oauth/authorize?abcdefghijklmnopqrstuvwxyz0123456789\nWaiting\n"
+            "https://claude.ai/oauth/authorize?abcdefghijklmnopqrstuvwxyz0123456789\nPaste code here if prompted > "
         )
         .as_deref(),
         Some("https://claude.ai/oauth/authorize?abcdefghijklmnopqrstuvwxyz0123456789")
     );
+}
+
+fn two_rows(last: &str) -> (String, String) {
+    let fill = "q1w2e3r4t5y6u7i8".repeat(10);
+    let link = format!("https://claude.ai/oauth/authorize?{}{last}", &fill[..126]);
+    let rows = format!("{}\r\n{}", &link[..80], &link[80..160]);
+    (link, rows)
+}
+
+#[test]
+fn a_short_final_row_is_joined_only_when_it_cannot_be_a_word() {
+    for last in [
+        "1",
+        "12",
+        "123",
+        "1234567890",
+        "=",
+        "-",
+        "_",
+        "a=",
+        "ab-c",
+        "x_y",
+        "abc1",
+    ] {
+        let (link, rows) = two_rows(last);
+        for after in [
+            "\r\n",
+            "\r\n\r\nPaste code here if prompted > ",
+            "\r\nWaiting\r\n",
+        ] {
+            let output = format!("{rows}\r\n{last}{after}");
+            assert_eq!(
+                offered(&output).as_deref(),
+                Some(link.as_str()),
+                "{last:?} {after:?}"
+            );
+        }
+    }
+    for last in ["a", "ab", "abc", "abcdefghij", "Done.", "Waiting"] {
+        let (_, rows) = two_rows(last);
+        for after in [
+            "\r\n",
+            "\r\n\r\nPaste code here if prompted > ",
+            "\r\nWaiting\r\n",
+        ] {
+            let output = format!("{rows}\r\n{last}{after}");
+            let (url, declined, _) = relayed(&[output.as_bytes()]);
+            assert_eq!((url, declined), (None, false), "{last:?} {after:?}");
+        }
+    }
+}
+
+#[test]
+fn a_full_width_final_row_waits_for_what_follows() {
+    let (link, rows) = two_rows(&"7".repeat(80));
+    assert_eq!(offered(&format!("{rows}\r\n{}\r\n", &link[160..])), None);
+    for after in [
+        "\r\n\r\nPaste code here if prompted > ",
+        "\r\nPaste code here > ",
+    ] {
+        assert_eq!(
+            offered(&format!("{rows}\r\n{}{after}", &link[160..])).as_deref(),
+            Some(link.as_str())
+        );
+    }
+    let (url, ..) = relayed(&[
+        format!("{rows}\r\n").as_bytes(),
+        format!("{}\r\n\r\n", &link[160..]).as_bytes(),
+    ]);
+    assert_eq!(url.as_deref(), Some(link.as_str()));
+}
+
+#[test]
+fn a_cut_wrapped_link_is_never_offered_truncated() {
+    let (link, rows) = two_rows("abc");
+    let (url, ..) = relayed(&[format!("{rows}\r\n").as_bytes()]);
+    assert_eq!(url, None);
+    let (url, ..) = relayed(&[format!("{rows}\r\nabc\r\n").as_bytes()]);
+    assert_ne!(url.as_deref(), Some(&link[..link.len() - 3]));
+    let osc = format!("\x1b]8;;{link}\x07{rows}\r\nabc\x1b]8;;\x07\r\n");
+    assert_eq!(offered(&osc).as_deref(), Some(link.as_str()));
 }
 
 #[test]
@@ -663,6 +745,18 @@ fn foreign_secret_and_malformed_links_are_refused() {
         "https://claude.ai/oauth/authorize?token=abc\n",
         "https://claude.ai/oauth/authorize?code=issued-abc&state=1\n",
         "https://claude.ai/oauth/authorize?redirect_uri=http://localhost:1/cb%3Fcode%3Dissued\n",
+        "https://claude.ai/oauth/authorize?access%5Ftoken=abc\n",
+        "https://claude.ai/oauth/authorize?access%255Ftoken=abc\n",
+        "https://claude.ai/oauth/authorize?state=1;token=abc\n",
+        "https://claude.ai/oauth/authorize?state=1;access_token=abc&x=1\n",
+        "https://claude.ai/oauth/authorize?id_token_hint=abc\n",
+        "https://claude.ai/oauth/authorize?session_key=abc\n",
+        "https://claude.ai/oauth/authorize?code_verifier=abc\n",
+        "https://claude.ai/oauth/authorize?ACCESS-Token=abc\n",
+        "https://claude.ai/oauth/authorize?%74oken=abc\n",
+        "https://claude.ai/oauth/authorize?x=1%26refresh%5Ftoken%3Dabc\n",
+        "https://claude.ai/oauth/authorize?x=1%2526password%253Dabc\n",
+        "https://claude.ai/oauth/authorize?sessionid=abc\n",
         "https://claude.ai/oauth/authorize?abc#access_token=abc\n",
         "https://claude.ai/oauth/callback?abc\n",
         "https://claude.ai/oauth/authorize?a\\b\n",

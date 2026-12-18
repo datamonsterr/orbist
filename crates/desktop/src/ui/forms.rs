@@ -10,6 +10,7 @@ pub struct Forms {
     pub endpoint: Entity<InputState>,
     pub arguments: Entity<InputState>,
     pub destination: Entity<InputState>,
+    pub recovery_kit: Entity<InputState>,
     pub search: Entity<InputState>,
     pub what: Entity<InputState>,
     pub only_if: Entity<InputState>,
@@ -30,7 +31,7 @@ pub struct Forms {
 
 impl Forms {
     pub fn new(window: &mut Window, cx: &mut Context<Shell>) -> Self {
-        orbist_trace::skip!("Build empty inputs without recording credentials");
+        orbist_trace::skip!("Build empty inputs without recording user text or credentials");
         let mut input = |hint: &'static str, masked: bool| {
             cx.new(|cx| InputState::new(window, cx).masked(masked).placeholder(hint))
         };
@@ -39,6 +40,7 @@ impl Forms {
             endpoint: input(tr!("Absolute program path or HTTPS URL"), false),
             arguments: input(tr!("JSON arguments"), false),
             destination: input(tr!("Destination ID"), false),
+            recovery_kit: input(tr!("Recovery kit"), true),
             search: input(tr!("Search automations"), false),
             what: input(tr!("What should happen"), false),
             only_if: input(tr!("Optional condition"), false),

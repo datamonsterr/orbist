@@ -23,7 +23,8 @@ pub use local::{
     AccountAction, AccountSignInState, AccountSignInView, ApprovalView, CardKind, CardView,
     Credential, CrewStatus, CrewView, DecisionView, DesktopRequest, LocalReply, LocalRequest,
     LocalView, LoginView, MachineView, MateView, MediaKind, MemberHealth, MemberHealthView,
-    NoticeView, ProjectEdit, RecoveryView, RuleEdit, RunView, StatusView, TurnView,
+    NoticeView, PinnedNoteView, PlanStepState, PlanStepView, ProjectEdit, RecoveryView, RuleEdit,
+    RunView, StatusView, TurnView,
 };
 pub use message::{
     AttemptReport, AttemptState, DriverReport, Envelope, Heartbeat, Message, PairingAccept,

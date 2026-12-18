@@ -20,10 +20,10 @@ pub use activity::{
     remove_job, spends, traces, usage_by_day,
 };
 pub use approvals::{
-    Approval, Ruled, approve_proxy, decide_approval, decide_waiting, pending_approvals,
-    request_approval,
+    Approval, Ruled, approve_proxy, decide_approval, decide_approval_always, decide_waiting,
+    pending_approvals, request_approval,
 };
-pub use cards::{task_cards, upgrade_card};
+pub use cards::{pin_note, pinned_notes, task_cards, unpin_note, upgrade_card};
 pub use catalog::{
     Account, AccountChange, Listed, Rule, Runbook, Secret, Slot, accounts, change_account,
     integrations, refresh_account_versions, remove_integration, remove_rule, remove_secret, rules,

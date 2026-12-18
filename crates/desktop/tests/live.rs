@@ -1721,6 +1721,58 @@ fn live_devices_and_models_name_each_independent_hold(cx: &mut TestAppContext) {
     }
 }
 
+#[gpui::test]
+fn live_task_browser_returns_control_to_the_agent(cx: &mut TestAppContext) {
+    use orbist_desktop::session::Stage;
+    use orbist_protocol::local::BrowserAction;
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let first = home(folder.path());
+    let workspace = LiveWorkspace::new(Rc::clone(&first));
+    assert!(workspace.ask("global", "Check mail"));
+    first.settle();
+    let task = work::tasks(&first.coordinator(), NavigationTarget::Global).expect("tasks")[0]
+        .id
+        .0
+        .clone();
+    let endpoint = first
+        .service
+        .browser_endpoint(task.clone())
+        .expect("CDP pipe");
+    let (shell, cx) = window(cx, &first);
+    if shell.read_with(cx, |shell, _| shell.session().in_first_run()) {
+        press(cx, "enter");
+    }
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.show_stage(Stage::Record(task.clone()), window, cx);
+        });
+    });
+    press(cx, "7");
+    assert_seen(cx, &["Grant site", "Open URL"]);
+    press(cx, &common::primary_key("l"));
+    type_into(cx, "https://example.test");
+    click(cx, "Grant site");
+    click(cx, "Open URL");
+    click(cx, "Take control");
+    click(cx, "Name");
+    press(cx, &common::primary_key("l"));
+    type_into(cx, "captain");
+    click(cx, "Type into page");
+    click(cx, "Return control");
+    assert_seen(cx, &["Take control"]);
+    let page = first
+        .browser(&task, BrowserAction::AgentInput("continued".into()))
+        .expect("live service")
+        .expect("agent input");
+    assert!(!page.held);
+    click(cx, "Revoke site");
+    assert!(!common::seen(cx, "Take control"));
+    assert_eq!(
+        endpoint.join().expect("CDP endpoint"),
+        ["captain", "continued"]
+    );
+}
+
 #[test]
 fn custom_api_reuses_a_vault_key_only_for_its_reviewed_base() {
     use std::io::{BufRead, BufReader, Write};
@@ -1844,6 +1896,245 @@ fn recorded_ask_survives_restart(cx: &mut TestAppContext) {
     assert_eq!(
         asks(&home(folder.path()), NavigationTarget::Global),
         ["check the notes"]
+    );
+}
+
+#[gpui::test]
+fn completion_card_opens_automatically_and_notification_focuses_it(cx: &mut TestAppContext) {
+    use orbist_desktop::session::Overlay;
+    use orbist_store::{Change, Record, Scope};
+
+    let folder = tempfile::tempdir().expect("temporary home");
+    let first = home(folder.path());
+    let (shell, cx) = window(cx, &first);
+    press(cx, "enter");
+    type_into(cx, "Summarize the release notes");
+    press(cx, "enter");
+
+    let posted = Rc::new(RefCell::new(Vec::new()));
+    let clicks = Rc::new(RefCell::new(Vec::new()));
+    cx.update(|window, cx| {
+        let (posted, clicks) = (Rc::clone(&posted), Rc::clone(&clicks));
+        shell.update(cx, |shell, cx| {
+            shell.watch_notices(
+                |_| {},
+                move |notice| posted.borrow_mut().push(notice.clone()),
+                move || clicks.borrow_mut().pop(),
+                window,
+                cx,
+            );
+        });
+    });
+
+    first.seed(|engine| {
+        let run = desktop::Run {
+            task: "t1".into(),
+            state: desktop::RunState::Done,
+            detail: "Release notes summarized https://example.com/notes".into(),
+            account: "acct".into(),
+            provider: "claude".into(),
+            directory: Path::new("").into(),
+            started: 1,
+            ended: 2,
+        };
+        engine
+            .commit_with(
+                None,
+                &[Change::Put(Record {
+                    scope: Scope::Engine,
+                    key: "desktop/run/t1".into(),
+                    value: serde_json::to_value(run).expect("run"),
+                    updated_at: 0,
+                })],
+            )
+            .expect("seed done run");
+    });
+
+    for _ in 0..3 {
+        cx.executor().advance_clock(Duration::from_secs(2));
+        cx.run_until_parked();
+    }
+    let announced: Vec<_> = posted
+        .borrow()
+        .iter()
+        .map(|notice| notice.id.clone())
+        .collect();
+    assert_eq!(announced, ["done/t1"]);
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.session().overlay().cloned()),
+        Some(Overlay::Cards)
+    );
+    assert!(shell.read_with(cx, |shell, _| shell.landed_left("t1")));
+
+    press(cx, "escape");
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.session().overlay().cloned()),
+        None
+    );
+
+    clicks.borrow_mut().push("done/t1".to_owned());
+    cx.executor().advance_clock(Duration::from_secs(2));
+    cx.run_until_parked();
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.session().overlay().cloned()),
+        Some(Overlay::Cards)
+    );
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.current_card().map(|c| c.id)),
+        Some("t1".to_owned())
+    );
+    click(cx, "Pin to canvas, ⏎");
+    first.settle();
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| shell.tick(window, cx));
+    });
+    press(cx, "escape");
+    assert_seen(cx, &["Unpin"]);
+    let notes = first.seed(|engine| desktop::pinned_notes(engine).expect("saved notes"));
+    assert_eq!(notes[0].links, ["https://example.com/notes"]);
+}
+
+#[gpui::test]
+fn waiting_task_detail_shows_inline_decision_and_resolves_approval(cx: &mut TestAppContext) {
+    use orbist_desktop::session::Overlay;
+    use orbist_engine::execution::Ask;
+    use orbist_store::{Change, Record, Scope};
+
+    let folder = tempfile::tempdir().expect("temporary home");
+    let first = home(folder.path());
+    let (shell, cx) = window(cx, &first);
+    press(cx, "enter");
+    type_into(cx, "Inspect orbist setup");
+    press(cx, "enter");
+    type_into(cx, "Delete old cache");
+    press(cx, "enter");
+    first.settle();
+
+    first.seed(|engine| {
+        for (task, command) in [
+            ("t1", "ls -la ~/.local/share/orbist; orbist --help"),
+            ("t2", "rm -rf /tmp/cache"),
+        ] {
+            let run = desktop::Run {
+                task: task.into(),
+                state: desktop::RunState::Working,
+                detail: String::new(),
+                account: "acct".into(),
+                provider: "claude".into(),
+                directory: Path::new("/work").into(),
+                started: 1,
+                ended: 0,
+            };
+            engine
+                .commit_with(
+                    None,
+                    &[Change::Put(Record {
+                        scope: Scope::Engine,
+                        key: format!("desktop/run/{task}"),
+                        value: serde_json::to_value(run).expect("run"),
+                        updated_at: 0,
+                    })],
+                )
+                .expect("seed run");
+            let ask = Ask {
+                tool: "Bash".into(),
+                detail: command.into(),
+            };
+            let _ = desktop::request_approval(engine, task, &ask).expect("approval");
+        }
+    });
+    first.settle();
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.tick(window, cx);
+            shell.open_overlay(Overlay::TaskDetail("t1".into()), window, cx);
+        });
+    });
+    cx.run_until_parked();
+    assert_seen(cx, &["Show command", "Allow once, ⏎"]);
+    click(cx, "Allow once, ⏎");
+    first.settle();
+    let remaining_after_allow = first.seed(|engine| {
+        desktop::pending_approvals(engine)
+            .expect("approvals")
+            .into_iter()
+            .map(|a| a.task)
+            .collect::<Vec<_>>()
+    });
+    assert!(!remaining_after_allow.iter().any(|t| t == "t1"));
+
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.open_overlay(Overlay::TaskDetail("t2".into()), window, cx);
+        });
+    });
+    cx.run_until_parked();
+    let deny_label = format!("Deny, {}", common::keycap("shift-m"));
+    assert_seen(cx, &[&deny_label]);
+    click(cx, &deny_label);
+    first.settle();
+    let remaining_after_deny = first.seed(|engine| {
+        desktop::pending_approvals(engine)
+            .expect("approvals")
+            .into_iter()
+            .map(|a| a.task)
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(remaining_after_deny, Vec::<String>::new());
+}
+
+#[gpui::test]
+fn waiting_state_shows_canvas_badge_composer_count_and_cards_count(cx: &mut TestAppContext) {
+    use orbist_desktop::session::Overlay;
+    use orbist_engine::execution::Ask;
+    use orbist_store::{Change, Record, Scope};
+
+    let folder = tempfile::tempdir().expect("temporary home");
+    let first = home(folder.path());
+    let (shell, cx) = window(cx, &first);
+    press(cx, "enter");
+    type_into(cx, "Check local setup");
+    press(cx, "enter");
+    first.settle();
+
+    first.seed(|engine| {
+        let run = desktop::Run {
+            task: "t1".into(),
+            state: desktop::RunState::Working,
+            detail: String::new(),
+            account: "acct".into(),
+            provider: "claude".into(),
+            directory: Path::new("/work").into(),
+            started: 1,
+            ended: 0,
+        };
+        engine
+            .commit_with(
+                None,
+                &[Change::Put(Record {
+                    scope: Scope::Engine,
+                    key: "desktop/run/t1".into(),
+                    value: serde_json::to_value(run).expect("run"),
+                    updated_at: 0,
+                })],
+            )
+            .expect("seed run");
+        let ask = Ask {
+            tool: "Bash".into(),
+            detail: "ls -la".into(),
+        };
+        let _ = desktop::request_approval(engine, "t1", &ask).expect("approval");
+    });
+    first.settle();
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| shell.tick(window, cx));
+    });
+    cx.run_until_parked();
+    assert_seen(cx, &["Needs you", "1 decision waiting", "1 cards"]);
+    click(cx, "1 decision waiting");
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.session().overlay().cloned()),
+        Some(Overlay::Cards)
     );
 }
 

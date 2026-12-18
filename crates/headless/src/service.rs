@@ -31,6 +31,7 @@ use crate::{
     view::{self, EARLIER_PRINCIPAL, PRINCIPAL},
 };
 
+mod browser;
 pub mod cloud;
 mod delivery;
 mod steering;
@@ -137,6 +138,7 @@ pub(crate) struct Service {
     quota_refreshing: bool,
     recovery: view::Recovery,
     cloud: cloud::Runtime,
+    browsers: browser::Sessions,
     sign_ins: crate::account_sign_in::SignIns,
     forges: crate::account_sign_in::forge::Forges,
     developer: bool,
@@ -288,6 +290,7 @@ impl Service {
             quota_refreshing: false,
             recovery,
             cloud,
+            browsers: browser::Sessions::default(),
             sign_ins,
             forges: crate::account_sign_in::forge::Forges::default(),
             developer: developer_build(),
@@ -309,7 +312,31 @@ impl Service {
         self.desktops.is_some()
     }
 
-    pub(crate) fn open_door(&mut self, door: Door) {
+    pub(crate) fn network_mode(&self) -> orbist_cloud::NetworkMode {
+        orbist_trace::skip!("Pure read of the current NetworkMode");
+        self.cloud.network_gate.mode()
+    }
+
+    pub(crate) fn network_gate(&self) -> cloud::NetworkGate {
+        orbist_trace::skip!("Clones the shared watch handle for NetworkMode listeners");
+        self.cloud.network_gate.clone()
+    }
+
+    fn sync_network_door(&mut self) {
+        let allows = self.cloud.network_gate.allows_network();
+        if let Some(door) = &mut self.door {
+            door.sync_network(allows);
+        } else {
+            orbist_trace::skip!("Phone discovery door is not open on this service");
+        }
+    }
+
+    pub(crate) fn open_door(&mut self, mut door: Door) {
+        orbist_trace::event!(
+            "service.open_door",
+            "allows_network": self.cloud.network_gate.allows_network()
+        );
+        door.sync_network(self.cloud.network_gate.allows_network());
         self.door = Some(door);
     }
 
@@ -464,6 +491,7 @@ impl Service {
             orbist_trace::event!("delivery.storage_error");
         }
         self.poll_quota(home);
+        self.sync_network_door();
         self.recheck_phone_diagnostics(home);
         self.refresh(home);
     }
@@ -691,6 +719,31 @@ impl Service {
         self.handle_as(home, request, reply, &cloud::Caller::owner());
     }
 
+    fn handle_cloud(
+        &mut self,
+        home: &mut Coordinator,
+        request: &LocalRequest,
+        caller: &cloud::Caller,
+    ) -> LocalReply {
+        orbist_trace::skip!("Cloud requests are traced by the cloud runtime that answers them");
+        self.batch.begin();
+        let mut answered = self.cloud.handle(home, request, &self.data, caller);
+        let writes = self.batch.take();
+        if !matches!(answered, LocalReply::Refused { .. })
+            && !writes.is_empty()
+            && home.commit_with(None, &writes).is_err()
+        {
+            answered = refused(&"Cannot save cloud settings. Retry this operation");
+        }
+        if !matches!(answered, LocalReply::Refused { .. })
+            && matches!(request, LocalRequest::Keyed { .. })
+        {
+            self.sync_network_door();
+            self.refresh(home);
+        }
+        answered
+    }
+
     pub(crate) fn handle_as(
         &mut self,
         home: &mut Coordinator,
@@ -720,30 +773,35 @@ impl Service {
         if request.is_cloud()
             || matches!(&request,LocalRequest::Keyed{request,..} if request.is_cloud())
         {
-            self.batch.begin();
-            let mut answered = self.cloud.handle(home, &request, &self.data, caller);
-            let writes = self.batch.take();
-            if !matches!(answered, LocalReply::Refused { .. })
-                && !writes.is_empty()
-                && home.commit_with(None, &writes).is_err()
-            {
-                answered = refused(&"Cannot save cloud settings. Retry this operation");
-            }
-            if !matches!(answered, LocalReply::Refused { .. })
-                && matches!(&request, LocalRequest::Keyed { .. })
-            {
-                self.refresh(home);
-            }
+            let answered = self.handle_cloud(home, &request, caller);
             self.publish_reply(home, reply, answered);
             return;
         }
         let answered = match request {
+            LocalRequest::Browser { task, action } => {
+                if self
+                    .views
+                    .borrow()
+                    .mates
+                    .iter()
+                    .any(|mate| mate.crew.iter().any(|crew| crew.task == task))
+                {
+                    self.browsers.handle(home, &self.data, task, action)
+                } else {
+                    refused(&"Unknown browser task")
+                }
+            }
             LocalRequest::SteerRun { .. } => refused(&"Steering needs a delivery key"),
             LocalRequest::System1Hook { event } if event.harness == "mcp" => self
                 .proxies
                 .handle(home, &self.actions, &self.data, &event)
                 .unwrap_or_else(|| refused(&"MCP launch unavailable")),
-            LocalRequest::System1Hook { event } => self.deliveries.hook(home, &self.data, &event),
+            LocalRequest::System1Hook { event } => self.deliveries.hook_with(
+                home,
+                &self.data,
+                &event,
+                self.cloud.network_gate.allows_network(),
+            ),
             LocalRequest::RequerySystem1 {
                 handle,
                 offset,
@@ -839,6 +897,7 @@ impl Service {
         if matches!(
             request,
             LocalRequest::Keyed { .. }
+                | LocalRequest::Browser { .. }
                 | LocalRequest::StoreCredential { .. }
                 | LocalRequest::CustomEndpoint { .. }
                 | LocalRequest::CheckSecret { .. }
@@ -1010,6 +1069,9 @@ impl Service {
                 &task,
                 &effect,
             )),
+            LocalRequest::ApproveAlways { approval } => self.approve_always(home, &approval),
+            LocalRequest::PinNote { note } => done(desktop::pin_note(home, &note)),
+            LocalRequest::UnpinNote { id } => done(desktop::unpin_note(home, &id)),
             LocalRequest::Retry { task } => retry(home, &task),
             LocalRequest::Stop { task } => self.stop(home, &task),
             LocalRequest::Steer { task, message } => steer(home, &task, &message),
@@ -1060,26 +1122,14 @@ impl Service {
             }
             LocalRequest::RefreshQuota => self.refresh_quota(home),
             LocalRequest::StartAccountSignIn { provider, device } => {
-                let wake = self.sign_in_wake();
-                self.sign_ins
-                    .start(home, &self.data, &self.programs, &provider, device, wake)
-                    .map_or_else(
-                        |error| refused(&error),
-                        |session| LocalReply::Output(json!({ "session": session })),
-                    )
+                self.start_account_sign_in(home, &provider, device)
             }
             LocalRequest::AccountSignInCode { session, code } => {
                 done(self.sign_ins.code(&session, &code))
             }
             LocalRequest::CancelAccountSignIn { session } => done(self.sign_ins.cancel(&session)),
             LocalRequest::StartForgeSignIn { forge, existing } => {
-                let wake = self.sign_in_wake();
-                self.forges
-                    .start(home, &self.data, &self.programs, &forge, existing, wake)
-                    .map_or_else(
-                        |error| refused(&error),
-                        |session| LocalReply::Output(json!({ "session": session })),
-                    )
+                self.start_forge_sign_in(home, &forge, existing)
             }
             LocalRequest::CancelForgeSignIn { session } => done(self.forges.cancel(&session)),
             LocalRequest::Deliver {
@@ -1101,6 +1151,56 @@ impl Service {
                 |view| LocalReply::View(Box::new(view)),
             ),
             request => settings::answer(home, &self.data, request),
+        }
+    }
+
+    fn start_account_sign_in(
+        &mut self,
+        home: &mut Coordinator,
+        provider: &str,
+        device: bool,
+    ) -> LocalReply {
+        if self.cloud.network_gate.allows_network() {
+            orbist_trace::skip!("Account sign-in start is permitted under current NetworkMode");
+            let wake = self.sign_in_wake();
+            self.sign_ins
+                .start(home, &self.data, &self.programs, provider, device, wake)
+                .map_or_else(
+                    |error| refused(&error),
+                    |session| LocalReply::Output(json!({ "session": session })),
+                )
+        } else {
+            orbist_trace::event!(
+                "network.blocked",
+                "surface": "sign_in",
+                "mode": "offline"
+            );
+            refused(&"Network access is disabled in offline mode")
+        }
+    }
+
+    fn start_forge_sign_in(
+        &mut self,
+        home: &mut Coordinator,
+        forge: &str,
+        existing: bool,
+    ) -> LocalReply {
+        if self.cloud.network_gate.allows_network() {
+            orbist_trace::skip!("Forge sign-in start is permitted under current NetworkMode");
+            let wake = self.sign_in_wake();
+            self.forges
+                .start(home, &self.data, &self.programs, forge, existing, wake)
+                .map_or_else(
+                    |error| refused(&error),
+                    |session| LocalReply::Output(json!({ "session": session })),
+                )
+        } else {
+            orbist_trace::event!(
+                "network.blocked",
+                "surface": "sign_in",
+                "mode": "offline"
+            );
+            refused(&"Network access is disabled in offline mode")
         }
     }
 
@@ -1222,6 +1322,35 @@ impl Service {
                 },
             )),
             None => done(desktop::decide_waiting(home, &approval, allow).map(drop)),
+        }
+    }
+
+    fn approve_always(&mut self, home: &mut Coordinator, id: &str) -> LocalReply {
+        orbist_trace::event!("approval.local_always", "approval_id": id);
+        let found = desktop::pending_approvals(home)
+            .map(|pending| pending.into_iter().find(|approval| approval.id == id));
+        let approval = match found {
+            Ok(Some(approval)) => approval,
+            Ok(None) => return refused(&"nothing waits on this approval"),
+            Err(error) => return refused(&error),
+        };
+        let allow = match home.check_caller(&approval.task) {
+            Ok(()) => true,
+            Err(Refusal::Revoked) => false,
+            Err(error) => return refused(&error),
+        };
+        if !allow {
+            return self.approve(home, id, false);
+        }
+        match self.waiting.remove(id) {
+            Some(waiters) => done(desktop::decide_approval_always(home, &approval).map(
+                |allowed| {
+                    for waiter in waiters {
+                        waiter(allowed && self.may_publish(home));
+                    }
+                },
+            )),
+            None => done(desktop::decide_approval_always(home, &approval).map(drop)),
         }
     }
 }

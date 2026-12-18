@@ -494,9 +494,11 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       <div class="stage-bottom">
         <button class="signal" type="button" id="open-decision" hidden>
           <span class="signal-icon"><svg class="i" aria-hidden="true"><use href="#i-decision"/></svg></span>
-          <span class="signal-copy grow"><span class="eyebrow">Waiting on you · ORB-24</span><strong>Choose the first-run pairing scope</strong></span>
+          <span class="signal-copy grow"><span class="eyebrow">1 decision waiting · ORB-24</span><strong>Choose the first-run pairing scope</strong></span>
           <span class="cta">Review decision</span><svg class="i" aria-hidden="true"><use href="#i-arrow"/></svg>
         </button>
+        <div><label>Placement <select id="placement"><option>Device</option><option>Claude cloud</option><option>Codex cloud</option></select></label>
+        <small id="placement-advice">Device for local tools, caches or decisions</small></div>
         <form class="composer" id="composer-form">
           <svg class="brand-mark" aria-hidden="true"><use href="#i-brand"/></svg>
           <label class="sr-only" for="composer">Ask your first mate</label>
@@ -710,7 +712,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   const team = {
     "ORB-24": { name: "Choose pairing scope", agent: "Antigravity", mark: "antigravity", state: "waiting", size: "M", note: "The first-run flow needs a scope decision before implementation starts.", machine: "Studio", time: "11 min", files: "3 files" },
     "ORB-26": { name: "Verify checkpoint replay", agent: "Codex", mark: "codex", state: "working", size: "XL", note: "Replaying acknowledged requests and approvals through a coordinator restart. Four of six checks have passed.", machine: "Build host", time: "8 min", files: "7 files" },
-    "ORB-27": { name: "Audit device grants", agent: "Claude", mark: "claude", state: "queued", size: "M", note: "Ready to start after the checkpoint replay frees a build slot.", machine: "Awaiting placement", time: "—", files: "—" },
+    "ORB-27": { name: "Audit device grants", agent: "Claude", mark: "claude", state: "queued", size: "M", note: "Blocked on ORB-26 · tag: ios · isolated copy prepared on release.", machine: "Awaiting placement", time: "—", files: "—" },
     "ORB-22": { name: "Restore tab history", agent: "Pi", mark: "pi", state: "landed", size: "S", note: "Saved conversations reopen in the same project after a restart. Three targeted checks passed.", machine: "Studio", time: "4 min", files: "2 files" },
     "FLD-12": { name: "Index field notes", agent: "Claude", mark: "claude", state: "working", size: "L", note: "Building a local search index from 48 Markdown notes in the project folder.", machine: "Studio", time: "6 min", files: "48 files" },
     "FLD-13": { name: "Read trail glossary", agent: "Codex", mark: "codex", state: "failed", size: "M", note: "The reference folder is unavailable. The draft stays in the workspace while the folder is restored.", machine: "Studio", time: "2 min", files: "1 file" },
@@ -821,7 +823,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       const [x, y, label] = point;
       const name = escape(item.name);
       const landed = item.state === "landed";
-      const caption = landed ? "Landed" : name;
+      const waiting = item.state === "waiting";
+      const caption = landed ? "Landed" : waiting ? "Needs you" : name;
       const captionDetail = landed ? key : `${key} · ${states[item.state]}`;
       const aria = `${caption} ${captionDetail}, ${landed ? name + ", " : ""}${item.agent}`;
       return `<button class="pod pod-${item.state} caption-${label}" type="button" style="--x:${x / 8.8}%;--y:${y / 3.5}%;--size:${sizes[item.size]}px" data-task="${key}" aria-label="${aria}">${icon("agent-" + item.mark)}${landed ? icon("check", "i landed-mark") : ""}${label === "none" ? "" : `<span class="pod-caption" aria-hidden="true"><span>${caption}</span> <span class="mono">${captionDetail}</span></span>`}</button>`;
@@ -1028,6 +1031,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     }
   };
   $("composer").addEventListener("input", event => {
+    $("placement-advice").textContent = !event.target.value.trim() || /cache|gpu|heavy|dependenc|sign in|login|local|tool|ask me|approval|interactive|decide|secret/i.test(event.target.value)
+      ? "Device for local tools, caches or decisions" : "Cloud for independent work";
     recalled = 0;
     drafts.set(state.active, event.target.value);
   });
@@ -1052,7 +1057,9 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   function queueAsk(mate, text) {
     mate.requests ||= [];
     const key = (mate.id === "global" ? "GLB" : mate.id.toUpperCase().slice(0, 3)) + "-P" + Date.now().toString(36).toUpperCase();
-    const placement = mate.id === "global" ? "Awaiting placement" : placementNote(mate);
+    const target = $("placement").value;
+    const placement = target === "Device" ? (mate.id === "global" ? "Awaiting placement" : placementNote(mate))
+      : "ran in " + target + " · provider sandbox · device verification · " + (target === "Claude cloud" ? "gated hooks fail closed" : "no Orbist hooks");
     mate.requests.push({ key, name: text, agent: "First mate", mark: "pi", state: "queued", size: "S", machine: placement, time: "—", files: "—", note: "The request is recorded in this local simulation. It appears in this conversation and the crew board." });
     mate.history.push(["You", text], ["First mate", `Queued ${key} in this prototype.`]);
     save();
@@ -1089,6 +1096,26 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     const mate = project();
     modal(mate.name + " conversation", '<div class="stack">' + historyEntries(mate.history) + `<button class="button" type="button" data-action="compose">${icon("arrow")} Back to composer</button></div>`, { label: "First mate", wide: true });
   }
+  const browserTasks = new Map();
+  function openBrowser(key) {
+    const page = browserTasks.get(key) || {site:"", held:false, text:""};
+    browserTasks.set(key, page);
+    modal("Browser", `<div class="stack"><form id="grant" class="row"><input required type="url" aria-label="Site URL" value="${escape(page.site)}"><button class="button">Grant site</button></form>
+      ${page.site ? `<div class="row"><span class="grow mono">${escape(page.site)}</span><button class="button" id="take">${page.held ? "Return control":"Take control"}</button><button class="button" id="revoke">Revoke site</button></div><input id="page-input" aria-label="Page input" ${page.held?"":"disabled"}>` : ""}
+      </div>`, {label:key});
+    $("grant").onsubmit = event => {
+      event.preventDefault();
+      const url = new URL(event.target.elements[0].value);
+      if (["http:", "https:"].includes(url.protocol)) {
+        page.site = url.origin; page.text = ""; openBrowser(key);
+      }
+    };
+    if (!page.site) return;
+    $("take").onclick = () => { page.held = !page.held; openBrowser(key); };
+    $("revoke").onclick = () => { browserTasks.delete(key); openBrowser(key); };
+    $("page-input").value = page.text;
+    $("page-input").oninput = event => { page.text = event.target.value; };
+  }
   function openTask(key) {
     if (key === "ORB-24" && !state.decision) return openDecision();
     const item = task(key);
@@ -1106,8 +1133,9 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       ${state.runs[key] ? '<div id="run" class="stack"></div>' : ""}
       ${working ? '<form class="row" id="steer"><input aria-label="Message to crewmate" required pattern=".*\\S.*"><button class="button primary">Steer</button><output></output></form>' : ""}
       <details><summary>Placement and activity</summary><p class="muted small">${escape(item.machine)} · ${states[item.state]}. ${escape(item.note)}</p></details>
-      <div class="row"><button class="button primary" type="button" data-action="board">Open crew board ${icon("arrow")}</button></div>
+      <div class="row"><button class="button" id="task-browser">Browser</button><button class="button primary" type="button" data-action="board">Open crew board ${icon("arrow")}</button></div>
     </div>`, { label: key });
+    $("task-browser").onclick = () => openBrowser(key);
     if (key === "ORB-26") $("recovery-examples").onclick = event => {
       if (event.target.dataset.result) event.target.parentElement.textContent = event.target.dataset.result;
     };
@@ -1633,14 +1661,27 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       ["Computers", 10, Object.values(devices).map(device => device.name)],
       ["Phones", 2, phoneMode === "paired" ? ["iPhone", "Pixel"] : ["iPhone"]]
     ];
-    $("cloud-status").textContent = local ? "Local only" : cloud.primary + " · Last confirmed " + copy + (cloud.stalled ? " · Stalled" : "");
+    const networkMode = cloud.network || "Online";
+    const retention = cloud.retention || 10;
+    const excluded = new Set(cloud.excluded || []);
+    $("cloud-status").textContent = (local ? "Local only" : cloud.primary + " · Last confirmed " + copy + (cloud.stalled ? " · Stalled" : "")) + (networkMode === "Online" ? "" : " · " + networkMode);
     if (cloud.account) $("cloud-status").textContent += " · " + cloud.account + " · Mira";
     $("cloud-rows").innerHTML =
+      setting("shield", "Network mode",
+        networkMode === "Offline" ? "Strict offline mode. Zero outbound traffic." :
+        networkMode === "Privacy" ? "Orbist services and diagnostics are blocked." :
+        "All network features and Orbist services are enabled.",
+        `<select class="select" id="network-mode" aria-label="Network mode">${options(["Online", "Privacy", "Offline"], networkMode)}</select>`) +
       setting("pin", "Orbist account",
         cloud.account ? escape(cloud.account) + " · Mira" : "Optional for local work and self-hosting.",
         cloud.account ? '<button class="button" id="signout">Sign out</button>' : '<button class="button" id="signin">Sign in</button>') +
       setting("orbit", "Primary", local ? "Work stays on paired computers. No cloud recovery." : "Encrypted workspace sync · " + escape(cloud.primary),
         `<select class="select" id="primary" aria-label="Primary provider">${options(providers, cloud.primary)}</select>`) +
+      setting("sliders", "Sync policy",
+        `Keep last ${retention} verified copies` + (excluded.size ? ` · Excluded: ${[...excluded].join(", ")}` : " · All categories included"),
+        `<select class="select" id="retention" aria-label="Retention">${options(["1", "5", "10", "25"], String(retention))}</select>`) +
+      (cloud.stalled ? setting("alert", "Sync conflicts", "Resolve same-field choices before editing sync settings.",
+        '<button class="button" id="review-conflicts">Review conflicts</button>') : "") +
       (cloud.primary === "Orbist Managed" ? limits.map(([label, max, items], index) =>
         setting("devices", label + " · " + items.length + " / " + max,
           items.length >= max ? "Limit reached. Remove a device before pairing another." :
@@ -1664,6 +1705,24 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
           { label: `Orbist Managed · ${items.length} / ${max}` });
       };
     });
+    if ($("network-mode")) $("network-mode").onchange = event => {
+      cloud.network = event.target.value;
+      finishCloud("Network mode: " + cloud.network, "network-mode");
+    };
+    if ($("retention")) $("retention").onchange = event => {
+      cloud.retention = Number(event.target.value);
+      finishCloud("Retention: Keep " + cloud.retention, "retention");
+    };
+    if ($("review-conflicts")) $("review-conflicts").onclick = () => {
+      modal("Sync conflicts", `<div class="stack">
+        <p>Preferences · theme — Ours: "dusk" · Theirs: "dawn"</p>
+        <div class="row spread"><button class="button primary" id="resolve-conflict">Keep ours</button></div>
+      </div>`, { label: "Sync conflicts" });
+      $("resolve-conflict").onclick = () => {
+        cloud.stalled = false;
+        finishCloud("Conflict resolved", "cloud-rows");
+      };
+    };
     if ($("signout")) $("signout").onclick = () => {
       cloud.account = "";
       recordCloud("Signed out");

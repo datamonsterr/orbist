@@ -22,6 +22,8 @@ pub struct Settings {
     pub rigor: usize,
     pub cost_limit: usize,
     #[serde(default)]
+    pub ask_before_tools: bool,
+    #[serde(default)]
     pub cap: Option<u64>,
     #[serde(default)]
     pub grants: Vec<String>,
@@ -71,6 +73,7 @@ pub fn projects(home: &Coordinator) -> Result<Vec<Project>, ReplicaError> {
                 autonomy: 1,
                 rigor: 1,
                 cost_limit: 0,
+                ask_before_tools: false,
                 cap: None,
                 grants: Vec::new(),
             });

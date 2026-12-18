@@ -74,6 +74,7 @@ pub struct ProjectSettings {
     pub working_branch: String,
     pub default_branch: String,
     pub tag_notes: Vec<(String, String)>,
+    pub ask_before_tools: bool,
 }
 
 impl ProjectSettings {
@@ -92,6 +93,7 @@ pub enum ProjectChange {
     Tag(String),
     Rigor(usize),
     CostLimit(usize),
+    AskBeforeTools(bool),
     Cap(u64),
     Grant(String, bool),
     Remove,
@@ -184,6 +186,18 @@ pub struct PhoneInvite {
 pub trait DeviceSource {
     fn local_configuration(&self) -> Option<crate::configuration::Local> {
         orbist_trace::skip!("Fixtures and non-local views have no coordinator filesystem");
+        None
+    }
+    fn browser_fixture(&self) -> bool {
+        orbist_trace::skip!("Only fixtures show sample browser content");
+        true
+    }
+    fn browser(
+        &self,
+        _task: &str,
+        _action: orbist_protocol::local::BrowserAction,
+    ) -> Option<Result<orbist_protocol::local::BrowserFrame, String>> {
+        orbist_trace::skip!("Fixture workspaces use the reference page");
         None
     }
     fn fleet(&self) -> orbist_protocol::fleet::View;

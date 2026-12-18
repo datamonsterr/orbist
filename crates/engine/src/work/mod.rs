@@ -56,8 +56,9 @@ pub use conversations::{
 };
 pub use copies::{Unprepared, isolate_copy, prepare_copy};
 pub use crew::{
-    CrewError, Outcome, Progress, Report, open_plan, plan, report, resolve_step, review_view,
-    reviews, revise_plan, run_plan,
+    CrewError, Outcome, Progress, Report, TaskPlanInfo, advance_plans_for_task, is_task_backlogged,
+    is_task_blocked, open_plan, plan, report, resolve_step, review_view, reviews, revise_plan,
+    run_plan, set_task_backlog, task_plan_info,
 };
 pub use delivery::{
     DeliveryError, Waiting, delivery_evidence, head, mergeable, propose_head, record_review,

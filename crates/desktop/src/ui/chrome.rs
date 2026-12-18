@@ -80,6 +80,7 @@ fn open(
 }
 
 pub fn title_bar(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Pure title bar rendering");
     let tool = |id: &'static str, label: String, glyph: &str| {
         button(id, label)
             .h(px(32.0))
@@ -108,12 +109,25 @@ pub fn title_bar(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                 shell.show_stage(Stage::Board, window, cx);
             })),
         )
-        .child(
+        .child({
+            let count = shell.cards().len();
             tool("cards", Command::Cards.accessible_label(), "doc")
                 .px(px(8.0))
+                .children((count > 0).then(|| {
+                    control(
+                        "cards-count",
+                        Role::Label,
+                        tr!("{a0} cards", a0 = count).to_owned(),
+                    )
+                    .px(px(5.0))
+                    .py(px(1.0))
+                    .rounded(px(999.0))
+                    .bg(theme::accent().opacity(0.18))
+                    .child(mono(count.to_string(), 10.5).text_color(theme::accent()))
+                }))
                 .child(keycap(Command::Cards.keycap()))
-                .on_click(open(Overlay::Cards, cx)),
-        )
+                .on_click(open(Overlay::Cards, cx))
+        })
         .child(
             tool("settings", Command::Settings.accessible_label(), "sliders")
                 .px(px(8.0))
@@ -218,6 +232,7 @@ fn rail_button(
 }
 
 fn right_rail(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Pure right rail rendering of crew grouped by state");
     let crew = shell
         .workspace
         .first_mate(shell.session.active())
@@ -227,6 +242,7 @@ fn right_rail(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         (CrewState::Failed, tr!("Failed")),
         (CrewState::Working, tr!("Working")),
         (CrewState::Queued, tr!("Queued")),
+        (CrewState::Blocked, tr!("Blocked")),
         (CrewState::Landed, tr!("Landed")),
     ];
     let mut rail = div()

@@ -99,9 +99,17 @@ impl Setup<'_> {
         installed: bool,
     ) -> Result<NativeLaunch, String> {
         orbist_trace::skip!("Preparation is recorded with the launch; account paths are private");
+        let ask_before_tools = match task.target {
+            NavigationTarget::Project(id) => projects::projects(home)
+                .ok()
+                .and_then(|list| list.into_iter().find(|project| project.id == id))
+                .is_some_and(|project| project.settings.ask_before_tools),
+            NavigationTarget::Global => false,
+        };
         let launch = installed
             .then(|| self.native(run, harness))
             .flatten()
+            .map(|launch| launch.ask_before_tools(harness, ask_before_tools))
             .ok_or_else(|| format!("{} is not installed on this computer", run.provider))?;
         if run.account != format!("system-{}", run.provider) {
             let target = crate::setup::home::Target {
@@ -609,6 +617,11 @@ pub(super) fn refuse(home: &mut Coordinator, run: Run, reason: &str) -> Result<(
         ..run
     };
     save(home, &failed)?;
+    if let Err(work::CrewError::Journal(error)) =
+        work::advance_plans_for_task(home, &TaskId(failed.task.clone()), work::Outcome::Failed)
+    {
+        return Err(error);
+    }
     orbist_trace::event!(
         "run.failed",
         "task": failed.task,
@@ -670,6 +683,9 @@ pub fn prepare_runs(home: &mut Coordinator, setup: Setup<'_>) -> Result<Vec<Orde
         });
     let mut orders = Vec::new();
     for run in waiting {
+        if work::is_task_blocked(home, &TaskId(run.task.clone()))? {
+            continue;
+        }
         if let Some(known) = execution::tracked_attempt(&Journal(home), &run.task)? {
             let state = known.effective_state(recovery_state(home, &run.task)?);
             if state != RecoveryState::Interrupted {
@@ -1422,6 +1438,48 @@ fn finish_checkpoint(
     work::finish_turn(&mut Journal(home), &task_id)
 }
 
+fn advance_task_plans(home: &mut Coordinator, task: &str) -> Result<(), ReplicaError> {
+    orbist_trace::skip!("plan.step_resolved and run.queued record each plan transition");
+    match work::advance_plans_for_task(home, &TaskId(task.to_owned()), work::Outcome::Succeeded) {
+        Ok(released) => {
+            for next in released {
+                if run_of(home, &next.0)?.is_none() {
+                    queue_run(home, &next.0)?;
+                }
+            }
+            Ok(())
+        }
+        Err(work::CrewError::Journal(error)) => Err(error),
+        Err(_) => Ok(()),
+    }
+}
+
+fn settle_failed(
+    home: &mut Coordinator,
+    run: Run,
+    task: &str,
+    reason: &DriveError,
+) -> Result<(), ReplicaError> {
+    orbist_trace::skip!(
+        "The caller's run outcome is recorded by refuse, save and forget_approvals"
+    );
+    work::expire_session(&mut Journal(home), &TaskId(task.to_owned()))?;
+    if matches!(reason, DriveError::Suspended) {
+        save(
+            home,
+            &Run {
+                state: RunState::WaitingOnUser,
+                detail: reason.to_string(),
+                ..run
+            },
+        )?;
+    } else {
+        forget_session(home, task)?;
+        refuse(home, run, &reason.to_string())?;
+    }
+    super::approvals::forget_approvals(home, task)
+}
+
 pub fn settle_run(
     home: &mut Coordinator,
     setup: Setup<'_>,
@@ -1462,24 +1520,7 @@ pub fn settle_run(
     release(home, setup, task)?;
     let turn = match outcome {
         Ok(turn) => turn,
-        Err(reason @ DriveError::Suspended) => {
-            work::expire_session(&mut Journal(home), &TaskId(task.to_owned()))?;
-            save(
-                home,
-                &Run {
-                    state: RunState::WaitingOnUser,
-                    detail: reason.to_string(),
-                    ..run
-                },
-            )?;
-            return super::approvals::forget_approvals(home, task);
-        }
-        Err(reason) => {
-            forget_session(home, task)?;
-            work::expire_session(&mut Journal(home), &TaskId(task.to_owned()))?;
-            refuse(home, run, &reason.to_string())?;
-            return super::approvals::forget_approvals(home, task);
-        }
+        Err(reason) => return settle_failed(home, run, task, &reason),
     };
     super::approvals::forget_approvals(home, task)?;
     note_session(home, task, &turn.session)?;
@@ -1510,6 +1551,7 @@ pub fn settle_run(
     changes.extend(execution::finish_change(&Journal(home), task)?);
     commit(home, &changes)?;
     finish_checkpoint(home, &done, &turn.session)?;
+    advance_task_plans(home, task)?;
     orbist_trace::event!("recovery.attempt_finished", "task": task);
     orbist_trace::event!(
         "chat.assistant",

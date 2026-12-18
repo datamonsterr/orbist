@@ -383,8 +383,7 @@ fn run_heavy(
 fn service_report_reply(home: &Coordinator) -> Result<LocalReply, String> {
     orbist_trace::skip!("Read-only host load, heavy config, and background service report");
     let platform = work::Platform::current();
-    let authorized = platform == work::Platform::MacOs;
-    let service = work::service_report(home, platform, authorized).map_err(text)?;
+    let service = work::service_report(home, platform).map_err(text)?;
     let config = work::heavy_config(home).map_err(text)?;
     let last = work::last_heavy_status(home).map_err(text)?;
     let mut probe = work::HostLoadProbe;
@@ -410,11 +409,9 @@ fn run_service_action_reply(
         _ => return Err(format!("unsupported service action: {action}")),
     };
     let platform = work::Platform::current();
-    let authorized = platform == work::Platform::MacOs;
     let outcome = work::run_service_action(
         home,
         platform,
-        authorized,
         action,
         confirmed,
         work::execute_host_service_action,

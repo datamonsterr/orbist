@@ -172,6 +172,32 @@ fn two_machines_need_a_confirmed_fenced_takeover() {
 }
 
 #[test]
+fn promoted_home_reports_confirmed_checkpoint_and_pending_tip() {
+    let peers = fleet(&["a", "b"], Some("w"));
+    let (a, b, witness) = (&peers[0], &peers[1], &peers[2]);
+    a.lock()
+        .submit(&task("r1", "saved"), &mut links(&[b, witness]))
+        .unwrap();
+    let mut home = b.lock();
+    home.campaign(&mut links(&[witness])).unwrap();
+    // Promotion appends a barrier and clears peer matches until the old home replies.
+    let promoted = home.standby_status();
+    assert_eq!(
+        (promoted.commit_index, promoted.tip, promoted.standby_behind),
+        (1, 2, 2)
+    );
+    for _ in 0..2 {
+        assert!(matches!(
+            home.submit(&task("r2", "pending"), &mut links(&[witness])),
+            Err(ReplicaError::Unreplicated)
+        ));
+    }
+    let view = home.standby_status();
+    assert_eq!((view.commit_index, view.standby_behind), (1, 4));
+    assert_eq!(view.tip, 4);
+}
+
+#[test]
 fn manual_fence_requires_a_current_pair_and_persists_the_successor() {
     let topology = topology(&["a", "b"], None);
     let path = scratch("manual-fence").join("home.redb");

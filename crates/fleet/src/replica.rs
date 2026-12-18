@@ -39,7 +39,7 @@ pub enum ReplicaError {
     Unreplicated,
     #[error("authority is contested; irreversible actions are held")]
     Contested,
-    #[error("promotion blocked: {0:?}")]
+    #[error("{0}")]
     Blocked(PromotionBlock),
     #[error("takeover was not confirmed by an authorized operator")]
     Unconfirmed,
@@ -520,7 +520,7 @@ impl Replica {
             .data_voters
             .iter()
             .find(|voter| voter.as_str() != self.node.id());
-        let (standby, standby_behind) = if self.node.authority().is_some() {
+        let (standby, standby_behind, tip) = if self.node.authority().is_some() {
             let mut lagging: Option<(String, u64)> = None;
             for voter in &topology.data_voters {
                 if voter == self.node.id() {
@@ -532,8 +532,8 @@ impl Replica {
                 }
             }
             match lagging {
-                Some((name, behind)) => (Some(name), behind),
-                None => (None, 0),
+                Some((name, behind)) => (Some(name), behind, tip),
+                None => (None, 0, tip),
             }
         } else {
             let behind = self.node.behind();
@@ -542,7 +542,7 @@ impl Replica {
             } else {
                 other.cloned()
             };
-            (name, behind)
+            (name, behind, tip.saturating_add(behind))
         };
         let voters = topology.data_voters.len() + usize::from(topology.witness.is_some());
         let required = voters / 2 + 1;
@@ -565,6 +565,7 @@ impl Replica {
                 .collect(),
             active,
             commit_index: self.node.commit(),
+            tip,
             last_confirmed_ms: (self.confirmed_ms != 0).then_some(self.confirmed_ms),
             standby,
             standby_behind,

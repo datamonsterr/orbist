@@ -293,6 +293,7 @@ fn heavy_allowlist_hooks_service_report_and_scoped_process_check() {
     let LocalReply::Output(report) = client.call(&LocalRequest::ServiceReport) else {
         panic!("expected service report");
     };
+    assert_eq!(report["service"].get("authorized"), Some(&json!(null)));
     assert_eq!(report["config"]["allowlist"], json!(["echo hi"]));
     assert_eq!(report["last"]["hook_failure"], "post-note");
     assert!(matches!(

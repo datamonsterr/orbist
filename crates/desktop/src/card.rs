@@ -487,6 +487,17 @@ impl Card {
         self
     }
 
+    pub(crate) fn action_label<'a>(&self, action: &'a Action) -> &'a str {
+        orbist_trace::skip!("Localizes card labels without changing the submitted answer");
+        match action.label.as_str() {
+            "Rewind conversation only" if self.id.starts_with("rewind/") => {
+                tr!("Rewind conversation only")
+            }
+            "Reconcile" if self.id.starts_with("effect/") => tr!("Reconcile"),
+            label => label,
+        }
+    }
+
     #[must_use]
     pub fn primary_action(&self) -> Option<&Action> {
         self.actions.iter().find(|action| action.primary)
@@ -494,6 +505,7 @@ impl Card {
 
     #[must_use]
     pub fn spoken(&self) -> Vec<String> {
+        orbist_trace::skip!("Builds spoken card text without submitting a decision");
         let mut lines = vec![
             format!("{}, {}", self.chip.label(), self.title),
             self.byline.clone(),
@@ -502,7 +514,11 @@ impl Card {
         lines.extend(self.facts.iter().map(Fact::spoken));
         lines.extend(self.figure.spoken());
         lines.extend(self.choices.iter().cloned());
-        lines.extend(self.actions.iter().map(|action| action.label.clone()));
+        lines.extend(
+            self.actions
+                .iter()
+                .map(|action| self.action_label(action).to_owned()),
+        );
         lines.retain(|line| !line.is_empty());
         lines
     }

@@ -10,7 +10,14 @@ use orbist_protocol::{NodeKey, Role};
 
 use crate::remote::Ssh;
 
+const LAN_HELP: &str =
+    "LAN pairing: orbist --headless coordinator --node lan --name desk --bind <LAN_IP>
+On the worker run the printed orbist worker --join <code> or scan the QR.
+Fingerprints are verified automatically. A fresh code appears after use or 10 minutes.
+For private offer tokens use --join - (stdin) or --join-file PATH.";
+
 #[derive(Parser)]
+#[command(after_help = LAN_HELP)]
 #[command(about = "Run an Orbist node or manage its desktop links")]
 #[command(name = "orbist-headless", version)]
 pub(crate) struct Cli {
@@ -28,6 +35,7 @@ pub(crate) enum Command {
     #[command(
         about = "Run the coordinator that issues pairing offers and assigns work; submit tasks from the desktop app or MCP"
     )]
+    #[command(after_help = LAN_HELP)]
     Coordinator {
         #[command(flatten)]
         node: NodeArgs,
@@ -233,13 +241,12 @@ pub(crate) enum Command {
         arguments: Vec<String>,
     },
     #[command(about = "Run a worker that joins a coordinator with a pairing token")]
+    #[command(after_help = LAN_HELP)]
     Worker {
         #[command(flatten)]
         node: NodeArgs,
-        #[arg(
-            help = "Pairing token from a coordinator offer, or - to read it from stdin; prefer --join-file"
-        )]
-        #[arg(long, value_name = "PAIRING_TOKEN")]
+        #[arg(help = "One-time LAN code, or - to read a code or pairing token from stdin")]
+        #[arg(long, value_name = "CODE")]
         join: Option<String>,
         #[arg(
             help = "Read the pairing token from a regular file only its owner can access (at most 4096 bytes); on Windows its access rights are not checked"

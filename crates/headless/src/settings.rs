@@ -137,6 +137,7 @@ fn add_project(home: &mut Coordinator, folder: &str, goal: &str) -> Outcome {
 }
 
 fn edit_project(home: &mut Coordinator, id: u64, edit: ProjectEdit) -> Outcome {
+    orbist_trace::event!("settings.project_edited","project":id);
     let mut saved = desktop::projects(home)
         .map_err(text)?
         .into_iter()
@@ -150,6 +151,26 @@ fn edit_project(home: &mut Coordinator, id: u64, edit: ProjectEdit) -> Outcome {
                 settings.tags.push(tag);
             }
         }
+        ProjectEdit::Cap(amount) => {
+            settings.cap = Some(amount);
+            settings.cost_limit = 1;
+        }
+        ProjectEdit::Grant(action, on) => {
+            if !matches!(
+                action.as_str(),
+                "pr" | "check" | "review" | "merge" | "deploy" | "batch-paused"
+            ) {
+                return Err("Unknown delivery grant".into());
+            }
+            settings.grants.retain(|key| key != &action);
+            if on {
+                settings.grants.push(action);
+            }
+        }
+        ProjectEdit::Rigor(3..)
+        | ProjectEdit::Autonomy(3..)
+        | ProjectEdit::Delivery(3..)
+        | ProjectEdit::CostLimit(3..) => return Err("Invalid project option".into()),
         ProjectEdit::Rigor(rigor) => settings.rigor = rigor,
         ProjectEdit::CostLimit(limit) => settings.cost_limit = limit,
         ProjectEdit::Delivery(delivery) => settings.delivery = delivery,

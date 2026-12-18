@@ -304,6 +304,11 @@ pub enum LocalRequest {
     CancelForgeSignIn {
         session: String,
     },
+    Deliver {
+        task: String,
+        update: String,
+        action: String,
+    },
     DisconnectForge {
         forge: String,
     },
@@ -378,6 +383,8 @@ pub enum ProjectEdit {
     Tag(String),
     Rigor(usize),
     CostLimit(usize),
+    Cap(u64),
+    Grant(String, bool),
     Delivery(usize),
     Autonomy(usize),
 }

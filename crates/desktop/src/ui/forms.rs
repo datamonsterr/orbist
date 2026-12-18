@@ -16,6 +16,7 @@ pub struct Forms {
     pub api_key: Entity<InputState>,
     pub secret_name: Entity<InputState>,
     pub secret_value: Entity<InputState>,
+    pub cap: Entity<InputState>,
     pub rename: Entity<InputState>,
     pub tag: Entity<InputState>,
     pub task_key: Entity<InputState>,
@@ -38,6 +39,7 @@ impl Forms {
             api_key: input(tr!("API key"), true),
             secret_name: input(tr!("NAME"), false),
             secret_value: input(tr!("Value"), true),
+            cap: input("0", false),
             rename: input(tr!("Project name"), false),
             tag: input(tr!("New tag"), false),
             task_key: input(tr!("INF"), false),
@@ -73,6 +75,7 @@ impl Forms {
 
 impl Shell {
     pub(super) fn fill_forms(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        orbist_trace::skip!("Populate local inputs from the settings snapshot");
         if self.pages.tab == SettingsTab::Projects {
             let key = self.sources().task_key();
             self.forms
@@ -82,6 +85,15 @@ impl Shell {
         if let SettingsTab::ProjectPage(index) = self.pages.tab
             && let Some(settings) = self.sources().projects().into_iter().nth(index)
         {
+            self.forms.cap.update(cx, |input, cx| {
+                input.set_value(
+                    settings
+                        .cap
+                        .map_or_else(String::new, |amount| amount.to_string()),
+                    window,
+                    cx,
+                );
+            });
             self.forms.rename.update(cx, |input, cx| {
                 input.set_value(settings.project.name, window, cx);
             });
@@ -141,6 +153,17 @@ impl Shell {
                     crate::sources::DeviceAction::ChangeAddress(value.clone())
                 };
                 (!value.is_empty()).then_some(Intent::Device(name.clone(), action))
+            }
+            Intent::SetCap(index) => {
+                orbist_trace::skip!("Parses unsigned ledger units before saving the project");
+                self.forms
+                    .cap
+                    .read(cx)
+                    .value()
+                    .trim()
+                    .parse()
+                    .ok()
+                    .map(|amount| Intent::Project(*index, ProjectChange::Cap(amount)))
             }
             Intent::RenameProject(index) => {
                 let name = self.forms.rename.read(cx).value().trim().to_owned();

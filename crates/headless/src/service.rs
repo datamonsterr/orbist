@@ -505,6 +505,15 @@ impl Service {
         self.views.subscribe()
     }
 
+    pub(crate) fn signing_in(&self) -> bool {
+        orbist_trace::skip!("Read-only check of open sign-ins for the idle check");
+        self.sign_ins
+            .views()
+            .into_iter()
+            .chain(self.forges.views())
+            .any(|view| view.state == orbist_protocol::AccountSignInState::Waiting)
+    }
+
     fn setup(&self) -> Setup<'_> {
         Setup {
             data: &self.data,
@@ -1382,7 +1391,11 @@ impl Service {
                 |error| refused(&error),
                 |view| LocalReply::View(Box::new(view)),
             ),
-            LocalRequest::ShutdownIfIdle { .. } => refused(&"service restart deferred"),
+            LocalRequest::ShutdownIfIdle => refused(&if crate::peers::desktop_started() {
+                orbist_protocol::local::RESTART_DEFERRED
+            } else {
+                orbist_protocol::local::NOT_DESKTOP_STARTED
+            }),
             request => settings::answer(home, &self.data, request),
         }
     }

@@ -235,14 +235,20 @@ pub(crate) async fn run(
             offers,
             standbys,
             witness,
-        } => (
-            node,
-            Task::Coordinate {
-                offers,
-                standbys,
-                witness,
-            },
-        ),
+            desktop_started,
+        } => {
+            if desktop_started {
+                crate::peers::mark_desktop_started();
+            }
+            (
+                node,
+                Task::Coordinate {
+                    offers,
+                    standbys,
+                    witness,
+                },
+            )
+        }
         command @ (Command::RequestDesktop { .. }
         | Command::AllowDesktop { .. }
         | Command::ForgetDesktop { .. }
@@ -950,18 +956,21 @@ where
     }
 }
 
-fn shutdown_allowed(request: &LocalRequest, home: &Coordinator) -> bool {
-    use orbist_engine::desktop::{RunState, runs};
+fn shutdown_allowed(request: &LocalRequest, home: &Coordinator, service: &Service) -> bool {
+    use orbist_engine::desktop::runs;
+    orbist_trace::skip!("The restartable check records each idle decision");
     match request {
         LocalRequest::Shutdown => true,
-        LocalRequest::ShutdownIfIdle { debug_only } => {
-            let idle = (!debug_only || orbist_trace::recording())
-                && runs(home).is_ok_and(|runs| {
-                    runs.iter()
-                        .all(|run| matches!(run.state, RunState::Done | RunState::Failed))
-                });
-            orbist_trace::event!("service.shutdown_checked", "allowed": idle, "debug_only": debug_only);
-            idle
+        LocalRequest::ShutdownIfIdle => {
+            let states = runs(home)
+                .ok()
+                .map(|runs| runs.into_iter().map(|run| run.state).collect::<Vec<_>>());
+            crate::peers::restartable(
+                crate::peers::desktop_started(),
+                service.signing_in(),
+                crate::peers::attached(),
+                states.as_deref(),
+            )
         }
         _ => false,
     }
@@ -1002,7 +1011,7 @@ async fn elected(
             ()=tokio::time::sleep(ELECTION_POLL)=>{}
             Some(job)=phone::next(phones)=>job(home,service),
             Some((request,reply,caller,completion))=calls.recv()=> {
-                if caller.origin() == "local" && shutdown_allowed(&request, home) {
+                if caller.origin() == "local" && shutdown_allowed(&request, home, service) {
                     local::acknowledge_shutdown(reply, completion).await;
                     return None;
                 }
@@ -1271,6 +1280,9 @@ async fn coordinate<T: Transport>(
             updater.schedule();
         }
     }
+    if crate::peers::desktop_started() {
+        crate::peers::hold(directory);
+    }
     let (callers, mut calls) = local::listen(directory, service.views())?;
     let desktops = remote::Gate {
         listen: agents.remote,
@@ -1324,7 +1336,7 @@ async fn coordinate<T: Transport>(
                 reply.send(enroll::handle_wire_request(&mut coordinator, request, now())).ok();
             }
             Some((request, reply, caller, completion)) = calls.recv() => {
-                if caller.origin() == "local" && shutdown_allowed(&request, &coordinator) {
+                if caller.origin() == "local" && shutdown_allowed(&request, &coordinator, &service) {
                     local::acknowledge_shutdown(reply, completion).await;
                     return Ok(());
                 }

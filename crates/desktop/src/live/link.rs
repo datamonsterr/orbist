@@ -1,6 +1,7 @@
 mod trace;
 
 use std::{
+    fs,
     io::{self, Read, Write},
     path::{Path, PathBuf},
     sync::{
@@ -89,6 +90,7 @@ const WAKE_POLL_INTERVAL: Duration = Duration::from_secs(1);
 const DRAIN: Duration = Duration::from_millis(500);
 const TRIES: u32 = 5;
 const LINGER: Duration = Duration::from_secs(5);
+const EXIT: Duration = Duration::from_secs(15);
 const PROBE: Duration = Duration::from_secs(2);
 const TAILSCALE_POLL: Duration = Duration::from_secs(5);
 const TAILSCALE_TIMEOUT: Duration = Duration::from_secs(2);
@@ -662,8 +664,36 @@ struct Worker {
     kind: ServiceKind,
     checked_startup: bool,
     attempted: bool,
+    proved_owned: bool,
     last_logged_error: Option<String>,
     logs: usize,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Restart {
+    Done,
+    Busy,
+    Unowned,
+    Stuck,
+}
+
+fn released(directory: &Path, patience: Duration) -> bool {
+    orbist_trace::skip!(
+        "Polls until the old service has released its lock; callers record the outcome"
+    );
+    let lock = directory.join(orbist_headless::SERVICE_LOCK);
+    let deadline = Instant::now() + patience;
+    loop {
+        match fs::OpenOptions::new().read(true).write(true).open(&lock) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return true,
+            Ok(file) if file.try_lock().is_ok() => return true,
+            _ => {}
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
 }
 
 impl Worker {
@@ -692,6 +722,7 @@ impl Worker {
             kind: ServiceKind::External,
             checked_startup: false,
             attempted: false,
+            proved_owned: false,
             last_logged_error: None,
             logs: 0,
         }
@@ -1038,21 +1069,39 @@ impl Worker {
         mirror.version += 1;
     }
 
-    fn restart_idle(&mut self, debug_only: bool) -> bool {
-        let Some(socket) = &self.socket else {
-            return false;
+    fn restart_idle(&mut self) -> Restart {
+        let Some(socket) = self.socket.clone() else {
+            return Restart::Unowned;
         };
-        let stopped = matches!(
-            call(socket, &LocalRequest::ShutdownIfIdle { debug_only }),
-            Ok(LocalReply::Done)
-        );
-        orbist_trace::event!("desktop.idle_shutdown", "stopped": stopped, "debug_only": debug_only);
-        if stopped {
-            wait_for_exit(socket);
-            self.socket = None;
-            self.restart();
+        let outcome = match call(&socket, &LocalRequest::ShutdownIfIdle) {
+            Ok(LocalReply::Done) => Restart::Done,
+            Ok(LocalReply::Refused { reason })
+                if reason == orbist_protocol::local::RESTART_DEFERRED =>
+            {
+                Restart::Busy
+            }
+            _ => Restart::Unowned,
+        };
+        orbist_trace::event!("desktop.idle_shutdown", "stopped": outcome == Restart::Done,
+            "owned": outcome != Restart::Unowned);
+        if outcome != Restart::Done {
+            return outcome;
         }
-        stopped
+        wait_for_exit(&socket);
+        let data = held(&self.mirror).local_data.clone();
+        if reachable(&socket, PROBE) || data.is_some_and(|data| !released(&data, EXIT)) {
+            orbist_trace::event!("desktop.service_exit_timeout");
+            let text =
+                tr!("The Orbist service did not finish stopping. Quit Orbist and open it again.");
+            eprintln!("{text}");
+            let mut mirror = held(&self.mirror);
+            mirror.refused = Some(text.to_owned());
+            mirror.version += 1;
+            return Restart::Stuck;
+        }
+        self.socket = None;
+        self.restart();
+        Restart::Done
     }
 
     fn check_startup(&mut self) -> bool {
@@ -1070,19 +1119,21 @@ impl Worker {
         if recovered {
             orbist_trace::event!("desktop.fallback_recovered");
             self.attempted = true;
-            return self.restart_idle(false);
+            return self.restart_idle() == Restart::Done;
         }
-        !orbist_trace::enabled() && self.restart_idle(true)
+        false
     }
 
     fn trace_off(&mut self) {
-        let owned = matches!(self.kind, ServiceKind::Existing | ServiceKind::Started);
         if self.kind == ServiceKind::Existing && !self.attempted {
             self.attempted = true;
-            if self.restart_idle(false) {
-                return;
+            match self.restart_idle() {
+                Restart::Done | Restart::Stuck => return,
+                Restart::Busy => self.proved_owned = true,
+                Restart::Unowned => {}
             }
         }
+        let owned = self.proved_owned || self.kind == ServiceKind::Started;
         let busy = held(&self.mirror).view.as_ref().is_some_and(|view| {
             view.runs.iter().any(|run| {
                 !matches!(
@@ -1102,6 +1153,10 @@ impl Worker {
         } else if cfg!(target_os = "macos") {
             tr!(
                 "Service tracing is off. On the host, insert --debug before coordinator in ProgramArguments in dev.orbist.service.plist and reload the LaunchAgent."
+            )
+        } else if cfg!(windows) {
+            tr!(
+                "Service tracing is off. On the host, add --debug before coordinator in the service's start command, then stop the service and start it again."
             )
         } else {
             tr!(
@@ -1836,6 +1891,55 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn only_a_service_that_proves_ownership_is_called_owned() -> anyhow::Result<()> {
+        use std::os::unix::net::UnixListener;
+        let _listener = orbist_trace::subscribe();
+        for (reason, owned) in [
+            (orbist_protocol::local::NOT_DESKTOP_STARTED, false),
+            (orbist_protocol::local::RESTART_DEFERRED, true),
+        ] {
+            let directory = tempfile::tempdir()?;
+            let mut worker = worker(missing(directory.path()), directory.path())?;
+            worker.kind = ServiceKind::Existing;
+            let socket = socket_in(directory.path());
+            worker.socket = Some(socket.clone());
+            let listener = UnixListener::bind(&socket)?;
+            let server = thread::spawn(move || -> io::Result<_> {
+                let (mut stream, _) = listener.accept()?;
+                let reply = LocalReply::Refused {
+                    reason: reason.to_owned(),
+                };
+                serve_one(&mut stream, &reply)
+            });
+            worker.trace_off();
+            let request = server
+                .join()
+                .map_err(|_| anyhow::anyhow!("server panicked"))?;
+            assert_eq!(request?, LocalRequest::ShutdownIfIdle);
+            assert_eq!(worker.proved_owned, owned);
+            assert!(worker.socket.is_some());
+            let notice = held(&worker.mirror).trace_notice.clone().expect("a notice");
+            assert_eq!(notice.1, owned);
+            assert_eq!(notice.0.contains("On the host"), !owned);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_service_still_holding_its_lock_has_not_exited() -> anyhow::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let patience = Duration::from_millis(100);
+        assert!(released(directory.path(), patience));
+        let lock = fs::File::create(directory.path().join(orbist_headless::SERVICE_LOCK))?;
+        lock.try_lock()?;
+        assert!(!released(directory.path(), patience));
+        drop(lock);
+        assert!(released(directory.path(), patience));
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn fallback_retries_only_once_after_a_successful_status() -> anyhow::Result<()> {
         use std::os::unix::net::UnixListener;
         let _listener = orbist_trace::subscribe();
@@ -1866,7 +1970,7 @@ mod tests {
                 .join()
                 .map_err(|_| anyhow::anyhow!("server panicked"))?;
             if recovered {
-                assert_eq!(request?, LocalRequest::ShutdownIfIdle { debug_only: false });
+                assert_eq!(request?, LocalRequest::ShutdownIfIdle);
                 assert!(worker.socket.is_none());
                 assert_eq!(held(&worker.mirror).state, State::Restarting);
             } else {

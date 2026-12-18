@@ -16,6 +16,7 @@ use anyhow::Context as _;
 use super::link;
 pub use super::link::{Found, ServiceKind};
 
+const DESKTOP_STARTED: &str = "--desktop-started";
 const PATIENCE: Duration = Duration::from_secs(60);
 const POLL: Duration = Duration::from_millis(50);
 const LOOPBACK: &[&str] = &["--node", "loopback", "--tailnet", "local", "--port", "0"];
@@ -194,6 +195,9 @@ pub fn find_or_start_with(program: &Path, folder: &Path) -> anyhow::Result<Found
             args.push("--debug");
         }
         args.push(mode);
+        if mode == "coordinator" {
+            args.push(DESKTOP_STARTED);
+        }
         args
     };
     if orbist_headless::joined_home(folder) {

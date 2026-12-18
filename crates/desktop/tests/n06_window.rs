@@ -39,10 +39,23 @@ impl Drop for Service {
 }
 
 fn start(folder: &Path, programs: &Path) -> Option<Service> {
+    launched(folder, programs, true)
+}
+
+fn start_by_hand(folder: &Path, programs: &Path) -> Option<Service> {
+    launched(folder, programs, false)
+}
+
+fn launched(folder: &Path, programs: &Path, marked: bool) -> Option<Service> {
     let programs = programs.to_string_lossy();
+    let prefix: &[&str] = if marked {
+        &["--headless", "coordinator", "--desktop-started"]
+    } else {
+        &["--headless", "coordinator"]
+    };
     service::launch(
         Path::new(env!("CARGO_BIN_EXE_orbist")),
-        &["--headless", "coordinator"],
+        prefix,
         folder,
         &service::nodes(false, false),
         &["--confine-programs", &programs],
@@ -180,6 +193,7 @@ fn start_debug(folder: &Path, programs: &Path, traces: &Path) -> Service {
             "--debug",
             "--headless",
             "coordinator",
+            "--desktop-started",
             "--node",
             "loopback",
             "--tailnet",
@@ -336,7 +350,7 @@ fn supervised_child(root: &Path) -> anyhow::Result<()> {
         Box::new(move || service::find_or_start_with(&program, &folder)),
     )?;
     home.settle();
-    if matches!(scenario.as_str(), "busy" | "installed") {
+    if matches!(scenario.as_str(), "busy" | "installed" | "hand") {
         let notice = until(&home, |workspace| {
             workspace
                 .service()
@@ -348,7 +362,7 @@ fn supervised_child(root: &Path) -> anyhow::Result<()> {
         if scenario == "busy" {
             assert_ne!(notice.pauses, [] as [String; 0]);
         } else {
-            assert!(notice.text.contains("orbist.service"));
+            assert!(notice.text.contains("On the host"));
         }
         return Ok(());
     }
@@ -365,7 +379,7 @@ fn supervised_debug_launch_collects_coordinator_events() -> anyhow::Result<()> {
     if let Some(root) = std::env::var_os(SUPERVISED) {
         return supervised_child(Path::new(&root));
     }
-    for scenario in ["fresh", "idle", "busy", "installed", "plain"] {
+    for scenario in ["fresh", "idle", "busy", "installed", "plain", "hand"] {
         let temp = tempfile::tempdir()?;
         let root = temp.path();
         let bin = agent(root);
@@ -373,7 +387,8 @@ fn supervised_debug_launch_collects_coordinator_events() -> anyhow::Result<()> {
         let data = root.join("data");
         let _old = match scenario {
             "idle" | "busy" => start(&data, &bin),
-            "installed" => start(&root.join("orbist/coordinator"), &bin),
+            "installed" => start_by_hand(&root.join("orbist/coordinator"), &bin),
+            "hand" => start_by_hand(&data, &bin),
             "plain" => Some(start_debug(&data, &bin, &root.join("service-traces"))),
             _ => None,
         };
@@ -422,21 +437,21 @@ exec "$ORBIST_TEST_BINARY" "$@" --confine-programs "$ORBIST_TEST_SUPERVISED/bin"
         assert!(output.status.success(), "{scenario}: {output:?}");
         if scenario == "plain" {
             assert!(!traces.exists());
-            assert!(starts.contains("--headless coordinator"));
-            assert!(!starts.contains("--debug"));
+            assert_eq!(starts.len(), 0);
+            assert!(orbist_desktop::live::answers(&data));
             continue;
         }
         let rows = read_single_trace(&traces)?;
         let count = |event: &str| rows.iter().filter(|row| row["event"] == event).count();
-        if matches!(scenario, "busy" | "installed") {
+        if matches!(scenario, "busy" | "installed" | "hand") {
             assert!(String::from_utf8_lossy(&output.stderr).contains("tracing is off"));
             assert_eq!(starts.len(), 0);
             assert_eq!(count("desktop.service_restarting"), 0);
             assert_eq!(
                 count("desktop.idle_shutdown"),
-                usize::from(scenario == "busy")
+                usize::from(matches!(scenario, "busy" | "hand"))
             );
-            let served = if scenario == "busy" {
+            let served = if scenario != "installed" {
                 data
             } else {
                 root.join("orbist/coordinator")

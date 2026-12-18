@@ -1883,7 +1883,6 @@ pub(crate) mod tests {
                 assert!(reader.read_line(&mut headers).unwrap() > 0);
             }
             assert!(headers.contains(&format!("Bearer {secret}")));
-            // Closing with unread POST data can reset the connection on Windows.
             let length = headers
                 .lines()
                 .filter_map(|line| line.split_once(':'))

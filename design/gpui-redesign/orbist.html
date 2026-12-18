@@ -1295,6 +1295,13 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         <div><dt class="quiet">Living spec</dt><dd class="mono">${escape(mate.spec)}</dd></div>
         <div><dt class="quiet">Version control</dt><dd>${mate.repos.length ? `${mate.repos.length} Git ${mate.repos.length === 1 ? "repository" : "repositories"}` : "No Git · Studio only. Keep this folder on one computer."}</dd></div>
       </dl>
+      <div class="field"><label>Autonomy<select id="project-autonomy"><option>Ask first</option><option selected>Follow app</option><option>Run on its own</option></select></label>
+      <label>Rigor<select id="project-rigor"><option>Quick</option><option selected>Default</option><option>Careful</option></select></label>
+      <label>Cost limit<select id="project-cost"><option>Follow app</option><option>Own amount</option><option>No limit</option></select></label>
+      <label id="amount-field" hidden>Ledger units<input id="project-cap" type="number" min="0" step="1"></label></div>
+      ${mate.repos.length ? `<label>Delivery<select id="project-delivery"><option>As a pull request</option><option>Local merge</option><option>Batched pull request</option></select></label>
+      <fieldset><legend>Standing grants</legend>${["Open PR","Check","Independent review","Merge","Deploy"].map((label,i)=>`<label class="option"><input type="checkbox" role="switch" id="project-grant-${i}">${label}</label>`).join("")}
+      <p class="small muted">Without Deploy, the merged release waits. Review before merge always requires your decision.</p></fieldset>` : ""}
       <label class="option"><input type="checkbox" role="switch" id="living-spec"${mate.livingSpec === false ? "" : " checked"}>Maintain living spec</label>
       <div class="field"><label for="placement">Run new work on</label>
         <select id="placement">${workerOptions(mate)}</select>
@@ -1302,6 +1309,17 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       </div>
       ${mate.repos.length > 1 ? `<div class="field"><label for="active-repo">Repository for Git actions</label><select id="active-repo">${mate.repos.map(repo => `<option${repo === mate.repo ? " selected" : ""}>${escape(repo)}</option>`).join("")}</select></div>` : ""}
     </div>`, { label: mate.name });
+    mate.policy ??= {};
+    for (const input of document.querySelectorAll('[id^="project-"]:is(select,input)')) {
+      const key = input.type === "checkbox" ? "checked" : "value";
+      if (Object.hasOwn(mate.policy,input.id)) input[key] = mate.policy[input.id];
+      input.onchange = () => {
+        mate.policy[input.id] = input[key];
+        $("amount-field").hidden = $("project-cost").selectedIndex !== 1;
+        save();
+      };
+    }
+    $("amount-field").hidden = $("project-cost").selectedIndex !== 1;
     $("living-spec").onchange = event => {
       mate.livingSpec = event.target.checked;
       save();

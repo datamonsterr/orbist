@@ -133,6 +133,18 @@ impl Home {
         }
         let target = NavigationTarget::Project(saved.id);
         let waiting = work::tasks(&self.coordinator(), target).map_or(0, |tasks| tasks.len());
+        let batch = orbist_engine::execution::forge::live::releases(&self.coordinator())
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|r| r.project == saved.id && r.mode == 2)
+            .map(|r| {
+                format!(
+                    "{} · {}",
+                    r.task.0,
+                    r.card().lead.lines().next().unwrap_or_default()
+                )
+            })
+            .collect();
         ProjectSettings {
             project,
             instructions: present("AGENTS.md"),
@@ -144,6 +156,9 @@ impl Home {
             working: 0,
             rigor: settings.rigor,
             cost_limit: settings.cost_limit,
+            cap: settings.cap,
+            grants: settings.grants.clone(),
+            batch,
             id: saved.id.0,
             accounts: u8::try_from(self.accounts().len()).unwrap_or(u8::MAX),
             remote: String::new(),
@@ -393,7 +408,12 @@ impl ProjectSource for Home {
     }
 
     fn change_project(&self, project: usize, change: &ProjectChange) {
+        orbist_trace::skip!("The settings service traces the accepted project edit");
         match change {
+            ProjectChange::Cap(amount) => self.edit_project(project, ProjectEdit::Cap(*amount)),
+            ProjectChange::Grant(action, on) => {
+                self.edit_project(project, ProjectEdit::Grant(action.clone(), *on));
+            }
             ProjectChange::Rename(name) => {
                 self.edit_project(project, ProjectEdit::Name(name.clone()));
             }

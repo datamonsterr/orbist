@@ -975,6 +975,17 @@ impl Workspace for LiveWorkspace {
             } else if card.chip == Chip::Attention && answer == "Retry" {
                 let task = id.strip_prefix("checkpoint/").unwrap_or(&id).to_owned();
                 ("retry", LocalRequest::Retry { task })
+            } else if card.chip == Chip::Merge
+                && let Some(task) = id.strip_prefix("delivery/")
+            {
+                (
+                    "deliver",
+                    LocalRequest::Deliver {
+                        task: task.to_owned(),
+                        update: self.updates.get(&id).cloned().unwrap_or_default(),
+                        action: answer.to_owned(),
+                    },
+                )
             } else if card.chip == Chip::RequiredAction {
                 let allow = answer == "Allow once";
                 (

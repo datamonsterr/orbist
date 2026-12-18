@@ -10,7 +10,7 @@ mod drivers;
 mod effects;
 mod endpoints;
 mod explain;
-mod forge;
+pub mod forge;
 mod gate;
 mod holds;
 mod hooks;

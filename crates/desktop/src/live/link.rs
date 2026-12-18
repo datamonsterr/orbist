@@ -479,7 +479,7 @@ fn invited(reply: &serde_json::Value) -> Option<(String, u64)> {
 fn saved(mirror: &Mutex<Mirror>, result: io::Result<()>) -> Result<(), String> {
     result.map_err(|error| {
         orbist_trace::event!("desktop.outbox_failed", "kind": error.kind().to_string());
-        let error = format!("Cannot save unsent work: {error}");
+        let error = tr!("Cannot save unsent work: {error}", error = error);
         let mut mirror = held(mirror);
         mirror.failures.push(Failure {
             error: error.clone(),

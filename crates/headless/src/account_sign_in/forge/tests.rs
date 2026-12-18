@@ -279,6 +279,11 @@ fn an_existing_host_login_is_used_only_when_chosen() {
         bench.until(|view| view.session == session && view.state != AccountSignInState::Waiting);
     assert_eq!(adopted.state, AccountSignInState::SignedIn, "{adopted:?}");
     assert_eq!(adopted.account, "hubber");
+    #[cfg(unix)]
+    assert!(
+        !bench.beside("status-piped").exists(),
+        "host checks must finish even when a concurrent login inherits open pipes"
+    );
     assert_eq!(
         bench.view().forge_sign_ins.len(),
         1,

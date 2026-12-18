@@ -1610,7 +1610,8 @@ impl Shell {
             let goal = self.new_goal.read(cx).value().trim().to_owned();
             if !folder.is_empty() && !goal.is_empty() {
                 if let Err(error) = self.workspace.sources().add_project(&folder, &goal) {
-                    self.project_error = Some(format!("Cannot add the project: {error}"));
+                    self.project_error =
+                        Some(tr!("Cannot add the project: {error}", error = error));
                     cx.notify();
                     return;
                 }

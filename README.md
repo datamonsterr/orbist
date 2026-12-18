@@ -72,7 +72,7 @@ Desktop dictation needs FFmpeg on PATH with PulseAudio (Linux), AVFoundation (ma
 ### Running agents & optional tools
 
 - **Agent harnesses** installed and authenticated as needed: Antigravity (`agy`), Codex, Claude Code, or Pi
-- **Installer runtime**: `curl`, `tar`, `awk`, and `sha256sum` or `shasum` on macOS/Linux/WSL; PowerShell 5.1+ on Windows
+- **Installer runtime**: Homebrew on macOS, `curl`, `tar`, `awk`, and `sha256sum` or `shasum` on Linux/WSL; PowerShell 5.1+ on Windows
 - **Optional**:
   - **Chromium** for [`design/gpui-redesign/orbist.html`](./design/gpui-redesign/orbist.html) and `cargo xtask snapshot`
   - **Node 24** for mobile CSP checks
@@ -92,7 +92,7 @@ Built binaries live in `target/debug/orbist` (desktop + `--headless`) and `targe
 
 ### Install a release
 
-The installers ask for a channel, stable or nightly. Pass `--channel nightly` (`-Channel nightly` on Windows) to skip the question. They verify SHA-256 checksums and minisign signatures; review [`install.sh`](./packaging/install/install.sh) or [`install.ps1`](./packaging/install/install.ps1) first if you prefer.
+The Linux, WSL and Windows installers ask for a channel, stable or nightly. Pass `--channel nightly` (`-Channel nightly` on Windows) to skip the question. They verify SHA-256 checksums and minisign signatures; review [`install.sh`](./packaging/install/install.sh) or [`install.ps1`](./packaging/install/install.ps1) first if you prefer.
 
 | Target | Command |
 | --- | --- |

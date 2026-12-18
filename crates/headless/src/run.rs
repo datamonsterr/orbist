@@ -691,7 +691,7 @@ async fn beat<T: Transport + 'static>(
         match tick {
             Ok(Tick::Elected(generation)) => println!("leading generation {generation}"),
             Ok(_) => {}
-            Err(error) => eprintln!("{error}"),
+            Err(error) => eprintln!("replica tick: {error}"),
         }
     }
 }

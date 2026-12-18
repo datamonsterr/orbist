@@ -5,7 +5,7 @@ mod devices;
 mod fleet;
 mod integrations;
 mod intelligence;
-#[cfg(debug_assertions)]
+#[cfg(any(debug_assertions, feature = "alpha"))]
 mod observe;
 mod panels;
 mod projects;
@@ -62,7 +62,7 @@ pub fn view(
         | SettingsTab::Limits => Some(intelligence::view(shell, state, window, cx)),
         SettingsTab::Usage => Some(usage::view(shell, state, cx)),
         SettingsTab::Runbooks => Some(runbooks::view(shell, cx)),
-        SettingsTab::Automation => Some(automation::list(shell, cx)),
+        SettingsTab::Automation => Some(automation::list(shell, state, cx)),
         SettingsTab::AutomationRule(index) => automation::rule(shell, index, state, cx),
         SettingsTab::Integrations => Some(integrations::view(shell, state, cx)),
         SettingsTab::Secrets => Some(secrets::view(shell, cx)),
@@ -74,7 +74,7 @@ pub fn view(
         SettingsTab::Projects => Some(projects::list(shell, state, cx)),
         SettingsTab::ProjectPage(index) => projects::page(shell, index, state, cx),
         SettingsTab::Panels => Some(panels::view(shell, cx)),
-        #[cfg(debug_assertions)]
+        #[cfg(any(debug_assertions, feature = "alpha"))]
         SettingsTab::Observe => observe::view(shell, state, cx),
         _ => None,
     }?;
@@ -98,10 +98,38 @@ pub fn act(
 ) -> Stateful<Div> {
     orbist_trace::skip!("act only builds view elements from current state and changes nothing");
     let label: SharedString = label.into();
+    if matches!(intent, Intent::NeedsAccount) {
+        return control(
+            label.clone(),
+            Role::Button,
+            format!("{label} · {}", tr!("No accounts")),
+        )
+        .flex()
+        .items_center()
+        .justify_center()
+        .opacity(0.45);
+    }
     let keyboard = matches!(
         &intent,
-        Intent::SignIn(_)
+        Intent::EditMcp(..)
+            | Intent::SaveMcp
+            | Intent::RunMcp(..)
+            | Intent::ConfirmMcp
+            | Intent::Policy(..)
+            | Intent::CheckIntegration(..)
+            | Intent::ShowCommand(..)
+            | Intent::ShowActions(..)
+            | Intent::SignIn(_)
+            | Intent::EditAccount(..)
+            | Intent::Account(..)
+            | Intent::SaveAccount
+            | Intent::CancelAccount
+            | Intent::CustomEndpoint(_)
+            | Intent::ConnectEndpoint
             | Intent::ReadCode(..)
+            | Intent::Limit(..)
+            | Intent::EditLimit(..)
+            | Intent::Preset(..)
             | Intent::RenameDevice(..)
             | Intent::AddressDevice(..)
             | Intent::Device(..)

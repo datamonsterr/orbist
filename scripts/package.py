@@ -25,6 +25,7 @@ PREVIEW = "v0.0.0"
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGING = ROOT / "packaging"
 IDENTITY = PACKAGING / "release-identity.json"
+LAYOUT = json.loads((PACKAGING / "install-layout.json").read_text())
 NEEDS = {
     "linux": [],
     "macos": ["MACOS_SIGN_IDENTITY", "APPLE_API_KEY_PATH", "APPLE_API_KEY_ID", "APPLE_API_ISSUER_ID"],
@@ -91,9 +92,9 @@ def deb(args, stage, output):
         "Description: Orbist desktop application\n"
     )
     for source, destination in (
-        (args.binary, "bin/orbist"),
-        (PACKAGING / "linux/orbist.desktop", "share/applications/orbist.desktop"),
-        (ROOT / "crates/desktop/assets/brand/app-icon.svg", "share/icons/hicolor/scalable/apps/orbist.svg"),
+        (args.binary, LAYOUT["linux"]["binary"]),
+        (PACKAGING / "linux/orbist.desktop", "share/" + LAYOUT["linux"]["desktop"]),
+        (ROOT / "crates/desktop/assets/brand/app-icon.svg", "share/" + LAYOUT["linux"]["icon"]),
     ):
         path = stage / "usr" / destination
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -104,11 +105,11 @@ def deb(args, stage, output):
 
 def dmg(args, stage, output):
     image = stage / "image"
-    app = image / "Orbist.app"
+    app = image / LAYOUT["macos"]["bundle"]
     contents = app / "Contents"
     (contents / "MacOS").mkdir(parents=True)
     (contents / "Resources").mkdir()
-    shutil.copy(args.binary, contents / "MacOS/orbist")
+    shutil.copy(args.binary, app / LAYOUT["macos"]["executable"])
     version = args.version[1:].split("-")[0]
     (contents / "Info.plist").write_bytes(plistlib.dumps({
         "CFBundleIdentifier": json.loads(IDENTITY.read_text())["desktop"],

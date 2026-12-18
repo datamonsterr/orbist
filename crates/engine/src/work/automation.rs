@@ -49,7 +49,7 @@ fn schedules(home: &Coordinator) -> Result<Vec<Schedule>, ReplicaError> {
 }
 
 pub fn all_paused(home: &Coordinator) -> Result<bool, ReplicaError> {
-    orbist_trace::skip!("Read-only scheduler state shared by the runner and desktop");
+    orbist_trace::skip!("Read-only global pause flag");
     Ok(journal::get(home, PAUSED)?.unwrap_or_default())
 }
 

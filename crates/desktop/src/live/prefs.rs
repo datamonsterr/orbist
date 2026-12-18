@@ -21,6 +21,7 @@ pub struct Prefs {
     pub routing_mode: usize,
     pub summarize: usize,
     pub reporting: bool,
+    pub observe: bool,
 }
 
 impl Default for Prefs {
@@ -60,6 +61,7 @@ impl Default for Prefs {
             routing_mode: 0,
             summarize: 0,
             reporting: false,
+            observe: crate::flows::current_build() != crate::flows::Build::Normal,
         }
     }
 }

@@ -3,7 +3,8 @@ use super::{
     digest, put,
 };
 use orbist_engine::inventory::{
-    DeviceId, GitInventory, InventoryChange, InventoryItem, InventoryMemory, ItemId, Tombstone,
+    DeviceId, GitInventory, InventoryChange, InventoryItem, InventoryMemory, ItemId,
+    SanitizedValue, Tombstone,
 };
 use orbist_fleet::Coordinator;
 use orbist_store::Scope;
@@ -56,6 +57,7 @@ impl Runtime {
         self.save_inventory(home, &mut view, &memory, data)
     }
 
+    #[allow(clippy::too_many_lines)]
     pub(super) fn inventory_change(
         &mut self,
         home: &mut Coordinator,
@@ -63,6 +65,7 @@ impl Runtime {
         request: &Request,
         data: &Path,
     ) -> Result<Reply> {
+        orbist_trace::event!("cloud.inventory_change");
         let mut memory = memory(home)?;
         match request {
             Request::ScanMachine(change) => {
@@ -107,12 +110,54 @@ impl Runtime {
                 };
                 memory.apply_change(update).map_err(|_| INVALID)?;
             }
+            Request::CorrectInventory {
+                device,
+                item,
+                value,
+            } => {
+                if *device != view.inventory.device {
+                    return Err(INVALID);
+                }
+                let item = memory
+                    .inspect()
+                    .items
+                    .into_keys()
+                    .find(|i| handle(i) == Ok(*item))
+                    .ok_or(INVALID)?;
+                let sanitized = SanitizedValue::Text(value.trim().to_owned());
+                orbist_engine::inventory::sanitize::sanitize_value_checked(
+                    &sanitized,
+                    &orbist_engine::inventory::VaultCatalog::default(),
+                )
+                .map_err(|_| "Refused sensitive or invalid inventory value")?;
+                let update = InventoryChange::Correct(item, sanitized);
+                memory.apply_change(update).map_err(|_| INVALID)?;
+            }
+            Request::SetInventoryPush { device, opt_in } => {
+                if *device != view.inventory.device {
+                    return Err(INVALID);
+                }
+                view.inventory.push_opt_in = *opt_in;
+                if !*opt_in && view.inventory.repo != RepoChoice::Local {
+                    view.inventory.repo = RepoChoice::Local;
+                }
+                view.proof = None;
+                home.commit_with(None, &[put(STATE.into(), view.revision, view)?])
+                    .map_err(|_| UNAVAILABLE)?;
+                return Ok(Reply::Inventory(view.inventory.clone()));
+            }
             Request::ConfigureInventory(change) => {
                 let repo = checked(view, change)?;
-                if *repo != RepoChoice::Local && !self.repositories.iter().any(|(r, _)| r == repo) {
+                if *repo != RepoChoice::Local
+                    && !view.inventory.push_opt_in
+                    && !self.repositories.iter().any(|(r, _)| r == repo)
+                {
                     return Err(UNAVAILABLE);
                 }
                 view.inventory.repo.clone_from(repo);
+                view.proof = None;
+                home.commit_with(None, &[put(STATE.into(), view.revision, view)?])
+                    .map_err(|_| UNAVAILABLE)?;
                 return Ok(Reply::Inventory(view.inventory.clone()));
             }
             _ => return Err(INVALID),
@@ -129,6 +174,7 @@ impl Runtime {
         memory: &InventoryMemory,
         data: &Path,
     ) -> Result<()> {
+        orbist_trace::skip!("Persists inventory memory; caller records the inventory transition");
         let local;
         let repo = if view.inventory.repo == RepoChoice::Local {
             let root = data.join("inventory");
@@ -161,7 +207,11 @@ impl Runtime {
         .map_err(|_| UNAVAILABLE)?;
         view.inventory.items.clear();
         for item in snapshot.items.values() {
-            let value = serde_json::to_string(&item.value).map_err(|_| INVALID)?;
+            let value = match &item.value {
+                SanitizedValue::Text(text) => text.clone(),
+                SanitizedValue::VaultRef(reference) => reference.clone(),
+                other => serde_json::to_string(other).map_err(|_| INVALID)?,
+            };
             view.inventory
                 .items
                 .insert(handle(&item.id)?, format!("{} · {value}", item.id.key));

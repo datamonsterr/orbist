@@ -69,6 +69,7 @@ fn spoken(integration: &Integration) -> (String, String) {
 }
 
 fn entries(integration: &Integration, cx: &mut Context<Shell>) -> Vec<AnyElement> {
+    orbist_trace::skip!("Renders integration controls without recording tool metadata");
     let name = integration.name.clone();
     let paused = integration.paused;
     let pause = if paused { tr!("Resume") } else { tr!("Pause") };
@@ -79,15 +80,11 @@ fn entries(integration: &Integration, cx: &mut Context<Shell>) -> Vec<AnyElement
             Intent::CheckIntegration(name.clone()),
         ),
         (pause, "pause", Intent::Pause(name.clone(), !paused)),
-        (
-            tr!("Edit command"),
-            "pencil",
-            Intent::Ask(tr!("Change how {name} is run", name = name)),
-        ),
+        (tr!("Edit command"), "pencil", Intent::EditMcp(name.clone())),
         (
             tr!("Sign out and remove"),
             "integrations",
-            Intent::RemoveIntegration(name.clone()),
+            Intent::Menu(format!("remove-{name}")),
         ),
     ]
     .map(|(entry, glyph, intent)| {
@@ -106,9 +103,25 @@ fn entries(integration: &Integration, cx: &mut Context<Shell>) -> Vec<AnyElement
     .into()
 }
 
+#[allow(clippy::too_many_lines)]
 fn summary(integration: &Integration, state: &PageState, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Renders integration controls without recording tool metadata");
     let name = integration.name.clone();
-    let (said, shown) = spoken(integration);
+    let (said, mut shown) = spoken(integration);
+    if !matches!(integration.server, Server::Service)
+        && let Some(user) = &integration.signed_in
+    {
+        shown.push_str(" · ");
+        shown.push_str(&tr!("as {user}", user = user));
+    }
+    if let Some(at) = integration
+        .checked_at
+        .and_then(|ms| i64::try_from(ms).ok())
+        .and_then(|ms| jiff::Timestamp::from_millisecond(ms).ok())
+    {
+        shown.push_str(" · ");
+        shown.push_str(&at.strftime(tr!("%F %TZ")).to_string());
+    }
     let total = integration.actions.len();
     let on = integration
         .actions
@@ -198,7 +211,9 @@ fn summary(integration: &Integration, state: &PageState, cx: &mut Context<Shell>
         .into_any_element()
 }
 
-fn details(integration: &Integration, cx: &mut Context<Shell>) -> AnyElement {
+#[allow(clippy::too_many_lines)]
+fn details(shell: &Shell, integration: &Integration, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Renders integration controls without recording tool metadata");
     let name = integration.name.clone();
     let lines = integration.actions.iter().map(|action| {
         let (spoken, word, color) = if !action.on {
@@ -220,7 +235,32 @@ fn details(integration: &Integration, cx: &mut Context<Shell>) -> AnyElement {
                     .text_size(size_of(13.5))
                     .child(action.name.clone()),
             )
-            .child(div().text_size(size_of(12.5)).text_color(color).child(word))
+            .children(
+                (action.on
+                    && !integration.paused
+                    && matches!(
+                        integration.server,
+                        Server::Addressed { .. } | Server::Coordinator { .. }
+                    ))
+                .then(|| {
+                    outline(
+                        format!("{name} {}: {}", action.name, tr!("Run")),
+                        tr!("Run"),
+                        Intent::RunMcp(name.clone(), action.name.clone(), action.ask),
+                        cx,
+                    )
+                }),
+            )
+            .child(
+                act(
+                    format!("{name} {}: {word}", action.name),
+                    Intent::Policy(name.clone(), action.name.clone(), !action.ask),
+                    cx,
+                )
+                .text_size(size_of(12.5))
+                .text_color(color)
+                .child(word),
+            )
             .child(switch(
                 &format!("{name} {}", action.name),
                 action.on,
@@ -258,7 +298,7 @@ fn details(integration: &Integration, cx: &mut Context<Shell>) -> AnyElement {
         .child(
             act(
                 tr!("{name}: Edit command", name = name),
-                Intent::Ask(tr!("Change how {name} is run", name = name)),
+                Intent::EditMcp(name.clone()),
                 cx,
             )
             .child(tr!("Edit command")),
@@ -267,7 +307,7 @@ fn details(integration: &Integration, cx: &mut Context<Shell>) -> AnyElement {
         .child(
             act(
                 tr!("{name}: Sign out and remove", name = name),
-                Intent::RemoveIntegration(name.clone()),
+                Intent::Menu(format!("remove-{name}")),
                 cx,
             )
             .text_color(theme::lava())
@@ -278,12 +318,20 @@ fn details(integration: &Integration, cx: &mut Context<Shell>) -> AnyElement {
         .flex_col()
         .pl(px(58.0))
         .pr(px(16.0))
+        .children(
+            matches!(
+                integration.server,
+                Server::Addressed { .. } | Server::Coordinator { .. }
+            )
+            .then(|| super::field(tr!("JSON arguments"), &shell.forms.arguments)),
+        )
         .children(lines)
         .child(foot)
         .into_any_element()
 }
 
 fn connected(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Renders saved integration details");
     let rows: Vec<_> = shell
         .sources()
         .integrations()
@@ -307,8 +355,27 @@ fn connected(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> AnyEl
                         .child(line),
                 );
             }
+            let name = &integration.name;
+            if state.menu.as_ref() == Some(&format!("remove-{name}")) {
+                block = block.child(
+                    row(tr!("Remove saved settings for {name}?", name = name))
+                        .child(quiet(tr!("Remove saved settings for {name}?", name = name)))
+                        .child(outline(
+                            tr!("Remove"),
+                            tr!("Remove"),
+                            Intent::RemoveIntegration(name.clone()),
+                            cx,
+                        ))
+                        .child(outline(
+                            tr!("Cancel"),
+                            tr!("Cancel"),
+                            Intent::Menu(format!("remove-{name}")),
+                            cx,
+                        )),
+                );
+            }
             if state.shown_actions.as_ref() == Some(&integration.name) {
-                block = block.child(details(integration, cx));
+                block = block.child(details(shell, integration, cx));
             }
             block.into_any_element()
         })
@@ -319,7 +386,7 @@ fn connected(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> AnyEl
 fn unavailable(name: &str, board: &ForgeBoard) -> Option<&'static str> {
     orbist_trace::skip!("Pure tile availability lookup");
     match name {
-        "GitHub" if board.remote => Some(tr!("Connect on the host computer")),
+        "MCP server" | "GitHub" if board.remote => Some(tr!("Connect on the host computer")),
         "GitHub" if board.connected.is_some() => Some(tr!("Connected")),
         "GitLab" => Some(tr!("No device sign-in")),
         "GitHub Enterprise" => Some(tr!("Needs a server address")),
@@ -346,6 +413,8 @@ fn connect(board: &ForgeBoard, cx: &mut Context<Shell>) -> AnyElement {
                     forge: "github".to_owned(),
                     existing: false,
                 })
+            } else if name == "MCP server" {
+                Intent::EditMcp(String::new())
             } else {
                 Intent::Ask(tr!("Connect {name}", name = name))
             };
@@ -434,6 +503,7 @@ fn forges(board: &ForgeBoard, cx: &mut Context<Shell>) -> Vec<AnyElement> {
 }
 
 fn identity(who: &Identity, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Renders aggregate account counts and saved identity");
     let (on, all) = who.signed_in_on;
     let edit = outline(
         tr!("Commit identity: Edit"),
@@ -451,16 +521,30 @@ fn identity(who: &Identity, cx: &mut Context<Shell>) -> AnyElement {
         .child(titled(who.name.clone(), who.email.clone()))
         .child(edit)
         .into_any_element(),
-        row(tr!(
-            "GitHub sign-in on other computers: {on} of {all}",
-            on = on,
-            all = all
-        ))
+        row(if who.saved_integrations.is_some() {
+            tr!("Signed-in integrations: {on} of {all}", on = on, all = all)
+        } else {
+            tr!(
+                "GitHub sign-in on other computers: {on} of {all}",
+                on = on,
+                all = all
+            )
+        })
         .child(icon("monitor", 16.0, theme::quiet()))
-        .child(titled(tr!("GitHub sign-in on other computers"), ""))
+        .child(titled(
+            if who.saved_integrations.is_some() {
+                tr!("Signed-in integrations")
+            } else {
+                tr!("GitHub sign-in on other computers")
+            },
+            "",
+        ))
         .child(mono(tr!("{on} of {all}", on = on, all = all), 12.0).text_color(theme::quiet()))
         .into_any_element(),
     ]);
+    if who.saved_integrations.is_some() {
+        return section(tr!("Commit identity"), mine);
+    }
     let notes = tr!("{a0} notes", a0 = who.notes);
     let inbox = card().child(
         row(tr!("Notes to yourself: {notes}", notes = notes))
@@ -482,6 +566,16 @@ fn identity(who: &Identity, cx: &mut Context<Shell>) -> AnyElement {
 }
 
 fn data(who: &Identity, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("The live board shows only saved integration settings");
+    if let Some(count) = who.saved_integrations {
+        let message = tr!(
+            "{count} saved integrations. Remove settings from each integration’s menu.",
+            count = count
+        );
+        return row(message.clone())
+            .child(quiet(message))
+            .into_any_element();
+    }
     let rows = [
         (tr!("Delete Google content"), who.google_content.clone()),
         (
@@ -512,6 +606,41 @@ pub fn view(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head,
         section(tr!("Connected"), connected(shell, state, cx)),
         section(tr!("Connect"), connect(&board, cx)),
     ];
+    if state.menu.as_deref() == Some("mcp") {
+        body.insert(0,section(tr!("MCP server"),card()
+            .child(super::field(tr!("Integration name"),&shell.forms.mcp_name))
+            .child(super::field(tr!("Absolute program path or HTTPS URL"),&shell.forms.endpoint))
+            .child(quiet(tr!("Connect runs the program on this computer or contacts the server. Do not include credentials.")))
+            .child(row(tr!("MCP setup")).child(outline(tr!("Connect MCP"),tr!("Connect"),Intent::SaveMcp,cx)).child(outline(tr!("Cancel"),tr!("Cancel"),Intent::Menu("mcp".into()),cx)))));
+    }
+    if let Some((name, action, arguments)) = &state.pending_mcp {
+        body.insert(
+            0,
+            section(
+                tr!("Confirm action"),
+                card()
+                    .child(quiet(format!("{name}.{action} {arguments}")))
+                    .child(
+                        row(tr!("Confirm action"))
+                            .child(outline(
+                                tr!("Allow once"),
+                                tr!("Allow once"),
+                                Intent::ConfirmMcp,
+                                cx,
+                            ))
+                            .child(outline(
+                                tr!("Cancel"),
+                                tr!("Cancel"),
+                                Intent::Menu("cancel".into()),
+                                cx,
+                            )),
+                    ),
+            ),
+        );
+    }
+    if let Some(result) = &state.mcp_result {
+        body.insert(0, section(tr!("Result"), quiet(result.clone())));
+    }
     body.extend(forges(&board, cx));
     body.extend([identity(&who, cx), section(tr!("Data"), data(&who, cx))]);
     (

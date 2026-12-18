@@ -188,6 +188,16 @@ pub fn find_or_start(folder: &Path) -> anyhow::Result<Found> {
 
 pub fn find_or_start_with(program: &Path, folder: &Path) -> anyhow::Result<Found> {
     if orbist_headless::joined_home(folder) {
+        if let Some(directory) = installed_state()
+            .filter(|host| link::answers(host) && orbist_headless::linked_to(folder, host))
+        {
+            orbist_trace::event!("service.attached", "mode":"linked_local");
+            return Ok(Found {
+                directory,
+                fallback: None,
+                remote: false,
+            });
+        }
         orbist_trace::event!("service.launch", "mode": "remote");
         link::stop(&link::socket_in(folder));
         launch(program, &["--headless", "remote"], folder, &[&[]], &[])?;

@@ -289,6 +289,28 @@ pub enum Build {
 }
 
 #[must_use]
+pub fn build_kind(debug: bool, version: &str, alpha_feature: bool) -> Build {
+    orbist_trace::skip!("Pure build channel classification from compile flags and version");
+    if debug {
+        Build::Development
+    } else if alpha_feature || version.contains("-nightly") || version.contains("-alpha") {
+        Build::Alpha
+    } else {
+        Build::Normal
+    }
+}
+
+#[must_use]
+pub fn current_build() -> Build {
+    orbist_trace::skip!("Pure wrapper around compile-time build classification");
+    build_kind(
+        cfg!(debug_assertions),
+        env!("CARGO_PKG_VERSION"),
+        cfg!(feature = "alpha"),
+    )
+}
+
+#[must_use]
 pub fn observe_available(build: Build, saved_preference: bool) -> bool {
     saved_preference && build != Build::Normal
 }
@@ -475,6 +497,28 @@ impl Profile {
             ),
             Self::Worker => ("Worker", "Runs crewmates for chosen projects only"),
             Self::Restricted => ("Restricted", "No secrets and no network beyond the task"),
+        }
+    }
+}
+
+impl From<orbist_protocol::cloud::Profile> for Profile {
+    fn from(profile: orbist_protocol::cloud::Profile) -> Self {
+        orbist_trace::skip!("Pure enum conversion between protocol and desktop profile");
+        match profile {
+            orbist_protocol::cloud::Profile::Personal => Self::Personal,
+            orbist_protocol::cloud::Profile::Worker => Self::Worker,
+            orbist_protocol::cloud::Profile::Restricted => Self::Restricted,
+        }
+    }
+}
+
+impl From<Profile> for orbist_protocol::cloud::Profile {
+    fn from(profile: Profile) -> Self {
+        orbist_trace::skip!("Pure enum conversion between desktop and protocol profile");
+        match profile {
+            Profile::Personal => Self::Personal,
+            Profile::Worker => Self::Worker,
+            Profile::Restricted => Self::Restricted,
         }
     }
 }

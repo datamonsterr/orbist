@@ -77,11 +77,9 @@ fn submit_and_dismiss_a_sign_in_code(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn switch_codex_to_device_code_and_cancel(cx: &mut TestAppContext) {
+fn codex_starts_with_device_code_and_can_cancel(cx: &mut TestAppContext) {
     let (_, cx) = open_settings(cx, FixtureWorkspace::sample(), SettingsTab::Intelligence);
     click(cx, "Add account: Codex");
-    click(cx, "Refresh");
-    click(cx, "Use a device code instead");
     click(cx, "Refresh");
     assert_seen(cx, &["Device code", "Copy Device code"]);
     click(cx, "Cancel");

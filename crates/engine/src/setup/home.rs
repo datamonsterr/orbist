@@ -311,3 +311,47 @@ pub fn capture(root: &Path, target: &Target) -> Result<(Effective, Files), Strin
     }
     Ok((plan, files))
 }
+
+#[must_use]
+pub fn to_effective_settings(
+    plan: &Effective,
+    target: &Target,
+    applied_revision: &str,
+) -> Vec<orbist_protocol::fleet::EffectiveSettingView> {
+    orbist_trace::skip!("Pure projection from resolved Orbist home layers to protocol settings");
+    let target_label = if target.account.is_empty() {
+        target.device.clone()
+    } else {
+        format!("{} · {}", target.device, target.account)
+    };
+    let pending = !applied_revision.is_empty() && applied_revision != plan.revision;
+    let mut rows = Vec::new();
+    for (prefix, map) in [
+        ("settings", &plan.settings),
+        ("tools", &plan.tools),
+        ("assets", &plan.assets),
+        ("mcp", &plan.mcp),
+        ("hooks", &plan.hooks),
+    ] {
+        for (key, value) in map {
+            let full = format!("{prefix}.{key}");
+            let source = plan
+                .sources
+                .get(&full)
+                .cloned()
+                .unwrap_or_else(|| "defaults".to_owned());
+            rows.push(orbist_protocol::fleet::EffectiveSettingView {
+                key: full,
+                value: value.clone(),
+                source,
+                target: target_label.clone(),
+                policy_limit: None,
+                desired_revision: plan.revision.clone(),
+                applied_revision: applied_revision.to_owned(),
+                pending,
+                conflict: None,
+            });
+        }
+    }
+    rows
+}

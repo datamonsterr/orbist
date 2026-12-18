@@ -22,7 +22,7 @@ pub trait Processes {
     fn terminate(&mut self, pid: u32) -> bool;
 }
 
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Cleanup {
     pub terminated: Vec<u32>,
     pub unresolved: Vec<u32>,
@@ -45,6 +45,17 @@ pub fn cleanup_jobs(
     processes: &mut impl Processes,
     scope: &str,
 ) -> Result<Cleanup, ReplicaError> {
+    orbist_trace::skip!("Scoped cleanup delegates to the matching job filter");
+    cleanup_matching(journal, processes, scope, None)
+}
+
+pub fn cleanup_matching(
+    journal: &mut impl Durable,
+    processes: &mut impl Processes,
+    scope: &str,
+    pid: Option<u32>,
+) -> Result<Cleanup, ReplicaError> {
+    orbist_trace::skip!("Caller records the aggregate cleanup result");
     let prefix = prefix(scope);
     let mut cleanup = Cleanup::default();
     let mut settled = Vec::new();
@@ -53,6 +64,9 @@ pub fn cleanup_jobs(
             continue;
         }
         let job: Job = serde_json::from_value(record.value)?;
+        if job.scope != scope || pid.is_some_and(|p| p != job.pid) || job.pid == 0 {
+            continue;
+        }
         match processes.identity(job.pid) {
             Some(running) if running != job.identity => {
                 cleanup.unresolved.push(job.pid);

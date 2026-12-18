@@ -22,19 +22,20 @@ pub use identity::{DeviceKey, IdentityProof, NodeKey, PeerIdentity, TailnetId, T
 pub use local::{
     AccountAction, AccountSignInState, AccountSignInView, ApprovalView, CardKind, CardView,
     Credential, CrewStatus, CrewView, DecisionView, DesktopRequest, LocalReply, LocalRequest,
-    LocalView, LoginView, MachineView, MateView, MemberHealth, MemberHealthView, NoticeView,
-    ProjectEdit, RecoveryView, RuleEdit, RunView, StatusView, TurnView,
+    LocalView, LoginView, MachineView, MateView, MediaKind, MemberHealth, MemberHealthView,
+    NoticeView, PinnedNoteView, PlanStepState, PlanStepView, ProjectEdit, RecoveryView, RuleEdit,
+    RunView, StatusView, TurnView,
 };
 pub use message::{
-    AttemptReport, AttemptState, DriverReport, Envelope, Heartbeat, Message, PairingAccept,
-    Progress, ProgressStep, Timestamp,
+    AttemptReport, AttemptState, DriverReport, Envelope, HealthReport, Heartbeat, Message,
+    PairingAccept, Progress, ProgressStep, Timestamp,
 };
 pub use order::{PROJECT_GRANTS, TaskOrder};
 pub use pairing::{HomePin, PairingOffer};
 pub use phone::{
-    PhoneMove, PhoneProject, PhoneRefusal, PhoneReply, PhoneRequest, PhoneSystem, PhoneTask,
-    PhoneView, Photo, PushEnvironment, PushKind, PushPayload, PushRegistration, PushService,
-    RelayPost, WithdrawnCard,
+    PhoneDiagnostic, PhoneMove, PhoneProject, PhoneRefusal, PhoneReply, PhoneRequest, PhoneSystem,
+    PhoneTask, PhoneView, Photo, PushEnvironment, PushKind, PushPayload, PushRegistration,
+    PushService, RelayPost, WithdrawnCard,
 };
 pub use steering::{QUOTA_READER, STEERING, Steering};
 pub use version::{

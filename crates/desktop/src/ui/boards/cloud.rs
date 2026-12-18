@@ -1193,6 +1193,39 @@ pub fn page(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
     }
     if state.selected.is_none() && !state.account && state.plan.is_none() {
         if state.preview.is_none() {
+            for pending in &view.challenges {
+                let detail = format!(
+                    "{} · {} · #{}",
+                    pending.target,
+                    pending.role,
+                    number(pending.id)
+                );
+                body.push(
+                    row(detail.clone())
+                        .child(text(detail))
+                        .child(action(
+                            tr!("Approve"),
+                            Action::Approve(pending.device, pending.id),
+                            cx,
+                        ))
+                        .into_any_element(),
+                );
+            }
+            for device in &view.devices {
+                let mut line = row(format!("{}-{}", device.name, number(device.id)))
+                    .child(text(device.name.clone()));
+                if state.revoking == Some(device.id) {
+                    line = line
+                        .child(text(tr!(
+                            "Revoking rotates keys and rejects queued writes from this device."
+                        )))
+                        .child(action(tr!("Confirm revoke"), Action::Revoke(device.id), cx))
+                        .child(action(tr!("Cancel"), Action::Cancel, cx));
+                } else {
+                    line = line.child(action(tr!("Revoke"), Action::ReviewRevoke(device.id), cx));
+                }
+                body.push(line.into_any_element());
+            }
             if let Some(panel) = conflict_section(&view, state, cx) {
                 body.push(panel);
             }

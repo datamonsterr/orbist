@@ -8,6 +8,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+orbist-cloud = { path = "../cloud" }
 orbist-remote = { path = "../remote" }
 orbist-domain = { path = "../domain" }
 orbist-trace = { path = "../trace" }

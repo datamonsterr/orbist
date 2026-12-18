@@ -480,6 +480,9 @@ impl Shell {
                 self.pages.tab = SettingsTab::General;
             }
             Overlay::TaskDetail(_) => {}
+            Overlay::Connect => {
+                self.joining.error = None;
+            }
         }
         orbist_trace::event!(
             "desktop.overlay_opened",
@@ -545,6 +548,9 @@ impl Shell {
     }
 
     pub fn sync_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        orbist_trace::skip!(
+            "Restores keyboard focus after navigation without changing the session"
+        );
         if self.session.in_first_run() {
             if !self.joining.link.focus_handle(cx).is_focused(window) {
                 self.root_focus.focus(window, cx);
@@ -553,6 +559,7 @@ impl Shell {
             match (self.session.focus(), self.session.overlay()) {
                 (Focus::Composer, _) => self.composer.focus_handle(cx).focus(window, cx),
                 (_, Some(Overlay::Search)) => self.query.focus_handle(cx).focus(window, cx),
+                (_, Some(Overlay::Connect)) => self.joining.link.focus_handle(cx).focus(window, cx),
                 _ => self.root_focus.focus(window, cx),
             }
         }
@@ -731,6 +738,11 @@ impl Shell {
             self.workspace.finish_first_run();
             self.sync_focus(window, cx);
         }
+        if self.session.overlay() == Some(&Overlay::Connect) && self.workspace.connected() {
+            self.session.dismiss();
+            self.session.repair_focus(self.workspace.as_ref());
+            self.sync_focus(window, cx);
+        }
         let Some(failure) = self.workspace.failure() else {
             return;
         };
@@ -759,6 +771,15 @@ impl Shell {
         } else {
             self.pages.confirming_retry = false;
             self.workspace.retry_service();
+        }
+        cx.notify();
+    }
+
+    pub fn reconnect_service(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        orbist_trace::event!("desktop.reconnect_requested");
+        self.workspace.retry_service();
+        if self.workspace.desktop_key().is_some() {
+            self.open_overlay(Overlay::Connect, window, cx);
         }
         cx.notify();
     }
@@ -1100,6 +1121,9 @@ impl Shell {
                 return;
             }
             self.account_choice(SignInChoice::Skip, window, cx);
+            return;
+        } else if self.session.overlay() == Some(&Overlay::Connect) {
+            self.connect_home(window, cx);
             return;
         } else if self.session.overlay() == Some(&Overlay::Settings) {
             if let Some(action) = boards::cloud::main_action(self) {
@@ -2074,6 +2098,38 @@ impl Shell {
         true
     }
 
+    fn project_form(
+        &mut self,
+        intent: &Intent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        orbist_trace::skip!("Project defaults and registration contain private folder paths");
+        if let Intent::SaveProjectDefaults(reset) = intent {
+            let key = self.forms.task_key.read(cx).value().trim().to_owned();
+            let path = self.forms.destination.read(cx).value().trim().to_owned();
+            self.pages.settings_error = if *reset {
+                self.sources().set_projects_home("~").err()
+            } else if key.is_empty()
+                || key.len() > 16
+                || !key.bytes().all(|b| b.is_ascii_alphanumeric())
+            {
+                Some(tr!("Use 1 to 16 letters or digits").into())
+            } else {
+                self.sources()
+                    .set_projects_home(&path)
+                    .map(|()| self.sources().set_task_key(&key))
+                    .err()
+            };
+            if self.pages.settings_error.is_none() {
+                self.fill_forms(window, cx);
+            }
+            cx.notify();
+            return true;
+        }
+        *intent == Intent::AddProject && !self.submit_project(window, cx)
+    }
+
     pub(crate) fn run_setting(
         &mut self,
         intent: &Intent,
@@ -2109,7 +2165,7 @@ impl Shell {
         }
         let prepared = self.prepare_cloud_intent(intent, window, cx);
         let intent = prepared.as_ref().unwrap_or(intent);
-        if *intent == Intent::AddProject && !self.submit_project(window, cx) {
+        if self.project_form(intent, window, cx) {
             return;
         }
         self.handle_context_intent(intent, window, cx);
@@ -2653,6 +2709,7 @@ impl Render for Shell {
             Some(Overlay::Cards) if matches!(self.session.stage(), Stage::Viewer(_)) => None,
             Some(Overlay::Cards) => Some(cards::stack(self, window.viewport_size(), cx)),
             Some(Overlay::TaskDetail(key)) => Some(cards::detail(self, &key.clone(), cx)),
+            Some(Overlay::Connect) => Some(first_run::connect_overlay(self, cx)),
             Some(Overlay::Settings) | None => None,
         };
         div()

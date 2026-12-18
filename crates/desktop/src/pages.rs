@@ -80,6 +80,7 @@ pub enum Intent {
     Toggle(Flag),
     Wash(i8),
     Volume(i8),
+    SaveProjectDefaults(bool),
     AddProject,
     Close,
     Project(usize, ProjectChange),
@@ -150,6 +151,11 @@ pub enum Intent {
     ToggleImportAck,
     ToggleImportPr,
     RetryMove,
+    CancelHomeMove(String),
+    PromptTakeover,
+    ConfirmTakeover,
+    CancelTakeover,
+    PlannedTakeover(String),
     Device(String, DeviceAction),
     RenameDevice(String, gpui::Entity<gpui_component::input::InputState>),
     AddressDevice(String, gpui::Entity<gpui_component::input::InputState>),
@@ -262,6 +268,12 @@ pub enum DestructivePrompt {
     Removal(bool),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TakeoverPrompt {
+    Hidden,
+    Confirm,
+}
+
 #[derive(Clone, Debug)]
 #[allow(clippy::struct_excessive_bools)]
 pub struct PageState {
@@ -281,6 +293,7 @@ pub struct PageState {
     pub observe: Observe,
     pub menu: Option<String>,
     pub confirming_retry: bool,
+    pub takeover: TakeoverPrompt,
     pub confirming_fsevents: bool,
     pub recovery_guide: bool,
     pub media_form: Option<orbist_protocol::MediaKind>,
@@ -358,6 +371,7 @@ impl Default for PageState {
             observe: Observe::default(),
             menu: None,
             confirming_retry: false,
+            takeover: TakeoverPrompt::Hidden,
             confirming_fsevents: false,
             recovery_guide: false,
             media_form: None,
@@ -681,6 +695,17 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         | Intent::ShowCommand(..)
         | Intent::ShowActions(..) => view(intent, state),
         Intent::RetryMove => sources.retry_move(),
+        Intent::CancelHomeMove(id) => sources.cancel_home_move(id),
+        Intent::PromptTakeover => state.takeover = TakeoverPrompt::Confirm,
+        Intent::CancelTakeover => state.takeover = TakeoverPrompt::Hidden,
+        Intent::ConfirmTakeover => {
+            state.takeover = TakeoverPrompt::Hidden;
+            sources.take_over(true);
+        }
+        Intent::PlannedTakeover(target) => {
+            state.takeover = TakeoverPrompt::Hidden;
+            sources.planned_takeover(target);
+        }
         Intent::Device(name, action) => sources.device_action(name, action.clone()),
         Intent::EndConnection(address) => sources.end_connection(address),
         Intent::ProviderMode(provider, one_active) => {
@@ -835,6 +860,7 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         | Intent::ToggleImportAck
         | Intent::ToggleImportPr
         | Intent::Login { .. }
+        | Intent::SaveProjectDefaults(_)
         | Intent::AddProject
         | Intent::Close
         | Intent::SetCap(_)

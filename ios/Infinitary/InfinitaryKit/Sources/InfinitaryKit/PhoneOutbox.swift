@@ -204,6 +204,25 @@ public struct PhoneOutboxCachedRound: Codable, Equatable, Hashable, Sendable, Id
     }
 }
 
+public struct DeviceTrust: Codable, Equatable, Sendable {
+    public struct Row: Codable, Equatable, Sendable, Identifiable {
+        public let id: String
+        public let name: String
+        public let role: String?
+        public let device: String?
+    }
+    public let revision: UInt64
+    public let devices: [Row]
+    public let challenges: [Row]
+}
+
+public struct LostDevice: Codable, Equatable, Sendable {
+    let key: String
+    let device: String
+    let revision: UInt64
+    let notify: Bool
+}
+
 /// Read-only snapshot of the current outbox state.
 public struct PhoneOutboxSnapshot: Equatable, Sendable {
     public let identity: PhoneOutboxIdentity?
@@ -214,6 +233,8 @@ public struct PhoneOutboxSnapshot: Equatable, Sendable {
     public let projects: [PhoneOutboxProject]
     public let pending: [PhoneOutboxAsk]
     public let hasActiveDispatch: Bool
+    public let trust: DeviceTrust?
+    public let lost: LostDevice?
 }
 
 public enum PhoneOutboxError: Error, Equatable, Sendable {
@@ -262,6 +283,8 @@ public actor PhoneOutbox {
         var projects: [PhoneOutboxProject] = []
         var pending: [PhoneOutboxAsk] = []
         var history: [ScopeHistoryEntry] = []
+        var trust: DeviceTrust?
+        var lost: LostDevice?
 
         static func empty(epoch: UInt64 = 1) -> Record {
             Record(epoch: epoch)
@@ -822,6 +845,32 @@ public actor PhoneOutbox {
         return fresh
     }
 
+    func updateTrust(_ trust: DeviceTrust?, pairing: String) throws -> PhoneOutboxSnapshot {
+        var record = try requireLoaded()
+        guard record.pairingID == pairing, !record.identityBlocked else { throw PhoneOutboxError.identityMismatch }
+        record.trust = trust
+        try persist(record)
+        return makeSnapshot(record)
+    }
+
+    func queueLoss(_ id: String, notify: Bool) throws -> PhoneOutboxSnapshot {
+        var record = try requireLoaded()
+        guard let trust = record.trust, record.lost == nil, record.canQueueOffline, !record.identityBlocked,
+              trust.devices.contains(where: { $0.id == id }) else { throw PhoneOutboxError.invalidStateTransition }
+        record.lost = LostDevice(key: UUID().uuidString, device: id, revision: trust.revision, notify: notify)
+        try persist(record)
+        return makeSnapshot(record)
+    }
+
+    func deliveredLoss(_ key: String) throws -> PhoneOutboxSnapshot {
+        var record = try requireLoaded()
+        guard record.lost?.key == key else { throw PhoneOutboxError.invalidStateTransition }
+        record.lost = nil
+        record.trust = nil
+        try persist(record)
+        return makeSnapshot(record)
+    }
+
     private func makeSnapshot(_ record: Record) -> PhoneOutboxSnapshot {
         PhoneOutboxSnapshot(
             identity: record.identity,
@@ -831,7 +880,9 @@ public actor PhoneOutbox {
             lastContactAtMs: record.lastContactAtMs,
             projects: record.projects,
             pending: record.pending,
-            hasActiveDispatch: activeDispatch != nil
+            hasActiveDispatch: activeDispatch != nil,
+            trust: record.trust,
+            lost: record.lost
         )
     }
 }

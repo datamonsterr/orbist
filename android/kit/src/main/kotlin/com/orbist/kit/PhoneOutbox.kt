@@ -103,7 +103,18 @@ data class CachedConversationRound(
 )
 
 @Serializable
+data class TrustRow(val id: String, val name: String, val device: String? = null, val role: String? = null)
+
+@Serializable
+data class DeviceTrust(val revision: Long, val devices: List<TrustRow>, val challenges: List<TrustRow>)
+
+@Serializable
+data class LostDevice(val device: String, val key: String, val revision: Long, val notify: Boolean)
+
+@Serializable
 data class OutboxSnapshot(
+    val trust: DeviceTrust? = null,
+    val lost: LostDevice? = null,
     val version: Int = 1,
     val hostPin: String,
     val phonePin: String,
@@ -157,6 +168,8 @@ data class OutboxState(
     val projects: List<OutboxProject>,
     val pending: List<OutboxEntry>,
     val activeDispatchId: String?,
+    val trust: DeviceTrust? = null,
+    val lost: LostDevice? = null,
 ) {
     val pendingActionCount: Int
         get() = pending.count { it.status == OutboxEntryStatus.Queued || it.status == OutboxEntryStatus.Uncertain }
@@ -295,6 +308,26 @@ class PhoneOutbox(
             snapshot = next
         }
         snapshot.toState()
+    }
+
+    suspend fun updateTrust(trust: DeviceTrust?, pairing: String): Boolean = mutex.withLock {
+        ensureLoaded()
+        !purged && !lockedOrCorrupt && !snapshot.identityBlocked && snapshot.pairingId == pairing &&
+            commit(snapshot.copy(trust = trust)) == null
+    }
+
+    suspend fun queueLoss(id: String, notify: Boolean): Boolean = mutex.withLock {
+        ensureLoaded()
+        val trust = snapshot.trust ?: return@withLock false
+        if (purged || lockedOrCorrupt || snapshot.identityBlocked || !snapshot.offlineQueueAllowed ||
+            snapshot.lost != null || trust.devices.none { it.id == id }) return@withLock false
+        commit(snapshot.copy(lost = LostDevice(id, uuidGenerator(), trust.revision, notify))) == null
+    }
+
+    suspend fun deliveredLoss(key: String): Boolean = mutex.withLock {
+        ensureLoaded()
+        !purged && !lockedOrCorrupt && snapshot.lost?.key == key &&
+            commit(snapshot.copy(lost = null, trust = null)) == null
     }
 
     suspend fun enqueue(text: String, scope: OutboxScope): EnqueueResult = mutex.withLock {
@@ -679,6 +712,8 @@ class PhoneOutbox(
         projects = projects,
         pending = pending,
         activeDispatchId = activeDispatch?.entryId,
+        trust = trust,
+        lost = lost,
     )
 
     companion object {

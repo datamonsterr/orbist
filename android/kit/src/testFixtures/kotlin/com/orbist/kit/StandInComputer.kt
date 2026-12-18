@@ -34,13 +34,14 @@ class StandInComputer(private val served: Map<String, JsonElement> = emptyMap())
 
     val invokes: List<JsonObject> get() = synchronized(sent) { sent.filter { it["t"].text == "invoke" } }
 
-    fun welcome(seq: Int, catchUp: String, access: String = "full", name: String = "Studio", changes: List<String> = emptyList(), laterChanges: List<String> = emptyList(), orbistPairingId: String? = null) = frame(
+    fun welcome(seq: Int, catchUp: String, access: String = "full", name: String = "Studio", changes: List<String> = emptyList(), laterChanges: List<String> = emptyList(), orbistPairingId: String? = null, channels: List<String>? = null) = frame(
         *listOfNotNull(
             "t" to "welcome", "epoch" to "e1", "seq" to seq, "catchUp" to catchUp, "access" to access,
             "name" to name, "protocolVersion" to PhoneContract.version,
             "changes" to listOf(PhoneContract.catchUpShown) + changes,
             "laterChanges" to laterChanges,
             orbistPairingId?.let { "orbistPairingId" to it },
+            channels?.let { "channels" to it },
         ).toTypedArray(),
     )
 

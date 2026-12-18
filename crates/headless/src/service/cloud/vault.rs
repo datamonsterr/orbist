@@ -62,6 +62,8 @@ pub struct Member {
     pub(super) id: Id,
     pub(super) name: String,
     pub(super) recipient: Recipient,
+    #[serde(default)]
+    pub(super) revoked: bool,
 }
 
 fn custody_error(reason: Reason) -> io::Error {
@@ -333,7 +335,12 @@ impl Runtime {
         let Some((_, keys, _)) = &self.sync else {
             return Ok(());
         };
+        orbist_trace::skip!("Reopens private outboxes only for enrolled devices");
         for member in members(vault)? {
+            if member.revoked {
+                self.members.push(member);
+                continue;
+            }
             let folder = vault.phones().join(&member.name);
             private_directory(&folder)?;
             let key = keys.derive(&format!("outbox:{}", member.name));

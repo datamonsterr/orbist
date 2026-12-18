@@ -411,10 +411,14 @@ struct PhoneView: View {
             tasks: PhoneTasks(session: session), composer: MessageComposer(session: session))
             .environment(\.phoneTailscaleJoinOffer, tailscaleOffer)
             .environment(\.phoneTailscaleJoinRing, tailscaleRing)
+        let box = model.outbox(for: session)
         return workspace
             .environment(model.secrets)
             .environment(model.drafts)
-            .environment(\.phoneOutbox, model.outbox(for: session))
+            .environment(\.phoneOutbox, box)
+            .alert("Computer back online", isPresented: Binding(get: { box?.computerReturned == true }, set: { _ in box?.dismissReturn() })) {
+                Button("OK") { box?.dismissReturn() }
+            }
             .onChange(of: session.orbistPairingId, initial: true) { _, pairingId in
                 if !session.isSample { model.notePairingId(pairingId, for: session.mac.pin) }
             }

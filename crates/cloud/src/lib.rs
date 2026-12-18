@@ -11,6 +11,7 @@ mod provider;
 mod remote;
 mod secrets;
 mod wire;
+mod witness;
 pub use cloudflare::*;
 pub use docker::*;
 pub use http::*;
@@ -23,6 +24,7 @@ pub use provider::*;
 pub use secrets::*;
 use serde::{Deserialize, Serialize};
 pub use wire::*;
+pub use witness::*;
 
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

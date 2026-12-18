@@ -123,6 +123,14 @@ macro_rules! operation_only {
             | Request::EnableIntegration { .. }
             | Request::EnableAction { .. }
             | Request::RemoveIntegration { .. }
+            | Request::StartHomeMove { .. }
+            | Request::CancelHomeMove { .. }
+            | Request::RetryHomeMove { .. }
+            | Request::ManualTakeover { .. }
+            | Request::PlannedTakeover { .. }
+            | Request::AppointStandby { .. }
+            | Request::AppointWitness { .. }
+            | Request::SetPhoneApprover { .. }
             | Request::ConfigureMediaProvider { .. }
             | Request::WithdrawMediaProvider { .. }
             | Request::InvokeMediaProvider { .. }

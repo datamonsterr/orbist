@@ -5,7 +5,8 @@ mod common;
 use common::{links, replica, scratch, topology};
 use orbist_domain::recovery::PromotionBlock;
 use orbist_fleet::{
-    Fence, Link, OrderError, Replica, ReplicaError, Replicated, Takeover, approve, revoke, spend,
+    Durable, Fence, Link, OrderError, Replica, ReplicaError, Replicated, Takeover, approve, revoke,
+    spend,
 };
 use orbist_store::{Change, Record, Scope, Store};
 
@@ -168,6 +169,40 @@ fn two_machines_need_a_confirmed_fenced_takeover() {
         a.lock().submit(&task("r3", "old"), &mut links(&[b])),
         Err(ReplicaError::NotLeader)
     ));
+}
+
+#[test]
+fn manual_fence_requires_a_current_pair_and_persists_the_successor() {
+    let topology = topology(&["a", "b"], None);
+    let path = scratch("manual-fence").join("home.redb");
+    let open =
+        || Link::new(Replica::open("a", Store::open(&path).unwrap(), topology.clone()).unwrap());
+    let a = open();
+    let b = Link::new(replica("b", &topology));
+    let mut follower = Replicated::new(b.clone(), links(&[&a]));
+    assert!(follower.manual_takeover(true).is_err());
+    a.lock()
+        .submit(&task("r1", "saved"), &mut links(&[&b]))
+        .unwrap();
+    assert!(follower.manual_takeover(false).is_err());
+    assert!(a.lock().authority().is_some());
+    follower.manual_takeover(true).unwrap();
+    drop(follower);
+    drop(a);
+    let prior = open();
+    assert_eq!(prior.lock().redirect(), "b");
+    assert!(matches!(
+        prior.lock().submit(&task("r2", "old"), &mut links(&[&b])),
+        Err(ReplicaError::NotLeader)
+    ));
+    let voters = fleet(&["a", "b"], Some("w"));
+    let mut follower = Replicated::new(voters[1].clone(), links(&[&voters[0]]));
+    voters[0]
+        .lock()
+        .submit(&[], &mut links(&[&voters[1]]))
+        .unwrap();
+    assert!(follower.manual_takeover(true).is_err());
+    assert!(voters[0].lock().authority().is_some());
 }
 
 #[test]

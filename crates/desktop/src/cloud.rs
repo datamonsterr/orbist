@@ -22,6 +22,9 @@ pub struct Details {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
+    Approve(Id, Id),
+    ReviewRevoke(Id),
+    Revoke(Id),
     Account,
     SignIn(SignInChoice),
     SetNetwork(NetworkMode),
@@ -79,6 +82,7 @@ pub enum Action {
 
 #[derive(Clone, Debug, Default)]
 pub struct State {
+    pub revoking: Option<Id>,
     pub selected: Option<ProviderKind>,
     pub plan: Option<Change<MovePlan>>,
     pub preview: Option<Change<Preview>>,
@@ -203,6 +207,9 @@ impl State {
     fn navigate(&mut self, action: &Action) -> bool {
         orbist_trace::skip!("Updates local UI navigation state before any service request");
         match action {
+            Action::ReviewRevoke(id) => {
+                self.revoking = Some(*id);
+            }
             Action::Cancel => {
                 *self = Self::default();
             }
@@ -331,6 +338,10 @@ impl State {
             return;
         };
         let request = match action {
+            Action::Approve(device, challenge) => approve_device(&view, *device, *challenge),
+            Action::Revoke(id) if self.revoking.take() == Some(*id) => {
+                LocalRequest::RevokeDevice(Change::new(&view, *id))
+            }
             Action::SignIn(choice) => LocalRequest::SignIn(Change::new(&view, choice.clone())),
             Action::SetNetwork(mode) => LocalRequest::SetNetworkMode(Change::new(&view, *mode)),
             Action::Select(kind) => {
@@ -569,6 +580,14 @@ impl State {
             _ => None,
         }
     }
+}
+
+fn approve_device(view: &CloudView, device: Id, challenge: Id) -> LocalRequest {
+    orbist_trace::skip!("Builds the device approval bound to the displayed revision");
+    LocalRequest::ApproveDevice(Change::new(
+        view,
+        orbist_protocol::cloud::DeviceApproval { device, challenge },
+    ))
 }
 
 fn saved_instance(view: &CloudView, kind: ProviderKind) -> Option<Id> {

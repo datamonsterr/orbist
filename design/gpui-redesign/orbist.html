@@ -621,6 +621,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       <section class="settings-section" id="phones" aria-labelledby="phones-title">
         <header class="section-head row spread wrap"><h2 id="phones-title">Phones</h2><span class="quiet small">One-use link, good for 10 minutes</span></header>
         <div class="panel pad stack">
+          <div class="row spread"><span>Connections from other devices · desk · Worker</span><button type="button" onclick="this.parentElement.remove()">End</button></div>
           <button type="button" id="add-phone">Add a phone</button>
           <div id="phone-invite" class="row wrap" hidden>
             <svg width="96" height="96" viewBox="-1 -1 9 9" role="img" aria-label="QR code placeholder" style="border-radius:6px;background:#e9eef8"><path d="M0 0h3v3H0zM4 0h3v3H4zM0 4h3v3H0zM4 4h1v1H4zM6 4h1v1H6zM5 5h1v1H5zM4 6h1v1H4zM6 6h1v1H6zM3 3h1v1H3z" fill="#05070d"/></svg>
@@ -909,7 +910,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     ["You", "panels", "Panels", "board", "Drag a panel to move it. Click its state to show, collapse or hide it.", [
       ["Left rail", [["Activity", "", "Shown"]]], ["Right rail", [["Tasks", "", "Shown"], ["Knowledge", "", "Collapsed"], ["Automation", "", "Collapsed"]]], ["Start over", [["Reset to defaults", "", "Reset"]]]]],
     ["Work", "projects", "Projects", "folder", "One line each. Open a project for its settings.", [
-      ["Your projects", [["orbist", "~/work/orbist · 1 repo", "Pull request"], ["fieldnotes", "~/notes · no repo", "Folder"]]], ["Add project", [["Find a repo, clone a URL or pick a folder", "", "Add"]]]]],
+      ["Your projects", [["orbist", "~/work/orbist · 1 repo", "Pull request"], ["fieldnotes", "~/notes · no repo", "Folder"]]], ["Add project", [["Find a repo, clone a URL or pick a folder", "", "Add"], ["Migrate a Firstmate setup", "Register an existing folder", "Add"], ["Task key", "Card prefix", "ORB"], ["New projects go in", "Relative paths", "~/work"]]]]],
     ["Work", "intelligence", "Intelligence", "pulse", "Your AI subscriptions, by computer.", [
       ["Accounts", [
         ["Claude · Personal", "Subscription · CLI 2.1 · Held by laptop · Use on laptop, studio", "75% used · 56% expected · behind"],
@@ -926,9 +927,10 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     ["Connections", "integrations", "Integrations", "switch", "What Orbist can reach, and what it may do there.", [
       ["Connected", [["GitHub", "Commit identity and pull requests", "Connected"], ["docs", "Coordinator program · Ask me", "Show command"], ["Team search", "Server · Always", "Check now"], ["MCP server", "Absolute program path or HTTPS URL", "Connect"]]]]],
     ["Connections", "secrets", "Secrets", "shield", "Keys and sign-ins, kept in the keyring and lent for one task.", [
-      ["Data", [["Website sign-ins", "Lent for one task", "Keyring"]]]]],
+      ["Data", [["Signed-in sites", "Claude · Codex", "Keyring"], ["Reads in 14 days", "Access history", "Export · Delete"], ["Move from another tool", "Copy one named secret", "Move"]]]]],
     ["Connections", "devices", "Devices", "devices", "Where your first mates live and which devices reach them.", null],
     ["Records", "usage", "Usage", "pulse", "What the crew spent, by day, work and model.", [
+      ["Work", [["All", "Global and projects", "<details><summary>Wrapped</summary>orbist · 55% · 12.7M tokens</details>"]]],
       ["Tokens per model", [["gpt-5.5-codex", "", "7.0M"], ["claude-sonnet-5-5", "", "5.7M"]]], ["Recent tasks", [["Fit routing on one row", "FM3K-112 · codex", "307k · $1.84 estimated"], ["Review", "Claude", "$0.25 reported"]]]]]
   ];
   let settingsPage = "general";

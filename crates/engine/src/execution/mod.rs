@@ -20,6 +20,7 @@ pub mod limits;
 mod models;
 mod native;
 pub(crate) use native::Driver;
+mod opener;
 mod pi;
 mod placement;
 mod pools;
@@ -104,6 +105,7 @@ pub use native::{
     claude_hooks_config, codex_ask, codex_hooks_config, converse, native_launch, opencode_bridge,
     summarize_ask, system1_context, write_opencode_bridge,
 };
+pub use opener::{open_browser, open_url};
 pub use orbist_routing::{Priority, Resources, WorkKind, presets::Preset};
 pub use pi::{pi_launch, prepare_pi_home};
 pub use placement::{Machine, Need, Placed, Unplaced, place};
@@ -162,14 +164,14 @@ pub use system::SystemInstall;
 pub use tools::{TOOL_ADAPTERS, ToolCall, ToolError, revoke_tools, use_tool};
 pub use units::{Platform, Unit, service_unit};
 pub use updates::{
-    Artifact, ArtifactKind, Attestation, Blocker, Census, Change, Drain, FleetPeers, HostError,
-    InstallError, InstallOwner, InstallStep, Installation, MemberStanding, Peers, Phase, Proposal,
-    ProposalRefusal, Rejection, ReleaseChannel, ReleaseHost, ReleaseManifest, UpdateConsent,
-    UpdateError, UpdateHost, UpdateState, Upgrade, accept_proposal, advance as advance_update,
-    answer_member, await_returning, cancel as cancel_update, check_updates, dismiss_whats_new,
-    is_proposal, offer_release, recheck_fleet, recover as recover_update, register_install,
-    release_version, roll_fleet, scheduled_check, select_channel, set_automatic, update_now,
-    update_state, whats_new,
+    Artifact, ArtifactKind, Attestation, Blocker, Census, Change, Drain, FeedError, FleetPeers,
+    HostError, InstallError, InstallOwner, InstallStep, Installation, MemberStanding, Peers, Phase,
+    Proposal, ProposalRefusal, Rejection, ReleaseChannel, ReleaseHost, ReleaseManifest,
+    UpdateConsent, UpdateError, UpdateHost, UpdateState, Upgrade, accept_proposal,
+    advance as advance_update, answer_member, await_returning, cancel as cancel_update,
+    check_updates, dismiss_whats_new, is_proposal, offer_release, recheck_fleet,
+    recover as recover_update, register_install, release_version, roll_fleet, scheduled_check,
+    select_channel, set_automatic, update_now, update_state, whats_new,
 };
 pub use usage::{
     Operation, Reporter, Source, System1Receipt, System1Slice, System1Totals, TokenCounts, Usage,

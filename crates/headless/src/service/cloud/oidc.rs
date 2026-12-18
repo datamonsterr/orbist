@@ -55,7 +55,7 @@ fn configured(
         return None;
     }
     let browser = Loopback::bind(Box::new(|url| {
-        open::that_detached(url).map_err(|_| Reason::Unavailable)
+        orbist_engine::execution::open_url(url).map_err(|_| Reason::Unavailable)
     }))
     .ok()?;
     let mut client = HttpOidc::new(

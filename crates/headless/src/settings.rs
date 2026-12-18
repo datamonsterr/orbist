@@ -554,13 +554,13 @@ pub(crate) fn answer(
     ) {
         return work_request(home, data, request);
     }
-    apply_settings(home, request).map_or_else(
+    apply_settings(home, data, request).map_or_else(
         |reason| LocalReply::Refused { reason },
         |()| LocalReply::Done,
     )
 }
 
-fn apply_settings(home: &mut Coordinator, request: LocalRequest) -> Outcome {
+fn apply_settings(home: &mut Coordinator, data: &Path, request: LocalRequest) -> Outcome {
     orbist_trace::skip!("Dispatches settings mutations to traced engine handlers");
     match request {
         LocalRequest::AddProject { folder, goal } => add_project(home, &folder, &goal),

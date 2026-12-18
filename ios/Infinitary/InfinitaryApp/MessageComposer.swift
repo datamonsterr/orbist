@@ -801,9 +801,10 @@ struct PhonePhoto: Identifiable {
     }
 
     init(image: UIImage) throws {
-        guard let data = image.jpegData(compressionQuality: 0.85), data.count <= 5 * 1024 * 1024,
-              ((data.count + 2) / 3) * 4 <= PhoneLimits.imageBase64 else {
-            throw PhoneError.refused(PhoneMessages.phoneComposerPhotoTooLarge())
+        let qualities: [CGFloat] = [0.85, 0.70, 0.55]
+        guard let data = qualities.lazy.compactMap({ image.jpegData(compressionQuality: $0) })
+            .first(where: { PhonePictureBudget.fitsJPEG($0.count) }) else {
+            throw PhoneError.refused(PhoneMessages.phoneComposerPhotoTooLarge() + " (4 MiB)")
         }
         // A whole set holds many photos at once, so a chip keeps a small copy rather than the full decoded picture.
         let side = 132.0, scale = side / max(1, min(image.size.width, image.size.height))

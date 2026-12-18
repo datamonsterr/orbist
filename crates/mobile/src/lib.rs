@@ -11,6 +11,12 @@ pub use transport::{Backend, Pair, VERSION, serve_connection};
 use std::net::SocketAddr;
 
 #[must_use]
+pub fn fits_composer(text: &str) -> bool {
+    orbist_trace::skip!("Pure length check on private composer text");
+    text.encode_utf16().nth(20_000).is_none()
+}
+
+#[must_use]
 pub fn join_link(addresses: &[SocketAddr], pin: &str, code: &str) -> String {
     let mut link = format!(
         "orbist://join?as=view&at={}&key={pin}&code={code}",

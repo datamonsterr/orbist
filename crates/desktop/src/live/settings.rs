@@ -1,5 +1,3 @@
-use std::path::PathBuf;
-
 use crate::flows::{Pairing, Profile};
 use execution::{TaskVault, Vault};
 use orbist_domain::projects::NavigationTarget;
@@ -80,13 +78,6 @@ impl AppearanceSource for Home {
             prefs.music = voice.music;
             prefs.volume = voice.volume;
         });
-    }
-}
-
-fn expand(folder: &str) -> PathBuf {
-    match (folder.strip_prefix("~/"), std::env::var_os("HOME")) {
-        (Some(rest), Some(home)) => PathBuf::from(home).join(rest),
-        _ => PathBuf::from(folder),
     }
 }
 
@@ -173,16 +164,6 @@ impl Home {
             tag_notes: Vec::new(),
             ask_before_tools: settings.ask_before_tools,
         }
-    }
-
-    fn register(&self, folder: &str, goal: &str) -> anyhow::Result<()> {
-        let path = expand(folder).canonicalize()?;
-        anyhow::ensure!(path.is_dir(), "{} is not a folder", path.display());
-        self.send(&LocalRequest::AddProject {
-            folder: path.to_string_lossy().into_owned(),
-            goal: goal.to_owned(),
-        })
-        .map_err(anyhow::Error::msg)
     }
 
     fn forget(&self, index: usize) -> Result<(), String> {
@@ -403,8 +384,16 @@ impl ProjectSource for Home {
             .collect()
     }
 
-    fn add_project(&self, folder: &str, goal: &str) {
-        report(self.register(folder, goal), "add the project");
+    fn add_project(&self, folder: &str, goal: &str) -> Result<(), String> {
+        orbist_trace::skip!(
+            "Coordinator validates the private project path and traces registration"
+        );
+        self.link
+            .request(LocalRequest::AddProject {
+                folder: folder.to_owned(),
+                goal: goal.to_owned(),
+            })
+            .map(drop)
     }
 
     fn set_project_appearance(&self, index: usize, pair: [u8; 2]) {

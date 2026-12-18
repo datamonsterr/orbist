@@ -127,7 +127,11 @@ pub(crate) fn add_project(
     name: Option<&str>,
 ) -> Result<ProjectId, String> {
     orbist_trace::event!("project.setup_requested");
-    let path = Path::new(folder).canonicalize().map_err(text)?;
+    let folder = match (folder.strip_prefix("~/"), std::env::var_os("HOME")) {
+        (Some(rest), Some(home)) => PathBuf::from(home).join(rest),
+        _ => PathBuf::from(folder),
+    };
+    let path = folder.canonicalize().map_err(text)?;
     if !path.is_dir() {
         return Err(format!("{} is not a folder", path.display()));
     }

@@ -102,7 +102,7 @@ pub enum ProjectChange {
 
 pub trait ProjectSource {
     fn projects(&self) -> Vec<ProjectSettings>;
-    fn add_project(&self, folder: &str, goal: &str);
+    fn add_project(&self, folder: &str, goal: &str) -> Result<(), String>;
     fn set_project_appearance(&self, project: usize, pair: [u8; 2]);
     fn set_delivery(&self, project: usize, delivery: usize);
     fn set_autonomy(&self, project: usize, autonomy: usize);

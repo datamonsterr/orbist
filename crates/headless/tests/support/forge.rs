@@ -38,7 +38,18 @@ fn main() {
     }
     let hosts = hosts(config.as_deref());
     match args.as_str() {
-        "auth status --hostname github.com" => process::exit(i32::from(!hosts.exists())),
+        "auth status --hostname github.com" => {
+            #[cfg(unix)]
+            if config.is_none() {
+                use std::os::{fd::AsFd, unix::fs::FileTypeExt};
+                let output =
+                    fs::File::from(std::io::stdout().as_fd().try_clone_to_owned().unwrap());
+                if output.metadata().unwrap().file_type().is_fifo() {
+                    fs::write(beside("status-piped"), "").unwrap();
+                }
+            }
+            process::exit(i32::from(!hosts.exists()));
+        }
         "api user --jq .login" => match fs::read_to_string(&hosts) {
             Ok(user) => println!("{}", user.trim()),
             Err(_) => process::exit(1),

@@ -216,7 +216,10 @@ fn add(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> AnyElement 
             tr!("Add project"),
             Intent::AddProject,
             cx,
-        ));
+        ))
+        .when_some(shell.project_error.clone(), |form, error| {
+            form.child(div().w_full().child(error))
+        });
     div()
         .flex()
         .flex_col()

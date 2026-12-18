@@ -229,6 +229,7 @@ pub struct Shell {
     pages: PageState,
     configuration: crate::configuration::State,
     desktop_request: std::cell::Cell<Option<orbist_protocol::DesktopRequest>>,
+    project_error: Option<String>,
     picked_project: Option<(String, Option<String>)>,
     new_folder: Entity<InputState>,
     new_goal: Entity<InputState>,
@@ -375,6 +376,7 @@ impl Shell {
             pages: PageState::default(),
             configuration: crate::configuration::State::default(),
             desktop_request: std::cell::Cell::default(),
+            project_error: None,
             picked_project: None,
             new_folder: hinted("~/work/project", window, cx),
             new_goal: hinted(tr!("What it is for"), window, cx),
@@ -1607,10 +1609,16 @@ impl Shell {
                             let id = mate.id.clone();
                             shell.activate(&id, window, cx);
                         } else {
-                            shell
+                            match shell
                                 .sources()
-                                .add_project(&path, route.name.as_deref().unwrap_or_default());
-                            shell.picked_project = Some((path, route.name));
+                                .add_project(&path, route.name.as_deref().unwrap_or_default())
+                            {
+                                Ok(()) => shell.picked_project = Some((path, route.name)),
+                                Err(error) => shell.set_notice(
+                                    Some(tr!("Cannot add the project: {error}", error = error)),
+                                    cx,
+                                ),
+                            }
                         }
                     }));
                 }
@@ -2018,7 +2026,25 @@ impl Shell {
         None
     }
 
-    #[allow(clippy::too_many_lines)]
+    fn submit_project(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        orbist_trace::skip!("The coordinator traces registration without the private form fields");
+        let folder = self.new_folder.read(cx).value().trim().to_owned();
+        let goal = self.new_goal.read(cx).value().trim().to_owned();
+        if folder.is_empty() || goal.is_empty() {
+            return false;
+        }
+        if let Err(error) = self.workspace.sources().add_project(&folder, &goal) {
+            self.project_error = Some(tr!("Cannot add the project: {error}", error = error));
+            cx.notify();
+            return false;
+        }
+        self.project_error = None;
+        for input in [&self.new_folder, &self.new_goal] {
+            input.update(cx, |input, cx| input.set_value("", window, cx));
+        }
+        true
+    }
+
     pub(crate) fn run_setting(
         &mut self,
         intent: &Intent,
@@ -2054,15 +2080,8 @@ impl Shell {
         }
         let prepared = self.prepare_cloud_intent(intent, window, cx);
         let intent = prepared.as_ref().unwrap_or(intent);
-        if *intent == Intent::AddProject {
-            let folder = self.new_folder.read(cx).value().trim().to_owned();
-            let goal = self.new_goal.read(cx).value().trim().to_owned();
-            if !folder.is_empty() && !goal.is_empty() {
-                self.workspace.sources().add_project(&folder, &goal);
-                for input in [&self.new_folder, &self.new_goal] {
-                    input.update(cx, |input, cx| input.set_value("", window, cx));
-                }
-            }
+        if *intent == Intent::AddProject && !self.submit_project(window, cx) {
+            return;
         }
         if let Intent::OpenSignInUrl(url) = intent
             && (orbist_protocol::account::is_vendor_url(url)

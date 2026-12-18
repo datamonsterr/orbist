@@ -1656,6 +1656,8 @@ _version: 1
 "Already quitting": "Already quitting"
 "Ended": "Ended"
 "Set by your organization · {source} · {count} settings": "Set by your organization · {source} · {count} settings"
+"Cannot add the project: {error}": "Cannot add the project: {error}"
+"Cannot save unsent work: {error}": "Cannot save unsent work: {error}"
 "Orbist → Machine setup": "Orbist → Machine setup"
 "Machine setup · {done} of {total} steps": "Machine setup · {done} of {total} steps"
 "ENV-{id} · Orbist → Machine setup": "ENV-{id} · Orbist → Machine setup"

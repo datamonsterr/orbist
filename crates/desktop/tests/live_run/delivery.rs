@@ -101,7 +101,8 @@ esac
         );
     }
     let home = open(root);
-    home.add_project(&repo.to_string_lossy(), "Deliver a task");
+    home.add_project(&repo.to_string_lossy(), "Deliver a task")
+        .expect("add project");
     home.settle();
     home.seed(|engine| {
         connect(

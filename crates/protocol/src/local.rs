@@ -334,6 +334,59 @@ pub enum LocalRequest {
         node: String,
         address: String,
     },
+    DiscoverDevices,
+    AuthorizeDevice {
+        name: String,
+        profile: crate::cloud::Profile,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        address: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fingerprint: Option<String>,
+    },
+    CancelPairing {
+        offer_id: String,
+    },
+    RevokePairing {
+        target: String,
+    },
+    MachineConfiguration {
+        node: String,
+    },
+    EditMachineSetting {
+        node: String,
+        key: String,
+        value: String,
+    },
+    ResolveSettingConflict {
+        node: String,
+        key: String,
+        keep_ours: bool,
+    },
+    SetStandaloneHomes {
+        node: String,
+        enabled: bool,
+    },
+    PreviewImportHome {
+        source: String,
+        local: bool,
+    },
+    ImportHome {
+        source: String,
+        destination: String,
+        local: bool,
+        acknowledge: bool,
+        #[serde(default)]
+        open_pr: bool,
+    },
+    CorrectInventory {
+        device: Id,
+        item: Id,
+        value: String,
+    },
+    SetInventoryPush {
+        device: Id,
+        opt_in: bool,
+    },
     StoreCredential {
         name: String,
         value: Credential,
@@ -604,6 +657,10 @@ pub enum LocalReply {
     Output(Value),
     Refused { reason: String },
     Records { records: Vec<Value> },
+    DiscoveredDevices(Vec<crate::fleet::DiscoveredDevice>),
+    Pairing(Box<crate::fleet::PairingView>),
+    MachineConfiguration(Box<crate::fleet::MachineConfigurationView>),
+    ImportPreview(Value),
     FreezeStopped { stalls: Vec<u64>, dropped: usize },
     CorpusExported { path: String, events: usize },
 }
@@ -950,7 +1007,7 @@ impl LocalRequest {
     }
     #[must_use]
     pub fn is_cloud(&self) -> bool {
-        orbist_trace::skip!("Pure request classifier used for routing cloud operations");
+        orbist_trace::skip!("Pure classifier for cloud-scoped LocalRequest variants");
         matches!(
             self,
             Self::CloudStatus(_)
@@ -986,6 +1043,8 @@ impl LocalRequest {
                 | Self::SetPower(_)
                 | Self::Maintain(_)
                 | Self::QueueMobile(_)
+                | Self::CorrectInventory { .. }
+                | Self::SetInventoryPush { .. }
         )
     }
 }

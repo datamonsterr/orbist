@@ -105,6 +105,27 @@ pub enum Intent {
     Authorize,
     CancelPairing,
     Revoke,
+    SetStandaloneHomes(String, bool),
+    ResolveSettingConflict {
+        node: String,
+        key: String,
+        keep_ours: bool,
+    },
+    PreviewImportHome {
+        source: String,
+        local: bool,
+    },
+    ImportHome {
+        source: String,
+        destination: String,
+        local: bool,
+        acknowledge: bool,
+        open_pr: bool,
+    },
+    ClearImportPreview,
+    ToggleImportLocal,
+    ToggleImportAck,
+    ToggleImportPr,
     RetryMove,
     Device(String, DeviceAction),
     RenameDevice(String, gpui::Entity<gpui_component::input::InputState>),
@@ -547,14 +568,83 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
             state.settings_error = sources.set_limit(node.clone(), key, value).err();
         }
         Intent::Preset(preset) => sources.set_preset(*preset),
-        Intent::Discover => sources.set_enrollment(Some(Enrollment::default())),
+        Intent::Discover => {
+            state.settings_error = sources.discover_devices().err();
+            sources.set_enrollment(Some(Enrollment::default()));
+        }
         Intent::DecideDesktop(request, allow) => sources.decide_desktop(request, *allow),
         Intent::InvitePhone => sources.invite_phone(),
         Intent::RevokeInvites => sources.revoke_invites(),
         Intent::Choose(profile) => pairing(sources, |enrollment| enrollment.request(*profile)),
-        Intent::Authorize => pairing(sources, Enrollment::authorize),
-        Intent::CancelPairing => pairing(sources, Enrollment::cancel),
-        Intent::Revoke => pairing(sources, Enrollment::revoke),
+        Intent::Authorize => {
+            let board = sources.devices();
+            if let Some(profile) = board.enrollment.and_then(|item| item.chosen) {
+                let candidate = board.discovered.into_iter().next();
+                let name = candidate
+                    .as_ref()
+                    .map_or("worker", |item| item.name.as_str());
+                let addr = candidate.as_ref().map(|item| item.address.as_str());
+                let fp = candidate.as_ref().map(|item| item.fingerprint.as_str());
+                if let Err(err) = sources.authorize_pairing(name, profile.into(), addr, fp) {
+                    state.settings_error = Some(err);
+                }
+            }
+            pairing(sources, Enrollment::authorize);
+        }
+        Intent::CancelPairing => {
+            if let Some(pair) = sources.devices().pairing
+                && let Err(err) = sources.cancel_pairing(&pair.offer_id)
+            {
+                state.settings_error = Some(err);
+            }
+            pairing(sources, Enrollment::cancel);
+        }
+        Intent::Revoke => {
+            if let Some(pair) = sources.devices().pairing
+                && let Err(err) = sources.revoke_pairing(&pair.device_name)
+            {
+                state.settings_error = Some(err);
+            }
+            pairing(sources, Enrollment::revoke);
+        }
+        Intent::SetStandaloneHomes(node, enabled) => {
+            state.settings_error = sources.set_standalone_homes(node, *enabled).err();
+        }
+        Intent::ResolveSettingConflict {
+            node,
+            key,
+            keep_ours,
+        } => {
+            state.settings_error = sources
+                .resolve_setting_conflict(node, key, *keep_ours)
+                .err();
+        }
+        Intent::PreviewImportHome { source, local } => {
+            match sources.preview_import_home(source, *local) {
+                Ok(preview) => {
+                    state.cloud.message = None;
+                    state.settings_error = Some(
+                        preview
+                            .get("warning")
+                            .and_then(|w| w.as_str())
+                            .unwrap_or_else(|| tr!("Import preview ready"))
+                            .to_owned(),
+                    );
+                }
+                Err(err) => state.settings_error = Some(err),
+            }
+        }
+        Intent::ImportHome {
+            source,
+            destination,
+            local,
+            acknowledge,
+            open_pr,
+        } => {
+            state.settings_error = sources
+                .import_home(source, destination, *local, *acknowledge, *open_pr)
+                .err();
+        }
         Intent::Period(..)
         | Intent::ShowCost(..)
         | Intent::SavingsSource(..)
@@ -685,6 +775,10 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
             state.settings_error = sources.withdraw_media_provider(*kind).err();
         }
         Intent::Menu(_)
+        | Intent::ClearImportPreview
+        | Intent::ToggleImportLocal
+        | Intent::ToggleImportAck
+        | Intent::ToggleImportPr
         | Intent::Login { .. }
         | Intent::AddProject
         | Intent::Close

@@ -7,16 +7,130 @@ use orbist_engine::{
     inventory::host::{HostSource, System},
     setup::{self, SetupSession, SetupStep, TargetOs},
 };
-use orbist_fleet::Coordinator;
+use orbist_fleet::{ControlState, Coordinator};
+use orbist_protocol::{DeviceControl, NodeKey, cloud::SetupStepView};
 
 const UNKNOWN: &str = "Device information unavailable";
 const FAILED: &str = "Cannot update the isolated setup session";
 
+use orbist_protocol::HealthReport;
+
 fn now() -> u64 {
+    orbist_trace::skip!("Reads wall clock seconds for machine health");
     crate::view::millis() / 1000
 }
 
-use orbist_protocol::NodeKey;
+pub(in crate::service) fn ingest_remote(
+    home: &mut Coordinator,
+    node: &NodeKey,
+    report: &HealthReport,
+) -> Result<()> {
+    orbist_trace::event!("machine.remote_health", "node": node.0.clone(), "free_mib": report.free_mib);
+    let grants: Vec<_> = orbist_engine::desktop::members(home)
+        .map_err(|_| UNKNOWN)?
+        .into_iter()
+        .filter(|member| member.status.role.runs_work())
+        .map(|member| member.node)
+        .collect();
+    let Some(target) = health::Device::authorized(node, &grants) else {
+        return Ok(());
+    };
+    let reading = health::host::Reading {
+        free_mib: report.free_mib,
+        battery_percent: report.battery_percent,
+        celsius: u8::try_from(report.celsius).unwrap_or(u8::MAX),
+    };
+    let pressure =
+        health::host::pressure(reading, report.cores.max(1), report.agents, report.builds);
+    let revision = report
+        .applied_revision
+        .as_deref()
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .unwrap_or(report.revision);
+    let sample = health::Sample {
+        boot: report.boot,
+        sequence: report.sequence,
+        observed: report.observed,
+        revision,
+        session: None,
+        pressure,
+    };
+    let _ = target
+        .receive(&mut Journal(home), sample, now())
+        .map_err(|_| UNKNOWN)?;
+    drop(
+        orbist_engine::desktop::fleet::config::record_worker_revision(
+            home,
+            node,
+            report.applied_revision.as_deref(),
+            report.last_verified_ms,
+        ),
+    );
+    Ok(())
+}
+
+pub(in crate::service) fn settle_remote_maintenance(
+    home: &mut Coordinator,
+    node: &NodeKey,
+) -> Result<()> {
+    orbist_trace::skip!("Settles completed remote maintenance control orders when present");
+    let Some(controlled) = home.control(node).map_err(|_| UNKNOWN)? else {
+        return Ok(());
+    };
+    let reclaim = match controlled.order.action {
+        DeviceControl::Reclaim { .. } => true,
+        DeviceControl::LimitConcurrency { .. } => false,
+        _ => return Ok(()),
+    };
+    let outcome = match controlled.state {
+        ControlState::Done => {
+            if reclaim {
+                parse_reclaim_outcome(controlled.outcome.as_deref())
+            } else {
+                health::Outcome::Applied
+            }
+        }
+        ControlState::Failed(_) => health::Outcome::Deferred(health::Reason::Unsupported),
+        ControlState::Waiting | ControlState::Sent => return Ok(()),
+    };
+    let grants: Vec<_> = orbist_engine::desktop::members(home)
+        .map_err(|_| UNKNOWN)?
+        .into_iter()
+        .map(|member| member.node)
+        .collect();
+    if let Some(target) = health::Device::authorized(node, &grants) {
+        let _ = target
+            .settle_pending(&mut Journal(home), reclaim, outcome, now())
+            .map_err(|_| UNKNOWN)?;
+    }
+    Ok(())
+}
+
+fn parse_reclaim_outcome(text: Option<&str>) -> health::Outcome {
+    orbist_trace::skip!("Pure parser for remote reclaim control report payload");
+    let Some(text) = text else {
+        return health::Outcome::Reclaimed {
+            bytes: 0,
+            failed: 0,
+        };
+    };
+    let mut parts = text.split(':');
+    if parts.next() == Some("reclaimed") {
+        let bytes = parts
+            .next()
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or(0);
+        let failed = parts
+            .next()
+            .and_then(|v| v.parse::<usize>().ok())
+            .unwrap_or(0);
+        return health::Outcome::Reclaimed { bytes, failed };
+    }
+    health::Outcome::Reclaimed {
+        bytes: 0,
+        failed: 0,
+    }
+}
 
 fn node(view: &CloudView, id: Id) -> Result<NodeKey> {
     view.device_names
@@ -232,6 +346,48 @@ fn verify(
     Ok(())
 }
 
+fn step_label(id: &str) -> String {
+    orbist_trace::skip!("Pure formatter for machine setup step display label");
+    match id {
+        "profile" => "Write profile settings".into(),
+        "target-login" => "Authorize isolated login".into(),
+        _ => id.to_owned(),
+    }
+}
+
+fn step_detail(id: &str, record: &setup::StepRecord) -> SetupStepView {
+    orbist_trace::skip!("Pure formatter for setup step view");
+    let (status, blocker) = match &record.status {
+        setup::StepStatus::Pending => ("Pending".into(), None),
+        setup::StepStatus::InFlight => ("Running".into(), None),
+        setup::StepStatus::Completed => ("Completed".into(), None),
+        setup::StepStatus::Held(setup::HoldReason::ConsentRequired(kind)) => (
+            "Waiting for approval".into(),
+            Some(format!("Confirm {kind:?} before continuing")),
+        ),
+        setup::StepStatus::Held(setup::HoldReason::UnsupportedPlatform { os, target }) => (
+            "Unsupported".into(),
+            Some(format!("Unsupported platform {os:?}: {target}")),
+        ),
+        setup::StepStatus::Held(setup::HoldReason::PolicyRestricted { detail }) => {
+            ("Blocked".into(), Some(detail.clone()))
+        }
+        setup::StepStatus::Failed(reason) => ("Failed".into(), Some(reason.clone())),
+        setup::StepStatus::RolledBack => ("Rolled back".into(), None),
+        setup::StepStatus::RollbackConflict => (
+            "Kept local edits".into(),
+            Some("Local changes outside Orbist were preserved".into()),
+        ),
+    };
+    SetupStepView {
+        id: id.to_owned(),
+        label: step_label(id),
+        status,
+        blocker,
+    }
+}
+
+#[allow(clippy::too_many_lines)]
 fn session(
     runtime: &super::Runtime,
     home: &mut Coordinator,
@@ -239,13 +395,13 @@ fn session(
     request: &Request,
     data: &Path,
 ) -> Result<Reply> {
+    orbist_trace::event!("machine.setup_session");
     let (id, setup, mut session) = match request {
         Request::StartSetup(change) => {
             let request = checked(view, change)?;
             device(view, request.device)?;
-            if request.device != Id::default() {
-                return Err("Open setup on the target computer");
-            }
+            let target_node = node(view, request.device)?;
+            let local = target_node == home.identity().node_key;
             if request.template != Id::default() {
                 return Err("Choose an available template");
             }
@@ -260,6 +416,15 @@ fn session(
             };
             let workspace = data.join(format!("environment-{number}"));
             std::fs::create_dir(&workspace).map_err(|_| FAILED)?;
+            let login_target = if local {
+                "Local account".into()
+            } else {
+                let label = home
+                    .member_name(&target_node)
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or(&target_node.0);
+                format!("Remote computer ({label})")
+            };
             let steps = vec![
                 SetupStep::WriteFile {
                     id: "profile".into(),
@@ -270,7 +435,7 @@ fn session(
                 },
                 SetupStep::TrustBoundary {
                     id: "target-login".into(),
-                    target: "Local account".into(),
+                    target: login_target,
                 },
             ];
             (
@@ -312,30 +477,67 @@ fn session(
     session
         .save_to_journal(&mut Journal(home))
         .map_err(|_| FAILED)?;
-    let steps = session
+    let step_details: Vec<SetupStepView> = session
         .steps
         .iter()
-        .filter_map(|s| session.records.get(s.id()))
-        .map(|step| format!("{} · {:?}", step.step_id, step.status))
+        .filter_map(|s| {
+            session
+                .records
+                .get(s.id())
+                .map(|record| step_detail(s.id(), record))
+        })
         .collect();
+    let steps = step_details
+        .iter()
+        .map(|detail| format!("{} · {}", detail.label, detail.status))
+        .collect();
+    let blocker = step_details
+        .iter()
+        .find_map(|detail| detail.blocker.clone());
+    let state = match session.state {
+        setup::SessionState::Pending => "Pending",
+        setup::SessionState::InProgress => "In progress",
+        setup::SessionState::Paused => "Paused",
+        setup::SessionState::Ready => "Ready",
+        setup::SessionState::Failed => "Failed",
+        setup::SessionState::RolledBack => "Rolled back",
+    }
+    .to_owned();
+    let next_action = match session.state {
+        setup::SessionState::Ready => Some("Ready to dispatch work".into()),
+        setup::SessionState::RolledBack => Some("Owned setup changes reverted".into()),
+        _ if blocker.is_some() => Some("Approve the held step to resume, or roll back".into()),
+        _ => Some("Resume machine setup".into()),
+    };
+    let can_rollback = session.state != setup::SessionState::RolledBack
+        && session
+            .records
+            .values()
+            .any(|record| record.status != setup::StepStatus::Pending);
     let summary = SessionView {
         id,
         request: setup,
         steps,
         ready: session.state == setup::SessionState::Ready,
+        state,
+        step_details,
+        blocker,
+        next_action,
+        can_rollback,
     };
     view.sessions.retain(|s| s.id != id);
     view.sessions.push(summary.clone());
     Ok(Reply::Setup(summary))
 }
 
+#[allow(clippy::too_many_lines)]
 fn maintain(
     home: &mut Coordinator,
     view: &mut CloudView,
     change: &orbist_protocol::cloud::Change<orbist_protocol::cloud::MaintenanceRequest>,
     data: &Path,
 ) -> Result<Reply> {
-    orbist_trace::skip!("Periodic machine maintenance poll");
+    orbist_trace::event!("machine.maintain", "device": change.value.device.get());
     let request = checked(view, change)?;
     device(view, request.device)?;
     let target = node(view, request.device)?;
@@ -360,7 +562,13 @@ fn maintain(
         }
         Some(_) => health::Activity::Idle,
     };
+    let supports_control = home
+        .capabilities(&target)
+        .contains(orbist_protocol::DEVICE_CONTROL);
     let outcome = match action {
+        _ if !local && !supports_control => {
+            Ok(health::Outcome::Deferred(health::Reason::Unsupported))
+        }
         health::Action::Reclaim if local => {
             let target = match request.action {
                 Action::Reclaim(id) => id.get(),
@@ -381,6 +589,50 @@ fn maintain(
                 },
             )
         }
+        health::Action::Reclaim => {
+            let reclaim_id = match request.action {
+                Action::Reclaim(id) => id.get(),
+                _ => return Err(UNKNOWN),
+            };
+            let order = DeviceControl::Reclaim { target: reclaim_id };
+            let outcome = host
+                .maintain(
+                    &mut Journal(home),
+                    attempt,
+                    at,
+                    || activity,
+                    || health::Outcome::Pending,
+                )
+                .map_err(|_| UNKNOWN)?;
+            if outcome == health::Outcome::Pending && home.order_control(&target, order).is_err() {
+                drop(host.settle_pending(
+                    &mut Journal(home),
+                    true,
+                    health::Outcome::Deferred(health::Reason::Stale),
+                    at,
+                ));
+                Ok(health::Outcome::Deferred(health::Reason::Stale))
+            } else {
+                Ok(outcome)
+            }
+        }
+        health::Action::LimitConcurrency(limit) if !local => {
+            let order = DeviceControl::LimitConcurrency { limit };
+            let outcome = host
+                .maintain(
+                    &mut Journal(home),
+                    attempt,
+                    at,
+                    || health::Activity::Idle,
+                    || health::Outcome::Applied,
+                )
+                .map_err(|_| UNKNOWN)?;
+            if outcome == health::Outcome::Applied && home.order_control(&target, order).is_err() {
+                Ok(health::Outcome::Deferred(health::Reason::Stale))
+            } else {
+                Ok(outcome)
+            }
+        }
         _ => host.maintain(
             &mut Journal(home),
             attempt,
@@ -396,14 +648,17 @@ fn maintain(
         ),
     }
     .map_err(|_| UNKNOWN)?;
-    let (applied, reclaimed) = match outcome {
-        health::Outcome::Applied => (true, 0),
-        health::Outcome::Reclaimed { bytes, failed } => (failed == 0, bytes),
-        _ => (false, 0),
+    let (applied, reclaimed, reason) = match outcome {
+        health::Outcome::Applied => (true, 0, "Applied".into()),
+        health::Outcome::Pending => (false, 0, "Pending remote worker".into()),
+        health::Outcome::Reclaimed { bytes, failed } => {
+            (failed == 0, bytes, format!("Reclaimed {bytes} B"))
+        }
+        other => (false, 0, format!("{other:?}")),
     };
     Ok(Reply::Maintenance(Decision {
         applied,
-        reason: format!("{outcome:?}"),
+        reason,
         reclaimed,
     }))
 }

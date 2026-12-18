@@ -418,7 +418,7 @@ Import an existing Git agent-home into an Orbist home without reorganizing the s
 
 Detect, reuse, pin, install, update and verify selected coding tools with native adapters. Selecting a new agent provisions it within grants. Reconcile only changed inputs after merge and reconnect. Skip verified steps. Surface drift and preserve the last working snapshot on failure.
 
-Ask First Mate to recreate a computer. Verify delegation to a dedicated Environment agent with setup skills and a persistent onboarding session. On macOS, Linux and Windows, consent to continuous incremental inventory, change a package and run a manual scan. Inspect, correct or forget machine memory covering environment variables, dotfiles, packages and resources. Stop collection and verify changes stay unobserved.
+Start **Machine setup** to recreate or onboard a computer with a deterministic `SetupSession` and persistent onboarding card. On macOS, Linux and Windows, consent to continuous incremental inventory, change a package and run a manual scan. Inspect, correct or forget machine memory covering environment variables, dotfiles, packages and resources. Stop collection and verify changes stay unobserved.
 
 Default to a synced local Git repository for sanitized configuration. Optionally select private GitHub or an existing agent-home or repository. Preserve its layout, conventions and unrelated edits. Adopt observed inventory only through an explicit PR. Preview impact before publishing and deploy approved changes after merge. Require opt-in for push. Inspect history for secrets, including values embedded in dotfiles. Store references only.
 

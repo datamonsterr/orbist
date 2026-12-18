@@ -2063,6 +2063,38 @@ impl Shell {
         true
     }
 
+    fn project_form(
+        &mut self,
+        intent: &Intent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        orbist_trace::skip!("Project defaults and registration contain private folder paths");
+        if let Intent::SaveProjectDefaults(reset) = intent {
+            let key = self.forms.task_key.read(cx).value().trim().to_owned();
+            let path = self.forms.destination.read(cx).value().trim().to_owned();
+            self.pages.settings_error = if *reset {
+                self.sources().set_projects_home("~").err()
+            } else if key.is_empty()
+                || key.len() > 16
+                || !key.bytes().all(|b| b.is_ascii_alphanumeric())
+            {
+                Some(tr!("Use 1 to 16 letters or digits").into())
+            } else {
+                self.sources()
+                    .set_projects_home(&path)
+                    .map(|()| self.sources().set_task_key(&key))
+                    .err()
+            };
+            if self.pages.settings_error.is_none() {
+                self.fill_forms(window, cx);
+            }
+            cx.notify();
+            return true;
+        }
+        *intent == Intent::AddProject && !self.submit_project(window, cx)
+    }
+
     pub(crate) fn run_setting(
         &mut self,
         intent: &Intent,
@@ -2098,7 +2130,7 @@ impl Shell {
         }
         let prepared = self.prepare_cloud_intent(intent, window, cx);
         let intent = prepared.as_ref().unwrap_or(intent);
-        if *intent == Intent::AddProject && !self.submit_project(window, cx) {
+        if self.project_form(intent, window, cx) {
             return;
         }
         self.handle_context_intent(intent, window, cx);

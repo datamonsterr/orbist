@@ -473,6 +473,7 @@ fn allowed_workspace_request(role: Role, request: &LocalRequest) -> bool {
         | LocalRequest::SetRunLimits { .. }
         | LocalRequest::ContextUsage
         | LocalRequest::SetRoutingMode { .. }
+        | LocalRequest::ChangeAccount { .. }
         | LocalRequest::SetProviderMode { .. }
         | LocalRequest::DecideRoute { .. }
         | LocalRequest::RefreshQuota
@@ -776,11 +777,8 @@ impl Desktops {
     }
 
     pub(crate) fn forget(&self, home: &mut Coordinator, fingerprint: &str) -> Result<(), String> {
-        let change = Change::Delete {
-            scope: Scope::Engine,
-            key: format!("{DESKTOPS}{fingerprint}"),
-        };
-        phone::commit(home, &[change, remove_request(fingerprint)])?;
+        orbist_trace::skip!("forget_saved records the durable revocation");
+        forget_saved(home, fingerprint)?;
         self.roles
             .write()
             .unwrap_or_else(PoisonError::into_inner)
@@ -798,6 +796,16 @@ pub(crate) fn can_steer(home: &Coordinator, caller: &Caller) -> bool {
         || saved(home).into_iter().any(|(pin, role)| {
             role.access() == Access::Work && Caller::remote(&pin, role) == *caller
         })
+}
+
+pub(crate) fn forget_saved(home: &mut Coordinator, fingerprint: &str) -> Result<(), String> {
+    let change = Change::Delete {
+        scope: Scope::Engine,
+        key: format!("{DESKTOPS}{fingerprint}"),
+    };
+    phone::commit(home, &[change, remove_request(fingerprint)])?;
+    orbist_trace::event!("desktop.grant_revoked");
+    Ok(())
 }
 
 fn saved(home: &Coordinator) -> Vec<(String, Role)> {
@@ -3916,6 +3924,13 @@ fn remote_roles_cannot_refresh_quota_or_access_local_routing() {
         LocalRequest::ContextUsage,
         LocalRequest::SetRoutingMode {
             mode: "Active".into(),
+        },
+        LocalRequest::ForgetDesktop {
+            fingerprint: "desk".into(),
+        },
+        LocalRequest::ChangeAccount {
+            identity: "account".into(),
+            change: orbist_protocol::AccountAction::Pause,
         },
         LocalRequest::SetProviderMode {
             provider: "Claude".into(),

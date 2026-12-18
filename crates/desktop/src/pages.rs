@@ -80,6 +80,7 @@ pub enum Intent {
     Toggle(Flag),
     Wash(i8),
     Volume(i8),
+    SaveProjectDefaults(bool),
     AddProject,
     Close,
     Project(usize, ProjectChange),
@@ -834,6 +835,7 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         | Intent::ToggleImportAck
         | Intent::ToggleImportPr
         | Intent::Login { .. }
+        | Intent::SaveProjectDefaults(_)
         | Intent::AddProject
         | Intent::Close
         | Intent::SetCap(_)

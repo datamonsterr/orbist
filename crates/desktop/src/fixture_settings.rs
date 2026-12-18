@@ -26,6 +26,7 @@ pub struct FixtureSettings {
     appearance: RefCell<Appearance>,
     voice: RefCell<Voice>,
     projects: RefCell<Vec<ProjectSettings>>,
+    projects_home: RefCell<String>,
     task_key: RefCell<String>,
     pub(crate) devices: RefCell<DeviceBoard>,
     pub models: RefCell<ModelBoard>,
@@ -502,6 +503,7 @@ impl Default for FixtureSettings {
                 music: false,
                 volume: 60,
             }),
+            projects_home: RefCell::new("~/work".into()),
             task_key: RefCell::new("INF".to_owned()),
             fleet: RefCell::new(fleet_view()),
             projects: RefCell::new(vec![
@@ -617,7 +619,13 @@ impl ProjectSource for FixtureSettings {
         }
     }
     fn projects_home(&self) -> String {
-        "~/work".to_owned()
+        orbist_trace::skip!("Preview folder preference");
+        self.projects_home.borrow().clone()
+    }
+    fn set_projects_home(&self, path: &str) -> Result<(), String> {
+        orbist_trace::skip!("Preview folder stays in memory");
+        path.clone_into(&mut self.projects_home.borrow_mut());
+        Ok(())
     }
     fn task_key(&self) -> String {
         self.task_key.borrow().clone()
@@ -1665,6 +1673,7 @@ impl IntelligenceSource for FixtureSettings {
         "just now".clone_into(&mut board.as_of);
     }
     fn change_account(&self, id: &str, change: AccountChange) {
+        orbist_trace::skip!("Preview account edits stay in memory");
         let mut board = self.intelligence.borrow_mut();
         let Some(found) = board.accounts.iter().position(|account| account.id() == id) else {
             return;

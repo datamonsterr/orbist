@@ -15,6 +15,7 @@ use orbist_protocol::{
 use orbist_store::{Record, Scope};
 use secrecy::ExposeSecret;
 use serde::Deserialize;
+use std::path::{Path, PathBuf};
 
 use super::link::TailscaleProbe;
 use super::{Home, link};
@@ -78,6 +79,15 @@ impl AppearanceSource for Home {
             prefs.music = voice.music;
             prefs.volume = voice.volume;
         });
+    }
+}
+
+fn expand(folder: &str) -> PathBuf {
+    orbist_trace::skip!("Local path expansion contains private paths");
+    let folder = if folder == "~" { "~/" } else { folder };
+    match (folder.strip_prefix("~/"), std::env::var_os("HOME")) {
+        (Some(rest), Some(home)) => PathBuf::from(home).join(rest),
+        _ => PathBuf::from(folder),
     }
 }
 
@@ -400,13 +410,17 @@ impl Home {
         targets
     }
 
-    fn tasks(&self, targets: &[(String, NavigationTarget)]) -> Vec<(String, String, String)> {
+    fn tasks(
+        &self,
+        targets: &[(String, NavigationTarget)],
+    ) -> Vec<(String, String, String, NavigationTarget)> {
+        orbist_trace::skip!("Group charges by stable target even for duplicate project names");
         targets
             .iter()
             .flat_map(|(name, target)| {
                 report(work::tasks(&self.coordinator(), *target), "list the tasks")
                     .into_iter()
-                    .map(|task| (task.id.0, name.clone(), task.input))
+                    .map(move |task| (task.id.0, name.clone(), task.input, *target))
             })
             .collect()
     }
@@ -474,9 +488,14 @@ impl ProjectSource for Home {
         orbist_trace::skip!(
             "Coordinator validates the private project path and traces registration"
         );
+        let folder = if folder.starts_with('~') || Path::new(folder).is_absolute() {
+            folder.to_owned()
+        } else {
+            format!("{}/{folder}", self.projects_home())
+        };
         self.link
             .request(LocalRequest::AddProject {
-                folder: folder.to_owned(),
+                folder,
                 goal: goal.to_owned(),
             })
             .map(drop)
@@ -658,7 +677,17 @@ impl ProjectSource for Home {
     }
 
     fn projects_home(&self) -> String {
-        "~".to_owned()
+        orbist_trace::skip!("Private folder preference");
+        self.prefs.borrow().projects_home.clone()
+    }
+
+    fn set_projects_home(&self, path: &str) -> Result<(), String> {
+        orbist_trace::skip!("Never trace private folder names");
+        if path != "~" && !(expand(path).is_absolute() && expand(path).is_dir()) {
+            return Err(tr!("Choose an existing absolute folder").into());
+        }
+        self.change(|prefs| path.clone_into(&mut prefs.projects_home));
+        Ok(())
     }
 
     fn task_key(&self) -> String {
@@ -1349,6 +1378,7 @@ impl DeviceSource for Home {
         };
         let connections = records
             .iter()
+            .filter(|_| !remote)
             .filter_map(|record| {
                 let fingerprint = record.key.strip_prefix("remote/desktop/")?;
                 let desktop =
@@ -1705,9 +1735,11 @@ impl DeviceSource for Home {
     fn end_connection(&self, address: &str) {
         orbist_trace::skip!("Forwards connection revocation to the local service");
         report(
-            self.send(&LocalRequest::ForgetDesktop {
-                fingerprint: address.to_owned(),
-            }),
+            self.link
+                .request(LocalRequest::ForgetDesktop {
+                    fingerprint: address.to_owned(),
+                })
+                .map(drop),
             "end the connection",
         );
     }
@@ -2428,7 +2460,7 @@ impl UsageSource for Home {
         let tasks = self.tasks(&targets);
         let task = |charge: &str| tasks.iter().find(|(id, ..)| id == charge);
         let chosen_entry = work.checked_sub(1).and_then(|index| targets.get(index));
-        let chosen = chosen_entry.map(|(name, _)| name);
+
         let since = today().saturating_sub(u64::from(days.max(1)) - 1);
         let savings = self.system1_savings(
             since,
@@ -2439,7 +2471,10 @@ impl UsageSource for Home {
             .into_iter()
             .filter(|spend| spend.at.is_none_or(|at| at / DAY >= since))
             .filter(|spend| {
-                chosen.is_none_or(|name| task(&spend.charge).is_some_and(|task| task.1 == *name))
+                work == 0
+                    || chosen_entry.is_some_and(|(_, target)| {
+                        task(&spend.charge).is_some_and(|task| task.3 == *target)
+                    })
             })
             .collect();
         let used = Used::of(&spends);
@@ -2460,7 +2495,7 @@ impl UsageSource for Home {
         let charged = by(&|spend| spend.charge.clone()).len();
         let records = self.link.records();
         UsageBoard {
-            context_days: chosen.map_or_else(|| self.context_days(since), |_| Vec::new()),
+            context_days: chosen_entry.map_or_else(|| self.context_days(since), |_| Vec::new()),
             savings,
             days,
             total: used.amount(),

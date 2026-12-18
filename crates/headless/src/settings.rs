@@ -122,6 +122,7 @@ fn records(home: &Coordinator, scope: String) -> Result<LocalReply, String> {
 
 fn home_relative(folder: &str) -> PathBuf {
     orbist_trace::skip!("Expands a private user path; callers trace the request");
+    let folder = if folder == "~" { "~/" } else { folder };
     match (folder.strip_prefix("~/"), std::env::var_os("HOME")) {
         (Some(rest), Some(home)) => PathBuf::from(home).join(rest),
         _ => PathBuf::from(folder),
@@ -1622,6 +1623,7 @@ fn configure_account(
                 ("cooldown", value.into())
             }
         }
+        Field::Cap if value == "off" => ("cap", value.into()),
         Field::Cap => (
             "cap",
             u32::try_from(positive()?)

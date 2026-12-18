@@ -442,6 +442,11 @@ pub trait Workspace {
         Ok(())
     }
 
+    fn recent_completion(&self, _key: &str) -> bool {
+        orbist_trace::skip!("Fixture tasks represent this week");
+        true
+    }
+
     fn backlogged(&self, _key: &str) -> bool {
         false
     }

@@ -137,6 +137,7 @@ pub trait ProjectSource {
     fn set_autonomy(&self, project: usize, autonomy: usize);
     fn change_project(&self, project: usize, change: &ProjectChange);
     fn projects_home(&self) -> String;
+    fn set_projects_home(&self, path: &str) -> Result<(), String>;
     fn task_key(&self) -> String;
     fn set_task_key(&self, key: &str);
 

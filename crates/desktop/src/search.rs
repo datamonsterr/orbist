@@ -66,13 +66,27 @@ pub fn search(workspace: &dyn Workspace, active: &str, query: &str) -> Vec<Searc
     } else {
         usize::MAX
     };
-    let settings = workspace
-        .general_settings()
-        .iter()
-        .flat_map(|section| &section.rows)
-        .map(|row| entry(&row.label, "General"))
-        .take(shown)
-        .collect();
+    let settings = [
+        tr!("Start at login"),
+        tr!("Notify me when my first mate needs me"),
+        tr!("Show in dock"),
+        tr!("Keep a closed task's working files"),
+        tr!("How long to keep working files"),
+        tr!("Claude crewmates"),
+        tr!("Set by your organization"),
+        tr!("Dictation"),
+        tr!("Release channel"),
+        tr!("Install updates automatically"),
+        tr!("Check for updates"),
+        tr!("Purge task data"),
+        tr!("Delete all local data"),
+        tr!("Reset this computer"),
+        tr!("Remove the app"),
+    ]
+    .into_iter()
+    .map(|title| entry(title, "General"))
+    .take(shown)
+    .collect();
     let tasks: Vec<SearchEntry> = if active == "global" {
         workspace
             .first_mates()

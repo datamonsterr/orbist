@@ -24,6 +24,27 @@ def settings(page):
     page.click('[data-settings-page="models"]')
 
 
+def updates(page):
+    for scenario, message in (("failed", "verification failed"), ("rollback", "Rolled back"), ("success", "ready to restart")):
+        page.goto(f"{PREVIEW}?update={scenario}")
+        page.keyboard.press("Escape")
+        page.click("#open-settings")
+        page.click('[data-settings-page="general"]')
+        page.press("#check-updates", "Enter")
+        expect(page.locator("#update-action")).to_be_focused()
+        page.keyboard.press("Enter")
+        expect(page.locator("#update-status")).to_contain_text(message)
+        if scenario == "success":
+            page.keyboard.press("Enter")
+            expect(page.locator("#update-notes")).to_contain_text("What’s changed")
+            expect(page.locator("#update-notes a")).to_have_attribute("href", "https://orbister.github.io/orbist/docs/whats-new/")
+        expect(page.locator("#update-later")).to_be_focused()
+        page.keyboard.press("Enter")
+        expect(page.locator("#update-banner")).to_be_hidden()
+        if scenario == "success":
+            expect(page.get_by_text("Update history", exact=True)).to_be_visible()
+
+
 def keyboard(page):
     page.fill("#composer", "Recall a sent task")
     page.press("#composer", "Enter")
@@ -278,7 +299,7 @@ def participation(page):
 if __name__ == "__main__":
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=which("chromium"))
-        for journey in (keyboard, legacy, managed_limits, configuration, preferences, move, stop, devices, approval, participation):
+        for journey in (updates, keyboard, legacy, managed_limits, configuration, preferences, move, stop, devices, approval, participation):
             errors = []
             page = start(browser, errors)
             try:

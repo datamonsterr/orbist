@@ -141,44 +141,39 @@ class Component extends DCLogic {
     };
     const SECTIONS = [
       ['Everyday', [
-        { i: 'power', label: 'Start at login', t: 'sw', on: true },
+        { i: 'power', label: 'Start at login', t: 'sw', on: false },
         { i: 'bell', label: 'Notify me when my first mate needs me', t: 'sw', on: true },
-        { i: 'mic', label: 'Dictation', hint: 'Hold the key to talk, press it to toggle', key: 'right ⌥', t: 'sw', on: true },
-        { i: 'monitor', label: 'Show in dock', hint: 'Mac only', t: 'sw', on: false }
-      ]],
-      ['Crew', [
-        { i: 'zap', label: 'Crew actions', t: 'link', link: 'Edit' },
-        { i: 'hook', label: 'Hooks', t: 'link', link: 'Edit' },
-        { i: 'terminal', label: 'Stop command', t: 'link', link: 'Set', val: 'none' },
-        { i: 'panels', label: 'Your panels', t: 'link', link: 'Panels' }
+        { i: 'monitor', label: 'Show in dock', t: 'val', val: 'Mac only' }
       ]],
       ['Working files', [
-        { i: 'projects', label: "Keep a closed task's working files", t: 'sw', on: true },
-        { i: 'clock', label: 'How long to keep working files', t: 'seg', opts: ['1 day', '7 days', '30 days'], pick: '7 days' }
+        { i: 'projects', label: "Keep a closed task's working files", hint: 'Off removes eligible copies at the next sweep after closure', t: 'sw', on: true },
+        { i: 'clock', label: 'How long to keep working files', hint: 'Only clean copies whose changes are saved elsewhere are removed', t: 'seg', opts: ['1 day', '7 days', '30 days', 'Forever'], pick: 'Forever' }
       ]],
       ['Claude Code policy', [
-        { i: 'claude', label: 'Claude crewmates', hint: "Claude Code's reviewer checks each action", t: 'val', val: 'Auto mode' },
-        { i: 'claude', label: 'Claude first mate', hint: 'Its tools are refused; choose a model that is not Claude', t: 'val', val: 'Stopped' }
+        { i: 'claude', label: 'Claude crewmates', hint: 'Claude Code runs without its own prompts. Orbist asks before publish, deploy, secrets and spend.', t: 'val', val: 'Orbist approves' },
+        { i: 'claude', label: 'Set by your organization', t: 'val', val: 'None' }
       ]],
-      ['Sharing', [
-        { i: 'pulse', label: 'Diagnostics', hint: 'Crash and error reports, never your work', t: 'sw', on: true },
-        { i: 'heart', label: 'Contribution', t: 'sw', on: false },
-        { i: 'doc', label: 'What would leave this computer', t: 'link', link: 'Show', val: '3 sent' },
-        { i: 'globe', label: 'Website sign-ins', hint: 'Kept in Secrets', t: 'link', link: 'Secrets' }
+      ['Dictation', [
+        { i: 'mic', label: 'Base URL', t: 'val', val: 'https://api.openai.com/v1' },
+        { i: 'mic', label: 'Model', t: 'val', val: 'whisper-1' },
+        { i: 'mic', label: 'API key', hint: 'Optional', t: 'btn', btn: 'Verify' }
       ]],
-      ['Version', [
-        { i: 'tag', label: 'Orbist', t: 'link', link: 'Release notes', val: '0.8.19' },
-        { i: 'refresh', label: 'Update channel', t: 'seg', opts: ['Stable', 'Alpha'], pick: 'Alpha' }
+      ['Updates', [
+        { i: 'refresh', label: 'Release channel', t: 'seg', opts: ['Stable', 'Nightly'], pick: 'Stable' },
+        { i: 'refresh', label: 'Install updates automatically', t: 'sw', on: false },
+        { i: 'tag', label: 'Orbist', t: 'btn', btn: 'Check for updates' }
       ]],
       ['Start over', [
         { i: 'trash', label: 'Purge task data', t: 'btn', btn: 'Purge', danger: true },
-        { i: 'trash', label: 'Delete all local data', t: 'btn', btn: 'Delete', danger: true }
+        { i: 'trash', label: 'Delete all local data', t: 'btn', btn: 'Delete', danger: true },
+        { i: 'trash', label: 'Reset this computer', t: 'btn', btn: 'Reset Orbist…', danger: true },
+        { i: 'trash', label: 'Remove the app', t: 'btn', btn: 'Uninstall Orbist…', danger: true }
       ]]
     ];
     const sections = SECTIONS.map(([name, rows]) => ({ name, rows: rows.map(row) }));
     return {
       groups, sections, title: 'General', lede: 'How Orbist starts, talks and keeps its files.',
-      hasNotice: true, notice: { d: I.building, text: 'Set by your organization', meta: '2 settings' }
+      hasNotice: false
     };
   }
 }

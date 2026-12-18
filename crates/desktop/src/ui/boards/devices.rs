@@ -4,7 +4,7 @@ use gpui::{
     AnyElement, Context, Div, Hsla, IntoElement, ParentElement, Pixels, Point, Role, SharedString,
     Stateful, Styled, Window, canvas, div, prelude::FluentBuilder, px,
 };
-use orbist_protocol::fleet::{Action, View};
+use orbist_protocol::fleet::{Action, DeviceControlView, DeviceView, View};
 use qrcodegen::{QrCode, QrCodeEcc};
 
 use super::super::common::{control, dot, icon, keycap, mono, size_of};
@@ -17,7 +17,9 @@ use super::{Head, act, card, divided, floating, item, outline, row, section, seg
 use crate::flows::{Pairing, Profile};
 use crate::keys::keycap_for;
 use crate::pages::{Intent, PageState, TakeoverPrompt};
-use crate::sources::{Device, DeviceAction, DeviceBoard, Mate, PhoneInvite, TailscaleState};
+use crate::sources::{
+    Device, DeviceAction, DeviceBoard, HeavyGate, Mate, PhoneInvite, TailscaleState,
+};
 use crate::theme;
 
 const SPOTS: [(f32, f32); 4] = [(170.0, 60.0), (170.0, 180.0), (590.0, 60.0), (590.0, 180.0)];
@@ -115,6 +117,36 @@ fn move_progress(mv: &orbist_protocol::fleet::HomeMoveView, cx: &mut Context<She
         );
     }
     card().child(details).into_any_element()
+}
+
+fn rollout_banner(device: &DeviceView) -> Option<AnyElement> {
+    orbist_trace::skip!("Displays the coordinator's outstanding update order for this device");
+    let (version, failed) = match device.control.as_ref()? {
+        DeviceControlView::UpdateWaiting { version }
+        | DeviceControlView::UpdateSent { version } => (version, false),
+        DeviceControlView::UpdateFailed { version, .. } => (version, true),
+        _ => return None,
+    };
+    let version = orbist_engine::execution::release_version(version)?;
+    let text = if failed {
+        tr!(
+            "Version mismatch on {computer}. Update to {version} manually to resume work.",
+            computer = device.name,
+            version = version
+        )
+    } else {
+        tr!(
+            "Waiting for workers · {computer} needs to confirm {version}",
+            computer = device.name,
+            version = version
+        )
+    };
+    Some(banner(
+        "alert",
+        text.clone(),
+        text,
+        div().into_any_element(),
+    ))
 }
 
 fn banners(board: &DeviceBoard, cx: &mut Context<Shell>) -> Vec<AnyElement> {
@@ -1203,6 +1235,71 @@ fn in_effect(board: &DeviceBoard) -> AnyElement {
     .into_any_element()
 }
 
+fn heavy(
+    gate: &HeavyGate,
+    input: &gpui::Entity<gpui_component::input::InputState>,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
+    orbist_trace::skip!("Render only; the service records heavy requests");
+    let state = match &gate.busy {
+        Some(reason) => tr!("Busy: {reason} ({load})", reason = reason, load = gate.load),
+        None => tr!("Idle: {load}", load = gate.load),
+    };
+    let mut rows = vec![fact(tr!("Heavy gate"), &state)];
+    if let Some((command, seconds)) = &gate.running {
+        rows.push(fact(
+            tr!("Running"),
+            &tr!(
+                "{command} · {seconds}s",
+                command = command,
+                seconds = seconds
+            ),
+        ));
+    }
+    if let Some(last) = &gate.last {
+        rows.push(fact(tr!("Last heavy job"), last));
+    }
+    if let Some(notice) = &gate.notice {
+        rows.push(fact(tr!("Heavy job"), notice));
+    }
+    rows.push(
+        row(tr!("Run or stop a heavy job").to_owned())
+            .child(super::field(tr!("Heavy command"), input).flex_1())
+            .child(outline(
+                tr!("Run heavy job"),
+                tr!("Run heavy job"),
+                Intent::RunHeavy(input.clone()),
+                cx,
+            ))
+            .when(gate.running.is_some(), |line| {
+                line.child(outline(
+                    tr!("Stop heavy job"),
+                    tr!("Stop heavy job"),
+                    Intent::HeavyStop,
+                    cx,
+                ))
+            })
+            .into_any_element(),
+    );
+    divided(rows).into_any_element()
+}
+
+fn heavy_section(
+    shell: &Shell,
+    window: &mut Window,
+    cx: &mut Context<Shell>,
+) -> Option<AnyElement> {
+    orbist_trace::skip!("Render only; the service records heavy requests");
+    let gate = shell.sources().heavy_gate()?;
+    let input = window.use_keyed_state(SharedString::from("heavy-command"), cx, |window, cx| {
+        gpui_component::input::InputState::new(window, cx).placeholder(tr!("Heavy command"))
+    });
+    Some(section(
+        &tr!("Heavy jobs on {computer}", computer = gate.computer),
+        heavy(&gate, &input, cx),
+    ))
+}
+
 #[allow(clippy::too_many_lines)]
 pub fn view(
     shell: &Shell,
@@ -1245,13 +1342,14 @@ pub fn view(
         });
         body.push(section(tr!("Desktops asking to connect"), divided(rows)));
     }
+    let fleet = shell.sources().fleet();
+    body.extend(fleet.devices.iter().filter_map(rollout_banner));
     body.extend(banners(&board, cx));
     body.push(super::cloud::summary(shell, cx));
     body.push(section(
         tr!("Your first mates"),
         mates(shell, &board.mates, cx),
     ));
-    let fleet = shell.sources().fleet();
     body.push(section(
         tr!("Your devices"),
         yours(&board, &fleet, state, cx),
@@ -1298,6 +1396,7 @@ pub fn view(
         tr!("How much work this computer takes"),
         workload(&board, cx),
     ));
+    body.extend(heavy_section(shell, window, cx));
     for machine in &board.policies {
         body.push(limits(machine, window, cx));
     }

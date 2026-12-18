@@ -319,6 +319,7 @@ fn state_group(state: CrewState) -> &'static str {
 
 #[gpui::test]
 fn scale_typed_complexity(cx: &mut TestAppContext) {
+    orbist_trace::skip!("Verify pod sizes and reduced-motion transition cancellation");
     let sizes: Vec<_> = (1..=4)
         .map(|complexity| PodSize::from_complexity(complexity).diameter())
         .collect();
@@ -339,6 +340,12 @@ fn scale_typed_complexity(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     assert!(shell.read_with(cx, |shell, _| shell.grew("ORB-24")));
+    cx.update(|_, cx| {
+        cx.set_reduce_motion(true);
+        shell.update(cx, |_, cx| cx.notify());
+    });
+    cx.run_until_parked();
+    assert!(!shell.read_with(cx, |shell, _| shell.grew("ORB-24")));
 }
 
 #[gpui::test]

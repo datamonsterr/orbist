@@ -135,6 +135,69 @@ mod recovery {
     }
 
     #[test]
+    fn verified_preset_changes_local_launch_slots() {
+        use orbist_protocol::control::{SettingKey, SettingValue};
+        orbist_trace::skip!("Exercise local verified edits through launch admission");
+        with_run("device-preset", |setup, mut coord, _| {
+            let node = coord.identity().node_key.clone();
+            let apply = |home: &mut Coordinator, value, base| {
+                let edit = home
+                    .edit_device(&node, SettingKey::Preset, value, base)
+                    .unwrap();
+                desktop::install_revision(setup.data, edit.desired, &edit.values).unwrap();
+                home.settle_local_settings(edit.desired, None).unwrap();
+            };
+            apply(&mut coord, SettingValue::Background, 0);
+            let second = submit(&mut coord, "second");
+            assert_eq!(
+                desktop::prepare_runs(&mut coord, setup).unwrap()[0].task,
+                second
+            );
+            let third = submit(&mut coord, "third");
+            assert!(desktop::prepare_runs(&mut coord, setup).unwrap().is_empty());
+            apply(&mut coord, SettingValue::Balanced, 1);
+            assert_eq!(
+                desktop::prepare_runs(&mut coord, setup).unwrap()[0].task,
+                third
+            );
+        });
+    }
+
+    #[test]
+    fn machine_limit_wins_over_verified_device_cap() {
+        use orbist_protocol::control::{SettingKey, SettingValue};
+        orbist_trace::skip!("Compare the configured policy, effective row and actual launch hold");
+        with_run("device-policy-limit", |setup, mut coord, _| {
+            let node = coord.identity().node_key.clone();
+            let mut policy = desktop::machine::Policy::default();
+            policy.capacity.agents = 1;
+            policy.chosen = Some(execution::Preset::Balanced);
+            desktop::machine::configure(
+                &mut coord,
+                setup.data,
+                None,
+                Some(serde_json::json!(policy)),
+            )
+            .unwrap();
+            let rows = desktop::machine::device_layers(&coord, &node).unwrap();
+            assert_eq!(rows["Preset"].value, "Balanced");
+            assert_eq!(rows["Preset"].source, "Machine policy");
+            assert_eq!(rows["Cap"].value, "1");
+            let edit = coord
+                .edit_device(&node, SettingKey::Cap, SettingValue::Two, 0)
+                .unwrap();
+            desktop::install_revision(setup.data, edit.desired, &edit.values).unwrap();
+            coord.settle_local_settings(edit.desired, None).unwrap();
+            let rows = desktop::machine::device_layers(&coord, &node).unwrap();
+            assert_eq!(rows["Cap"].value, "1");
+            assert_eq!(rows["Cap"].source, "Machine policy");
+            assert_eq!(rows["Cap"].policy_limit.as_deref(), Some("1"));
+            submit(&mut coord, "second");
+            assert!(desktop::prepare_runs(&mut coord, setup).unwrap().is_empty());
+        });
+    }
+
+    #[test]
     fn configured_agent_slot_blocks_second_launch() {
         with_run("local-slot", |setup, mut coord, _| {
             let machine = coord.identity().node_key.0.clone();

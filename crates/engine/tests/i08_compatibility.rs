@@ -120,7 +120,7 @@ fn validate_platform_packages() -> Result<()> {
         let program = dir.path().join("orbist");
         fs::write(&program, release::script("0.1.0", 0))?;
         fs::set_permissions(&program, fs::Permissions::from_mode(0o700))?;
-        let release = release::publish(&release::script("0.2.0", 0), false, false);
+        let release = release::publish(&release::script("0.2.0", 0), false, false)?;
         let mut host = ReleaseHost::new(&program, &release.key)?;
         let mut store = Store::open(&dir.path().join("updates"))?;
         register_install(

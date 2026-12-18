@@ -144,7 +144,7 @@ pub use routing::{
     set_explicit_only, set_long_job, set_selection, set_terms, shortfall, telemetry, terms,
     withdraw_account,
 };
-pub(crate) use routing::{check_destination, held};
+pub(crate) use routing::{capacity_key, check_destination, held, telemetry_key};
 pub use scope::{
     RoleBinding, account_models, bind_role, in_scope, list_account_models, role_binding,
     set_task_project, set_use_on,

@@ -143,7 +143,7 @@ fn choice(
         .into_any_element()
 }
 
-const FOLDER_FORM: &str = "add folder";
+pub(in crate::ui) const FOLDER_FORM: &str = "add folder";
 
 fn add(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> AnyElement {
     orbist_trace::skip!("Rendering project settings only checks account availability");

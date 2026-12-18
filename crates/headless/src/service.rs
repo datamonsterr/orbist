@@ -250,6 +250,7 @@ impl Service {
             .protect_output()
             .map_err(|_| ReplicaError::Unconfirmed)?;
         desktop::load_policy(home, &data)?;
+        crate::copies::sweep_saved(home, &data);
         let term = home.authority_generation();
         let (reports, received) = mpsc::unbounded_channel();
         #[cfg(target_os = "linux")]

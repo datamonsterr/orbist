@@ -508,6 +508,89 @@ fn bounded_task_commands_stop_on_runaway_limit_and_withdrawal() {
 }
 
 #[test]
+fn heavy_start_gate_status_and_settings_use_production_services() {
+    let dir = scratch("heavy-wiring");
+    let bin = agent(&dir, FINISHES);
+    let state = dir.join("home");
+    let (home, _) = coordinator(&state, &bin, &[]);
+    let mut client = Client::connect(&state);
+    let config = |pre: Option<&str>| LocalRequest::SetHeavyConfig {
+        allowlist: vec!["echo heavy".into()],
+        pre_hook: pre.map(str::to_owned),
+        post_hook: None,
+    };
+    let start = |command: &str| LocalRequest::StartHeavy {
+        task: "heavy-task".into(),
+        command: command.into(),
+    };
+
+    assert_eq!(
+        client.call(&config(Some("echo vetoed by hook; exit 1"))),
+        LocalReply::Done
+    );
+    match client.call(&start("echo heavy")) {
+        LocalReply::Output(report) => {
+            assert!(report["ran"].is_null(), "{report}");
+            assert!(report["hook_failure"].as_str().unwrap().contains("vetoed"));
+        }
+        LocalReply::Refused { reason } => assert!(reason.contains("machine is busy"), "{reason}"),
+        other => panic!("unexpected {other:?}"),
+    }
+    assert_eq!(client.call(&config(None)), LocalReply::Done);
+    let outside = client.call(&start("echo elsewhere"));
+    assert!(matches!(outside, LocalReply::Refused { .. }), "{outside:?}");
+    match client.call(&start("echo heavy")) {
+        LocalReply::Output(report) => {
+            assert_eq!(report["ran"]["succeeded"], true, "{report}");
+            let mut finished = None;
+            for _ in 0..100 {
+                let LocalReply::Output(status) = client.call(&LocalRequest::HeavyStatus) else {
+                    panic!("expected the heavy status");
+                };
+                if status["last"].is_object() {
+                    finished = Some(status["last"].clone());
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            let finished = finished.expect("the heavy job finishes");
+            assert_eq!(finished["succeeded"], true, "{finished}");
+            assert!(finished["output"].as_str().unwrap().contains("heavy"));
+        }
+        LocalReply::Refused { reason } => assert!(reason.contains("machine is busy"), "{reason}"),
+        other => panic!("unexpected {other:?}"),
+    }
+    assert!(matches!(
+        client.call(&LocalRequest::StopHeavy),
+        LocalReply::Refused { .. }
+    ));
+
+    let LocalReply::Output(receipt) = client.call(&LocalRequest::ApplySetting {
+        name: "theme".into(),
+        revision: 1,
+        value: "dark".into(),
+    }) else {
+        panic!("expected a receipt");
+    };
+    assert_eq!(receipt["value"], "dark");
+    assert_eq!(
+        fs::read_to_string(state.join("settings").join("theme")).unwrap(),
+        "dark"
+    );
+    let refused = client.call(&LocalRequest::ApplySetting {
+        name: "../escape".into(),
+        revision: 1,
+        value: "x".into(),
+    });
+    assert!(matches!(refused, LocalReply::Refused { .. }), "{refused:?}");
+    let LocalReply::Output(listed) = client.call(&LocalRequest::AppliedSettings) else {
+        panic!("expected receipts");
+    };
+    assert_eq!(listed.as_array().unwrap().len(), 1, "{listed}");
+    drop((client, home));
+}
+
+#[test]
 fn pinned_task_survives_retention_and_scrubbed_export_reopens() {
     let dir = scratch("i01-e14-retention");
     let bin = agent(&dir, FINISHES);

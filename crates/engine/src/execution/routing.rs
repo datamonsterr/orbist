@@ -347,11 +347,13 @@ fn store<V: Serialize>(
     journal.record(&[journal::put(key, value)?])
 }
 
-fn capacity_key(machine: &str) -> String {
+pub(crate) fn capacity_key(machine: &str) -> String {
+    orbist_trace::skip!("Pure lookup key for stored machine capacity");
     format!("capacity/{machine}")
 }
 
-fn telemetry_key(node: &NodeKey) -> String {
+pub(crate) fn telemetry_key(node: &NodeKey) -> String {
+    orbist_trace::skip!("Pure lookup key for worker telemetry");
     format!("telemetry/{}", node.0)
 }
 

@@ -246,6 +246,9 @@ pub fn edit_machine_setting(
     now_ms: u64,
 ) -> Result<MachineConfigurationView, String> {
     let key = key.trim();
+    if matches!(key, "Cap" | "Preset") {
+        return Err("Use device settings for machine capacity".into());
+    }
     if key.is_empty() {
         return Err("Setting key cannot be empty.".to_owned());
     }
@@ -520,6 +523,41 @@ fn default_setting_value(
     })
 }
 
+fn machine_inputs(
+    home: &Coordinator,
+    node: &NodeKey,
+) -> (
+    Vec<String>,
+    Vec<orbist_protocol::workload::Profile>,
+    Vec<String>,
+) {
+    orbist_trace::skip!("Read existing driver, profile and login layers");
+    let discovered_drivers: Vec<String> = home
+        .driver_reports()
+        .find(|(peer, _)| &peer.node_key == node)
+        .map_or_else(Vec::new, |(_, drivers)| {
+            drivers
+                .iter()
+                .map(|driver| format!("{} {}", driver.command, driver.version))
+                .collect()
+        });
+    let worker_profiles: Vec<_> = home
+        .worker_profiles()
+        .find(|(peer, _, _, _)| *peer == node)
+        .map_or_else(Vec::new, |(_, profiles, _, _)| profiles.to_vec());
+    let local_logins: Vec<_> = if node == &home.identity().node_key {
+        crate::journal::list::<crate::execution::Login>(home, "login/")
+            .unwrap_or_default()
+            .into_iter()
+            .map(|login| format!("{} ({})", login.account, login.provider))
+            .collect()
+    } else {
+        Vec::new()
+    };
+
+    (discovered_drivers, worker_profiles, local_logins)
+}
+
 pub fn machine_configuration(
     home: &Coordinator,
     target: &str,
@@ -538,29 +576,7 @@ pub fn machine_configuration(
     let desired_rev = record.desired_rev.max(1);
     let applied_rev = record.applied_rev.max(1).min(desired_rev);
 
-    let discovered_drivers: Vec<String> = home
-        .driver_reports()
-        .find(|(peer, _)| peer.node_key == node)
-        .map_or_else(Vec::new, |(_, drivers)| {
-            drivers
-                .iter()
-                .map(|driver| format!("{} {}", driver.command, driver.version))
-                .collect()
-        });
-    let worker_profiles: Vec<_> = home
-        .worker_profiles()
-        .find(|(peer, _, _, _)| *peer == &node)
-        .map_or_else(Vec::new, |(_, profiles, _, _)| profiles.to_vec());
-    let local_logins: Vec<_> = if node == home.identity().node_key {
-        crate::journal::list::<crate::execution::Login>(home, "login/")
-            .unwrap_or_default()
-            .into_iter()
-            .map(|login| format!("{} ({})", login.account, login.provider))
-            .collect()
-    } else {
-        Vec::new()
-    };
-
+    let (discovered_drivers, worker_profiles, local_logins) = machine_inputs(home, &node);
     let mut settings = Vec::new();
     let mut pending_settings = Vec::new();
     let mut conflicts = Vec::new();
@@ -601,7 +617,7 @@ pub fn machine_configuration(
     }
 
     for (key, entry) in &record.overrides {
-        if !SETTING_KEYS.contains(&key.as_str()) {
+        if !SETTING_KEYS.contains(&key.as_str()) && !matches!(key.as_str(), "Preset" | "Cap") {
             push_override_view(
                 key,
                 entry,
@@ -613,6 +629,18 @@ pub fn machine_configuration(
         }
     }
 
+    if node == home.identity().node_key
+        || home
+            .capabilities(&node)
+            .contains(orbist_protocol::control::SETTINGS)
+    {
+        for row in super::super::machine::device_layers(home, &node)?.into_values() {
+            if row.pending {
+                pending_settings.push(row.key.clone());
+            }
+            settings.push(row);
+        }
+    }
     Ok(MachineConfigurationView {
         node,
         machine,

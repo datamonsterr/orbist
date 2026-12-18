@@ -1,7 +1,7 @@
 use std::{
     collections::BTreeMap,
     fmt::Write as _,
-    io::{BufRead, BufReader, Cursor, Write},
+    io::{self, BufRead, BufReader, Cursor, Write},
     net::TcpListener,
     thread,
 };
@@ -14,27 +14,25 @@ pub fn script(version: &str, exit: u8) -> String {
     format!("#!/bin/sh\necho orbist {version}\nexit {exit}\n")
 }
 
-fn archive(body: &str) -> Vec<u8> {
+fn archive(body: &str) -> io::Result<Vec<u8>> {
     let mut packed = tar::Builder::new(GzEncoder::new(Vec::new(), Compression::fast()));
     let mut header = tar::Header::new_ustar();
     header.set_size(body.len() as u64);
     header.set_mode(0o755);
     header.set_cksum();
-    packed
-        .append_data(&mut header, "orbist", body.as_bytes())
-        .unwrap();
-    packed.into_inner().unwrap().finish().unwrap()
+    packed.append_data(&mut header, "orbist", body.as_bytes())?;
+    packed.into_inner()?.finish()
 }
 
 fn serve(files: BTreeMap<String, Vec<u8>>, listener: TcpListener) {
-    thread::spawn(move || {
+    thread::spawn(move || -> io::Result<()> {
         for stream in listener.incoming() {
-            let mut stream = stream.unwrap();
-            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut stream = stream?;
+            let mut reader = BufReader::new(stream.try_clone()?);
             let mut request = String::new();
-            reader.read_line(&mut request).unwrap();
+            reader.read_line(&mut request)?;
             let mut header = String::new();
-            while reader.read_line(&mut header).unwrap() > 2 {
+            while reader.read_line(&mut header)? > 2 {
                 header.clear();
             }
             let path = request.split_whitespace().nth(1).unwrap_or_default();
@@ -49,9 +47,10 @@ fn serve(files: BTreeMap<String, Vec<u8>>, listener: TcpListener) {
                 "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                 body.len()
             );
-            stream.write_all(head.as_bytes()).unwrap();
-            stream.write_all(&body).unwrap();
+            stream.write_all(head.as_bytes())?;
+            stream.write_all(&body)?;
         }
+        Ok(())
     });
 }
 
@@ -60,22 +59,26 @@ pub struct Published {
     pub key: String,
 }
 
-pub fn publish(new: &str, forge_metadata: bool, forge_artifact: bool) -> Published {
-    let signer = KeyPair::generate_unencrypted_keypair(KeyAlgorithm::Ed25519).unwrap();
-    let stranger = KeyPair::generate_unencrypted_keypair(KeyAlgorithm::Ed25519).unwrap();
-    let sign = |bytes: &[u8], forged: bool| {
+pub fn publish(new: &str, forge_metadata: bool, forge_artifact: bool) -> io::Result<Published> {
+    let signer =
+        KeyPair::generate_unencrypted_keypair(KeyAlgorithm::Ed25519).map_err(io::Error::other)?;
+    let stranger =
+        KeyPair::generate_unencrypted_keypair(KeyAlgorithm::Ed25519).map_err(io::Error::other)?;
+    let sign = |bytes: &[u8], forged: bool| -> io::Result<Vec<u8>> {
         let pair = if forged { &stranger } else { &signer };
-        minisign::sign(None, &pair.sk, Cursor::new(bytes), None, None)
-            .unwrap()
-            .into_string()
-            .into_bytes()
+        Ok(
+            minisign::sign(None, &pair.sk, Cursor::new(bytes), None, None)
+                .map_err(io::Error::other)?
+                .into_string()
+                .into_bytes(),
+        )
     };
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let base = format!("http://{}", listener.local_addr().unwrap());
-    let packed = archive(new);
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let base = format!("http://{}", listener.local_addr()?);
+    let packed = archive(new)?;
     let mut digest = String::new();
     for byte in Sha256::digest(&packed) {
-        write!(digest, "{byte:02x}").unwrap();
+        write!(digest, "{byte:02x}").map_err(io::Error::other)?;
     }
     let manifest = serde_json::json!({
         "schemaVersion": 1,
@@ -90,25 +93,26 @@ pub fn publish(new: &str, forge_metadata: bool, forge_artifact: bool) -> Publish
             "url": format!("{base}/orbist.tar.gz"),
             "sha256": digest,
         }))),
-        "changes": [],
+        "highlights": ["history"],
+        "changes": [{"id":"history","title":"Update history","body":"Read earlier notes","docsPages":["docs/updates"]}],
     })
     .to_string()
     .into_bytes();
     let files = BTreeMap::from([
         (
             "/manifest.json.minisig".to_owned(),
-            sign(&manifest, forge_metadata),
+            sign(&manifest, forge_metadata)?,
         ),
         ("/manifest.json".to_owned(), manifest),
         (
             "/orbist.tar.gz.minisig".to_owned(),
-            sign(&packed, forge_artifact),
+            sign(&packed, forge_artifact)?,
         ),
         ("/orbist.tar.gz".to_owned(), packed),
     ]);
     serve(files, listener);
-    Published {
+    Ok(Published {
         url: format!("{base}/manifest.json"),
         key: signer.pk.to_base64(),
-    }
+    })
 }

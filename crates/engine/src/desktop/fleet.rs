@@ -247,7 +247,11 @@ fn workers(home: &Coordinator, now: u64) -> Result<Vec<fleet::Worker>, ReplicaEr
         };
         let mode = participation(home, node)?;
         let held = home.pending_executions(node);
+        let limit = super::machine::device_capacity(home, node)?
+            .agent_slots(0)
+            .capacity;
         let free_slots = capacity
+            .min(limit.saturating_sub(u32::try_from(status.running.len()).unwrap_or(u32::MAX)))
             .saturating_sub(u32::try_from(held).unwrap_or(u32::MAX))
             .min(status.free_slots);
         let reason = match status.liveness {
@@ -265,6 +269,9 @@ fn workers(home: &Coordinator, now: u64) -> Result<Vec<fleet::Worker>, ReplicaEr
             }
             Liveness::Online if profiles.is_empty() => {
                 Some("Approve a Git project and provider on the worker.")
+            }
+            Liveness::Online if home.device_settings(node)?.pending() => {
+                Some("Pending device settings")
             }
             Liveness::Online if free_slots == 0 => Some("All worker slots are reserved."),
             Liveness::Online => None,
@@ -1042,7 +1049,13 @@ fn device_control(
         (DeviceControl::Restart, ControlState::Failed(reason)) => {
             fleet::DeviceControlView::RestartFailed { reason }
         }
-        (DeviceControl::Reclaim { .. } | DeviceControl::LimitConcurrency { .. }, _) => return None,
+        (
+            DeviceControl::Configure { .. }
+            | DeviceControl::SignInCodex
+            | DeviceControl::Reclaim { .. }
+            | DeviceControl::LimitConcurrency { .. },
+            _,
+        ) => return None,
     })
 }
 

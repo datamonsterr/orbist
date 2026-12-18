@@ -4,11 +4,11 @@ use super::{
     Shell,
     common::{button, icon},
 };
-use crate::{live, theme};
+use crate::theme;
 use capture::Recording;
 
 use gpui::{
-    AnyElement, AppContext, Context, Entity, IntoElement, ParentElement,
+    AnyElement, AppContext, Context, Entity, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, Window, div, px,
 };
 use gpui_component::input::{Input, InputState};
@@ -23,13 +23,13 @@ pub(super) struct Dictation {
     busy: bool,
 }
 
-fn vault() -> Result<DeviceVault, &'static str> {
-    orbist_trace::skip!("Use a separate vault namespace from credentials available to agents");
-    Ok(DeviceVault::new(
-        &live::data_dir()
-            .map_err(|_| tr!("Cannot locate the dictation vault."))?
-            .join("dictation"),
-    ))
+fn vault(shell: &Shell) -> Result<DeviceVault, &'static str> {
+    orbist_trace::skip!("Resolve the device vault for this workspace");
+    let folder = shell
+        .sources()
+        .dictation_folder()
+        .ok_or_else(|| tr!("Cannot locate the dictation vault."))?;
+    Ok(DeviceVault::new(&folder))
 }
 
 impl Dictation {
@@ -70,7 +70,7 @@ impl Dictation {
             .p_3()
             .rounded_lg()
             .bg(theme::surface())
-            .child(tr!("Dictation"))
+            .child(super::boards::label(tr!("Dictation")).child(tr!("Dictation")))
             .children(rows)
             .child(
                 div()
@@ -79,6 +79,13 @@ impl Dictation {
                     .gap_2()
                     .child(
                         button("verify-dictation", tr!("Verify"))
+                            .focusable()
+                            .tab_stop(true)
+                            .focus(|style| style.border_2().border_color(theme::accent()))
+                            .on_action(cx.listener(|shell, _: &super::Open, window, cx| {
+                                shell.verify_dictation(window, cx);
+                                cx.stop_propagation();
+                            }))
                             .px_3()
                             .py_1()
                             .bg(theme::hover())
@@ -126,7 +133,7 @@ impl Shell {
         orbist_trace::skip!("Only show the saved endpoint and model");
         let d = &self.dictation;
         if d.base.read(cx).value().is_empty() && d.model.read(cx).value().is_empty() {
-            let saved = vault().and_then(|v| Target::load(&v)).ok().flatten();
+            let saved = vault(self).and_then(|v| Target::load(&v)).ok().flatten();
             let (base, model) = saved.map_or_else(
                 || ("https://api.openai.com/v1".into(), "whisper-1".into()),
                 |s| (s.base, s.model),
@@ -154,7 +161,8 @@ impl Shell {
         d.busy = true;
         d.status = tr!("Verifying…");
         cx.notify();
-        let work = cx.background_spawn(async move { target.verify(&vault()?) });
+        let store = vault(self);
+        let work = cx.background_spawn(async move { target.verify(&store?) });
         cx.spawn(async move |shell, cx| {
             let result = work.await;
             drop(shell.update(cx, |shell, cx| {
@@ -179,7 +187,7 @@ impl Shell {
             return;
         }
         let start = || {
-            let target = vault()
+            let target = vault(self)
                 .and_then(|v| Target::load(&v))?
                 .ok_or_else(|| tr!("Configure dictation in Settings → General first."))?;
             let (recording, child) = capture::start()?;

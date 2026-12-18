@@ -581,6 +581,30 @@ pub enum LocalRequest {
     CommandRecord {
         task: String,
     },
+    DeviceConfig {
+        device: Option<crate::NodeKey>,
+    },
+    SetDeviceSetting {
+        device: Option<crate::NodeKey>,
+        key: crate::control::SettingKey,
+        value: crate::control::SettingValue,
+        base_revision: u64,
+    },
+    DeviceSignIn {
+        device: crate::NodeKey,
+    },
+    ApplySetting {
+        name: String,
+        revision: u64,
+        value: String,
+    },
+    AppliedSettings,
+    StartHeavy {
+        task: String,
+        command: String,
+    },
+    HeavyStatus,
+    StopHeavy,
     PinTask {
         task: String,
     },
@@ -593,6 +617,9 @@ pub enum LocalRequest {
         confirmed: bool,
     },
     ExportHistory,
+    SetCopyRetention {
+        days: Option<u32>,
+    },
     CreateWorkspace {
         name: String,
     },

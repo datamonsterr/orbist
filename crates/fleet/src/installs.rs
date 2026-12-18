@@ -1,3 +1,8 @@
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+};
+
 use orbist_store::Scope;
 use serde::{Deserialize, Serialize};
 
@@ -60,4 +65,55 @@ pub fn applied_settings(journal: &impl Durable) -> Result<Vec<Applied>, ReplicaE
         .filter(|record| record.key.starts_with("applied/"))
         .map(|record| serde_json::from_value(record.value).map_err(Into::into))
         .collect()
+}
+
+#[derive(Debug, Clone)]
+pub struct FileInstaller {
+    root: PathBuf,
+}
+
+impl FileInstaller {
+    #[must_use]
+    pub fn new(root: impl Into<PathBuf>) -> Self {
+        orbist_trace::skip!("Constructor; installs are traced by the apply request");
+        Self { root: root.into() }
+    }
+
+    #[must_use]
+    pub fn root(&self) -> &Path {
+        orbist_trace::skip!("Accessor");
+        &self.root
+    }
+
+    fn path(&self, name: &str) -> Option<PathBuf> {
+        orbist_trace::skip!("Pure name check; the apply request records the outcome");
+        let valid = !name.is_empty()
+            && !name.starts_with('.')
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+        valid.then(|| self.root.join(name))
+    }
+
+    fn write(&self, path: &Path, value: &str) -> io::Result<()> {
+        orbist_trace::skip!("Helper; the apply request records the verified outcome");
+        fs::create_dir_all(&self.root)?;
+        let temporary = path.with_extension("installing");
+        fs::write(&temporary, value)?;
+        fs::rename(&temporary, path)
+    }
+}
+
+impl Installer for FileInstaller {
+    fn installed(&self, name: &str) -> Option<String> {
+        orbist_trace::skip!("Read-back; the apply request records the verified outcome");
+        fs::read_to_string(self.path(name)?).ok()
+    }
+
+    fn install(&mut self, name: &str, value: &str) {
+        orbist_trace::skip!("The apply request records the verified outcome");
+        if let Some(path) = self.path(name) {
+            self.write(&path, value).ok();
+        }
+    }
 }

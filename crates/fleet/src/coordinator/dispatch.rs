@@ -153,7 +153,16 @@ impl Coordinator {
             return Err(Refusal::OutOfScope);
         }
         let pending = self.pending_executions(&order.worker);
-        if pending >= usize::try_from(observed.capacity).unwrap_or(usize::MAX) {
+        let settings = self
+            .device_settings(&order.worker)
+            .map_err(|_| Refusal::OutOfScope)?;
+        let running = self.members.get(&order.worker).map_or(0, |member| {
+            u32::try_from(member.running.len()).unwrap_or(u32::MAX)
+        });
+        let capacity = settings.agent_cap().map_or(observed.capacity, |cap| {
+            cap.saturating_sub(running).min(observed.capacity)
+        });
+        if settings.pending() || pending >= usize::try_from(capacity).unwrap_or(usize::MAX) {
             return Err(Refusal::OutOfScope);
         }
         let attempt = order.attempt.clone();

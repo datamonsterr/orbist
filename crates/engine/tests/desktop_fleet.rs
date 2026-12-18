@@ -1356,3 +1356,21 @@ fn a_home_move_ships_projects_from_every_workspace() -> TestResult {
     );
     Ok(())
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_new_process_is_identified_by_its_full_command_line() -> TestResult {
+    use orbist_engine::desktop::HostProcesses;
+    use orbist_fleet::Processes;
+    for _ in 0..50 {
+        let mut child = Command::new("sleep").arg("60").spawn()?;
+        let identity = HostProcesses.identity(child.id());
+        child.kill()?;
+        child.wait()?;
+        assert_eq!(
+            identity.map(|found| found.command).as_deref(),
+            Some("sleep 60")
+        );
+    }
+    Ok(())
+}

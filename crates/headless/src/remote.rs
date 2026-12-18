@@ -407,6 +407,11 @@ fn local_fleet_request(request: &LocalRequest) -> bool {
             | LocalRequest::SetStandaloneHomes { .. }
             | LocalRequest::PreviewImportHome { .. }
             | LocalRequest::ImportHome { .. }
+            | LocalRequest::MachinePolicy { .. }
+            | LocalRequest::SetRunLimits { .. }
+            | LocalRequest::SetRoutingMode { .. }
+            | LocalRequest::ChangeAccount { .. }
+            | LocalRequest::SetProviderMode { .. }
     )
 }
 
@@ -459,6 +464,10 @@ fn allowed(role: Role, request: &LocalRequest) -> bool {
 fn allowed_workspace_request(role: Role, request: &LocalRequest) -> bool {
     orbist_trace::skip!("The remote session records refused workspace requests");
     match request {
+        LocalRequest::DeviceConfig { .. } => role.access() == Access::Work,
+        LocalRequest::SetDeviceSetting { key, value, .. } => {
+            role.access() == Access::Work && key.choices().contains(value)
+        }
         LocalRequest::View | LocalRequest::Watch | LocalRequest::Records { .. } => true,
         LocalRequest::EditRule { .. }
         | LocalRequest::RemoveRule { .. }
@@ -477,12 +486,7 @@ fn allowed_workspace_request(role: Role, request: &LocalRequest) -> bool {
         | LocalRequest::DecideDesktop { .. }
         | LocalRequest::AllowDesktop { .. }
         | LocalRequest::ForgetDesktop { .. }
-        | LocalRequest::MachinePolicy { .. }
-        | LocalRequest::SetRunLimits { .. }
         | LocalRequest::ContextUsage
-        | LocalRequest::SetRoutingMode { .. }
-        | LocalRequest::ChangeAccount { .. }
-        | LocalRequest::SetProviderMode { .. }
         | LocalRequest::DecideRoute { .. }
         | LocalRequest::RefreshQuota
         | LocalRequest::StoreCredential { .. }
@@ -529,10 +533,17 @@ fn allowed_workspace_request(role: Role, request: &LocalRequest) -> bool {
         | LocalRequest::WithdrawCommands { .. }
         | LocalRequest::RunCommand { .. }
         | LocalRequest::CommandRecord { .. }
+        | LocalRequest::ApplySetting { .. }
+        | LocalRequest::DeviceSignIn { .. }
+        | LocalRequest::AppliedSettings
+        | LocalRequest::StartHeavy { .. }
+        | LocalRequest::HeavyStatus
+        | LocalRequest::StopHeavy
         | LocalRequest::PinTask { .. }
         | LocalRequest::CloseTask { .. }
         | LocalRequest::RetainTasks { .. }
         | LocalRequest::ExportHistory
+        | LocalRequest::SetCopyRetention { .. }
         | LocalRequest::ExportData { .. }
         | LocalRequest::PreviewRetain { .. }
         | LocalRequest::ConfirmRetain { .. }
@@ -3503,6 +3514,27 @@ fn remote_roles_cannot_use_local_task_controls_or_read_lessons_and_command_recor
             command: "pwd".into(),
         },
         LocalRequest::CommandRecord { task: "1".into() },
+        LocalRequest::ApplySetting {
+            name: "theme".into(),
+            revision: 1,
+            value: "dark".into(),
+        },
+        LocalRequest::AppliedSettings,
+        LocalRequest::DeviceSignIn {
+            device: orbist_protocol::NodeKey("worker".into()),
+        },
+        LocalRequest::SetDeviceSetting {
+            device: None,
+            key: orbist_protocol::control::SettingKey::Cap,
+            value: orbist_protocol::control::SettingValue::Balanced,
+            base_revision: 0,
+        },
+        LocalRequest::StartHeavy {
+            task: "1".into(),
+            command: "pwd".into(),
+        },
+        LocalRequest::HeavyStatus,
+        LocalRequest::StopHeavy,
         LocalRequest::PinTask { task: "1".into() },
         LocalRequest::CloseTask {
             task: "1".into(),
@@ -3513,6 +3545,7 @@ fn remote_roles_cannot_use_local_task_controls_or_read_lessons_and_command_recor
             confirmed: true,
         },
         LocalRequest::ExportHistory,
+        LocalRequest::SetCopyRetention { days: Some(1) },
         LocalRequest::Shutdown,
     ];
     for role in [
@@ -4124,4 +4157,55 @@ fn remote_wire_cannot_invoke_developer_diagnostics() {
             assert!(!allowed(role, &request.clone().keyed("wire".into())));
         }
     }
+}
+
+#[test]
+fn settings_reads_require_work_and_frames_cannot_forward_secrets_or_targets()
+-> serde_json::Result<()> {
+    use orbist_protocol::control::{SettingKey, SettingValue};
+    orbist_trace::skip!("Gate matrix uses synthetic requests");
+    let request = LocalRequest::DeviceConfig { device: None };
+    let edit = LocalRequest::SetDeviceSetting {
+        device: Some(orbist_protocol::NodeKey("studio".into())),
+        key: SettingKey::Preset,
+        value: SettingValue::Balanced,
+        base_revision: 0,
+    };
+    for role in [
+        Role::Worker,
+        Role::Standby,
+        Role::Phone,
+        Role::Witness,
+        Role::Coordinator,
+    ] {
+        for frame in [&request, &edit] {
+            assert_eq!(allowed(role, frame), role.access() == Access::Work);
+            assert_eq!(
+                allowed(role, &frame.clone().keyed("wire".into())),
+                role.access() == Access::Work
+            );
+        }
+    }
+    let mut wire = serde_json::to_value(&edit)?;
+    wire["body"]["key"] = serde_json::json!("credential");
+    assert!(serde_json::from_value::<LocalRequest>(wire).is_err());
+    for key in [
+        "credential",
+        "routing",
+        "integrations",
+        "vault_reference",
+        "panels",
+        "observe",
+        "project_isolation",
+    ] {
+        assert!(serde_json::from_value::<SettingKey>(serde_json::json!(key)).is_err());
+    }
+    assert!(serde_json::from_str::<SettingValue>(r#""secret-token""#).is_err());
+    assert!(
+        serde_json::from_str::<orbist_protocol::DeviceControl>(
+            r#"{"configure":{"values":{},"device":"other"}}"#
+        )
+        .is_err()
+    );
+    Ok(())
 }

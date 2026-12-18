@@ -653,3 +653,14 @@ state = {sel=""}
 file = "Stg-TopBar.dc.html"
 width = 1440
 height = 1010
+
+[[state]]
+name = "top-bar"
+width = 1440
+height = 900
+design = "Stage views and functions"
+
+[[state.board]]
+file = "Stg-TopBar.dc.html"
+width = 1440
+height = 1010

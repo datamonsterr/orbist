@@ -26,7 +26,7 @@ use crate::flows::{
 use crate::sources::{
     Account, AccountChange, Action, ActivePreference, Amount, Appearance, AppearanceSource,
     AutomationSource, BackgroundService, Call, CostKind, Day, DecisionTarget, Device, DeviceAction,
-    DeviceBoard, DeviceSource, HeavySummary, Identity, Integration, IntegrationSource,
+    DeviceBoard, DeviceSource, HeavyGate, HeavySummary, Identity, Integration, IntegrationSource,
     IntelligenceBoard, IntelligenceSource, Level, LiveSuggestion, Mate, ModelBoard, ModelSlot,
     ModelSource, ModelSpend, ObserveSource, PanelEntry, PanelSource, PhoneInvite, Process,
     ProjectChange, ProjectSettings, ProjectSource, REASONING, Rule, RuleChoice, RuleDraft, Runbook,
@@ -700,6 +700,37 @@ impl ProjectSource for Home {
 }
 
 impl PanelSource for Home {
+    fn batches(&self) -> Vec<crate::sources::BatchMember> {
+        orbist_trace::skip!("Read-only panel projection of batched deliveries");
+        let releases = report(
+            execution::forge::live::releases(&self.coordinator()),
+            "list batches",
+        );
+        let projects = self.listed_projects();
+        releases
+            .into_iter()
+            .filter(|release| release.mode == 2)
+            .filter_map(|release| {
+                let (project, saved) = projects
+                    .iter()
+                    .enumerate()
+                    .find(|(_, saved)| saved.id == release.project)?;
+                Some(crate::sources::BatchMember {
+                    project,
+                    name: saved.settings.name.clone(),
+                    task: release.task.0,
+                    step: release.step,
+                    held: !release.hold.is_empty(),
+                    paused: saved
+                        .settings
+                        .grants
+                        .iter()
+                        .any(|grant| grant == "batch-paused"),
+                })
+            })
+            .collect()
+    }
+
     fn panel_entries(&self) -> Vec<PanelEntry> {
         self.prefs.borrow().panels.clone()
     }
@@ -743,10 +774,41 @@ fn device(name: String, role: String, status: &str) -> Device {
     }
 }
 
-fn live_configuration(fleet: &orbist_protocol::fleet::View, computer: &str) -> Configuration {
+fn move_percent(moving: &orbist_protocol::fleet::HomeMoveView) -> (String, u8) {
+    orbist_trace::skip!("Projects home move progress for the Devices board");
+    let percent = if moving.status == "completed" {
+        100
+    } else {
+        u8::try_from((u16::from(moving.step) * 100) / 6).unwrap_or(0)
+    };
+    (moving.target.clone(), percent)
+}
+
+fn live_configuration(fleet: &orbist_protocol::fleet::View, home: &Home) -> Configuration {
     orbist_trace::skip!("Projects live machine configuration view into desktop rows");
     let Some(machine) = fleet.configurations.first() else {
-        return Configuration::machine_default(computer);
+        let coordinator = home.coordinator();
+        let Ok(config) = coordinator.device_settings(&coordinator.identity().node_key) else {
+            return Configuration {
+                settings: Vec::new(),
+            };
+        };
+        return Configuration {
+            settings: orbist_engine::desktop::machine::device_layers(
+                &coordinator,
+                &coordinator.identity().node_key,
+            )
+            .unwrap_or_default()
+            .into_values()
+            .map(|row| crate::flows::Setting {
+                name: row.key,
+                value: row.value,
+                source: row.source,
+                host: home.computer.clone(),
+                revision: u32::try_from(config.applied).unwrap_or(u32::MAX),
+            })
+            .collect(),
+        };
     };
     let settings = machine
         .settings
@@ -777,16 +839,12 @@ fn control_status(
         Some(DeviceControlView::UpdateDone { version }) => {
             (tr!("Updated to {version}", version = version), None)
         }
-        Some(DeviceControlView::UpdateFailed { reason, .. }) => {
-            (tr!("Update failed: {reason}", reason = reason), None)
-        }
+        Some(DeviceControlView::UpdateFailed { .. }) => (tr!("Version mismatch").to_owned(), None),
         Some(DeviceControlView::RestartWaiting | DeviceControlView::RestartSent) => {
             (tr!("Restarting").to_owned(), None)
         }
         Some(DeviceControlView::RestartDone) => (tr!("Restarted").to_owned(), None),
-        Some(DeviceControlView::RestartFailed { reason }) => {
-            (tr!("Restart failed: {reason}", reason = reason), None)
-        }
+        Some(DeviceControlView::RestartFailed { .. }) => (tr!("Restart failed").to_owned(), None),
         None if online => (tr!("Up to date").to_owned(), None),
         None => (tr!("offline").to_owned(), None),
     }
@@ -853,16 +911,6 @@ fn election_status(
     } else {
         (None, None)
     }
-}
-
-fn move_percent(moving: &orbist_protocol::fleet::HomeMoveView) -> (String, u8) {
-    orbist_trace::skip!("Projects home move progress for the Devices board");
-    let percent = if moving.status == "completed" {
-        100
-    } else {
-        u8::try_from((u16::from(moving.step) * 100) / 6).unwrap_or(0)
-    };
-    (moving.target.clone(), percent)
 }
 
 fn takeover_mates(computer: &str, standby: &Standby) -> Vec<Mate> {
@@ -1220,7 +1268,101 @@ impl Home {
     }
 }
 
+thread_local! {
+    static HEAVY_NOTICE: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+const HEAVY_TASK: &str = "devices-heavy";
+
+impl Home {
+    fn heavy_outcome(&self, command: &str) -> String {
+        orbist_trace::skip!("The service records the heavy request");
+        let start = LocalRequest::StartHeavy {
+            task: HEAVY_TASK.to_owned(),
+            command: command.to_owned(),
+        };
+        match self.link.request(start) {
+            Ok(LocalReply::Output(report)) => {
+                if let Some(failure) = report["hook_failure"].as_str() {
+                    tr!("A pre hook held the job: {failure}", failure = failure)
+                } else if report["ran"]["succeeded"] == true {
+                    tr!("Started").to_owned()
+                } else {
+                    report["ran"]["output"]
+                        .as_str()
+                        .unwrap_or_else(|| tr!("Not started"))
+                        .to_owned()
+                }
+            }
+            Ok(LocalReply::Refused { reason }) | Err(reason) => reason,
+            Ok(_) => tr!("The heavy job did not start").to_owned(),
+        }
+    }
+}
+
 impl DeviceSource for Home {
+    fn heavy_gate(&self) -> Option<HeavyGate> {
+        orbist_trace::skip!("Frequent poll of local load; the service records requests");
+        if self.link.mirror().remote {
+            return None;
+        }
+        let LocalReply::Output(status) = self.link.request(LocalRequest::HeavyStatus).ok()? else {
+            return None;
+        };
+        let load = tr!("{load}% CPU", load = status["cpu_percent"]);
+        let last = status["last"].as_object().map(|last| {
+            let how = if last["stopped"] == true {
+                tr!("Stopped")
+            } else if last["succeeded"] == true {
+                tr!("Finished")
+            } else {
+                tr!("Failed")
+            };
+            let output = last["output"].as_str().unwrap_or_default().trim();
+            let failure = last["hook_failure"].as_str().unwrap_or_default().trim();
+            format!("{how} {output} {failure}").trim().to_owned()
+        });
+        Some(HeavyGate {
+            computer: self.computer.clone(),
+            busy: status["reason"].as_str().map(str::to_owned),
+            load,
+            running: status["running"].as_object().map(|running| {
+                (
+                    running["command"].as_str().unwrap_or_default().to_owned(),
+                    running["seconds"].as_u64().unwrap_or_default(),
+                )
+            }),
+            last,
+            notice: HEAVY_NOTICE.with(|notice| notice.borrow().clone()),
+        })
+    }
+    fn run_heavy(&self, command: &str) {
+        orbist_trace::skip!("The service records the heavy request");
+        let outcome = if self.link.mirror().remote {
+            tr!("Use the host computer").to_owned()
+        } else {
+            self.heavy_outcome(command)
+        };
+        HEAVY_NOTICE.with(|notice| *notice.borrow_mut() = Some(outcome));
+    }
+    fn stop_heavy(&self) {
+        orbist_trace::skip!("The service records the heavy stop");
+        let outcome = match self.link.request(LocalRequest::StopHeavy) {
+            Ok(LocalReply::Done) => tr!("Stopping").to_owned(),
+            Ok(LocalReply::Refused { reason }) | Err(reason) => reason,
+            Ok(_) => tr!("The heavy job did not stop").to_owned(),
+        };
+        HEAVY_NOTICE.with(|notice| *notice.borrow_mut() = Some(outcome));
+    }
+    fn device_request(&self, request: LocalRequest) -> Option<crate::sources::DeviceReply> {
+        orbist_trace::skip!("Forward only settings requests to the service worker");
+        match request {
+            LocalRequest::DeviceConfig { .. }
+            | LocalRequest::SetDeviceSetting { .. }
+            | LocalRequest::DeviceSignIn { .. } => self.link.device_request(request),
+            _ => None,
+        }
+    }
     fn local_configuration(&self) -> Option<crate::configuration::Local> {
         use orbist_system1::Scope as ScopeTarget;
         orbist_trace::skip!("Local service paths and account identifiers remain private");
@@ -1457,7 +1599,7 @@ impl DeviceSource for Home {
             fleet.configurations.clone()
         };
         let live_enrollment = pairing_enrollment(pairing.as_ref(), &fleet_ui);
-        let configuration = live_configuration(&fleet, &self.computer);
+        let configuration = live_configuration(&fleet, self);
         drop(fleet_ui);
         let settings = if remote {
             None

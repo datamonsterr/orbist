@@ -1351,6 +1351,16 @@ impl Link {
         Ok(())
     }
 
+    pub(super) fn device_request(
+        &self,
+        request: LocalRequest,
+    ) -> Option<crate::sources::DeviceReply> {
+        orbist_trace::skip!("Queue one settings request without replay or credential logging");
+        let (done, reply) = channel();
+        self.jobs.send(Job::Request(request, done)).ok()?;
+        Some(reply)
+    }
+
     pub(super) fn request(&self, request: LocalRequest) -> Result<LocalReply, String> {
         if self.mirror().state != State::Connected {
             return Err(tr!("The Orbist service is not connected").to_owned());

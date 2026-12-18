@@ -42,3 +42,20 @@ fn panels_can_be_moved_and_removed(cx: &mut TestAppContext) {
     assert!(seen(cx, "Knowledge: left rail, Collapsed"));
     assert!(seen(cx, "Activity: left rail, Collapsed"));
 }
+
+#[gpui::test]
+fn batches_can_open_and_hide(cx: &mut TestAppContext) {
+    orbist_trace::skip!("Verify the optional delivery panel from both rails and settings");
+    let (shell, cx) = common::open(cx, FixtureWorkspace::sample());
+    click(cx, "Batches");
+    assert!(seen(cx, "Batches panel"));
+    assert_eq!(
+        shell.read_with(cx, |s, _| s.session().panel()),
+        Some(Panel::Batches)
+    );
+    common::show_settings(&shell, cx, SettingsTab::Panels);
+    click(cx, "Batches: Collapsed");
+    click(cx, "Back to the workspace");
+    assert!(!seen(cx, "Batches"));
+    assert!(!seen(cx, "Batches panel"));
+}

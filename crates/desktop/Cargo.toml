@@ -47,6 +47,9 @@ sha2 = "0.11"
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 
 [dev-dependencies]
+flate2 = "1"
+minisign = "0.11"
+tar = "0.4"
 orbist-policy = { path = "../policy" }
 base64 = "0.22"
 tiny_http = "0.12"
@@ -54,6 +57,7 @@ orbist-headless = { path = "../headless", features = ["testing"] }
 gpui = { package = "gpui-pre", version = "=0.3.16", features = ["test-support"] }
 
 [target."cfg(windows)".dependencies]
+windows = { version = "0.62", features = ["UI_ViewManagement"] }
 interprocess = { version = "2", features = ["tokio"] }
 tokio = { version = "1", features = ["io-util"] }
 

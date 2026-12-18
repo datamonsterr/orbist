@@ -203,6 +203,7 @@ pub(crate) async fn run(
     open_cloud: crate::OpenCloud,
 ) -> Result<(), RunError> {
     orbist_trace::skip!("CLI dispatch that hands off to the traced command handlers");
+    crate::peers::mark_desktop_started(&cli.command);
     let (node, task) = match cli.command {
         Command::Config(options) => return crate::config::run(*options).await.map_err(Into::into),
         Command::OidcSecret {
@@ -235,20 +236,15 @@ pub(crate) async fn run(
             offers,
             standbys,
             witness,
-            desktop_started,
-        } => {
-            if desktop_started {
-                crate::peers::mark_desktop_started();
-            }
-            (
-                node,
-                Task::Coordinate {
-                    offers,
-                    standbys,
-                    witness,
-                },
-            )
-        }
+            desktop_started: _,
+        } => (
+            node,
+            Task::Coordinate {
+                offers,
+                standbys,
+                witness,
+            },
+        ),
         command @ (Command::RequestDesktop { .. }
         | Command::AllowDesktop { .. }
         | Command::ForgetDesktop { .. }

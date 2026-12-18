@@ -44,9 +44,16 @@ pub(crate) fn attached() -> (usize, usize) {
     (LOCAL.load(Ordering::SeqCst), REMOTE.load(Ordering::SeqCst))
 }
 
-pub(crate) fn mark_desktop_started() {
+pub(crate) fn mark_desktop_started(command: &crate::args::Command) {
     orbist_trace::skip!("Records the launch flag the desktop passes to a service it starts");
-    DESKTOP_STARTED.store(true, Ordering::SeqCst);
+    let started = matches!(
+        command,
+        crate::args::Command::Coordinator {
+            desktop_started: true,
+            ..
+        }
+    );
+    DESKTOP_STARTED.store(started, Ordering::SeqCst);
 }
 
 pub(crate) fn desktop_started() -> bool {

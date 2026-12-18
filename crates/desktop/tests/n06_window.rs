@@ -451,10 +451,10 @@ exec "$ORBIST_TEST_BINARY" "$@" --confine-programs "$ORBIST_TEST_SUPERVISED/bin"
                 count("desktop.idle_shutdown"),
                 usize::from(matches!(scenario, "busy" | "hand"))
             );
-            let served = if scenario != "installed" {
-                data
-            } else {
+            let served = if scenario == "installed" {
                 root.join("orbist/coordinator")
+            } else {
+                data
             };
             assert!(orbist_desktop::live::answers(&served));
             continue;

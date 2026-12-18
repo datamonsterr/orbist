@@ -2294,7 +2294,7 @@ async fn suspended_home_fences_replies_streams_push_approvals_and_actions() {
     let (calls, mut queue) = tokio::sync::mpsc::channel(1);
     let queued = crate::local::confirm_output(&calls, term, crate::service::cloud::Caller::owner());
     let (confirmation, ()) = tokio::join!(queued, async {
-        let (request, answer, caller) = queue.recv().await.unwrap();
+        let (request, answer, caller, _) = queue.recv().await.unwrap();
         service.handle_as(&mut home, request, answer, &caller);
     });
     assert!(confirmation.is_err());

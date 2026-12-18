@@ -147,7 +147,7 @@ mod tests {
         let request = LocalRequest::Stop {
             task: "dropped-call".into(),
         };
-        let call = (request, reply, local::Caller::owner());
+        let call = (request, reply, local::Caller::owner(), None);
         let (result, ()) = tokio::join!(local::dispatch(&calls, call, answered), async {
             drop(received.recv().await);
         });

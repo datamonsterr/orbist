@@ -92,7 +92,7 @@ async fn serve_with<S: Durable + 'static>(
                 None => return Ok(()),
             },
             Some(job) = phone::next(&mut calling) => job(&mut home, &mut service),
-            Some((request, reply, caller)) = calls.recv() => {
+            Some((request, reply, caller, _)) = calls.recv() => {
                 if calling.is_none() {
                     calling = gate.open_on_request(&directory, &mut service, &request).await;
                 }

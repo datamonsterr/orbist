@@ -22,7 +22,12 @@ use tokio::{
 const LIMIT: usize = 16 << 20;
 const QUEUE: usize = 16;
 
-pub(crate) type Call = (LocalRequest, oneshot::Sender<LocalReply>, Caller);
+pub(crate) type Call = (
+    LocalRequest,
+    oneshot::Sender<LocalReply>,
+    Caller,
+    Option<oneshot::Receiver<()>>,
+);
 
 pub(crate) async fn write<T: serde::Serialize>(
     stream: &mut (impl AsyncWrite + Unpin),
@@ -111,7 +116,7 @@ pub(crate) async fn confirm_output(
         return Ok(());
     }
     let (reply, answered) = oneshot::channel();
-    let call = (LocalRequest::Watch, reply, caller);
+    let call = (LocalRequest::Watch, reply, caller, None);
     match dispatch(calls, call, answered).await {
         Some(LocalReply::View(view)) if view.fleet.authority == term => Ok(()),
         _ => Err(io::Error::from(io::ErrorKind::PermissionDenied)),
@@ -124,7 +129,7 @@ pub(crate) async fn dispatch(
     replied: oneshot::Receiver<LocalReply>,
 ) -> Option<LocalReply> {
     orbist_trace::skip!("service::trace::begin and finish correlate the request and reply");
-    let (request, _, caller) = &call;
+    let (request, _, caller, _) = &call;
     let op = crate::service::trace::begin(caller, request);
     let result = if calls.send(call).await.is_ok() {
         replied.await.ok()
@@ -170,17 +175,36 @@ async fn serve(
             }
         }
         let (reply, replied) = oneshot::channel();
-        let call = (request, reply, Caller::owner());
+        let (written, completion) = (request == LocalRequest::Shutdown)
+            .then(oneshot::channel)
+            .unzip();
+        let call = (request, reply, Caller::owner(), completion);
         let Some(reply) = dispatch(&calls, call, replied).await else {
             return;
         };
         if write(&mut stream, &reply).await.is_err() {
             return;
         }
+        if let Some(written) = written {
+            written.send(()).ok();
+            return;
+        }
         let Ok(next) = read::<LocalRequest>(&mut stream).await else {
             return;
         };
         request = next;
+    }
+}
+
+pub(crate) async fn acknowledge_shutdown(
+    reply: oneshot::Sender<LocalReply>,
+    completion: Option<oneshot::Receiver<()>>,
+) {
+    orbist_trace::skip!("dispatch traces the shutdown request and reply");
+    if reply.send(LocalReply::Done).is_ok()
+        && let Some(written) = completion
+    {
+        let _result = tokio::time::timeout(std::time::Duration::from_secs(5), written).await;
     }
 }
 
@@ -209,4 +233,29 @@ pub(crate) async fn stop(directory: &Path) -> io::Result<()> {
         }
     })
     .await?
+}
+
+#[tokio::test]
+async fn shutdown_waits_for_the_socket_write() -> io::Result<()> {
+    orbist_trace::skip!("Local shutdown ordering test");
+    let (mut client, server) = tokio::io::duplex(1);
+    let (calls, mut received) = mpsc::channel(1);
+    tokio::spawn(serve(server, calls, None));
+    write(&mut client, &LocalRequest::Shutdown).await?;
+    let (_, reply, _, completion) = received
+        .recv()
+        .await
+        .ok_or_else(|| io::Error::other("missing shutdown"))?;
+    let shutdown = acknowledge_shutdown(reply, completion);
+    tokio::pin!(shutdown);
+    let mut length = [0; 4];
+    tokio::select! {
+        biased;
+        () = &mut shutdown => return Err(io::Error::other("shutdown before reply")),
+        result = client.read_exact(&mut length) => { result?; }
+    }
+    let reply: LocalReply = read_body(&mut client, u32::from_be_bytes(length), LIMIT).await?;
+    assert_eq!(reply, LocalReply::Done);
+    shutdown.await;
+    Ok(())
 }

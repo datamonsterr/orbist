@@ -672,6 +672,7 @@ async fn beat<T: Transport + 'static>(
     witness: Option<Peer>,
     mut announced: bool,
 ) {
+    orbist_trace::skip!("Watchdog ticks trace quorum loss and replica transitions in fleet");
     let mut watch = Watchdog::default();
     loop {
         tokio::time::sleep(HEARTBEAT_INTERVAL).await;
@@ -691,7 +692,7 @@ async fn beat<T: Transport + 'static>(
         match tick {
             Ok(Tick::Elected(generation)) => println!("leading generation {generation}"),
             Ok(_) => {}
-            Err(error) => eprintln!("{error}"),
+            Err(error) => eprintln!("replica tick: {error}"),
         }
     }
 }
@@ -983,9 +984,9 @@ async fn elected(
         tokio::select! {
             ()=tokio::time::sleep(ELECTION_POLL)=>{}
             Some(job)=phone::next(phones)=>job(home,service),
-            Some((request,reply,caller))=calls.recv()=> {
+            Some((request,reply,caller,completion))=calls.recv()=> {
                 if request == LocalRequest::Shutdown && caller.origin() == "local" {
-                    reply.send(LocalReply::Done).ok();
+                    local::acknowledge_shutdown(reply, completion).await;
                     return None;
                 }
                 if returning_home {
@@ -1305,9 +1306,9 @@ async fn coordinate<T: Transport>(
             Some((request, reply)) = next_enrollment(&mut enroll_calls) => {
                 reply.send(enroll::handle_wire_request(&mut coordinator, request, now())).ok();
             }
-            Some((request, reply, caller)) = calls.recv() => {
+            Some((request, reply, caller, completion)) = calls.recv() => {
                 if request == LocalRequest::Shutdown {
-                    reply.send(LocalReply::Done).ok();
+                    local::acknowledge_shutdown(reply, completion).await;
                     return Ok(());
                 }
                 if request == LocalRequest::Status {

@@ -88,7 +88,8 @@ pub(crate) fn usage(
 }
 
 impl Remote {
-    fn call(&self, request: Req, ctx: Option<&Context>) -> Result<Resp, Reason> {
+    pub(crate) fn call(&self, request: Req, ctx: Option<&Context>) -> Result<Resp, Reason> {
+        orbist_trace::skip!("Transport carries private bearer credentials");
         let secret = self.auth.secrets.secret(&self.auth.name)?;
         let mut request = request.header(
             self.auth.header,

@@ -33,6 +33,7 @@ mod vault;
 use orbist_engine::inventory::{GitInventory, MachineAdapter, MachineScanner, SanitizedValue};
 use orbist_mobile::outbox::{Authority, Challenge, Outbox};
 use std::collections::BTreeMap;
+mod hosted;
 pub use vault::LockedWorkspace;
 mod migration;
 pub mod recovery;
@@ -46,6 +47,8 @@ pub struct Runtime {
     >,
     pub setup_grants: BTreeMap<Id, orbist_engine::setup::SetupGrants>,
     pub conflicts: BTreeMap<Id, (u64, BTreeMap<Id, PolicyChange>)>,
+    pub moving: Option<Id>,
+    pub drivers: Vec<(Destination, PathBuf)>,
     pub upgrade: Option<(Destination, Id, Box<dyn cloud::UpgradeHost + Send>)>,
     pub inventory: Option<(MachineScanner, Box<dyn MachineAdapter + Send>)>,
     pub repositories: Vec<(RepoChoice, GitInventory)>,
@@ -63,6 +66,7 @@ pub struct Runtime {
     pub members: Vec<vault::Member>,
     pub kit_requests: std::collections::BTreeSet<Id>,
     pub network_gate: NetworkGate,
+    pub registered_mode: Option<cloud::NetworkMode>,
     pub locked_workspaces: BTreeMap<Id, vault::LockedWorkspace>,
     pub unlocked_recoveries: BTreeMap<Id, recovery::Unlocked>,
     pub relay_registry: Option<cloud::RelayRegistry>,
@@ -400,6 +404,12 @@ impl Runtime {
         let mut view = load(&records)?;
         self.network_gate.set(view.network);
         view.proof = self.recovery.as_ref().map(recovery::Unlocked::proof);
+        orbist_trace::skip!("Read-only cloud status excludes upgrade command details");
+        view.upgrade_id = self
+            .upgrade
+            .as_ref()
+            .filter(|(d, _, _)| *d == view.routes.primary)
+            .map(|(_, id, _)| *id);
         view.kit_available = self
             .vault
             .as_ref()
@@ -429,6 +439,29 @@ impl Runtime {
         }
         machine::refresh(home, &mut view)?;
         Ok(view)
+    }
+
+    fn read_connected(&mut self, home: &mut Coordinator) -> Result<CloudView> {
+        orbist_trace::skip!("Load saved network policy before hosted provisioning and recovery");
+        let view = self.read(home)?;
+        let (Some(vault), Some((sync, keys, _))) = (&self.vault, &self.sync) else {
+            return Ok(view);
+        };
+        if self.registered_mode == Some(view.network) {
+            return Ok(view);
+        }
+        self.registered_mode = Some(view.network);
+        if !view.network.allows_network() {
+            return Ok(view);
+        }
+        let destination = sync.status().destination;
+        self.register(&vault.path(""), keys.pin().workspace);
+        if destination.kind != ProviderKind::Local
+            && view.network.send(destination.kind, || Ok(())).is_ok()
+        {
+            let _recovery = self.unlock_latest();
+        }
+        self.read(home)
     }
 
     pub(super) fn sample_health(&self, home: &mut Coordinator, running_agents: usize) {
@@ -592,7 +625,7 @@ impl Runtime {
         let records = home
             .records(Scope::Engine)
             .map_err(|_| "Cannot read workspace")?;
-        let mut view = self.read(home)?;
+        let mut view = self.read_connected(home)?;
         let (key, request) = match outer {
             Request::Keyed { key, request } => (Some(key), request.as_ref()),
             _ => (None, outer),

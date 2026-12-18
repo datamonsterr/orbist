@@ -1,5 +1,6 @@
 mod cloudflare;
 mod docker;
+mod hosted;
 mod http;
 mod ledger;
 mod local;

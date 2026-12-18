@@ -14,8 +14,9 @@ use gpui::{
 };
 use orbist_engine::personal_cloud::DEFAULT_CATEGORIES;
 use orbist_protocol::cloud::{
-    Capability, Category, CloudView, HealthView, HistoryPage, Id, Issuer, NetworkMode, Profile,
-    ProviderKind, Reason, Resource, ScanMode, SessionView, Side, SignInChoice, Usage,
+    ApprovedPrune, Capability, Category, CloudView, HealthView, HistoryPage, Id, Issuer,
+    NetworkMode, Phase, Profile, ProviderKind, Reason, Resource, ScanMode, SessionView, Side,
+    SignInChoice, UpgradeChoice, Usage,
 };
 
 fn network_label(mode: NetworkMode) -> &'static str {
@@ -660,6 +661,7 @@ fn account(view: &CloudView, state: &State, cx: &mut Context<Shell>) -> AnyEleme
 }
 fn storage(shell: &Shell, view: &CloudView, cx: &mut Context<Shell>) -> AnyElement {
     let state = &shell.pages.cloud;
+    orbist_trace::skip!("Read-only setup hints contain no account values");
     let saved = view.routes.primary.kind;
     let kind = state.selected.unwrap_or(saved);
     let choices = ProviderKind::ALL.map(|p| (provider(p).into(), Intent::Cloud(Action::Select(p))));
@@ -679,7 +681,13 @@ fn storage(shell: &Shell, view: &CloudView, cx: &mut Context<Shell>) -> AnyEleme
             "Work stays on paired computers. No cloud recovery."
         )));
     } else if state.selected.is_some() && state.plan.is_none() && !state.account {
-        if ProviderKind::SELF_HOSTED.contains(&kind) {
+        if kind == ProviderKind::Cloudflare {
+            rows.push(text(tr!("Authorize Workers Scripts Edit and D1 Edit in the Cloudflare vault. Select SQLite Durable Objects with sqlite-object. Restart to connect.")));
+        } else if kind == ProviderKind::OrbistManaged {
+            rows.push(text(tr!(
+                "Managed unavailable. Configure a Managed endpoint and session."
+            )));
+        } else {
             let hint = if kind == ProviderKind::Docker {
                 tr!("Docker volume")
             } else {
@@ -1106,6 +1114,64 @@ fn locked_workspace_rows(
     }
 }
 
+fn move_and_upgrade(body: &mut Vec<AnyElement>, view: &CloudView, cx: &mut Context<Shell>) {
+    orbist_trace::skip!("Render the current move receipt and upgrade choices");
+    if let Some(m) = &view.migration
+        && !matches!(m.phase, Phase::Aborted | Phase::Cleaned)
+    {
+        let digest = m
+            .digest
+            .map_or_else(|| "—".into(), |d| orbist_cloud::hex(&d));
+        body.push(fact(
+            tr!("Workspace move"),
+            format!(
+                "{} → {} · {:?} · {}",
+                provider(m.from.kind),
+                provider(m.to.kind),
+                m.phase,
+                digest
+            ),
+        ));
+        if let Some(reason) = &m.paused {
+            body.push(text(reason.clone()));
+        }
+        let mut line = row(tr!("Workspace move")).child(action(
+            tr!("Roll back move"),
+            Action::RollbackMove(m.id),
+            cx,
+        ));
+        if m.phase == Phase::Active {
+            line = line.child(action(
+                tr!("Delete retained source"),
+                Action::Cleanup(ApprovedPrune {
+                    id: m.id,
+                    source: m.from,
+                }),
+                cx,
+            ));
+        } else {
+            line = line.child(action(tr!("Resume move"), Action::ResumeMove(m.id), cx));
+        }
+        body.push(line.into_any_element());
+    }
+    if ProviderKind::SELF_HOSTED.contains(&view.routes.primary.kind) {
+        let (label, choice) = if view.pinned {
+            (tr!("Automatic upgrades"), UpgradeChoice::Automatic)
+        } else {
+            (tr!("Pin service version"), UpgradeChoice::Pin)
+        };
+        let mut line = row(label).child(action(label, Action::Upgrade(choice), cx));
+        if let Some(id) = view.upgrade_id {
+            line = line.child(action(
+                tr!("Confirm breaking upgrade"),
+                Action::Upgrade(UpgradeChoice::Confirm(id)),
+                cx,
+            ));
+        }
+        body.push(line.into_any_element());
+    }
+}
+
 pub fn page(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
     orbist_trace::skip!("Render only; Personal cloud settings board");
     let head = headline(
@@ -1121,6 +1187,7 @@ pub fn page(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
         body.push(text(message));
     }
     if state.preview.is_none() {
+        move_and_upgrade(&mut body, &view, cx);
         body.push(network(&view, cx));
         body.push(storage(shell, &view, cx));
     }

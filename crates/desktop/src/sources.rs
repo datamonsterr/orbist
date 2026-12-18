@@ -181,6 +181,8 @@ pub struct PhoneInvite {
     pub minutes_left: Option<u64>,
 }
 
+pub type DeviceReply = std::sync::mpsc::Receiver<Result<orbist_protocol::LocalReply, String>>;
+
 /// The heavy-job gate of the computer the desktop runs on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HeavyGate {
@@ -211,6 +213,10 @@ pub trait DeviceSource {
     /// Stops the running heavy job.
     fn stop_heavy(&self) {
         orbist_trace::skip!("Fixtures and remote views have no local service");
+    }
+    fn device_request(&self, _request: orbist_protocol::LocalRequest) -> Option<DeviceReply> {
+        orbist_trace::skip!("Fixture devices have no authenticated service");
+        None
     }
     fn local_configuration(&self) -> Option<crate::configuration::Local> {
         orbist_trace::skip!("Fixtures and non-local views have no coordinator filesystem");

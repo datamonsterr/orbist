@@ -823,6 +823,15 @@ impl DeviceSource for Home {
         };
         HEAVY_NOTICE.with(|notice| *notice.borrow_mut() = Some(outcome));
     }
+    fn device_request(&self, request: LocalRequest) -> Option<crate::sources::DeviceReply> {
+        orbist_trace::skip!("Forward only settings requests to the service worker");
+        match request {
+            LocalRequest::DeviceConfig { .. }
+            | LocalRequest::SetDeviceSetting { .. }
+            | LocalRequest::DeviceSignIn { .. } => self.link.device_request(request),
+            _ => None,
+        }
+    }
     fn local_configuration(&self) -> Option<crate::configuration::Local> {
         use orbist_system1::Scope as ScopeTarget;
         orbist_trace::skip!("Local service paths and account identifiers remain private");
@@ -1041,7 +1050,26 @@ impl DeviceSource for Home {
                 recommended: Workload::Balanced,
                 chosen: None,
             },
-            configuration: Configuration::machine_default(&self.computer),
+            configuration: {
+                let home = self.coordinator();
+                let config = home
+                    .device_settings(&home.identity().node_key)
+                    .unwrap_or_default();
+                Configuration {
+                    settings: orbist_engine::setup::device_layers(&config)
+                        .into_values()
+                        .map(|row| crate::flows::Setting {
+                            name: row.key,
+                            value: row.value.unwrap_or_default(),
+                            source: row
+                                .winner
+                                .map_or_else(|| "policy".into(), |source| format!("{source:?}")),
+                            host: self.computer.clone(),
+                            revision: u32::try_from(config.desired).unwrap_or(u32::MAX),
+                        })
+                        .collect(),
+                }
+            },
             enrollment: None,
             moving: None,
             refusals,

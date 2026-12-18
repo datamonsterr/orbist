@@ -412,6 +412,8 @@ fn allowed(role: Role, request: &LocalRequest) -> bool {
         | LocalRequest::RunCommand { .. }
         | LocalRequest::CommandRecord { .. }
         | LocalRequest::ApplySetting { .. }
+        | LocalRequest::DeviceSignIn { .. }
+        | LocalRequest::SetDeviceSetting { .. }
         | LocalRequest::AppliedSettings
         | LocalRequest::RunHeavy { .. }
         | LocalRequest::HeavyStatus
@@ -3308,6 +3310,15 @@ fn remote_roles_cannot_use_local_task_controls_or_read_lessons_and_command_recor
             value: "dark".into(),
         },
         LocalRequest::AppliedSettings,
+        LocalRequest::DeviceSignIn {
+            device: orbist_protocol::NodeKey("worker".into()),
+        },
+        LocalRequest::SetDeviceSetting {
+            device: None,
+            key: orbist_protocol::control::SettingKey::Panels,
+            value: orbist_protocol::control::SettingValue::On,
+            base_revision: 0,
+        },
         LocalRequest::RunHeavy {
             task: "1".into(),
             command: "pwd".into(),
@@ -3547,4 +3558,27 @@ fn remote_wire_cannot_invoke_developer_diagnostics() {
             assert!(!allowed(role, &request.clone().keyed("wire".into())));
         }
     }
+}
+
+#[test]
+fn settings_reads_require_work_and_frames_cannot_forward_secrets_or_targets() {
+    use orbist_protocol::control::{SettingKey, SettingValue};
+    let request = LocalRequest::DeviceConfig { device: None };
+    for role in [
+        Role::Worker,
+        Role::Standby,
+        Role::Phone,
+        Role::Witness,
+        Role::Coordinator,
+    ] {
+        assert_eq!(allowed(role, &request), role.access() == Access::Work);
+    }
+    assert!(serde_json::from_str::<SettingKey>(r#""credential""#).is_err());
+    assert!(serde_json::from_str::<SettingValue>(r#""secret-token""#).is_err());
+    assert!(
+        serde_json::from_str::<orbist_protocol::DeviceControl>(
+            r#"{"configure":{"values":{},"device":"other"}}"#
+        )
+        .is_err()
+    );
 }

@@ -526,6 +526,10 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     </nav>
     <div class="settings-main">
       <header>
+        <label id="device-picker" style="float:right" hidden>Device
+          <select id="device-target" class="button" aria-label="Device"></select>
+        </label>
+        <div id="device-banner" role="status" hidden></div>
         <p class="eyebrow" id="settings-eyebrow">Settings</p>
         <h1 id="settings-title" tabindex="-1">General</h1>
         <p class="muted" id="settings-lede"></p>
@@ -932,15 +936,49 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     (inSettings ? $("settings-title") : $("tab-" + state.active)).focus();
   };
 
+  const computers = [
+    { name: "This computer", applied: 3, revision: 3, values: {} },
+    { name: "studio-mac", applied: 4, revision: 4, values: {} },
+    { name: "Laptop", offline: true, applied: 2, revision: 2, values: {} }
+  ];
+  let selectedComputer = 0;
+  function renderScope(id) {
+    const scoped = ["intelligence", "models", "integrations", "projects", "panels", "observe", "secrets"].includes(id);
+    $("device-picker").hidden = $("device-banner").hidden = !scoped;
+    if (!scoped) return;
+    const target = computers[selectedComputer];
+    $("device-target").innerHTML = computers.map((d,i) =>
+      `<option value="${i}" ${i === selectedComputer ? "selected" : ""}>● ${d.name}${d.offline ? " · Offline" : ""} · rev ${d.applied}/${d.revision}</option>`).join("");
+    $("device-target").onchange = event => { selectedComputer = Number(event.target.value); renderSettings(); };
+    const pending = target.applied !== target.revision ? ` · Pending rev ${target.revision} · applies when ${target.name} reconnects` : "";
+    $("device-banner").textContent = "Editing " + target.name + (target.offline ? " · Stale · last contact 15 min ago" : "") + pending;
+    const edit = document.createElement("button");
+    edit.className = "button";
+    edit.textContent = id === "secrets" ? "Vault references only" : id + (target.values[id] ? " · On" : " · Off");
+    edit.disabled = id === "secrets";
+    edit.onclick = () => {
+      target.values[id] = !target.values[id];
+      target.revision++;
+      if (!target.offline) target.applied = target.revision;
+      renderScope(id);
+    };
+    $("device-banner").append(" ", edit);
+  }
   function renderSettings() {
     const [group, id, title, , lede, sections] = settingsPages.find(page => page[1] === settingsPage);
     $("settings-pages").innerHTML = settingsPages.map(([name, key, label, glyph], index) =>
       (name !== settingsPages[index - 1]?.[0] ? `<p class="eyebrow">${name}</p>` : "") +
       `<button class="plain" type="button" data-settings-page="${key}"${key === settingsPage ? ' aria-current="location"' : ""}>${icon(glyph)}${label}</button>`).join("");
+    renderScope(id);
     $("settings-eyebrow").textContent = "Settings / " + group;
     $("settings-title").textContent = title;
     $("settings-lede").textContent = lede;
     $("devices-page").hidden = id !== "devices";
+    if (!$("device-picker").hidden && selectedComputer !== 0) {
+      const target = computers[selectedComputer];
+      $("settings-page").textContent = id === "intelligence" ? "Codex · Sign in on " + target.name : "";
+      return;
+    }
     if (id === "models") {
       $("settings-page").replaceChildren(sections);
       $("route-mode").onchange = event => {

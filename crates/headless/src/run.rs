@@ -1231,15 +1231,37 @@ async fn session<C: Connection>(
     Ok(())
 }
 
+type WorkerLogin = (u64, std::sync::mpsc::Receiver<bool>);
+
 async fn follow_orders<T: Transport>(
+    login: &mut Option<WorkerLogin>,
+    directory: &Path,
+    agents: &Agents,
     transport: &T,
     device: &mut Device,
     updater: Option<&Updater>,
 ) {
     let Some(order) = device.take_control() else {
+        if let Some((id, result)) = login
+            && let Ok(success) = result.try_recv()
+        {
+            device.report_control(*id, (!success).then(|| "Sign-in failed".into()));
+            *login = None;
+        }
         return;
     };
     match order.action {
+        DeviceControl::Configure { values } => {
+            let revision = order.id & !orbist_protocol::control::CONFIG_BIT;
+            let result = orbist_engine::desktop::install_revision(directory, revision, &values);
+            device.report_control(order.id, result.err().map(|_| "Install failed".into()));
+        }
+        DeviceControl::SignInCodex => {
+            match crate::account_sign_in::worker_login(directory, &agents.programs) {
+                Ok(result) => *login = Some((order.id, result)),
+                Err(_) => device.report_control(order.id, Some("Sign-in failed".into())),
+            }
+        }
         DeviceControl::Update { version } => {
             orbist_trace::event!("worker.control_update");
             let followed = updater.map_or_else(
@@ -1298,6 +1320,7 @@ async fn work<T: Transport>(
         None
     };
     let mut enrolled = false;
+    let mut login = None;
     loop {
         let synced = match worker.as_mut() {
             Some(worker) => {
@@ -1328,7 +1351,15 @@ async fn work<T: Transport>(
                 if once {
                     return Ok(());
                 }
-                follow_orders(transport, &mut device, agents.updater.as_deref()).await;
+                follow_orders(
+                    &mut login,
+                    directory,
+                    agents,
+                    transport,
+                    &mut device,
+                    agents.updater.as_deref(),
+                )
+                .await;
             }
             Err(error) => {
                 connection(match error {

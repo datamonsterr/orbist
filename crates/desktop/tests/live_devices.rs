@@ -1,4 +1,4 @@
-#![allow(clippy::expect_used, clippy::unwrap_used)]
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 #![cfg(unix)]
 
 mod common;
@@ -483,4 +483,63 @@ fn live_standby_shows_blocked_election_and_goes_quiet_after_failover(cx: &mut Te
         after.standby.remedy
     );
     assert!(!seen(cx, "Election: blocked: only one vote is reachable"));
+}
+
+#[gpui::test]
+fn picker_edits_only_the_selected_worker(cx: &mut TestAppContext) {
+    use orbist_protocol::control::{CONFIG_BIT, SettingKey, SettingValue};
+    let folder = tempfile::tempdir().unwrap();
+    let served = Served::new(folder.path(), Programs::none());
+    let (shell, cx) = window(cx, &served);
+    press(cx, "enter");
+    show_settings(&shell, cx, SettingsTab::Panels);
+    assert!(!seen(cx, "Device"));
+    let (home, peer, mut studio, _) = enroll(&served);
+    show_settings(&shell, cx, SettingsTab::Panels);
+    click(cx, "Device");
+    click(cx, "Device: studio");
+    assert_seen(cx, &["Editing studio", "Panels: Off"]);
+    click(cx, "Panels: Off");
+    served.settle();
+    assert_seen(cx, &["Panels: On"]);
+    let worker = folder.path().join("studio");
+    std::fs::create_dir(&worker).unwrap();
+    served.seed(move |coordinator| {
+        let node = peer.local_identity().node_key.clone();
+        run_exchange(coordinator, &home, &mut studio, &peer, Timestamp(now_ms()));
+        let order = studio.take_control().unwrap();
+        let DeviceControl::Configure { values } = order.action else {
+            panic!("expected settings")
+        };
+        orbist_engine::desktop::install_revision(&worker, order.id & !CONFIG_BIT, &values).unwrap();
+        let installed = orbist_engine::desktop::applied_device_settings(&worker).unwrap();
+        assert_eq!(installed[0].value, "On");
+        studio.report_control(order.id, None);
+        run_exchange(coordinator, &home, &mut studio, &peer, Timestamp(now_ms()));
+        let read = coordinator.device_settings(&node).unwrap();
+        assert_eq!(read.applied, 1);
+        assert_eq!(read.installed[&SettingKey::Panels], SettingValue::On);
+        assert_eq!(
+            coordinator
+                .device_settings(&coordinator.identity().node_key)
+                .unwrap()
+                .desired,
+            0
+        );
+    });
+    for tab in [
+        SettingsTab::Devices,
+        SettingsTab::General,
+        SettingsTab::Keyboard,
+        SettingsTab::Appearance,
+    ] {
+        show_settings(&shell, cx, tab);
+        assert!(!seen(cx, "Device"));
+    }
+    show_settings(&shell, cx, SettingsTab::Intelligence);
+    assert_seen(cx, &["Editing studio", "Sign in on studio"]);
+    show_settings(&shell, cx, SettingsTab::Panels);
+    click(cx, "Device");
+    click(cx, "Device: studio");
+    assert_seen(cx, &["Panels: On"]);
 }

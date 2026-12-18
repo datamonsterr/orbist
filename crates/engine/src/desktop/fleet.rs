@@ -898,6 +898,7 @@ fn device_control(
     orbist_trace::skip!("Pure conversion of stored control state for display");
     let controlled = controlled?;
     Some(match (controlled.order.action, controlled.state) {
+        (DeviceControl::Configure { .. } | DeviceControl::SignInCodex, _) => return None,
         (DeviceControl::Update { version }, ControlState::Waiting) => {
             fleet::DeviceControlView::UpdateWaiting { version }
         }

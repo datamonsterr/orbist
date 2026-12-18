@@ -349,6 +349,18 @@ pub enum LocalRequest {
     CommandRecord {
         task: String,
     },
+    DeviceConfig {
+        device: Option<crate::NodeKey>,
+    },
+    SetDeviceSetting {
+        device: Option<crate::NodeKey>,
+        key: crate::control::SettingKey,
+        value: crate::control::SettingValue,
+        base_revision: u64,
+    },
+    DeviceSignIn {
+        device: crate::NodeKey,
+    },
     /// Applies one setting on this computer and returns the verified receipt.
     /// Local only: the value is written to the device.
     ApplySetting {

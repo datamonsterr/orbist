@@ -53,6 +53,8 @@ Use the design boards for layout and interaction while preserving inherited acti
 <a id="i03"></a>
 ### I03 · Accounts, routing and usage
 
+For another computer, choose “Sign in on <device>” in Intelligence. The worker starts native Codex device authorization. Complete the prompt there. Only progress travels back. Keep credentials, codes and login files on the target.
+
 In Intelligence, Custom API checks an HTTPS or loopback base URL with GET `/models`. Enter a key to save after success or leave it blank to reuse the credential for that exact base. No First Mate is needed. See the [live restart journey](../crates/desktop/tests/live.rs).
 
 Keep Infinitary UX parity except for Orbist's native drivers and account switching under [N03](#n03), smart distribution under [N07](#n07) and runtime ownership under [R01](#r01).
@@ -160,6 +162,8 @@ Start the desktop or a headless node with `--debug` to record a private local ti
 <a id="n01"></a>
 ### N01 · Native, quiet desktop
 
+With two or more enrolled computers, the Settings title bar offers Device on Intelligence (including presets and caps), Integrations, Secrets (vault references only), Projects (machine overrides), Observe and Panels. The column starts with “Editing <device>”. Keep the selection across tabs. Hide the picker for Appearance, Keyboard, Devices, recovery and other global pages.
+
 Run the desktop in Rust and GPUI.
 From first run, choose Another computer or One already running. Run the copied `orbist --headless request-desktop KEY` command on the home computer. In Settings → Devices there, compare the fingerprint and requested role, then allow or refuse that request. The printed link works only after approval. Paste it on the joining computer to use the views and commands the role permits. Forgetting the key ends its access.
 At rest show the active first mate, its crew and one composer, with collapsed rails, the pinned global first-mate tab and the chrome defined in the design.
@@ -198,6 +202,10 @@ Show [unavailable workers and their reasons](../crates/desktop/tests/n02_fleet.r
 
 <a id="n03"></a>
 ### N03 · Effective configuration per computer
+
+Identify the target by enrollment key. Omit it for the coordinator. Show state and applied/desired revisions. Offline shows stale data and last contact. Queue edits as “Pending rev N · applies when <device> reconnects” and hold work until verified. Removed devices stay unavailable until another choice. Older peers show “unsupported”. Apply optimistic edits, discard superseded replies and re-read on errors. A stale base returns “Edited elsewhere — review”.
+
+Work access permits remote DeviceConfig reads. Only a local coordinator client may submit SetDeviceSetting or DeviceSignIn. The authenticated fleet session delivers an allowlisted typed snapshot without a forwarding target. Reject arbitrary names, secret values and unsupported combinations. Acknowledge the exact revision after installation.
 
 Configure once and override only differences. [Git-backed Orbist home](adr/0016-orbist-home.md) uses one versioned `.orbist/config.toml` entrypoint with optional relative modules. Migrate older schemas automatically while preserving the original. Reject unknown future versions. Resolve shared defaults, platform, profile, device, account and project in that order. Later layers override individual keys. Explain the winning source, execution target, policy limits and desired and applied revisions. Desktop, CLI and First Mate use the same engine.
 

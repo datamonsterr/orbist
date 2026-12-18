@@ -100,6 +100,9 @@ macro_rules! operation_only {
             | Request::AllowCommands { .. }
             | Request::WithdrawCommands { .. }
             | Request::RunCommand { .. }
+            | Request::DeviceConfig { .. }
+            | Request::SetDeviceSetting { .. }
+            | Request::DeviceSignIn { .. }
             | Request::ApplySetting { .. }
             | Request::RunHeavy { .. }
             | Request::StopHeavy

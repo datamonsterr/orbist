@@ -693,7 +693,8 @@ fn keyboard(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .into_any_element()
 }
 
-fn header(cx: &mut Context<Shell>) -> TitleBar {
+fn header(shell: &Shell, cx: &mut Context<Shell>) -> TitleBar {
+    orbist_trace::skip!("Title bar displays the selected target");
     TitleBar::new().h(px(40.0)).pl(px(14.0)).child(
         div()
             .flex()
@@ -705,6 +706,9 @@ fn header(cx: &mut Context<Shell>) -> TitleBar {
                     .child(icon("back", 14.0, theme::muted()))
                     .on_click(cx.listener(|shell, _, window, cx| shell.dismiss(window, cx))),
             )
+            .w_full()
+            .child(div().flex_1())
+            .children(super::device_scope::picker(shell, cx))
             .child(div().text_size(size_of(13.0)).child(tr!("Settings")))
             .child(
                 button("close-settings", Command::Dismiss.accessible_label())
@@ -964,7 +968,14 @@ fn heading_of(head: Head, cx: &mut Context<Shell>) -> gpui::Div {
 pub fn view(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> AnyElement {
     orbist_trace::skip!("Settings render only reads current controls");
     let narrow = window.viewport_size().width < px(900.0);
-    let drawn = boards::view(shell, &shell.pages, window, cx);
+    let drawn = if shell.remote_scope() {
+        Some((
+            Head::new(super::device_scope::title(shell.pages.tab), ""),
+            Vec::new(),
+        ))
+    } else {
+        boards::view(shell, &shell.pages, window, cx)
+    };
     let (head, body) = drawn.unwrap_or_else(|| match () {
         () if shell.pages.tab == SettingsTab::Keyboard => (
             Head::new(
@@ -996,13 +1007,15 @@ pub fn view(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> AnyE
                 content.w(px(760.0))
             }
         })
+        .children(super::device_scope::banner(shell, cx))
         .child(heading_of(head, cx))
         .children(body);
     div()
         .size_full()
         .flex()
         .flex_col()
-        .child(header(cx))
+        .child(header(shell, cx))
+        .children(super::device_scope::menu(shell, cx))
         .children(shell.update_banner(cx))
         .child(
             div()

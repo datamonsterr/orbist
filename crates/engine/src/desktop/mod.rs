@@ -54,3 +54,24 @@ pub use restore::restore_checkpoint;
 pub use runner::{
     RuleEvent, RuleRun, RunnerError, note_run, pause_runner_rule, rule_runs, run_rules,
 };
+
+/// Install a complete revision. Retries verify already-installed entries too.
+pub fn install_revision(
+    data: &std::path::Path,
+    revision: u64,
+    values: &orbist_protocol::control::Values,
+) -> Result<(), String> {
+    orbist_trace::skip!("apply_device_setting records each verified receipt");
+    if values.is_empty() || values.iter().any(|(k, v)| !k.choices().contains(v)) {
+        return Err("unsupported setting".into());
+    }
+    for (key, value) in values {
+        let name = format!("device.{key:?}");
+        let value = format!("{value:?}");
+        let receipt = apply_device_setting(data, &name, revision, &value)?;
+        if receipt.revision != revision || receipt.value != value {
+            return Err("Edited elsewhere — review".into());
+        }
+    }
+    Ok(())
+}

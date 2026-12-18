@@ -97,6 +97,8 @@ Boards: `Pan-Rails`, `Pan-Anatomy`, `Pan-Details`.
 
 ## Settings
 
+In the 40 px Settings bar put Device immediately left of Settings when two computers are enrolled. Combine a state dot, name, text status and rev applied/desired. Open the list below the bar, aligned right. Begin the column with Editing and the selected name. Keep the same device across Intelligence, Integrations, vault references, project machine overrides, Observe and Panels. Hide scope on global and recovery pages. Offline shows last contact and pending revision. A lost enrollment stays unavailable until an explicit selection. Offer Sign in on the named machine beside Codex.
+
 General → Dictation offers Base URL, Model, masked API key and Verify. The composer toggles Record to cloud and Stop, shows progress and leaves the transcript editable. The interactive preview uses a sample transcript and never records or contacts a provider.
 
 The tab column groups its tabs (You, Work, Connections, Records, and Developer in development builds), each tab with an icon; the chosen tab is the page's one accent.

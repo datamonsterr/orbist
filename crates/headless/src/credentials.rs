@@ -1,17 +1,19 @@
-use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use orbist_engine::{
     desktop,
-    execution::{Custodian, Endpoint, EndpointProfile, TaskVault, Vault, open_reviewed},
+    execution::{
+        self, Custodian, Endpoint, EndpointProfile, Harness, Method, TaskVault, Vault,
+        open_reviewed,
+    },
 };
 use orbist_fleet::Coordinator;
 use secrecy::{ExposeSecret, SecretString};
-use sha2::{Digest, Sha256};
+
 use std::{path::Path, sync::Arc, time::Duration};
 
 const LOCKED: &str = "Unlock the system keyring or start Secret Service";
 const FAILED: &str = "Could not connect to the models endpoint";
 
-struct Models;
+struct Models(Vec<String>);
 impl Endpoint for Models {
     fn open(&mut self, address: &str, key: &SecretString) -> Result<(), String> {
         orbist_trace::skip!("Never report authorization headers, provider replies or URLs");
@@ -20,13 +22,38 @@ impl Endpoint for Models {
             .timeout_global(Some(Duration::from_secs(8)))
             .build()
             .into();
-        let response = agent
+        let mut response = agent
             .get(format!("{address}/models"))
             .header("Authorization", format!("Bearer {}", key.expose_secret()))
             .call()
             .map_err(|_| FAILED.to_owned())?;
         if !response.status().is_success() {
             return Err(FAILED.to_owned());
+        }
+        let bytes = response
+            .body_mut()
+            .with_config()
+            .limit(1024 * 1024)
+            .read_to_vec()
+            .map_err(|_| FAILED)?;
+        if let Ok(listing) = serde_json::from_slice::<serde_json::Value>(&bytes)
+            && let Some(models) = listing["data"].as_array()
+        {
+            self.0 = models
+                .iter()
+                .filter_map(|m| m["id"].as_str())
+                .filter(|id| {
+                    !id.is_empty()
+                        && id.len() <= 128
+                        && !id.starts_with('-')
+                        && !id.contains(key.expose_secret())
+                        && id
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b"-._/:".contains(&b))
+                })
+                .take(256)
+                .map(str::to_owned)
+                .collect();
         }
         Ok(())
     }
@@ -50,10 +77,7 @@ pub(crate) fn endpoint(
         return Err("Use a base URL without credentials or query parameters".into());
     }
     let profile = EndpointProfile::at("Custom API", base).map_err(|e| e.to_string())?;
-    let name = format!(
-        "api-{}",
-        URL_SAFE_NO_PAD.encode(Sha256::digest(base.as_bytes()))
-    );
+    let name = execution::pi_reference(base);
     let vault = Arc::new(TaskVault::new(data, "Custom API · GET models"));
     let supplied = !key.is_empty();
     let secret = if supplied {
@@ -64,14 +88,78 @@ pub(crate) fn endpoint(
             .map_err(|_| LOCKED)?
             .ok_or("Enter an API key")?
     };
-    open_reviewed(&mut Models, &profile.review(), &profile, &secret).map_err(|_| FAILED)?;
+    let mut models = Models(Vec::new());
+    open_reviewed(&mut models, &profile.review(), &profile, &secret).map_err(|_| FAILED)?;
     if supplied {
         Custodian::backed_by(vault)
             .keep(&name, secret)
             .map_err(|_| LOCKED)?;
-        metadata(home, name, base.to_owned(), true)?;
+        metadata(home, name.clone(), base.to_owned(), true)?;
     }
-    Ok(())
+    if let Some(first) = models.0.first() {
+        let mut journal = desktop::Journal(home);
+        let listed: Vec<_> = models.0.iter().map(String::as_str).collect();
+        execution::list_account_models(&mut journal, &name, &listed).map_err(|e| e.to_string())?;
+        let previous = execution::pool_account(&journal, &name)
+            .map_err(|e| e.to_string())?
+            .metrics
+            .remove("model");
+        if previous.is_none_or(|model| !models.0.contains(&model)) {
+            execution::set_account_metric(&mut journal, &name, "model", first)
+                .map_err(|e| e.to_string())?;
+        }
+    }
+    register_pi(home, name, Method::CustomEndpoint)
+}
+
+pub(crate) fn pi_key(
+    home: &mut Coordinator,
+    data: &Path,
+    provider: &str,
+    key: String,
+) -> Result<(), String> {
+    orbist_trace::event!("account.pi_key");
+    if !matches!(provider, "Grok" | "OpenRouter" | "Kimi Code")
+        || key.trim().is_empty()
+        || key.contains(['\r', '\n'])
+    {
+        return Err("Choose a Pi provider and enter its API key".into());
+    }
+    let name = execution::pi_reference(provider);
+    Custodian::backed_by(Arc::new(TaskVault::new(data, "Pi account")))
+        .keep(&name, SecretString::from(key))
+        .map_err(|_| LOCKED)?;
+    metadata(home, name.clone(), provider.into(), true)?;
+    register_pi(home, name, Method::Key)
+}
+
+struct VaultAccount(String, Method);
+impl execution::Host for VaultAccount {
+    fn probe(&mut self, _: Harness) -> Option<execution::Probe> {
+        orbist_trace::skip!("The vault was checked before registering this Pi account");
+        Some(execution::Probe {
+            version: String::new(),
+            methods: vec![self.1],
+        })
+    }
+    fn authenticate(&mut self, _: Harness, _: Method) -> execution::Authentication {
+        orbist_trace::skip!("Only a vault reference reaches account metadata");
+        execution::Authentication::Identity(self.0.clone())
+    }
+}
+
+fn register_pi(home: &mut Coordinator, name: String, method: Method) -> Result<(), String> {
+    orbist_trace::skip!("connect records the masked account");
+    let scrubber = execution::Scrubber::new(Vec::new()).map_err(|e| e.to_string())?;
+    execution::connect(
+        &mut desktop::Journal(home),
+        &mut VaultAccount(name, method),
+        &scrubber,
+        Harness::Pi,
+        method,
+    )
+    .map(drop)
+    .map_err(|e| e.to_string())
 }
 
 pub(crate) fn store(

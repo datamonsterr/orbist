@@ -82,6 +82,7 @@ macro_rules! operation_only {
             | Request::RenameDevice { .. }
             | Request::ChangeDeviceAddress { .. }
             | Request::StoreCredential { .. }
+            | Request::PiKey { .. }
             | Request::CustomEndpoint { .. }
             | Request::CheckSecret { .. }
             | Request::SaveSecret { .. }
@@ -92,6 +93,8 @@ macro_rules! operation_only {
             | Request::SetRoutingMode { .. }
             | Request::SetProviderMode { .. }
             | Request::DecideRoute { .. }
+            | Request::ConfigureAccount { .. }
+            | Request::AdmitSharedRun { .. }
             | Request::ChangeAccount { .. }
             | Request::RefreshQuota
             | Request::StartAccountSignIn { .. }

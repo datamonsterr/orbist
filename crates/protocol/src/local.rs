@@ -338,6 +338,10 @@ pub enum LocalRequest {
         name: String,
         value: Credential,
     },
+    PiKey {
+        provider: String,
+        key: Credential,
+    },
     CustomEndpoint {
         base: String,
         key: Credential,
@@ -351,6 +355,16 @@ pub enum LocalRequest {
     },
     RemoveSecret {
         name: String,
+    },
+    ConfigureAccount {
+        identity: String,
+        setting: AccountSetting,
+        value: String,
+    },
+    AdmitSharedRun {
+        identity: String,
+        workspace: String,
+        run: String,
     },
     ChangeAccount {
         identity: String,
@@ -498,6 +512,22 @@ pub enum LocalRequest {
 pub enum MediaKind {
     Search,
     Image,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AccountSetting {
+    Rename,
+    Model,
+    Price,
+    Budget,
+    UseOn,
+    FirstMate,
+    Crewmate,
+    Share,
+    Reserve,
+    Cap,
+    Cooldown,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

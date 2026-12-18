@@ -126,6 +126,9 @@ pub enum Intent {
     StopFreeze,
     ExportCorpus,
     Refresh,
+    EditAccount(String, orbist_protocol::local::AccountSetting),
+    SaveAccount,
+    CancelAccount,
     Account(String, AccountChange),
     Login {
         mode: String,
@@ -154,7 +157,7 @@ pub enum Intent {
     ExportHistory,
     ReviewHistory(bool),
     CheckSecret(String),
-    CustomEndpoint,
+    CustomEndpoint(Option<&'static str>),
     ConnectEndpoint,
     Pause(String, bool),
     ShowCommand(String),
@@ -218,7 +221,9 @@ pub enum DestructivePrompt {
 pub struct PageState {
     pub settings_error: Option<String>,
     pub history_confirmation: Option<bool>,
+    pub account_edit: Option<(String, orbist_protocol::local::AccountSetting)>,
     pub custom_endpoint: bool,
+    pub pi_provider: Option<&'static str>,
     pub vault_notice: Option<String>,
     pub tab: SettingsTab,
     pub cloud: crate::cloud::State,
@@ -257,6 +262,7 @@ pub struct UsageView {
 impl PageState {
     pub(crate) fn open(&mut self, tab: SettingsTab, sources: &dyn SettingsSources) {
         self.history_confirmation = None;
+        self.account_edit = None;
         self.custom_endpoint = false;
         self.vault_notice = None;
         orbist_trace::skip!(
@@ -293,7 +299,9 @@ impl Default for PageState {
             tab: SettingsTab::General,
             settings_error: None,
             history_confirmation: None,
+            account_edit: None,
             custom_endpoint: false,
+            pi_provider: None,
             vault_notice: None,
             cloud: crate::cloud::State::default(),
             period: 30,
@@ -563,7 +571,11 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
             sources.set_provider_mode(provider, *one_active);
         }
         Intent::Refresh => sources.refresh_accounts(),
-        Intent::CustomEndpoint => state.custom_endpoint = !state.custom_endpoint,
+        Intent::CustomEndpoint(provider) => {
+            state.custom_endpoint = !state.custom_endpoint || state.pi_provider != *provider;
+            state.pi_provider = *provider;
+            state.vault_notice = None;
+        }
         Intent::ReviewHistory(export) => state.history_confirmation = Some(*export),
         Intent::DeleteHistory => {
             if state.history_confirmation.take() == Some(false) {
@@ -583,6 +595,14 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
             );
         }
         Intent::SignIn(op) => state.settings_error = sources.account_sign_in(op.clone()).err(),
+        Intent::EditAccount(id, setting) => {
+            state.account_edit = Some((id.clone(), *setting));
+            state.settings_error = None;
+        }
+        Intent::CancelAccount => {
+            state.account_edit = None;
+            state.settings_error = None;
+        }
         Intent::Account(id, change) => sources.change_account(id, *change),
         Intent::RunLimits(limits) => state.settings_error = sources.set_limits(limits).err(),
         Intent::RoutingMode(..)
@@ -681,6 +701,7 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         | Intent::PreviewRule(_)
         | Intent::SaveRule(_)
         | Intent::TurnOn(_)
+        | Intent::SaveAccount
         | Intent::ConnectEndpoint
         | Intent::CopySecret(_)
         | Intent::ReadCode(..)

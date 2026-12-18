@@ -205,6 +205,41 @@ impl Home {
         report(desktop::accounts(&self.coordinator()), "list the accounts")
     }
 
+    fn account_summary(&self, login: &execution::SignIn) -> String {
+        use std::fmt::Write as _;
+        orbist_trace::skip!("Read-only settings projection contains workspace and model labels");
+        let settings = report(
+            execution::pool_account(&desktop::Journal(&mut self.coordinator()), &login.identity),
+            "read account settings",
+        )
+        .metrics;
+
+        let mut summary = match login.method {
+            execution::Method::Subscription => tr!("Subscription"),
+            execution::Method::Key => tr!("Key"),
+            execution::Method::CustomEndpoint => tr!("Custom endpoint"),
+        }
+        .to_owned();
+        for (key, value) in settings {
+            if matches!(
+                key.as_str(),
+                "budget"
+                    | "price"
+                    | "cap"
+                    | "reserve"
+                    | "cooldown"
+                    | "projects"
+                    | "first-mate"
+                    | "crewmate"
+                    | "workspaces"
+                    | "model"
+            ) {
+                write!(summary, " · {key} {value}").ok();
+            }
+        }
+        summary
+    }
+
     fn slots(&self) -> Vec<desktop::Slot> {
         report(desktop::slots(&self.coordinator()), "list the models")
     }
@@ -2117,6 +2152,13 @@ impl SecretSource for Home {
         orbist_trace::skip!("The service records the child check");
         self.credential(LocalRequest::CheckSecret { name: name.into() })
     }
+    fn pi_key(&self, provider: &str, key: String) -> Result<(), String> {
+        orbist_trace::skip!("Direct key entry bypasses replay and tracing");
+        self.credential(LocalRequest::PiKey {
+            provider: provider.into(),
+            key: orbist_protocol::Credential(key),
+        })
+    }
     fn custom_endpoint(&self, base: &str, key: String) -> Result<(), String> {
         orbist_trace::skip!("Never log endpoint credentials");
         self.credential(LocalRequest::CustomEndpoint {
@@ -2327,12 +2369,7 @@ impl IntelligenceSource for Home {
                     Account {
                         provider: format!("{:?}", account.sign_in.harness),
                         name: account.label,
-                        method: match account.sign_in.method {
-                            execution::Method::Subscription => tr!("Subscription"),
-                            execution::Method::Key => tr!("Key"),
-                            execution::Method::CustomEndpoint => tr!("Custom endpoint"),
-                        }
-                        .to_owned(),
+                        method: self.account_summary(&account.sign_in),
                         version: account.cli_version.unwrap_or_default(),
                         holder: account.holder,
                         first_mate: account.first_mate,
@@ -2388,6 +2425,31 @@ impl IntelligenceSource for Home {
         report(self.send(&LocalRequest::RefreshQuota), "refresh accounts");
     }
 
+    fn configure_account(
+        &self,
+        id: &str,
+        setting: orbist_protocol::local::AccountSetting,
+        value: String,
+    ) -> Result<(), String> {
+        orbist_trace::skip!("Service records configuration without input values");
+        let account = self
+            .accounts()
+            .into_iter()
+            .find(|a| format!("{:?} · {}", a.sign_in.harness, a.label) == id)
+            .ok_or("Account disconnected")?;
+        match self.link.request(LocalRequest::ConfigureAccount {
+            identity: account.sign_in.identity,
+            setting,
+            value,
+        })? {
+            LocalReply::Done => {
+                self.settle();
+                Ok(())
+            }
+            LocalReply::Refused { reason } => Err(reason),
+            _ => Err("Account change failed".into()),
+        }
+    }
     fn change_account(&self, id: &str, change: AccountChange) {
         orbist_trace::skip!("The service records account changes without credentials");
         let Some(account) = self

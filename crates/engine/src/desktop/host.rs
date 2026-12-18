@@ -27,7 +27,8 @@ pub(super) const RUNS: &str = "desktop/run/";
 use execution::limits::{self, Observation};
 const CONTINUE: &str =
     "Continue the task where you stopped. Do not repeat work that is already done.";
-const NATIVE: [(Harness, &str); 3] = [
+const NATIVE: [(Harness, &str); 4] = [
+    (Harness::Pi, "pi"),
     (Harness::Claude, "claude"),
     (Harness::Codex, "codex"),
     (Harness::Antigravity, "antigravity"),
@@ -99,6 +100,34 @@ impl Setup<'_> {
         installed: bool,
     ) -> Result<NativeLaunch, String> {
         orbist_trace::skip!("Preparation is recorded with the launch; account paths are private");
+        if harness == Harness::Pi && installed {
+            use execution::Vault;
+            let provider = super::secrets(home)
+                .map_err(|e| e.to_string())?
+                .into_iter()
+                .find(|entry| {
+                    entry.protected
+                        && entry.name == run.account
+                        && execution::pi_reference(&entry.use_note) == run.account
+                })
+                .ok_or("Review the Pi destination on this host")?
+                .use_note;
+            let key = execution::TaskVault::new(self.data, "Pi launch")
+                .load(&run.account)
+                .map_err(|_| "Unlock the host vault")?
+                .ok_or("Enter the provider key on this host")?;
+            let root = self.logins().join(&run.account);
+            let model = journal::get::<execution::PoolAccount>(
+                home,
+                &format!("pool-account/{}", run.account),
+            )
+            .map_err(|e| e.to_string())?
+            .and_then(|mut pool| pool.metrics.remove("model"))
+            .unwrap_or_else(|| "default".to_owned());
+            execution::prepare_pi_home(&provider, &model, &root)
+                .map_err(|_| "Cannot prepare the Pi login")?;
+            return Ok(execution::pi_launch(&provider, &root, Some(key)));
+        }
         let ask_before_tools = match task.target {
             NavigationTarget::Project(id) => projects::projects(home)
                 .ok()
@@ -503,7 +532,7 @@ fn register_logins(home: &mut Coordinator, installed: &[Harness]) -> Result<(), 
                 execution::set_account_metric(&mut Journal(home), id, "metered", "true")?;
             }
         }
-        if harness == Harness::Antigravity || !installed.contains(&harness) {
+        if matches!(harness, Harness::Antigravity | Harness::Pi) || !installed.contains(&harness) {
             continue;
         }
         let system = format!("system-{provider}");
@@ -1237,6 +1266,36 @@ fn route_launch(
     } else {
         chosen
     };
+    if let Ok(login) = execution::resolve_mode(&Journal(home), &chosen) {
+        let account = &login.account;
+        if !execution::in_scope(&Journal(home), account, &run.task)? {
+            return refuse(home, run.clone(), "Account not allowed for this project")
+                .map(|()| None);
+        }
+        let metrics = execution::pool_account(&Journal(home), account)?.metrics;
+        let local_count = local_busy(home)?
+            .iter()
+            .filter(|held| held.account == *account)
+            .count();
+        if metrics.contains_key("cooldown")
+            || metrics
+                .get("cap")
+                .and_then(|v| v.parse::<usize>().ok())
+                .is_some_and(|cap| local_count >= cap)
+        {
+            return Ok(None);
+        }
+        if let Some(limit) = metrics.get("budget").and_then(|v| v.parse::<u64>().ok()) {
+            let spent = super::spends(home)?
+                .into_iter()
+                .filter(|s| s.account == *account)
+                .filter_map(|s| s.money)
+                .fold(0u64, u64::saturating_add);
+            if spent >= limit {
+                return refuse(home, run.clone(), "Account spending budget reached").map(|()| None);
+            }
+        }
+    }
     let launched = execution::launch_agent(&mut Journal(home), &setup.logins(), &run.task, &chosen);
     let launch = match launched {
         Ok(launch) => launch,
@@ -1262,7 +1321,10 @@ fn apply_route_model(
             .unwrap_or("Active")
             == "Active" =>
         {
-            super::routes::local_model(home, run)?
+            execution::pool_account(&Journal(home), &run.account)?
+                .metrics
+                .remove("model")
+                .or(super::routes::local_model(home, run)?)
         }
         None => None,
     };
@@ -1270,7 +1332,7 @@ fn apply_route_model(
         return Ok(String::new());
     };
     match harness {
-        Harness::Claude => native
+        Harness::Claude | Harness::Pi => native
             .arguments
             .extend(["--model".to_owned(), model.clone()]),
         Harness::Codex => native.arguments.extend([
@@ -1280,6 +1342,29 @@ fn apply_route_model(
         _ => return Ok(String::new()),
     }
     Ok(model)
+}
+
+fn task_login(home: &mut Coordinator, task: &work::Task) -> Result<String, ReplicaError> {
+    orbist_trace::skip!("The launch records the selected login without tracing project bindings");
+    let project = match task.target {
+        NavigationTarget::Global => "global".to_owned(),
+        NavigationTarget::Project(id) => id.0.to_string(),
+    };
+    execution::set_task_project(&mut Journal(home), &task.id.0, &project)?;
+    let mut mode = login_mode(home, &task.target.conversation().0)?;
+    if mode == "Auto" {
+        if let Some(binding) =
+            execution::role_binding(&Journal(home), &format!("{project}/first-mate"))?
+        {
+            mode = format!("Pinned:{}", binding.account);
+        } else if let Some(default) = accounts(home)?
+            .into_iter()
+            .find(|a| a.first_mate && !a.paused)
+        {
+            mode = format!("Pinned:{}", default.sign_in.identity);
+        }
+    }
+    Ok(mode)
 }
 
 fn local_slot(home: &mut Coordinator, busy: usize) -> Result<bool, ReplicaError> {
@@ -1337,7 +1422,7 @@ fn prepare(
         return Ok(None);
     }
     let prompt = task_prompt(home, &task)?;
-    let mode = login_mode(home, &task.target.conversation().0)?;
+    let mode = task_login(home, &task)?;
     let Some((launch, decision)) = route_launch(home, setup, &run, &mode)? else {
         return Ok(None);
     };

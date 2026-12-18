@@ -85,7 +85,7 @@ impl Report {
 fn authorize_launch(home: &mut Coordinator, task: &str) -> Result<(), Refusal> {
     orbist_trace::skip!("Recheck current limits at the driver spawn boundary");
     match desktop::machine::blocked(home, task) {
-        Ok(None) => Ok(()),
+        Ok(None) => authorize_spawn(home, task),
         _ => Err(Refusal::Revoked),
     }
 }
@@ -822,6 +822,9 @@ impl Service {
             return;
         }
         let answered = match request {
+            LocalRequest::StartAccountSignIn { provider, device } => {
+                self.start_account_login(home, &provider, device, &caller.name)
+            }
             LocalRequest::Browser { task, action } => {
                 if self
                     .views
@@ -943,6 +946,7 @@ impl Service {
             LocalRequest::Keyed { .. }
                 | LocalRequest::Browser { .. }
                 | LocalRequest::StoreCredential { .. }
+                | LocalRequest::PiKey { .. }
                 | LocalRequest::CustomEndpoint { .. }
                 | LocalRequest::CheckSecret { .. }
                 | LocalRequest::DecideDesktop { .. }
@@ -1071,6 +1075,38 @@ impl Service {
         (reply, changes)
     }
 
+    fn start_account_login(
+        &mut self,
+        home: &mut Coordinator,
+        provider: &str,
+        device: bool,
+        owner: &str,
+    ) -> LocalReply {
+        orbist_trace::skip!("SignIns records the start without caller identity or credentials");
+        if !self.cloud.network_gate.allows_network() {
+            orbist_trace::event!(
+                "network.blocked",
+                "surface": "sign_in",
+                "mode": "offline"
+            );
+            return refused(&"Network access is disabled in offline mode");
+        }
+        let wake = self.sign_in_wake();
+        self.sign_ins
+            .start(
+                home,
+                &self.data,
+                &self.programs,
+                provider,
+                (device, owner),
+                wake,
+            )
+            .map_or_else(
+                |error| refused(&error),
+                |session| LocalReply::Output(json!({ "session": session })),
+            )
+    }
+
     fn sign_in_wake(&self) -> crate::account_sign_in::Wake {
         orbist_trace::skip!("The service records sign-in results when handling reports");
         let reports = self.reports.clone();
@@ -1166,7 +1202,7 @@ impl Service {
             }
             LocalRequest::RefreshQuota => self.refresh_quota(home),
             LocalRequest::StartAccountSignIn { provider, device } => {
-                self.start_account_sign_in(home, &provider, device)
+                self.start_account_login(home, &provider, device, "owner")
             }
             LocalRequest::AccountSignInCode { session, code } => {
                 done(self.sign_ins.code(&session, &code))
@@ -1195,31 +1231,6 @@ impl Service {
                 |view| LocalReply::View(Box::new(view)),
             ),
             request => settings::answer(home, &self.data, request),
-        }
-    }
-
-    fn start_account_sign_in(
-        &mut self,
-        home: &mut Coordinator,
-        provider: &str,
-        device: bool,
-    ) -> LocalReply {
-        if self.cloud.network_gate.allows_network() {
-            orbist_trace::skip!("Account sign-in start is permitted under current NetworkMode");
-            let wake = self.sign_in_wake();
-            self.sign_ins
-                .start(home, &self.data, &self.programs, provider, device, wake)
-                .map_or_else(
-                    |error| refused(&error),
-                    |session| LocalReply::Output(json!({ "session": session })),
-                )
-        } else {
-            orbist_trace::event!(
-                "network.blocked",
-                "surface": "sign_in",
-                "mode": "offline"
-            );
-            refused(&"Network access is disabled in offline mode")
         }
     }
 
@@ -1429,6 +1440,19 @@ impl Service {
             None => done(desktop::decide_approval_always(home, &approval).map(drop)),
         }
     }
+}
+
+fn authorize_spawn(home: &mut Coordinator, task: &str) -> Result<(), Refusal> {
+    orbist_trace::skip!("Recheck project scope just before launch without exposing the login");
+    let run = desktop::runs(home)
+        .map_err(|_| Refusal::Revoked)?
+        .into_iter()
+        .find(|r| r.task == task)
+        .ok_or(Refusal::Revoked)?;
+    execution::in_scope(&desktop::Journal(home), &run.account, task)
+        .unwrap_or(false)
+        .then_some(())
+        .ok_or(Refusal::Revoked)
 }
 
 fn adopt_selection(home: &mut Coordinator) -> Result<(), String> {

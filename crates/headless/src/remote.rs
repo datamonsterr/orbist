@@ -371,7 +371,34 @@ fn allowed(role: Role, request: &LocalRequest) -> bool {
         | LocalRequest::RetireAccountKit(_)
         | LocalRequest::UnlockWorkspace(_) => false,
         request if request.is_cloud() => crate::service::cloud::permits(role, request),
-        LocalRequest::Keyed { request, .. } => allowed(role, request),
+        LocalRequest::Keyed { request, .. } => {
+            !matches!(
+                request.as_ref(),
+                LocalRequest::StartAccountSignIn { .. } | LocalRequest::CancelAccountSignIn { .. }
+            ) && allowed(role, request)
+        }
+        LocalRequest::StartAccountSignIn {
+            provider,
+            device: true,
+        } => {
+            role.access() == Access::Work
+                && matches!(provider.as_str(), "claude" | "codex" | "antigravity")
+        }
+        LocalRequest::CancelAccountSignIn { session } => {
+            role.access() == Access::Work
+                && session
+                    .split_once(":sign-in-")
+                    .is_some_and(|(peer, number)| {
+                        peer.starts_with("desktop-") && number.parse::<u64>().is_ok()
+                    })
+        }
+        _ => allowed_workspace_request(role, request),
+    }
+}
+
+fn allowed_workspace_request(role: Role, request: &LocalRequest) -> bool {
+    orbist_trace::skip!("The remote session records refused workspace requests");
+    match request {
         LocalRequest::View | LocalRequest::Watch | LocalRequest::Records { .. } => true,
         LocalRequest::EditRule { .. }
         | LocalRequest::RemoveRule { .. }
@@ -392,6 +419,7 @@ fn allowed(role: Role, request: &LocalRequest) -> bool {
         | LocalRequest::DecideRoute { .. }
         | LocalRequest::RefreshQuota
         | LocalRequest::StoreCredential { .. }
+        | LocalRequest::PiKey { .. }
         | LocalRequest::CustomEndpoint { .. }
         | LocalRequest::CheckSecret { .. }
         | LocalRequest::RemoveSecret { .. }
@@ -399,7 +427,7 @@ fn allowed(role: Role, request: &LocalRequest) -> bool {
         | LocalRequest::StartAccountSignIn { .. }
         | LocalRequest::Browser { .. }
         | LocalRequest::AccountSignInCode { .. }
-        | LocalRequest::CancelAccountSignIn { .. }
+        | LocalRequest::ConfigureAccount { .. }
         | LocalRequest::ConfigureIntegration { .. }
         | LocalRequest::CheckIntegration { .. }
         | LocalRequest::SetIntegrationPolicy { .. }
@@ -407,6 +435,7 @@ fn allowed(role: Role, request: &LocalRequest) -> bool {
         | LocalRequest::EnableIntegration { .. }
         | LocalRequest::EnableAction { .. }
         | LocalRequest::RemoveIntegration { .. }
+        | LocalRequest::AdmitSharedRun { .. }
         | LocalRequest::StartForgeSignIn { .. }
         | LocalRequest::CancelForgeSignIn { .. }
         | LocalRequest::Deliver { .. }
@@ -456,10 +485,22 @@ fn allowed(role: Role, request: &LocalRequest) -> bool {
     }
 }
 
-fn for_peer(view: &mut LocalView) {
+pub(crate) fn for_peer(view: &mut LocalView, caller: &Caller) {
     orbist_trace::skip!("Pure view redaction on every remote view");
     view.cloud = None;
-    view.sign_ins.clear();
+    view.sign_ins.retain_mut(|login| {
+        if !login
+            .session
+            .starts_with(&format!("{}:sign-in-", caller.name))
+        {
+            return false;
+        }
+        login.recovery.clear();
+        login.install.clear();
+        login.detail.clear();
+        login.needs_code = false;
+        true
+    });
     view.forge_sign_ins.clear();
     view.forge = None;
 }
@@ -848,7 +889,7 @@ async fn watch_view(
     orbist_trace::skip!("Builds one watch view for the stream on every update");
     let mut snapshot = views.borrow_and_update().clone();
     local::confirm_output(calls, snapshot.fleet.authority, caller.clone()).await?;
-    for_peer(&mut snapshot);
+    for_peer(&mut snapshot, caller);
     Ok(LocalReply::View(Box::new(snapshot)))
 }
 
@@ -979,7 +1020,9 @@ async fn serve(
             Err(_) => return,
         };
         drop(payload);
-        if !allowed(role, &request) {
+        if !allowed(role, &request)
+            || matches!(&request, LocalRequest::CancelAccountSignIn { session } if !session.starts_with(&format!("{}:sign-in-", Caller::remote(&fingerprint, role).name)))
+        {
             orbist_trace::event!("desktop.refused", "role": role);
             let refused = LocalReply::Refused {
                 reason: "this device may not do that".to_owned(),
@@ -1022,7 +1065,7 @@ async fn serve(
             return;
         };
         if let LocalReply::View(view) = &mut reply {
-            for_peer(view);
+            for_peer(view, &Caller::remote(&fingerprint, role));
         }
         if let Some(key) = idempotency_key {
             dedup.lock().unwrap_or_else(PoisonError::into_inner).insert(
@@ -1084,6 +1127,8 @@ fn needs_idempotency_key(request: &LocalRequest) -> bool {
             | LocalRequest::Records { .. }
             | LocalRequest::ServiceReport
             | LocalRequest::Shutdown
+            | LocalRequest::StartAccountSignIn { .. }
+            | LocalRequest::CancelAccountSignIn { .. }
     )
 }
 
@@ -1944,6 +1989,14 @@ pub(crate) async fn proxy(directory: &Path) -> io::Result<()> {
             reply.send(LocalReply::Done).ok();
             tokio::time::sleep(Duration::from_millis(100)).await;
             break;
+        }
+        if !allowed(Role::Worker, &request) {
+            reply
+                .send(LocalReply::Refused {
+                    reason: "Use the host computer".into(),
+                })
+                .ok();
+            continue;
         }
         if let Ok(routes) = saved_routes(directory)
             && let Ok(target) = target_from_config(&routes)
@@ -3391,7 +3444,7 @@ fn remote_roles_cannot_use_local_task_controls_or_read_lessons_and_command_recor
 }
 
 #[test]
-fn remote_roles_cannot_run_or_see_account_sign_in() {
+fn remote_roles_cannot_submit_secrets_or_mutate_account_settings() {
     let requests = [
         LocalRequest::Browser {
             task: "a".into(),
@@ -3400,6 +3453,20 @@ fn remote_roles_cannot_run_or_see_account_sign_in() {
         LocalRequest::StoreCredential {
             name: "KEY".into(),
             value: orbist_protocol::Credential("private".into()),
+        },
+        LocalRequest::ConfigureAccount {
+            identity: "claude-1".into(),
+            setting: orbist_protocol::local::AccountSetting::Rename,
+            value: "renamed".into(),
+        },
+        LocalRequest::AdmitSharedRun {
+            identity: "claude-1".into(),
+            workspace: "alpha".into(),
+            run: "run-1".into(),
+        },
+        LocalRequest::PiKey {
+            provider: "Grok".into(),
+            key: orbist_protocol::Credential("private".into()),
         },
         LocalRequest::CustomEndpoint {
             base: "https://example.org".into(),
@@ -3431,7 +3498,10 @@ fn remote_roles_cannot_run_or_see_account_sign_in() {
             assert!(!allowed(role, &request.clone().keyed("nested".into())));
         }
     }
+}
 
+#[test]
+fn only_device_login_is_relayed_to_its_requester() {
     let mut view = tests::test_view("host");
     view.cloud = Some(Box::default());
     view.sign_ins.push(orbist_protocol::AccountSignInView {
@@ -3447,7 +3517,43 @@ fn remote_roles_cannot_run_or_see_account_sign_in() {
         install: String::new(),
         existing: false,
     });
-    for_peer(&mut view);
+    let peer = Caller::remote("peer", Role::Worker);
+    let session = format!("{}:sign-in-1", peer.name);
+    for request in [
+        LocalRequest::StartAccountSignIn {
+            provider: "codex".into(),
+            device: true,
+        },
+        LocalRequest::StartAccountSignIn {
+            provider: "claude".into(),
+            device: true,
+        },
+        LocalRequest::StartAccountSignIn {
+            provider: "antigravity".into(),
+            device: true,
+        },
+        LocalRequest::View,
+        LocalRequest::CancelAccountSignIn {
+            session: session.clone(),
+        },
+    ] {
+        assert!(allowed(Role::Worker, &request));
+        assert!(!needs_idempotency_key(&request));
+    }
+    let mut own = view.clone();
+    own.sign_ins[0].session = session;
+    own.sign_ins[0].detail = "private-token".into();
+    own.sign_ins[0].recovery = "private-token".into();
+    for_peer(&mut own, &peer);
+    assert_eq!(own.sign_ins[0].device_code.as_deref(), Some("WXYZ-7K2Q"));
+    assert!(
+        !serde_json::to_string(&own)
+            .unwrap()
+            .contains("private-token")
+    );
+    for_peer(&mut own, &Caller::remote("other", Role::Worker));
+    assert_eq!(own.sign_ins.len(), 0);
+    for_peer(&mut view, &peer);
     assert!(view.cloud.is_none());
     assert!(
         view.sign_ins.is_empty(),
@@ -3529,7 +3635,7 @@ fn remote_roles_cannot_run_or_see_forge_sign_in() {
             install: String::new(),
             existing: true,
         });
-    for_peer(&mut view);
+    for_peer(&mut view, &Caller::remote("peer", Role::Worker));
     let sent = serde_json::to_string(&view).unwrap();
     assert_eq!(
         view.forge_sign_ins,

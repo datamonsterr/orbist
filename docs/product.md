@@ -64,6 +64,10 @@ Use the design boards for layout and interaction while preserving inherited acti
 <a id="i03"></a>
 ### I03 · Accounts, routing and usage
 
+In Intelligence → Accounts, Claude, Codex and Antigravity start the provider CLI on the host. Codex uses device authorization. Orbist alone opens the verification link on request. A linked desktop watches its own session for a URL, optional user code and completion, and can cancel. Never relay a pasted authorization code, CLI output or tokens. Attach directly to a running local coordinator when its identity matches the saved link. On the host, Antigravity uses `agy login --no-browser` and Pi accepts vault keys for OpenRouter, Grok and Kimi Code. Grok remains a Pi provider. Keep key entry, authorization-code submission and endpoint review local per [ADR 0013](adr/0013-credential-custody.md).
+
+Each account menu edits its public label, model, token price, total spending budget and Use on project IDs. Check scope again before spawn. Bind first mate and crewmate independently by project. Share with named workspaces explicitly. Admit runs once per workspace and run ID against one provider allowance. **I03.8** Reserve for interactive removes the account from automatic crew selection. Concurrency cap limits simultaneous launches. Cooldown holds new launches until cleared. Show saved values on the row.
+
 Run Claude and Codex cloud work only through the user’s signed-in CLI. Keep subscription tokens out of storage and relay. Codex 0.173 lacks exec --cloud, 0.177.4 uses --env. Claude 2.1.337 reserves --environment for self-hosted pools, so configure the hosted environment in Claude before launching. Follow [one-task provisioning, bootstrap and rotation](provider-cloud.md). Scoped MCP and hooks connect outbound. Gated PreToolUse fails closed on relay failure.
 
 Ask Global for usage by project. Group recorded tokens, runs and seconds by device and AI account. Prefer task quota charges over recorded turn tokens and label missing measurements.

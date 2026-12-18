@@ -213,6 +213,17 @@ impl Shell {
         }
     }
 
+    fn save_account(&mut self, cx: &Context<Self>) -> Option<Intent> {
+        orbist_trace::skip!("Account settings and labels stay out of traces");
+        let (id, setting) = self.pages.account_edit.clone()?;
+        let value = self.forms.account_value.read(cx).value().to_string();
+        self.pages.settings_error = self.sources().configure_account(&id, setting, value).err();
+        self.pages
+            .settings_error
+            .is_none()
+            .then_some(Intent::CancelAccount)
+    }
+
     pub(super) fn secret_entry(
         &mut self,
         intent: &Intent,
@@ -238,16 +249,7 @@ impl Shell {
                     .update(cx, |input, cx| input.set_value("", window, cx));
                 None
             }
-            Intent::SaveAccount => {
-                let (id, setting) = self.pages.account_edit.clone()?;
-                let value = self.forms.account_value.read(cx).value().to_string();
-                self.pages.settings_error =
-                    self.sources().configure_account(&id, setting, value).err();
-                self.pages
-                    .settings_error
-                    .is_none()
-                    .then_some(Intent::CancelAccount)
-            }
+            Intent::SaveAccount => self.save_account(cx),
             Intent::CustomEndpoint(_) => {
                 self.forms
                     .api_key

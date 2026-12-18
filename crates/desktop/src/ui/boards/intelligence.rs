@@ -6,7 +6,7 @@ use gpui::{
 use super::super::Shell;
 use super::super::common::{control, heading, icon, keycap, mono, size_of};
 use super::{
-    Head, act, divided, dropdown, field, item, label, link, outline, popup, quiet, row, section,
+    Head, act, divided, dropdown, field, item, label, link, outline, quiet, row, section,
     segmented, switch, titled,
 };
 use crate::model::Provider;

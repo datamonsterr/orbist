@@ -4,7 +4,7 @@ use gpui::{
     AnyElement, Context, Div, Hsla, IntoElement, ParentElement, Pixels, Point, Role, SharedString,
     Stateful, Styled, Window, canvas, div, prelude::FluentBuilder, px,
 };
-use orbist_protocol::fleet::{Action, View};
+use orbist_protocol::fleet::{Action, DeviceControlView, DeviceView, View};
 use qrcodegen::{QrCode, QrCodeEcc};
 
 use super::super::common::{control, dot, icon, keycap, mono, size_of};
@@ -117,6 +117,36 @@ fn move_progress(mv: &orbist_protocol::fleet::HomeMoveView, cx: &mut Context<She
         );
     }
     card().child(details).into_any_element()
+}
+
+fn rollout_banner(device: &DeviceView) -> Option<AnyElement> {
+    orbist_trace::skip!("Displays the coordinator's outstanding update order for this device");
+    let (version, failed) = match device.control.as_ref()? {
+        DeviceControlView::UpdateWaiting { version }
+        | DeviceControlView::UpdateSent { version } => (version, false),
+        DeviceControlView::UpdateFailed { version, .. } => (version, true),
+        _ => return None,
+    };
+    let version = orbist_engine::execution::release_version(version)?;
+    let text = if failed {
+        tr!(
+            "Version mismatch on {computer}. Update to {version} manually to resume work.",
+            computer = device.name,
+            version = version
+        )
+    } else {
+        tr!(
+            "Waiting for workers · {computer} needs to confirm {version}",
+            computer = device.name,
+            version = version
+        )
+    };
+    Some(banner(
+        "alert",
+        text.clone(),
+        text,
+        div().into_any_element(),
+    ))
 }
 
 fn banners(board: &DeviceBoard, cx: &mut Context<Shell>) -> Vec<AnyElement> {
@@ -1312,13 +1342,14 @@ pub fn view(
         });
         body.push(section(tr!("Desktops asking to connect"), divided(rows)));
     }
+    let fleet = shell.sources().fleet();
+    body.extend(fleet.devices.iter().filter_map(rollout_banner));
     body.extend(banners(&board, cx));
     body.push(super::cloud::summary(shell, cx));
     body.push(section(
         tr!("Your first mates"),
         mates(shell, &board.mates, cx),
     ));
-    let fleet = shell.sources().fleet();
     body.push(section(
         tr!("Your devices"),
         yours(&board, &fleet, state, cx),

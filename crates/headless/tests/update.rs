@@ -18,7 +18,7 @@ fn a_scheduled_automatic_update_replaces_the_program_and_restarts_it() {
     let program = directory.path().join("orbist");
     fs::copy(env!("CARGO_BIN_EXE_orbist-headless"), &program).unwrap();
     let new = script("0.2.0", 0);
-    let release = publish(&new, false, false);
+    let release = publish(&new, false, false).expect("publish test feed");
 
     let programs = directory.path().join("programs");
     fs::create_dir_all(&programs).unwrap();

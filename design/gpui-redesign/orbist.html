@@ -435,7 +435,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     <strong class="cyan" id="update-status" role="status"></strong>
     <details class="grow" id="update-notes">
       <summary>What’s new</summary>
-      <p class="small muted">Choose Stable or Nightly in Settings. Install updates automatically and restart when you’re ready.</p>
+      <p class="small muted">Choose Stable or Nightly in Settings. Install updates automatically and restart when you’re ready. <a href="https://orbister.github.io/orbist/docs/whats-new/">Release notes</a></p>
     </details>
     <button class="button primary" id="update-action" type="button">Update now</button>
     <button class="plain" id="update-later" type="button">Later</button>
@@ -940,36 +940,59 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   let settingsPage = "general";
 
   const updateVersion = "v0.2.0";
-  let updateReady = false, updated = false;
+  let updateReady = false, updated = false, updateFailure = "";
+  const updateScenario = new URLSearchParams(location.search).get("update");
   function updateRows() {
     return setting("branch", "Release channel", "Nightly includes early builds and stable releases.",
       `<select class="select" id="release-channel" aria-label="Release channel">${options(["Stable", "Nightly"], state.releaseChannel)}</select>`) +
       setting("shield", "Install updates automatically", "You choose when to restart.",
         `<input type="checkbox" role="switch" aria-label="Install updates automatically" id="auto-update"${state.autoUpdate ? " checked" : ""}>`) +
-      setting("orbit", "Orbist", updated ? updateVersion : "v0.1.0",
-        '<button class="button" type="button" id="check-updates">Check for updates</button>');
+      setting("orbit", "Orbist", updated ? updateVersion : updateFailure || "v0.1.0",
+        '<button class="button" type="button" id="check-updates">Check for updates</button>') +
+      (updated ? setting("orbit", "Update history", updateVersion + " · " + state.releaseChannel,
+        '<a class="button" href="https://orbister.github.io/orbist/docs/whats-new/">Release notes</a>') : "");
   }
   function showUpdate() {
     $("update-banner").hidden = false;
+    if (updateFailure) {
+      $("update-status").textContent = updateFailure;
+      $("update-action").hidden = $("update-notes").hidden = true;
+      $("update-later").textContent = "Dismiss";
+      $("update-later").focus();
+      return;
+    }
+    $("update-notes").hidden = false;
     $("update-status").textContent = updated ? `Orbist ${updateVersion} installed` :
       updateReady ? `Orbist ${updateVersion} ready to restart` : `Orbist ${updateVersion} available`;
     $("update-action").textContent = updateReady ? "Restart now" : "Update now";
     $("update-action").hidden = updated;
-    $("update-later").textContent = updated ? "Done" : "Later";
+    $("update-later").textContent = updated ? "Dismiss" : "Later";
     $("update-notes").querySelector("summary").textContent = updated ? "What’s changed" : "What’s new";
     $("update-notes").open = updated;
     window.scrollTo(0, 0);
     (updated ? $("update-later") : $("update-action")).focus();
   }
+  function installUpdate() {
+    $("update-status").textContent = "Installing update…";
+    $("update-action").hidden = $("update-later").hidden = true;
+    setTimeout(() => {
+      if (updateScenario === "failed") updateFailure = "Update verification failed. Running Orbist v0.1.0.";
+      else if (updateScenario === "rollback") updateFailure = "Update failed its health check. Rolled back to Orbist v0.1.0.";
+      else updateReady = true;
+      $("update-later").hidden = false;
+      if (inSettings && settingsPage === "general") renderSettings();
+      showUpdate();
+    }, 500);
+  }
   $("update-action").onclick = () => {
     if (updateReady) {
       updated = true;
       if (inSettings && settingsPage === "general") renderSettings();
-    } else updateReady = true;
+    } else return installUpdate();
     showUpdate();
   };
   $("update-later").onclick = () => {
-    if (!updated) {
+    if (!updated && !updateFailure) {
       state.dismissedUpdate = updateVersion;
       save();
     }
@@ -1103,8 +1126,9 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       $("check-updates").onclick = () => {
         if (updated) return announce(`Orbist ${updateVersion} is up to date.`, true);
         if (state.dismissedUpdate === updateVersion) return announce(`Orbist ${updateVersion} was dismissed.`, true);
-        if (state.autoUpdate) updateReady = true;
+        updateFailure = "";
         showUpdate();
+        if (state.autoUpdate && !updateReady) installUpdate();
       };
     }
   }

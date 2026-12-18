@@ -289,6 +289,62 @@ fn isolated_standby(folder: &tempfile::TempDir) -> (Link, Link) {
 }
 
 #[gpui::test]
+fn live_devices_worker_rollout(cx: &mut TestAppContext) {
+    orbist_trace::skip!("Exercises coordinator rollout orders over in-memory transport");
+    let folder = tempfile::tempdir().expect("temporary home");
+    let served = Served::new(folder.path(), Programs::none());
+    let (home, remote, mut studio, _) = enroll(&served);
+    let (home, remote, mut studio) = served.seed(move |coordinator| {
+        coordinator
+            .require_worker_version("2.0.0")
+            .expect("require worker version");
+        run_exchange(
+            coordinator,
+            &home,
+            &mut studio,
+            &remote,
+            Timestamp(now_ms()),
+        );
+        (home, remote, studio)
+    });
+    let (shell, cx) = window(cx, &served);
+    press(cx, "enter");
+    show_settings(&shell, cx, SettingsTab::Devices);
+    assert!(seen(
+        cx,
+        "Waiting for workers · studio needs to confirm 2.0.0"
+    ));
+    served.seed(move |coordinator| {
+        let order = studio.take_control().expect("worker update order");
+        studio.report_control(order.id, Some("private failure detail".into()));
+        run_exchange(
+            coordinator,
+            &home,
+            &mut studio,
+            &remote,
+            Timestamp(now_ms()),
+        );
+    });
+    served.settle();
+    cx.run_until_parked();
+    let board = served.devices();
+    let worker = board
+        .devices
+        .iter()
+        .find(|d| d.name == "studio")
+        .expect("studio row");
+    assert_eq!(worker.status, "Version mismatch");
+    assert!(seen(
+        cx,
+        "Version mismatch on studio. Update to 2.0.0 manually to resume work."
+    ));
+    assert!(!seen(
+        cx,
+        "Waiting for workers · studio needs to confirm 2.0.0"
+    ));
+}
+
+#[gpui::test]
 fn live_devices_rows_and_control_actions_over_a_two_computer_fleet(cx: &mut TestAppContext) {
     let folder = tempfile::tempdir().expect("a temporary folder");
     let served = Served::new(folder.path(), Programs::none());
@@ -312,6 +368,11 @@ fn live_devices_rows_and_control_actions_over_a_two_computer_fleet(cx: &mut Test
         .expect("studio row");
     assert_eq!(studio_row.status, "Updating 0%");
     assert_eq!(studio_row.progress, Some(0));
+    let waiting = format!(
+        "Waiting for workers · studio needs to confirm {}",
+        env!("CARGO_PKG_VERSION")
+    );
+    assert!(seen(cx, &waiting));
 
     let (home_transport, studio_transport, mut studio) = served.seed(move |coordinator| {
         let mut studio = studio;
@@ -348,6 +409,9 @@ fn live_devices_rows_and_control_actions_over_a_two_computer_fleet(cx: &mut Test
         studio_row.status
     );
     assert_eq!(studio_row.progress, None);
+    served.settle();
+    cx.run_until_parked();
+    assert!(!seen(cx, &waiting));
 
     click(cx, "studio: More");
     click(cx, "studio: Restart Orbist");

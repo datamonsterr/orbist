@@ -932,6 +932,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     ["Connections", "secrets", "Secrets", "shield", "Keys and sign-ins, kept in the keyring and lent for one task.", [
       ["Data", [["Signed-in sites", "Claude · Codex", "Keyring"], ["Reads in 14 days", "Access history", "Export · Delete"], ["Move from another tool", "Copy one named secret", "Move"]]]]],
     ["Connections", "devices", "Devices", "devices", "Where your first mates live and which devices reach them.", null],
+    ["Records", "observe", "Observe", "pulse", "Health readings and diagnostic traces for this computer.", []],
     ["Records", "usage", "Usage", "pulse", "What the crew spent, by day, work and model.", [
       ["Work", [["All", "Global and projects", "<details><summary>Wrapped</summary>orbist · 55% · 12.7M tokens</details>"]]],
       ["Tokens per model", [["gpt-5.5-codex", "", "7.0M"], ["claude-sonnet-5-5", "", "5.7M"]]], ["Recent tasks", [["Fit routing on one row", "FM3K-112 · codex", "307k · $1.84 estimated"], ["Review", "Claude", "$0.25 reported"]]]]]
@@ -1006,7 +1007,14 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   ];
   let selectedComputer = 0;
   function renderScope(id) {
-    const scoped = id === "intelligence" && computers.length >= 2;
+    const controls = {
+      intelligence: [["Preset", "Balanced", "Background"], ["Cap", 1, 2], ...(selectedComputer ? [["Routing", "Automatic", "Explicit only"]] : [])],
+      projects: [["Tool prompts", "Inherit", "Ask before tools"]],
+      integrations: [["MCP", "Configured", "Disabled"]],
+      secrets: [["Credential reference", "Automatic", selectedComputer ? "system-codex" : "OpenRouter"]],
+      observe: [["Health readings in trace", "Normal", "Quiet"]]
+    };
+    const scoped = id in controls && computers.length >= 2;
     $("device-picker").hidden = $("device-banner").hidden = !scoped;
     if (!scoped) return;
     const target = computers[selectedComputer];
@@ -1015,11 +1023,14 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     $("device-target").onchange = event => { selectedComputer = Number(event.target.value); renderSettings(); };
     const pending = target.applied !== target.revision ? ` · Pending rev ${target.revision} · applies when ${target.name} reconnects` : "";
     $("device-banner").textContent = "Editing " + target.name + (target.offline ? " · Stale · last contact 15 min ago" : "") + pending;
-    for (const [key, first, second] of [["Preset", "Balanced", "Background"], ["Cap", 1, 2]]) {
+    if (id === "observe") $("device-banner").append(" · " + [6020, 12940, 3850][selectedComputer] + " MiB free");
+    if (id === "secrets") $("device-banner").append(selectedComputer ? " · system-codex available · system-claude and system-agy missing" : " · OpenRouter available · Grok and Kimi Code missing");
+    for (const [key, first, second] of controls[id]) {
+      target.values[key] ??= first;
       const edit = document.createElement("button");
       edit.className = "button";
       const desired = target.desired[key];
-      const source = desired && !target.offline ? "Device" : key === "Preset" ? "Machine policy" : selectedComputer ? "Worker capacity" : "Preset";
+      const source = desired && !target.offline ? "Device" : key === "Preset" ? "Machine policy" : key !== "Cap" ? "Default" : selectedComputer ? "Worker capacity" : "Preset";
       const limit = key === "Cap" ? " · limit " + ({Dedicated: 4, Balanced: 3, Background: 2})[target.values.Preset] : "";
       edit.textContent = key + ": " + target.values[key] + " · " + source + limit + (desired ? " · desired " + desired : "");
       edit.onclick = () => {
@@ -1047,7 +1058,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     $("devices-page").hidden = id !== "devices";
     if (!$("device-picker").hidden && selectedComputer !== 0) {
       const target = computers[selectedComputer];
-      $("settings-page").textContent = !target.offline ? "Codex · Sign in on " + target.name : "";
+      $("settings-page").textContent = id === "intelligence" && !target.offline ? "Codex · Sign in on " + target.name : "";
       return;
     }
     if (id === "models") {

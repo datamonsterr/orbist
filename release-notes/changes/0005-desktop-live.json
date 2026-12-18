@@ -20,8 +20,8 @@
       "id": "device-settings-picker",
       "kind": "feature",
       "area": "devices",
-      "title": "Set limits for each computer",
-      "body": "Pick a computer in Settings → Intelligence to set how many agents it runs at once and its Balanced or Background preset. Changes for an offline computer wait until it reconnects. Other settings pages are not per computer yet.",
+      "title": "Choose settings for each computer",
+      "body": "Pick a computer in Settings to manage its agent limits, preset, worker routing, MCP access, login references, project tool prompts and health diagnostics. Offline edits wait for that computer to reconnect. Panels stays local to this desktop.",
       "docsPages": []
     },
     {

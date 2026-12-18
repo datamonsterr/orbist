@@ -19,7 +19,7 @@
 
 #### Features
 
-- **Set limits for each computer** — Pick a computer in Settings → Intelligence to set how many agents it runs at once and its Balanced or Background preset. Changes for an offline computer wait until it reconnects. Other settings pages are not per computer yet.
+- **Choose settings for each computer** — Pick a computer in Settings to manage its agent limits, preset, worker routing, MCP access, login references, project tool prompts and health diagnostics. Offline edits wait for that computer to reconnect. Panels stays local to this desktop.
 - **Run heavy jobs without overloading a computer** — Start, follow and stop one heavy command from Settings → Devices. Orbist holds it while the processor is busy.
 - **Pair a worker with a one-time code** — Add a headless computer on your network with a one-time code or a terminal QR code.
 

@@ -1,7 +1,8 @@
 use crate::flows::{Enrollment, Observe, Profile, Scale, Workload, observe_available};
+use crate::locale::LOCALES;
 use crate::sources::{
-    APP_FONTS, AccountChange, Appearance, CODE_FONTS, DeviceAction, LANGUAGES, ModelSlot,
-    ProjectChange, READING_FONTS, RuleChoice, RuleDraft, STYLES, SettingsSources, System1Config,
+    APP_FONTS, AccountChange, Appearance, CODE_FONTS, DeviceAction, ModelSlot, ProjectChange,
+    READING_FONTS, RuleChoice, RuleDraft, STYLES, SettingsSources, System1Config,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, strum_macros::AsRefStr)]
@@ -525,14 +526,13 @@ fn look(intent: &Intent, sources: &dyn SettingsSources) -> Effect {
             appearance.style = (appearance.style + 1) % STYLES.len();
         }),
         Intent::NextLanguage => change(sources, |appearance| {
-            let next = LANGUAGES
+            let next = LOCALES
                 .iter()
-                .position(|name| *name == appearance.language)
-                .map_or(0, |at| (at + 1) % LANGUAGES.len());
-            LANGUAGES
+                .position(|(name, _)| *name == appearance.language)
+                .map_or(0, |at| (at + 1) % LOCALES.len());
+            LOCALES
                 .get(next)
-                .copied()
-                .unwrap_or("English")
+                .map_or("English", |&(name, _)| name)
                 .clone_into(&mut appearance.language);
             crate::locale::choose(&appearance.language);
         }),

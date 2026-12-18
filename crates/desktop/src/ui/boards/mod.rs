@@ -111,7 +111,8 @@ pub fn act(
     }
     let keyboard = matches!(
         &intent,
-        Intent::EditMcp(..)
+        Intent::NextLanguage
+            | Intent::EditMcp(..)
             | Intent::SaveMcp
             | Intent::RunMcp(..)
             | Intent::ConfirmMcp

@@ -462,6 +462,14 @@
    "title": "First launch — Optional sign-in",
    "page": "v1"
   },
+  "Set-CloudRecovery.dc.html": {
+   "x": 960,
+   "y": 2520,
+   "w": 880,
+   "h": 760,
+   "title": "Devices — Storage and recovery",
+   "page": "v1"
+  },
   "Set-PersonalCloud.dc.html": {
    "x": 960,
    "y": 0,
@@ -593,6 +601,7 @@
   "Brand.dc.html",
   "Stg-SignIn.dc.html",
   "Set-PersonalCloud.dc.html",
+  "Set-CloudRecovery.dc.html",
   "Crd-MachineSetup.dc.html",
   "Set-DeviceHealth.dc.html",
   "Set-Standby.dc.html",

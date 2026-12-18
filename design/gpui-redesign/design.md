@@ -1,7 +1,7 @@
 # Orbist on GPUI — redesign
 
 Use the [interactive Orbist reference](orbist.html) alongside the [product acceptance cases](../../docs/product.md). Open the HTML locally for a sample workspace. It uses simulated data.
-The first five canvas pages preserve all 42 imported boards. The sixth page adds six v1 studies with fictional data. When a board differs, follow the current interactions on this page. The product spec owns behavior and permission boundaries.
+The first five canvas pages preserve all 42 imported boards. The sixth page adds v1 studies with fictional data. When a board differs, follow the current interactions on this page. The product spec owns behavior and permission boundaries.
 
 - Canvas: https://claude.ai/artifact/E7kKEQiHCndFCCS3WwLz6z
 - Canvas source: `design/gpui-redesign/canvas/` (one `.dc.html` file per board, `canvas.json` lays them out)
@@ -135,6 +135,8 @@ The preview simulates both computers independently. Use `demo-home` as the sampl
 ### Personal cloud
 
 Keep this inside Settings → Devices. No web dashboard. The Personal cloud row shows the current primary and last confirmed sync. Open it for one choice of Local (default), Orbist Managed, Cloudflare or Docker. Local keeps work on the computer and makes no cloud recovery promise. For a remote primary show its destination and what will sync before enabling encrypted sync. Collect only missing configuration. Keep advanced overrides collapsed, showing what inherits the primary and how to reset an exception.
+
+[Storage and recovery](canvas/Set-CloudRecovery.dc.html) shows scoped vault setup, a paused move and its digest, cleanup after activation and service upgrade controls.
 
 The Managed example shows account totals next to their limits of 3 workspaces, 10 computers, 2 phones, 100 MB of encrypted storage and 1,000 monthly webhooks. Each workspace can contain many projects. At a limit, explain which resource is full and link to its list before starting another pairing or workspace.
 

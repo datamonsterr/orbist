@@ -315,3 +315,82 @@ fn cloudflare_worker_data_plane_uses_the_sync_token() -> Test {
     );
     Ok(())
 }
+
+#[test]
+fn sealed_store_round_trip_preserves_every_acknowledged_write() -> Test {
+    for kind in [
+        ProviderKind::OrbistManaged,
+        ProviderKind::Cloudflare,
+        ProviderKind::Docker,
+    ] {
+        let mut version = 0u64;
+        let mut record = Vec::new();
+        let (_server, base) = http(Box::new(move |request| {
+            assert_eq!(request.path, "/v1/workspaces/1/store");
+            assert_eq!(request.header("authorization"), Some("Bearer service"));
+            match request.method.as_str() {
+                "GET" if version == 0 => (204, vec![]),
+                "GET" => (200, record.clone()),
+                "PUT"
+                    if request.header("x-orbist-version") == Some(version.to_string().as_str()) =>
+                {
+                    assert!(!request.text().contains("receipts"));
+                    version += 1;
+                    record = version.to_be_bytes().to_vec();
+                    record.extend_from_slice(&request.body);
+                    (204, vec![])
+                }
+                _ => (409, vec![]),
+            }
+        }));
+        let dir = tempfile::tempdir()?;
+        let keys = vault(&[("token", "service"), ("store-key", &"ab".repeat(32))])?;
+        let id = Id::default();
+        let open = || -> Result<Store, Reason> {
+            let link = Box::new(Https::new(&base)?);
+            match kind {
+                ProviderKind::OrbistManaged => {
+                    OrbistManaged::connect(id, link, keys.clone(), "token").into_store(id)
+                }
+                ProviderKind::Cloudflare => {
+                    Cloudflare::connect(id, link, keys.clone(), "token").into_store(id)
+                }
+                ProviderKind::Docker => {
+                    let engine = DockerEngine::new(
+                        Box::new(UnixSocket(dir.path().join("unused"))),
+                        keys.clone(),
+                        DockerSpec {
+                            image: "orbist-store:1".into(),
+                            container: "app".into(),
+                            volume: "data".into(),
+                            host_port: 8787,
+                            token: "token".into(),
+                        },
+                        id,
+                    )?;
+                    Docker::connect(id, engine, link, keys.clone()).into_store(id)
+                }
+                ProviderKind::Local => Err(Reason::Invalid),
+            }
+        };
+        let local = Store::create(&dir.path().join("local"), Destination::default(), id)?;
+        local.write(1, id, b"before")?;
+        let target = open()?;
+        let plan = local.plan(&target, Id::new(2)?)?;
+        for _ in 0..5 {
+            local.advance(&target, &plan, &plan, &Access::default(), &mut Direct)?;
+        }
+        assert!(local.write(1, Id::new(3)?, b"stale").is_err());
+        let reopened = open()?;
+        assert_eq!(reopened.read(id)?, b"before");
+        reopened.write(2, Id::new(4)?, b"after")?;
+        let reverse = reopened.plan(&local, Id::new(5)?)?;
+        for _ in 0..5 {
+            reopened.advance(&local, &reverse, &reverse, &Access::default(), &mut Direct)?;
+        }
+        assert_eq!(local.read(id)?, b"before");
+        assert_eq!(local.read(Id::new(4)?)?, b"after");
+        assert!(reopened.write(2, Id::new(6)?, b"stale").is_err());
+    }
+    Ok(())
+}

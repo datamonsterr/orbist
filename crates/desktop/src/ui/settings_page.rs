@@ -274,10 +274,15 @@ fn control_of(row: &SettingsRow, cx: &mut Context<Shell>) -> Vec<AnyElement> {
                 theme::text()
             };
             let intent = button_intent(&row.label, action);
-            let mut btn = button(
-                gpui::SharedString::from(format!("button-{}", row.label)),
-                format!("{}: {action}", row.label),
-            )
+            let label = format!("{}: {action}", row.label);
+            let btn = if let Some(intent) = intent {
+                boards::act(label, intent, cx)
+            } else {
+                button(
+                    gpui::SharedString::from(format!("button-{}", row.label)),
+                    label,
+                )
+            }
             .h(px(30.0))
             .px(px(14.0))
             .rounded(px(10.0))
@@ -290,11 +295,6 @@ fn control_of(row: &SettingsRow, cx: &mut Context<Shell>) -> Vec<AnyElement> {
             .text_size(size_of(13.0))
             .text_color(color)
             .child(action.clone());
-            if let Some(intent) = intent {
-                btn = btn.on_click(cx.listener(move |shell, _, window, cx| {
-                    shell.run_setting(&intent, window, cx);
-                }));
-            }
             vec![btn.into_any_element()]
         }
     }
@@ -350,22 +350,6 @@ fn permissions(shell: &Shell, cx: &mut Context<Shell>) -> Vec<AnyElement> {
     orbist_trace::skip!("Draws the cached local policy and grant summaries");
     let view = shell.sources().permissions();
     let mut rows = Vec::new();
-    if let Some((source, count)) = view.managed {
-        let text = tr!(
-            "Set by your organization · {source} · {count} settings",
-            source = source,
-            count = count
-        );
-        rows.push(
-            control("organization", Role::Label, text.clone())
-                .flex()
-                .items_center()
-                .gap(px(10.0))
-                .child(icon("building", 15.0, theme::quiet()))
-                .child(text)
-                .into_any_element(),
-        );
-    }
     for grant in view.grants {
         let mut row = div()
             .flex()
@@ -747,13 +731,17 @@ fn header(shell: &Shell, cx: &mut Context<Shell>) -> TitleBar {
     )
 }
 
-#[allow(clippy::too_many_lines)]
-fn destructive_confirmation(
+fn confirmation_labels(
     prompt: &crate::pages::DestructivePrompt,
-    cx: &mut Context<Shell>,
-) -> AnyElement {
-    orbist_trace::skip!("Renders the inline destructive confirmation prompt");
-    let (title, lead, scope, confirm_label, confirm_intent) = match prompt {
+) -> (
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+    Intent,
+) {
+    orbist_trace::skip!("Read-only confirmation labels and corresponding intent");
+    match prompt {
         crate::pages::DestructivePrompt::Purge { .. } => (
             tr!("Purge task data?"),
             tr!("Removes saved task records on this computer. Your project folders are kept."),
@@ -786,7 +774,15 @@ fn destructive_confirmation(
             tr!("Confirm delete"),
             Intent::ConfirmReset,
         ),
-    };
+    }
+}
+
+fn destructive_confirmation(
+    prompt: &crate::pages::DestructivePrompt,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
+    orbist_trace::skip!("Renders the inline destructive confirmation prompt");
+    let (title, lead, scope, confirm_label, confirm_intent) = confirmation_labels(prompt);
     let scope_line = tr!("Scope: {scope}", scope = scope);
     let kept_line = tr!("Kept: your project folders");
     let mut panel = div()
@@ -841,7 +837,7 @@ fn destructive_confirmation(
                 .gap(px(8.0))
                 .pt(px(4.0))
                 .child(
-                    button("destructive-confirm", confirm_label)
+                    boards::act(confirm_label, confirm_intent, cx)
                         .h(px(30.0))
                         .px(px(14.0))
                         .rounded(px(10.0))
@@ -849,13 +845,10 @@ fn destructive_confirmation(
                         .border_color(theme::danger_edge())
                         .text_size(size_of(13.0))
                         .text_color(theme::lava())
-                        .child(confirm_label)
-                        .on_click(cx.listener(move |shell, _, window, cx| {
-                            shell.run_setting(&confirm_intent, window, cx);
-                        })),
+                        .child(confirm_label),
                 )
                 .child(
-                    button("destructive-cancel", tr!("Cancel"))
+                    boards::act(tr!("Cancel"), Intent::CancelDestructive, cx)
                         .h(px(30.0))
                         .px(px(14.0))
                         .rounded(px(10.0))
@@ -863,10 +856,7 @@ fn destructive_confirmation(
                         .border_color(theme::hairline_strong())
                         .text_size(size_of(13.0))
                         .text_color(theme::text())
-                        .child(tr!("Cancel"))
-                        .on_click(cx.listener(|shell, _, window, cx| {
-                            shell.run_setting(&Intent::CancelDestructive, window, cx);
-                        })),
+                        .child(tr!("Cancel")),
                 ),
         )
         .into_any_element()
@@ -949,53 +939,16 @@ fn live_start_over(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     if let Some(prompt) = &shell.pages.destructive {
         card = card.child(destructive_confirmation(prompt, cx));
     }
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(10.0))
-        .child(div().pl(px(4.0)).child(heading(tr!("Start over"))))
-        .child(card)
-        .into_any_element()
+    boards::section(tr!("Start over"), card)
 }
 
 fn general(shell: &Shell, cx: &mut Context<Shell>) -> Vec<AnyElement> {
     orbist_trace::skip!("Composes General settings from current preferences");
-    let mut rows = permissions(shell, cx);
+    let mut rows = super::general_page::sections(shell, &shell.sources().general(), cx);
+    rows.extend(permissions(shell, cx));
     rows.push(shell.dictation.settings(cx));
-    let sections = shell.workspace.general_settings().iter().map(|section| {
-        if section.name == "Version" {
-            return shell.update_settings(cx);
-        }
-        let mut card = div()
-            .rounded(px(12.0))
-            .border_1()
-            .border_color(theme::hairline())
-            .bg(theme::surface())
-            .children(
-                section
-                    .rows
-                    .iter()
-                    .enumerate()
-                    .map(|(index, row)| setting(row, index == 0, cx)),
-            );
-        if section.name == "Start over"
-            && let Some(prompt) = &shell.pages.destructive
-        {
-            card = card.child(destructive_confirmation(prompt, cx));
-        }
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(10.0))
-            .child(div().pl(px(4.0)).child(heading(&section.name)))
-            .child(card)
-            .into_any_element()
-    });
-    rows.extend(sections);
-    if shell.workspace.general_settings().is_empty() {
-        rows.push(shell.update_settings(cx));
-        rows.push(live_start_over(shell, cx));
-    }
+    rows.push(shell.update_settings(cx));
+    rows.push(live_start_over(shell, cx));
     rows
 }
 

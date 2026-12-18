@@ -245,6 +245,7 @@ pub enum Intent {
     Approve(usize, String),
     Watch(String, usize),
     PauseWatching,
+    General(crate::sources::GeneralChoice),
     PromptPurge,
     ConfirmPurge,
     PromptReset,
@@ -344,7 +345,8 @@ impl PageState {
         );
         matches!(
             self.tab,
-            SettingsTab::Intelligence
+            SettingsTab::General
+                | SettingsTab::Intelligence
                 | SettingsTab::Models
                 | SettingsTab::Usage
                 | SettingsTab::ProjectPage(_)
@@ -896,6 +898,7 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         | Intent::Update(_)
         | Intent::SaveSecret
         | Intent::SaveSearchService
+        | Intent::General(_)
         | Intent::PromptPurge
         | Intent::ConfirmPurge
         | Intent::PromptReset

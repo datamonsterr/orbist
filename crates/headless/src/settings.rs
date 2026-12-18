@@ -810,6 +810,9 @@ fn work_request(home: &mut Coordinator, data: &Path, request: LocalRequest) -> L
                 Err("confirm retention before removing expired tasks".to_owned())
             });
         }
+        LocalRequest::SetCopyRetention { days } => {
+            return output(crate::copies::set_retention(home, data, days));
+        }
         LocalRequest::ExportHistory => {
             return output(
                 desktop::export_history(home)
@@ -1176,6 +1179,7 @@ pub(crate) fn answer(
             | LocalRequest::CloseTask { .. }
             | LocalRequest::RetainTasks { .. }
             | LocalRequest::ExportHistory
+            | LocalRequest::SetCopyRetention { .. }
     ) {
         return work_request(home, data, request);
     }

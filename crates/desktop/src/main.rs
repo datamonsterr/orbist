@@ -89,6 +89,7 @@ Run the printed orbist worker --join <code> on the worker or scan the terminal Q
 Codes expire in 10 minutes and work once. Use --join - or --join-file PATH for tokens.";
 
 fn run_window(home: Rc<Home>) {
+    home.sync_retention();
     gpui_platform::application().with_assets(Assets).run(|cx| {
         if let Err(error) = load_fonts(cx) {
             orbist_trace::event!("desktop.fonts_failed", "error": format!("{error:#}"));

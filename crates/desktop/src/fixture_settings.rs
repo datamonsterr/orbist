@@ -9,13 +9,13 @@ use crate::flows::{
 use crate::sources::{
     Account, AccountChange, Action, Amount, Appearance, AppearanceSource, AutomationSource,
     BackgroundService, Call, CostKind, Day, Device, DeviceAction, DeviceBoard, DeviceSource,
-    HeavySummary, Identity, Integration, IntegrationSource, IntelligenceBoard, IntelligenceSource,
-    Level, Mate, ModelBoard, ModelSlot, ModelSource, ModelSpend, ObserveSource, PanelEntry,
-    PanelSource, PhoneInvite, Process, ProjectChange, ProjectSettings, ProjectSource, REASONING,
-    Rule, RuleChoice, RuleDraft, Runbook, RunbookSource, Secret, SecretBoard, SecretSource, Server,
-    Shortage, SignIn, Standby, System1Config, System1Snapshot, System1Usage, TailscaleState,
-    TaskRoute, TaskSpend, Tone, Trace, Turn, UsageBoard, UsageSource, WorkShare, cycle_panel,
-    default_panels, move_panel,
+    GeneralChoice, GeneralToggle, GeneralView, HeavySummary, Identity, Integration,
+    IntegrationSource, IntelligenceBoard, IntelligenceSource, Level, Mate, ModelBoard, ModelSlot,
+    ModelSource, ModelSpend, ObserveSource, PanelEntry, PanelSource, PhoneInvite, Process,
+    ProjectChange, ProjectSettings, ProjectSource, REASONING, Rule, RuleChoice, RuleDraft, Runbook,
+    RunbookSource, Secret, SecretBoard, SecretSource, Server, Shortage, SignIn, Standby,
+    System1Config, System1Snapshot, System1Usage, TailscaleState, TaskRoute, TaskSpend, Tone,
+    Trace, Turn, UsageBoard, UsageSource, WorkShare, cycle_panel, default_panels, move_panel,
 };
 
 pub struct FixtureSettings {
@@ -23,6 +23,7 @@ pub struct FixtureSettings {
     pub(crate) cloud: RefCell<orbist_protocol::cloud::CloudView>,
     pub(crate) managed_usage: RefCell<Vec<orbist_protocol::cloud::Usage>>,
     pub(crate) reference: bool,
+    general: RefCell<GeneralView>,
     appearance: RefCell<Appearance>,
     voice: RefCell<Voice>,
     projects: RefCell<Vec<ProjectSettings>>,
@@ -471,17 +472,36 @@ fn fleet_view() -> fleet::View {
     }
 }
 
+fn preview_general() -> GeneralView {
+    orbist_trace::skip!("Preview defaults only");
+    GeneralView {
+        start_at_login: GeneralToggle {
+            on: false,
+            unsupported: None,
+        },
+        notify: GeneralToggle {
+            on: true,
+            unsupported: None,
+        },
+        show_in_dock: GeneralToggle {
+            on: false,
+            unsupported: Some(tr!("Mac only").to_owned()),
+        },
+        keep_files: true,
+        keep_days: 0,
+    }
+}
+
 impl Default for FixtureSettings {
     fn default() -> Self {
-        orbist_trace::skip!(
-            "<FixtureSettings as Default>::default only builds view elements from current state and changes nothing"
-        );
+        orbist_trace::skip!("Fixture defaults only");
         let secret = |name: &str, use_note: &str, protected| Secret {
             name: name.to_owned(),
             use_note: use_note.to_owned(),
             protected,
         };
         Self {
+            general: RefCell::new(preview_general()),
             appearance: RefCell::new(Appearance {
                 theme: 0,
                 language: "English".to_owned(),
@@ -1988,6 +2008,25 @@ fn traces() -> Vec<Trace> {
         all.push(trace(key, provider, model, duration, Vec::new()));
     }
     all
+}
+
+impl crate::sources::GeneralSource for FixtureSettings {
+    fn general(&self) -> GeneralView {
+        orbist_trace::skip!("Read only the preview preferences");
+        self.general.borrow().clone()
+    }
+    fn set_general(&self, choice: GeneralChoice) -> Result<(), String> {
+        orbist_trace::skip!("Preview changes stay in memory");
+        let mut view = self.general.borrow_mut();
+        match choice {
+            GeneralChoice::StartAtLogin(on) => view.start_at_login.on = on,
+            GeneralChoice::Notify(on) => view.notify.on = on,
+            GeneralChoice::ShowInDock(_) => return Err(tr!("Mac only").to_owned()),
+            GeneralChoice::KeepFiles(on) => view.keep_files = on,
+            GeneralChoice::KeepDays(days) => view.keep_days = days,
+        }
+        Ok(())
+    }
 }
 
 impl ObserveSource for FixtureSettings {

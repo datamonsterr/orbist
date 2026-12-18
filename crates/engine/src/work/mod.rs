@@ -27,6 +27,7 @@ mod resources;
 mod retention;
 mod spec;
 mod spent;
+mod sweep;
 mod system;
 mod tools;
 mod turns;
@@ -138,13 +139,16 @@ pub use resources::{
     home_instructions, knowledge_used, note_knowledge_used, recall_entries, remove_entry,
     resolve_skills, save_entry, skill_bank,
 };
-pub use retention::{close_task, history_export, pin_task, retain_tasks};
+pub use retention::{
+    close_task, finished_at, history_export, is_pinned, mark_delivered, pin_task, retain_tasks,
+};
 pub use spec::{
     Layout, Published, SpecError, layout, maintenance, private_instructions, project_layout,
     publish_project_outcome, publish_spec, record_outcome, replace_spec, save_instructions,
     set_maintenance, set_spec_location, shared_instructions, spec_digest, spec_location,
 };
 pub use spent::{SpentError, answer_spent, hold_spent, spent_decisions};
+pub use sweep::{Kept, Swept, sweep_copies};
 pub use system::{Busy, Limits, admit};
 pub use tools::{
     CommandLimits, CommandRecord, LocalShell, Observer, Ran, Shell, Stop, ToolError,

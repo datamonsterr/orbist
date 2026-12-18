@@ -163,6 +163,7 @@ fn display_name(panel: &PanelEntry) -> &str {
 }
 
 fn pill(panel: &PanelEntry, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Read-only rendering of one panel choice");
     let state = panel.visibility;
     let (text, edge, cue, tint) = match state {
         Visibility::Shown => (theme::text(), theme::accent(), Cue::Solid, theme::accent()),

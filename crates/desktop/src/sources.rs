@@ -1177,8 +1177,48 @@ pub trait ObserveSource {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GeneralToggle {
+    pub on: bool,
+    pub unsupported: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GeneralView {
+    pub start_at_login: GeneralToggle,
+    pub notify: GeneralToggle,
+    pub show_in_dock: GeneralToggle,
+    pub keep_files: bool,
+    pub keep_days: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GeneralChoice {
+    StartAtLogin(bool),
+    Notify(bool),
+    ShowInDock(bool),
+    KeepFiles(bool),
+    KeepDays(u32),
+}
+
+pub const KEEP_DAYS: [u32; 4] = [1, 7, 30, 0];
+
+pub trait GeneralSource {
+    fn installed_desktop(&self) -> bool {
+        orbist_trace::skip!("A preview cannot remove the installed desktop");
+        false
+    }
+    fn dictation_folder(&self) -> Option<std::path::PathBuf> {
+        orbist_trace::skip!("Fixture has no device vault");
+        None
+    }
+    fn general(&self) -> GeneralView;
+    fn set_general(&self, choice: GeneralChoice) -> Result<(), String>;
+}
+
 pub trait SettingsSources:
     AppearanceSource
+    + GeneralSource
     + ProjectSource
     + DeviceSource
     + ModelSource
@@ -1195,6 +1235,7 @@ pub trait SettingsSources:
 
 impl<T> SettingsSources for T where
     T: AppearanceSource
+        + GeneralSource
         + ProjectSource
         + DeviceSource
         + ModelSource

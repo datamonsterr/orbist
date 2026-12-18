@@ -543,6 +543,7 @@ fn allowed_workspace_request(role: Role, request: &LocalRequest) -> bool {
         | LocalRequest::CloseTask { .. }
         | LocalRequest::RetainTasks { .. }
         | LocalRequest::ExportHistory
+        | LocalRequest::SetCopyRetention { .. }
         | LocalRequest::ExportData { .. }
         | LocalRequest::PreviewRetain { .. }
         | LocalRequest::ConfirmRetain { .. }
@@ -3544,6 +3545,7 @@ fn remote_roles_cannot_use_local_task_controls_or_read_lessons_and_command_recor
             confirmed: true,
         },
         LocalRequest::ExportHistory,
+        LocalRequest::SetCopyRetention { days: Some(1) },
         LocalRequest::Shutdown,
     ];
     for role in [

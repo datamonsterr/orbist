@@ -10,6 +10,7 @@ mod draw;
 mod figures;
 mod first_run;
 mod forms;
+mod general_page;
 mod provider;
 mod search_panel;
 mod settings_figures;
@@ -826,12 +827,7 @@ impl Shell {
     #[must_use]
     pub fn notify_enabled(&self) -> bool {
         orbist_trace::skip!("Read-only check of the user's notification preference");
-        self.workspace
-            .general_settings()
-            .iter()
-            .flat_map(|section| &section.rows)
-            .find(|row| row.label == "Notify me when my first mate needs me")
-            .is_none_or(|row| matches!(row.control, crate::settings::Control::Switch(true)))
+        self.sources().general().notify.on
     }
 
     #[must_use]
@@ -1859,6 +1855,13 @@ impl Shell {
                 cx.notify();
                 true
             }
+            Intent::General(choice) => {
+                if let Err(error) = self.workspace.sources().set_general(*choice) {
+                    self.set_notice(Some(error), cx);
+                }
+                cx.notify();
+                true
+            }
             Intent::PromptPurge => {
                 let preview = self.workspace.preview_retain("attempts", u64::MAX).ok();
                 self.pages.destructive = Some(crate::pages::DestructivePrompt::Purge { preview });
@@ -1889,6 +1892,11 @@ impl Shell {
                 if self.pages.destructive
                     == Some(crate::pages::DestructivePrompt::Removal(*uninstall))
                 {
+                    if !self.sources().installed_desktop() {
+                        self.pages.destructive = None;
+                        cx.notify();
+                        return true;
+                    }
                     match settings_page::remove_after_exit(*uninstall) {
                         Ok(()) => cx.quit(),
                         Err(error) => self.set_notice(Some(error.to_string()), cx),

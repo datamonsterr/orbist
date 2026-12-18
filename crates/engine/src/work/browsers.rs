@@ -29,7 +29,7 @@ pub trait Browser {
 pub struct BrowserState {
     pub cookies: BTreeSet<String>,
     pub frames: Vec<(String, String)>,
-    granted: BTreeSet<String>,
+    pub granted: BTreeSet<String>,
     pending: BTreeSet<String>,
 }
 
@@ -177,7 +177,8 @@ pub fn browse(
 ) -> Result<(), BrowserError> {
     let mut state = browser_state(home, task)?;
     let page = browser.load(task, site);
-    if page.needs_sign_in && !state.cookies.contains(site) {
+    orbist_trace::skip!("Pages may contain private data");
+    if page.needs_sign_in {
         if !state.granted.contains(site) {
             return Err(BrowserError::SignIn);
         }
@@ -207,6 +208,10 @@ pub fn complete_sign_in(
         let masked = scrubber.text(&frame);
         masked.value().as_str().unwrap_or_default().to_owned()
     })?;
+    orbist_trace::skip!("Browser sign-in output must stay private");
+    if shown.is_empty() {
+        return Err(BrowserError::SignIn);
+    }
     state.frames.push((site.to_owned(), shown));
     state.cookies.insert(site.to_owned());
     store(home, task, &state)

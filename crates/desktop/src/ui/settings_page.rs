@@ -60,18 +60,20 @@ const PLAIN_TABS: [(&str, SettingsTab); 13] = [
     ("Observe", SettingsTab::Observe),
 ];
 
-#[cfg(debug_assertions)]
+#[cfg(any(debug_assertions, feature = "alpha"))]
 fn developer_group(
     shell: &Shell,
 ) -> Option<(&'static str, &'static [(&'static str, &'static str)])> {
+    orbist_trace::skip!("Pure settings tab visibility check for developer builds");
     crate::pages::observe_shown(shell.sources()).then(|| {
         let tabs: &'static [(&str, &str)] = &[("Observe", "flask")];
         ("Developer", tabs)
     })
 }
 
-#[cfg(not(debug_assertions))]
+#[cfg(not(any(debug_assertions, feature = "alpha")))]
 fn developer_group(_: &Shell) -> Option<(&'static str, &'static [(&'static str, &'static str)])> {
+    orbist_trace::skip!("Developer group is excluded from normal release builds");
     None
 }
 
@@ -191,6 +193,21 @@ fn switch(label: &str, on: bool) -> AnyElement {
     .into_any_element()
 }
 
+fn button_intent(label: &str, action: &str) -> Option<Intent> {
+    orbist_trace::skip!("Pure settings button mapping; run_setting traces the selected intent");
+    if label == "Purge task data" || label == tr!("Purge task data") {
+        Some(Intent::PromptPurge)
+    } else if label == "Delete all local data" || label == tr!("Delete all local data") {
+        Some(Intent::PromptReset)
+    } else if action == tr!("Reset Orbist…") {
+        Some(Intent::PromptRemoval(false))
+    } else if action == tr!("Uninstall Orbist…") {
+        Some(Intent::PromptRemoval(true))
+    } else {
+        None
+    }
+}
+
 fn control_of(row: &SettingsRow, cx: &mut Context<Shell>) -> Vec<AnyElement> {
     orbist_trace::skip!("Renders a settings row control; click handlers dispatch traced intents");
     let text = |value: &str| mono(value.to_owned(), 12.0).text_color(theme::muted());
@@ -256,15 +273,7 @@ fn control_of(row: &SettingsRow, cx: &mut Context<Shell>) -> Vec<AnyElement> {
             } else {
                 theme::text()
             };
-            let intent = if row.label == "Purge task data" || row.label == tr!("Purge task data") {
-                Some(Intent::PromptPurge)
-            } else if row.label == "Delete all local data"
-                || row.label == tr!("Delete all local data")
-            {
-                Some(Intent::PromptReset)
-            } else {
-                None
-            };
+            let intent = button_intent(&row.label, action);
             let mut btn = button(
                 gpui::SharedString::from(format!("button-{}", row.label)),
                 format!("{}: {action}", row.label),
@@ -748,6 +757,22 @@ fn destructive_confirmation(
             tr!("Confirm purge"),
             Intent::ConfirmPurge,
         ),
+        crate::pages::DestructivePrompt::Removal(false) => (
+            tr!("Reset Orbist?"),
+            tr!("Orbist will quit. Projects, checkouts and provider logins are kept."),
+            tr!("Local data, settings, traces, leases, Orbist credentials and autostart"),
+            tr!("Confirm reset"),
+            Intent::ConfirmRemoval(false),
+        ),
+        crate::pages::DestructivePrompt::Removal(true) => (
+            tr!("Uninstall Orbist?"),
+            tr!("Orbist will quit. Projects, checkouts and provider logins are kept."),
+            tr!(
+                "Local data, settings, traces, leases, Orbist credentials, autostart, app, launcher and icons. Remove managed packages separately."
+            ),
+            tr!("Confirm uninstall"),
+            Intent::ConfirmRemoval(true),
+        ),
         crate::pages::DestructivePrompt::Reset => (
             tr!("Delete all local data?"),
             tr!(
@@ -843,6 +868,26 @@ fn destructive_confirmation(
         .into_any_element()
 }
 
+#[allow(clippy::zombie_processes)]
+pub(super) fn remove_after_exit(uninstall: bool) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::process::{ChildStdin, Command, Stdio};
+    static CONFIRMATION: std::sync::OnceLock<ChildStdin> = std::sync::OnceLock::new();
+    orbist_trace::event!("desktop.removal_confirmed", "uninstall": uninstall);
+    let mut child = Command::new(std::env::current_exe()?)
+        .arg(if uninstall { "uninstall" } else { "clean" })
+        .stdin(Stdio::piped())
+        .spawn()?;
+    let mut input = child
+        .stdin
+        .take()
+        .ok_or_else(|| std::io::Error::other(tr!("Missing confirmation pipe")))?;
+    input.write_all(b"yes")?;
+    CONFIRMATION
+        .set(input)
+        .map_err(|_| std::io::Error::other(tr!("Already quitting")))
+}
+
 fn live_start_over(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     orbist_trace::skip!("Composes the live Start over section with destructive confirmation rows");
     let rows = [
@@ -863,6 +908,26 @@ fn live_start_over(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
             keycap: None,
             control: Control::Button {
                 action: tr!("Delete").to_owned(),
+                danger: true,
+            },
+        },
+        SettingsRow {
+            icon: "trash",
+            label: tr!("Reset this computer").to_owned(),
+            hint: None,
+            keycap: None,
+            control: Control::Button {
+                action: tr!("Reset Orbist…").to_owned(),
+                danger: true,
+            },
+        },
+        SettingsRow {
+            icon: "trash",
+            label: tr!("Remove the app").to_owned(),
+            hint: None,
+            keycap: None,
+            control: Control::Button {
+                action: tr!("Uninstall Orbist…").to_owned(),
                 danger: true,
             },
         },

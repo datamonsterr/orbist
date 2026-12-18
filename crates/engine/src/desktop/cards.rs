@@ -1,19 +1,30 @@
 use orbist_domain::tasks::TaskId;
 use orbist_fleet::{Coordinator, ReplicaError};
-use orbist_protocol::{CardKind, CardView};
+use orbist_protocol::{CardKind, CardView, PinnedNoteView};
 
 use super::{Journal, Run, RunState};
 use crate::{
     execution::{self, AgentError, Consent, Upgrade},
-    work,
+    journal, work,
 };
 
 fn recovery_cards(
     home: &mut Coordinator,
     task: &TaskId,
+    run: Option<&Run>,
     add: &mut impl FnMut(CardKind, &str, String),
 ) -> Result<(), ReplicaError> {
     orbist_trace::skip!("Read-only projection of held operations and restore results");
+    if let Some(reason) = run
+        .filter(|r| r.state == RunState::Working && r.detail.starts_with("Approaching run limit"))
+        .map(|r| r.detail.clone())
+        .or(crate::journal::get(
+            home,
+            &format!("limit-notice/{}", task.0),
+        )?)
+    {
+        add(CardKind::Attention, "run-limit", reason);
+    }
     if let Some(result) = super::restore::notice(home, &task.0)? {
         match result {
             super::restore::Restore::CheckoutBusy { at, runs } => add(
@@ -45,6 +56,39 @@ fn recovery_cards(
     Ok(())
 }
 
+const PINNED_NOTES: &str = "desktop/pinned_note/";
+
+pub fn pinned_notes(home: &Coordinator) -> Result<Vec<PinnedNoteView>, ReplicaError> {
+    orbist_trace::skip!("Read-only listing of pinned output notes on refresh");
+    journal::list(home, PINNED_NOTES)
+}
+
+pub fn pin_note(home: &mut Coordinator, note: &PinnedNoteView) -> Result<(), ReplicaError> {
+    orbist_trace::event!("note.pinned", "id": note.id, "task": note.task);
+    let mut note = note.clone();
+    if note.pr.is_none() {
+        note.pr = execution::forge::live::release(home, &TaskId(note.task.clone()))?
+            .map(|release| release.pr)
+            .filter(|pr| !pr.is_empty());
+    }
+    if note.files.is_empty()
+        && let Some(run) = super::host::run_of(home, &note.task)?
+        && let Some(checkpoint) = super::checkpoints::latest(home, &run)?
+        && checkpoint.base.is_some()
+    {
+        note.files.extend(checkpoint.files.into_keys());
+        note.files.extend(checkpoint.deleted);
+    }
+    let change = journal::put(format!("{PINNED_NOTES}{}", note.id), &note)?;
+    super::records::commit(home, &[change])
+}
+
+pub fn unpin_note(home: &mut Coordinator, id: &str) -> Result<(), ReplicaError> {
+    orbist_trace::event!("note.unpinned", "id": id);
+    let change = journal::delete(format!("{PINNED_NOTES}{id}"));
+    super::records::commit(home, &[change])
+}
+
 pub fn task_cards(
     home: &mut Coordinator,
     task: &TaskId,
@@ -61,10 +105,12 @@ pub fn task_cards(
             kind,
             update: lead.clone(),
             lead,
+            risk: None,
+            command: None,
         });
     };
 
-    recovery_cards(home, task, &mut add)?;
+    recovery_cards(home, task, run, &mut add)?;
     let journal = Journal(home);
     let reason = execution::held_reason(&journal, &task.0)?;
     if reason.as_deref() == Some("spent") {
@@ -123,6 +169,9 @@ pub fn task_cards(
             add(CardKind::Attention, "exhausted", run.detail.clone());
         }
     }
+    if let Some(reason) = work::command_record(home, task)?.notice {
+        add(CardKind::Attention, "command-limit", reason);
+    }
     if let Ok(head) = work::mergeable(home, task) {
         add(CardKind::Merge, "merge", format!("Ready to merge {head}"));
     }
@@ -161,5 +210,7 @@ pub fn upgrade_card(upgrade: &Upgrade) -> CardView {
             .chain(std::iter::once(upgrade.notes_url.clone()))
             .collect::<Vec<_>>()
             .join("\n"),
+        risk: None,
+        command: None,
     }
 }

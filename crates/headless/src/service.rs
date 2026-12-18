@@ -31,6 +31,7 @@ use crate::{
     view::{self, EARLIER_PRINCIPAL, PRINCIPAL},
 };
 
+mod browser;
 pub mod cloud;
 mod delivery;
 mod steering;
@@ -47,6 +48,7 @@ type QuotaResult = (
 pub(crate) enum Report {
     Authorize(String, Sender<Result<(), orbist_protocol::Refusal>>),
     Session(String, String),
+    Observation(String, execution::limits::Observation),
     Ask(String, Ask, Sender<bool>),
     Done(
         String,
@@ -67,10 +69,18 @@ impl Report {
             Self::Authorize(task, _) | Self::Ask(task, ..) | Self::Done(task, ..) => {
                 home.check_caller(task)
             }
-            Self::Session(..) | Self::SignIn | Self::Quota(..) => Ok(()),
+            Self::Observation(..) | Self::Session(..) | Self::SignIn | Self::Quota(..) => Ok(()),
             #[cfg(target_os = "linux")]
             Self::BeforeSleep(_) => Ok(()),
         }
+    }
+}
+
+fn authorize_launch(home: &mut Coordinator, task: &str) -> Result<(), Refusal> {
+    orbist_trace::skip!("Recheck current limits at the driver spawn boundary");
+    match desktop::machine::blocked(home, task) {
+        Ok(None) => Ok(()),
+        _ => Err(Refusal::Revoked),
     }
 }
 
@@ -80,6 +90,12 @@ struct Reporter {
 }
 
 impl Client for Reporter {
+    fn observer(&self) -> Box<dyn Fn(execution::limits::Observation) + Send> {
+        orbist_trace::skip!("Forward live driver telemetry to the coordinator");
+        let reports = self.reports.clone();
+        let task = self.task.clone();
+        Box::new(move |event| drop(reports.send(Report::Observation(task.clone(), event))))
+    }
     fn started(&self, session: &str) {
         drop(
             self.reports
@@ -136,8 +152,71 @@ pub(crate) struct Service {
     quota_refreshing: bool,
     recovery: view::Recovery,
     cloud: cloud::Runtime,
+    browsers: browser::Sessions,
     sign_ins: crate::account_sign_in::SignIns,
     forges: crate::account_sign_in::forge::Forges,
+    developer: bool,
+    freeze: Option<orbist_engine::diagnostics::FreezeRecorder>,
+}
+
+fn developer_build() -> bool {
+    orbist_trace::skip!("Pure compile-time check for development and alpha builds");
+    cfg!(any(debug_assertions, feature = "alpha"))
+        || env!("CARGO_PKG_VERSION").contains("-nightly")
+        || env!("CARGO_PKG_VERSION").contains("-alpha")
+}
+
+fn now_millis() -> u64 {
+    orbist_trace::skip!("Pure wall-clock millisecond read for freeze heartbeat");
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| {
+            u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
+        })
+}
+
+fn export_corpus(home: &mut Coordinator, path: &Path) -> Result<usize, String> {
+    if path.as_os_str().is_empty() {
+        return Err("corpus export path cannot be empty".to_owned());
+    }
+    let traces = desktop::traces(home).map_err(|error| error.to_string())?;
+    let mut events = Vec::new();
+    let base_at = home.now().0;
+    for (index, trace) in traces.into_iter().enumerate() {
+        let id = u64::try_from(index + 1).unwrap_or(u64::MAX);
+        events.push(orbist_store::DiagnosticEvent {
+            version: 1,
+            kind: orbist_store::EventKind::Dispatch,
+            id,
+            at: base_at.saturating_add(id),
+        });
+        let turns = desktop::turns(home, &trace.task.id.0).map_err(|error| error.to_string())?;
+        let has_error = turns
+            .iter()
+            .any(|turn| turn.calls.iter().any(|call| call.failed));
+        if has_error {
+            events.push(orbist_store::DiagnosticEvent {
+                version: 1,
+                kind: orbist_store::EventKind::Error,
+                id,
+                at: base_at.saturating_add(id).saturating_add(1),
+            });
+        } else if trace.finished {
+            events.push(orbist_store::DiagnosticEvent {
+                version: 1,
+                kind: orbist_store::EventKind::Supervision,
+                id,
+                at: base_at.saturating_add(id).saturating_add(1),
+            });
+        }
+    }
+    let count = events.len();
+    let input = serde_json::to_value(&events).map_err(|error| error.to_string())?;
+    orbist_store::Corpus::stage(path, &input, 1)
+        .and_then(orbist_store::Corpus::publish)
+        .map_err(|error| error.to_string())?;
+    orbist_trace::event!("diagnostics.corpus_exported", "events": count);
+    Ok(count)
 }
 
 fn refused(reason: &impl ToString) -> LocalReply {
@@ -228,9 +307,13 @@ impl Service {
             quota_refreshing: false,
             recovery,
             cloud,
+            browsers: browser::Sessions::default(),
             sign_ins,
             forges: crate::account_sign_in::forge::Forges::default(),
+            developer: developer_build(),
+            freeze: None,
         };
+        service.recheck_phone_diagnostics(home);
         Ok((service, received))
     }
 
@@ -246,12 +329,57 @@ impl Service {
         self.desktops.is_some()
     }
 
-    pub(crate) fn open_door(&mut self, door: Door) {
+    pub(crate) fn network_mode(&self) -> orbist_cloud::NetworkMode {
+        orbist_trace::skip!("Pure read of the current NetworkMode");
+        self.cloud.network_gate.mode()
+    }
+
+    pub(crate) fn network_gate(&self) -> cloud::NetworkGate {
+        orbist_trace::skip!("Clones the shared watch handle for NetworkMode listeners");
+        self.cloud.network_gate.clone()
+    }
+
+    fn sync_network_door(&mut self) {
+        let allows = self.cloud.network_gate.allows_network();
+        if let Some(door) = &mut self.door {
+            door.sync_network(allows);
+        } else {
+            orbist_trace::skip!("Phone discovery door is not open on this service");
+        }
+    }
+
+    pub(crate) fn open_door(&mut self, mut door: Door) {
+        orbist_trace::event!(
+            "service.open_door",
+            "allows_network": self.cloud.network_gate.allows_network()
+        );
+        door.sync_network(self.cloud.network_gate.allows_network());
         self.door = Some(door);
     }
 
     pub(crate) fn directory(&self) -> &Path {
         &self.data
+    }
+
+    fn recheck_phone_diagnostics(&self, home: &mut Coordinator) {
+        orbist_trace::skip!(
+            "Delegates to phone::diagnostics::flush which traces refusals and deliveries"
+        );
+        if self.may_publish(home)
+            && let Ok(scrubber) = execution::Scrubber::new(std::iter::empty())
+        {
+            let settings = execution::disclosure::UsageLog::settings(&self.data);
+            let mut sink = execution::disclosure::UsageLog(self.data.clone());
+            if let Err(error) = phone::diagnostics::flush(home, &settings, &scrubber, &mut sink) {
+                eprintln!("Cannot flush phone diagnostics: {error}");
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_developer(&mut self, enabled: bool) {
+        orbist_trace::skip!("Test-only toggle to exercise normal vs development/alpha gating");
+        self.developer = enabled;
     }
 
     pub(crate) fn may_publish(&self, home: &Coordinator) -> bool {
@@ -295,6 +423,9 @@ impl Service {
 
     pub(crate) fn advance(&mut self, home: &mut Coordinator) {
         orbist_trace::skip!("Service loop delegates to traced delivery and run transitions");
+        if let Some(freeze) = &mut self.freeze {
+            freeze.heartbeat(now_millis());
+        }
         for (task, stop) in &self.stops {
             if !stop.load(Ordering::SeqCst) && home.check_caller(task) == Err(Refusal::Revoked) {
                 stop.store(true, Ordering::SeqCst);
@@ -375,6 +506,8 @@ impl Service {
             orbist_trace::event!("delivery.storage_error");
         }
         self.poll_quota(home);
+        self.sync_network_door();
+        self.recheck_phone_diagnostics(home);
         self.refresh(home);
     }
 
@@ -483,6 +616,23 @@ impl Service {
         }
     }
 
+    fn take_quota(&mut self, home: &mut Coordinator, started: Instant, results: Vec<QuotaResult>) {
+        orbist_trace::skip!("Applies a finished quota poll recorded by its own events");
+        self.quota_refreshing = false;
+        if self.quota_polled == Some(started) {
+            let connected = quota_targets(home);
+            let current = results
+                .into_iter()
+                .filter(|(harness, id, _)| {
+                    connected
+                        .iter()
+                        .any(|(known, name)| known == harness && id == name)
+                })
+                .collect();
+            apply_quota_results(home, current, view::millis());
+        }
+    }
+
     fn defer_fenced_report(&mut self, report: Report) {
         orbist_trace::event!("service.report_fenced");
         match report {
@@ -507,8 +657,9 @@ impl Service {
             return;
         }
         let recorded = match report {
-            Report::Authorize(_, answer) => {
-                answer.send(authority).ok();
+            Report::Authorize(task, answer) => {
+                let result = authority.and_then(|()| authorize_launch(home, &task));
+                answer.send(result).ok();
                 return;
             }
             #[cfg(target_os = "linux")]
@@ -520,21 +671,10 @@ impl Service {
             }
             Report::SignIn => return,
             Report::Quota(started, results) => {
-                self.quota_refreshing = false;
-                if self.quota_polled == Some(started) {
-                    let connected = quota_targets(home);
-                    let current = results
-                        .into_iter()
-                        .filter(|(harness, id, _)| {
-                            connected
-                                .iter()
-                                .any(|(known, name)| known == harness && id == name)
-                        })
-                        .collect();
-                    apply_quota_results(home, current, view::millis());
-                }
+                self.take_quota(home, started, results);
                 Ok(())
             }
+            Report::Observation(task, event) => desktop::observation(home, &task, &event),
             Report::Session(task, session) => {
                 self.recovery.invalidate_active();
                 desktop::note_session(home, &task, &session)
@@ -601,6 +741,31 @@ impl Service {
         self.handle_as(home, request, reply, &cloud::Caller::owner());
     }
 
+    fn handle_cloud(
+        &mut self,
+        home: &mut Coordinator,
+        request: &LocalRequest,
+        caller: &cloud::Caller,
+    ) -> LocalReply {
+        orbist_trace::skip!("Cloud requests are traced by the cloud runtime that answers them");
+        self.batch.begin();
+        let mut answered = self.cloud.handle(home, request, &self.data, caller);
+        let writes = self.batch.take();
+        if !matches!(answered, LocalReply::Refused { .. })
+            && !writes.is_empty()
+            && home.commit_with(None, &writes).is_err()
+        {
+            answered = refused(&"Cannot save cloud settings. Retry this operation");
+        }
+        if !matches!(answered, LocalReply::Refused { .. })
+            && matches!(request, LocalRequest::Keyed { .. })
+        {
+            self.sync_network_door();
+            self.refresh(home);
+        }
+        answered
+    }
+
     pub(crate) fn handle_as(
         &mut self,
         home: &mut Coordinator,
@@ -630,30 +795,35 @@ impl Service {
         if request.is_cloud()
             || matches!(&request,LocalRequest::Keyed{request,..} if request.is_cloud())
         {
-            self.batch.begin();
-            let mut answered = self.cloud.handle(home, &request, &self.data, caller);
-            let writes = self.batch.take();
-            if !matches!(answered, LocalReply::Refused { .. })
-                && !writes.is_empty()
-                && home.commit_with(None, &writes).is_err()
-            {
-                answered = refused(&"Cannot save cloud settings. Retry this operation");
-            }
-            if !matches!(answered, LocalReply::Refused { .. })
-                && matches!(&request, LocalRequest::Keyed { .. })
-            {
-                self.refresh(home);
-            }
+            let answered = self.handle_cloud(home, &request, caller);
             self.publish_reply(home, reply, answered);
             return;
         }
         let answered = match request {
+            LocalRequest::Browser { task, action } => {
+                if self
+                    .views
+                    .borrow()
+                    .mates
+                    .iter()
+                    .any(|mate| mate.crew.iter().any(|crew| crew.task == task))
+                {
+                    self.browsers.handle(home, &self.data, task, action)
+                } else {
+                    refused(&"Unknown browser task")
+                }
+            }
             LocalRequest::SteerRun { .. } => refused(&"Steering needs a delivery key"),
             LocalRequest::System1Hook { event } if event.harness == "mcp" => self
                 .proxies
                 .handle(home, &self.actions, &self.data, &event)
                 .unwrap_or_else(|| refused(&"MCP launch unavailable")),
-            LocalRequest::System1Hook { event } => self.deliveries.hook(home, &self.data, &event),
+            LocalRequest::System1Hook { event } => self.deliveries.hook_with(
+                home,
+                &self.data,
+                &event,
+                self.cloud.network_gate.allows_network(),
+            ),
             LocalRequest::RequerySystem1 {
                 handle,
                 offset,
@@ -749,6 +919,7 @@ impl Service {
         if matches!(
             request,
             LocalRequest::Keyed { .. }
+                | LocalRequest::Browser { .. }
                 | LocalRequest::StoreCredential { .. }
                 | LocalRequest::CustomEndpoint { .. }
                 | LocalRequest::CheckSecret { .. }
@@ -757,6 +928,9 @@ impl Service {
                 | LocalRequest::RequerySystem1 { .. }
                 | LocalRequest::AllowDesktop { .. }
                 | LocalRequest::ForgetDesktop { .. }
+                | LocalRequest::StartFreeze { .. }
+                | LocalRequest::StopFreeze
+                | LocalRequest::ExportCorpus { .. }
         ) {
             return refused(&"this request must be sent directly");
         }
@@ -883,6 +1057,7 @@ impl Service {
         })
     }
 
+    #[allow(clippy::too_many_lines)]
     fn answer(&mut self, home: &mut Coordinator, request: LocalRequest) -> LocalReply {
         orbist_trace::skip!("Carries the user's answer text, which must stay out of the trace");
         match request {
@@ -924,6 +1099,14 @@ impl Service {
                 &task,
                 &effect,
             )),
+            LocalRequest::ApproveAlways { approval } => self.approve(
+                home,
+                &approval,
+                true,
+                orbist_protocol::local::ApprovalLifetime::AlwaysV1,
+            ),
+            LocalRequest::PinNote { note } => done(desktop::pin_note(home, &note)),
+            LocalRequest::UnpinNote { id } => done(desktop::unpin_note(home, &id)),
             LocalRequest::Retry { task } => retry(home, &task),
             LocalRequest::Stop { task } => self.stop(home, &task),
             LocalRequest::Steer { task, message } => steer(home, &task, &message),
@@ -995,6 +1178,9 @@ impl Service {
                         .disconnect(home, &self.data, &self.programs, &forge),
                 )
             }
+            LocalRequest::StartFreeze { .. }
+            | LocalRequest::StopFreeze
+            | LocalRequest::ExportCorpus { .. } => self.developer_diagnostic(home, request),
             LocalRequest::View | LocalRequest::Watch => self.read(home).map_or_else(
                 |error| refused(&error),
                 |view| LocalReply::View(Box::new(view)),
@@ -1009,14 +1195,23 @@ impl Service {
         provider: &str,
         device: bool,
     ) -> LocalReply {
-        orbist_trace::skip!("Service::handle_as traces sign-in requests");
-        let wake = self.sign_in_wake();
-        self.sign_ins
-            .start(home, &self.data, &self.programs, provider, device, wake)
-            .map_or_else(
-                |error| refused(&error),
-                |session| LocalReply::Output(json!({ "session": session })),
-            )
+        if self.cloud.network_gate.allows_network() {
+            orbist_trace::skip!("Account sign-in start is permitted under current NetworkMode");
+            let wake = self.sign_in_wake();
+            self.sign_ins
+                .start(home, &self.data, &self.programs, provider, device, wake)
+                .map_or_else(
+                    |error| refused(&error),
+                    |session| LocalReply::Output(json!({ "session": session })),
+                )
+        } else {
+            orbist_trace::event!(
+                "network.blocked",
+                "surface": "sign_in",
+                "mode": "offline"
+            );
+            refused(&"Network access is disabled in offline mode")
+        }
     }
 
     fn start_forge_sign_in(
@@ -1025,14 +1220,79 @@ impl Service {
         forge: &str,
         existing: bool,
     ) -> LocalReply {
-        orbist_trace::skip!("Service::handle_as traces forge sign-in requests");
-        let wake = self.sign_in_wake();
-        self.forges
-            .start(home, &self.data, &self.programs, forge, existing, wake)
-            .map_or_else(
-                |error| refused(&error),
-                |session| LocalReply::Output(json!({ "session": session })),
-            )
+        if self.cloud.network_gate.allows_network() {
+            orbist_trace::skip!("Forge sign-in start is permitted under current NetworkMode");
+            let wake = self.sign_in_wake();
+            self.forges
+                .start(home, &self.data, &self.programs, forge, existing, wake)
+                .map_or_else(
+                    |error| refused(&error),
+                    |session| LocalReply::Output(json!({ "session": session })),
+                )
+        } else {
+            orbist_trace::event!(
+                "network.blocked",
+                "surface": "sign_in",
+                "mode": "offline"
+            );
+            refused(&"Network access is disabled in offline mode")
+        }
+    }
+
+    fn developer_diagnostic(
+        &mut self,
+        home: &mut Coordinator,
+        request: LocalRequest,
+    ) -> LocalReply {
+        if !self.developer {
+            let operation = match &request {
+                LocalRequest::StartFreeze { .. } => "start_freeze",
+                LocalRequest::StopFreeze => "stop_freeze",
+                LocalRequest::ExportCorpus { .. } => "export_corpus",
+                _ => "unknown",
+            };
+            orbist_trace::event!("diagnostics.refused", "operation": operation);
+            return refused(&"developer tools are only available in development and alpha builds");
+        }
+        match request {
+            LocalRequest::StartFreeze {
+                threshold_ms,
+                limit,
+            } => {
+                let limit = limit.clamp(1, 1024);
+                let threshold_ms = threshold_ms.max(1);
+                let mut recorder =
+                    orbist_engine::diagnostics::FreezeRecorder::new(limit, threshold_ms);
+                recorder.heartbeat(now_millis());
+                self.freeze = Some(recorder);
+                orbist_trace::event!(
+                    "diagnostics.freeze_started",
+                    "threshold_ms": threshold_ms,
+                    "limit": limit
+                );
+                LocalReply::Done
+            }
+            LocalRequest::StopFreeze => {
+                let (stalls, dropped) = match self.freeze.take() {
+                    Some(mut recorder) => {
+                        recorder.heartbeat(now_millis());
+                        (recorder.stalls().to_vec(), recorder.dropped())
+                    }
+                    None => (Vec::new(), 0),
+                };
+                orbist_trace::event!(
+                    "diagnostics.freeze_stopped",
+                    "stalls": stalls.len(),
+                    "dropped": dropped
+                );
+                LocalReply::FreezeStopped { stalls, dropped }
+            }
+            LocalRequest::ExportCorpus { path } => match export_corpus(home, Path::new(&path)) {
+                Ok(events) => LocalReply::CorpusExported { path, events },
+                Err(reason) => refused(&reason),
+            },
+            _ => refused(&"unsupported developer diagnostic request"),
+        }
     }
 
     fn interrupt_approvals(&mut self, task: &str) {
@@ -1658,6 +1918,62 @@ done
         assert_eq!(second.allowance, execution::Allowance::Stale(60));
         assert!(second.failed);
         assert_eq!(second.read_at, first.read_at);
+    }
+
+    #[test]
+    fn developer_diagnostics_gated_to_dev_and_alpha() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut home, mut service) = open(dir.path());
+        let export_path = dir.path().join("corpus.json");
+
+        service.set_developer(false);
+        for request in [
+            LocalRequest::StartFreeze {
+                threshold_ms: 250,
+                limit: 16,
+            },
+            LocalRequest::StopFreeze,
+            LocalRequest::ExportCorpus {
+                path: export_path.to_string_lossy().into_owned(),
+            },
+        ] {
+            assert!(
+                matches!(
+                    call(&mut home, &mut service, request),
+                    LocalReply::Refused { .. }
+                ),
+                "normal build must refuse developer diagnostic requests"
+            );
+        }
+        assert!(!export_path.exists());
+
+        service.set_developer(true);
+        assert_eq!(
+            call(
+                &mut home,
+                &mut service,
+                LocalRequest::StartFreeze {
+                    threshold_ms: 250,
+                    limit: 16,
+                }
+            ),
+            LocalReply::Done
+        );
+        assert!(matches!(
+            call(&mut home, &mut service, LocalRequest::StopFreeze),
+            LocalReply::FreezeStopped { .. }
+        ));
+        assert!(matches!(
+            call(
+                &mut home,
+                &mut service,
+                LocalRequest::ExportCorpus {
+                    path: export_path.to_string_lossy().into_owned(),
+                }
+            ),
+            LocalReply::CorpusExported { .. }
+        ));
+        assert!(export_path.is_file());
     }
 }
 

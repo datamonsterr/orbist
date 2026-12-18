@@ -99,6 +99,10 @@ pub struct Approval {
     pub id: String,
     pub task: String,
     pub summary: String,
+    #[serde(default)]
+    pub risk: String,
+    #[serde(default)]
+    pub command: String,
     operation: Operation,
 }
 
@@ -216,7 +220,6 @@ pub fn request_approval(
         return Ok(Ruled::Denied);
     };
     let detail = host::scrubbed(&ask.detail);
-    let summary = format!("{}: {detail}", host::scrubbed(&ask.tool));
     let action = format!("agent/{}", ask.tool);
     if denied(home, &action)? || host::scrubbed(&ask.tool) != ask.tool {
         return Ok(Ruled::Denied);
@@ -224,6 +227,11 @@ pub fn request_approval(
     let fingerprint = sha256_hex(&serde_json::to_vec(&(&ask.tool, &ask.detail))?);
     let revision = execution::policy_revision(&Journal(home), &action)?;
     let directory = run.directory.display().to_string();
+    let harness = execution::harness_for(&run.provider);
+    let summarized = ask.summarize(Some(harness));
+    let summary = host::scrubbed(&summarized.summary);
+    let risk = summarized.risk.label().to_owned();
+    let command = host::scrubbed(&summarized.command);
     let earlier = journal::list::<Kept>(home, APPROVALS)?
         .into_iter()
         .find(|kept| {
@@ -281,6 +289,8 @@ pub fn request_approval(
                 id,
                 task: task.to_owned(),
                 summary,
+                risk,
+                command,
                 operation,
             };
             keep(home, &approval, None)?;
@@ -317,6 +327,9 @@ pub fn decide(
 ) -> Result<bool, ReplicaError> {
     let lifetime = match lifetime {
         ApprovalLifetime::Once => Lifetime::Once,
+        ApprovalLifetime::AlwaysV1 if matches!(approval.risk.as_str(), "secrets" | "network") => {
+            Lifetime::Once
+        }
         ApprovalLifetime::AlwaysV1 => Lifetime::Always,
     };
     let allowed = apply_approval(home, approval, allow, lifetime)?;
@@ -382,6 +395,20 @@ impl Approval {
                 && s.effective.standalone
         }) && executable(&op.destination).as_ref() == Some(&op.data_version)
     }
+}
+
+pub fn decide_approval_always(
+    home: &mut Coordinator,
+    approval: &Approval,
+) -> Result<bool, ReplicaError> {
+    decide(home, approval, true, ApprovalLifetime::AlwaysV1, false).inspect(|allowed| {
+        orbist_trace::event!(
+            "approval.decided_always",
+            "task": approval.task,
+            "approval_id": approval.id,
+            "allowed": allowed,
+        );
+    })
 }
 
 fn apply_approval(
@@ -472,6 +499,8 @@ pub fn approve_proxy(
                     host::scrubbed(server),
                     host::scrubbed(directory)
                 ),
+                risk: "writes".to_owned(),
+                command: host::scrubbed(server),
                 operation,
             };
             keep(home, &approval, None)?;

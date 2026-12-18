@@ -224,14 +224,18 @@ fn fence_proxy_launch() {
     assert!(!run("approved"));
     let approval = api.view_after(&LocalRequest::View).approvals[0].id.clone();
     write_server("changed");
-    assert!(matches!(
-        api.call(&LocalRequest::Approve {
+    for request in [
+        LocalRequest::Approve {
             approval: approval.clone(),
             allow: true,
-            lifetime: orbist_protocol::local::ApprovalLifetime::AlwaysV1
-        }),
-        LocalReply::Refused { .. }
-    ));
+            lifetime: orbist_protocol::local::ApprovalLifetime::AlwaysV1,
+        },
+        LocalRequest::ApproveAlways {
+            approval: approval.clone(),
+        },
+    ] {
+        assert!(matches!(api.call(&request), LocalReply::Refused { .. }));
+    }
     let view = api.view_after(&LocalRequest::View);
     assert!(
         view.cards

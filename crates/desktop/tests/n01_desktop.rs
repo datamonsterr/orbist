@@ -312,6 +312,7 @@ fn state_group(state: CrewState) -> &'static str {
         CrewState::Failed => "Failed",
         CrewState::Working => "Working",
         CrewState::Queued => "Queued",
+        CrewState::Blocked => "Blocked",
         CrewState::Landed => "Landed",
     }
 }

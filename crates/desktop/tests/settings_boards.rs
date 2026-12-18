@@ -97,7 +97,14 @@ fn intelligence_is_one_page_with_tabs(cx: &mut TestAppContext) {
     click(cx, "Summarize at: Each model's limit");
     assert_seen(cx, &["Summarize at Each model's limit"]);
     click(cx, "Tab: Limits");
-    assert_seen(cx, &["Setting Usage reporting"]);
+    assert_seen(
+        cx,
+        &[
+            "Setting Usage reporting",
+            "Silence (seconds)",
+            "Context ceiling (tokens)",
+        ],
+    );
     assert!(!seen(cx, "System 1 & Decisions"));
 }
 

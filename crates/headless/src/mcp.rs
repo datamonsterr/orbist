@@ -32,6 +32,7 @@ impl Actions {
 }
 
 fn schema(declared: &Declared) -> Map<String, Value> {
+    orbist_trace::skip!("Static MCP argument schema");
     let properties: Map<String, Value> = declared
         .required
         .iter()
@@ -39,7 +40,7 @@ fn schema(declared: &Declared) -> Map<String, Value> {
         .map(|field| {
             (
                 (*field).to_owned(),
-                if matches!(*field, "offset" | "limit") {
+                if *field=="action" { json!({"type":"string","enum":["create","home","board","settings","progress","usage"]}) } else if matches!(*field, "offset" | "limit") {
                     json!({"type":"integer","minimum":0})
                 } else {
                     json!({ "type": "string" })

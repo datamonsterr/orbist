@@ -183,3 +183,30 @@ async fn serve(
         request = next;
     }
 }
+
+pub(crate) async fn stop(directory: &Path) -> io::Result<()> {
+    use std::time::Duration;
+    orbist_trace::skip!("Local removal runs before tracing and must not recreate traces");
+    let mut sent = false;
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            match platform::connect(directory).await {
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
+                    ) =>
+                {
+                    return Ok(());
+                }
+                Err(e) => return Err(e),
+                Ok(mut stream) if !sent => {
+                    write(&mut stream, &LocalRequest::Shutdown).await?;
+                    sent = true;
+                }
+                Ok(_) => tokio::time::sleep(Duration::from_millis(50)).await,
+            }
+        }
+    })
+    .await?
+}

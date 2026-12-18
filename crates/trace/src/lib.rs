@@ -136,13 +136,18 @@ impl Drop for Guard {
     }
 }
 
+#[must_use]
+pub fn default_directory(home: &Path) -> PathBuf {
+    home.join(".orbist/traces")
+}
+
 pub fn start(mode: &'static str) -> io::Result<Guard> {
     let dir = if let Some(dir) = env::var_os("ORBIST_TRACE_DIR").filter(|s| !s.is_empty()) {
         PathBuf::from(dir)
     } else {
-        env::home_dir()
-            .ok_or_else(|| io::Error::other("missing home directory"))?
-            .join(".orbist/traces")
+        default_directory(
+            &env::home_dir().ok_or_else(|| io::Error::other("missing home directory"))?,
+        )
     };
     open(mode, &dir)
 }

@@ -36,10 +36,19 @@ fn typed_settings_requests_from_two_clients_both_hold() {
     let mut other = Client::connect(&state);
     let named = client.call(&edit(ProjectEdit::Name("Field notes".into())));
     assert_eq!(named, LocalReply::Done);
+    assert_eq!(
+        client.call(&edit(ProjectEdit::Appearance([2, 4]))),
+        LocalReply::Done
+    );
+    assert_ne!(
+        client.call(&edit(ProjectEdit::Appearance([6, 4]))),
+        LocalReply::Done
+    );
     let tagged = other.call(&edit(ProjectEdit::Tag("field".into())));
     assert_eq!(tagged, LocalReply::Done);
     let held = serde_json::to_string(&records(&mut client, "engine")).unwrap();
     assert!(held.contains("Field notes"), "{held}");
+    assert!(held.contains(r#""appearance":[2,4]"#), "{held}");
     assert!(held.contains("\"field\""), "{held}");
 }
 

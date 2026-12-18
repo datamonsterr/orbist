@@ -1,4 +1,9 @@
-use std::collections::BTreeMap;
+use std::{
+    collections::BTreeMap,
+    fs,
+    io::{self, Write},
+    path::{Path, PathBuf},
+};
 
 use orbist_fleet::Coordinator;
 use orbist_protocol::PeerIdentity;
@@ -67,6 +72,77 @@ impl Channel {
 
 pub trait Outbound {
     fn send(&mut self, channel: Channel, destination: &str, body: Scrubbed);
+
+    fn try_send(&mut self, channel: Channel, destination: &str, body: Scrubbed) -> io::Result<()> {
+        orbist_trace::skip!("Infallible sinks record the report in send");
+        self.send(channel, destination, body);
+        Ok(())
+    }
+}
+
+pub const USAGE_DESTINATION: &str = "This computer · diagnostics.jsonl";
+
+pub struct UsageLog(pub PathBuf);
+
+impl UsageLog {
+    pub fn set_reporting(directory: &Path, enabled: bool) -> io::Result<()> {
+        orbist_trace::event!("diagnostics.consent", "enabled": enabled);
+        let path = directory.join("usage-consent");
+        if !enabled {
+            return match fs::remove_file(path) {
+                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+                result => result,
+            };
+        }
+        let mut consent = tempfile::NamedTempFile::new_in(directory)?;
+        consent.write_all(USAGE_DESTINATION.as_bytes())?;
+        consent.persist(path)?;
+        Ok(())
+    }
+
+    #[must_use]
+    pub fn settings(directory: &Path) -> Settings {
+        orbist_trace::skip!("Reads destination-specific consent before each phone flush");
+        let mut settings = Settings::default();
+        if fs::read_to_string(directory.join("usage-consent"))
+            .as_deref()
+            .ok()
+            == Some(USAGE_DESTINATION)
+        {
+            settings.enable(Channel::Usage, USAGE_DESTINATION);
+        }
+        settings
+    }
+}
+
+impl Outbound for UsageLog {
+    fn send(&mut self, channel: Channel, destination: &str, body: Scrubbed) {
+        orbist_trace::skip!("Direct sink calls delegate to the fallible log writer");
+        if let Err(error) = self.try_send(channel, destination, body) {
+            eprintln!("Cannot record diagnostic: {error}");
+        }
+    }
+
+    fn try_send(&mut self, channel: Channel, destination: &str, body: Scrubbed) -> io::Result<()> {
+        orbist_trace::skip!(
+            "The reporting caller records delivery without logging diagnostic content"
+        );
+        if channel != Channel::Usage || destination != USAGE_DESTINATION {
+            return Err(io::Error::other("unexpected diagnostic destination"));
+        }
+        let mut options = fs::OpenOptions::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options
+            .create(true)
+            .append(true)
+            .open(self.0.join("diagnostics.jsonl"))?;
+        file.write_all(format!("{}\n", body.value()).as_bytes())?;
+        file.sync_data()
+    }
 }
 
 #[derive(Debug, Default)]
@@ -96,6 +172,8 @@ pub struct Report {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum Withheld {
+    #[error("the diagnostic destination is unavailable")]
+    Unavailable,
     #[error("sharing was turned off or retargeted")]
     Revoked,
     #[error("the preview was not saved")]
@@ -129,7 +207,7 @@ pub fn prepare(
 pub fn deliver(
     report: Report,
     settings: &Settings,
-    outbound: &mut impl Outbound,
+    outbound: &mut (impl Outbound + ?Sized),
 ) -> Result<(), Withheld> {
     if report.channel.needs_preview() {
         return Err(Withheld::Unanswered);
@@ -137,12 +215,18 @@ pub fn deliver(
     send(report, settings, outbound)
 }
 
-fn send(report: Report, settings: &Settings, outbound: &mut impl Outbound) -> Result<(), Withheld> {
+fn send(
+    report: Report,
+    settings: &Settings,
+    outbound: &mut (impl Outbound + ?Sized),
+) -> Result<(), Withheld> {
+    orbist_trace::skip!("Callers trace the delivery decision; this only checks current consent");
     if settings.destinations.get(&report.channel) != Some(&report.consent) {
         return Err(Withheld::Revoked);
     }
-    outbound.send(report.channel, &report.consent.0, report.body);
-    Ok(())
+    outbound
+        .try_send(report.channel, &report.consent.0, report.body)
+        .map_err(|_| Withheld::Unavailable)
 }
 
 pub trait PreviewStore {
@@ -166,7 +250,7 @@ impl QueuedPreview {
         home: &Coordinator,
         sender: &PeerIdentity,
         settings: &Settings,
-        outbound: &mut impl Outbound,
+        outbound: &mut (impl Outbound + ?Sized),
     ) -> Result<(), Withheld> {
         if (sender != home.identity() && sender != &self.owner)
             || identified(home, &self.owner).is_err()
@@ -220,7 +304,7 @@ pub fn submit(
     preview: Preview,
     answer: Option<Answer>,
     settings: &Settings,
-    outbound: &mut impl Outbound,
+    outbound: &mut (impl Outbound + ?Sized),
 ) -> Result<(), Withheld> {
     match answer {
         Some(Answer::Approve(id)) if id == preview.id => send(preview.report, settings, outbound),

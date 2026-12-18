@@ -91,7 +91,7 @@ fn work_continues_when_the_window_closes(cx: &mut TestAppContext) {
             .any(|card| card.chip == Chip::RequiredAction)
     });
     let card = asked.deck("global").remove(0);
-    assert_eq!(card.lead, "Bash: cargo publish");
+    assert_eq!(card.lead, "Claude wants to run `cargo publish`");
     asked
         .decide(&card, "Allow once", false)
         .expect("the answer is taken");

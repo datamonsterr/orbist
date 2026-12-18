@@ -64,6 +64,7 @@ pub struct ProjectSettings {
     pub waiting: u8,
     pub working: u8,
     pub rigor: usize,
+    pub appearance: [u8; 2],
     pub cost_limit: usize,
     pub cap: Option<u64>,
     pub grants: Vec<String>,
@@ -74,6 +75,7 @@ pub struct ProjectSettings {
     pub working_branch: String,
     pub default_branch: String,
     pub tag_notes: Vec<(String, String)>,
+    pub ask_before_tools: bool,
 }
 
 impl ProjectSettings {
@@ -92,6 +94,7 @@ pub enum ProjectChange {
     Tag(String),
     Rigor(usize),
     CostLimit(usize),
+    AskBeforeTools(bool),
     Cap(u64),
     Grant(String, bool),
     Remove,
@@ -100,6 +103,7 @@ pub enum ProjectChange {
 pub trait ProjectSource {
     fn projects(&self) -> Vec<ProjectSettings>;
     fn add_project(&self, folder: &str, goal: &str);
+    fn set_project_appearance(&self, project: usize, pair: [u8; 2]);
     fn set_delivery(&self, project: usize, delivery: usize);
     fn set_autonomy(&self, project: usize, autonomy: usize);
     fn change_project(&self, project: usize, change: &ProjectChange);
@@ -158,8 +162,16 @@ pub enum TailscaleState {
     Pending,
 }
 
+pub type MachineRow = (
+    Option<String>,
+    String,
+    orbist_engine::desktop::machine::Policy,
+    orbist_engine::execution::Preset,
+);
+
 #[derive(Clone, Debug)]
 pub struct DeviceBoard {
+    pub policies: Vec<MachineRow>,
     pub devices: Vec<Device>,
     pub standby: Standby,
     pub placement: Placement,
@@ -182,8 +194,24 @@ pub struct PhoneInvite {
 }
 
 pub trait DeviceSource {
+    fn set_limit(&self, _node: Option<String>, _key: &str, _value: &str) -> Result<(), String> {
+        orbist_trace::skip!("Only live devices support coordinator policy edits");
+        Err("No local service".into())
+    }
     fn local_configuration(&self) -> Option<crate::configuration::Local> {
         orbist_trace::skip!("Fixtures and non-local views have no coordinator filesystem");
+        None
+    }
+    fn browser_fixture(&self) -> bool {
+        orbist_trace::skip!("Only fixtures show sample browser content");
+        true
+    }
+    fn browser(
+        &self,
+        _task: &str,
+        _action: orbist_protocol::local::BrowserAction,
+    ) -> Option<Result<orbist_protocol::local::BrowserFrame, String>> {
+        orbist_trace::skip!("Fixture workspaces use the reference page");
         None
     }
     fn fleet(&self) -> orbist_protocol::fleet::View;
@@ -267,6 +295,7 @@ pub struct System1Usage {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ModelBoard {
+    pub limits: orbist_engine::execution::limits::Limits,
     pub system1: Option<System1Snapshot>,
     pub levels: Vec<Level>,
     pub decisions: String,
@@ -305,14 +334,33 @@ pub const MODELS: [&str; 6] = [
 ];
 pub const IMAGE_MODELS: [&str; 2] = ["gpt-image-1", "gemini-3-pro-image"];
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SharingPreview {
+    pub destination: String,
+    pub payload: String,
+    pub never_included: String,
+    pub disclosures: Vec<(String, String)>,
+}
+
 pub trait ModelSource {
     fn edit_system1(&self, config: &System1Config) -> Result<(), String>;
     fn models(&self) -> ModelBoard;
     fn set_routing_mode(&self, mode: usize);
+    fn set_limits(&self, limits: &orbist_engine::execution::limits::Limits) -> Result<(), String>;
     fn set_model(&self, slot: ModelSlot, model: &str);
     fn set_reasoning(&self, slot: ModelSlot, reasoning: usize);
     fn set_summarize(&self, choice: usize);
     fn set_reporting(&self, on: bool);
+    fn sharing_preview(&self) -> Option<SharingPreview> {
+        orbist_trace::skip!("Default no-op preview for sources without live diagnostic sharing");
+        None
+    }
+    fn approve_reporting(&self) {
+        orbist_trace::skip!("Default no-op approval for sources without live diagnostic sharing");
+    }
+    fn decline_reporting(&self) {
+        orbist_trace::skip!("Default no-op decline for sources without live diagnostic sharing");
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -378,6 +426,7 @@ pub struct TaskSpend {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UsageBoard {
+    pub context_days: Vec<String>,
     pub savings: Vec<System1Usage>,
     pub days: u16,
     pub total: Amount,
@@ -760,6 +809,27 @@ pub trait ObserveSource {
     fn build(&self) -> Build;
     fn observe_preference(&self) -> bool;
     fn traces(&self) -> Vec<Trace>;
+    fn freeze_running(&self) -> bool {
+        orbist_trace::skip!("Default freeze status for sources without live freeze recording");
+        false
+    }
+    fn freeze_status(&self) -> String {
+        orbist_trace::skip!("Default freeze summary for sources without live freeze recording");
+        String::new()
+    }
+    fn start_freeze(&self) {
+        orbist_trace::skip!("Default no-op freeze start for non-live sources");
+    }
+    fn stop_freeze(&self) {
+        orbist_trace::skip!("Default no-op freeze stop for non-live sources");
+    }
+    fn corpus_status(&self) -> String {
+        orbist_trace::skip!("Default corpus status for sources without live corpus export");
+        String::new()
+    }
+    fn export_corpus(&self) {
+        orbist_trace::skip!("Default no-op corpus export for non-live sources");
+    }
 }
 
 pub trait SettingsSources:

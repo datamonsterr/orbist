@@ -57,6 +57,7 @@ fn session(index: usize, trace: &Trace, chosen: bool, cx: &mut Context<Shell>) -
 }
 
 fn call(call: &Call) -> AnyElement {
+    orbist_trace::skip!("Pure render of one Observe tool call row");
     let color = if call.failed {
         theme::lava()
     } else {
@@ -64,6 +65,15 @@ fn call(call: &Call) -> AnyElement {
     };
     let args = mask(&call.args);
     let failed = if call.failed { tr!(", failed") } else { "" };
+    let cost = if call.cost.is_empty() {
+        mono(String::new(), 11.5)
+            .text_color(theme::quiet())
+            .into_any_element()
+    } else {
+        label(call.cost.clone())
+            .child(mono(call.cost.clone(), 11.5).text_color(theme::quiet()))
+            .into_any_element()
+    };
     label(format!("{} {args}{failed}", call.tool))
         .flex()
         .items_center()
@@ -83,7 +93,7 @@ fn call(call: &Call) -> AnyElement {
                 .min_w_0()
                 .text_color(theme::quiet()),
         )
-        .child(mono(call.cost.clone(), 11.5).text_color(theme::quiet()))
+        .child(cost)
         .into_any_element()
 }
 
@@ -131,6 +141,7 @@ fn turn(number: usize, message: &str, turn: &Turn) -> AnyElement {
 }
 
 fn detail(trace: &Trace, state: &PageState, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Pure render of the selected Observe trace detail pane");
     let watched = &state.observe;
     let watching = watched.session == trace.key;
     let header = div()
@@ -147,7 +158,12 @@ fn detail(trace: &Trace, state: &PageState, cx: &mut Context<Shell>) -> AnyEleme
         .child(div().flex_1())
         .child(mono(tr!("{a0} in", a0 = trace.input), 12.0))
         .child(mono(tr!("{a0} out", a0 = trace.output), 12.0))
-        .child(mono(trace.duration.clone(), 12.0).text_color(theme::quiet()));
+        .when(!trace.duration.is_empty(), |header| {
+            header.child(
+                label(tr!("Duration: {a0}", a0 = trace.duration))
+                    .child(mono(trace.duration.clone(), 12.0).text_color(theme::quiet())),
+            )
+        });
     let status = watching.then(|| {
         let name = if watched.paused {
             tr!("Resume")
@@ -222,11 +238,13 @@ fn detail(trace: &Trace, state: &PageState, cx: &mut Context<Shell>) -> AnyEleme
         .into_any_element()
 }
 
+#[allow(clippy::too_many_lines)]
 pub fn view(
     shell: &Shell,
     state: &PageState,
     cx: &mut Context<Shell>,
 ) -> Option<(Head, Vec<AnyElement>)> {
+    orbist_trace::skip!("Pure render of the Observe developer view");
     if !pages::observe_shown(shell.sources()) {
         return None;
     }
@@ -241,6 +259,30 @@ pub fn view(
         .enumerate()
         .map(|(index, trace)| session(index, trace, trace.key == key, cx))
         .collect();
+    let freeze_running = shell.sources().freeze_running();
+    let freeze_status = shell.sources().freeze_status();
+    let corpus_status = shell.sources().corpus_status();
+    let freeze_action = if freeze_running {
+        outline(
+            tr!("Stop freeze recording"),
+            tr!("Stop freeze recording"),
+            Intent::StopFreeze,
+            cx,
+        )
+    } else {
+        outline(
+            tr!("Start freeze recording"),
+            tr!("Start freeze recording"),
+            Intent::StartFreeze,
+            cx,
+        )
+    };
+    let export_action = outline(
+        tr!("Export corpus"),
+        tr!("Export corpus"),
+        Intent::ExportCorpus,
+        cx,
+    );
     let notice = card().child(
         row(tr!("Only in development and alpha builds"))
             .min_h(px(40.0))
@@ -251,8 +293,40 @@ pub fn view(
                     .text_size(size_of(13.0))
                     .child(tr!("Only in development and alpha builds")),
             )
-            .child(icon("chevron", 11.0, theme::quiet())),
+            .child(freeze_action)
+            .child(export_action),
     );
+    let mut elements = vec![notice.into_any_element()];
+    if !freeze_status.is_empty() || !corpus_status.is_empty() {
+        let mut status = card();
+        if !freeze_status.is_empty() {
+            status = status.child(
+                row(format!("{}: {freeze_status}", tr!("Freeze recorder")))
+                    .min_h(px(34.0))
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_size(size_of(12.5))
+                            .child(tr!("Freeze recorder")),
+                    )
+                    .child(mono(freeze_status, 12.0).text_color(theme::quiet())),
+            );
+        }
+        if !corpus_status.is_empty() {
+            status = status.child(
+                row(format!("{}: {corpus_status}", tr!("Export corpus")))
+                    .min_h(px(34.0))
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_size(size_of(12.5))
+                            .child(tr!("Export corpus")),
+                    )
+                    .child(mono(corpus_status, 12.0).text_color(theme::quiet())),
+            );
+        }
+        elements.push(status.into_any_element());
+    }
     let joined = card()
         .id("orbist-developer-tools")
         .flex_row()
@@ -272,8 +346,9 @@ pub fn view(
         .when_some(current, |joined, trace| {
             joined.child(detail(trace, state, cx))
         });
+    elements.push(joined.into_any_element());
     Some((
         Head::new(tr!("Observe"), tr!("Watch a session turn by turn.")),
-        vec![notice.into_any_element(), joined.into_any_element()],
+        elements,
     ))
 }

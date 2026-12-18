@@ -102,6 +102,14 @@ fn projects_keep_their_settings_beside_the_registration() {
     assert_eq!(listed[0].folder, path.join("rail"));
     assert_eq!(listed[0].summary, "Ship the rail");
     assert_eq!(listed[0].settings.name, "rail");
+    let legacy = listed[0].settings.appearance.unwrap();
+    assert_eq!(legacy, [1, 1]);
+    let mut old = serde_json::to_value(&listed[0].settings).unwrap();
+    old.as_object_mut().unwrap().remove("appearance");
+    assert_eq!(
+        serde_json::from_value::<Settings>(old).unwrap().appearance,
+        None
+    );
     assert_eq!(listed[0].settings.goal, "Ship the rail");
 
     let settings = Settings {
@@ -112,6 +120,8 @@ fn projects_keep_their_settings_beside_the_registration() {
         autonomy: 0,
         rigor: 2,
         cost_limit: 1,
+        ask_before_tools: false,
+        appearance: Some([1, 4]),
         cap: Some(42),
         grants: vec!["check".into()],
     };
@@ -679,10 +689,13 @@ fn identity_proposals_and_turns_are_recorded_for_the_views() {
     let turn = Turn {
         message: "Read the failing test".into(),
         tokens: 900,
+        duration_ms: 1200,
         calls: vec![Call {
             tool: "read".into(),
             arguments: "tests/a.rs".into(),
             failed: false,
+            duration_ms: 450,
+            tokens: 300,
         }],
     };
     record_turn(&mut engine, "t1", &turn).unwrap();

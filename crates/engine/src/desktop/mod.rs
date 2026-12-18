@@ -8,6 +8,7 @@ mod decisions;
 pub mod fleet;
 mod host;
 mod journal;
+pub mod machine;
 mod projects;
 mod records;
 mod restore;
@@ -20,10 +21,10 @@ pub use activity::{
     usage_by_day,
 };
 pub use approvals::{
-    Approval, Ruled, approve_proxy, decide, decide_approval, decide_waiting, load_policy,
-    pending_approvals, permissions, request_approval, revoke_grant,
+    Approval, Ruled, approve_proxy, decide, decide_approval, decide_approval_always,
+    decide_waiting, load_policy, pending_approvals, permissions, request_approval, revoke_grant,
 };
-pub use cards::{task_cards, upgrade_card};
+pub use cards::{pin_note, pinned_notes, task_cards, unpin_note, upgrade_card};
 pub use catalog::{
     Account, AccountChange, Listed, Rule, Runbook, Secret, Slot, accounts, change_account,
     integrations, refresh_account_versions, remove_integration, remove_rule, remove_secret, rules,
@@ -37,11 +38,14 @@ pub use decisions::{Decision, answer, decisions, record_decision};
 pub(crate) use host::working;
 pub use host::{
     Order, Run, RunState, Setup, choose_login, dispatch_recovery, drive, drive_checked, login_mode,
-    note_session, prepare_runs, publish_report, queue_run, recover_runs, resume_pools, runs,
-    scrubbed, settle_run, system_logins, task_of,
+    note_session, observation, prepare_runs, publish_report, queue_run, recover_runs, resume_pools,
+    runs, scrubbed, settle_run, system_logins, task_of,
 };
 pub use journal::Journal;
-pub use projects::{AssignError, Project, Settings, assign, projects, save_project};
+pub use projects::{
+    AssignError, Destination, Navigation, Project, Settings, assign, navigate, navigation,
+    projects, publish_summary, save_project, summaries,
+};
 pub use records::{
     Author, Call, Proposal, Turn, approve_proposal, dismiss_proposal, identity_of,
     pending_proposals, propose_runbook, record_turn, save_identity, turns,

@@ -47,7 +47,7 @@ fn a_service_runs_an_ask_and_keeps_its_approval_across_a_restart() {
         }
     };
     assert_eq!(asked.task, task);
-    assert_eq!(asked.summary, "Bash: cargo publish");
+    assert_eq!(asked.summary, "Claude wants to run `cargo publish`");
     drop(home);
 
     let (home, _) = coordinator(&state, &bin, &[]);

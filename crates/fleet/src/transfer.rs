@@ -300,6 +300,7 @@ mod tests {
                 },
                 prompt: String::new(),
                 instructions: vec![],
+                limits: None,
                 handoff: None,
             },
             stage: Stage::Import,

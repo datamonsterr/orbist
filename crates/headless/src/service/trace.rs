@@ -36,6 +36,11 @@ macro_rules! operation_only {
             | Request::RetrySync(..)
             | Request::ResolveSync(..)
             | Request::ResolveConflicts(..)
+            | Request::SetNetworkMode(..)
+            | Request::RequestKitExport(..)
+            | Request::ExportAccountKit(..)
+            | Request::RetireAccountKit(..)
+            | Request::UnlockWorkspace(..)
             | Request::PreviewRestore(..)
             | Request::ConfirmRestore(..)
             | Request::ScanMachine(..)
@@ -77,12 +82,16 @@ macro_rules! operation_only {
             | Request::CheckSecret { .. }
             | Request::SaveSecret { .. }
             | Request::RemoveSecret { .. }
+            | Request::MachinePolicy { .. }
+            | Request::SetRunLimits { .. }
+            | Request::ContextUsage
             | Request::SetRoutingMode { .. }
             | Request::SetProviderMode { .. }
             | Request::DecideRoute { .. }
             | Request::ChangeAccount { .. }
             | Request::RefreshQuota
             | Request::StartAccountSignIn { .. }
+            | Request::Browser { .. }
             | Request::AccountSignInCode { .. }
             | Request::CancelAccountSignIn { .. }
             | Request::StartForgeSignIn { .. }
@@ -105,6 +114,12 @@ macro_rules! operation_only {
             | Request::CloseTask { .. }
             | Request::RetainTasks { .. }
             | Request::ExportHistory
+            | Request::PinNote { .. }
+            | Request::UnpinNote { .. }
+            | Request::ApproveAlways { .. }
+            | Request::StartFreeze { .. }
+            | Request::StopFreeze
+            | Request::ExportCorpus { .. }
     };
 }
 
@@ -256,6 +271,8 @@ pub(crate) fn finish(op: Option<Pending>, reply: Option<&Reply>) {
         | Reply::Identity(_)
         | Reply::Sync(_)
         | Reply::SyncConflicts(_)
+        | Reply::KitRequest(_)
+        | Reply::AccountKit(_)
         | Reply::RecoveryPreview(_)
         | Reply::Restored(_)
         | Reply::Inventory(_)
@@ -270,6 +287,8 @@ pub(crate) fn finish(op: Option<Pending>, reply: Option<&Reply>) {
         | Reply::Tools(_)
         | Reply::Output(_)
         | Reply::Records { .. }
+        | Reply::FreezeStopped { .. }
+        | Reply::CorpusExported { .. }
         | Reply::Maintenance(_) => "ok",
     });
     orbist_trace::event!("service.reply", "operation": operation, "request_id": id, "outcome": outcome,
@@ -281,6 +300,12 @@ pub(super) fn cloud(
     before: Option<&orbist_protocol::cloud::CloudView>,
     after: &orbist_protocol::cloud::CloudView,
 ) {
+    if before.is_none_or(|view| view.network != after.network) {
+        orbist_trace::event!(
+            "cloud.network",
+            "mode": format!("{:?}", after.network).to_lowercase()
+        );
+    }
     if before.is_none_or(|view| view.sync != after.sync) {
         let sync = &after.sync;
         orbist_trace::event!("cloud.sync", "provider": sync.destination.kind, "pending": sync.pending,
@@ -402,6 +427,23 @@ mod tests {
         assert_eq!(records[0]["tool"], "task_create");
         assert_eq!(records[1]["outcome"], "refused");
         assert!(!json!(records).to_string().contains("private-"));
+    }
+
+    #[test]
+    fn browser_sign_in_is_private() {
+        let mut events = orbist_trace::subscribe();
+        let request = Request::Browser {
+            task: "private-task".into(),
+            action: orbist_protocol::local::BrowserAction::SignIn("private-password".into()),
+        };
+        let op = begin(&Caller::owner(), &request).unwrap();
+        finish(Some(op), Some(&Reply::Output(json!("private-page"))));
+        let records: Vec<_> = std::iter::from_fn(|| events.try_recv().ok())
+            .filter(|event| event["fields"]["request_id"] == op.id)
+            .collect();
+        assert_eq!(records.len(), 2);
+        assert!(!json!(records).to_string().contains("private-"));
+        assert!(!format!("{request:?}").contains("private-password"));
     }
 
     #[test]

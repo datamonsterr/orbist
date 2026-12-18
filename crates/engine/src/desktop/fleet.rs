@@ -242,10 +242,7 @@ fn workers(home: &Coordinator, now: u64) -> Result<Vec<fleet::Worker>, ReplicaEr
             continue;
         };
         let mode = participation(home, node)?;
-        let held = home
-            .assignments()
-            .filter(|(_, a)| a.node == *node && !a.state.is_final())
-            .count();
+        let held = home.pending_executions(node);
         let free_slots = capacity
             .saturating_sub(u32::try_from(held).unwrap_or(u32::MAX))
             .min(status.free_slots);

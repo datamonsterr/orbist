@@ -16,7 +16,9 @@ fn hosts(config: Option<&Path>) -> PathBuf {
 
 fn main() {
     let args = env::args().skip(1).collect::<Vec<_>>().join(" ");
-    let config = env::var_os("GH_CONFIG_DIR").map(PathBuf::from);
+    let config = env::var_os("GH_CONFIG_DIR")
+        .filter(|value| value.to_str() != option_env!("GH_CONFIG_DIR"))
+        .map(PathBuf::from);
     let mut log = fs::OpenOptions::new()
         .create(true)
         .append(true)

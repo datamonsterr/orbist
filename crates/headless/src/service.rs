@@ -1849,15 +1849,27 @@ pub(crate) mod tests {
         let secret = "sk-headless-media-9";
         let server = std::thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
-            let mut buf = [0_u8; 4096];
-            let mut read = 0;
-            while !buf[..read].windows(4).any(|part| part == b"\r\n\r\n") {
-                let count = stream.read(&mut buf[read..]).unwrap();
-                assert!(count > 0, "request ended before its headers");
-                read += count;
+            let mut reader = std::io::BufReader::new(&stream);
+            let mut headers = String::new();
+            while !headers.ends_with("\r\n\r\n") {
+                assert!(std::io::BufRead::read_line(&mut reader, &mut headers).unwrap() > 0);
             }
-            let req = String::from_utf8_lossy(&buf[..read]);
-            assert!(req.contains(&format!("Bearer {secret}")));
+            assert!(headers.contains(&format!("Bearer {secret}")));
+            let length = headers
+                .lines()
+                .filter_map(|line| line.split_once(':'))
+                .find(|(key, _)| key.eq_ignore_ascii_case("content-length"))
+                .unwrap()
+                .1
+                .trim()
+                .parse::<usize>()
+                .unwrap();
+            let mut payload = vec![0; length];
+            reader.read_exact(&mut payload).unwrap();
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&payload).unwrap()["prompt"],
+                "orbist"
+            );
             let body = format!("{{\"answer\":\"found {secret}\"}}");
             let reply = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",

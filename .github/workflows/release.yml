@@ -389,6 +389,28 @@ jobs:
           name: binary-${{ matrix.os }}-${{ matrix.arch }}
           path: dist/
           if-no-files-found: error
+      - name: Check Linux desktop installer on bare Debian
+        if: matrix.os == 'linux'
+        run: |
+          docker run --rm -v "$PWD/packaging/install/install.sh:/install.sh:ro" \
+            -v "$PWD/dist/orbist-$VERSION-linux-$TARGET_ARCH.tar.gz:/orbist.tar.gz:ro" \
+            -e TARGET_ARCH debian:12 sh -ec '
+              apt-get update
+              apt-get install -y --no-install-recommends curl
+              digest=$(sha256sum /orbist.tar.gz)
+              printf "orbist-manifest 1 stable v1.0.0\nlinux %s desktop %s file:///orbist.tar.gz\n" \
+                "$TARGET_ARCH" "${digest%% *}" > /manifest.txt
+              mkdir -p /old/bin
+              echo previous > /old/bin/orbist
+              if ORBIST_MANIFEST_URL=file:///manifest.json sh /install.sh --prefix /old --yes > /log 2>&1; then
+                cat /log
+                exit 1
+              fi
+              cat /log
+              grep -F "apt-get install" /log | grep -F libxkbcommon-x11-0
+              grep -F -- --headless /log
+              grep -Fx previous /old/bin/orbist
+            '
       - name: Smoke test Linux archives and Debian package
         if: matrix.os == 'linux'
         run: |

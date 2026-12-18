@@ -53,6 +53,8 @@ Still outstanding: the [lifecycle tests](../ios/Infinitary/InfinitaryTests/Phone
 
 ### Release and platform evidence
 
+For [N08](product.md#n08), [installer tests](../scripts/install_test.py) cover staged library failure, headless and WSL exclusions, XDG launchers and interactive or unattended bash, zsh and fish PATH setup. [Uninstall tests](../crates/headless/src/removal.rs) check byte preservation. [Release smoke tests](../.github/workflows/release.yml) require package guidance and an intact prior install on bare Debian.
+
 For [N08](product.md#n08), [Linux release smoke tests](../.github/workflows/release.yml) run [display-free `orbist --version`](../crates/desktop/tests/headless_flag.rs) for desktop and [`orbist --headless --help`](../crates/headless/src/lib.rs) for headless on Debian 11 (glibc 2.31), Debian 12 and Ubuntu 22.04 for x86_64 and arm64.
 
 [Every headless subcommand and argument has help](../crates/headless/src/args/help_tests.rs), and [`orbist --help` lists `--headless` and points at `orbist --headless --help`](../crates/desktop/tests/headless_flag.rs).

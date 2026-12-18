@@ -151,7 +151,12 @@ pub fn act(
                     | SettingsTab::MachineSetup(_)
             )
     ) || matches!(&intent, Intent::Menu(name) if name == tr!("Decision & extraction chain"));
-    button(label.clone(), label)
+    let id = if matches!(intent, Intent::NextLanguage) {
+        SharedString::from("language-change")
+    } else {
+        label.clone()
+    };
+    button(id, label)
         .when(keyboard, |button| {
             let action = intent.clone();
             button

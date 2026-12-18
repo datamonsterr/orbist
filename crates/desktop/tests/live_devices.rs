@@ -646,8 +646,29 @@ fn panels_keep_local_controls_while_a_worker_is_selected(cx: &mut TestAppContext
 }
 
 #[cfg(any(debug_assertions, feature = "alpha"))]
+fn verify_worker_tools(data: &std::path::Path) {
+    use orbist_engine::execution::NativeLaunch;
+    orbist_trace::skip!("Check the production worker launch policy after desktop edits");
+    let launch = NativeLaunch::system(Harness::Claude).unwrap();
+    let (launch, ask) = launch.worker_settings(data, Harness::Claude).unwrap();
+    assert!(ask);
+    assert!(
+        !launch
+            .arguments
+            .iter()
+            .any(|arg| arg == "bypassPermissions")
+    );
+    assert!(
+        launch
+            .arguments
+            .iter()
+            .any(|arg| arg == "--strict-mcp-config")
+    );
+}
+
+#[cfg(any(debug_assertions, feature = "alpha"))]
 #[gpui::test]
-fn scoped_pages_install_worker_choices_and_show_its_receipt(cx: &mut TestAppContext) {
+fn scoped_pages_change_worker_launch_and_show_its_receipt(cx: &mut TestAppContext) {
     use orbist_engine::desktop::{install_revision, installed_setting};
     use orbist_protocol::control::{CONFIG_BIT, SettingKey, SettingValue};
     orbist_trace::skip!("Follow desktop edits through worker delivery and effective readback");
@@ -721,6 +742,7 @@ fn scoped_pages_install_worker_choices_and_show_its_receipt(cx: &mut TestAppCont
         }
         .expect("worker configuration");
         install_revision(&worker, order.id & !CONFIG_BIT, &values).unwrap();
+        verify_worker_tools(&worker);
         studio.report_control(order.id, None);
         run_exchange(coordinator, &home, &mut studio, &peer, Timestamp(now_ms()));
         let config = coordinator.device_settings(&node).unwrap();

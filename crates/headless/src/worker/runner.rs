@@ -10,15 +10,11 @@ use std::{
 };
 
 use orbist_domain::tasks::AttemptRef;
-use orbist_engine::desktop::installed_setting;
 use orbist_engine::execution::{
     Ask, Client, DriveError, Harness, NativeLaunch, Opening, Process, Programs, Scrubber, Turn,
     converse, native_launch,
 };
-use orbist_protocol::{
-    control::{SettingKey, SettingValue},
-    workload::Order,
-};
+use orbist_protocol::workload::Order;
 
 use super::config::ensure_private_dir;
 
@@ -87,11 +83,7 @@ pub(super) fn prepare_launch(
     let data = directory
         .parent()
         .ok_or_else(|| io::Error::other("Missing worker settings directory"))?;
-    let ask = installed_setting(data, SettingKey::Permission).map_err(io::Error::other)?
-        == Some(SettingValue::Ask);
-    let disabled = installed_setting(data, SettingKey::Mcp).map_err(io::Error::other)?
-        == Some(SettingValue::Disabled);
-    let launch = if matches!(harness, Harness::Codex | Harness::Claude)
+    let (launch, ask) = if matches!(harness, Harness::Codex | Harness::Claude)
         && profile.account == super::config::expected_account(&profile.driver)
     {
         NativeLaunch::system(harness)
@@ -106,8 +98,7 @@ pub(super) fn prepare_launch(
             "driver has no native launch configuration",
         )
     })?
-    .ask_before_tools(harness, ask)
-    .restrict_mcp(harness, disabled)
+    .worker_settings(data, harness)
     .map_err(io::Error::other)?;
     let grants = if ask {
         Vec::new()

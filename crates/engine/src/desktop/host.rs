@@ -1381,7 +1381,6 @@ fn task_login(home: &mut Coordinator, task: &work::Task) -> Result<String, Repli
 }
 
 fn preferred_pi(home: &Coordinator) -> Result<Option<String>, ReplicaError> {
-    use orbist_protocol::control::SettingKey;
     orbist_trace::skip!("Only a verified provider preference can select a local vault account");
     let settings = home.device_settings(&home.identity().node_key)?;
     Ok(settings
@@ -2049,10 +2048,7 @@ fn publish_living_spec_outcome(
 #[test]
 fn verified_reference_selects_the_pi_login_for_auto_tasks() -> Result<(), Box<dyn std::error::Error>>
 {
-    use orbist_protocol::{
-        NodeKey, PeerIdentity, TailnetId,
-        control::{SettingKey, SettingValue},
-    };
+    use orbist_protocol::{NodeKey, PeerIdentity, TailnetId};
     orbist_trace::skip!("Exercise revision verification and the actual task login decision");
     let folder = tempfile::tempdir()?;
     let store = orbist_store::Store::open(&folder.path().join("home.redb"))?;
@@ -2070,6 +2066,9 @@ fn verified_reference_selects_the_pi_login_for_auto_tasks() -> Result<(), Box<dy
         workspace: "default".into(),
     };
     let edit = home.edit_device(&node, SettingKey::Reference, SettingValue::Kimi, 0)?;
+    home.settle_local_settings(edit.desired, Some("Install failed".into()))?;
+    let failed = home.device_settings(&node)?;
+    assert!(failed.failed && failed.pending());
     assert_eq!(task_login(&mut home, &task)?, "Auto");
     super::install_revision(folder.path(), edit.desired, &edit.values)?;
     home.settle_local_settings(edit.desired, None)?;

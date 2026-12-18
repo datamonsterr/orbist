@@ -4163,6 +4163,15 @@ fn settings_reads_require_work_and_frames_cannot_forward_secrets_or_targets()
 -> serde_json::Result<()> {
     use orbist_protocol::control::{SettingKey, SettingValue};
     orbist_trace::skip!("Gate matrix uses synthetic requests");
+    let saved: orbist_protocol::control::DeviceSettings =
+        serde_json::from_value(serde_json::json!({
+            "desired": 3, "applied": 2, "failed": false,
+            "values": {"preset": "background", "cap": "two"},
+            "installed": {"preset": "balanced", "cap": "one"}
+        }))?;
+    assert_eq!(saved.agent_cap(), Some(1));
+    assert_eq!(saved.values[&SettingKey::Preset], SettingValue::Background);
+    assert!(saved.pending());
     let request = LocalRequest::DeviceConfig { device: None };
     let edit = LocalRequest::SetDeviceSetting {
         device: Some(orbist_protocol::NodeKey("studio".into())),

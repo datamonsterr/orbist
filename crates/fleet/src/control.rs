@@ -276,8 +276,8 @@ impl Coordinator {
         self.settle_control(
             &self.identity().node_key.clone(),
             CONFIG | revision,
-            None,
             failure,
+            None,
         )
     }
 }

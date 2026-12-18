@@ -421,7 +421,19 @@ impl NativeLaunch {
         Ok(())
     }
 
-    pub fn restrict_mcp(mut self, harness: Harness, disabled: bool) -> Result<Self, String> {
+    pub fn worker_settings(self, data: &Path, harness: Harness) -> Result<(Self, bool), String> {
+        use crate::desktop::installed_setting;
+        use orbist_protocol::control::{SettingKey, SettingValue};
+        orbist_trace::skip!("Apply verified worker policy before issuing tool grants");
+        let ask = installed_setting(data, SettingKey::Permission)? == Some(SettingValue::Ask);
+        let disabled = installed_setting(data, SettingKey::Mcp)? == Some(SettingValue::Disabled);
+        let launch = self
+            .ask_before_tools(harness, ask)
+            .restrict_mcp(harness, disabled)?;
+        Ok((launch, ask))
+    }
+
+    pub(crate) fn restrict_mcp(mut self, harness: Harness, disabled: bool) -> Result<Self, String> {
         orbist_trace::skip!("Restrict external servers before attaching scoped Orbist actions");
         if !disabled {
             return Ok(self);

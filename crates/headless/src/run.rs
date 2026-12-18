@@ -1411,7 +1411,14 @@ async fn follow_orders<T: Transport>(
     match order.action {
         DeviceControl::Configure { values } => {
             let revision = order.id & !orbist_protocol::control::CONFIG_BIT;
-            let result = orbist_engine::desktop::install_revision(directory, revision, &values)
+            let result = values
+                .get(&orbist_protocol::control::SettingKey::Reference)
+                .is_none_or(|reference| reference.pi_provider().is_none())
+                .then_some(())
+                .ok_or_else(|| "unsupported setting".to_owned())
+                .and_then(|()| {
+                    orbist_engine::desktop::install_revision(directory, revision, &values)
+                })
                 .and_then(|()| {
                     worker
                         .ok_or("Worker unavailable")?

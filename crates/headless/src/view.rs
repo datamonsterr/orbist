@@ -12,7 +12,7 @@ use orbist_engine::{
 use orbist_fleet::{Coordinator, ReplicaError};
 use orbist_protocol::{
     ApprovalView, CardKind, CardView, CrewStatus, CrewView, DecisionView, LocalView, LoginView,
-    MachineView, MateView, NoticeView, RecoveryView, RunView, TurnView,
+    MachineView, MateView, NoticeView, PlanStepState, RecoveryView, RunView, TurnView,
 };
 
 pub(crate) const PRINCIPAL: &str = "local";
@@ -191,6 +191,74 @@ fn run_view(home: &mut Coordinator, run: &Run, recovery: Option<RecoveryView>) -
         tool_limit: toolset.as_ref().map_or(0, |set| set.limit),
         tools_held: held,
         recovery,
+        directory: (!run.directory.as_os_str().is_empty())
+            .then(|| run.directory.to_string_lossy().into_owned()),
+    }
+}
+
+fn crew_status(asking: bool, finished: bool, run: Option<&Run>, blocked: bool) -> CrewStatus {
+    orbist_trace::skip!("Pure status derivation for a task row");
+    if asking {
+        CrewStatus::Asking
+    } else if finished {
+        CrewStatus::Landed
+    } else if let Some(run) = run {
+        if run.state == RunState::Waiting && blocked {
+            CrewStatus::Blocked
+        } else {
+            status(run.state)
+        }
+    } else if blocked {
+        CrewStatus::Blocked
+    } else {
+        CrewStatus::Queued
+    }
+}
+
+struct ProjectedPlan {
+    dependencies: Vec<String>,
+    ready: bool,
+    tags: Vec<String>,
+    backlogged: bool,
+    steps: Vec<orbist_protocol::PlanStepView>,
+}
+
+fn plan_fields(
+    plan_info: Option<work::TaskPlanInfo>,
+    status: CrewStatus,
+    runs: &[Run],
+) -> ProjectedPlan {
+    orbist_trace::skip!("Pure projection of task plan metadata into view fields");
+    let (dependencies, ready, tags, backlogged, mut steps) = match plan_info {
+        Some(info) => (
+            info.dependencies,
+            info.ready,
+            info.tags,
+            info.backlogged,
+            info.steps,
+        ),
+        None => (
+            Vec::new(),
+            status == CrewStatus::Queued,
+            Vec::new(),
+            false,
+            Vec::new(),
+        ),
+    };
+    for step in &mut steps {
+        if runs
+            .iter()
+            .any(|active| active.task == step.id && active.state == RunState::Working)
+        {
+            step.state = PlanStepState::Working;
+        }
+    }
+    ProjectedPlan {
+        dependencies,
+        ready,
+        tags,
+        backlogged,
+        steps,
     }
 }
 
@@ -209,18 +277,32 @@ fn mate(
         let question = work::blocked(home, &key)?.into_iter().next();
         let approval = snapshot.approvals.iter().find(|found| found.task == key);
         let run = snapshot.runs.iter().find(|run| run.task == key);
-        let status = if question.is_some() || approval.is_some() {
-            CrewStatus::Asking
-        } else if snapshot.finished.contains(&key) {
-            CrewStatus::Landed
-        } else {
-            run.map_or(CrewStatus::Queued, |run| status(run.state))
-        };
-        let note = question
+        let plan_info = work::task_plan_info(home, &task.id)?;
+        let blocked = plan_info.as_ref().is_some_and(|info| info.blocked);
+        let status = crew_status(
+            question.is_some() || approval.is_some(),
+            snapshot.finished.contains(&key),
+            run,
+            blocked,
+        );
+        let ProjectedPlan {
+            dependencies,
+            ready,
+            tags,
+            backlogged,
+            steps,
+        } = plan_fields(plan_info, status, &snapshot.runs);
+        let mut note = question
             .clone()
             .or_else(|| approval.map(|approval| approval.summary.clone()))
             .or_else(|| run.map(|run| run.detail.clone()))
             .unwrap_or_default();
+        if status == CrewStatus::Blocked && note.is_empty() && !dependencies.is_empty() {
+            note = format!("Waiting on {}", dependencies.join(", "));
+        }
+        let copy_path = run
+            .filter(|run| !run.directory.as_os_str().is_empty())
+            .map(|run| run.directory.to_string_lossy().into_owned());
         let cards = desktop::task_cards(home, &task.id, run)?;
         if let Some(question) = question {
             if work::notice_state(home, &question)? == Some(NoticeState::Open) {
@@ -268,6 +350,12 @@ fn mate(
             task: key,
             status,
             note,
+            dependencies,
+            ready,
+            tags,
+            backlogged,
+            steps,
+            copy_path,
         });
     }
     view.mates.push(MateView {

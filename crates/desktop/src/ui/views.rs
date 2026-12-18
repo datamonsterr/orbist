@@ -23,7 +23,7 @@ const TASK_GROUPS: [(&str, &str, &[CrewState]); 4] = [
         &[CrewState::Asking, CrewState::Failed],
     ),
     ("Working", "Working", &[CrewState::Working]),
-    ("Queued", "Queued", &[CrewState::Queued]),
+    ("Queued", "Queued", &[CrewState::Queued, CrewState::Blocked]),
     ("Done", "Done · 7d", &[CrewState::Landed]),
 ];
 
@@ -35,6 +35,7 @@ pub fn crew(shell: &Shell) -> Vec<Crewmate> {
 }
 
 fn task_row(crew: &Crewmate, id: &'static str, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Pure task row rendering in the Tasks panel");
     let key = crew.key.clone();
     button(
         gpui::SharedString::from(format!("{id}-{}", crew.key)),
@@ -53,7 +54,10 @@ fn task_row(crew: &Crewmate, id: &'static str, cx: &mut Context<Shell>) -> AnyEl
             .text_size(size_of(12.5))
             .child(crew.title.clone()),
     )
-    .children((crew.state == CrewState::Queued).then(|| icon("pause", 11.0, theme::quiet())))
+    .children(
+        matches!(crew.state, CrewState::Queued | CrewState::Blocked)
+            .then(|| icon("pause", 11.0, theme::quiet())),
+    )
     .on_click(cx.listener(move |shell, _, window, cx| {
         shell.show_stage(Stage::Record(key.clone()), window, cx);
     }))

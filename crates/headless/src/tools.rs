@@ -38,9 +38,9 @@ pub(crate) const DECLARED: [Declared; 11] = [
     },
     Declared {
         name: "task_create",
-        description: "Create a task and queue it for a crewmate. mate is global or project/<number>",
+        description: "Create a task and queue it for a crewmate, or hold it with backlog=true. mate is global or project/<number>",
         required: &["text"],
-        optional: &["mate"],
+        optional: &["mate", "backlog"],
     },
     Declared {
         name: "task_status",
@@ -56,9 +56,9 @@ pub(crate) const DECLARED: [Declared; 11] = [
     },
     Declared {
         name: "crew_launch",
-        description: "Queue a new run for a task that is not running",
-        required: &["task"],
-        optional: &[],
+        description: "Queue a new run for a task, or open/revise/run a dependency plan with plan, action (open, revise, run) and steps (JSON array of {id, work, parents, tags})",
+        required: &[],
+        optional: &["task", "plan", "action", "steps"],
     },
     Declared {
         name: "crew_steer",
@@ -102,6 +102,7 @@ pub(crate) const DECLARED: [Declared; 11] = [
 struct Create {
     text: String,
     mate: Option<String>,
+    backlog: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -116,8 +117,21 @@ struct Assign {
 }
 
 #[derive(Deserialize)]
-struct Target {
-    task: String,
+struct LaunchArgs {
+    task: Option<String>,
+    plan: Option<String>,
+    action: Option<String>,
+    steps: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct StepInput {
+    id: String,
+    work: String,
+    #[serde(default)]
+    parents: Vec<String>,
+    #[serde(default)]
+    tags: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -332,7 +346,109 @@ fn create(home: &mut Coordinator, agent: &str, wanted: Create) -> Result<Value, 
     let receipt = work::submit(home, PRINCIPAL, &command)
         .map_err(text)?
         .ok_or_else(|| "nothing was asked".to_owned())?;
+    orbist_trace::event!("tool.task_created", "task": receipt.task.0);
+    if wanted
+        .backlog
+        .as_deref()
+        .is_some_and(|flag| flag.eq_ignore_ascii_case("true"))
+    {
+        work::set_task_backlog(home, &receipt.task, true).map_err(text)?;
+        return Ok(json!({ "task": receipt.task.0, "backlogged": true }));
+    }
     launch(home, &receipt.task.0)
+}
+
+fn parse_steps(raw: &str) -> Result<Vec<orbist_domain::plan::Step>, String> {
+    orbist_trace::skip!("Pure deserialization of plan steps from tool arguments");
+    let inputs: Vec<StepInput> = serde_json::from_str(raw).map_err(text)?;
+    Ok(inputs
+        .into_iter()
+        .map(|step| orbist_domain::plan::Step {
+            id: TaskId(step.id),
+            work: step.work,
+            parents: step.parents.into_iter().map(TaskId).collect(),
+            tags: step.tags.into_iter().collect(),
+        })
+        .collect())
+}
+
+fn plan_summary(name: &str, plan: &orbist_domain::plan::Plan) -> Value {
+    use orbist_domain::plan::StepState;
+    orbist_trace::skip!("Pure JSON summary of a plan's ready and blocked steps");
+    let mut ready = Vec::new();
+    let mut blocked = Vec::new();
+    for id in plan.ids() {
+        match plan.state(id) {
+            Some(StepState::Ready) => ready.push(id.0.clone()),
+            Some(StepState::Waiting | StepState::Blocked) => blocked.push(id.0.clone()),
+            _ => {}
+        }
+    }
+    json!({
+        "plan": name,
+        "revision": plan.revision(),
+        "ready": ready,
+        "blocked": blocked,
+    })
+}
+
+fn launch_or_plan(home: &mut Coordinator, wanted: LaunchArgs) -> Result<Value, String> {
+    if let Some(name) = wanted.plan {
+        if name.trim().is_empty() || name.starts_with("review/") {
+            return Err("Invalid plan name".into());
+        }
+        return match wanted.action.as_deref().unwrap_or("run") {
+            "open" => {
+                let raw = wanted.steps.ok_or("Missing steps for plan open")?;
+                let steps = parse_steps(&raw)?;
+                work::open_plan(home, &name, steps).map_err(text)?;
+                let plan = work::plan(home, &name).map_err(text)?;
+                orbist_trace::event!("tool.plan_opened", "plan": name);
+                Ok(plan_summary(&name, &plan))
+            }
+            "revise" => {
+                let raw = wanted.steps.ok_or("Missing steps for plan revise")?;
+                let steps = parse_steps(&raw)?;
+                work::revise_plan(home, &name, steps).map_err(text)?;
+                let plan = work::plan(home, &name).map_err(text)?;
+                orbist_trace::event!("tool.plan_revised", "plan": name);
+                Ok(plan_summary(&name, &plan))
+            }
+            "run" => {
+                let mut candidates = Vec::new();
+                let _ = work::run_plan(home, &name, |step| {
+                    candidates.push(step.id.0.clone());
+                    None
+                })
+                .map_err(text)?;
+                let plan = work::plan(home, &name).map_err(text)?;
+                for id in plan.ids() {
+                    if plan.state(id) == Some(orbist_domain::plan::StepState::Ready)
+                        && !candidates.contains(&id.0)
+                    {
+                        candidates.push(id.0.clone());
+                    }
+                }
+                let mut launched = Vec::new();
+                for task in candidates {
+                    if known(home, &task).is_ok() && launch(home, &task).is_ok() {
+                        launched.push(task);
+                    }
+                }
+                orbist_trace::event!("tool.plan_run", "plan": name, "launched": launched.len());
+                Ok(json!({ "plan": name, "launched": launched }))
+            }
+            other => Err(format!("Unknown plan action {other}")),
+        };
+    }
+    let task = wanted.task.ok_or("Supply task or plan")?;
+    known(home, &task)?;
+    let id = TaskId(task.clone());
+    if work::is_task_blocked(home, &id).map_err(text)? {
+        return Err(format!("{task} is blocked by unfinished dependencies"));
+    }
+    work::set_task_backlog(home, &id, false).map_err(text)?;
+    launch(home, &task)
 }
 
 fn assign(home: &mut Coordinator, wanted: &Assign) -> Result<Value, String> {
@@ -485,11 +601,7 @@ pub(crate) fn act(
             known(home, wanted.task.as_deref().unwrap_or(agent)).map(|(_, crew)| crew)
         }
         "task_assign" => assign(home, &read(arguments)?),
-        "crew_launch" => {
-            let wanted: Target = read(arguments)?;
-            known(home, &wanted.task)?;
-            launch(home, &wanted.task)
-        }
+        "crew_launch" => launch_or_plan(home, read(arguments)?),
         "crew_steer" => {
             let wanted: Steer = read(arguments)?;
             let captain = home.identity().clone();

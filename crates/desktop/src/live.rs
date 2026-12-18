@@ -581,6 +581,28 @@ fn classify_store_recovery(reason: &str) -> Option<StoreRecoveryKind> {
     }
 }
 
+fn project_steps(steps: &[orbist_protocol::PlanStepView]) -> (Vec<crate::model::PlanStep>, u8, u8) {
+    orbist_trace::skip!("Pure projection of protocol plan steps for display");
+    let projected: Vec<crate::model::PlanStep> = steps
+        .iter()
+        .map(|step| crate::model::PlanStep {
+            id: step.id.clone(),
+            title: step.title.clone(),
+            state: runs::step_state_of(step.state),
+            parents: step.parents.clone(),
+        })
+        .collect();
+    let done = u8::try_from(
+        projected
+            .iter()
+            .filter(|step| step.state == crate::card::StepState::Done)
+            .count(),
+    )
+    .unwrap_or(u8::MAX);
+    let total = u8::try_from(projected.len()).unwrap_or(u8::MAX);
+    (projected, done, total)
+}
+
 pub struct LiveWorkspace {
     home: Rc<Home>,
     first_mates: Vec<FirstMate>,
@@ -662,6 +684,16 @@ impl LiveWorkspace {
 
     fn run(&self, key: &str) -> Option<&orbist_protocol::RunView> {
         self.shown.as_ref()?.runs.iter().find(|run| run.task == key)
+    }
+
+    fn crew_view(&self, key: &str) -> Option<&orbist_protocol::CrewView> {
+        orbist_trace::skip!("Read-only lookup of a cached CrewView in the shown snapshot");
+        self.shown
+            .as_ref()?
+            .mates
+            .iter()
+            .flat_map(|mate| &mate.crew)
+            .find(|crew| crew.task == key)
     }
 
     fn read(&mut self) {
@@ -772,7 +804,9 @@ impl LiveWorkspace {
             let key = task.task.clone();
             let run = view.and_then(|view| view.runs.iter().find(|run| run.task == key));
             let state = runs::state_of(task.status);
-            let mut note = if task.status == CrewStatus::Asking {
+            let mut note = if task.status == CrewStatus::Asking
+                || (task.status == CrewStatus::Blocked && !task.note.is_empty())
+            {
                 task.note.clone()
             } else {
                 runs::note_of(state, run)
@@ -780,6 +814,11 @@ impl LiveWorkspace {
             if let Some(review) = &task.review {
                 append_review(&mut note, &key, review);
             }
+            let (steps, steps_done, steps_total) = project_steps(&task.steps);
+            let copy_path = task
+                .copy_path
+                .clone()
+                .or_else(|| run.and_then(|run| run.directory.clone()));
             let mate = Crewmate {
                 key: key.clone(),
                 title: task.title.clone(),
@@ -790,8 +829,11 @@ impl LiveWorkspace {
                 machine: self.home.computer.clone(),
                 elapsed: run.map_or_else(String::new, runs::elapsed_of),
                 files: String::new(),
-                steps_done: 0,
-                steps_total: 0,
+                steps_done,
+                steps_total,
+                steps,
+                dependencies: task.dependencies.clone(),
+                copy_path,
             };
             let byline = format!("{key} · {}", mate.machine);
             let mut route = None;
@@ -1018,6 +1060,16 @@ impl Workspace for LiveWorkspace {
         if self.home.prefs.borrow().recent != recent {
             self.home.change(|prefs| prefs.recent = recent.to_vec());
         }
+    }
+
+    fn task_tags(&self, key: &str) -> Vec<String> {
+        orbist_trace::skip!("Reads cached task tags from the shown snapshot");
+        self.crew_view(key).map_or_default(|crew| crew.tags.clone())
+    }
+
+    fn backlogged(&self, key: &str) -> bool {
+        orbist_trace::skip!("Reads cached backlog flag from the shown snapshot");
+        self.crew_view(key).is_some_and(|crew| crew.backlogged)
     }
 
     fn desktop_key(&self) -> Option<String> {
@@ -1427,6 +1479,12 @@ mod tests {
                     title: "Question one".to_owned(),
                     status: CrewStatus::Asking,
                     note: String::new(),
+                    dependencies: Vec::new(),
+                    ready: false,
+                    tags: Vec::new(),
+                    backlogged: false,
+                    steps: Vec::new(),
+                    copy_path: None,
                 },
                 CrewView {
                     review: None,
@@ -1434,6 +1492,12 @@ mod tests {
                     title: "Outcome two".to_owned(),
                     status: CrewStatus::Landed,
                     note: String::new(),
+                    dependencies: Vec::new(),
+                    ready: false,
+                    tags: Vec::new(),
+                    backlogged: false,
+                    steps: Vec::new(),
+                    copy_path: None,
                 },
                 CrewView {
                     review: None,
@@ -1441,6 +1505,12 @@ mod tests {
                     title: "Approval three".to_owned(),
                     status: CrewStatus::Working,
                     note: String::new(),
+                    dependencies: Vec::new(),
+                    ready: false,
+                    tags: Vec::new(),
+                    backlogged: false,
+                    steps: Vec::new(),
+                    copy_path: None,
                 },
             ],
         };

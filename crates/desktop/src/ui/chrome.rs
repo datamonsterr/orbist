@@ -232,6 +232,7 @@ fn rail_button(
 }
 
 fn right_rail(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Pure right rail rendering of crew grouped by state");
     let crew = shell
         .workspace
         .first_mate(shell.session.active())
@@ -241,6 +242,7 @@ fn right_rail(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         (CrewState::Failed, tr!("Failed")),
         (CrewState::Working, tr!("Working")),
         (CrewState::Queued, tr!("Queued")),
+        (CrewState::Blocked, tr!("Blocked")),
         (CrewState::Landed, tr!("Landed")),
     ];
     let mut rail = div()

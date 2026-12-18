@@ -45,7 +45,9 @@ type QuotaResult = (
     Result<execution::HarnessSnapshot, String>,
 );
 
+mod webhook;
 pub(crate) enum Report {
+    Webhook(webhook::Delivery),
     Authorize(String, Sender<Result<(), orbist_protocol::Refusal>>),
     Session(String, String),
     Observation(String, execution::limits::Observation),
@@ -69,7 +71,11 @@ impl Report {
             Self::Authorize(task, _) | Self::Ask(task, ..) | Self::Done(task, ..) => {
                 home.check_caller(task)
             }
-            Self::Observation(..) | Self::Session(..) | Self::SignIn | Self::Quota(..) => Ok(()),
+            Self::Observation(..)
+            | Self::Webhook(_)
+            | Self::Session(..)
+            | Self::SignIn
+            | Self::Quota(..) => Ok(()),
             #[cfg(target_os = "linux")]
             Self::BeforeSleep(_) => Ok(()),
         }
@@ -137,6 +143,7 @@ pub(crate) struct Service {
     batch: Batch,
     reports: mpsc::UnboundedSender<Report>,
     deferred: Vec<Report>,
+    last_tick: Option<u64>,
     delivery: delivery::Queue,
     waiting: HashMap<String, Vec<Waiter>>,
     deliveries: crate::system1::Deliveries,
@@ -147,6 +154,7 @@ pub(crate) struct Service {
     desktops: Option<Desktops>,
     captured: Instant,
     sampled: Instant,
+    probes: crate::integrations::Probes,
     swept: Instant,
     quota_polled: Option<Instant>,
     quota_refreshing: bool,
@@ -280,7 +288,9 @@ impl Service {
         let mut recovery = view::Recovery::default();
         let (views, _) = watch::channel(view::read_with(home, Some(&mut recovery), Some(&cloud))?);
         let sign_ins = crate::account_sign_in::SignIns::default();
+        webhook::listen(reports.downgrade());
         let service = Self {
+            last_tick: None,
             term,
             data,
             programs,
@@ -298,6 +308,7 @@ impl Service {
             desktops: None,
             captured: Instant::now(),
             sampled: Instant::now(),
+            probes: crate::integrations::Probes::default(),
             swept: Instant::now(),
             quota_polled: None,
             quota_refreshing: false,
@@ -435,6 +446,13 @@ impl Service {
         for report in std::mem::take(&mut self.deferred) {
             self.take(home, report);
         }
+        let now = now_millis();
+        if self.may_publish(home) && self.last_tick != Some(now / 60_000) {
+            self.last_tick = Some(now / 60_000);
+            if desktop::run_rules(home, now, &[]).is_err() {
+                orbist_trace::event!("rule.tick_failed");
+            }
+        }
         let orders = desktop::prepare_runs(home, self.setup()).unwrap_or_else(|error| {
             orbist_trace::event!("service.prepare_error");
             eprintln!("cannot start the runs: {error}");
@@ -483,12 +501,14 @@ impl Service {
         }
         if self.swept.elapsed() >= SWEEP_EVERY {
             self.swept = Instant::now();
+            self.probes.start(home, &self.data);
             crate::system1::sweep(&self.data);
         }
         if let Err(reason) = self.cloud.poll_inventory(home, &self.data) {
             orbist_trace::event!("inventory.paused");
             eprintln!("Inventory paused. {reason}");
         }
+        self.probes.finish(home);
         self.cloud.advance(home);
         self.cloud.auto_sync(home);
         self.sign_ins.settle(home);
@@ -638,6 +658,7 @@ impl Service {
             Report::Ask(_, _, answer) => {
                 answer.send(false).ok();
             }
+            Report::Webhook(_) => {}
             pending => self.deferred.push(pending),
         }
     }
@@ -663,6 +684,10 @@ impl Service {
                 orbist_trace::event!("recovery.before_sleep");
                 self.capture(home);
                 ready.send(()).ok();
+                return;
+            }
+            Report::Webhook(delivery) => {
+                delivery.settle(home);
                 return;
             }
             Report::SignIn => return,
@@ -1739,6 +1764,93 @@ pub(crate) mod tests {
             &phone,
         );
         assert!(matches!(changed, LocalReply::Refused { .. }));
+    }
+
+    #[test]
+    fn media_provider_roundtrip_records_usage_and_refuses_after_withdrawal() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        let folder = tempfile::tempdir().unwrap();
+        let (mut home, mut service) = open(folder.path());
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let secret = "sk-headless-media-9";
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0_u8; 4096];
+            let mut read = 0;
+            while !buf[..read].windows(4).any(|part| part == b"\r\n\r\n") {
+                let count = stream.read(&mut buf[read..]).unwrap();
+                assert!(count > 0, "request ended before its headers");
+                read += count;
+            }
+            let req = String::from_utf8_lossy(&buf[..read]);
+            assert!(req.contains(&format!("Bearer {secret}")));
+            let body = format!("{{\"answer\":\"found {secret}\"}}");
+            let reply = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(reply.as_bytes()).unwrap();
+        });
+
+        assert_eq!(
+            call(
+                &mut home,
+                &mut service,
+                LocalRequest::ConfigureMediaProvider {
+                    kind: orbist_protocol::MediaKind::Search,
+                    name: "brave".into(),
+                    model: String::new(),
+                    endpoint: format!("http://{address}/search"),
+                    api_key: Some(secret.into()),
+                },
+            ),
+            LocalReply::Done
+        );
+
+        let reply = call(
+            &mut home,
+            &mut service,
+            LocalRequest::InvokeMediaProvider {
+                kind: orbist_protocol::MediaKind::Search,
+                effect: "search-effect-1".into(),
+                prompt: "orbist".into(),
+            },
+        );
+        let LocalReply::Output(value) = reply else {
+            panic!("expected Output, got {reply:?}");
+        };
+        let output = value["output"].as_str().unwrap();
+        assert!(!output.contains(secret), "{output}");
+        assert!(output.contains("[masked]"), "{output}");
+        server.join().unwrap();
+
+        let spends = desktop::spends(&home).unwrap();
+        assert!(spends.iter().any(|spend| spend.account == "brave"));
+
+        assert_eq!(
+            call(
+                &mut home,
+                &mut service,
+                LocalRequest::WithdrawMediaProvider {
+                    kind: orbist_protocol::MediaKind::Search,
+                },
+            ),
+            LocalReply::Done
+        );
+        let refused = call(
+            &mut home,
+            &mut service,
+            LocalRequest::InvokeMediaProvider {
+                kind: orbist_protocol::MediaKind::Search,
+                effect: "search-effect-2".into(),
+                prompt: "orbist".into(),
+            },
+        );
+        assert!(matches!(refused, LocalReply::Refused { .. }));
+        assert!(!format!("{refused:?}").contains(secret));
     }
 
     #[test]

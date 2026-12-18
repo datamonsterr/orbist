@@ -301,7 +301,11 @@ pub struct ModelBoard {
     pub decisions: String,
     pub decisions_uses: String,
     pub web_search: String,
+    pub web_search_uses: u64,
+    pub web_search_active: bool,
     pub image: String,
+    pub image_uses: u64,
+    pub image_active: bool,
     pub routing_mode: usize,
     pub compare: String,
     pub tasks: Vec<TaskRoute>,
@@ -351,6 +355,15 @@ pub trait ModelSource {
     fn set_reasoning(&self, slot: ModelSlot, reasoning: usize);
     fn set_summarize(&self, choice: usize);
     fn set_reporting(&self, on: bool);
+    fn configure_media_provider(
+        &self,
+        kind: orbist_protocol::MediaKind,
+        name: &str,
+        model: &str,
+        endpoint: &str,
+        api_key: Option<&str>,
+    ) -> Result<(), String>;
+    fn withdraw_media_provider(&self, kind: orbist_protocol::MediaKind) -> Result<(), String>;
     fn sharing_preview(&self) -> Option<SharingPreview> {
         orbist_trace::skip!("Default no-op preview for sources without live diagnostic sharing");
         None
@@ -496,6 +509,7 @@ pub struct Integration {
     pub name: String,
     pub signed_in: Option<String>,
     pub healthy: bool,
+    pub checked_at: Option<u64>,
     pub checked: bool,
     pub paused: bool,
     pub server: Server,
@@ -513,12 +527,17 @@ pub struct Action {
 pub struct Identity {
     pub name: String,
     pub email: String,
-    pub signed_in_on: (u8, u8),
+    pub signed_in_on: (usize, usize),
+    pub saved_integrations: Option<usize>,
     pub notes: u32,
     pub google_content: String,
 }
 
 pub trait IntegrationSource {
+    fn integration_request(
+        &self,
+        request: orbist_protocol::LocalRequest,
+    ) -> Result<Option<String>, String>;
     fn integrations(&self) -> Vec<Integration>;
     fn set_paused(&self, name: &str, paused: bool);
     fn set_action(&self, name: &str, action: &str, on: bool);
@@ -675,6 +694,7 @@ pub const RUNBOOK_FOLDER: &str = "~/Orbist/runbooks";
 
 pub trait RunbookSource {
     fn runbooks(&self) -> Vec<Runbook>;
+    fn copy_runbook(&self, name: &str);
     fn toggle_runbook(&self, name: &str);
     fn proposal(&self) -> Option<Vec<Fact>>;
     fn approve_proposal(&self, wording: Option<&str>);
@@ -751,10 +771,50 @@ pub struct Process {
     pub computer: String,
 }
 
-pub const FREQUENCIES: [&str; 3] = ["every day", "every Monday", "every Friday"];
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HeavySummary {
+    pub allowlist: Vec<String>,
+    pub cpu_percent: u8,
+    pub ram_mib: u64,
+    pub last_command: Option<String>,
+    pub last_succeeded: Option<bool>,
+    pub hook_failure: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BackgroundService {
+    pub supported: bool,
+    pub authorized: bool,
+    pub note: String,
+    pub last_action: Option<String>,
+}
+
+pub const FREQUENCIES: [&str; 5] = [
+    "every day",
+    "every Monday",
+    "every Friday",
+    "issue",
+    "pull_request",
+];
 pub const ZONES: [&str; 3] = ["Europe/Berlin", "UTC", "America/New_York"];
 
 pub trait AutomationSource {
+    fn create_rule(&self);
+    fn pause_rule(&self, index: usize, paused: bool);
+    fn all_paused(&self) -> bool {
+        orbist_trace::skip!("Read fixture pause state");
+        let rules = self.rules();
+        !rules.is_empty() && rules.iter().all(|rule| rule.paused)
+    }
+    fn inbox(&self) -> Vec<String> {
+        orbist_trace::skip!("No outside items in sample settings");
+        Vec::new()
+    }
+    fn branch(&self, _index: usize) -> String {
+        orbist_trace::skip!("Sample default branch");
+        "main".into()
+    }
+
     fn rules(&self) -> Vec<Rule>;
     fn pause_all(&self);
     fn resume_all(&self);
@@ -768,6 +828,18 @@ pub trait AutomationSource {
     fn processes(&self) -> Vec<Process>;
     fn check_process(&self, name: &str);
     fn remove_process(&self, name: &str);
+    fn heavy_summary(&self) -> Option<HeavySummary> {
+        orbist_trace::skip!("Default automation source has no heavy task summary");
+        None
+    }
+    fn background_service(&self) -> Option<BackgroundService> {
+        orbist_trace::skip!("Default automation source has no macOS background service report");
+        None
+    }
+    fn restart_fsevents(&self, _confirmed: bool) -> Result<String, String> {
+        orbist_trace::skip!("Default automation source cannot restart macOS fseventsd");
+        Err("fseventsd is only supported on macOS".to_owned())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

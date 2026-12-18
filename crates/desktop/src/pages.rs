@@ -71,6 +71,7 @@ pub enum Intent {
     NextStyle,
     NextLanguage,
     Ask(String),
+    NeedsAccount,
     SignIn(crate::sources::SignIn),
     ReadCode(String, gpui::Entity<gpui_component::input::InputState>),
     OpenSignInUrl(String),
@@ -139,6 +140,11 @@ pub enum Intent {
     MoreTasks,
     EndAccess(String),
     SetAction(String, String, bool),
+    EditMcp(String),
+    SaveMcp,
+    Policy(String, String, bool),
+    RunMcp(String, String, bool),
+    ConfirmMcp,
     CheckIntegration(String),
     RemoveIntegration(String),
     CopySecret(String),
@@ -157,10 +163,13 @@ pub enum Intent {
     MovePanel(String, bool, bool),
     RemovePanel(String),
     ResetPanels,
+    CopyRunbook(String),
     ToggleRunbook(String),
     ApproveProposal,
     ApproveWording(String),
     DismissProposal,
+    CreateRule,
+    PauseRule(usize, bool),
     PauseAll,
     ResumeAll,
     SetRule(usize, RuleChoice),
@@ -173,6 +182,9 @@ pub enum Intent {
     DeleteRule(usize),
     CheckProcess(String),
     RemoveProcess(String),
+    PromptFsevents,
+    ConfirmFsevents,
+    CancelFsevents,
     Approve(usize, String),
     Watch(String, usize),
     PauseWatching,
@@ -184,6 +196,14 @@ pub enum Intent {
     ConfirmRemoval(bool),
     CancelDestructive,
     ToggleRecoveryGuide,
+    MediaForm(Option<orbist_protocol::MediaKind>),
+    SaveSearchService,
+    ConfigureSearchService {
+        name: String,
+        endpoint: String,
+        api_key: Option<String>,
+    },
+    WithdrawMedia(orbist_protocol::MediaKind),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -194,6 +214,7 @@ pub enum DestructivePrompt {
 }
 
 #[derive(Clone, Debug)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct PageState {
     pub settings_error: Option<String>,
     pub history_confirmation: Option<bool>,
@@ -202,12 +223,16 @@ pub struct PageState {
     pub tab: SettingsTab,
     pub cloud: crate::cloud::State,
     pub period: u16,
+    pub pending_mcp: Option<(String, String, serde_json::Value)>,
+    pub mcp_result: Option<String>,
     pub shown_command: Option<String>,
     pub shown_actions: Option<String>,
     pub observe: Observe,
     pub menu: Option<String>,
     pub confirming_retry: bool,
+    pub confirming_fsevents: bool,
     pub recovery_guide: bool,
+    pub media_form: Option<orbist_protocol::MediaKind>,
     pub destructive: Option<DestructivePrompt>,
     pub usage: UsageView,
     pub rule: RuleView,
@@ -237,8 +262,12 @@ impl PageState {
         orbist_trace::skip!(
             "PageState::open is a storage helper and its caller records the resulting transition"
         );
+        self.pending_mcp = None;
+        self.mcp_result = None;
         self.tab = tab;
         self.settings_error = None;
+        self.confirming_fsevents = false;
+        self.media_form = None;
         self.rule = RuleView::default();
         self.cloud.open(tab, sources);
     }
@@ -268,12 +297,16 @@ impl Default for PageState {
             vault_notice: None,
             cloud: crate::cloud::State::default(),
             period: 30,
+            pending_mcp: None,
+            mcp_result: None,
             shown_command: None,
             shown_actions: None,
             observe: Observe::default(),
             menu: None,
             confirming_retry: false,
+            confirming_fsevents: false,
             recovery_guide: false,
+            media_form: None,
             destructive: None,
             usage: UsageView::default(),
             rule: RuleView::default(),
@@ -370,6 +403,7 @@ fn command(intent: &Intent, sources: &dyn SettingsSources) {
         Intent::ResetPanels => sources.reset_panels(),
         Intent::MovePanel(name, right, bottom) => sources.move_panel(name, *right, *bottom),
         Intent::RemovePanel(name) => sources.remove_panel(name),
+        Intent::CopyRunbook(name) => sources.copy_runbook(name),
         Intent::ToggleRunbook(name) => sources.toggle_runbook(name),
         Intent::Approve(rule, declared) => {
             let _exact = sources.approve(*rule, declared);
@@ -377,6 +411,8 @@ fn command(intent: &Intent, sources: &dyn SettingsSources) {
         Intent::ApproveProposal => sources.approve_proposal(None),
         Intent::ApproveWording(wording) => sources.approve_proposal(Some(wording)),
         Intent::DismissProposal => sources.dismiss_proposal(),
+        Intent::CreateRule => sources.create_rule(),
+        Intent::PauseRule(index, paused) => sources.pause_rule(*index, *paused),
         Intent::PauseAll => sources.pause_all(),
         Intent::ResumeAll => sources.resume_all(),
         _ => {}
@@ -569,11 +605,14 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         | Intent::ResetPanels
         | Intent::MovePanel(..)
         | Intent::RemovePanel(..)
+        | Intent::CopyRunbook(..)
         | Intent::ToggleRunbook(..)
         | Intent::Approve(..)
         | Intent::ApproveProposal
         | Intent::ApproveWording(..)
         | Intent::DismissProposal
+        | Intent::CreateRule
+        | Intent::PauseRule(..)
         | Intent::PauseAll
         | Intent::ResumeAll => command(intent, sources),
         Intent::SetRule(rule, choice) => sources.choose_rule(*rule, choice),
@@ -586,8 +625,45 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         }
         Intent::CheckProcess(name) => sources.check_process(name),
         Intent::RemoveProcess(name) => sources.remove_process(name),
+        Intent::PromptFsevents => state.confirming_fsevents = true,
+        Intent::CancelFsevents => state.confirming_fsevents = false,
+        Intent::ConfirmFsevents => {
+            state.confirming_fsevents = false;
+            state.settings_error = sources.restart_fsevents(true).err();
+        }
         Intent::Watch(key, index) => watch(sources, state, key, *index),
         Intent::PauseWatching => state.observe.paused = !state.observe.paused,
+        Intent::MediaForm(kind) => {
+            state.media_form = *kind;
+        }
+        Intent::ConfigureSearchService {
+            name,
+            endpoint,
+            api_key,
+        } => {
+            let image_model = sources.models().image;
+            state.settings_error = sources
+                .configure_media_provider(
+                    state
+                        .media_form
+                        .unwrap_or(orbist_protocol::MediaKind::Search),
+                    name,
+                    if state.media_form == Some(orbist_protocol::MediaKind::Image) {
+                        &image_model
+                    } else {
+                        ""
+                    },
+                    endpoint,
+                    api_key.as_deref(),
+                )
+                .err();
+            if state.settings_error.is_none() {
+                state.media_form = None;
+            }
+        }
+        Intent::WithdrawMedia(kind) => {
+            state.settings_error = sources.withdraw_media_provider(*kind).err();
+        }
         Intent::Menu(_)
         | Intent::Login { .. }
         | Intent::AddProject
@@ -595,6 +671,12 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         | Intent::SetCap(_)
         | Intent::RenameProject(_)
         | Intent::TagProject(_)
+        | Intent::EditMcp(..)
+        | Intent::SaveMcp
+        | Intent::Policy(..)
+        | Intent::RunMcp(..)
+        | Intent::ConfirmMcp
+        | Intent::NeedsAccount
         | Intent::Ask(_)
         | Intent::PreviewRule(_)
         | Intent::SaveRule(_)
@@ -612,6 +694,7 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         | Intent::Configuration(..)
         | Intent::Update(_)
         | Intent::SaveSecret
+        | Intent::SaveSearchService
         | Intent::PromptPurge
         | Intent::ConfirmPurge
         | Intent::PromptReset

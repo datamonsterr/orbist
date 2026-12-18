@@ -332,7 +332,7 @@ fn settings_pages_show_what_the_engine_holds(cx: &mut TestAppContext) {
     press(cx, "enter");
     cx.update(|window, cx| {
         shell.update(cx, |shell, cx| {
-            shell.tray(orbist_desktop::tray::TrayAction::PauseAll, window, cx)
+            shell.tray(orbist_desktop::tray::TrayAction::PauseAll, window, cx);
         });
     });
     reopened.settle();
@@ -649,7 +649,10 @@ fn usage_is_dated_priced_and_limited_to_the_period() {
             spend_at(journal, "work account", charge, amount, at).expect("a charge");
         }
     });
-    assert!(first.usage(7, 1).recent.is_empty());
+    assert_eq!(
+        first.usage(7, 1).recent,
+        Vec::<orbist_desktop::sources::TaskSpend>::new()
+    );
     let board = first.usage(7, 0);
     assert_eq!(
         (board.total.tokens.as_str(), board.total.cost.as_str()),
@@ -2564,12 +2567,15 @@ fn end_saved_desktop_grant_with_listener_off(cx: &mut TestAppContext) {
     assert_seen(cx, &["desk: Worker"]);
     click(cx, "desk: End");
     first.settle();
-    assert!(first.devices().connections.is_empty());
+    assert_eq!(first.devices().connections, Vec::<(String, String)>::new());
     drop(shell);
     cx.update(|window, _| window.remove_window());
     cx.run_until_parked();
     drop(first);
-    assert!(home(folder.path()).devices().connections.is_empty());
+    assert_eq!(
+        home(folder.path()).devices().connections,
+        Vec::<(String, String)>::new()
+    );
 }
 
 #[test]
@@ -2647,7 +2653,7 @@ fn wrapped_uses_live_period_without_an_ask(cx: &mut TestAppContext) {
     common::show_settings(&shell, cx, SettingsTab::Usage);
     click(cx, "Wrapped");
     assert_seen(cx, &["No usage in this period"]);
-    assert!(asks(&first, NavigationTarget::Global).is_empty());
+    assert_eq!(asks(&first, NavigationTarget::Global), Vec::<String>::new());
 }
 
 #[test]
@@ -2686,5 +2692,5 @@ fn move_secret_uses_the_masked_vault_form(cx: &mut TestAppContext) {
     click(cx, "Save secret");
     first.settle();
     assert_eq!(first.secrets().secrets[0].name, "DEPLOY_KEY");
-    assert!(asks(&first, NavigationTarget::Global).is_empty());
+    assert_eq!(asks(&first, NavigationTarget::Global), Vec::<String>::new());
 }

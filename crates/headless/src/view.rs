@@ -93,6 +93,8 @@ pub(crate) fn read_with(
                 id: approval.id.clone(),
                 task: approval.task.clone(),
                 summary: approval.summary.clone(),
+                risk: (!approval.risk.is_empty()).then(|| approval.risk.clone()),
+                command: (!approval.command.is_empty()).then(|| approval.command.clone()),
             })
             .collect(),
         turns: Vec::new(),
@@ -118,6 +120,7 @@ pub(crate) fn read_with(
         sign_ins: Vec::new(),
         forge_sign_ins: Vec::new(),
         forge: None,
+        pinned_notes: desktop::pinned_notes(home)?,
     };
     let projects = desktop::projects(home)?;
     mate(
@@ -233,27 +236,30 @@ fn mate(
                 kind: CardKind::Question,
                 lead: question.clone(),
                 update: question,
+                risk: None,
+                command: None,
             });
         } else if let Some(approval) = approval {
+            view.notices.push(NoticeView {
+                id: approval.id.clone(),
+                task: key.clone(),
+                mate: id.clone(),
+            });
             view.cards.push(CardView {
                 id: approval.id.clone(),
                 task: key.clone(),
                 kind: CardKind::Approval,
                 lead: approval.summary.clone(),
                 update: approval.id.clone(),
+                risk: (!approval.risk.is_empty()).then(|| approval.risk.clone()),
+                command: (!approval.command.is_empty()).then(|| approval.command.clone()),
             });
         } else if matches!(status, CrewStatus::Landed | CrewStatus::Failed)
             && !cards
                 .iter()
                 .any(|card| card.id.starts_with("checkpoint/") || card.id.starts_with("effect/"))
         {
-            view.cards.push(CardView {
-                id: key.clone(),
-                task: key.clone(),
-                kind: CardKind::Outcome,
-                lead: note.clone(),
-                update: format!("{key}:{status:?}"),
-            });
+            push_outcome_card(view, &id, &key, status, &note);
         }
         view.cards.extend(cards);
         crew.push(CrewView {
@@ -277,6 +283,32 @@ fn mate(
         crew,
     });
     Ok(())
+}
+
+fn push_outcome_card(view: &mut LocalView, mate: &str, key: &str, status: CrewStatus, note: &str) {
+    orbist_trace::skip!("Read-only outcome card projection during service refresh");
+    let update = format!("{key}:{status:?}");
+    if status == CrewStatus::Landed
+        && !view
+            .decisions
+            .iter()
+            .any(|decision| decision.card == key && decision.update == update)
+    {
+        view.notices.push(NoticeView {
+            id: format!("done/{key}"),
+            task: key.to_owned(),
+            mate: mate.to_owned(),
+        });
+    }
+    view.cards.push(CardView {
+        id: key.to_owned(),
+        task: key.to_owned(),
+        kind: CardKind::Outcome,
+        lead: note.to_owned(),
+        update,
+        risk: None,
+        command: None,
+    });
 }
 
 fn logins(home: &mut Coordinator) -> Result<Vec<LoginView>, ReplicaError> {

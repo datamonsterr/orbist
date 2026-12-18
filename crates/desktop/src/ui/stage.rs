@@ -15,7 +15,7 @@ use crate::keys::{Command, labelled};
 use crate::layout::{Placement, RING, STAGE_HEIGHT, STAGE_WIDTH, orbit};
 use crate::model::{CrewState, Crewmate, Provider};
 use crate::motion;
-use crate::session::Focus;
+use crate::session::{Focus, Overlay};
 use crate::theme;
 
 const CLOCK_SECONDS: u16 = 3600;
@@ -212,7 +212,30 @@ fn mark(provider: Provider, broken: bool, size: f32, color: Hsla) -> AnyElement 
         .into_any_element()
 }
 
+fn needs_you_badge(key: &str, diameter: f32) -> AnyElement {
+    orbist_trace::skip!("Pure canvas badge for a waiting crewmate");
+    control(
+        gpui::SharedString::from(format!("needs-you-{key}")),
+        Role::Label,
+        tr!("Needs you").to_owned(),
+    )
+    .absolute()
+    .top(px(diameter + 4.0))
+    .left(px(-14.0))
+    .px(px(6.0))
+    .py(px(1.5))
+    .rounded(px(999.0))
+    .bg(theme::raised())
+    .border_1()
+    .border_color(theme::accent())
+    .text_size(size_of(10.0))
+    .text_color(theme::accent())
+    .child(tr!("Needs you"))
+    .into_any_element()
+}
+
 fn pod(scene: &Scene, crew: &Crewmate, placed: &Placement, elapsed: f32) -> AnyElement {
+    orbist_trace::skip!("Pure canvas pod rendering");
     let diameter = placed.diameter;
     let color = state_color(placed.state);
     let glyph = match placed.state {
@@ -300,6 +323,7 @@ fn pod(scene: &Scene, crew: &Crewmate, placed: &Placement, elapsed: f32) -> AnyE
             .border_1()
             .border_color(theme::accent_glow())
     }))
+    .children((placed.state == CrewState::Asking).then(|| needs_you_badge(&crew.key, diameter)))
     .into_any_element_with(change, placed, top)
 }
 
@@ -461,8 +485,34 @@ fn orbit_view(shell: &Shell, scene: Scene, cx: &mut Context<Shell>) -> AnyElemen
     }
 }
 
-fn composer(shell: &Shell, asking: Option<Provider>, cx: &mut Context<Shell>) -> AnyElement {
+fn composer(
+    shell: &Shell,
+    asking: Option<Provider>,
+    waiting: usize,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
     orbist_trace::skip!("The Talk action records device status separately");
+    let waiting_pill = (waiting > 0).then(|| {
+        let label = if waiting == 1 {
+            tr!("1 decision waiting").to_owned()
+        } else {
+            tr!("{a0} decisions waiting", a0 = waiting).to_owned()
+        };
+        button("composer-waiting", label.clone())
+            .flex_none()
+            .h(px(26.0))
+            .px(px(9.0))
+            .rounded(px(999.0))
+            .border_1()
+            .border_color(theme::accent())
+            .bg(theme::raised())
+            .text_size(size_of(11.0))
+            .text_color(theme::accent())
+            .child(label)
+            .on_click(cx.listener(|shell, _, window, cx| {
+                shell.open_overlay(Overlay::Cards, window, cx);
+            }))
+    });
     let replying = asking.map(|provider| {
         control(
             "replying",
@@ -496,6 +546,7 @@ fn composer(shell: &Shell, asking: Option<Provider>, cx: &mut Context<Shell>) ->
         .pl(px(12.0))
         .pr(px(8.0))
         .children(replying)
+        .children(waiting_pill)
         .child(
             div()
                 .flex_1()
@@ -611,10 +662,91 @@ fn summary(crew: &Crewmate, cx: &mut Context<Shell>) -> AnyElement {
         .into_any_element()
 }
 
+fn pinned_notes_layer(
+    notes: &[orbist_protocol::PinnedNoteView],
+    cx: &mut Context<Shell>,
+) -> Option<AnyElement> {
+    orbist_trace::skip!("Pure pinned output notes overlay on the canvas");
+    if notes.is_empty() {
+        return None;
+    }
+    let items = notes.iter().map(|note| {
+        let note_id = note.id.clone();
+        let meta: Vec<String> = note
+            .pr
+            .iter()
+            .cloned()
+            .chain(note.files.iter().cloned())
+            .chain(note.links.iter().cloned())
+            .collect();
+        div()
+            .w(px(260.0))
+            .p(px(12.0))
+            .rounded(px(12.0))
+            .bg(theme::raised())
+            .border_1()
+            .border_color(theme::hairline_strong())
+            .flex()
+            .flex_col()
+            .gap(px(6.0))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.0))
+                    .child(div().text_size(size_of(13.0)).child(note.title.clone()))
+                    .child(
+                        button(
+                            gpui::SharedString::from(format!("unpin-{}", note.id)),
+                            tr!("Unpin").to_owned(),
+                        )
+                        .h(px(22.0))
+                        .px(px(6.0))
+                        .rounded(px(6.0))
+                        .border_1()
+                        .border_color(theme::hairline())
+                        .text_size(size_of(10.5))
+                        .text_color(theme::muted())
+                        .child(tr!("Unpin"))
+                        .on_click(cx.listener(
+                            move |shell, _, window, cx| {
+                                shell.unpin_note(&note_id, window, cx);
+                            },
+                        )),
+                    ),
+            )
+            .child(
+                div()
+                    .text_size(size_of(12.0))
+                    .text_color(theme::muted())
+                    .child(note.summary.clone()),
+            )
+            .children(
+                (!meta.is_empty()).then(|| mono(meta.join(" · "), 10.5).text_color(theme::quiet())),
+            )
+    });
+    Some(
+        div()
+            .absolute()
+            .top(px(24.0))
+            .left(px(24.0))
+            .flex()
+            .flex_col()
+            .gap(px(10.0))
+            .children(items)
+            .into_any_element(),
+    )
+}
+
 pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     orbist_trace::skip!("Stage rendering delegates recording events to the composer");
     let mate = shell.workspace.first_mate(shell.session.active());
-    let crew = mate.map_or_else(Vec::new, |mate| mate.crew.clone());
+    let crew: Vec<Crewmate> = mate
+        .map_or_else(Vec::new, |mate| mate.crew.clone())
+        .into_iter()
+        .filter(|crew| crew.state != CrewState::Landed || !shell.landed_left(&crew.key))
+        .collect();
     let selected = match shell.session.focus() {
         Focus::Crew(key) => Some(key.clone()),
         Focus::Composer | Focus::Overlay => None,
@@ -627,6 +759,8 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .iter()
         .find(|crew| crew.state == CrewState::Asking)
         .map(|crew| crew.provider);
+    let waiting = shell.waiting_count();
+    let pinned_notes = shell.workspace.pinned_notes(shell.session.active());
     let scene = Scene {
         crew,
         selected,
@@ -647,7 +781,7 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                 .w(px(560.))
                 .child(super::provider::placement(shell, cx)),
         )
-        .child(composer(shell, asking, cx));
+        .child(composer(shell, asking, waiting, cx));
     div()
         .flex_1()
         .min_w_0()
@@ -657,6 +791,7 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .items_center()
         .justify_center()
         .child(stage)
+        .children(pinned_notes_layer(&pinned_notes, cx))
         .children(chosen.map(|crew| summary(&crew, cx)))
         .into_any_element()
 }

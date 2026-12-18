@@ -74,6 +74,7 @@ pub struct ProjectSettings {
     pub working_branch: String,
     pub default_branch: String,
     pub tag_notes: Vec<(String, String)>,
+    pub ask_before_tools: bool,
 }
 
 impl ProjectSettings {
@@ -92,6 +93,7 @@ pub enum ProjectChange {
     Tag(String),
     Rigor(usize),
     CostLimit(usize),
+    AskBeforeTools(bool),
     Cap(u64),
     Grant(String, bool),
     Remove,

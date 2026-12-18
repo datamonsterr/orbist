@@ -375,6 +375,26 @@ pub trait Workspace {
         None
     }
 
+    fn notice_mate(&self, _notice: &str) -> Option<String> {
+        orbist_trace::skip!("Fixture workspaces have no live notice routing");
+        None
+    }
+
+    fn pinned_notes(&self, _mate: &str) -> Vec<orbist_protocol::PinnedNoteView> {
+        orbist_trace::skip!("Fixture workspaces have no persisted pinned notes");
+        Vec::new()
+    }
+
+    fn pin_note(&self, _note: orbist_protocol::PinnedNoteView) -> Result<(), String> {
+        orbist_trace::skip!("Fixture workspaces do not persist pinned notes");
+        Ok(())
+    }
+
+    fn unpin_note(&self, _id: &str) -> Result<(), String> {
+        orbist_trace::skip!("Fixture workspaces do not persist pinned notes");
+        Ok(())
+    }
+
     fn activity(&self, _mate: &str) -> Vec<Event> {
         Vec::new()
     }

@@ -711,6 +711,55 @@ impl LiveWorkspace {
         }
     }
 
+    fn pin_output(&self, card: &Card) -> Result<(), String> {
+        orbist_trace::skip!("pin_note traces the request before sending it");
+        let mate = self
+            .shown
+            .as_ref()
+            .and_then(|view| {
+                let task = card.task.as_deref().unwrap_or(&card.id);
+                view.mates
+                    .iter()
+                    .find(|mate| mate.crew.iter().any(|crew| crew.task == task))
+                    .map(|mate| mate.id.clone())
+            })
+            .unwrap_or_else(|| GLOBAL.to_owned());
+        self.pin_note(orbist_protocol::PinnedNoteView {
+            id: format!("note/{}", card.id),
+            task: card.task.clone().unwrap_or_else(|| card.id.clone()),
+            mate,
+            title: card.title.clone(),
+            summary: card.lead.clone(),
+            links: card
+                .lead
+                .split_whitespace()
+                .filter(|word| word.starts_with("https://") || word.starts_with("http://"))
+                .map(str::to_owned)
+                .collect(),
+            files: Vec::new(),
+            pr: None,
+        })
+    }
+
+    fn approval_request(id: String, answer: &str) -> (&'static str, LocalRequest) {
+        orbist_trace::skip!("decide traces the selected approval action");
+        if answer == "Always for this project" {
+            (
+                "approve_always",
+                LocalRequest::ApproveAlways { approval: id },
+            )
+        } else {
+            let allow = answer == "Allow once";
+            (
+                if allow { "approve" } else { "deny" },
+                LocalRequest::Approve {
+                    approval: id,
+                    allow,
+                },
+            )
+        }
+    }
+
     fn add_mate(&mut self, target: NavigationTarget, project: Option<&desktop::Project>) {
         orbist_trace::skip!("Assembles a mate view from the already shown state for display only");
         let id = target.conversation().0;
@@ -751,7 +800,9 @@ impl LiveWorkspace {
                 .iter()
                 .filter(|(_, row)| row.task == key)
             {
-                let mut card = if row.kind == CardKind::Outcome {
+                let mut card = if row.kind == CardKind::Outcome
+                    && mate.state != crate::model::CrewState::Landed
+                {
                     crew_card(&mate)
                 } else {
                     cards::render(row, &mate.title, &byline)
@@ -1090,12 +1141,15 @@ impl Workspace for LiveWorkspace {
                     },
                 )
             } else if card.chip == Chip::RequiredAction {
-                let allow = answer == "Allow once";
+                Self::approval_request(id, answer)
+            } else if card.chip == Chip::Note && answer == "Pin to canvas" {
+                self.pin_output(card)?;
                 (
-                    if allow { "approve" } else { "deny" },
-                    LocalRequest::Approve {
-                        approval: id,
-                        allow,
+                    "pin_note",
+                    LocalRequest::Decide {
+                        card: id,
+                        update: self.updates.get(&card.id).cloned().unwrap_or_default(),
+                        answer: answer.to_owned(),
                     },
                 )
             } else if let Some(question) = question
@@ -1157,6 +1211,36 @@ impl Workspace for LiveWorkspace {
             "notice": notice
         );
         Some((mate.clone(), task.clone()))
+    }
+
+    fn notice_mate(&self, notice: &str) -> Option<String> {
+        orbist_trace::skip!("Read-only lookup of the mate owning a notice");
+        self.notices
+            .iter()
+            .find(|(known, ..)| known.id == notice)
+            .map(|(_, mate, _)| mate.clone())
+    }
+
+    fn pinned_notes(&self, mate: &str) -> Vec<orbist_protocol::PinnedNoteView> {
+        orbist_trace::skip!("Read-only projection of persisted pinned notes for a mate");
+        self.shown.as_ref().map_or_else(Vec::new, |view| {
+            view.pinned_notes
+                .iter()
+                .filter(|note| note.mate == mate)
+                .cloned()
+                .collect()
+        })
+    }
+
+    fn pin_note(&self, note: orbist_protocol::PinnedNoteView) -> Result<(), String> {
+        orbist_trace::event!("desktop.pin_note", "id": &note.id, "task": &note.task);
+        self.home.send(&LocalRequest::PinNote { note })
+    }
+
+    fn unpin_note(&self, id: &str) -> Result<(), String> {
+        orbist_trace::event!("desktop.unpin_note", "id": id);
+        self.home
+            .send(&LocalRequest::UnpinNote { id: id.to_owned() })
     }
 
     fn activity(&self, mate: &str) -> Vec<Event> {
@@ -1369,6 +1453,8 @@ mod tests {
                     kind: CardKind::Question,
                     lead: "Need answer".to_owned(),
                     update: "u1".to_owned(),
+                    risk: None,
+                    command: None,
                 },
             ),
             (
@@ -1379,6 +1465,8 @@ mod tests {
                     kind: CardKind::Outcome,
                     lead: "Finished".to_owned(),
                     update: "u2".to_owned(),
+                    risk: None,
+                    command: None,
                 },
             ),
             (
@@ -1389,6 +1477,8 @@ mod tests {
                     kind: CardKind::Approval,
                     lead: "Approve".to_owned(),
                     update: "a3".to_owned(),
+                    risk: None,
+                    command: None,
                 },
             ),
             (
@@ -1399,6 +1489,8 @@ mod tests {
                     kind: CardKind::Approval,
                     lead: "Hidden".to_owned(),
                     update: "hidden".to_owned(),
+                    risk: None,
+                    command: None,
                 },
             ),
         ];

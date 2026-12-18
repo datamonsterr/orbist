@@ -36,6 +36,8 @@ In the [local MCP review journey](../crates/headless/tests/mcp.rs), a reviewer o
 Demonstrate task dependencies, readiness, tagging, plan changes, parallel isolated crewmates, steering through the durable inbox, report sorting and review handoffs.
 From the desktop task record, [steer the active attempt](../crates/desktop/tests/live.rs). Show Queued until the durable task inbox confirms delivery. Replay across interruption without duplicates and [reject changed targets and revoked senders](../crates/headless/src/service/steering.rs).
 A blocked crewmate keeps its place and resumes on a valid reply.
+When a task waits on an approval or question, show a "Needs you" badge on its canvas node, a waiting decision count on the composer that opens the card, and a count on the Cards button. Opening the waiting task's detail sheet embeds the decision inline with a plain-language summary, risk class (`read-only`, `writes`, `network`, `secrets`), collapsible raw command, and matching actions and keyboard hotkeys; hide empty detail fields rather than rendering blanks.
+On completion or a question, pop up the result card automatically over the canvas (non-modal, dismissable) and fire a system notification through the notify setting; clicking the notification focuses Orbist on that card. Output cards can be pinned to the canvas as persistent notes (summary, links, changed files, PR) that survive restart and sync to the phone; finished crew nodes leave the canvas once their output card is shown while history remains in the board and cards list.
 An interrupted first-mate or crewmate turn restores its conversation or presents an explicit, actionable recovery state.
 Preserve teach/learn workflows, task commands, runbooks and task retention/export.
 
@@ -106,6 +108,7 @@ Settings → Secrets shows the local service keyring status, active provider log
 Treat discovery, import, deployment, code execution, publishing and privilege escalation as separate grants. Validate repository identity, revision, paths, hashes and executable content before use. Reject escaping links, unexpected commands, embedded credentials and credentials disguised as configuration. Recheck grants at execution. Never inherit credentials through shared assets or grant a repository authority to raise its own privileges.
 
 Exercise the action gate on local and remote tools, built-in and externally supplied integrations, local MCP commands, browser sign-ins and secret access.
+Launch every harness in its autonomous mode by default (Claude Code `--permission-mode bypassPermissions`, Codex `approval_policy="never"` with `sandbox_mode="danger-full-access"`, and Antigravity/ACP `--dangerously-skip-permissions`) so driver tool prompts do not interrupt normal work and Orbist's own effect gate (publish, deploy, protected pushes, secrets, spend) is the sole source of approval cards. Provide a per-project "Ask before tools" override that restores driver permission prompts. Permit "Always for this project" on approval cards only where I06 allows it (excluding secrets and network risk classes).
 Verify managed policy strictest-wins, upstream harness limits, pre/post hooks, exact-operation consent and revocation.
 Spend one-time approval once and require a fresh decision for changed scope, inputs or destination.
 A mismatched MCP command revision cannot create an Always allow grant.

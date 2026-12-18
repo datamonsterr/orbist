@@ -395,6 +395,7 @@ fn allowed(role: Role, request: &LocalRequest) -> bool {
         | LocalRequest::EditProject {
             edit:
                 orbist_protocol::ProjectEdit::Grant(..)
+                | orbist_protocol::ProjectEdit::AskBeforeTools(..)
                 | orbist_protocol::ProjectEdit::Cap(..)
                 | orbist_protocol::ProjectEdit::CostLimit(..)
                 | orbist_protocol::ProjectEdit::Rigor(..)
@@ -419,6 +420,9 @@ fn allowed(role: Role, request: &LocalRequest) -> bool {
         | LocalRequest::PreviewRetain { .. }
         | LocalRequest::ConfirmRetain { .. }
         | LocalRequest::ResetData { .. }
+        | LocalRequest::PinNote { .. }
+        | LocalRequest::UnpinNote { .. }
+        | LocalRequest::ApproveAlways { .. }
         | LocalRequest::StartFreeze { .. }
         | LocalRequest::StopFreeze
         | LocalRequest::ExportCorpus { .. } => false,
@@ -1958,6 +1962,7 @@ mod tests {
             sign_ins: Vec::new(),
             forge_sign_ins: Vec::new(),
             forge: None,
+            pinned_notes: Vec::new(),
         }
     }
 
@@ -3394,6 +3399,10 @@ fn remote_roles_cannot_run_or_see_forge_sign_in() {
         },
         LocalRequest::EditProject {
             project: 1,
+            edit: orbist_protocol::ProjectEdit::AskBeforeTools(false),
+        },
+        LocalRequest::EditProject {
+            project: 1,
             edit: orbist_protocol::ProjectEdit::Grant("merge".into(), true),
         },
         LocalRequest::Deliver {
@@ -3490,6 +3499,24 @@ fn remote_roles_cannot_refresh_quota_or_access_local_routing() {
             task: "test".into(),
         },
         LocalRequest::RefreshQuota,
+        LocalRequest::PinNote {
+            note: orbist_protocol::PinnedNoteView {
+                id: "note-1".into(),
+                task: "t1".into(),
+                mate: "global".into(),
+                title: "Summary".into(),
+                summary: "Done".into(),
+                links: Vec::new(),
+                files: Vec::new(),
+                pr: None,
+            },
+        },
+        LocalRequest::UnpinNote {
+            id: "note-1".into(),
+        },
+        LocalRequest::ApproveAlways {
+            approval: "t1/approval/0".into(),
+        },
     ] {
         for role in [
             Role::Worker,

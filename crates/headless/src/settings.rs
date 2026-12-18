@@ -175,6 +175,7 @@ fn edit_project(home: &mut Coordinator, id: u64, edit: ProjectEdit) -> Outcome {
         ProjectEdit::CostLimit(limit) => settings.cost_limit = limit,
         ProjectEdit::Delivery(delivery) => settings.delivery = delivery,
         ProjectEdit::Autonomy(autonomy) => settings.autonomy = autonomy,
+        ProjectEdit::AskBeforeTools(enabled) => settings.ask_before_tools = enabled,
     }
     desktop::save_project(home, saved.id, settings).map_err(text)
 }
@@ -212,6 +213,10 @@ fn edit_rule(home: &mut Coordinator, id: u64, edit: RuleEdit) -> Outcome {
 }
 
 fn follow(home: &mut Coordinator, target: NavigationTarget, task: &str, notice: &str) -> Outcome {
+    if notice.starts_with("done/") || notice.contains("/approval/") {
+        orbist_trace::event!("notice.followed", "task": task, "notice": notice);
+        return work::select(home, PRINCIPAL, target).map_err(|refusal| format!("{refusal:?}"));
+    }
     let link = work::Link {
         target,
         task,

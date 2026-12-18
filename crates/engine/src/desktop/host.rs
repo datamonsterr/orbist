@@ -99,9 +99,17 @@ impl Setup<'_> {
         installed: bool,
     ) -> Result<NativeLaunch, String> {
         orbist_trace::skip!("Preparation is recorded with the launch; account paths are private");
+        let ask_before_tools = match task.target {
+            NavigationTarget::Project(id) => projects::projects(home)
+                .ok()
+                .and_then(|list| list.into_iter().find(|project| project.id == id))
+                .is_some_and(|project| project.settings.ask_before_tools),
+            NavigationTarget::Global => false,
+        };
         let launch = installed
             .then(|| self.native(run, harness))
             .flatten()
+            .map(|launch| launch.ask_before_tools(harness, ask_before_tools))
             .ok_or_else(|| format!("{} is not installed on this computer", run.provider))?;
         if run.account != format!("system-{}", run.provider) {
             let target = crate::setup::home::Target {

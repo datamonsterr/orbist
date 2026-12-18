@@ -1006,6 +1006,9 @@ impl Service {
                 &task,
                 &effect,
             )),
+            LocalRequest::ApproveAlways { approval } => self.approve_always(home, &approval),
+            LocalRequest::PinNote { note } => done(desktop::pin_note(home, &note)),
+            LocalRequest::UnpinNote { id } => done(desktop::unpin_note(home, &id)),
             LocalRequest::Retry { task } => retry(home, &task),
             LocalRequest::Stop { task } => self.stop(home, &task),
             LocalRequest::Steer { task, message } => steer(home, &task, &message),
@@ -1218,6 +1221,35 @@ impl Service {
                 },
             )),
             None => done(desktop::decide_waiting(home, &approval, allow).map(drop)),
+        }
+    }
+
+    fn approve_always(&mut self, home: &mut Coordinator, id: &str) -> LocalReply {
+        orbist_trace::event!("approval.local_always", "approval_id": id);
+        let found = desktop::pending_approvals(home)
+            .map(|pending| pending.into_iter().find(|approval| approval.id == id));
+        let approval = match found {
+            Ok(Some(approval)) => approval,
+            Ok(None) => return refused(&"nothing waits on this approval"),
+            Err(error) => return refused(&error),
+        };
+        let allow = match home.check_caller(&approval.task) {
+            Ok(()) => true,
+            Err(Refusal::Revoked) => false,
+            Err(error) => return refused(&error),
+        };
+        if !allow {
+            return self.approve(home, id, false);
+        }
+        match self.waiting.remove(id) {
+            Some(waiters) => done(desktop::decide_approval_always(home, &approval).map(
+                |allowed| {
+                    for waiter in waiters {
+                        waiter(allowed && self.may_publish(home));
+                    }
+                },
+            )),
+            None => done(desktop::decide_approval_always(home, &approval).map(drop)),
         }
     }
 }

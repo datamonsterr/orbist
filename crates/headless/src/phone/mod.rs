@@ -344,6 +344,7 @@ fn moves(home: &Coordinator) -> Result<Vec<PhoneMove>, ReplicaError> {
 }
 
 fn narrowed(view: LocalView, moves: Vec<PhoneMove>, project: Option<&str>) -> PhoneView {
+    orbist_trace::skip!("Pure read-only projection of LocalView for a phone client");
     let mates: Vec<_> = view
         .mates
         .into_iter()
@@ -377,6 +378,11 @@ fn narrowed(view: LocalView, moves: Vec<PhoneMove>, project: Option<&str>) -> Ph
         .into_iter()
         .filter(|turn| shown(&turn.task))
         .collect();
+    let pinned_notes = view
+        .pinned_notes
+        .into_iter()
+        .filter(|note| project.is_none_or(|wanted| note.mate == wanted))
+        .collect();
     PhoneView {
         projects: mates
             .into_iter()
@@ -390,6 +396,7 @@ fn narrowed(view: LocalView, moves: Vec<PhoneMove>, project: Option<&str>) -> Ph
         tasks,
         activity,
         moves,
+        pinned_notes,
     }
 }
 

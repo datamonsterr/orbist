@@ -494,7 +494,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       <div class="stage-bottom">
         <button class="signal" type="button" id="open-decision" hidden>
           <span class="signal-icon"><svg class="i" aria-hidden="true"><use href="#i-decision"/></svg></span>
-          <span class="signal-copy grow"><span class="eyebrow">Waiting on you · ORB-24</span><strong>Choose the first-run pairing scope</strong></span>
+          <span class="signal-copy grow"><span class="eyebrow">1 decision waiting · ORB-24</span><strong>Choose the first-run pairing scope</strong></span>
           <span class="cta">Review decision</span><svg class="i" aria-hidden="true"><use href="#i-arrow"/></svg>
         </button>
         <div><label>Placement <select id="placement"><option>Device</option><option>Claude cloud</option><option>Codex cloud</option></select></label>
@@ -822,7 +822,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       const [x, y, label] = point;
       const name = escape(item.name);
       const landed = item.state === "landed";
-      const caption = landed ? "Landed" : name;
+      const waiting = item.state === "waiting";
+      const caption = landed ? "Landed" : waiting ? "Needs you" : name;
       const captionDetail = landed ? key : `${key} · ${states[item.state]}`;
       const aria = `${caption} ${captionDetail}, ${landed ? name + ", " : ""}${item.agent}`;
       return `<button class="pod pod-${item.state} caption-${label}" type="button" style="--x:${x / 8.8}%;--y:${y / 3.5}%;--size:${sizes[item.size]}px" data-task="${key}" aria-label="${aria}">${icon("agent-" + item.mark)}${landed ? icon("check", "i landed-mark") : ""}${label === "none" ? "" : `<span class="pod-caption" aria-hidden="true"><span>${caption}</span> <span class="mono">${captionDetail}</span></span>`}</button>`;

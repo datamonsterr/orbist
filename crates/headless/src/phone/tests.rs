@@ -2312,6 +2312,58 @@ fn re_elected_home_publishes_only_through_a_service_started_for_its_new_term() {
     ));
 }
 
+#[tokio::test]
+async fn pin_and_unpin_notes_persist_across_restart_and_sync_to_phone() {
+    let home = Home::start(None);
+    let handset = Handset::new();
+    let mut phone = handset.joined(&home).await;
+    let note = orbist_protocol::PinnedNoteView {
+        id: "note-t1".into(),
+        task: "t1".into(),
+        mate: "global".into(),
+        title: "Fix login".into(),
+        summary: "Updated session cookie handling".into(),
+        links: vec!["https://example.com/pr/42".into()],
+        files: vec!["src/auth.rs".into()],
+        pr: Some("#42".into()),
+    };
+    assert_eq!(
+        home.local(LocalRequest::PinNote { note: note.clone() })
+            .await,
+        LocalReply::Done
+    );
+    let synced = phone.until(|view| view.pinned_notes.contains(&note)).await;
+    assert_eq!(synced.pinned_notes, vec![note.clone()]);
+
+    let state = home.state();
+    drop(phone);
+    drop(home.service);
+    let restarted = Embedded::start(&state, Programs::none()).unwrap();
+    let LocalReply::View(local_after) = call(&state, &LocalRequest::View).await.unwrap() else {
+        panic!("expected view after restart");
+    };
+    assert_eq!(local_after.pinned_notes, vec![note.clone()]);
+    assert_eq!(
+        call(
+            &state,
+            &LocalRequest::UnpinNote {
+                id: "note-t1".into(),
+            },
+        )
+        .await
+        .unwrap(),
+        LocalReply::Done
+    );
+    let LocalReply::View(unpinned) = call(&state, &LocalRequest::View).await.unwrap() else {
+        panic!("expected view after unpin");
+    };
+    assert_eq!(
+        unpinned.pinned_notes,
+        [] as [orbist_protocol::PinnedNoteView; 0]
+    );
+    drop(restarted);
+}
+
 #[test]
 fn phone_diagnostic_rechecks_enrollment_after_restart() {
     use super::{Phone, diagnostics, remove, save, serve};

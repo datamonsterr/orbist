@@ -80,7 +80,8 @@ fn concurrent(
                             [
                                 "acp",
                                 "--gemini_dir",
-                                &home.join(".gemini").display().to_string()
+                                &home.join(".gemini").display().to_string(),
+                                "--dangerously-skip-permissions",
                             ]
                         );
                         assert_eq!(

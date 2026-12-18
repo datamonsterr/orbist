@@ -88,6 +88,7 @@ fn project(
         working_branch: "orbist/work".to_owned(),
         default_branch: "main".to_owned(),
         tag_notes: Vec::new(),
+        ask_before_tools: false,
     }
 }
 
@@ -755,6 +756,7 @@ impl ProjectSource for FixtureSettings {
             }
             ProjectChange::Rigor(rigor) => settings.rigor = *rigor,
             ProjectChange::CostLimit(limit) => settings.cost_limit = *limit,
+            ProjectChange::AskBeforeTools(enabled) => settings.ask_before_tools = *enabled,
             ProjectChange::Remove => {}
         }
     }

@@ -359,6 +359,14 @@ fn output(outcome: Result<Value, String>) -> LocalReply {
 fn work_request(home: &mut Coordinator, data: &Path, request: LocalRequest) -> LocalReply {
     orbist_trace::skip!("Carries work request payloads that stay out of the trace");
     let done = match request {
+        LocalRequest::MachinePolicy { node, update } => {
+            return output(desktop::machine::configure(
+                home,
+                data,
+                node.as_deref(),
+                update,
+            ));
+        }
         LocalRequest::ExpireSession { task } => {
             work::expire_session(&mut Journal(home), &TaskId(task)).map_err(text)
         }

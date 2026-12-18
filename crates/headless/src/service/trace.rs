@@ -81,6 +81,7 @@ macro_rules! operation_only {
             | Request::CheckSecret { .. }
             | Request::SaveSecret { .. }
             | Request::RemoveSecret { .. }
+            | Request::MachinePolicy { .. }
             | Request::SetRoutingMode { .. }
             | Request::SetProviderMode { .. }
             | Request::DecideRoute { .. }

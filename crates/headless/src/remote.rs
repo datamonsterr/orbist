@@ -382,6 +382,7 @@ fn allowed(role: Role, request: &LocalRequest) -> bool {
         | LocalRequest::DecideDesktop { .. }
         | LocalRequest::AllowDesktop { .. }
         | LocalRequest::ForgetDesktop { .. }
+        | LocalRequest::MachinePolicy { .. }
         | LocalRequest::SetRoutingMode { .. }
         | LocalRequest::SetProviderMode { .. }
         | LocalRequest::DecideRoute { .. }
@@ -3554,6 +3555,10 @@ fn remote_roles_cannot_inherit_local_cloud_authority() {
 #[test]
 fn remote_roles_cannot_refresh_quota_or_access_local_routing() {
     for request in [
+        LocalRequest::MachinePolicy {
+            node: None,
+            update: Some(serde_json::json!({})),
+        },
         LocalRequest::SetRoutingMode {
             mode: "Active".into(),
         },

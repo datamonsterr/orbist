@@ -158,6 +158,7 @@ fn devices() -> DeviceBoard {
     configuration.override_in_project("Harness", "codex");
     let pair = |one: &str, two: &str| (one.to_owned(), two.to_owned());
     DeviceBoard {
+        policies: Vec::new(),
         devices: computers(),
         standby: Standby {
             active: "this computer".to_owned(),

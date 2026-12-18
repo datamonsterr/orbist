@@ -102,6 +102,9 @@ pub fn act(
         &intent,
         Intent::SignIn(_)
             | Intent::ReadCode(..)
+            | Intent::Limit(..)
+            | Intent::EditLimit(..)
+            | Intent::Preset(..)
             | Intent::RenameDevice(..)
             | Intent::AddressDevice(..)
             | Intent::Device(..)

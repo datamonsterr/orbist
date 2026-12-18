@@ -160,8 +160,16 @@ pub enum TailscaleState {
     Pending,
 }
 
+pub type MachineRow = (
+    Option<String>,
+    String,
+    orbist_engine::desktop::machine::Policy,
+    orbist_engine::execution::Preset,
+);
+
 #[derive(Clone, Debug)]
 pub struct DeviceBoard {
+    pub policies: Vec<MachineRow>,
     pub devices: Vec<Device>,
     pub standby: Standby,
     pub placement: Placement,
@@ -184,6 +192,10 @@ pub struct PhoneInvite {
 }
 
 pub trait DeviceSource {
+    fn set_limit(&self, _node: Option<String>, _key: &str, _value: &str) -> Result<(), String> {
+        orbist_trace::skip!("Only live devices support coordinator policy edits");
+        Err("No local service".into())
+    }
     fn local_configuration(&self) -> Option<crate::configuration::Local> {
         orbist_trace::skip!("Fixtures and non-local views have no coordinator filesystem");
         None

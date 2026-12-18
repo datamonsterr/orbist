@@ -75,6 +75,14 @@ impl Report {
     }
 }
 
+fn authorize_launch(home: &mut Coordinator, task: &str) -> Result<(), Refusal> {
+    orbist_trace::skip!("Recheck current limits at the driver spawn boundary");
+    match desktop::machine::blocked(home, task) {
+        Ok(None) => Ok(()),
+        _ => Err(Refusal::Revoked),
+    }
+}
+
 struct Reporter {
     task: String,
     reports: mpsc::UnboundedSender<Report>,
@@ -597,6 +605,23 @@ impl Service {
         }
     }
 
+    fn take_quota(&mut self, home: &mut Coordinator, started: Instant, results: Vec<QuotaResult>) {
+        orbist_trace::skip!("Applies a finished quota poll recorded by its own events");
+        self.quota_refreshing = false;
+        if self.quota_polled == Some(started) {
+            let connected = quota_targets(home);
+            let current = results
+                .into_iter()
+                .filter(|(harness, id, _)| {
+                    connected
+                        .iter()
+                        .any(|(known, name)| known == harness && id == name)
+                })
+                .collect();
+            apply_quota_results(home, current, view::millis());
+        }
+    }
+
     fn defer_fenced_report(&mut self, report: Report) {
         orbist_trace::event!("service.report_fenced");
         match report {
@@ -621,8 +646,9 @@ impl Service {
             return;
         }
         let recorded = match report {
-            Report::Authorize(_, answer) => {
-                answer.send(authority).ok();
+            Report::Authorize(task, answer) => {
+                let result = authority.and_then(|()| authorize_launch(home, &task));
+                answer.send(result).ok();
                 return;
             }
             #[cfg(target_os = "linux")]
@@ -634,19 +660,7 @@ impl Service {
             }
             Report::SignIn => return,
             Report::Quota(started, results) => {
-                self.quota_refreshing = false;
-                if self.quota_polled == Some(started) {
-                    let connected = quota_targets(home);
-                    let current = results
-                        .into_iter()
-                        .filter(|(harness, id, _)| {
-                            connected
-                                .iter()
-                                .any(|(known, name)| known == harness && id == name)
-                        })
-                        .collect();
-                    apply_quota_results(home, current, view::millis());
-                }
+                self.take_quota(home, started, results);
                 Ok(())
             }
             Report::Session(task, session) => {

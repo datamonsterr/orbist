@@ -153,6 +153,7 @@ _version: 1
 "CLI coverage · {hooks}": "CLI coverage · {hooks}"
 "CLI hooks": "CLI hooks"
 "CLI not installed": "CLI not installed"
+"Override · {value}": "Override · {value}"
 "CPU, memory and crew slots": "CPU, memory and crew slots"
 "Cache read": "Cache read"
 "Cache write": "Cache write"

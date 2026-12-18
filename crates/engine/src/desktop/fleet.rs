@@ -388,7 +388,7 @@ pub fn next_attempt(home: &Coordinator, task: &TaskId) -> Option<AttemptRef> {
     })
 }
 
-fn hold(home: &mut Coordinator, run: &Run, message: &str) -> Result<bool, ReplicaError> {
+pub(super) fn hold(home: &mut Coordinator, run: &Run, message: &str) -> Result<bool, ReplicaError> {
     orbist_trace::event!("run.held", "task": run.task);
     if run.detail != message {
         host::save(
@@ -523,6 +523,21 @@ fn missing_candidate_reason(
     )
 }
 
+fn candidates(
+    home: &mut Coordinator,
+    now: u64,
+    task: &str,
+) -> Result<Vec<fleet::Worker>, ReplicaError> {
+    orbist_trace::skip!("Apply machine holds before ranking the remaining candidates");
+    let mut workers = workers(home, now)?;
+    for worker in &mut workers {
+        if worker.reason.is_none() {
+            worker.reason = super::machine::worker_blocked(home, worker, task)?.map(str::to_owned);
+        }
+    }
+    Ok(workers)
+}
+
 pub(super) fn place(
     home: &mut Coordinator,
     run: &Run,
@@ -563,7 +578,7 @@ pub(super) fn place(
         return hold(home, run, "Project access has been revoked.");
     }
     let mode = super::login_mode(home, &task.target.conversation().0)?;
-    let workers = workers(home, now)?;
+    let workers = candidates(home, now, &run.task)?;
     let holders = lease_holders(home)?;
     let mut choices = BTreeMap::new();
     let mut best_blocker: Option<(Blocker, &str)> = None;

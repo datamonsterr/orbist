@@ -523,6 +523,24 @@ fn missing_candidate_reason(
     )
 }
 
+fn worker_policy_blocker(
+    home: &Coordinator,
+    worker: &fleet::Worker,
+    actions: &[&str],
+    pinned: bool,
+) -> Option<&'static str> {
+    orbist_trace::skip!("Read-only worker eligibility check before place records the decision");
+    if !actions.is_empty() {
+        let capabilities = home.capabilities(&worker.id);
+        if !actions.iter().all(|action| capabilities.contains(*action)) {
+            return Some("This automation requires an unavailable action.");
+        }
+    }
+    (!pinned && worker.mode == Participation::ExplicitOnly).then_some(
+        "Explicit-only participation. Pin this project or allow automatic placement in Devices.",
+    )
+}
+
 pub(super) fn place(
     home: &mut Coordinator,
     run: &Run,
@@ -578,24 +596,8 @@ pub(super) fn place(
         if pin.is_some_and(|id| *id != worker.id) {
             continue;
         }
-        if !actions.is_empty()
-            && !actions
-                .iter()
-                .all(|action| home.capabilities(&worker.id).contains(*action))
-        {
-            record_blocker(
-                &mut best_blocker,
-                Blocker::Policy,
-                "This automation requires an unavailable action.",
-            );
-            continue;
-        }
-        if pin.is_none() && worker.mode == Participation::ExplicitOnly {
-            record_blocker(
-                &mut best_blocker,
-                Blocker::Policy,
-                "Explicit-only participation. Pin this project or allow automatic placement in Devices.",
-            );
+        if let Some(reason) = worker_policy_blocker(home, worker, &actions, pin.is_some()) {
+            record_blocker(&mut best_blocker, Blocker::Policy, reason);
             continue;
         }
         if let Some(reason) = &worker.reason {

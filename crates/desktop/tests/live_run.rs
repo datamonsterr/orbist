@@ -764,7 +764,6 @@ fn automation_pause_and_exact_approval_survive_reopening_the_home() {
     home.pause_rule(0, false);
     home.settle();
     assert_eq!(home.rules()[0].state(), "On");
-    // Simulate a missed occurrence during downtime, then let the home loop catch up.
     home.seed(|engine| {
         let saved = desktop::rules(engine).expect("saved rules").remove(0);
         desktop::save_rule_at(engine, &saved, Some(0)).expect("last observed tick");

@@ -71,7 +71,6 @@ pub fn outside_inbox(home: &Coordinator) -> Result<Vec<InboxEntry>, ReplicaError
     journal::list(home, "intake-inbox/")
 }
 
-/// Only for the home adapter after HMAC verification and repository mapping.
 pub fn receive_webhook(
     home: &mut Coordinator,
     source: &str,

@@ -407,6 +407,11 @@ fn local_fleet_request(request: &LocalRequest) -> bool {
             | LocalRequest::SetStandaloneHomes { .. }
             | LocalRequest::PreviewImportHome { .. }
             | LocalRequest::ImportHome { .. }
+            | LocalRequest::MachinePolicy { .. }
+            | LocalRequest::SetRunLimits { .. }
+            | LocalRequest::SetRoutingMode { .. }
+            | LocalRequest::ChangeAccount { .. }
+            | LocalRequest::SetProviderMode { .. }
     )
 }
 
@@ -481,12 +486,7 @@ fn allowed_workspace_request(role: Role, request: &LocalRequest) -> bool {
         | LocalRequest::DecideDesktop { .. }
         | LocalRequest::AllowDesktop { .. }
         | LocalRequest::ForgetDesktop { .. }
-        | LocalRequest::MachinePolicy { .. }
-        | LocalRequest::SetRunLimits { .. }
         | LocalRequest::ContextUsage
-        | LocalRequest::SetRoutingMode { .. }
-        | LocalRequest::ChangeAccount { .. }
-        | LocalRequest::SetProviderMode { .. }
         | LocalRequest::DecideRoute { .. }
         | LocalRequest::RefreshQuota
         | LocalRequest::StoreCredential { .. }

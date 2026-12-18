@@ -62,16 +62,20 @@ fn linux_process_identity(pid: u32) -> Option<Identity> {
         .nth(19)?
         .parse::<u64>()
         .ok()?;
-    let cmdline = std::fs::read(format!("/proc/{pid}/cmdline"))
-        .ok()
-        .map_or_default(|bytes| {
-            bytes
-                .split(|byte| *byte == 0)
-                .filter(|part| !part.is_empty())
-                .map(|part| String::from_utf8_lossy(part).into_owned())
-                .collect::<Vec<_>>()
-                .join(" ")
-        });
+    let mut cmdline = String::new();
+    for _ in 0..50 {
+        let bytes = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+        cmdline = bytes
+            .split(|byte| *byte == 0)
+            .filter(|part| !part.is_empty())
+            .map(|part| String::from_utf8_lossy(part).into_owned())
+            .collect::<Vec<_>>()
+            .join(" ");
+        if !cmdline.is_empty() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
     let command = if cmdline.is_empty() {
         let open = stat.find('(')?;
         stat.get(open + 1..close)?.to_owned()

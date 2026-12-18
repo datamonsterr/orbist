@@ -1,0 +1,133 @@
+{
+  "entries": [
+    {
+      "id": "desktop-languages",
+      "kind": "feature",
+      "area": "settings",
+      "title": "Use the desktop app in twelve languages",
+      "body": "Choose English, Español, Tiếng Việt, 简体中文, 繁體中文, 日本語, 한국어, Français, Deutsch, Português (Brasil), Русский or العربية in Settings → Appearance. Arabic text displays, but the layout stays left to right.",
+      "docsPages": []
+    },
+    {
+      "id": "live-general-settings",
+      "kind": "feature",
+      "area": "settings",
+      "title": "Change everyday choices in General",
+      "body": "Start Orbist at login on Linux and macOS, choose notifications and decide how long to keep the working files of closed tasks. Files are kept forever unless you change it.",
+      "docsPages": []
+    },
+    {
+      "id": "device-settings-picker",
+      "kind": "feature",
+      "area": "devices",
+      "title": "Set limits for each computer",
+      "body": "Pick a computer in Settings → Intelligence to set how many agents it runs at once and its Balanced or Background preset. Changes for an offline computer wait until it reconnects. Other settings pages are not per computer yet.",
+      "docsPages": []
+    },
+    {
+      "id": "heavy-job-control",
+      "kind": "feature",
+      "area": "devices",
+      "title": "Run heavy jobs without overloading a computer",
+      "body": "Start, follow and stop one heavy command from Settings → Devices. Orbist holds it while the processor is busy.",
+      "docsPages": []
+    },
+    {
+      "id": "worker-pairing-codes",
+      "kind": "feature",
+      "area": "devices",
+      "title": "Pair a worker with a one-time code",
+      "body": "Add a headless computer on your network with a one-time code or a terminal QR code.",
+      "docsPages": []
+    },
+    {
+      "id": "account-sign-in",
+      "kind": "feature",
+      "area": "routing",
+      "title": "Sign in to provider accounts from Settings",
+      "body": "Run the sign-in on the host computer, see quota freshness and choose where each account is used.",
+      "docsPages": []
+    },
+    {
+      "id": "custom-api-endpoints",
+      "kind": "feature",
+      "area": "routing",
+      "title": "Connect a custom API endpoint",
+      "body": "Use a compatible endpoint with a key stored in the device vault.",
+      "docsPages": []
+    },
+    {
+      "id": "desktop-dictation",
+      "kind": "feature",
+      "area": "desktop",
+      "title": "Dictate requests on the desktop",
+      "body": "Connect an OpenAI-compatible transcription endpoint and speak your request.",
+      "docsPages": []
+    },
+    {
+      "id": "desktop-toolbar",
+      "kind": "feature",
+      "area": "desktop",
+      "title": "Switch first mates and motion from the toolbar",
+      "body": "Open the first-mate switcher, motion controls and shortcut help by mouse or keyboard. Pause all in the tray pauses automation until you resume it.",
+      "docsPages": []
+    },
+    {
+      "id": "delivery-cards",
+      "kind": "feature",
+      "area": "projects",
+      "title": "Review and merge finished work from a card",
+      "body": "Merge cards show committed work ready for review, along with delivery progress and holds.",
+      "docsPages": []
+    },
+    {
+      "id": "interrupted-run-recovery",
+      "kind": "feature",
+      "area": "crew",
+      "title": "Recover interrupted work",
+      "body": "Review runs that stopped unexpectedly and choose how to continue. Checkpoint restores are protected.",
+      "docsPages": []
+    },
+    {
+      "id": "managed-approvals",
+      "kind": "feature",
+      "area": "security",
+      "title": "Review and revoke Always grants",
+      "body": "See the approval policy that applies and revoke grants you no longer want.",
+      "docsPages": []
+    },
+    {
+      "id": "update-rollback-history",
+      "kind": "improvement",
+      "area": "releases",
+      "title": "See why an update failed",
+      "body": "Orbist explains a failed check, restart or rollback and returns to the previous version if a new one is unhealthy. What’s changed stays available after you dismiss it.",
+      "docsPages": []
+    },
+    {
+      "id": "install-channel-choice",
+      "kind": "improvement",
+      "area": "installation",
+      "title": "Choose stable or nightly when installing",
+      "body": "The install command asks which channel you want. Pass a channel to skip the question.",
+      "docsPages": []
+    },
+    {
+      "id": "keyboard-remaps",
+      "kind": "improvement",
+      "area": "settings",
+      "title": "Keep your keyboard shortcuts",
+      "body": "Changed and removed shortcuts now survive a restart.",
+      "docsPages": []
+    },
+    {
+      "id": "home-move-all-workspaces",
+      "kind": "fix",
+      "area": "devices",
+      "title": "Move projects from every workspace",
+      "body": "Moving your home to another computer now includes projects from every workspace, not only the open one.",
+      "docsPages": []
+    }
+  ],
+  "exclusions": []
+}

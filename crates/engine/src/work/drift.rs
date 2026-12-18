@@ -52,6 +52,7 @@ pub fn spec_drift(
     sources: &Sources<'_>,
     settings: &[&str],
 ) -> io::Result<Vec<Drift>> {
+    orbist_trace::skip!("Read-only drift scan; callers record the resulting drift cards");
     let files = [
         sources.spec,
         sources.documentation,

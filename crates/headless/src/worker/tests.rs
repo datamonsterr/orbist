@@ -1263,6 +1263,15 @@ async fn coordinator_dispatch_launches_once_reports_started_to_completed_and_sur
     sync_once(&mut fleet, &mut device, &mut worker, 1060).await?;
     assert_eq!(device.executions(), 1);
 
+    fleet.term.store(1, Ordering::Relaxed);
+    worker.max_concurrent = 0;
+    for time in [1070, 1080] {
+        let mut poll = worker.poll(&mut device, time)?;
+        poll.event = None;
+        assert_eq!(poll.capacity, 0);
+        sync_poll(&mut fleet, &mut device, &mut worker, poll).await?;
+    }
+    assert_eq!(device.authenticated_generation(), Some(1));
     fleet.coordinator.dispatch_order(order.clone(), &[])?;
     receive_batch(&mut worker, &mut device, Some(order), Vec::new())?;
     assert_eq!(device.executions(), 1);
@@ -1462,6 +1471,15 @@ async fn revocation_between_offer_and_launch_withdraws_the_prepared_order() -> T
 
 #[tokio::test]
 async fn revoking_a_running_worker_stops_it_once_despite_repeated_polls() -> TestResult {
+    stop_disconnected_worker(true).await
+}
+
+#[tokio::test]
+async fn offline_stop_survives_home_restart_and_repeated_delivery() -> TestResult {
+    stop_disconnected_worker(false).await
+}
+
+async fn stop_disconnected_worker(revoke: bool) -> TestResult {
     let temp = tempfile::tempdir()?;
     let (mut fleet, mut device, mut worker, order) = offered_order(temp.path()).await?;
     write_executable(
@@ -1481,12 +1499,25 @@ while read -r request; do :; done
     let id = &order.attempt;
     assert_eq!(device.attempt(id), Some(&AttemptState::Running));
     let home = &mut fleet.coordinator;
-    home.replace_phone(
-        "abc",
-        &[Change::Delete {
-            scope: Scope::Engine,
-            key: "phone/device/abc".into(),
-        }],
+    if revoke {
+        home.replace_phone(
+            "abc",
+            &[Change::Delete {
+                scope: Scope::Engine,
+                key: "phone/device/abc".into(),
+            }],
+        )?;
+    } else {
+        home.stop_order(id)?;
+    }
+    *home = Coordinator::new(identity("home"), address(1));
+    *home = Coordinator::restore(
+        identity("home"),
+        address(1),
+        Term(
+            Store::open(&temp.path().join("home.redb"))?,
+            fleet.term.clone(),
+        ),
     )?;
     assert!(
         home.assignment(id)

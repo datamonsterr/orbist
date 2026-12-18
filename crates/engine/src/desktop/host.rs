@@ -674,6 +674,18 @@ pub fn prepare_runs(home: &mut Coordinator, setup: Setup<'_>) -> Result<Vec<Orde
                 continue;
             }
         }
+        if let Some(NavigationTarget::Project(id)) =
+            task_of(home, &run.task)?.map(|task| task.target)
+            && let Some(project) = projects(home)?.into_iter().find(|p| p.id == id)
+            && project.at_limit(home)?
+        {
+            refuse(
+                home,
+                run,
+                "Project cost limit reached. Edit the cap before retrying.",
+            )?;
+            continue;
+        }
         if super::fleet::place(home, &run, local_ready, home.now().0)? {
             continue;
         }

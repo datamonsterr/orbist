@@ -1,3 +1,5 @@
+mod access;
+pub use access::{SecretRead, TaskVault};
 mod sealed;
 mod store;
 use std::{

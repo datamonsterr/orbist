@@ -514,6 +514,9 @@ fn a_system_login_with_no_known_quota_still_has_a_meter_and_menu(cx: &mut TestAp
     assert_eq!(workspace.login_mode("global"), "Pinned:system-claude");
 }
 
+#[path = "live_run/delivery.rs"]
+mod delivery;
+
 #[test]
 fn always_reuses_only_the_reviewed_action_until_revoked() {
     use orbist_desktop::sources::SecretSource;

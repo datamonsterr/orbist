@@ -15,6 +15,7 @@ mod settings_figures;
 mod settings_page;
 mod stage;
 mod stages;
+pub(crate) mod top_bar;
 mod updates;
 mod views;
 mod voice;
@@ -225,6 +226,7 @@ pub struct Shell {
     joining: Joining,
     query: Entity<InputState>,
     root_focus: FocusHandle,
+    toolbar: top_bar::Toolbar,
     selected_result: usize,
     results_scroll: ScrollHandle,
     deck: Deck,
@@ -373,6 +375,7 @@ impl Shell {
             joining: Joining::new(window, cx),
             query,
             root_focus: cx.focus_handle(),
+            toolbar: top_bar::Toolbar::new(cx),
             selected_result: 0,
             results_scroll: ScrollHandle::new(),
             deck: Deck::default(),
@@ -403,6 +406,9 @@ impl Shell {
             _subscriptions: subscriptions,
         };
         shell.apply_appearance(window, cx);
+        cx.set_reduce_motion(
+            shell.toolbar.system_reduced || shell.sources().appearance().reduced_motion,
+        );
         shell
     }
 
@@ -2122,7 +2128,9 @@ impl Shell {
         let intent = reworded.as_ref().unwrap_or(intent);
         match pages::apply(intent, self.workspace.sources(), &mut self.pages) {
             Effect::Size(scale) => self.set_scale(scale, window, cx),
-            Effect::ReduceMotion(reduced) => cx.set_reduce_motion(reduced),
+            Effect::ReduceMotion(reduced) => {
+                cx.set_reduce_motion(self.toolbar.system_reduced || reduced)
+            }
             Effect::None => {}
         }
         if matches!(
@@ -2671,6 +2679,7 @@ impl Render for Shell {
             .on_action(cx.listener(|shell, _: &ConversationView, window, cx| {
                 shell.show_cards_as(CardView::Conversation, window, cx);
             }))
+            .capture_key_down(cx.listener(Shell::toolbar_key))
             .on_key_down(cx.listener(Shell::key_down))
             .on_modifiers_changed(cx.listener(Shell::modifiers_changed))
             .child(body)
@@ -2680,5 +2689,6 @@ impl Render for Shell {
                 _ => None,
             })
             .children(views::notices(self, cx))
+            .children(self.toolbar_popup(cx))
     }
 }

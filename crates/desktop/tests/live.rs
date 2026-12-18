@@ -2766,3 +2766,55 @@ fn removal_confirmations_keep_live_home_on_cancel(cx: &mut TestAppContext) {
         assert!(folder.path().join("home/desktop.redb").exists());
     }
 }
+
+#[gpui::test]
+fn live_toolbar_popovers_return_focus(cx: &mut TestAppContext) {
+    orbist_trace::skip!("Live keyboard and accessible label journey");
+    let folder = tempfile::tempdir().expect("temporary folder");
+    let first = home(folder.path());
+    let notes = project(folder.path(), &first, "notes");
+    let (shell, cx) = window(cx, &first);
+    press(cx, "enter");
+    cx.simulate_accessibility_activation();
+    assert_seen(
+        cx,
+        &[
+            "First mate switcher",
+            "Motion controls",
+            "Keyboard shortcuts",
+        ],
+    );
+    press(cx, "f6");
+    for label in [
+        "Manage first mates",
+        "Always reduce motion",
+        "All keyboard shortcuts",
+    ] {
+        let invoker = cx
+            .update(|window, cx| window.focused(cx))
+            .expect("focused button");
+        press(cx, "enter");
+        assert_seen(cx, &[label]);
+        let tree = cx
+            .update(|window, _| window.debug_a11y_tree_json())
+            .expect("screen reader tree");
+        let tree: serde_json::Value = serde_json::from_str(&tree).expect("accessibility data");
+        assert!(
+            tree["nodes"]
+                .as_object()
+                .expect("accessible nodes")
+                .values()
+                .any(|node| { node["aria"]["role"] == "Button" && node["aria"]["label"] == label })
+        );
+        assert!(!cx.update(|window, _| invoker.is_focused(window)));
+        press(cx, "escape");
+        assert!(!common::seen(cx, label));
+        assert!(cx.update(|window, _| invoker.is_focused(window)));
+        press(cx, "tab");
+    }
+    press(cx, "enter down enter");
+    assert_eq!(active(&shell, cx), notes);
+    press(cx, "f6 tab enter enter");
+    assert!(cx.update(|_, cx| cx.reduce_motion()));
+    assert!(first.appearance().reduced_motion);
+}

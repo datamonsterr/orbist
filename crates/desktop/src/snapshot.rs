@@ -220,6 +220,9 @@ fn state(name: &str) -> anyhow::Result<State> {
     }
     Ok(match name {
         "main-rest" => main_state(),
+        "top-bar" => prepared(|shell, window, cx| {
+            shell.open_toolbar(crate::ui::top_bar::Menu::Mates, window, cx)
+        }),
         "update-available" => prepared(|shell, _, _| shell.preview_update()),
         "main-rest-light" => prepared(light),
         "service-notice" => State {

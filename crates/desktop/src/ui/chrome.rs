@@ -10,6 +10,7 @@ use super::boards::{act, floating, item};
 use super::common::mark;
 use super::common::{button, control, dot, heading, icon, keycap, mono, size_of};
 use super::stage::{self, state_color};
+use super::top_bar::Menu;
 use super::views;
 use crate::cues::Cue;
 use crate::keys::{Command, labelled};
@@ -74,6 +75,31 @@ fn open(
     })
 }
 
+fn workspace_badge(shell: &Shell, cx: &mut Context<Shell>) -> Option<gpui::Stateful<Div>> {
+    orbist_trace::skip!("Render the workspace switch only when there are several workspaces");
+    let sources = shell.workspace.sources();
+    let workspaces = sources.workspaces();
+    let active_workspace = sources.active_workspace();
+    (workspaces.len() > 1).then(|| {
+        button(
+            "workspace-badge",
+            tr!("Workspace: {a0}", a0 = active_workspace),
+        )
+        .h(px(28.0))
+        .px(px(8.0))
+        .text_size(size_of(12.0))
+        .text_color(theme::muted())
+        .border_1()
+        .border_color(theme::hairline())
+        .rounded(px(6.0))
+        .child(active_workspace)
+        .on_click(cx.listener(|shell, _, window, cx| {
+            shell.open_overlay(Overlay::Settings, window, cx);
+            shell.run_setting(&Intent::Open(SettingsTab::Projects), window, cx);
+        }))
+    })
+}
+
 pub fn title_bar(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     orbist_trace::skip!("Renders workspace badge, mate tabs, and toolbar buttons");
     let tool = |id: &'static str, label: String, glyph: &str| {
@@ -86,6 +112,8 @@ pub fn title_bar(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .flex()
         .items_center()
         .gap(px(8.0))
+        .child(shell.toolbar.button(Menu::Motion, cx))
+        .child(shell.toolbar.button(Menu::Keys, cx))
         .child(
             tool("search", Command::Search.accessible_label(), "search")
                 .px(px(8.0))
@@ -129,27 +157,6 @@ pub fn title_bar(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                 .child(keycap(Command::Settings.keycap()))
                 .on_click(open(Overlay::Settings, cx)),
         );
-    let sources = shell.workspace.sources();
-    let workspaces = sources.workspaces();
-    let active_workspace = sources.active_workspace();
-    let workspace_badge = (workspaces.len() > 1).then(|| {
-        button(
-            "workspace-badge",
-            tr!("Workspace: {a0}", a0 = active_workspace),
-        )
-        .h(px(28.0))
-        .px(px(8.0))
-        .text_size(size_of(12.0))
-        .text_color(theme::muted())
-        .border_1()
-        .border_color(theme::hairline())
-        .rounded(px(6.0))
-        .child(active_workspace)
-        .on_click(cx.listener(|shell, _, window, cx| {
-            shell.open_overlay(Overlay::Settings, window, cx);
-            shell.run_setting(&Intent::Open(SettingsTab::Projects), window, cx);
-        }))
-    });
     TitleBar::new()
         .h(px(40.0))
         .pl(px(14.0))
@@ -159,9 +166,14 @@ pub fn title_bar(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                 .items_center()
                 .gap(px(8.0))
                 .child(icon("brand", 20.0, theme::accent()))
-                .children(workspace_badge)
+                .children(workspace_badge(shell, cx))
                 .children(tabs(shell, cx))
-                .child(tool("add-project", tr!("Add project").to_owned(), "plus"))
+                .child(shell.toolbar.button(Menu::Mates, cx))
+                .child(
+                    tool("add-project", tr!("Add project").to_owned(), "plus").on_click(
+                        cx.listener(|shell, _, window, cx| shell.add_project(window, cx)),
+                    ),
+                )
                 .child(
                     control(
                         "switch-hint",

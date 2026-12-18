@@ -419,6 +419,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       <span class="grow"></span>
       <div class="top-actions">
         <button class="plain fleet-link" type="button" id="open-devices" aria-label="Devices" title="Open Devices"><svg class="i" aria-hidden="true"><use href="#i-devices"/></svg><span class="action-text">Devices</span></button>
+        <button class="icon-button" type="button" id="open-motion" aria-label="Motion controls" title="Motion controls"><svg class="i" aria-hidden="true"><use href="#i-orbit"/></svg></button>
+        <button class="icon-button" type="button" id="open-keys" aria-label="Keyboard shortcuts" title="Keyboard shortcuts">?</button>
         <button class="plain" type="button" id="open-search" aria-label="Search" title="Search"><svg class="i" aria-hidden="true"><use href="#i-search"/></svg><kbd data-key="K"></kbd></button>
         <button class="icon-button" type="button" id="open-board" aria-label="Crew task board" title="Crew task board"><svg class="i" aria-hidden="true"><use href="#i-board"/></svg></button>
         <button class="icon-button" type="button" id="open-settings" aria-label="Settings" title="Settings"><svg class="i" aria-hidden="true"><use href="#i-settings"/></svg></button>
@@ -1375,7 +1377,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     modal("Switch first mate", `<div class="stack"><p class="muted small">Use <kbd>${keyPrefix}.</kbd> to return to the previous first mate. Keep the modifier held and press period again to continue through recent tabs.</p><div class="list">${state.recent.map(id => {
       const item = project(id);
       return `<button class="list-row" type="button" data-action="switch" data-id="${id}">${icon(id === "global" ? "pin" : "folder")}<span class="grow">${escape(item.name)}</span><span class="quiet small">${id === state.active ? "Current" : id === "global" ? "Pinned" : ""}</span></button>`;
-    }).join("")}</div></div>`, { label: "Recently used" });
+    }).join("")}<button class="list-row" data-action="add">Add another first mate</button><button class="list-row" data-action="manage-mates">Manage first mates</button></div></div>`, { label: "Recently used" });
   }
   function openAdd() {
     modal("Add a project", `<form id="project-form" class="stack">
@@ -2303,6 +2305,9 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     "home-repair": button => reviewHome(button, 18), "home-rollback": button => reviewHome(button, 17),
     "home-cancel": () => openHealth(), "home-confirm": button => updateHome(Number(button.dataset.revision)),
     add: openAdd, board: openBoard, history: openHistory, settings: openSettings,
+    "manage-mates": () => { showSettings(returnFocus, "projects"); focusAfterClose($("settings-title")); },
+    "all-keys": () => { showSettings(returnFocus, "keyboard"); focusAfterClose($("settings-title")); },
+    "toggle-motion": () => { state.motion = !state.motion; applyMotion(); overlay.close(); },
     devices: () => { const opener = inSettings ? previousSettingsFocus : returnFocus; showSettings(opener); focusAfterClose($("settings-title")); },
     switch: button => goToMate(button.dataset.id),
     compose: () => {
@@ -2456,6 +2461,11 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   $("rail-history").addEventListener("click", openHistory);
   $("stage-history").addEventListener("click", openHistory);
   $("stage-action").addEventListener("click", () => state.active === "global" ? openBrief() : openContext());
+  $("open-motion").addEventListener("click", () => {
+    const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    modal("Motion controls", `<div class="stack"><p>System motion: ${reduced ? "reduced" : "full"}</p><p>Orbist motion: ${state.motion || reduced ? "reduced" : "full"}</p><button class="button" data-action="toggle-motion">${state.motion ? "Follow system motion" : "Always reduce motion"}</button></div>`);
+  });
+  $("open-keys").addEventListener("click", () => modal("Keyboard shortcuts", `<div class="stack"><p>Search <kbd>${keyPrefix}K</kbd> · Settings <kbd>${keyPrefix},</kbd> · Close <kbd>Esc</kbd></p><button class="button" data-action="all-keys">All keyboard shortcuts</button></div>`));
   $("add-project").addEventListener("click", openAdd);
   $("open-decision").addEventListener("click", openDecision);
   document.querySelector(".settings-nav").addEventListener("click", event => {

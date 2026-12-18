@@ -19,6 +19,7 @@ mod standalone;
 #[cfg(unix)]
 pub use local::socket::local_socket;
 mod status;
+pub use phone::diagnostics::{FlushOutcome, flush as flush_phone_diagnostics};
 pub use service::cloud::{Runtime as CloudRuntime, recovery::Unlocked as UnlockedRecovery};
 pub use standalone::dispatch;
 mod state;

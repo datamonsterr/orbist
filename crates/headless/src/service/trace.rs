@@ -104,6 +104,9 @@ macro_rules! operation_only {
             | Request::CloseTask { .. }
             | Request::RetainTasks { .. }
             | Request::ExportHistory
+            | Request::StartFreeze { .. }
+            | Request::StopFreeze
+            | Request::ExportCorpus { .. }
     };
 }
 
@@ -255,6 +258,8 @@ pub(crate) fn finish(op: Option<Pending>, reply: Option<&Reply>) {
         | Reply::Tools(_)
         | Reply::Output(_)
         | Reply::Records { .. }
+        | Reply::FreezeStopped { .. }
+        | Reply::CorpusExported { .. }
         | Reply::Maintenance(_) => "ok",
     });
     orbist_trace::event!("service.reply", "operation": operation, "request_id": id, "outcome": outcome,

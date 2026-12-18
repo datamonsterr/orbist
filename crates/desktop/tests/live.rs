@@ -2818,3 +2818,22 @@ fn live_toolbar_popovers_return_focus(cx: &mut TestAppContext) {
     assert!(cx.update(|_, cx| cx.reduce_motion()));
     assert!(first.appearance().reduced_motion);
 }
+
+#[gpui::test]
+fn live_toolbar_tray_tracks_the_service_pause_switch(cx: &mut TestAppContext) {
+    use orbist_desktop::tray::TrayAction;
+
+    orbist_trace::skip!("Exercise tray commands against an isolated service");
+    let folder = tempfile::tempdir().expect("temporary home");
+    let home = home(folder.path());
+    let (shell, cx) = window(cx, &home);
+    for (label, paused) in [("Pause all", true), ("Resume all", false)] {
+        let action = TrayAction::automation(home.all_paused());
+        assert_eq!(action.label(), label);
+        cx.update(|window, cx| {
+            shell.update(cx, |shell, cx| shell.tray(action, window, cx));
+        });
+        home.settle();
+        assert_eq!(home.all_paused(), paused);
+    }
+}

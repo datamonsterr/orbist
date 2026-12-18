@@ -26,6 +26,7 @@ pub enum Stage {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, strum_macros::AsRefStr)]
 #[strum(serialize_all = "snake_case")]
 pub enum Panel {
+    Batches,
     Activity,
     Tasks,
 }

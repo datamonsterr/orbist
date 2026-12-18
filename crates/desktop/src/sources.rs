@@ -854,7 +854,21 @@ pub struct PanelEntry {
     pub empty_note: Option<String>,
 }
 
+pub struct BatchMember {
+    pub project: usize,
+    pub name: String,
+    pub task: String,
+    pub step: orbist_engine::execution::forge::live::Step,
+    pub held: bool,
+    pub paused: bool,
+}
+
 pub trait PanelSource {
+    fn batches(&self) -> Vec<BatchMember> {
+        orbist_trace::skip!("Fixture workspaces have no delivery journal");
+        Vec::new()
+    }
+
     fn panel_entries(&self) -> Vec<PanelEntry>;
     fn panel_visibility(&self, name: &str) -> Visibility {
         self.panel_entries()
@@ -1164,6 +1178,7 @@ fn panel(name: &str, right: bool, visibility: Visibility, note: Option<&str>) ->
 
 #[must_use]
 pub fn default_panels() -> Vec<PanelEntry> {
+    orbist_trace::skip!("Initial panel layout is static");
     vec![
         panel("Activity", false, Visibility::Collapsed, None),
         panel("Tasks", false, Visibility::Collapsed, None),
@@ -1173,6 +1188,11 @@ pub fn default_panels() -> Vec<PanelEntry> {
             Visibility::Collapsed,
             Some("Shows once there is knowledge"),
         ),
+        panel("Automation", true, Visibility::Collapsed, None),
+        PanelEntry {
+            bottom: true,
+            ..panel("Batches", true, Visibility::Collapsed, None)
+        },
         panel("Crew", true, Visibility::Shown, None),
         PanelEntry {
             bottom: true,

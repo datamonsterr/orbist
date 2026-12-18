@@ -310,10 +310,11 @@ impl Shell {
     ) -> Self {
         orbist_trace::skip!("Shell construction initializes view state before user actions");
         crate::locale::choose(&workspace.sources().appearance().language);
-        let composer = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder(tr!("give your first mate a task, or press Alt+M to talk"))
-        });
+        let composer = hinted(
+            tr!("give your first mate a task, or press Alt+M to talk"),
+            window,
+            cx,
+        );
         let steering = hinted(tr!("Message to crewmate"), window, cx);
         let query = hinted(tr!("Search commands, cards and settings"), window, cx);
         let reply = hinted(tr!("Reply to your first mate…"), window, cx);
@@ -406,9 +407,6 @@ impl Shell {
             _subscriptions: subscriptions,
         };
         shell.apply_appearance(window, cx);
-        cx.set_reduce_motion(
-            shell.toolbar.system_reduced || shell.sources().appearance().reduced_motion,
-        );
         shell
     }
 
@@ -440,6 +438,9 @@ impl Shell {
             cx,
         );
         self.apply_card_size();
+        cx.set_reduce_motion(
+            self.toolbar.system_reduced || self.sources().appearance().reduced_motion,
+        );
     }
 
     fn apply_card_size(&mut self) {
@@ -670,16 +671,18 @@ impl Shell {
                 cx.activate(true);
             }
             TrayAction::PauseAll => self.run_setting(&Intent::PauseAll, window, cx),
+            TrayAction::ResumeAll => self.run_setting(&Intent::ResumeAll, window, cx),
             TrayAction::Quit => cx.quit(),
         }
     }
 
     pub fn watch_tray(
         &self,
-        next: impl Fn() -> Option<TrayAction> + 'static,
+        mut next: impl FnMut() -> Option<TrayAction> + 'static,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        orbist_trace::skip!("Tray actions are recorded when dispatched");
         cx.spawn_in(window, async move |shell, cx| {
             loop {
                 cx.background_executor()
@@ -1421,8 +1424,10 @@ impl Shell {
     }
 
     fn follow_panel(&mut self, name: &str, cx: &mut Context<Self>) {
+        orbist_trace::skip!("Panel transitions are traced by toggle_panel");
         let panel = match name {
             "Activity" => Panel::Activity,
+            "Batches" => Panel::Batches,
             "Tasks" => Panel::Tasks,
             _ => return,
         };

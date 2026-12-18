@@ -224,7 +224,9 @@ fn rail_button(
     stage: &Stage,
     cx: &mut Context<Shell>,
 ) -> Option<AnyElement> {
+    orbist_trace::skip!("Rail shortcuts delegate panel changes to toggle_panel");
     let (id, label, panel) = match name {
+        "Batches" => ("batch", tr!("Batches"), Some(Panel::Batches)),
         "Activity" => ("activity", tr!("Activity"), Some(Panel::Activity)),
         "Tasks" => ("crew", tr!("Crew"), Some(Panel::Tasks)),
         "Knowledge" => ("knowledge", tr!("Knowledge"), None),
@@ -335,6 +337,19 @@ fn right_rail(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                 )
                 .children(marks),
         );
+    }
+    if let Some(entry) = shell.sources().panel_entries().iter().find(|entry| {
+        entry.name == "Batches" && entry.right && entry.visibility != Visibility::Hidden
+    }) {
+        if entry.bottom {
+            rail = rail.child(div().flex_1());
+        }
+        rail = rail.children(rail_button(
+            "Batches",
+            shell.session.panel(),
+            shell.session.stage(),
+            cx,
+        ));
     }
     rail.into_any_element()
 }
@@ -590,17 +605,36 @@ fn headed(id: &'static str, glyph: &str, title: &str, count: Option<usize>) -> g
         .children(count.map(|count| mono(count.to_string(), 11.0)))
 }
 
+fn batches(shell: &Shell, right: bool, cx: &mut Context<Shell>) -> Option<AnyElement> {
+    orbist_trace::skip!("Render delivery panel on its configured rail");
+    let panel = shell.sources().panel_entries().into_iter().find(|entry| {
+        entry.name == "Batches" && entry.right == right && entry.visibility != Visibility::Hidden
+    })?;
+    if shell.session.panel() == Some(Panel::Batches) || panel.visibility == Visibility::Shown {
+        return Some(views::panel(shell, Panel::Batches, cx).into_any_element());
+    }
+    let count = shell.sources().batches().len();
+    Some(
+        headed("open-batches", "batch", tr!("Batches"), Some(count))
+            .on_click(cx.listener(|shell, _, _, cx| shell.toggle_panel(Panel::Batches, cx)))
+            .into_any_element(),
+    )
+}
+
 fn docked_left(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Compose left dock from panel preferences");
     let slot = (!shell.views.no_panel_slot).then(|| create_panel_slot(cx));
     let activity = offers(shell, "Activity").then(|| views::panel(shell, Panel::Activity, cx));
     column()
         .border_r_1()
         .children(slot)
         .children(activity)
+        .children(batches(shell, false, cx))
         .into_any_element()
 }
 
 fn docked_right(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Compose right dock from panel preferences");
     let tasks = offers(shell, "Tasks").then(|| views::panel(shell, Panel::Tasks, cx));
     let knowledge = offers(shell, "Knowledge").then(|| {
         let items = views::crew(shell).len() + 1;
@@ -633,7 +667,8 @@ fn docked_right(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .border_l_1()
         .children(tasks)
         .children(knowledge)
-        .child(automation)
+        .children(offers(shell, "Automation").then_some(automation))
+        .children(batches(shell, true, cx))
         .into_any_element()
 }
 

@@ -199,9 +199,10 @@ Validate new project folders on the computer that owns the workspace. Keep both 
 
 Global can open a project, board or project settings by request. Match each tab icon and tint to its center node and glow.
 
-Run the desktop in Rust and GPUI. The tray offers Open, Pause all and Quit. Pause all persists across restart and shares its switch with Settings → Automation. Resuming all preserves individual pauses.
+Run the desktop in Rust and GPUI. The tray offers Open, Pause all (Resume all while paused) and Quit. Pause all persists across restart and shares its switch with Settings → Automation. Resuming all preserves individual pauses.
 From first run, choose Another computer or One already running. Run the copied `orbist --headless request-desktop KEY` command on the home computer. In Settings → Devices there, compare the fingerprint and requested role, then allow or refuse that request. The printed link works only after approval. Paste it on the joining computer to use the views and commands the role permits. Forgetting the key ends its access.
 Press F6 to focus the first-mate switcher. Tab between the switcher, motion controls and shortcut help. Enter opens each popover and Escape restores focus to its button. Switch to Global or a project, add a project first mate or manage projects. Motion follows the computer at launch unless Always reduce motion is selected. Either reduced setting makes animation duration zero.
+Activity, Tasks, Knowledge, Automation, Crew, Standup notes and Batches are configurable panels. The optional Batches panel starts collapsed and shows grouped delivery progress, holds and pauses. Select a delivery to open its project settings.
 At rest show the active first mate, its crew and one composer, with collapsed rails, the pinned global first-mate tab and the chrome defined in the design.
 Open and dismiss the card stack, search, Settings and task detail by keyboard and restore focus on return.
 Switch among the global and two project first mates by keyboard in most-recently-used order. After switching, restarting and replacing an internal session, each visible conversation continues in place with its own history. Verify that the global and per-project first mates use separate internal sessions.

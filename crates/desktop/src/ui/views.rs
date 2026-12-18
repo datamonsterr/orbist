@@ -332,6 +332,7 @@ pub fn panel(shell: &Shell, panel: Panel, cx: &mut Context<Shell>) -> gpui::Stat
     orbist_trace::skip!("Renders task/activity rail panel from workspace projection");
     let members = crew(shell);
     let (label, title, glyph) = match panel {
+        Panel::Batches => (tr!("Batches panel"), tr!("Batches"), "batch"),
         Panel::Activity => (tr!("Activity panel"), tr!("Activity"), "activity"),
         Panel::Tasks => (tr!("Tasks panel"), tr!("Tasks"), "list"),
     };
@@ -351,6 +352,11 @@ pub fn panel(shell: &Shell, panel: Panel, cx: &mut Context<Shell>) -> gpui::Stat
                 .flex_1()
                 .child(heading(title)),
         );
+    let mut batches = Vec::new();
+    if panel == Panel::Batches {
+        batches = shell.sources().batches();
+        header = header.child(mono(batches.len().to_string(), 11.0));
+    }
     if panel == Panel::Tasks {
         let tooltip = tr!(
             "Search tasks, {a0}",
@@ -398,6 +404,17 @@ pub fn panel(shell: &Shell, panel: Panel, cx: &mut Context<Shell>) -> gpui::Stat
         .gap(px(12.0))
         .child(header);
     match panel {
+        Panel::Batches => {
+            if batches.is_empty() {
+                card = card.child(heading(tr!("Nothing to show right now")));
+            }
+            card = card.children(
+                batches
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, member)| batch_row(index, member, cx)),
+            );
+        }
         Panel::Tasks => {
             for (name, shown, states) in TASK_GROUPS {
                 card = card.child(group(name, shown, states, &members, cx));
@@ -408,6 +425,62 @@ pub fn panel(shell: &Shell, panel: Panel, cx: &mut Context<Shell>) -> gpui::Stat
         }
     }
     card
+}
+
+fn batch_row(
+    index: usize,
+    member: crate::sources::BatchMember,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
+    use orbist_engine::execution::forge::live::Step;
+    orbist_trace::skip!("Project delivery steps into a labelled four-segment strip");
+    let (done, state) = match member.step {
+        Step::Open => (0, tr!("Open PR")),
+        Step::Check => (1, tr!("Check")),
+        Step::Review => (2, tr!("Review")),
+        Step::Merge => (3, tr!("Merge")),
+        Step::Deploy | Step::Complete => (4, tr!("Merged")),
+        Step::Cancelled => (0, tr!("Cancelled")),
+    };
+    let status = if member.held {
+        tr!("Held · {state}", state = state)
+    } else if member.paused && done < 4 && member.step != Step::Cancelled {
+        tr!("Paused · {state}", state = state)
+    } else {
+        state.to_owned()
+    };
+    let title = tr!(
+        "{project} · {task}",
+        project = member.name,
+        task = member.task
+    );
+    let strip = div().flex().gap(px(3.0)).children((0..4).map(|step| {
+        div().flex_1().h(px(4.0)).rounded_full().bg(if step < done {
+            theme::accent()
+        } else {
+            theme::hairline_strong()
+        })
+    }));
+    button(
+        ("batch-member", index),
+        tr!("{title} · {status}", title = title, status = status),
+    )
+    .flex_col()
+    .flex_none()
+    .items_start()
+    .gap(px(5.0))
+    .p(px(6.0))
+    .child(mono(title, 12.0).w_full().truncate())
+    .child(strip.w_full())
+    .child(mono(status, 11.0).text_color(theme::muted()))
+    .on_click(cx.listener(move |shell, _, window, cx| {
+        shell.show_settings(
+            crate::pages::SettingsTab::ProjectPage(member.project),
+            window,
+            cx,
+        );
+    }))
+    .into_any_element()
 }
 
 fn activity_panel(shell: &Shell, mut card: gpui::Stateful<gpui::Div>) -> gpui::Stateful<gpui::Div> {

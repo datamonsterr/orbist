@@ -671,6 +671,37 @@ impl ProjectSource for Home {
 }
 
 impl PanelSource for Home {
+    fn batches(&self) -> Vec<crate::sources::BatchMember> {
+        orbist_trace::skip!("Read-only panel projection of batched deliveries");
+        let releases = report(
+            execution::forge::live::releases(&self.coordinator()),
+            "list batches",
+        );
+        let projects = self.listed_projects();
+        releases
+            .into_iter()
+            .filter(|release| release.mode == 2)
+            .filter_map(|release| {
+                let (project, saved) = projects
+                    .iter()
+                    .enumerate()
+                    .find(|(_, saved)| saved.id == release.project)?;
+                Some(crate::sources::BatchMember {
+                    project,
+                    name: saved.settings.name.clone(),
+                    task: release.task.0,
+                    step: release.step,
+                    held: !release.hold.is_empty(),
+                    paused: saved
+                        .settings
+                        .grants
+                        .iter()
+                        .any(|grant| grant == "batch-paused"),
+                })
+            })
+            .collect()
+    }
+
     fn panel_entries(&self) -> Vec<PanelEntry> {
         self.prefs.borrow().panels.clone()
     }

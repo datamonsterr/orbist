@@ -324,6 +324,7 @@ async fn successful_native_codex_run_edits_worktree_and_persists_across_restart(
         },
         prompt: "prove execution".to_owned(),
         instructions: vec!["be concise".to_owned()],
+        limits: None,
         handoff: None,
     };
     receive_batch(&mut worker, &mut device, Some(order.clone()), Vec::new())?;
@@ -442,6 +443,7 @@ async fn refuses_unauthorized_profiles_wider_grants_and_conflicting_digests() ->
         profile: wider,
         prompt: "should fail".to_owned(),
         instructions: Vec::new(),
+        limits: None,
         handoff: None,
     };
     receive_batch(
@@ -474,6 +476,7 @@ async fn refuses_unauthorized_profiles_wider_grants_and_conflicting_digests() ->
         profile: local_profile,
         prompt: "while draining".to_owned(),
         instructions: Vec::new(),
+        limits: None,
         handoff: None,
     };
     receive_batch(&mut worker, &mut device, Some(drained_order), Vec::new())?;
@@ -532,6 +535,7 @@ async fn cancellation_stops_running_attempt_without_affecting_newer_attempt() ->
             profile: claude_profile,
             prompt: "long turn".to_owned(),
             instructions: Vec::new(),
+            limits: None,
             handoff: None,
         }),
         Vec::new(),
@@ -570,6 +574,7 @@ async fn cancellation_stops_running_attempt_without_affecting_newer_attempt() ->
             profile: codex_profile,
             prompt: "second turn".to_owned(),
             instructions: Vec::new(),
+            limits: None,
             handoff: None,
         }),
         vec![first.clone()],
@@ -677,6 +682,7 @@ async fn auth_cutoff_blocks_profile_across_worker_restart() -> TestResult {
         profile,
         prompt: "interrupted".to_owned(),
         instructions: Vec::new(),
+        limits: None,
         handoff: None,
     };
     receive_batch(&mut worker, &mut device, Some(order.clone()), Vec::new())?;
@@ -765,6 +771,7 @@ impl CrashLoop {
             profile,
             prompt: "interrupted".to_owned(),
             instructions: Vec::new(),
+            limits: None,
             handoff: None,
         };
         receive_batch(&mut worker, &mut device, Some(order.clone()), Vec::new())?;
@@ -1114,6 +1121,7 @@ async fn handoff_order_runs_directly_in_verified_imported_workspace() -> TestRes
             profile: profile.clone(),
             prompt: "continue move".to_owned(),
             instructions: Vec::new(),
+            limits: None,
             handoff: Some("handoff-1".to_owned()),
         }),
         Vec::new(),
@@ -1140,6 +1148,7 @@ async fn handoff_order_runs_directly_in_verified_imported_workspace() -> TestRes
             profile,
             prompt: "escape".to_owned(),
             instructions: Vec::new(),
+            limits: None,
             handoff: Some("../escape".to_owned()),
         }),
         Vec::new(),
@@ -1253,6 +1262,7 @@ async fn coordinator_dispatch_launches_once_reports_started_to_completed_and_sur
         profile,
         prompt: "run end to end".to_owned(),
         instructions: Vec::new(),
+        limits: None,
         handoff: None,
     };
     fleet.coordinator.dispatch_order(order.clone(), &[])?;
@@ -1354,6 +1364,7 @@ async fn offered_order(root: &Path) -> Result<(TestFleet, Device, Worker, Order)
         profile,
         prompt: "run".into(),
         instructions: vec![],
+        limits: None,
         handoff: None,
     };
     let put = |key: String, value| {
@@ -1765,5 +1776,28 @@ async fn transient_authority_errors_hold_a_successful_report_until_recovery() ->
     service.advance(&mut home);
     assert_eq!(desktop::runs(&home)?[0].state, RunState::Done);
     assert_eq!(desktop::turns(&home, &task)?.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn vault_value_is_removed_from_worker_output_and_report() -> TestResult {
+    use execution::{DeviceVault, Vault};
+    let dir = tempfile::tempdir()?;
+    let vault = DeviceVault::new(dir.path());
+    let canary = "peach-iris-84036";
+    vault.store("worker-canary", &canary.into())?;
+    vault.protect_output()?;
+    let (state, status, report, _) = super::classify_outcome(
+        false,
+        Ok(execution::Turn {
+            session: "test".into(),
+            reply: format!("stdout {canary}"),
+            tokens: 1,
+        }),
+    );
+    assert_eq!(status, Status::Completed);
+    assert_eq!(report, "stdout [masked]");
+    assert_eq!(state, AttemptState::Completed { output: report });
+    vault.remove("worker-canary")?;
     Ok(())
 }

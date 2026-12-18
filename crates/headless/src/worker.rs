@@ -55,6 +55,8 @@ enum Lifecycle {
 
 #[derive(Debug, Serialize, Deserialize)]
 struct RunEntry {
+    #[serde(default)]
+    limits: Option<orbist_protocol::workload::RunLimits>,
     attempt: AttemptRef,
     origin: String,
     digest: [u8; 32],
@@ -144,6 +146,9 @@ impl Worker {
             "Worker::open is a storage helper and its caller records the resulting transition"
         );
         ensure_private_dir(directory)?;
+        orbist_engine::execution::DeviceVault::new(directory)
+            .protect_output()
+            .map_err(io::Error::other)?;
         let state = read_json::<PersistedState>(&directory.join(STATE_FILE))?.unwrap_or_default();
         let runs = state
             .runs
@@ -408,6 +413,7 @@ impl Worker {
                             started: None,
                             tokens: 0,
                             workspace: None,
+                            limits: None,
                             handoff: false,
                             session: None,
                             lifecycle: Lifecycle::Finished,
@@ -446,6 +452,7 @@ impl Worker {
                 started: None,
                 tokens: 0,
                 workspace: None,
+                limits: order.limits.clone(),
                 handoff: order.handoff.is_some(),
                 session: None,
                 lifecycle: Lifecycle::Pending,
@@ -681,6 +688,7 @@ impl Worker {
             worker: self.node.clone(),
             profile,
             prompt: String::new(),
+            limits: entry.limits.clone(),
             instructions: entry.instructions.clone(),
             handoff: None,
         };
@@ -1056,7 +1064,7 @@ fn classify_outcome(
             )
         }
         Err(error @ (DriveError::CutOff(_) | DriveError::Suspended)) => {
-            let reason = error.to_string();
+            let reason = scrub_text(&error.to_string());
             (
                 AttemptState::Failed {
                     reason: reason.clone(),

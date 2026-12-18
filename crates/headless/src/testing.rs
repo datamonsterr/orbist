@@ -24,6 +24,7 @@ struct Phones {
 
 impl Default for Phones {
     fn default() -> Self {
+        orbist_trace::skip!("Test harness default configuration for loopback phone gate");
         Self {
             eager: false,
             gate: Gate {
@@ -32,6 +33,7 @@ impl Default for Phones {
                 whois: Arc::new(|_| Box::pin(async { None })),
                 relay: None,
                 announce: false,
+                network: crate::service::cloud::NetworkGate::default(),
             },
         }
     }
@@ -151,6 +153,28 @@ impl Embedded {
         Ok((service, door))
     }
 
+    #[cfg(all(test, unix))]
+    pub(crate) fn start_with_phone_durable<S: Durable + 'static>(
+        directory: &Path,
+        programs: Programs,
+        whois: Whois,
+        relay: Option<Posting>,
+        store: S,
+    ) -> io::Result<(Self, SocketAddr)> {
+        orbist_trace::skip!("Starts test service with phone listener over custom durable storage");
+        let mut phones = Phones {
+            eager: true,
+            ..Phones::default()
+        };
+        phones.gate.whois = whois;
+        phones.gate.relay = relay;
+        phones.gate.announce = false;
+        let cloud = crate::CloudRuntime::open(directory)?;
+        let (service, door) = Self::launch_with(directory, programs, phones, cloud, store)?;
+        let door = door.ok_or_else(|| io::Error::other("no phone listener"))?;
+        Ok((service, door))
+    }
+
     fn launch(
         directory: &Path,
         programs: Programs,
@@ -249,9 +273,10 @@ pub fn prompt_hook(
     harness: &str,
     input: &[u8],
 ) -> Option<serde_json::Value> {
+    orbist_trace::skip!("Test hook helper that invokes system1 deliveries");
     let event = crate::standalone::decode(harness, "UserPromptSubmit", input)?;
     let orbist_protocol::LocalReply::System1Hook(result) =
-        crate::system1::Deliveries::default().hook(home, data, &event)
+        crate::system1::Deliveries::default().hook_with(home, data, &event, true)
     else {
         return None;
     };

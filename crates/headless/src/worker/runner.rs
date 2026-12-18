@@ -68,16 +68,7 @@ impl Client for WorkerClient {
 
 pub(super) fn scrub_text(text: &str) -> String {
     orbist_trace::skip!("scrub_text is a pure read over its arguments and records nothing");
-    Scrubber::new(std::iter::empty()).map_or_else(
-        |_| text.to_owned(),
-        |scrubber| {
-            scrubber
-                .text(text)
-                .value()
-                .as_str()
-                .map_or_else(|| text.to_owned(), str::to_owned)
-        },
-    )
+    Scrubber::machine_text(text)
 }
 
 const CONTINUE: &str =
@@ -134,6 +125,13 @@ pub(super) fn spawn_native(
     let work_dir = workspace.to_path_buf();
     let stop_for_thread = Arc::clone(&stop);
 
+    let mut limits = orbist_engine::execution::limits::Limits::default();
+    if let Some(policy) = &order.limits {
+        limits.silence = policy.silence;
+        limits.no_progress = policy.no_progress;
+        limits.wall_clock = policy.wall_clock;
+        limits.context = policy.context;
+    }
     let handle = thread::spawn(move || {
         let client = WorkerClient {
             attempt: attempt.clone(),
@@ -141,6 +139,7 @@ pub(super) fn spawn_native(
             stop: Arc::clone(&stop_for_thread),
             updates: updates.clone(),
         };
+        process.monitor(limits, &client);
         let opening = Opening {
             resume: resume.as_deref(),
             instructions: instructions.as_deref(),

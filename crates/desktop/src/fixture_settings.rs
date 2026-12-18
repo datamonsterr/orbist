@@ -7,14 +7,15 @@ use crate::flows::{
     Workload,
 };
 use crate::sources::{
-    Account, AccountChange, Action, Amount, Appearance, AppearanceSource, AutomationSource, Call,
-    CostKind, Day, Device, DeviceAction, DeviceBoard, DeviceSource, Identity, Integration,
-    IntegrationSource, IntelligenceBoard, IntelligenceSource, Level, Mate, ModelBoard, ModelSlot,
-    ModelSource, ModelSpend, ObserveSource, PanelEntry, PanelSource, PhoneInvite, Process,
-    ProjectChange, ProjectSettings, ProjectSource, REASONING, Rule, RuleChoice, RuleDraft, Runbook,
-    RunbookSource, Secret, SecretBoard, SecretSource, Server, Shortage, SignIn, Standby,
-    System1Config, System1Snapshot, System1Usage, TailscaleState, TaskRoute, TaskSpend, Tone,
-    Trace, Turn, UsageBoard, UsageSource, WorkShare, cycle_panel, default_panels, move_panel,
+    Account, AccountChange, Action, Amount, Appearance, AppearanceSource, AutomationSource,
+    BackgroundService, Call, CostKind, Day, Device, DeviceAction, DeviceBoard, DeviceSource,
+    HeavySummary, Identity, Integration, IntegrationSource, IntelligenceBoard, IntelligenceSource,
+    Level, Mate, ModelBoard, ModelSlot, ModelSource, ModelSpend, ObserveSource, PanelEntry,
+    PanelSource, PhoneInvite, Process, ProjectChange, ProjectSettings, ProjectSource, REASONING,
+    Rule, RuleChoice, RuleDraft, Runbook, RunbookSource, Secret, SecretBoard, SecretSource, Server,
+    Shortage, SignIn, Standby, System1Config, System1Snapshot, System1Usage, TailscaleState,
+    TaskRoute, TaskSpend, Tone, Trace, Turn, UsageBoard, UsageSource, WorkShare, cycle_panel,
+    default_panels, move_panel,
 };
 
 pub struct FixtureSettings {
@@ -25,6 +26,7 @@ pub struct FixtureSettings {
     appearance: RefCell<Appearance>,
     voice: RefCell<Voice>,
     projects: RefCell<Vec<ProjectSettings>>,
+    projects_home: RefCell<String>,
     task_key: RefCell<String>,
     pub(crate) devices: RefCell<DeviceBoard>,
     pub models: RefCell<ModelBoard>,
@@ -36,6 +38,8 @@ pub struct FixtureSettings {
     runbooks: RefCell<Vec<Runbook>>,
     rules: RefCell<Vec<Rule>>,
     processes: RefCell<Vec<Process>>,
+    pub(crate) heavy: RefCell<Option<HeavySummary>>,
+    pub(crate) background_service: RefCell<Option<BackgroundService>>,
     feedback: RefCell<Feedback>,
     pub build: Build,
 }
@@ -69,6 +73,8 @@ fn project(
     ProjectSettings {
         project: Project::new(folder, goal, repositories),
         instructions: "AGENTS.md".to_owned(),
+        shared_instructions: String::new(),
+        private_instructions: String::new(),
         spec: "docs/product.md".to_owned(),
         delivery: 0,
         autonomy: 1,
@@ -76,6 +82,7 @@ fn project(
         waiting: counts.0,
         working: counts.1,
         rigor: 1,
+        appearance: [0, 0],
         cost_limit: 0,
         cap: None,
         grants: Vec::new(),
@@ -87,13 +94,16 @@ fn project(
         }),
         working_branch: "orbist/work".to_owned(),
         default_branch: "main".to_owned(),
+        selected_repository: 0,
         tag_notes: Vec::new(),
+        ask_before_tools: false,
     }
 }
 
 fn device(name: &str, role: &str, address: &str, status: &str, accounts: &[&str]) -> Device {
     orbist_trace::skip!("Fixture device constructor for preview data");
     Device {
+        node: None,
         name: name.to_owned(),
         role: role.to_owned(),
         address: address.to_owned(),
@@ -103,6 +113,12 @@ fn device(name: &str, role: &str, address: &str, status: &str, accounts: &[&str]
         restricted: false,
         progress: None,
         control_unavailable: None,
+        route: None,
+        last_contact_ms: None,
+        desired_revision: None,
+        applied_revision: None,
+        drift: false,
+        last_verified_ms: None,
     }
 }
 
@@ -157,14 +173,18 @@ fn devices() -> DeviceBoard {
     configuration.override_in_project("Harness", "codex");
     let pair = |one: &str, two: &str| (one.to_owned(), two.to_owned());
     DeviceBoard {
+        policies: Vec::new(),
         devices: computers(),
         standby: Standby {
+            handoff: None,
+            can_take_over: false,
             active: "this computer".to_owned(),
             checkpoint: "14:02, event 812".to_owned(),
             gap: Some("home-server is 3 events behind".to_owned()),
             witness: Some("laptop, voting only".to_owned()),
             election: Some("blocked: only one vote is reachable".to_owned()),
             remedy: Some("Wake home-server, or keep this computer on".to_owned()),
+            successor: None,
         },
         placement: Placement {
             recommended: Workload::Balanced,
@@ -174,6 +194,7 @@ fn devices() -> DeviceBoard {
         enrollment: None,
         moving: Some(("home-server".to_owned(), 60)),
         refusals: refusal_rows(&[Constraint::Availability, Constraint::Quota]),
+        home_move: None,
         mates: vec![
             mate("Studio first mate", "this computer", true, "Leave"),
             mate("Home first mate", "home-server", false, "Take over"),
@@ -187,6 +208,9 @@ fn devices() -> DeviceBoard {
         tailscale: TailscaleState::Joined("100.64.0.3".to_owned()),
         requests: Vec::new(),
         invite: None,
+        discovered: Vec::new(),
+        pairing: None,
+        configurations: Vec::new(),
     }
 }
 
@@ -196,10 +220,12 @@ fn integration(
     server: Server,
     actions: &[(&str, bool, bool)],
 ) -> Integration {
+    orbist_trace::skip!("Fixture integration row for previews");
     Integration {
         name: name.to_owned(),
         signed_in: signed_in.map(str::to_owned),
         healthy: true,
+        checked_at: None,
         checked: true,
         paused: false,
         server,
@@ -272,134 +298,7 @@ fn integrations() -> Vec<Integration> {
     ]
 }
 
-const BUILT_IN: [(&str, &str, &str, bool, bool); 18] = [
-    (
-        "Rigor levels",
-        "shield",
-        "What Quick, Default and Careful ask of a change",
-        true,
-        false,
-    ),
-    (
-        "Delivery judgment",
-        "send",
-        "How crewmates judge checks and readiness to merge",
-        true,
-        false,
-    ),
-    (
-        "Batched pull requests",
-        "layers",
-        "Merge approved changes as one batch",
-        false,
-        false,
-    ),
-    (
-        "Pull request comments",
-        "msg",
-        "A crewmate answers comments until it merges",
-        true,
-        false,
-    ),
-    (
-        "Testing rules",
-        "check-circle",
-        "Testing guidance for plans and code changes",
-        true,
-        false,
-    ),
-    (
-        "Commit and PR naming",
-        "tag",
-        "Conventional names for commits and branches",
-        true,
-        false,
-    ),
-    (
-        "Common workflows",
-        "bars",
-        "How to plan, build, fix and research",
-        true,
-        false,
-    ),
-    (
-        "Casual projects",
-        "heart",
-        "Setting up small projects for fun",
-        true,
-        false,
-    ),
-    (
-        "Heartbeat",
-        "pulse",
-        "A look over work that waits after 55 quiet minutes",
-        true,
-        false,
-    ),
-    (
-        "Programs",
-        "terminal",
-        "Work a script can decide becomes a program",
-        true,
-        false,
-    ),
-    (
-        "Computer cleanup",
-        "trash",
-        "Choose which leftovers to stop or delete",
-        true,
-        false,
-    ),
-    (
-        "Outside work items",
-        "link",
-        "Tell the ticket how the work ended",
-        true,
-        false,
-    ),
-    (
-        "Moving secrets in",
-        "secrets",
-        "Move secrets into Secrets, no agent sees a value",
-        true,
-        false,
-    ),
-    (
-        "Moving from kunchenguid/firstmate",
-        "next",
-        "Bring projects and standing preferences over",
-        true,
-        false,
-    ),
-    (
-        "Feedback",
-        "chat",
-        "Turns /feedback into an issue you review",
-        true,
-        false,
-    ),
-    (
-        "Lessons",
-        "book",
-        "Guidance for learning and practising",
-        true,
-        false,
-    ),
-    (
-        "Advanced architecture",
-        "cpu",
-        "Map a project and see what a change moves",
-        false,
-        true,
-    ),
-    (
-        "Formal verification",
-        "check",
-        "Check each rule across many cases",
-        false,
-        true,
-    ),
-];
+use orbist_engine::work::BUILT_IN;
 
 const YOURS: [(&str, &str, &str, bool, bool); 2] = [
     (
@@ -608,6 +507,7 @@ impl Default for FixtureSettings {
                 music: false,
                 volume: 60,
             }),
+            projects_home: RefCell::new("~/work".into()),
             task_key: RefCell::new("INF".to_owned()),
             fleet: RefCell::new(fleet_view()),
             projects: RefCell::new(vec![
@@ -663,6 +563,8 @@ impl Default for FixtureSettings {
             runbooks: RefCell::new(runbooks()),
             rules: RefCell::new(rules()),
             processes: RefCell::new(processes()),
+            heavy: RefCell::new(None),
+            background_service: RefCell::new(None),
             feedback: RefCell::new(feedback()),
             build: if cfg!(debug_assertions) {
                 Build::Development
@@ -692,7 +594,7 @@ impl ProjectSource for FixtureSettings {
     fn projects(&self) -> Vec<ProjectSettings> {
         self.projects.borrow().clone()
     }
-    fn add_project(&self, folder: &str, goal: &str) {
+    fn add_project(&self, folder: &str, goal: &str) -> Result<(), String> {
         orbist_trace::skip!(
             "<FixtureSettings as ProjectSource>::add_project only builds view elements from current state and changes nothing"
         );
@@ -707,6 +609,13 @@ impl ProjectSource for FixtureSettings {
         self.projects
             .borrow_mut()
             .push(project(id, folder, goal, &[], (0, 0)));
+        Ok(())
+    }
+    fn set_project_appearance(&self, index: usize, pair: [u8; 2]) {
+        orbist_trace::skip!("Project settings service records appearance edits");
+        if let Some(p) = self.projects.borrow_mut().get_mut(index) {
+            p.appearance = pair;
+        }
     }
     fn set_delivery(&self, index: usize, delivery: usize) {
         if let Some(project) = self.projects.borrow_mut().get_mut(index) {
@@ -714,7 +623,13 @@ impl ProjectSource for FixtureSettings {
         }
     }
     fn projects_home(&self) -> String {
-        "~/work".to_owned()
+        orbist_trace::skip!("Preview folder preference");
+        self.projects_home.borrow().clone()
+    }
+    fn set_projects_home(&self, path: &str) -> Result<(), String> {
+        orbist_trace::skip!("Preview folder stays in memory");
+        path.clone_into(&mut self.projects_home.borrow_mut());
+        Ok(())
     }
     fn task_key(&self) -> String {
         self.task_key.borrow().clone()
@@ -755,7 +670,16 @@ impl ProjectSource for FixtureSettings {
             }
             ProjectChange::Rigor(rigor) => settings.rigor = *rigor,
             ProjectChange::CostLimit(limit) => settings.cost_limit = *limit,
+            ProjectChange::Priority(priority) => priority.clone_into(&mut settings.priority),
+            ProjectChange::SpecPath(path) => path.clone_into(&mut settings.spec),
+            ProjectChange::AskBeforeTools(enabled) => settings.ask_before_tools = *enabled,
             ProjectChange::Remove => {}
+        }
+    }
+    fn select_repository(&self, project: usize, repository: usize) {
+        orbist_trace::skip!("Selects a fixture repository row");
+        if let Some(settings) = self.projects.borrow_mut().get_mut(project) {
+            settings.selected_repository = repository;
         }
     }
     fn set_autonomy(&self, index: usize, autonomy: usize) {
@@ -998,6 +922,10 @@ impl DeviceSource for FixtureSettings {
                     }
                 }
             }
+            DeviceAction::PhoneAuthority(_)
+            | DeviceAction::MoveHome
+            | DeviceAction::AppointStandby
+            | DeviceAction::AppointWitness => {}
         }
     }
     fn end_connection(&self, address: &str) {
@@ -1029,6 +957,7 @@ fn models() -> ModelBoard {
     };
     let route = |label: &str, value: &str| (label.to_owned(), value.to_owned());
     ModelBoard {
+        limits: orbist_engine::execution::limits::Limits::default(),
         system1: Some(System1Snapshot {
             machine: "studio-mac".into(),
             project: None,
@@ -1056,7 +985,11 @@ fn models() -> ModelBoard {
         decisions: "claude-haiku-5-5".to_owned(),
         decisions_uses: "10 uses, such as reviewing crew actions".to_owned(),
         web_search: "Built in".to_owned(),
+        web_search_uses: 0,
+        web_search_active: false,
         image: "gpt-image-1".to_owned(),
+        image_uses: 0,
+        image_active: false,
         routing_mode: 0,
         compare: "Cost and speed".to_owned(),
         tasks: vec![
@@ -1093,6 +1026,11 @@ impl ModelSource for FixtureSettings {
     fn models(&self) -> ModelBoard {
         self.models.borrow().clone()
     }
+    fn set_limits(&self, limits: &orbist_engine::execution::limits::Limits) -> Result<(), String> {
+        orbist_trace::skip!("Update the interactive preview only");
+        self.models.borrow_mut().limits.clone_from(limits);
+        Ok(())
+    }
     fn set_routing_mode(&self, mode: usize) {
         self.models.borrow_mut().routing_mode = mode;
     }
@@ -1128,6 +1066,53 @@ impl ModelSource for FixtureSettings {
     }
     fn set_reporting(&self, on: bool) {
         self.models.borrow_mut().reporting = on;
+    }
+
+    fn configure_media_provider(
+        &self,
+        kind: orbist_protocol::MediaKind,
+        name: &str,
+        model: &str,
+        _endpoint: &str,
+        _api_key: Option<&str>,
+    ) -> Result<(), String> {
+        orbist_trace::skip!("FixtureSettings only updates in-memory fixture state");
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("provider name is required".to_owned());
+        }
+        let mut board = self.models.borrow_mut();
+        match kind {
+            orbist_protocol::MediaKind::Search => {
+                name.clone_into(&mut board.web_search);
+                board.web_search_active = true;
+            }
+            orbist_protocol::MediaKind::Image => {
+                board.image = if model.trim().is_empty() {
+                    name.to_owned()
+                } else {
+                    model.trim().to_owned()
+                };
+                board.image_active = true;
+            }
+        }
+        Ok(())
+    }
+
+    fn withdraw_media_provider(&self, kind: orbist_protocol::MediaKind) -> Result<(), String> {
+        orbist_trace::skip!("FixtureSettings only updates in-memory fixture state");
+        let mut board = self.models.borrow_mut();
+        match kind {
+            orbist_protocol::MediaKind::Search => {
+                "Withdrawn".clone_into(&mut board.web_search);
+                board.web_search_active = false;
+            }
+            orbist_protocol::MediaKind::Image => {
+                "Withdrawn".clone_into(&mut board.image);
+                board.image_active = false;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -1252,6 +1237,7 @@ impl UsageSource for FixtureSettings {
         owned(&WORKS)
     }
     fn usage(&self, days: u16, work: usize) -> UsageBoard {
+        orbist_trace::skip!("Read fixture data for the interactive settings preview");
         let share = |name: &str, share| WorkShare {
             name: name.to_owned(),
             share,
@@ -1266,6 +1252,7 @@ impl UsageSource for FixtureSettings {
             work_shares.retain(|entry| entry.name == *chosen);
         }
         UsageBoard {
+            context_days: Vec::new(),
             savings: savings(days),
             days,
             total: amount("18.4M", "$42.10"),
@@ -1431,6 +1418,13 @@ impl SecretSource for FixtureSettings {
 }
 
 impl IntegrationSource for FixtureSettings {
+    fn integration_request(
+        &self,
+        _request: orbist_protocol::LocalRequest,
+    ) -> Result<Option<String>, String> {
+        orbist_trace::skip!("Preview cannot start host programs");
+        Err(tr!("Connect on the host computer").to_owned())
+    }
     fn integrations(&self) -> Vec<Integration> {
         self.integrations.borrow().clone()
     }
@@ -1458,10 +1452,12 @@ impl IntegrationSource for FixtureSettings {
             .retain(|integration| integration.name != name);
     }
     fn identity(&self) -> Identity {
+        orbist_trace::skip!("Fixture identity projection with no saved integrations");
         Identity {
             name: "octo-example".to_owned(),
             email: "octo@example.com".to_owned(),
             signed_in_on: (2, 3),
+            saved_integrations: None,
             notes: 12,
             google_content: "1.2 GB".to_owned(),
         }
@@ -1689,6 +1685,7 @@ impl IntelligenceSource for FixtureSettings {
         "just now".clone_into(&mut board.as_of);
     }
     fn change_account(&self, id: &str, change: AccountChange) {
+        orbist_trace::skip!("Preview account edits stay in memory");
         let mut board = self.intelligence.borrow_mut();
         let Some(found) = board.accounts.iter().position(|account| account.id() == id) else {
             return;
@@ -1735,6 +1732,16 @@ impl RunbookSource for FixtureSettings {
     fn runbooks(&self) -> Vec<Runbook> {
         self.runbooks.borrow().clone()
     }
+    fn copy_runbook(&self, name: &str) {
+        orbist_trace::skip!("Preview copies are confined to the fixture");
+        let mut books = self.runbooks.borrow_mut();
+        if let Some(mut book) = books.iter().find(|b| b.name == name).cloned() {
+            book.yours = true;
+            book.name = format!("My {name}");
+            books.push(book);
+        }
+    }
+
     fn toggle_runbook(&self, name: &str) {
         for runbook in self.runbooks.borrow_mut().iter_mut() {
             if runbook.name == name {
@@ -1771,6 +1778,22 @@ impl RunbookSource for FixtureSettings {
 impl AutomationSource for FixtureSettings {
     fn rules(&self) -> Vec<Rule> {
         self.rules.borrow().clone()
+    }
+    fn create_rule(&self) {
+        orbist_trace::skip!("In-memory automation sample");
+        let mut rules = self.rules.borrow_mut();
+        if let Some(mut draft) = rules.first().cloned() {
+            draft.name = "New automation".into();
+            draft.approved = None;
+            draft.what.clear();
+            rules.push(draft);
+        }
+    }
+    fn pause_rule(&self, index: usize, paused: bool) {
+        orbist_trace::skip!("In-memory pause sample");
+        if let Some(rule) = self.rules.borrow_mut().get_mut(index) {
+            rule.paused = paused;
+        }
     }
     fn pause_all(&self) {
         for rule in self.rules.borrow_mut().iter_mut() {
@@ -1851,6 +1874,29 @@ impl AutomationSource for FixtureSettings {
         self.processes
             .borrow_mut()
             .retain(|process| process.name != name);
+    }
+    fn heavy_summary(&self) -> Option<HeavySummary> {
+        orbist_trace::skip!("Read-only fixture heavy summary");
+        self.heavy.borrow().clone()
+    }
+    fn background_service(&self) -> Option<BackgroundService> {
+        orbist_trace::skip!("Read-only fixture background service report");
+        self.background_service.borrow().clone()
+    }
+    fn restart_fsevents(&self, confirmed: bool) -> Result<String, String> {
+        orbist_trace::skip!("Fixture macOS fseventsd restart simulation");
+        if !confirmed {
+            return Err("confirmation required".to_owned());
+        }
+        let mut service = self.background_service.borrow_mut();
+        match service.as_mut() {
+            Some(report) if report.supported && report.authorized => {
+                let outcome = "fseventsd restarted".to_owned();
+                report.last_action = Some(outcome.clone());
+                Ok(outcome)
+            }
+            _ => Err("fseventsd restart is not authorized on this computer".to_owned()),
+        }
     }
 }
 

@@ -23,7 +23,7 @@ use base64::{
     Engine as _,
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
 };
-use orbist_fleet::{Coordinator, HomeMove, ReplicaError};
+use orbist_fleet::{Coordinator, ReplicaError};
 use orbist_protocol::{
     Capture, Command, LocalReply, LocalRequest, LocalView, PhoneMove, PhoneProject, PhoneRefusal,
     PhoneReply, PhoneRequest, PhoneSystem, PhoneTask, PhoneView, Photo, PushRegistration,
@@ -59,6 +59,8 @@ pub(crate) struct Phone {
     pub system: PhoneSystem,
     pub node: Option<String>,
     pub push: Option<PushRegistration>,
+    #[serde(default)]
+    pub approve_identity: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -70,7 +72,31 @@ pub(crate) struct Door {
     pub address: SocketAddr,
     pub advertised: Vec<SocketAddr>,
     pub pin: String,
+    pub announce: bool,
     pub announced: Option<nearby::Announcement>,
+}
+
+impl Door {
+    pub(crate) fn sync_network(&mut self, allows_network: bool) {
+        if !self.announce {
+            orbist_trace::skip!("Nearby discovery announcement is disabled on this gate");
+            return;
+        }
+        if allows_network {
+            if self.announced.is_none() {
+                orbist_trace::event!("phone.discovery", "enabled": true);
+                self.announced = nearby::Announcement::new(self)
+                    .map_err(|error| eprintln!("phone: cannot announce nearby: {error}"))
+                    .ok();
+            } else {
+                orbist_trace::skip!("Nearby announcement is already active");
+            }
+        } else if self.announced.take().is_some() {
+            orbist_trace::event!("network.blocked", "surface": "discovery", "mode": "offline");
+        } else {
+            orbist_trace::skip!("Nearby announcement is already stopped");
+        }
+    }
 }
 
 const PORT: u16 = 47_624;
@@ -81,6 +107,7 @@ pub(crate) struct Gate {
     pub whois: Whois,
     pub relay: Option<Posting>,
     pub announce: bool,
+    pub network: crate::service::cloud::NetworkGate,
 }
 
 const VIRTUAL: [&str; 4] = ["docker", "br-", "veth", "virbr"];
@@ -143,12 +170,21 @@ impl Gate {
             advertised: advertised(started.address, self.tailnet, interfaces()),
             address: started.address,
             pin: started.pin,
+            announce: self.announce,
             announced: None,
         };
         if self.announce {
-            door.announced = nearby::Announcement::new(&door)
-                .map_err(|error| eprintln!("phone: cannot announce nearby: {error}"))
-                .ok();
+            if self.network.allows_network() {
+                door.announced = nearby::Announcement::new(&door)
+                    .map_err(|error| eprintln!("phone: cannot announce nearby: {error}"))
+                    .ok();
+            } else {
+                orbist_trace::event!(
+                    "network.blocked",
+                    "surface": "discovery",
+                    "mode": "offline"
+                );
+            }
         }
         println!("phones {}", door.address);
         service.open_door(door);
@@ -281,6 +317,15 @@ pub(crate) fn remove(home: &mut Coordinator, pin: &str) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
+pub(crate) fn set_approver(home: &mut Coordinator, pin: &str, enabled: bool) -> Result<(), String> {
+    orbist_trace::event!("phone.set_approver", "enabled": enabled);
+    let mut known = phone(home, pin)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "unknown phone".to_owned())?;
+    known.approve_identity = enabled;
+    save(home, &known)
+}
+
 fn refusal(code: PhoneRefusal, reason: &(impl ToString + ?Sized)) -> PhoneReply {
     PhoneReply::Refused {
         code,
@@ -327,11 +372,11 @@ pub(crate) fn view_of(
 }
 
 fn moves(home: &Coordinator) -> Result<Vec<PhoneMove>, ReplicaError> {
+    orbist_trace::skip!("Read-only projection of persisted move records");
     let word = |value: serde_json::Value| value.as_str().map(ToOwned::to_owned);
-    home.records(Scope::Moves)?
+    home.home_moves()?
         .into_iter()
-        .map(|record| {
-            let held: HomeMove = serde_json::from_value(record.value)?;
+        .map(|held| {
             Ok(PhoneMove {
                 source: held.source,
                 target: held.target,
@@ -344,6 +389,7 @@ fn moves(home: &Coordinator) -> Result<Vec<PhoneMove>, ReplicaError> {
 }
 
 fn narrowed(view: LocalView, moves: Vec<PhoneMove>, project: Option<&str>) -> PhoneView {
+    orbist_trace::skip!("Pure read-only projection of LocalView for a phone client");
     let mates: Vec<_> = view
         .mates
         .into_iter()
@@ -377,6 +423,11 @@ fn narrowed(view: LocalView, moves: Vec<PhoneMove>, project: Option<&str>) -> Ph
         .into_iter()
         .filter(|turn| shown(&turn.task))
         .collect();
+    let pinned_notes = view
+        .pinned_notes
+        .into_iter()
+        .filter(|note| project.is_none_or(|wanted| note.mate == wanted))
+        .collect();
     PhoneView {
         projects: mates
             .into_iter()
@@ -390,6 +441,7 @@ fn narrowed(view: LocalView, moves: Vec<PhoneMove>, project: Option<&str>) -> Ph
         tasks,
         activity,
         moves,
+        pinned_notes,
     }
 }
 
@@ -508,6 +560,10 @@ pub(crate) fn serve(
 ) -> PhoneReply {
     if !service.may_publish(home) {
         orbist_trace::event!("phone.reply_fenced");
+        let redirect = home.redirect();
+        if !redirect.is_empty() {
+            return request_refused(&orbist_fleet::SessionError::NotLeader { leader: redirect });
+        }
         return request_refused(&orbist_protocol::Refusal::StaleGeneration);
     }
     let mut known = match phone(home, pin) {

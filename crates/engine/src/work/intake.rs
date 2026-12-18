@@ -8,6 +8,11 @@ use crate::journal;
 
 const SEQUENCE: &str = "sequence/task";
 
+fn default_workspace() -> String {
+    orbist_trace::skip!("Pure serde default for legacy tasks and turns");
+    "default".to_owned()
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Unusable {
     Empty,
@@ -39,6 +44,8 @@ pub struct Task {
     pub id: TaskId,
     pub target: NavigationTarget,
     pub input: String,
+    #[serde(default = "default_workspace")]
+    pub workspace: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -48,6 +55,8 @@ pub struct Turn {
     pub task: TaskId,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub received_at_ms: Option<u64>,
+    #[serde(default = "default_workspace")]
+    pub workspace: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -167,16 +176,19 @@ fn accept(
         };
     }
     let number = journal::get::<u64>(home, SEQUENCE)?.unwrap_or_default() + 1;
+    let workspace = super::active_workspace(home)?;
     let task = Task {
         id: TaskId(format!("t{number}")),
         target: ask.target,
         input: text.to_owned(),
+        workspace: workspace.clone(),
     };
     let turn = Turn {
         kind,
         text: text.to_owned(),
         task: task.id.clone(),
         received_at_ms,
+        workspace,
     };
     let receipt = Receipt {
         task: task.id.clone(),
@@ -193,6 +205,12 @@ fn accept(
             journal::put(SEQUENCE.to_owned(), &number)?,
             journal::put(format!("task/{number:020}"), &task)?,
             journal::put(format!("turn/{conversation}/{number:020}"), &turn)?,
+            super::definition(
+                home,
+                &task.id,
+                text.trim().lines().next().unwrap_or_default(),
+                false,
+            )?,
             journal::put(receipt_key, &accepted)?,
             journal::delete(draft_key(ask.target)),
         ],
@@ -218,11 +236,13 @@ pub(super) fn queued_task(
     target: NavigationTarget,
     input: &str,
 ) -> Result<Vec<Change>, ReplicaError> {
+    orbist_trace::skip!("Internal task queue helper; caller records the assignment");
     let number = journal::get::<u64>(home, SEQUENCE)?.unwrap_or_default() + 1;
     let task = Task {
         id: id.clone(),
         target,
         input: input.to_owned(),
+        workspace: super::active_workspace(home)?,
     };
     Ok(vec![
         journal::put(SEQUENCE.to_owned(), &number)?,
@@ -235,13 +255,23 @@ pub fn draft(home: &Coordinator, target: NavigationTarget) -> Result<Option<Stri
 }
 
 pub fn tasks(home: &Coordinator, target: NavigationTarget) -> Result<Vec<Task>, ReplicaError> {
+    orbist_trace::skip!("Read-only listing of workspace-scoped tasks for a target");
+    let workspace = super::active_workspace(home)?;
     let mut tasks = journal::list::<Task>(home, "task/")?;
-    tasks.retain(|task| task.target == target);
+    tasks.retain(|task| {
+        task.target == target && (target != NavigationTarget::Global || task.workspace == workspace)
+    });
     Ok(tasks)
 }
 
 pub fn history(home: &Coordinator, target: NavigationTarget) -> Result<Vec<Turn>, ReplicaError> {
-    journal::list(home, &format!("turn/{}/", target.conversation().0))
+    orbist_trace::skip!("Read-only listing of workspace-scoped conversation turns");
+    let workspace = super::active_workspace(home)?;
+    let mut turns: Vec<Turn> = journal::list(home, &format!("turn/{}/", target.conversation().0))?;
+    if target == NavigationTarget::Global {
+        turns.retain(|turn| turn.workspace == workspace);
+    }
+    Ok(turns)
 }
 
 pub fn turns_for_targets(
@@ -249,14 +279,20 @@ pub fn turns_for_targets(
     targets: &[NavigationTarget],
 ) -> Result<Vec<Turn>, ReplicaError> {
     orbist_trace::skip!("Read-only single-pass lookup of conversation turns for selected targets");
+    let workspace = super::active_workspace(home)?;
     match targets {
         [] => Ok(Vec::new()),
         [target] => {
             let prefix = format!("turn/{}/", target.conversation().0);
-            home.records_with_prefix(orbist_store::Scope::Engine, &prefix)?
+            let mut turns: Vec<Turn> = home
+                .records_with_prefix(orbist_store::Scope::Engine, &prefix)?
                 .into_iter()
-                .map(|record| serde_json::from_value(record.value).map_err(Into::into))
-                .collect()
+                .map(|record| serde_json::from_value::<Turn>(record.value))
+                .collect::<Result<Vec<Turn>, _>>()?;
+            if *target == NavigationTarget::Global {
+                turns.retain(|turn| turn.workspace == workspace);
+            }
+            Ok(turns)
         }
         _ => {
             let prefixes: Vec<String> = targets
@@ -266,7 +302,10 @@ pub fn turns_for_targets(
             let mut turns = Vec::new();
             for record in home.records_with_prefix(orbist_store::Scope::Engine, "turn/")? {
                 if prefixes.iter().any(|prefix| record.key.starts_with(prefix)) {
-                    turns.push(serde_json::from_value(record.value)?);
+                    let turn: Turn = serde_json::from_value(record.value)?;
+                    if !record.key.starts_with("turn/global/") || turn.workspace == workspace {
+                        turns.push(turn);
+                    }
                 }
             }
             Ok(turns)
@@ -311,6 +350,42 @@ mod tests {
     }
 
     #[test]
+    fn delegation_requires_definition() {
+        use crate::{
+            desktop::fleet::delegate,
+            work::{criteria, finish_verified, record_check},
+        };
+
+        let (_folder, mut home) = test_home();
+        let mut ask = |name: &str| {
+            submit(
+                &mut home,
+                "captain",
+                &Command::Ask {
+                    request: RequestId(name.into()),
+                    target: NavigationTarget::Global,
+                    capture: Capture::Typed(name.into()),
+                },
+            )
+            .unwrap()
+            .unwrap()
+            .task
+        };
+        let parent = ask("parent");
+        let child = ask("child");
+        let title = ask("No automated check");
+        assert_eq!(criteria(&home, &child).unwrap(), ["child"]);
+        assert!(delegate(&mut home, &parent.0, &child.0, "  ").is_err());
+        delegate(&mut home, &parent.0, &child.0, "No automated check").unwrap();
+        assert_eq!(criteria(&home, &child).unwrap(), ["No automated check"]);
+        let legacy = TaskId("legacy".into());
+        record_check(&mut home, &legacy, "passed").unwrap();
+        assert_eq!(
+            finish_verified(&mut home, &[parent, title, legacy, child.clone()]).unwrap(),
+            [child]
+        );
+    }
+    #[test]
     fn turns_for_targets_reads_scoped_turns_and_fails_on_corrupt_matching_turn() {
         let (_folder, mut home) = test_home();
         let p1 = NavigationTarget::Project(ProjectId(1));
@@ -320,12 +395,14 @@ mod tests {
             task: TaskId("t1".to_owned()),
             text: "one".to_owned(),
             received_at_ms: Some(10),
+            workspace: "default".to_owned(),
         };
         let turn_2 = Turn {
             kind: TurnKind::Typed,
             task: TaskId("t2".to_owned()),
             text: "two".to_owned(),
             received_at_ms: Some(20),
+            workspace: "default".to_owned(),
         };
         let prefix_1 = format!("turn/{}/", p1.conversation().0);
         let prefix_2 = format!("turn/{}/", p2.conversation().0);

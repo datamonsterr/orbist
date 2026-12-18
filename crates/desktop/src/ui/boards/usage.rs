@@ -94,20 +94,16 @@ fn controls(
         .map(|(index, name)| (name, Intent::UsageWork(index)))
         .collect();
     let work = dropdown(tr!("Work"), &current, options, state, cx);
-    let wrapped = act(
-        tr!("Wrapped"),
-        Intent::Ask(tr!("Show my Wrapped").to_owned()),
-        cx,
-    )
-    .h(px(30.0))
-    .px(px(14.0))
-    .rounded(px(10.0))
-    .border_1()
-    .border_color(theme::accent())
-    .bg(theme::accent_fill())
-    .text_size(size_of(13.0))
-    .child(icon("star", 13.0, theme::accent()))
-    .child(tr!("Wrapped"));
+    let wrapped = act(tr!("Wrapped"), Intent::Menu("wrapped".into()), cx)
+        .h(px(30.0))
+        .px(px(14.0))
+        .rounded(px(10.0))
+        .border_1()
+        .border_color(theme::accent())
+        .bg(theme::accent_fill())
+        .text_size(size_of(13.0))
+        .child(icon("star", 13.0, theme::accent()))
+        .child(tr!("Wrapped"));
     div()
         .flex()
         .flex_wrap()
@@ -634,9 +630,27 @@ fn shortage(shortage: &Shortage) -> AnyElement {
 }
 
 pub fn view(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
+    orbist_trace::skip!("Display daily usage without recording task data");
     let view = state.usage;
     let board = shell.sources().usage(state.period, view.work);
     let mut body = vec![controls(shell, state, &board, cx)];
+    if state.menu.as_deref() == Some("wrapped") {
+        let recap = board.work.iter().max_by_key(|work| work.share).map_or_else(
+            || tr!("No usage in this period").to_owned(),
+            |work| {
+                tr!(
+                    "{name} · {share}% · {tokens} tokens",
+                    name = work.name,
+                    share = work.share,
+                    tokens = board.total.tokens
+                )
+            },
+        );
+        body.push(section(
+            tr!("Wrapped"),
+            card().child(row(recap.clone()).child(heading(&recap))),
+        ));
+    }
     body.push(totals(&board, view));
     if !board.savings.is_empty() {
         body.push(section(
@@ -645,6 +659,16 @@ pub fn view(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head,
         ));
     }
     body.push(section(tr!("Daily usage"), chart(&board, view)));
+    if !board.context_days.is_empty() {
+        body.push(section(
+            tr!("Prompt cache and context"),
+            divided(board.context_days.iter().map(|line| {
+                row(line.clone())
+                    .child(mono(line.clone(), 12.0))
+                    .into_any_element()
+            })),
+        ));
+    }
     body.push(section(tr!("Where it went"), went(&board)));
     body.extend(models(&board, view, cx));
     body.push(section(tr!("Recent tasks"), recent(&board, view, cx)));

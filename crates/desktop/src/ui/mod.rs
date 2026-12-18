@@ -10,6 +10,7 @@ mod draw;
 mod figures;
 mod first_run;
 mod forms;
+mod provider;
 mod search_panel;
 mod settings_figures;
 mod settings_page;
@@ -40,7 +41,7 @@ use crate::card::{Card, Hotkey};
 use crate::deck::{Answer, CardSize, CardView, Deck};
 use crate::flows::{Event, Inbox, Scale};
 use crate::keys::{Command, Keymap, keycap_for, primary_keystroke};
-use crate::model::{Notice, PodSize, Workspace};
+use crate::model::{Notice, PodSize, Workspace, fresh_notices};
 use crate::pages::{self, Effect, Intent, PageState, SettingsTab};
 use crate::search::{SearchEntry, search};
 use crate::session::{Focus, Overlay, Panel, Session, Stage};
@@ -75,6 +76,15 @@ pub(crate) const REFUSE_DESKTOP_KEY: &str = "alt-f";
 pub(crate) const COPY_INVITE_KEY: &str = "alt-c";
 pub(crate) const NEW_INVITE_KEY: &str = "alt-n";
 pub(crate) const REVOKE_INVITE_KEY: &str = "alt-x";
+
+pub(super) fn open_url(url: impl Into<String>, cx: &App) {
+    orbist_trace::skip!("Offloads URL opening to a detached background task");
+    let url = url.into();
+    cx.background_spawn(async move {
+        orbist_engine::execution::open_browser(&url);
+    })
+    .detach();
+}
 
 fn spelled(keystroke: &Keystroke) -> String {
     let modifiers = keystroke.modifiers;
@@ -161,6 +171,8 @@ pub struct Views {
     no_panel_slot: bool,
     board: BoardFilter,
     frame: Frame,
+    pub(crate) knowledge_tab: usize,
+    pub(crate) sandbox: crate::flows::Sandbox,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -179,6 +191,7 @@ struct BoardFilter {
 
 impl Default for Views {
     fn default() -> Self {
+        orbist_trace::skip!("Initializes default UI stage, panel, and preview sandbox state");
         Self {
             record_tab: 0,
             browser_control: false,
@@ -188,6 +201,8 @@ impl Default for Views {
             cards_only: false,
             speed: 2,
             key_row: Command::Search,
+            knowledge_tab: 1,
+            sandbox: crate::flows::Sandbox::new(&["set speed"]),
         }
     }
 }
@@ -200,7 +215,12 @@ pub struct Shell {
     workspace: Rc<dyn Workspace>,
     session: Session,
     motion: Motion,
+    provider: provider::Cloud,
     composer: Entity<InputState>,
+    browser_task: String,
+    browser_page: Option<orbist_protocol::local::BrowserFrame>,
+    browser_field: Entity<InputState>,
+    browser_password: Entity<InputState>,
     steering: Entity<InputState>,
     steer_target: Option<String>,
     joining: Joining,
@@ -216,6 +236,8 @@ pub struct Shell {
     pages: PageState,
     configuration: crate::configuration::State,
     desktop_request: std::cell::Cell<Option<orbist_protocol::DesktopRequest>>,
+    project_error: Option<String>,
+    picked_project: Option<(String, Option<String>)>,
     new_folder: Entity<InputState>,
     new_goal: Entity<InputState>,
     wording: Entity<InputState>,
@@ -227,6 +249,8 @@ pub struct Shell {
     notice: Option<String>,
     zoom: u16,
     missing: HashSet<String>,
+    expanded_commands: HashSet<String>,
+    left_canvas: HashSet<String>,
     changes: HashMap<String, Change>,
     revision: u32,
     resumed: bool,
@@ -340,7 +364,12 @@ impl Shell {
             workspace,
             session,
             motion,
+            provider: provider::Cloud::default(),
             composer,
+            browser_task: String::new(),
+            browser_page: None,
+            browser_field: hinted(tr!("Site URL or page input"), window, cx),
+            browser_password: cx.new(|cx| InputState::new(window, cx).masked(true)),
             steering,
             steer_target: None,
             joining: Joining::new(window, cx),
@@ -355,6 +384,8 @@ impl Shell {
             pages: PageState::default(),
             configuration: crate::configuration::State::default(),
             desktop_request: std::cell::Cell::default(),
+            project_error: None,
+            picked_project: None,
             new_folder: hinted("~/work/project", window, cx),
             new_goal: hinted(tr!("What it is for"), window, cx),
             wording: hinted(tr!("Reword it before you approve"), window, cx),
@@ -366,6 +397,8 @@ impl Shell {
             notice: None,
             zoom: 100,
             missing: HashSet::new(),
+            expanded_commands: HashSet::new(),
+            left_canvas: HashSet::new(),
             changes: HashMap::new(),
             revision: 0,
             resumed,
@@ -449,6 +482,9 @@ impl Shell {
                 self.pages.tab = SettingsTab::General;
             }
             Overlay::TaskDetail(_) => {}
+            Overlay::Connect => {
+                self.joining.error = None;
+            }
         }
         orbist_trace::event!(
             "desktop.overlay_opened",
@@ -485,6 +521,10 @@ impl Shell {
             }
         }
         self.recording = None;
+        self.pages.cloud.exported_kit = None;
+        self.forms
+            .recovery_kit
+            .update(cx, |input, cx| input.set_value("", window, cx));
         if self.pages.menu.take().is_some() {
             cx.notify();
             return;
@@ -510,6 +550,9 @@ impl Shell {
     }
 
     pub fn sync_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        orbist_trace::skip!(
+            "Restores keyboard focus after navigation without changing the session"
+        );
         if self.session.in_first_run() {
             if !self.joining.link.focus_handle(cx).is_focused(window) {
                 self.root_focus.focus(window, cx);
@@ -518,6 +561,7 @@ impl Shell {
             match (self.session.focus(), self.session.overlay()) {
                 (Focus::Composer, _) => self.composer.focus_handle(cx).focus(window, cx),
                 (_, Some(Overlay::Search)) => self.query.focus_handle(cx).focus(window, cx),
+                (_, Some(Overlay::Connect)) => self.joining.link.focus_handle(cx).focus(window, cx),
                 _ => self.root_focus.focus(window, cx),
             }
         }
@@ -566,6 +610,7 @@ impl Shell {
                 } else {
                     self.workspace.save_draft(self.session.active(), &value);
                     self.session.set_draft(value);
+                    cx.notify();
                 }
             }
             InputEvent::Focus => {
@@ -581,7 +626,9 @@ impl Shell {
         if self.talk.recording.is_some() || self.talk.processing || text.trim().is_empty() {
             return;
         }
-        let sent = if self.talk.spoken {
+        let sent = if let Some(sent) = self.provider.send(self.session.active(), &text) {
+            sent
+        } else if self.talk.spoken {
             self.workspace.capture(
                 self.session.active(),
                 orbist_protocol::Capture::Spoken(text),
@@ -593,6 +640,8 @@ impl Shell {
             return;
         }
         orbist_trace::skip!("Sending clears private composer history navigation");
+        self.workspace.save_draft(self.session.active(), "");
+        cx.notify();
         self.recall = None;
         if self.talk.spoken {
             self.notice = None;
@@ -672,8 +721,19 @@ impl Shell {
         if self.session.overlay() == Some(&Overlay::Settings) {
             self.refresh_device(cx);
         }
+        if self.provider.pump() {
+            cx.notify();
+        }
         self.update_audio(window, cx);
         self.check_microphone(cx);
+        if matches!(self.session.stage(), Stage::Browser)
+            && self
+                .browser_page
+                .as_ref()
+                .is_some_and(|page| !page.address.is_empty())
+        {
+            self.browser_action(orbist_protocol::local::BrowserAction::Frame, cx);
+        }
         if self.workspace.pump() {
             self.refresh(window, cx);
         }
@@ -681,6 +741,11 @@ impl Shell {
             orbist_trace::event!("desktop.first_run_home_reached");
             self.session.finish_first_run();
             self.workspace.finish_first_run();
+            self.sync_focus(window, cx);
+        }
+        if self.session.overlay() == Some(&Overlay::Connect) && self.workspace.connected() {
+            self.session.dismiss();
+            self.session.repair_focus(self.workspace.as_ref());
             self.sync_focus(window, cx);
         }
         let Some(failure) = self.workspace.failure() else {
@@ -715,6 +780,15 @@ impl Shell {
         cx.notify();
     }
 
+    pub fn reconnect_service(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        orbist_trace::event!("desktop.reconnect_requested");
+        self.workspace.retry_service();
+        if self.workspace.desktop_key().is_some() {
+            self.open_overlay(Overlay::Connect, window, cx);
+        }
+        cx.notify();
+    }
+
     pub fn resend(&mut self, cx: &mut Context<Self>) {
         if let Some(unsent) = self.workspace.unsent() {
             self.workspace.resend(&unsent.key);
@@ -740,6 +814,90 @@ impl Shell {
         cx.notify();
     }
 
+    #[must_use]
+    pub fn notify_enabled(&self) -> bool {
+        orbist_trace::skip!("Read-only check of the user's notification preference");
+        self.workspace
+            .general_settings()
+            .iter()
+            .flat_map(|section| &section.rows)
+            .find(|row| row.label == "Notify me when my first mate needs me")
+            .is_none_or(|row| matches!(row.control, crate::settings::Control::Switch(true)))
+    }
+
+    #[must_use]
+    pub(crate) fn detail_card(&self, key: &str) -> Option<Card> {
+        orbist_trace::skip!("Read-only lookup of a waiting decision card for task detail");
+        self.cards().into_iter().find(|card| {
+            matches!(
+                card.chip,
+                crate::card::Chip::RequiredAction | crate::card::Chip::Decision
+            ) && (card.id == key || card.task.as_deref() == Some(key))
+        })
+    }
+
+    fn active_card(&self) -> Option<Card> {
+        orbist_trace::skip!("Read-only lookup of the active card in stack or detail");
+        match self.session.overlay() {
+            Some(Overlay::Cards) => self.current_card(),
+            Some(Overlay::TaskDetail(key)) => self.detail_card(key),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub(crate) fn command_expanded(&self, card_id: &str) -> bool {
+        orbist_trace::skip!("Read-only check of collapsible raw command state");
+        self.expanded_commands.contains(card_id)
+    }
+
+    pub(crate) fn toggle_command_expanded(&mut self, card_id: &str, cx: &mut Context<Self>) {
+        orbist_trace::skip!("UI-only toggle of the collapsible raw command preview");
+        if !self.expanded_commands.remove(card_id) {
+            self.expanded_commands.insert(card_id.to_owned());
+        }
+        cx.notify();
+    }
+
+    #[must_use]
+    pub fn landed_left(&self, key: &str) -> bool {
+        orbist_trace::skip!("Read-only check of whether a finished crew node has left the canvas");
+        self.left_canvas.contains(key)
+            || self
+                .workspace
+                .pinned_notes(self.session.active())
+                .iter()
+                .any(|note| note.task == key)
+    }
+
+    #[must_use]
+    pub fn waiting_count(&self) -> usize {
+        orbist_trace::skip!("Read-only count of waiting decisions on the active mate");
+        let mut keys = HashSet::new();
+        if let Some(mate) = self.workspace.first_mate(self.session.active()) {
+            for crew in &mate.crew {
+                if crew.state == crate::model::CrewState::Asking {
+                    keys.insert(crew.key.clone());
+                }
+            }
+        }
+        for card in self.cards() {
+            if matches!(
+                card.chip,
+                crate::card::Chip::RequiredAction | crate::card::Chip::Decision
+            ) {
+                keys.insert(card.task.unwrap_or(card.id));
+            }
+        }
+        keys.len()
+    }
+
+    pub fn unpin_note(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        orbist_trace::event!("desktop.canvas_unpin", "id": id);
+        let _unpinned = self.workspace.unpin_note(id);
+        self.refresh(window, cx);
+    }
+
     pub fn watch_notices(
         &self,
         play: impl Fn(u8) + 'static,
@@ -748,6 +906,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        orbist_trace::skip!("Background notice loop; individual transitions record events");
         cx.spawn_in(window, async move |shell, cx| {
             orbist_trace::skip!("The audio backend records playback without notice text");
             let mut announced = HashSet::new();
@@ -758,17 +917,40 @@ impl Shell {
                         .workspace
                         .refreshed()
                         .map_or_else(|| shell.workspace.notices(), |next| next.notices());
-                    let fresh: Vec<_> = latest
-                        .into_iter()
-                        .filter(|notice| announced.insert(notice.id.clone()))
-                        .collect();
+                    let fresh = fresh_notices(latest, &mut announced);
                     if !fresh.is_empty() {
                         shell.refresh(window, cx);
                         let volume = shell.sources().voice().chime();
                         if volume > 0 && shell.sources().appearance().notice_sound {
                             play(volume);
                         }
-                        fresh.iter().for_each(&post);
+                        if shell.notify_enabled() {
+                            fresh.iter().for_each(&post);
+                        }
+                        let active_mate = shell.session.active().to_owned();
+                        for notice in &fresh {
+                            if let Some(task) = notice.id.strip_prefix("done/") {
+                                shell.left_canvas.insert(task.to_owned());
+                            }
+                            if shell.workspace.notice_mate(&notice.id).as_deref()
+                                == Some(active_mate.as_str())
+                            {
+                                shell.open_overlay(Overlay::Cards, window, cx);
+                                let cards = shell.cards();
+                                let wanted = notice.id.strip_prefix("done/").unwrap_or(&notice.id);
+                                if let Some(index) = cards
+                                    .iter()
+                                    .position(|known| known.id == wanted)
+                                    .or_else(|| {
+                                        cards
+                                            .iter()
+                                            .position(|known| known.task.as_deref() == Some(wanted))
+                                    })
+                                {
+                                    shell.select_card(index, window, cx);
+                                }
+                            }
+                        }
                     }
                     while let Some(id) = clicked() {
                         shell.follow_notice(&id, window, cx);
@@ -785,17 +967,25 @@ impl Shell {
     }
 
     pub fn follow_notice(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        orbist_trace::event!("desktop.follow_notice", "notice": id);
         let Some((mate, card)) = self.workspace.follow(id) else {
             return;
         };
+        if let Some(task) = id.strip_prefix("done/") {
+            self.left_canvas.insert(task.to_owned());
+        }
         self.activate(&mate, window, cx);
         self.open_overlay(Overlay::Cards, window, cx);
         let cards = self.workspace.deck(&mate);
-        if let Some(index) = self
-            .deck
-            .visible(&cards)
+        let visible = self.deck.visible(&cards);
+        if let Some(index) = visible
             .iter()
             .position(|known| known.id == card)
+            .or_else(|| {
+                visible
+                    .iter()
+                    .position(|known| known.task.as_deref() == Some(card.as_str()))
+            })
         {
             self.select_card(index, window, cx);
         }
@@ -926,12 +1116,16 @@ impl Shell {
     }
 
     fn open_focused(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        orbist_trace::skip!("Dispatches Enter to the focused control or active card");
         if self.session.in_first_run() {
             if self.connects_first_run() {
                 self.connect_home(window, cx);
                 return;
             }
             self.account_choice(SignInChoice::Skip, window, cx);
+            return;
+        } else if self.session.overlay() == Some(&Overlay::Connect) {
+            self.connect_home(window, cx);
             return;
         } else if self.session.overlay() == Some(&Overlay::Settings) {
             if let Some(action) = boards::cloud::main_action(self) {
@@ -948,7 +1142,10 @@ impl Shell {
                 self.show_stage(Stage::Record(key), window, cx);
                 return;
             }
-        } else if self.session.overlay() == Some(&Overlay::Cards) {
+        } else if matches!(
+            self.session.overlay(),
+            Some(Overlay::Cards | Overlay::TaskDetail(_))
+        ) {
             self.press(Hotkey::Enter, window, cx);
             return;
         } else if self.session.overlay().is_none() {
@@ -1098,8 +1295,8 @@ impl Shell {
         cx.notify();
     }
 
-    fn act(&mut self, action: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(card) = self.current_card() else {
+    pub(crate) fn act(&mut self, action: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(card) = self.active_card() else {
             return;
         };
         let Some(chosen) = card.actions.get(action) else {
@@ -1122,13 +1319,20 @@ impl Shell {
                 self.focus_reply(window, cx);
             }
         } else if self.deck.act(&card, action) {
+            if matches!(chosen.label.as_str(), "Pin to canvas" | "Dismiss")
+                && let Some(task) = &card.task
+            {
+                self.left_canvas.insert(task.clone());
+            }
             self.record(&card);
+            self.refresh(window, cx);
         }
         cx.notify();
     }
 
     fn press(&mut self, hotkey: Hotkey, window: &mut Window, cx: &mut Context<Self>) {
-        let action = self.current_card().and_then(|card| {
+        orbist_trace::skip!("Dispatches card hotkey to act(), which traces the action");
+        let action = self.active_card().and_then(|card| {
             card.actions
                 .iter()
                 .position(|action| action.hotkey == hotkey)
@@ -1216,6 +1420,17 @@ impl Shell {
             return;
         }
         orbist_trace::event!("desktop.stage_changed", "stage": stage.as_ref());
+        if matches!(stage, Stage::Browser) {
+            if let Stage::Record(task) = self.session.stage() {
+                self.browser_task = task.clone();
+            }
+            self.browser_field
+                .update(cx, |field, cx| field.set_value("", window, cx));
+            self.browser_password
+                .update(cx, |field, cx| field.set_value("", window, cx));
+            self.browser_page = None;
+            self.browser_action(orbist_protocol::local::BrowserAction::Frame, cx);
+        }
         if let Stage::Record(task) = &stage {
             if self.session.stage() != &stage {
                 self.steer_target = self.workspace.steer_target(task).map(str::to_owned);
@@ -1349,6 +1564,11 @@ impl Shell {
         let previous = reply_target(self);
         self.deck
             .retain_replies(|id| self.workspace.card_update(id) == workspace.card_update(id));
+        orbist_trace::skip!("Route changes are traced when selected");
+        let navigation = workspace
+            .navigation()
+            .filter(|n| self.resumed && Some(*n) != self.workspace.navigation())
+            .cloned();
         self.workspace = workspace;
         self.session.repair_focus(self.workspace.as_ref());
         if self.session.overlay() == Some(&Overlay::Cards) && previous != reply_target(self) {
@@ -1365,8 +1585,100 @@ impl Shell {
                     .update(cx, |composer, cx| composer.set_value(draft, window, cx));
             }
         }
+        if let Some(route) = navigation {
+            self.picked_project = None;
+            self.follow_route(route, window, cx);
+        } else if let Some((path, name)) = &self.picked_project
+            && let Some(index) = self
+                .sources()
+                .projects()
+                .iter()
+                .position(|p| p.project.folder == *path)
+            && let Some(mate) = self
+                .workspace
+                .first_mates()
+                .iter()
+                .find(|m| m.folder.as_ref() == Some(path))
+        {
+            let id = mate.id.clone();
+            if let Some(name) = name {
+                self.sources()
+                    .change_project(index, &ProjectChange::Rename(name.clone()));
+            }
+            self.picked_project = None;
+            self.activate(&id, window, cx);
+        }
         window.refresh();
         cx.notify();
+    }
+
+    fn follow_route(
+        &mut self,
+        route: orbist_engine::desktop::Navigation,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use orbist_engine::desktop::Destination;
+        orbist_trace::event!("desktop.route_received");
+        if route.destination == Destination::Folder {
+            let selected = cx.prompt_for_paths(gpui::PathPromptOptions {
+                files: false,
+                directories: true,
+                multiple: false,
+                prompt: Some(tr!("Choose folder").into()),
+            });
+            cx.spawn_in(window, async move |shell, cx| {
+                if let Ok(Ok(Some(paths))) = selected.await
+                    && let Some(path) = paths
+                        .first()
+                        .and_then(|p| p.canonicalize().ok())
+                        .and_then(|p| p.to_str().map(String::from))
+                {
+                    drop(shell.update_in(cx, move |shell, window, cx| {
+                        if let Some(mate) = shell
+                            .workspace
+                            .first_mates()
+                            .iter()
+                            .find(|m| m.folder.as_ref() == Some(&path))
+                        {
+                            let id = mate.id.clone();
+                            shell.activate(&id, window, cx);
+                        } else {
+                            match shell
+                                .sources()
+                                .add_project(&path, route.name.as_deref().unwrap_or_default())
+                            {
+                                Ok(()) => shell.picked_project = Some((path, route.name)),
+                                Err(error) => shell.set_notice(
+                                    Some(tr!("Cannot add the project: {error}", error = error)),
+                                    cx,
+                                ),
+                            }
+                        }
+                    }));
+                }
+            })
+            .detach();
+            return;
+        }
+        let id = route.target.conversation().0;
+        if self.workspace.first_mate(&id).is_none() {
+            return;
+        }
+        self.activate(&id, window, cx);
+        match route.destination {
+            Destination::Board => self.show_stage(Stage::Board, window, cx),
+            Destination::Settings => {
+                let tab = self
+                    .sources()
+                    .projects()
+                    .iter()
+                    .position(|p| format!("project/{}", p.id) == id)
+                    .map_or(SettingsTab::Projects, SettingsTab::ProjectPage);
+                self.show_settings(tab, window, cx);
+            }
+            Destination::Home | Destination::Folder => {}
+        }
     }
 
     #[must_use]
@@ -1415,6 +1727,19 @@ impl Shell {
     ) -> Result<(), Command> {
         orbist_trace::skip!("Reset uses the same private collision check as recording");
         self.record_key(command, command.default_keystroke(), window, cx)
+    }
+
+    #[must_use]
+    pub fn request_preview_capability(
+        &mut self,
+        capability: crate::flows::Capability,
+        action: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        orbist_trace::skip!("Enforces sandbox capability gate for card preview widgets");
+        let allowed = self.views.sandbox.request(capability, action);
+        cx.notify();
+        allowed
     }
 
     fn show_record_tab(&mut self, tab: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -1544,6 +1869,22 @@ impl Shell {
                 cx.notify();
                 true
             }
+            Intent::PromptRemoval(uninstall) => {
+                self.pages.destructive = Some(crate::pages::DestructivePrompt::Removal(*uninstall));
+                cx.notify();
+                true
+            }
+            Intent::ConfirmRemoval(uninstall) => {
+                if self.pages.destructive
+                    == Some(crate::pages::DestructivePrompt::Removal(*uninstall))
+                {
+                    match settings_page::remove_after_exit(*uninstall) {
+                        Ok(()) => cx.quit(),
+                        Err(error) => self.set_notice(Some(error.to_string()), cx),
+                    }
+                }
+                true
+            }
             Intent::PromptReset => {
                 self.pages.destructive = Some(crate::pages::DestructivePrompt::Reset);
                 cx.notify();
@@ -1581,6 +1922,210 @@ impl Shell {
         }
     }
 
+    fn ask_setting(&self, text: String) -> Intent {
+        orbist_trace::skip!("Rendering settings must not log draft prompts");
+        if self.sources().intelligence().accounts.is_empty() {
+            Intent::NeedsAccount
+        } else {
+            Intent::Ask(text)
+        }
+    }
+
+    fn mcp_setting(
+        &mut self,
+        intent: &Intent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        use orbist_protocol::LocalRequest;
+        orbist_trace::skip!("Desktop settings dispatch records only the action name");
+        let pending = self.pages.pending_mcp.take();
+        let request = match intent {
+            Intent::EditMcp(name) => {
+                let endpoint = self
+                    .sources()
+                    .integrations()
+                    .into_iter()
+                    .find(|row| row.name == *name)
+                    .map_or_default(|row| match row.server {
+                        crate::sources::Server::Addressed { url } => url,
+                        crate::sources::Server::Coordinator { command, .. } => command,
+                        _ => String::new(),
+                    });
+                self.forms
+                    .mcp_name
+                    .update(cx, |input, cx| input.set_value(name.clone(), window, cx));
+                self.forms
+                    .endpoint
+                    .update(cx, |input, cx| input.set_value(endpoint, window, cx));
+                self.pages.menu = Some("mcp".into());
+                self.pages.settings_error = None;
+                self.pages.mcp_result = None;
+                return true;
+            }
+            Intent::SaveMcp => LocalRequest::ConfigureIntegration {
+                name: self.forms.mcp_name.read(cx).value().trim().into(),
+                endpoint: self.forms.endpoint.read(cx).value().trim().into(),
+            },
+            Intent::Policy(name, action, ask) => LocalRequest::SetIntegrationPolicy {
+                name: name.clone(),
+                action: action.clone(),
+                ask: *ask,
+            },
+            Intent::RunMcp(name, action, ask) => {
+                let raw = self.forms.arguments.read(cx).value();
+                let Ok(arguments) =
+                    serde_json::from_str::<serde_json::Value>(if raw.trim().is_empty() {
+                        "{}"
+                    } else {
+                        raw.as_ref()
+                    })
+                else {
+                    self.pages.settings_error = Some(tr!("Invalid JSON").to_owned());
+                    return true;
+                };
+                if *ask {
+                    self.pages.pending_mcp = Some((name.clone(), action.clone(), arguments));
+                    self.pages.settings_error = None;
+                    return true;
+                }
+                LocalRequest::InvokeIntegration {
+                    name: name.clone(),
+                    action: action.clone(),
+                    arguments,
+                    confirmed: false,
+                }
+            }
+            Intent::ConfirmMcp => {
+                let Some((name, action, arguments)) = pending else {
+                    return true;
+                };
+                LocalRequest::InvokeIntegration {
+                    name,
+                    action,
+                    arguments,
+                    confirmed: true,
+                }
+            }
+            _ => return false,
+        };
+        self.pages.settings_error = None;
+        self.pages.mcp_result = None;
+        match self.sources().integration_request(request) {
+            Ok(output) => {
+                self.pages.mcp_result = output;
+                self.pages.menu = None;
+            }
+            Err(error) => self.pages.settings_error = Some(error),
+        }
+        self.refresh(window, cx);
+        true
+    }
+
+    fn prepare_cloud_intent(
+        &mut self,
+        intent: &Intent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Intent> {
+        orbist_trace::skip!("Reads and clears cloud form inputs without tracing recovery secrets");
+        if matches!(
+            intent,
+            Intent::Cloud(CloudAction::Select(_) | CloudAction::Cancel | CloudAction::ClearKit)
+                | Intent::Open(SettingsTab::PersonalCloud)
+                | Intent::Close
+        ) {
+            self.forms
+                .destination
+                .update(cx, |input, cx| input.set_value("", window, cx));
+            self.forms
+                .recovery_kit
+                .update(cx, |input, cx| input.set_value("", window, cx));
+        }
+        if matches!(intent, Intent::Cloud(CloudAction::Review(_))) {
+            return Some(Intent::Cloud(CloudAction::Review(
+                self.forms.destination.read(cx).value().to_string(),
+            )));
+        }
+        if let Intent::Cloud(CloudAction::UnlockWithKit {
+            workspace,
+            kit,
+            isolated,
+        }) = intent
+        {
+            let value = if kit.is_empty() {
+                self.forms.recovery_kit.read(cx).value().to_string()
+            } else {
+                kit.clone()
+            };
+            self.forms
+                .recovery_kit
+                .update(cx, |input, cx| input.set_value("", window, cx));
+            return Some(Intent::Cloud(CloudAction::UnlockWithKit {
+                workspace: *workspace,
+                kit: value,
+                isolated: *isolated,
+            }));
+        }
+        if *intent == Intent::Cloud(CloudAction::CopyKit)
+            && let Some(kit) = &self.pages.cloud.exported_kit
+        {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(kit.clone()));
+        }
+        None
+    }
+
+    fn submit_project(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        orbist_trace::skip!("The coordinator traces registration without the private form fields");
+        let folder = self.new_folder.read(cx).value().trim().to_owned();
+        let goal = self.new_goal.read(cx).value().trim().to_owned();
+        if folder.is_empty() || goal.is_empty() {
+            return false;
+        }
+        if let Err(error) = self.workspace.sources().add_project(&folder, &goal) {
+            self.project_error = Some(tr!("Cannot add the project: {error}", error = error));
+            cx.notify();
+            return false;
+        }
+        self.project_error = None;
+        for input in [&self.new_folder, &self.new_goal] {
+            input.update(cx, |input, cx| input.set_value("", window, cx));
+        }
+        true
+    }
+
+    fn project_form(
+        &mut self,
+        intent: &Intent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        orbist_trace::skip!("Project defaults and registration contain private folder paths");
+        if let Intent::SaveProjectDefaults(reset) = intent {
+            let key = self.forms.task_key.read(cx).value().trim().to_owned();
+            let path = self.forms.destination.read(cx).value().trim().to_owned();
+            self.pages.settings_error = if *reset {
+                self.sources().set_projects_home("~").err()
+            } else if key.is_empty()
+                || key.len() > 16
+                || !key.bytes().all(|b| b.is_ascii_alphanumeric())
+            {
+                Some(tr!("Use 1 to 16 letters or digits").into())
+            } else {
+                self.sources()
+                    .set_projects_home(&path)
+                    .map(|()| self.sources().set_task_key(&key))
+                    .err()
+            };
+            if self.pages.settings_error.is_none() {
+                self.fill_forms(window, cx);
+            }
+            cx.notify();
+            return true;
+        }
+        *intent == Intent::AddProject && !self.submit_project(window, cx)
+    }
+
     pub(crate) fn run_setting(
         &mut self,
         intent: &Intent,
@@ -1588,6 +2133,25 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         orbist_trace::event!("desktop.setting_action", "action": intent.as_ref());
+        if matches!(intent, Intent::MediaForm(_) | Intent::Open(_)) {
+            for field in [
+                &self.forms.search_api_key,
+                &self.forms.search_endpoint,
+                &self.forms.search_provider,
+            ] {
+                field.update(cx, |input, cx| input.set_value("", window, cx));
+            }
+        }
+        if self.mcp_setting(intent, window, cx) {
+            cx.notify();
+            return;
+        }
+        if matches!(intent, Intent::NeedsAccount)
+            || (matches!(intent, Intent::Ask(_))
+                && self.sources().intelligence().accounts.is_empty())
+        {
+            return;
+        }
         if let Intent::Update(action) = intent {
             self.update_action(*action, cx);
             return;
@@ -1595,35 +2159,17 @@ impl Shell {
         if self.handle_data_intent(intent, window, cx) {
             return;
         }
-        if matches!(
-            intent,
-            Intent::Cloud(CloudAction::Select(_) | CloudAction::Cancel)
-                | Intent::Open(SettingsTab::PersonalCloud)
-        ) {
-            self.forms
-                .destination
-                .update(cx, |input, cx| input.set_value("", window, cx));
+        let prepared = self.prepare_cloud_intent(intent, window, cx);
+        let intent = prepared.as_ref().unwrap_or(intent);
+        if self.project_form(intent, window, cx) {
+            return;
         }
-        let review = matches!(intent, Intent::Cloud(CloudAction::Review(_))).then(|| {
-            Intent::Cloud(CloudAction::Review(
-                self.forms.destination.read(cx).value().to_string(),
-            ))
-        });
-        let intent = review.as_ref().unwrap_or(intent);
-        if *intent == Intent::AddProject {
-            let folder = self.new_folder.read(cx).value().trim().to_owned();
-            let goal = self.new_goal.read(cx).value().trim().to_owned();
-            if !folder.is_empty() && !goal.is_empty() {
-                self.workspace.sources().add_project(&folder, &goal);
-                for input in [&self.new_folder, &self.new_goal] {
-                    input.update(cx, |input, cx| input.set_value("", window, cx));
-                }
-            }
-        }
+        self.handle_context_intent(intent, window, cx);
         if let Intent::OpenSignInUrl(url) = intent
-            && orbist_protocol::account::is_vendor_url(url)
+            && (orbist_protocol::account::is_vendor_url(url)
+                || url == "https://github.com/orbister/orbist/issues/216")
         {
-            cx.open_url(url);
+            open_url(url, cx);
         }
         if let Intent::CopyInvite(link) | Intent::CopySignIn(link) = intent {
             cx.write_to_clipboard(gpui::ClipboardItem::new_string(link.clone()));
@@ -1684,6 +2230,92 @@ impl Shell {
         }
         self.refresh(window, cx);
         cx.notify();
+    }
+
+    fn handle_context_intent(
+        &mut self,
+        intent: &Intent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        orbist_trace::skip!("Called from run_setting which records desktop.setting_action");
+        match intent {
+            Intent::WorkspaceCreate => {
+                let name = self.forms.workspace.read(cx).value().trim().to_owned();
+                if !name.is_empty() {
+                    self.pages.settings_error =
+                        self.workspace.sources().create_workspace(&name).err();
+                    self.forms
+                        .workspace
+                        .update(cx, |input, cx| input.set_value("", window, cx));
+                }
+            }
+            Intent::AddRepository(index) => {
+                let folder = self.forms.repo.read(cx).value().trim().to_owned();
+                if !folder.is_empty() {
+                    self.pages.settings_error = self
+                        .workspace
+                        .sources()
+                        .add_repository(*index, &folder)
+                        .err();
+                    self.forms
+                        .repo
+                        .update(cx, |input, cx| input.set_value("", window, cx));
+                }
+            }
+            Intent::MoveRepository(project, repository) => {
+                let dest = self.forms.move_repo.read(cx).value().trim().to_owned();
+                if !dest.is_empty() {
+                    self.pages.settings_error = self
+                        .workspace
+                        .sources()
+                        .move_repository(*project, *repository, &dest)
+                        .err();
+                    self.forms
+                        .move_repo
+                        .update(cx, |input, cx| input.set_value("", window, cx));
+                }
+            }
+            Intent::SaveInstructions(index) => {
+                let shared = self
+                    .forms
+                    .shared_instructions
+                    .read(cx)
+                    .value()
+                    .trim()
+                    .to_owned();
+                let private = self
+                    .forms
+                    .private_instructions
+                    .read(cx)
+                    .value()
+                    .trim()
+                    .to_owned();
+                self.pages.settings_error = self
+                    .workspace
+                    .sources()
+                    .save_instructions(*index, &shared, &private)
+                    .err();
+            }
+            Intent::ApproveSuggestion {
+                project,
+                kind,
+                subject,
+                personal,
+                receipt,
+            } => {
+                let typed = self.wording.read(cx).value().trim().to_owned();
+                let wording = (!typed.is_empty()).then_some(typed.as_str());
+                self.workspace
+                    .sources()
+                    .approve_suggestion(*project, kind, subject, wording, *personal, receipt);
+                if wording.is_some() {
+                    self.wording
+                        .update(cx, |input, cx| input.set_value("", window, cx));
+                }
+            }
+            _ => {}
+        }
     }
 
     fn reworded(
@@ -1788,13 +2420,16 @@ impl Shell {
             }
             return;
         }
-        if self.session.overlay() != Some(&Overlay::Cards) {
+        if !matches!(
+            self.session.overlay(),
+            Some(Overlay::Cards | Overlay::TaskDetail(_))
+        ) {
             return;
         }
         for number in 1..=4_usize {
             if stroke == primary_keystroke(&number.to_string()) {
                 if self
-                    .current_card()
+                    .active_card()
                     .is_some_and(|card| !card.choices.is_empty())
                 {
                     self.choose(number - 1, cx);
@@ -1958,7 +2593,8 @@ impl Shell {
     }
 
     fn press_primary_key(&mut self, stroke: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let pressed = self.current_card().and_then(|card| {
+        orbist_trace::skip!("Dispatches primary card hotkey to act(), which traces the action");
+        let pressed = self.active_card().and_then(|card| {
             card.actions.iter().position(|action| match action.hotkey {
                 Hotkey::Primary(key) => primary_keystroke(key) == stroke,
                 Hotkey::PrimaryEnter => primary_keystroke("enter") == stroke,
@@ -2038,6 +2674,11 @@ impl Shell {
 
     fn main_message(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if matches!(self.session.stage(), Stage::Browser) {
+            orbist_trace::skip!("Private addresses must not enter notices or traces");
+            if self.browser_page.is_some() {
+                self.browser_field.focus_handle(cx).focus(window, cx);
+                return;
+            }
             let address = stages::BROWSER_ADDRESS;
             cx.write_to_clipboard(gpui::ClipboardItem::new_string(address.to_owned()));
             self.set_notice(Some(tr!("Copied {command}", command = address)), cx);
@@ -2067,6 +2708,7 @@ impl Render for Shell {
             Some(Overlay::Cards) if matches!(self.session.stage(), Stage::Viewer(_)) => None,
             Some(Overlay::Cards) => Some(cards::stack(self, window.viewport_size(), cx)),
             Some(Overlay::TaskDetail(key)) => Some(cards::detail(self, &key.clone(), cx)),
+            Some(Overlay::Connect) => Some(first_run::connect_overlay(self, cx)),
             Some(Overlay::Settings) | None => None,
         };
         div()

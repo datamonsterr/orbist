@@ -1,22 +1,75 @@
 use crate::cloud::{
     ApprovedPlan, ApprovedPrune, Change, CloudView, ConflictResolution, Decision, Destination,
     DeviceApproval, HealthView, HistoryPage, HistoryQuery, Id, IdentityView, InventoryEdit,
-    InventoryView, MaintenanceRequest, MovePlan, MoveStatus, PolicyChange, PowerChange, Preview,
-    RepoChoice, Resolution, RestoreRequest, RouteChange, ScanRequest, SessionView, SetupRequest,
-    SignInChoice, SyncConflicts, SyncState, UpgradeChoice,
+    InventoryView, KitExport, MaintenanceRequest, MovePlan, MoveStatus, NetworkMode, PolicyChange,
+    PowerChange, Preview, RepoChoice, Resolution, RestoreRequest, RouteChange, ScanRequest,
+    SessionView, SetupRequest, SignInChoice, SyncConflicts, SyncState, UnlockRequest,
+    UpgradeChoice,
 };
-use orbist_domain::projects::NavigationTarget;
+use orbist_domain::projects::{GitTarget, NavigationTarget};
 pub use orbist_system1::{Handle, HookEvent, HookResult, Overrides, Page, Scope, Snapshot};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{Command, Role};
 
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BrowserAction {
+    Frame,
+    Grant(String),
+    Open(String),
+    Revoke(String),
+    Take,
+    Return,
+    Click(usize),
+    Input(String),
+    SignIn(String),
+    AgentInput(String),
+}
+
+impl std::fmt::Debug for BrowserAction {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        orbist_trace::skip!("Never format private page input or addresses");
+        f.write_str("BrowserAction")
+    }
+}
+
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BrowserFrame {
+    pub address: String,
+    pub text: String,
+    pub controls: Vec<String>,
+    pub grants: Vec<String>,
+    pub held: bool,
+    pub password: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DesktopRequest {
     pub id: String,
     pub fingerprint: String,
     pub role: Role,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ApprovalLifetime {
+    #[default]
+    Once,
+    AlwaysV1,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PermissionView {
+    pub managed: Option<(String, usize)>,
+    pub grants: Vec<GrantView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GrantView {
+    pub id: String,
+    pub summary: String,
+    pub ended: bool,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -33,7 +86,15 @@ impl std::fmt::Debug for Credential {
 #[serde(tag = "type", content = "body", rename_all = "snake_case")]
 #[strum(serialize_all = "snake_case")]
 pub enum LocalRequest {
+    Browser {
+        task: String,
+        action: BrowserAction,
+    },
     Fleet(crate::fleet::Action),
+    MachinePolicy {
+        node: Option<String>,
+        update: Option<serde_json::Value>,
+    },
     CloudStatus(Id),
     PlanCloud(Change<RouteChange>),
     ApplyCloud(Change<ApprovedPlan>),
@@ -49,6 +110,11 @@ pub enum LocalRequest {
     ResolveSync(Change<Resolution>),
     SyncConflicts(Id),
     ResolveConflicts(Change<ConflictResolution>),
+    SetNetworkMode(Change<NetworkMode>),
+    RequestKitExport(Id),
+    ExportAccountKit(Change<KitExport>),
+    RetireAccountKit(Change<bool>),
+    UnlockWorkspace(Change<UnlockRequest>),
     PreviewRestore(Change<RestoreRequest>),
     ConfirmRestore(Change<Id>),
     ScanMachine(Change<ScanRequest>),
@@ -93,7 +159,13 @@ pub enum LocalRequest {
         update: String,
         answer: String,
     },
+    ReadPermissions,
+    RevokeAlways {
+        id: String,
+    },
     Approve {
+        #[serde(default)]
+        lifetime: ApprovalLifetime,
         approval: String,
         allow: bool,
     },
@@ -195,6 +267,11 @@ pub enum LocalRequest {
         project: u64,
         edit: ProjectEdit,
     },
+    SetRunLimits {
+        task: Option<String>,
+        limits: Value,
+    },
+    ContextUsage,
     SetRoutingMode {
         mode: String,
     },
@@ -217,6 +294,10 @@ pub enum LocalRequest {
     RemoveRule {
         rule: u64,
     },
+    CopyRunbook {
+        name: String,
+        project: u64,
+    },
     EnableRunbook {
         project: u64,
         name: String,
@@ -232,6 +313,29 @@ pub enum LocalRequest {
     RemoveJob {
         scope: String,
         pid: u32,
+    },
+    CheckProcess {
+        pid: u32,
+        scope: String,
+    },
+    SetHeavyConfig {
+        allowlist: Vec<String>,
+        #[serde(default)]
+        pre_hook: Option<String>,
+        #[serde(default)]
+        post_hook: Option<String>,
+    },
+    RunHeavy {
+        task: String,
+        command: String,
+        #[serde(default)]
+        effect: Option<String>,
+    },
+    ServiceReport,
+    RunServiceAction {
+        action: String,
+        #[serde(default)]
+        confirmed: bool,
     },
     Follow {
         target: NavigationTarget,
@@ -257,9 +361,66 @@ pub enum LocalRequest {
         node: String,
         address: String,
     },
+    DiscoverDevices,
+    AuthorizeDevice {
+        name: String,
+        profile: crate::cloud::Profile,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        address: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fingerprint: Option<String>,
+    },
+    CancelPairing {
+        offer_id: String,
+    },
+    RevokePairing {
+        target: String,
+    },
+    MachineConfiguration {
+        node: String,
+    },
+    EditMachineSetting {
+        node: String,
+        key: String,
+        value: String,
+    },
+    ResolveSettingConflict {
+        node: String,
+        key: String,
+        keep_ours: bool,
+    },
+    SetStandaloneHomes {
+        node: String,
+        enabled: bool,
+    },
+    PreviewImportHome {
+        source: String,
+        local: bool,
+    },
+    ImportHome {
+        source: String,
+        destination: String,
+        local: bool,
+        acknowledge: bool,
+        #[serde(default)]
+        open_pr: bool,
+    },
+    CorrectInventory {
+        device: Id,
+        item: Id,
+        value: String,
+    },
+    SetInventoryPush {
+        device: Id,
+        opt_in: bool,
+    },
     StoreCredential {
         name: String,
         value: Credential,
+    },
+    PiKey {
+        provider: String,
+        key: Credential,
     },
     CustomEndpoint {
         base: String,
@@ -274,6 +435,16 @@ pub enum LocalRequest {
     },
     RemoveSecret {
         name: String,
+    },
+    ConfigureAccount {
+        identity: String,
+        setting: AccountSetting,
+        value: String,
+    },
+    AdmitSharedRun {
+        identity: String,
+        workspace: String,
+        run: String,
     },
     ChangeAccount {
         identity: String,
@@ -308,6 +479,24 @@ pub enum LocalRequest {
     DisconnectForge {
         forge: String,
     },
+    ConfigureIntegration {
+        name: String,
+        endpoint: String,
+    },
+    CheckIntegration {
+        name: String,
+    },
+    SetIntegrationPolicy {
+        name: String,
+        action: String,
+        ask: bool,
+    },
+    InvokeIntegration {
+        name: String,
+        action: String,
+        arguments: serde_json::Value,
+        confirmed: bool,
+    },
     EnableIntegration {
         name: String,
         enabled: bool,
@@ -319,6 +508,49 @@ pub enum LocalRequest {
     },
     RemoveIntegration {
         name: String,
+    },
+    StartHomeMove {
+        target: String,
+    },
+    CancelHomeMove {
+        id: String,
+    },
+    RetryHomeMove {
+        id: String,
+    },
+    ManualTakeover {
+        confirmed: bool,
+    },
+    PlannedTakeover {
+        target: String,
+    },
+    AppointStandby {
+        node: String,
+    },
+    AppointWitness {
+        node: String,
+    },
+    SetPhoneApprover {
+        pin: String,
+        enabled: bool,
+    },
+    ConfigureMediaProvider {
+        kind: MediaKind,
+        name: String,
+        #[serde(default)]
+        model: String,
+        #[serde(default)]
+        endpoint: String,
+        #[serde(default)]
+        api_key: Option<String>,
+    },
+    WithdrawMediaProvider {
+        kind: MediaKind,
+    },
+    InvokeMediaProvider {
+        kind: MediaKind,
+        effect: String,
+        prompt: String,
     },
     ExpireSession {
         task: String,
@@ -371,7 +603,7 @@ pub enum LocalRequest {
     /// Lists the receipts of the settings applied on this computer.
     AppliedSettings,
     /// Runs a granted task command under the load gate and the hooks.
-    RunHeavy {
+    RunDeviceHeavy {
         task: String,
         command: String,
     },
@@ -397,6 +629,128 @@ pub enum LocalRequest {
         confirmed: bool,
     },
     ExportHistory,
+    CreateWorkspace {
+        name: String,
+    },
+    SwitchWorkspace {
+        workspace: String,
+    },
+    AddRepository {
+        project: u64,
+        folder: String,
+    },
+    RemoveRepository {
+        project: u64,
+        repository: u64,
+    },
+    MoveRepository {
+        project: u64,
+        repository: u64,
+        destination: String,
+    },
+    SelectRepository {
+        project: u64,
+        repository: u64,
+    },
+    RunGit {
+        target: GitTarget,
+        arguments: Vec<String>,
+    },
+    ListKnowledge,
+    SaveKnowledge {
+        id: String,
+        collection: String,
+        kind: KnowledgeKind,
+        text: String,
+        source: String,
+    },
+    RemoveKnowledge {
+        id: String,
+    },
+    EnableKnowledgeCollection {
+        collection: String,
+        enabled: bool,
+    },
+    NoteKnowledgeUsed {
+        task: String,
+        entry: String,
+    },
+    ShareArtifact {
+        task: String,
+        name: String,
+    },
+    OpenArtifact {
+        task: String,
+        name: String,
+    },
+    SetSpecLocation {
+        project: u64,
+        path: String,
+    },
+    PublishSpec {
+        project: u64,
+        update: String,
+        base: String,
+        content: String,
+    },
+    SaveInstructions {
+        project: u64,
+        shared: String,
+        private: String,
+    },
+    CheckDrift {
+        project: u64,
+        spec: String,
+        documentation: String,
+        code: String,
+        tests: String,
+        settings: Vec<String>,
+    },
+    NoteCorrection {
+        project: u64,
+        correction: String,
+        evidence: String,
+    },
+    NoteFailure {
+        project: u64,
+        failure: String,
+        evidence: String,
+        reproducible: bool,
+    },
+    ApproveSuggestion {
+        project: u64,
+        kind: String,
+        subject: String,
+        wording: Option<String>,
+        personal: bool,
+        receipt: String,
+    },
+    DismissSuggestion {
+        project: u64,
+        kind: String,
+        subject: String,
+    },
+    UndoPreference {
+        receipt: String,
+    },
+    PromotePreference {
+        receipt: String,
+    },
+    RecordEvidence {
+        task: String,
+        criterion: Option<String>,
+        check: Option<String>,
+        finish: bool,
+    },
+    PinNote {
+        note: PinnedNoteView,
+    },
+    UnpinNote {
+        id: String,
+    },
+    ApproveAlways {
+        approval: String,
+    },
     StartFreeze {
         threshold_ms: u64,
         limit: usize,
@@ -405,6 +759,29 @@ pub enum LocalRequest {
     ExportCorpus {
         path: String,
     },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MediaKind {
+    Search,
+    Image,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AccountSetting {
+    Rename,
+    Model,
+    Price,
+    Budget,
+    UseOn,
+    FirstMate,
+    Crewmate,
+    Share,
+    Reserve,
+    Cap,
+    Cooldown,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -419,6 +796,7 @@ pub enum AccountAction {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "body", rename_all = "snake_case")]
 pub enum ProjectEdit {
+    Appearance([u8; 2]),
     Name(String),
     Tag(String),
     Rigor(usize),
@@ -427,11 +805,17 @@ pub enum ProjectEdit {
     Grant(String, bool),
     Delivery(usize),
     Autonomy(usize),
+    Priority(String),
+    SpecPath(String),
+    AskBeforeTools(bool),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "body", rename_all = "snake_case")]
 pub enum RuleEdit {
+    Create,
+    Pause(bool),
+    PauseAll(bool),
     Approve(String),
     What(String),
     Draft {
@@ -454,6 +838,8 @@ pub enum LocalReply {
     Identity(IdentityView),
     Sync(SyncState),
     SyncConflicts(SyncConflicts),
+    KitRequest(Id),
+    AccountKit(String),
     RecoveryPreview(Preview),
     Restored(u64),
     Inventory(InventoryView),
@@ -474,8 +860,86 @@ pub enum LocalReply {
     Output(Value),
     Refused { reason: String },
     Records { records: Vec<Value> },
+    DiscoveredDevices(Vec<crate::fleet::DiscoveredDevice>),
+    Pairing(Box<crate::fleet::PairingView>),
+    MachineConfiguration(Box<crate::fleet::MachineConfigurationView>),
+    ImportPreview(Value),
     FreezeStopped { stalls: Vec<u64>, dropped: usize },
     CorpusExported { path: String, events: usize },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkspaceView {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KnowledgeKind {
+    Finding,
+    Reference,
+    Direction,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KnowledgeNodeView {
+    pub id: String,
+    pub collection: String,
+    pub kind: KnowledgeKind,
+    pub text: String,
+    pub source: String,
+    pub missing: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KnowledgeCollectionView {
+    pub name: String,
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArtifactView {
+    pub task: String,
+    pub id: String,
+    pub name: String,
+    pub digest: String,
+    pub size: u64,
+    pub kind: String,
+    #[serde(default)]
+    pub missing: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub details: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskTraceView {
+    pub outcome: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub criteria: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub evidence: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spec: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SuggestionView {
+    pub project: u64,
+    pub kind: String,
+    pub subject: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub evidence: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PreferenceView {
+    pub receipt: String,
+    pub project: Option<u64>,
+    pub preference: String,
+    pub personal: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -500,6 +964,37 @@ pub struct LocalView {
     pub forge_sign_ins: Vec<AccountSignInView>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub forge: Option<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub workspace: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub workspaces: Vec<WorkspaceView>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub knowledge: Vec<KnowledgeNodeView>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub collections: Vec<KnowledgeCollectionView>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub artifacts: Vec<ArtifactView>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub suggestions: Vec<SuggestionView>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub preferences: Vec<PreferenceView>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pinned_notes: Vec<PinnedNoteView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PinnedNoteView {
+    pub id: String,
+    pub task: String,
+    pub mate: String,
+    pub title: String,
+    pub summary: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pr: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -572,16 +1067,47 @@ pub struct MateView {
     pub draft: Option<String>,
     pub history: Vec<String>,
     pub crew: Vec<CrewView>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recalled: Vec<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub shared_instructions: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub private_instructions: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub spec_path: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CrewStatus {
     Queued,
+    Blocked,
     Asking,
     Working,
     Landed,
     Failed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlanStepState {
+    Waiting,
+    Ready,
+    Working,
+    Succeeded,
+    Failed,
+    Blocked,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlanStepView {
+    pub id: String,
+    pub title: String,
+    pub state: PlanStepState,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parents: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -609,6 +1135,22 @@ pub struct CrewView {
     pub title: String,
     pub status: CrewStatus,
     pub note: String,
+    #[serde(default)]
+    pub knowledge_used: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trace: Option<TaskTraceView>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dependencies: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ready: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub backlogged: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<PlanStepView>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copy_path: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -622,6 +1164,7 @@ pub enum CardKind {
     Attention,
     Consent,
     WhatsNew,
+    Drift,
     #[serde(other)]
     Unknown,
 }
@@ -681,6 +1224,10 @@ pub struct CardView {
     pub kind: CardKind,
     pub lead: String,
     pub update: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub risk: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -708,6 +1255,8 @@ pub struct RunView {
     pub tools_held: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recovery: Option<RecoveryView>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub directory: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -724,6 +1273,10 @@ pub struct ApprovalView {
     pub id: String,
     pub task: String,
     pub summary: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub risk: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -758,6 +1311,7 @@ impl LocalRequest {
     }
     #[must_use]
     pub fn is_cloud(&self) -> bool {
+        orbist_trace::skip!("Pure classifier for cloud-scoped LocalRequest variants");
         matches!(
             self,
             Self::CloudStatus(_)
@@ -775,6 +1329,11 @@ impl LocalRequest {
                 | Self::ResolveSync(_)
                 | Self::SyncConflicts(_)
                 | Self::ResolveConflicts(_)
+                | Self::SetNetworkMode(_)
+                | Self::RequestKitExport(_)
+                | Self::ExportAccountKit(_)
+                | Self::RetireAccountKit(_)
+                | Self::UnlockWorkspace(_)
                 | Self::PreviewRestore(_)
                 | Self::ConfirmRestore(_)
                 | Self::ScanMachine(_)
@@ -788,6 +1347,20 @@ impl LocalRequest {
                 | Self::SetPower(_)
                 | Self::Maintain(_)
                 | Self::QueueMobile(_)
+                | Self::CorrectInventory { .. }
+                | Self::SetInventoryPush { .. }
         )
     }
+}
+
+#[test]
+fn old_approval_defaults_to_once() {
+    let wire = serde_json::json!({"type":"approve","body":{"approval":"a","allow":true}});
+    assert!(matches!(
+        serde_json::from_value::<LocalRequest>(wire),
+        Ok(LocalRequest::Approve {
+            lifetime: ApprovalLifetime::Once,
+            ..
+        })
+    ));
 }

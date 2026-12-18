@@ -54,6 +54,10 @@ impl Cloudflare {
             }),
         }
     }
+    pub fn into_store(self, workspace: Id) -> Result<crate::Store, Reason> {
+        orbist_trace::skip!("Transfer authenticated connection without logging its credentials");
+        crate::Store::hosted(self.link.ok_or(Reason::Unavailable)?, workspace)
+    }
     fn link(&self) -> Result<&Remote, Reason> {
         self.link.as_ref().ok_or(Reason::Unavailable)
     }
@@ -129,6 +133,7 @@ pub struct CloudflareApi {
     database: Option<String>,
     bucket: Option<String>,
     url: Option<String>,
+    object: bool,
 }
 
 fn named(prefix: &str, instance: Id) -> String {
@@ -157,6 +162,7 @@ impl CloudflareApi {
         vault: CloudflareVault,
         instance: Id,
     ) -> Self {
+        orbist_trace::skip!("Vault references stay private until provisioning");
         Self {
             api,
             secrets,
@@ -165,6 +171,7 @@ impl CloudflareApi {
             database: None,
             bucket: None,
             url: None,
+            object: false,
         }
     }
     #[must_use]
@@ -267,11 +274,38 @@ impl CloudflareApi {
         if let Some(bucket) = &self.bucket {
             bindings.push(json!({"type": "r2_bucket", "name": "BLOBS", "bucket_name": bucket}));
         }
-        let metadata = json!({
+        orbist_trace::skip!("Multipart upload contains the sync credential");
+        let mut migrate = false;
+        if self.object {
+            let (status, scripts) = self.envelope(Req::new(
+                "GET",
+                format!("/accounts/{account}/workers/scripts"),
+            ))?;
+            if status != 200 || !scripts.success {
+                return Err(Reason::Unavailable);
+            }
+            let script = scripts
+                .result
+                .as_array()
+                .ok_or(Reason::Corrupt)?
+                .iter()
+                .find(|s| s["id"] == self.name);
+            match script.and_then(|s| s["migration_tag"].as_str()) {
+                None => migrate = true,
+                Some("orbist-sqlite-v1") => (),
+                Some(_) => return Err(Reason::Incompatible),
+            }
+            bindings.push(json!({"name":"WORKSPACES","type":"durable_object_namespace","class_name":"Workspace"}));
+        }
+        let mut metadata = json!({
             "main_module": "worker.mjs",
             "compatibility_date": COMPATIBILITY,
             "bindings": bindings,
         });
+        if migrate {
+            metadata["migrations"] =
+                json!({"new_tag":"orbist-sqlite-v1","new_sqlite_classes":["Workspace"]});
+        }
         let boundary = format!("orbist{}", hex(&crate::random::<8>()));
         let request = Req::new(
             "PUT",
@@ -311,6 +345,7 @@ impl CloudflareApi {
 
 impl Platform for CloudflareApi {
     fn ensure(&mut self, destination: Destination, binding: Binding) -> Result<Id, Reason> {
+        orbist_trace::event!("cloudflare.ensure");
         if destination.kind != ProviderKind::Cloudflare {
             return Err(Reason::Unsupported);
         }
@@ -319,6 +354,11 @@ impl Platform for CloudflareApi {
             Binding::D1 => {
                 let id = self.ensure_database(&account)?;
                 Ok(handle(&id))
+            }
+            Binding::SqliteObject => {
+                self.object = true;
+                self.upload(&account)?;
+                Ok(handle(&format!("{}-workspace", self.name)))
             }
             Binding::Worker => {
                 self.upload(&account)?;

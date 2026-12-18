@@ -59,3 +59,27 @@ fn a_link_out_of_the_test_folder_is_refused() {
 fn a_test_binary_gets_no_installed_programs() {
     assert_eq!(Programs::installed().resolve("sh"), None);
 }
+
+#[test]
+fn pi_prefers_stdout_versions_and_falls_back_to_stderr() -> std::io::Result<()> {
+    for (body, expected) in [
+        ("echo 0.73.1", Some("0.73.1")),
+        ("echo 0.73.1 >&2", Some("0.73.1")),
+        ("echo warning; echo 0.73.1", Some("0.73.1")),
+        ("echo warning; echo 0.73.1 >&2", Some("0.73.1")),
+        ("echo 1.2.3 >&2; echo 0.73.1", Some("0.73.1")),
+        ("echo 0.73.1; exit 1", None),
+    ] {
+        let bin = tempfile::tempdir()?;
+        let path = bin.path().join("pi");
+        fs::write(&path, format!("#!/bin/sh\n{body}\n"))?;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755))?;
+        let found = discover(&Programs::confined(bin.path(), bin.path()));
+        assert_eq!(
+            found.first().map(|d| d.version.as_str()),
+            expected,
+            "{body}"
+        );
+    }
+    Ok(())
+}

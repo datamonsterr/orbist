@@ -6,16 +6,18 @@ use std::{
 
 use orbist_domain::tasks::AttemptRef;
 use orbist_protocol::{
-    Advertisement, AttemptReport, AttemptState, DEVICE_CONTROL, DriverReport, Heartbeat, HomePin,
-    IdentityProof, Message, NodeKey, PairingAccept, PairingOffer, PeerIdentity, Progress,
-    ProtocolError, ProtocolVersion, Refusal, Role, Timestamp, Transcript, negotiate, nonce,
+    Advertisement, AttemptReport, AttemptState, DEVICE_CONTROL, DriverReport, HealthReport,
+    Heartbeat, HomePin, IdentityProof, Message, NodeKey, PairingAccept, PairingOffer, PeerIdentity,
+    Progress, ProtocolError, ProtocolVersion, Refusal, Role, Timestamp, Transcript,
+    fleet::DiscoveredDevice, negotiate, nonce,
 };
 use orbist_store::{Change, Record, Scope, StoreError};
 use serde::{Deserialize, Serialize};
 use subtle::ConstantTimeEq;
 
 use crate::{
-    ATTEMPT_WITHDRAWAL, CAPABILITIES, Durable, PROGRESS_STEPS, ReplicaError,
+    ATTEMPT_WITHDRAWAL, CAPABILITIES, Durable, HomeMove, MoveError, PROGRESS_STEPS, Project,
+    ReplicaError,
     persisted::{self, Member, OfferRecord},
 };
 
@@ -92,6 +94,24 @@ pub struct Coordinator {
     clock: Timestamp,
     drivers: BTreeMap<NodeKey, (PeerIdentity, Vec<DriverReport>)>,
     profiles: BTreeMap<NodeKey, WorkerProfile>,
+    discovered: Vec<DiscoveredDevice>,
+    pending_health: Vec<(NodeKey, HealthReport)>,
+}
+
+fn infer_route(address: Option<SocketAddr>) -> String {
+    orbist_trace::skip!("Pure route label derivation from an optional socket address");
+    let Some(address) = address else {
+        return String::new();
+    };
+    match address.ip() {
+        std::net::IpAddr::V4(v4) if matches!(v4.octets(), [100, 64..=127, _, _]) => {
+            "Tailscale".to_owned()
+        }
+        std::net::IpAddr::V6(v6) if matches!(v6.segments(), [0xfd7a, 0x115c, 0xa1e0, ..]) => {
+            "Tailscale".to_owned()
+        }
+        _ => "Direct".to_owned(),
+    }
 }
 
 impl Coordinator {
@@ -116,6 +136,8 @@ impl Coordinator {
             clock: Timestamp(0),
             drivers: BTreeMap::new(),
             profiles: BTreeMap::new(),
+            discovered: Vec::new(),
+            pending_health: Vec::new(),
         }
     }
 
@@ -256,9 +278,13 @@ impl Coordinator {
                 self.check_session(session)?;
                 self.progress(session, attempt, steps)
             }
-            Message::ControlReport { id, failure } => {
+            Message::ControlReport {
+                id,
+                failure,
+                outcome,
+            } => {
                 self.check_session(session)?;
-                self.settle_control(&session.peer.node_key, id, failure)
+                self.settle_control(&session.peer.node_key, id, failure, outcome)
                     .map_err(unavailable)?;
                 Ok(self.next_for(session))
             }
@@ -375,6 +401,101 @@ impl Coordinator {
         self.store
             .as_ref()
             .map_or((None, false), |store| store.copy_status())
+    }
+
+    #[must_use]
+    pub fn redirect(&self) -> String {
+        orbist_trace::skip!("Read-only successor redirect for the fleet view");
+        self.store
+            .as_ref()
+            .map_or_else(String::new, |store| store.redirect())
+    }
+
+    pub fn home_moves(&self) -> Result<Vec<HomeMove>, ReplicaError> {
+        orbist_trace::skip!("Read-only listing of stored home moves");
+        match self.store.as_deref() {
+            Some(store) => HomeMove::list(store),
+            None => Ok(Vec::new()),
+        }
+    }
+
+    pub fn start_home_move(
+        &mut self,
+        id: &str,
+        target: &str,
+        projects: &[Project],
+        now: u64,
+    ) -> Result<HomeMove, MoveError> {
+        orbist_trace::event!("coordinator.home_move_started", "id": id, "target": target);
+        let source = self.identity.device_name.clone();
+        match self.store.as_deref_mut() {
+            Some(store) => store.start_home_move(id, &source, target, projects, now),
+            None => Err(MoveError::Refused(
+                "home move requires durable storage".to_owned(),
+            )),
+        }
+    }
+
+    pub fn advance_home_move(
+        &mut self,
+        id: &str,
+        projects: &[Project],
+        now: u64,
+    ) -> Result<HomeMove, MoveError> {
+        orbist_trace::event!("coordinator.home_move_advanced", "id": id);
+        match self.store.as_deref_mut() {
+            Some(store) => store.advance_home_move(id, projects, now),
+            None => Err(MoveError::Refused(
+                "home move requires durable storage".to_owned(),
+            )),
+        }
+    }
+
+    pub fn finish_home_move(&mut self, moving: &mut HomeMove) -> Result<(), MoveError> {
+        orbist_trace::event!("coordinator.home_move_finished","id":&moving.id);
+        moving.finish(self.store.as_deref_mut().ok_or(MoveError::Unreachable)?)
+    }
+
+    pub fn cancel_home_move(&mut self, id: &str) -> Result<(), MoveError> {
+        orbist_trace::event!("coordinator.home_move_cancelled", "id": id);
+        match self.store.as_deref_mut() {
+            Some(store) => store.cancel_home_move(id),
+            None => Err(MoveError::Refused(
+                "home move requires durable storage".to_owned(),
+            )),
+        }
+    }
+
+    pub fn manual_takeover(&mut self, confirmed: bool) -> Result<u64, ReplicaError> {
+        orbist_trace::event!("coordinator.manual_takeover", "confirmed": confirmed);
+        match self.store.as_deref_mut() {
+            Some(store) => store.manual_takeover(confirmed),
+            None => Err(ReplicaError::NotLeader),
+        }
+    }
+
+    pub fn planned_takeover(&mut self, target: &str) -> Result<(), ReplicaError> {
+        orbist_trace::event!("coordinator.planned_takeover", "target": target);
+        match self.store.as_deref_mut() {
+            Some(store) => store.planned_takeover(target),
+            None => Err(ReplicaError::NotLeader),
+        }
+    }
+
+    pub fn appoint_standby(&mut self, node: &str) -> Result<(), ReplicaError> {
+        orbist_trace::event!("coordinator.standby_appointed", "node": node);
+        match self.store.as_deref_mut() {
+            Some(store) => store.appoint_standby(node),
+            None => Err(ReplicaError::NotLeader),
+        }
+    }
+
+    pub fn appoint_witness(&mut self, node: &str) -> Result<(), ReplicaError> {
+        orbist_trace::event!("coordinator.witness_appointed", "node": node);
+        match self.store.as_deref_mut() {
+            Some(store) => store.appoint_witness(node),
+            None => Err(ReplicaError::NotLeader),
+        }
     }
 
     #[must_use]
@@ -612,6 +733,76 @@ impl Coordinator {
             .filter(|address| !address.is_empty())
     }
 
+    pub fn report_discovered(&mut self, candidate: DiscoveredDevice) {
+        orbist_trace::event!("fleet.candidate_discovered", "transport": candidate.transport.clone());
+        if self.members.values().any(|member| {
+            !member.revoked
+                && ((!candidate.fingerprint.is_empty() && member.address == candidate.address)
+                    || member.name == candidate.name)
+        }) {
+            return;
+        }
+        self.discovered.retain(|existing| {
+            existing.id != candidate.id && existing.address != candidate.address
+        });
+        self.discovered.push(candidate);
+    }
+
+    #[must_use]
+    pub fn discovered(&self) -> &[DiscoveredDevice] {
+        orbist_trace::skip!("Read-only accessor for untrusted discovery candidates");
+        &self.discovered
+    }
+
+    pub fn clear_discovered(&mut self) {
+        orbist_trace::skip!("Clears cached untrusted discovery candidates before a fresh scan");
+        self.discovered.clear();
+    }
+
+    #[must_use]
+    pub fn offer_used_by(&self, offer_id: &[u8; 32]) -> Option<&NodeKey> {
+        orbist_trace::skip!("Read-only lookup of whether an offer has been claimed");
+        self.offers
+            .get(offer_id)
+            .and_then(|offer| offer.used_by.as_ref())
+    }
+
+    pub fn take_health_reports(&mut self) -> Vec<(NodeKey, HealthReport)> {
+        orbist_trace::skip!("Drains pending worker health reports for ingestion by the service");
+        std::mem::take(&mut self.pending_health)
+    }
+
+    #[must_use]
+    pub fn member_route(&self, node: &NodeKey) -> Option<&str> {
+        orbist_trace::skip!("Read-only lookup of a member's active route");
+        self.members
+            .get(node)
+            .map(|member| member.route.as_str())
+            .filter(|route| !route.is_empty())
+    }
+
+    pub fn set_member_route(&mut self, node: &NodeKey, route: &str) -> Result<(), Refusal> {
+        let route = route.trim();
+        if route.is_empty() {
+            return Err(Refusal::OutOfScope);
+        }
+        let mut member = self
+            .members
+            .get(node)
+            .filter(|member| !member.revoked)
+            .ok_or(Refusal::OutOfScope)?
+            .clone();
+        if member.route == route {
+            return Ok(());
+        }
+        route.clone_into(&mut member.route);
+        let change = member.change(node, self.clock).map_err(unavailable)?;
+        self.commit(&[change]).map_err(unavailable)?;
+        self.members.insert(node.clone(), member);
+        orbist_trace::event!("fleet.member_route_changed", "route": route);
+        Ok(())
+    }
+
     pub fn rename_member(&mut self, node: &NodeKey, name: &str) -> Result<(), Refusal> {
         let name = name.trim();
         if name.is_empty() {
@@ -699,6 +890,12 @@ impl Coordinator {
         if !retry && member.is_some() {
             return Err(Refusal::DuplicateEnrollment);
         }
+        let route = accept
+            .advertisement
+            .route
+            .clone()
+            .filter(|route| !route.trim().is_empty())
+            .unwrap_or_else(|| infer_route(accept.advertisement.address));
         let advertisement =
             Self::verify(session, accept.role, &accept.advertisement, &accept.proof)?;
         if let Some(member) = member.filter(|_| retry) {
@@ -721,6 +918,7 @@ impl Coordinator {
                 .advertisement
                 .address
                 .map_or_default(|address| address.to_string()),
+            route,
         };
         let changes = vec![
             offer.change(now).map_err(unavailable)?,
@@ -728,6 +926,9 @@ impl Coordinator {
         ];
         self.commit(&changes).map_err(unavailable)?;
         self.offers.insert(accept.offer_id, offer);
+        self.discovered.retain(|candidate| {
+            candidate.name != member.name && candidate.address != member.address
+        });
         self.members.insert(node, member);
         orbist_trace::event!("fleet.enrolled", "role": accept.role);
         self.admit(session, &advertisement);
@@ -754,6 +955,7 @@ impl Coordinator {
         }
         let assigned = member.role;
         let address = advertisement.address;
+        let advertised_route = advertisement.route.clone();
         let advertisement = Self::verify(session, role, advertisement, proof)?;
         assigned
             .access()
@@ -771,6 +973,18 @@ impl Coordinator {
         {
             member.address = address.to_string();
             changed = true;
+        }
+        if let Some(route) = advertised_route.filter(|route| !route.trim().is_empty()) {
+            if member.route != route {
+                member.route = route;
+                changed = true;
+            }
+        } else if member.route.is_empty() {
+            let inferred = infer_route(address);
+            if !inferred.is_empty() {
+                member.route = inferred;
+                changed = true;
+            }
         }
         member.capabilities.clone_from(&advertisement.capabilities);
         let change = changed.then(|| member.change(&session.peer.node_key, now));
@@ -797,10 +1011,14 @@ impl Coordinator {
         if !proof.verifies(&transcript) {
             return Err(Refusal::InvalidProof);
         }
-        let local = Advertisement::new(ProtocolVersion::CURRENT, CAPABILITIES);
+        let local = Advertisement {
+            route: remote.route.clone(),
+            ..Advertisement::new(ProtocolVersion::CURRENT, CAPABILITIES)
+        };
         let negotiated = negotiate(&local, remote, role).map_err(|_| Refusal::MajorOutOfWindow)?;
         Ok(Advertisement {
             address: None,
+            route: remote.route.clone(),
             version: negotiated.version,
             capabilities: negotiated.capabilities,
         })
@@ -866,6 +1084,9 @@ impl Coordinator {
             }
             member.free_slots = heartbeat.free_slots;
             member.running = heartbeat.running;
+        }
+        if let Some(health) = heartbeat.health {
+            self.pending_health.push((node.clone(), health));
         }
         Ok(())
     }
@@ -1030,7 +1251,7 @@ impl Coordinator {
                 .contains(orbist_protocol::control::SETTINGS)
         {
             return Message::Control(orbist_protocol::ControlOrder {
-                id: super::control::CONFIG | config.desired,
+                id: orbist_protocol::control::CONFIG_BIT | config.desired,
                 action: orbist_protocol::DeviceControl::Configure {
                     values: config.values,
                 },

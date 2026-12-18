@@ -131,6 +131,84 @@ pub enum DeviceControlView {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiscoveredDevice {
+    pub id: String,
+    pub name: String,
+    pub address: String,
+    pub transport: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub fingerprint: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PairingStatus {
+    Waiting,
+    Paired,
+    Revoked,
+    Expired,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PairingView {
+    pub offer_id: String,
+    pub device_name: String,
+    pub profile: crate::cloud::Profile,
+    pub status: PairingStatus,
+    pub expires_at_ms: u64,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub join_command: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub compare_phrase: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub progress: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SettingConflictView {
+    pub ours: String,
+    pub theirs: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EffectiveSettingView {
+    pub key: String,
+    pub value: String,
+    pub source: String,
+    pub target: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub policy_limit: Option<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub desired_revision: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub applied_revision: String,
+    #[serde(default)]
+    pub pending: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conflict: Option<SettingConflictView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MachineConfigurationView {
+    pub node: NodeKey,
+    pub machine: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub desired_revision: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub applied_revision: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pending_settings: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub settings: Vec<EffectiveSettingView>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub conflicts: Vec<String>,
+    #[serde(default)]
+    pub standalone_homes: bool,
+}
+
+#[allow(clippy::struct_excessive_bools)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeviceView {
     pub node: NodeKey,
     pub name: String,
@@ -146,6 +224,18 @@ pub struct DeviceView {
     pub restart_supported: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub control: Option<DeviceControlView>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_contact_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub desired_revision: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub applied_revision: Option<String>,
+    #[serde(default)]
+    pub drift: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_verified_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -158,8 +248,25 @@ pub struct ElectionView {
     pub stale: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HomeMoveView {
+    pub id: String,
+    pub source: String,
+    pub target: String,
+    pub step: u8,
+    pub stage: String,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub receiver: Option<String>,
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<crate::ProgressStep>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StandbyView {
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub phone_routes: std::collections::BTreeMap<String, (String, Vec<std::net::SocketAddr>)>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub active: String,
     #[serde(default)]
@@ -172,6 +279,8 @@ pub struct StandbyView {
     pub standby_behind: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub witness: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub witness_reachable: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub election: Option<ElectionView>,
     #[serde(default)]
@@ -197,6 +306,18 @@ pub struct View {
     pub devices: Vec<DeviceView>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub standby: Option<StandbyView>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home_move: Option<HomeMoveView>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub successor: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub takeover_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub discovered: Vec<DiscoveredDevice>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pairing: Option<PairingView>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub configurations: Vec<MachineConfigurationView>,
 }
 
 impl View {

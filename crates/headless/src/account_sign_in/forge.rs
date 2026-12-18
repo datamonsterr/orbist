@@ -367,12 +367,14 @@ fn command(
     arguments: &[&str],
 ) -> io::Result<Command> {
     orbist_trace::skip!("Builds a command with private paths; callers record the outcome");
-    let environment = match root {
+    let mut environment = match root {
         Some(root) => vec![(forge.home_variable, root.display().to_string())],
         None => std::env::var(forge.home_variable)
             .ok()
             .map_or_else(Vec::new, |value| vec![(forge.home_variable, value)]),
     };
+    environment.push(("GH_BROWSER", super::NO_BROWSER.to_owned()));
+    environment.push(("BROWSER", super::NO_BROWSER.to_owned()));
     NativeLaunch::vendor_cli(
         forge.program,
         arguments
@@ -417,13 +419,25 @@ fn finish(progress: &Mutex<Progress>, outcome: Authentication, wake: &(dyn Fn() 
     wake();
 }
 
+fn host_signed_in(mut status: Command) -> bool {
+    orbist_trace::skip!(
+        "Only the exit status matters; do not capture host credentials or wait for pipe EOF"
+    );
+    status
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|exit| exit.success())
+}
+
 fn probe_host(session: &Session, programs: &Programs, wake: Wake) -> Result<(), String> {
     orbist_trace::skip!("Background check of the host login; only a flag is kept");
     let status = command(session.forge, programs, None, session.forge.status)
         .map_err(|error| error.to_string())?;
     let host = Arc::clone(&session.host);
     thread::spawn(move || {
-        if quiet(status).is_some_and(|output| output.status.success()) {
+        if host_signed_in(status) {
             host.store(true, Ordering::SeqCst);
             wake();
         }
@@ -439,7 +453,7 @@ fn adopt(session: &Session, programs: &Programs, wake: Wake) -> Result<JoinHandl
     let progress = Arc::clone(&session.progress);
     let cancel = Arc::clone(&session.cancel);
     Ok(thread::spawn(move || {
-        let outcome = if !quiet(status).is_some_and(|output| output.status.success()) {
+        let outcome = if !host_signed_in(status) {
             Authentication::Failed(format!(
                 "{} is not signed in on this computer",
                 forge.program

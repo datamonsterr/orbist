@@ -442,6 +442,7 @@ async fn perform<T: Transport + 'static>(
 where
     T::Connection: 'static,
 {
+    orbist_trace::skip!("Dispatches top-level headless run modes whose handlers trace transitions");
     match task {
         Task::Coordinate {
             offers,
@@ -449,9 +450,6 @@ where
             witness,
         } => {
             if standbys.is_empty() && witness.is_none() {
-                if let Some(updater) = agents.updater.clone() {
-                    updater.schedule();
-                }
                 let store = Store::open(&directory.join("orbist.redb"))?;
                 let (coordinator, batch) = restore(transport.as_ref(), store)?;
                 let home = Home {
@@ -527,32 +525,98 @@ fn open_replica<T: Transport>(
     directory: &Path,
     home: &str,
 ) -> Result<Link, RunError> {
+    orbist_trace::skip!("Startup storage setup, leadership changes traced in run");
     let store = Store::open(&directory.join("orbist.redb"))?;
     let topology = Topology {
         data_voters: vec![home.to_owned()],
         witness: None,
     };
     let name = &transport.local_identity().device_name;
-    Ok(Link::new(Replica::open(name, store, topology)?))
+    let mut replica = Replica::open(name, store, topology)?;
+    replica.accept_moves_into(directory.join("staging"));
+    Ok(Link::new(replica))
 }
 
-fn remotes<T>(relay: &Relay, transport: &Arc<T>, peers: &[Peer]) -> Vec<Remote<T>> {
+const MANAGED_VOTER: &str = "orbist-managed-witness";
+
+fn managed_voter(directory: &Path) -> Result<orbist_fleet::RemoteWitness, RunError> {
+    use orbist_cloud::{DirSecrets, Https, Id, OrbistManaged, Secrets};
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Config {
+        endpoint: String,
+        workspace: String,
+        data_voters: [String; 2],
+    }
+    orbist_trace::skip!("Local witness configuration contains scoped secrets");
+    let vault = Arc::new(DirSecrets::new(directory.join("witness")));
+    let config = vault.secret("config").map_err(io::Error::other)?;
+    let cfg: Config = serde_json::from_str(&config).map_err(io::Error::other)?;
+    let key = vault.secret("ballot-key").map_err(io::Error::other)?;
+    if key.len() < 32
+        || !cfg.endpoint.starts_with("https://")
+        || cfg.data_voters[0] == cfg.data_voters[1]
+        || cfg
+            .data_voters
+            .iter()
+            .any(|v| v == MANAGED_VOTER || v.is_empty())
+    {
+        return Err(io::Error::other("Invalid managed witness configuration").into());
+    }
+    let backend = OrbistManaged::connect(
+        Id::default(),
+        Box::new(Https::new(&cfg.endpoint).map_err(io::Error::other)?),
+        vault,
+        "session",
+    );
+    let topology = Topology {
+        data_voters: cfg.data_voters.into(),
+        witness: Some(MANAGED_VOTER.to_owned()),
+    };
+    Ok(
+        orbist_fleet::RemoteWitness::new(
+            cfg.workspace,
+            MANAGED_VOTER,
+            &topology,
+            Arc::new(backend),
+        )
+        .with_key(key.as_bytes()),
+    )
+}
+
+fn remotes<T>(
+    directory: &Path,
+    relay: &Relay,
+    transport: &Arc<T>,
+    peers: &[Peer],
+) -> Result<Vec<Remote<T>>, RunError> {
+    orbist_trace::skip!("Build replication routes with an optional voting-only provider");
     peers
         .iter()
         .map(|peer| {
-            Remote::new(
+            let remote = Remote::new(
                 relay.clone(),
                 Arc::clone(transport),
                 peer.name.clone(),
                 peer.address,
                 REPLICATION_DEADLINE,
-            )
+            );
+            if peer.name == MANAGED_VOTER {
+                Ok(remote.voting_only(managed_voter(directory)?))
+            } else {
+                Ok(remote)
+            }
         })
         .collect()
 }
 
 fn admitted(peers: &[Peer]) -> impl Fn(&str) -> bool + Send + Sync + 'static {
-    let names: Vec<String> = peers.iter().map(|peer| peer.name.clone()).collect();
+    orbist_trace::skip!("Managed voters have no incoming replica or data route");
+    let names: Vec<String> = peers
+        .iter()
+        .filter(|peer| peer.name != MANAGED_VOTER)
+        .map(|peer| peer.name.clone())
+        .collect();
     move |name: &str| names.iter().any(|known| known == name)
 }
 
@@ -644,12 +708,15 @@ where
     T: Transport + 'static,
     T::Connection: 'static,
 {
+    orbist_trace::skip!(
+        "Replication setup, elections and confirmed transitions trace in the fleet layer"
+    );
     let relay = Relay::start()?;
     let home_name = transport.local_identity().device_name.clone();
     let replica = open_replica(transport.as_ref(), directory, &home_name)?;
     let followers: Vec<Peer> = standbys.iter().chain(&witness).cloned().collect();
     let link = replica.clone();
-    let mut peers = remotes(&relay, &transport, &followers);
+    let mut peers = remotes(directory, &relay, &transport, &followers)?;
     let (standbys_now, witness_now) = (standbys.clone(), witness.clone());
     let announced = tokio::task::spawn_blocking(move || {
         appoint(&link, &mut peers, &standbys_now, witness_now.as_ref());
@@ -659,7 +726,7 @@ where
     .map_err(io::Error::other)?;
     tokio::spawn(beat(
         replica.clone(),
-        remotes(&relay, &transport, &followers),
+        remotes(directory, &relay, &transport, &followers)?,
         standbys.clone(),
         witness,
         announced,
@@ -670,7 +737,10 @@ where
         others: followers,
         declared: standbys,
     };
-    lead_or_follow(transport, directory, agents, cluster, offers).await
+    Box::pin(lead_or_follow(
+        transport, directory, agents, cluster, offers,
+    ))
+    .await
 }
 
 async fn follow<T>(
@@ -684,10 +754,13 @@ where
     T: Transport + 'static,
     T::Connection: 'static,
 {
+    orbist_trace::skip!(
+        "Replication setup, elections and confirmed transitions trace in the fleet layer"
+    );
     let relay = Relay::start()?;
     let replica = open_replica(transport.as_ref(), directory, &home.name)?;
     others.push(home);
-    let peers = remotes(&relay, &transport, &others);
+    let peers = remotes(directory, &relay, &transport, &others)?;
     tokio::spawn(beat(replica.clone(), peers, Vec::new(), None, false));
     let cluster = Cluster {
         relay,
@@ -695,7 +768,14 @@ where
         others,
         declared: Vec::new(),
     };
-    lead_or_follow(transport, directory, agents, cluster, Vec::new()).await
+    Box::pin(lead_or_follow(
+        transport,
+        directory,
+        agents,
+        cluster,
+        Vec::new(),
+    ))
+    .await
 }
 
 struct Cluster {
@@ -772,6 +852,9 @@ where
     T: Transport + 'static,
     T::Connection: 'static,
 {
+    orbist_trace::skip!(
+        "Replication setup, elections and confirmed transitions trace in the fleet layer"
+    );
     let Cluster {
         relay,
         replica,
@@ -779,7 +862,7 @@ where
         declared,
     } = cluster;
     tokio::select! {
-        confirmed = confirm_authority(&replica, remotes(&relay, &transport, &others)) => confirmed?,
+        confirmed = confirm_authority(&replica, remotes(directory,&relay, &transport, &others)?) => confirmed?,
         () = serve_replica(Arc::clone(&transport), replica.clone(), admitted(&others)) => return Ok(()),
     }
     if let Some(updater) = agents.updater.clone() {
@@ -792,16 +875,43 @@ where
             term
         } else {
             let generation = replica.lock().generation();
-            let (_, mut calls) = local::listen(directory, None)?;
+            let durable = Replicated::new(
+                replica.clone(),
+                remotes(directory, &relay, &transport, &others)?,
+            );
+            let (mut follower, batch) = restore(transport.as_ref(), durable)?;
+            let (mut service, _reports) = Service::start(
+                &mut follower,
+                directory.to_owned(),
+                agents.programs.clone(),
+                agents.actions.clone(),
+                batch,
+                crate::CloudRuntime::default(),
+            )?;
+            let (_, mut calls) = local::listen(directory, service.views())?;
+            let mut standby_agents = agents.clone();
+            standby_agents.relay = None;
+            let (gate, mut phones) = open_phones(
+                &standby_agents,
+                transport.local_address().ip(),
+                directory,
+                &follower,
+                &mut service,
+            )
+            .await?;
             println!("listening {}", transport.local_address());
             orbist_trace::event!("fleet.following", "generation": generation);
             println!("following generation {generation}");
             let replication =
                 serve_replica(Arc::clone(&transport), replica.clone(), admitted(&others));
-            tokio::select! {
-                () = replication => return Ok(()),
-                term = elected(&replica, &mut calls) => term,
-            }
+            let outcome = tokio::select! {
+                () = replication => None,
+                term = elected(&replica,&mut follower,&mut service,&mut phones,&mut calls,gate.as_ref(),!declared.is_empty()) => term,
+            };
+            let Some(term) = outcome else {
+                return Ok(());
+            };
+            term
         };
         orbist_trace::event!("fleet.leading", "generation": term);
         let voters = replica.lock().topology().data_voters.clone();
@@ -812,7 +922,10 @@ where
             })
             .cloned()
             .collect();
-        let durable = Replicated::new(replica.clone(), remotes(&relay, &transport, &others));
+        let durable = Replicated::new(
+            replica.clone(),
+            remotes(directory, &relay, &transport, &others)?,
+        );
         let (coordinator, batch) = restore(transport.as_ref(), durable)?;
         let home = Home {
             coordinator,
@@ -836,17 +949,51 @@ where
     }
 }
 
-async fn elected(replica: &Link, calls: &mut tokio::sync::mpsc::Receiver<local::Call>) -> u64 {
+async fn elected(
+    replica: &Link,
+    home: &mut Coordinator,
+    service: &mut Service,
+    phones: &mut Option<tokio::sync::mpsc::Receiver<phone::Job>>,
+    calls: &mut tokio::sync::mpsc::Receiver<local::Call>,
+    gate: Option<&Gate>,
+    returning_home: bool,
+) -> Option<u64> {
+    orbist_trace::skip!("Follower loop accepts authorized status and explicit takeover requests");
+    let mut announced = false;
     loop {
+        if !announced {
+            if phones.is_none()
+                && let Some(gate) = gate
+                && phone::wanted(home)
+            {
+                let dir = service.directory().to_path_buf();
+                *phones = gate.open(&dir, service).await.ok();
+            }
+            if let Some(door) = service.door() {
+                replica.lock().phone_endpoint(
+                    door.pin.clone(),
+                    door.advertised.iter().take(9).copied().collect(),
+                );
+                announced = true;
+            }
+        }
         if let Some(term) = replica.lock().authority() {
-            return term;
+            return Some(term);
         }
         tokio::select! {
-            () = tokio::time::sleep(ELECTION_POLL) => {}
-            Some((_, reply, _)) = calls.recv() => {
-                let reason = SessionError::NotLeader { leader: replica.lock().redirect().to_owned() }.to_string();
-                reply.send(LocalReply::Refused { reason }).ok();
-            }
+            ()=tokio::time::sleep(ELECTION_POLL)=>{}
+            Some(job)=phone::next(phones)=>job(home,service),
+            Some((request,reply,caller))=calls.recv()=> {
+                if request == LocalRequest::Shutdown && caller.origin() == "local" {
+                    reply.send(LocalReply::Done).ok();
+                    return None;
+                }
+                if returning_home {
+                    reply.send(Service::stale(home)).ok();
+                } else {
+                    service.handle_as(home,request,reply,&caller);
+                }
+            },
         }
     }
 }
@@ -1067,6 +1214,7 @@ async fn open_phones(
         whois,
         relay: agents.relay.clone(),
         announce: true,
+        network: service.network_gate(),
     });
     let phones = match &gate {
         Some(gate) if agents.phone.is_some() || phone::wanted(coordinator) => {
@@ -1099,11 +1247,18 @@ async fn coordinate<T: Transport>(
         home.batch,
         (agents.open_cloud)(directory)?,
     )?;
+    if let Some(updater) = agents.updater.clone() {
+        updater.bind_network(service.network_gate());
+        if replica.is_none() {
+            updater.schedule();
+        }
+    }
     let (callers, mut calls) = local::listen(directory, service.views())?;
     let desktops = remote::Gate {
         listen: agents.remote,
         tailnet: transport.local_address().ip(),
         relays: agents.remote_relays.clone(),
+        network: service.network_gate(),
     };
     desktops
         .reach(directory, &coordinator, &callers, &mut service, None)
@@ -1175,6 +1330,7 @@ async fn coordinate<T: Transport>(
             Some(report) = reports.recv() => service.take(&mut coordinator, report),
             _ = beat.tick() => {
                 heartbeat = true;
+                Service::advance_home_moves(&mut coordinator);
                 coordinate_heartbeat(
                     transport,
                     &mut coordinator,
@@ -1289,6 +1445,103 @@ async fn follow_orders<T: Transport>(
                 updater.relaunch();
             }
         }
+        DeviceControl::Reclaim { target } => {
+            orbist_trace::event!("worker.control_reclaim", "target": target);
+            let mut cache = orbist_engine::health::host::DirCache::new(directory.join("cache"));
+            let result = orbist_engine::health::reclaim(&mut cache, [target]);
+            let outcome = format!("reclaimed:{}:{}", result.bytes, result.skipped.len());
+            device.report_control_outcome(order.id, None, Some(outcome));
+            if let Err(error) = device.sync(transport).await {
+                eprintln!("cannot report reclaim outcome: {error}");
+            }
+        }
+        DeviceControl::LimitConcurrency { limit } => {
+            orbist_trace::event!("worker.control_limit", "limit": limit);
+            device.report_control_outcome(order.id, None, Some(format!("limit:{limit}")));
+            if let Err(error) = device.sync(transport).await {
+                eprintln!("cannot report concurrency limit: {error}");
+            }
+        }
+    }
+}
+
+struct WorkerHealth {
+    boot: u64,
+    sequence: u64,
+    last_ms: Option<u64>,
+    os: orbist_engine::setup::TargetOs,
+    cores: u32,
+    probe: Option<tokio::task::JoinHandle<Option<orbist_engine::health::host::Reading>>>,
+}
+
+impl WorkerHealth {
+    fn new() -> Self {
+        orbist_trace::skip!("Initializes non-blocking worker host pressure probe state");
+        let os = if cfg!(windows) {
+            orbist_engine::setup::TargetOs::Windows
+        } else if cfg!(target_os = "macos") {
+            orbist_engine::setup::TargetOs::MacOs
+        } else {
+            orbist_engine::setup::TargetOs::Linux
+        };
+        let cores =
+            std::thread::available_parallelism().map_or(1, |n| u32::try_from(n.get()).unwrap_or(1));
+        Self {
+            boot: now().0 / 1000,
+            sequence: 0,
+            last_ms: None,
+            os,
+            cores,
+            probe: None,
+        }
+    }
+
+    async fn poll(&mut self, device: &mut Device) {
+        orbist_trace::skip!(
+            "Polls host pressure asynchronously without blocking worker heartbeats or failover"
+        );
+        if self
+            .probe
+            .as_ref()
+            .is_some_and(tokio::task::JoinHandle::is_finished)
+            && let Some(handle) = self.probe.take()
+        {
+            self.last_ms = Some(now().0);
+            if let Some(reading) = handle.await.ok().flatten() {
+                self.sequence = self.sequence.saturating_add(1);
+                let ts_ms = now().0;
+                device.set_health(orbist_protocol::HealthReport {
+                    boot: self.boot,
+                    sequence: self.sequence,
+                    observed: ts_ms / 1000,
+                    revision: self.sequence,
+                    free_mib: reading.free_mib,
+                    battery_percent: reading.battery_percent,
+                    external_power: reading.battery_percent.is_none(),
+                    celsius: u16::from(reading.celsius),
+                    cores: self.cores,
+                    agents: 0,
+                    builds: 0,
+                    applied_revision: Some(self.sequence.to_string()),
+                    last_verified_ms: Some(ts_ms),
+                });
+            }
+        }
+        let now_ts = now().0;
+        if self.probe.is_none()
+            && self
+                .last_ms
+                .is_none_or(|prev| now_ts.saturating_sub(prev) >= 15_000)
+        {
+            let os = self.os;
+            self.probe = Some(tokio::task::spawn_blocking(move || {
+                orbist_engine::health::host::read_pressure(
+                    os,
+                    &orbist_engine::inventory::host::System,
+                )
+                .ok()
+            }));
+        }
     }
 }
 
@@ -1308,6 +1561,12 @@ async fn work<T: Transport>(
     };
     let ledger = Store::open(&directory.join("ledger.redb"))?;
     let mut device = Device::persistent(state::device_key(directory)?, offer.role, ledger)?;
+    let route_label = if offer.home.identity.tailnet_id.0 == "local" {
+        "Direct".to_owned()
+    } else {
+        "Tailscale".to_owned()
+    };
+    device.set_route(route_label);
     device.accept_offer(offer);
     device.set_drivers(execution::reports(&execution::discover(&agents.programs)));
     let root = directory.join("worker");
@@ -1321,7 +1580,9 @@ async fn work<T: Transport>(
     };
     let mut enrolled = false;
     let mut login = None;
+    let mut health = WorkerHealth::new();
     loop {
+        health.poll(&mut device).await;
         let synced = match worker.as_mut() {
             Some(worker) => {
                 let poll = worker.poll(&mut device, now().0)?;

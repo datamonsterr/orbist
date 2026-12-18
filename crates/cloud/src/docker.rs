@@ -129,7 +129,8 @@ impl DockerEngine {
         let mut response = self
             .engine
             .send(&Req::new("POST", path.clone()).json(&body)?)?;
-        if response.status == 404 {
+        orbist_trace::skip!("Container creation includes the private service token");
+        if response.status == 404 && self.spec.image.contains('/') {
             self.pull()?;
             response = self.engine.send(&Req::new("POST", path).json(&body)?)?;
         }
@@ -239,6 +240,10 @@ impl Docker {
             }),
             engine: Some(engine),
         }
+    }
+    pub fn into_store(self, workspace: Id) -> Result<crate::Store, Reason> {
+        orbist_trace::skip!("Transfer authenticated connection without logging its credentials");
+        crate::Store::hosted(self.link.ok_or(Reason::Unavailable)?, workspace)
     }
     fn link(&self) -> Result<&Remote, Reason> {
         self.link.as_ref().ok_or(Reason::Unavailable)

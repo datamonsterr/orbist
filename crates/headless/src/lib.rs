@@ -4,6 +4,7 @@ mod args;
 mod config;
 mod credentials;
 mod enroll;
+mod integrations;
 mod local;
 mod loopback;
 mod mcp;
@@ -11,6 +12,7 @@ mod phone;
 pub mod proxy;
 mod proxy_service;
 mod remote;
+pub mod removal;
 mod run;
 mod service;
 mod settings;
@@ -20,7 +22,9 @@ mod standalone;
 pub use local::socket::local_socket;
 mod status;
 pub use phone::diagnostics::{FlushOutcome, flush as flush_phone_diagnostics};
-pub use service::cloud::{Runtime as CloudRuntime, recovery::Unlocked as UnlockedRecovery};
+pub use service::cloud::{
+    LockedWorkspace, Runtime as CloudRuntime, recovery::Unlocked as UnlockedRecovery,
+};
 pub use standalone::dispatch;
 mod state;
 pub mod system1;
@@ -41,6 +45,13 @@ use clap::Parser;
 
 pub fn desktop_key(directory: &Path) -> io::Result<String> {
     remote::fingerprint(directory)
+}
+
+#[must_use]
+pub fn linked_to(directory: &Path, host: &Path) -> bool {
+    orbist_trace::skip!("Compare pinned host identity without logging device keys");
+    remote::saved_routes(directory)
+        .is_ok_and(|routes| remote::fingerprint(host).is_ok_and(|pin| pin == routes.pin))
 }
 
 pub fn join_home(directory: &Path, link: &str) -> io::Result<()> {

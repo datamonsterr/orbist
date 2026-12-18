@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
+python3 -B "$(dirname "$0")/cloud/session_test.py"
+node --experimental-sqlite "$(dirname "$0")/cloud/relay_test.mjs"
 
 TMP_CHECK=$(mktemp -d)
 export TMP_CHECK

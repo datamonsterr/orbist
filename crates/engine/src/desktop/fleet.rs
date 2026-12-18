@@ -1,4 +1,6 @@
+pub mod config;
 mod moves;
+pub mod pairing;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -9,7 +11,9 @@ use orbist_domain::{
     projects::{NavigationTarget, ProjectId},
     tasks::{AttemptId, AttemptRef, TaskId},
 };
-use orbist_fleet::{ControlState, Coordinator, Execution, Liveness, ReplicaError};
+use orbist_fleet::{
+    ControlState, Coordinator, Execution, Liveness, MoveStatus, ReplicaError, StartupPhase,
+};
 use orbist_protocol::{
     AttemptState, DeviceControl, NodeKey, Refusal, Timestamp,
     fleet::{self, Participation, Placement},
@@ -182,7 +186,7 @@ pub fn set_participation(
 
 fn project_folder(home: &Coordinator, id: ProjectId) -> Result<Option<PathBuf>, ReplicaError> {
     orbist_trace::skip!("Read-only project folder lookup");
-    Ok(projects(home)?
+    Ok(super::all_projects(home)?
         .into_iter()
         .find(|p| p.id == id)
         .map(|p| p.folder))
@@ -290,17 +294,33 @@ struct Origin {
     grants: Vec<String>,
 }
 
-pub fn delegate(home: &mut Coordinator, parent: &str, task: &str) -> Result<(), ReplicaError> {
+pub fn delegate(
+    home: &mut Coordinator,
+    parent: &str,
+    task: &str,
+    criterion: &str,
+) -> Result<(), ReplicaError> {
+    if criterion.trim().is_empty() {
+        return Err(ReplicaError::MissingCriteria);
+    }
     orbist_trace::event!("task.delegated", "parent": parent, "task": task);
     let Some(source) = super::task_of(home, parent)? else {
         return Err(ReplicaError::NotLeader);
     };
+    if children(home, task)?.contains(parent)
+        || origin(home, task)?.is_some_and(|o| o.parent != parent)
+    {
+        return Err(ReplicaError::Contested);
+    }
     let approved = effective_grants(home, &source)?;
     let origin = Origin {
         parent: parent.to_owned(),
         grants: approved,
     };
-    let mut changes = vec![journal::put(format!("{ORIGIN}{task}"), &origin)?];
+    let mut changes = vec![
+        work::definition(home, &TaskId(task.to_owned()), criterion, true)?,
+        journal::put(format!("{ORIGIN}{task}"), &origin)?,
+    ];
     if let Some(caller) = journal::get::<serde_json::Value>(home, &Coordinator::caller_key(parent))?
     {
         changes.push(journal::put(Coordinator::caller_key(task), &caller)?);
@@ -351,6 +371,7 @@ fn lease_holders(home: &mut Coordinator) -> Result<BTreeMap<String, String>, Rep
 
 fn task_order(
     home: &Coordinator,
+    policy: &execution::limits::Limits,
     task: &work::Task,
     node: &NodeKey,
     profile: &Profile,
@@ -363,11 +384,24 @@ fn task_order(
     let origin =
         origin(home, &task.id.0)?.map_or_else(|| task.target.conversation().0, |o| o.parent);
     Ok(Order {
+        limits: (*policy != execution::limits::Limits::default()).then_some(
+            orbist_protocol::workload::RunLimits {
+                silence: policy.silence,
+                no_progress: policy.no_progress,
+                wall_clock: policy.wall_clock,
+                context: policy.context,
+            },
+        ),
         attempt,
         worker: node.clone(),
         origin,
         profile: applied,
-        prompt: work::preference_prompt(home, ProjectId(profile.project), &task.input)?,
+        prompt: host::with_definition(
+            home,
+            task,
+            &work::preference_prompt(home, ProjectId(profile.project), &task.input)?,
+            false,
+        )?,
         instructions: work::instructions(home, task.target)?,
         handoff: None,
     })
@@ -388,7 +422,7 @@ pub fn next_attempt(home: &Coordinator, task: &TaskId) -> Option<AttemptRef> {
     })
 }
 
-fn hold(home: &mut Coordinator, run: &Run, message: &str) -> Result<bool, ReplicaError> {
+pub(super) fn hold(home: &mut Coordinator, run: &Run, message: &str) -> Result<bool, ReplicaError> {
     orbist_trace::event!("run.held", "task": run.task);
     if run.detail != message {
         host::save(
@@ -400,6 +434,40 @@ fn hold(home: &mut Coordinator, run: &Run, message: &str) -> Result<bool, Replic
         )?;
     }
     Ok(true)
+}
+
+pub(super) fn parent_hold(
+    home: &mut Coordinator,
+    task: &str,
+) -> Result<Option<String>, ReplicaError> {
+    orbist_trace::skip!("Read-only admission check before either local or fleet placement");
+    let Some(origin) = origin(home, task)? else {
+        return Ok(None);
+    };
+    let parent = origin.parent;
+    let pending: Vec<String> = journal::get(home, &pending_prompt(&parent))?.unwrap_or_default();
+    if journal::keys(home, &wake_prefix(&parent))?.len() + pending.len() >= 5 {
+        return Ok(Some(format!(
+            "Parent unavailable · {parent} · 5 unconsumed reports"
+        )));
+    }
+    if let Some(run) = host::run_of(home, &parent)? {
+        let blocked = matches!(run.state, RunState::WaitingOnUser | RunState::Failed)
+            || run.detail.starts_with("Allowance ")
+            || run.detail.starts_with("Parent unavailable");
+        let unavailable = !run.account.is_empty()
+            && (execution::resolve_mode(&super::Journal(home), &run.account).is_err()
+                || !execution::available(
+                    &super::Journal(home),
+                    &run.account,
+                    &run.provider,
+                    host::now(),
+                )?);
+        if blocked || unavailable {
+            return Ok(Some(format!("Parent unavailable · {parent}")));
+        }
+    }
+    Ok(None)
 }
 
 fn candidate<'a>(
@@ -523,6 +591,50 @@ fn missing_candidate_reason(
     )
 }
 
+fn candidates(
+    home: &mut Coordinator,
+    now: u64,
+    task: &str,
+) -> Result<Vec<fleet::Worker>, ReplicaError> {
+    orbist_trace::skip!("Apply machine holds before ranking the remaining candidates");
+    let mut workers = workers(home, now)?;
+    for worker in &mut workers {
+        if worker.reason.is_none() {
+            worker.reason = super::machine::worker_blocked(home, worker, task)?.map(str::to_owned);
+        }
+    }
+    Ok(workers)
+}
+
+fn worker_policy_blocker(
+    home: &Coordinator,
+    worker: &fleet::Worker,
+    actions: &[&str],
+    pinned: bool,
+) -> Option<&'static str> {
+    orbist_trace::skip!("Read-only worker eligibility check before place records the decision");
+    if !actions.is_empty() {
+        let capabilities = home.capabilities(&worker.id);
+        if !actions.iter().all(|action| capabilities.contains(*action)) {
+            return Some("This automation requires an unavailable action.");
+        }
+    }
+    (!pinned && worker.mode == Participation::ExplicitOnly).then_some(
+        "Explicit-only participation. Pin this project or allow automatic placement in Devices.",
+    )
+}
+
+fn no_worker_message(best: Option<(Blocker, &str)>, pinned: bool) -> String {
+    orbist_trace::skip!("Pure hold message; hold records the placement refusal");
+    match best {
+        Some((_, reason)) => format!("No eligible worker. {reason}"),
+        None if pinned => {
+            "No eligible worker. The worker has not reported its settings yet.".to_owned()
+        }
+        None => VAGUE_NO_WORKER.to_owned(),
+    }
+}
+
 pub(super) fn place(
     home: &mut Coordinator,
     run: &Run,
@@ -543,6 +655,13 @@ pub(super) fn place(
         return Ok(false);
     };
     let choice = placement(home, project)?;
+    let required =
+        journal::get::<Vec<String>>(home, &format!("desktop/rule-actions/{}", run.task))?
+            .unwrap_or_default();
+    let actions = required.iter().map(String::as_str).collect::<Vec<_>>();
+    if !super::runner::supported(home, Some(project.0), &actions)? {
+        return hold(home, run, "This automation requires an unavailable action.");
+    }
     if matches!(choice, Placement::Here) || work::local_folder(home, project)? {
         return Ok(false);
     }
@@ -563,20 +682,18 @@ pub(super) fn place(
         return hold(home, run, "Project access has been revoked.");
     }
     let mode = super::login_mode(home, &task.target.conversation().0)?;
-    let workers = workers(home, now)?;
+    let workers = candidates(home, now, &run.task)?;
     let holders = lease_holders(home)?;
+    let policy = execution::limits::policy(&Journal(home), &task.id.0)?;
     let mut choices = BTreeMap::new();
     let mut best_blocker: Option<(Blocker, &str)> = None;
+    let mut pending_hold: Option<String> = None;
     for worker in &workers {
         if pin.is_some_and(|id| *id != worker.id) {
             continue;
         }
-        if pin.is_none() && worker.mode == Participation::ExplicitOnly {
-            record_blocker(
-                &mut best_blocker,
-                Blocker::Policy,
-                "Explicit-only participation. Pin this project or allow automatic placement in Devices.",
-            );
+        if let Some(reason) = worker_policy_blocker(home, worker, &actions, pin.is_some()) {
+            record_blocker(&mut best_blocker, Blocker::Policy, reason);
             continue;
         }
         if let Some(reason) = &worker.reason {
@@ -584,6 +701,13 @@ pub(super) fn place(
                 return hold(home, run, reason);
             }
             record_blocker(&mut best_blocker, blocker_rank(reason), reason.as_str());
+            continue;
+        }
+        if let Some(pending_key) = config::pending_revision_for_task(home, &worker.id, &task)? {
+            pending_hold = Some(format!(
+                "Waiting for pending revision ({pending_key}) on {}.",
+                worker.name
+            ));
             continue;
         }
         if let Some(profile) = candidate(home, worker, project, &repository, &mode) {
@@ -605,17 +729,19 @@ pub(super) fn place(
         }
     }
     let Some(node) = rank_worker(&workers, &choices) else {
-        let message = match best_blocker {
-            Some((_, reason)) => format!("No eligible worker. {reason}"),
-            None if pin.is_some() => {
-                "No eligible worker. The worker has not reported its settings yet.".to_owned()
-            }
-            None => VAGUE_NO_WORKER.to_owned(),
-        };
-        return hold(home, run, &message);
+        if let Some(reason) = pending_hold.as_deref() {
+            return hold(home, run, reason);
+        }
+        return hold(home, run, &no_worker_message(best_blocker, pin.is_some()));
     };
     let attempt = next_attempt(home, &task.id).ok_or(ReplicaError::Contested)?;
-    let order = task_order(home, &task, node, choices[node.0.as_str()], attempt)?;
+    let profile = choices[node.0.as_str()];
+    let order = task_order(home, &policy, &task, node, profile, attempt)?;
+    dispatch(home, run, order)
+}
+
+fn dispatch(home: &mut Coordinator, run: &Run, order: Order) -> Result<bool, ReplicaError> {
+    orbist_trace::skip!("Placement and dispatch_order record the assignment");
     let assigned = Run {
         detail: "Assigned. Waiting for the provider to start.".into(),
         ..run.clone()
@@ -917,6 +1043,7 @@ fn device_control(
         (DeviceControl::Restart, ControlState::Failed(reason)) => {
             fleet::DeviceControlView::RestartFailed { reason }
         }
+        (DeviceControl::Reclaim { .. } | DeviceControl::LimitConcurrency { .. }, _) => return None,
     })
 }
 
@@ -969,6 +1096,21 @@ fn device_views(home: &Coordinator, now: u64) -> Result<Vec<fleet::DeviceView>, 
         let capabilities = home.capabilities(node);
         let control_supported = capabilities.contains(orbist_protocol::DEVICE_CONTROL);
         let control = device_control(home.control(node)?);
+        let route = home.member_route(node).map(str::to_owned).or_else(|| {
+            if address.starts_with("100.") {
+                Some("Tailscale".to_owned())
+            } else if !address.is_empty() && address != node.0 {
+                Some("Direct".to_owned())
+            } else {
+                None
+            }
+        });
+        let cfg = config::machine_configuration(home, &node.0)?;
+        let health_history = crate::health::read_history(home, node, now / 1000).ok();
+        let last_verified_ms = health_history
+            .as_ref()
+            .and_then(crate::health::History::last_contact)
+            .map(|secs| secs * 1000);
         views.push(fleet::DeviceView {
             node: node.clone(),
             name,
@@ -980,14 +1122,72 @@ fn device_views(home: &Coordinator, now: u64) -> Result<Vec<fleet::DeviceView>, 
             restart_supported: control_supported
                 && capabilities.contains(orbist_protocol::DEVICE_RESTART),
             control,
+            route,
+            last_contact_ms: (status.last_seen.0 > 0).then_some(status.last_seen.0),
+            desired_revision: Some(cfg.desired_revision.clone()),
+            applied_revision: Some(cfg.applied_revision.clone()),
+            drift: cfg.desired_revision != cfg.applied_revision || !cfg.conflicts.is_empty(),
+            last_verified_ms,
         });
     }
     Ok(views)
 }
 
+fn home_move_view(home: &Coordinator) -> Result<Option<fleet::HomeMoveView>, ReplicaError> {
+    orbist_trace::skip!("Read-only home move status projection");
+    let mut moves = home.home_moves()?;
+    moves.sort_by_key(|moving| moving.id.clone());
+    let chosen = moves
+        .iter()
+        .find(|moving| moving.status == MoveStatus::Active)
+        .or_else(|| moves.last())
+        .cloned();
+    Ok(chosen.map(|moving| {
+        let progress = moving.progress();
+        let receiver = moving.receiver.map(|phase| match phase {
+            StartupPhase::Checking => "checking".to_owned(),
+            StartupPhase::Installing => "installing".to_owned(),
+            StartupPhase::Cloning => "cloning".to_owned(),
+            StartupPhase::Starting => "starting".to_owned(),
+        });
+        let status = match moving.status {
+            MoveStatus::Active => "active",
+            MoveStatus::Completed => "completed",
+            MoveStatus::Cancelled => "cancelled",
+        }
+        .to_owned();
+        fleet::HomeMoveView {
+            id: moving.id,
+            source: moving.source,
+            target: moving.target,
+            step: moving.step.index(),
+            stage: progress.stage,
+            text: progress.text,
+            receiver,
+            status,
+            steps: progress.steps.unwrap_or_default(),
+        }
+    }))
+}
+
+pub fn home_move_projects(home: &Coordinator) -> Result<Vec<orbist_fleet::Project>, ReplicaError> {
+    orbist_trace::skip!("Read-only project list for home move shipping");
+    Ok(projects(home)?
+        .into_iter()
+        .map(|project| orbist_fleet::Project {
+            name: project.settings.name,
+            root: project.folder,
+        })
+        .collect())
+}
+
 pub fn view(home: &Coordinator, now: u64) -> Result<fleet::View, ReplicaError> {
     orbist_trace::skip!("Read-only assembly of the fleet view");
     let (last_confirmed_ms, waiting_for_copy) = home.copy_status();
+    let redirect = home.redirect();
+    let takeover_id = home
+        .lookup(orbist_store::Scope::Engine, "phone/takeover-id")?
+        .and_then(|record| serde_json::from_value::<String>(record.value).ok());
     let mut result = fleet::View {
         last_confirmed_ms,
         waiting_for_copy,
@@ -1003,6 +1203,12 @@ pub fn view(home: &Coordinator, now: u64) -> Result<fleet::View, ReplicaError> {
         )),
         devices: device_views(home, now)?,
         standby: home.standby_status(),
+        home_move: home_move_view(home)?,
+        successor: (!redirect.is_empty()).then_some(redirect),
+        takeover_id,
+        discovered: home.discovered().to_vec(),
+        pairing: pairing::view(home, now)?,
+        configurations: config::machine_configurations(home)?,
         ..fleet::View::default()
     };
     for project in projects(home)? {
@@ -1132,7 +1338,6 @@ fn turn_key(task: &str, id: &AttemptRef) -> String {
 }
 
 pub(super) fn reconcile(home: &mut Coordinator, now_ms: u64) -> Result<(), ReplicaError> {
-    orbist_trace::event!("fleet.reconciled", "now_ms": now_ms);
     moves::activate(home, now_ms)?;
     let ended: Vec<_> = home
         .assignments()
@@ -1141,6 +1346,7 @@ pub(super) fn reconcile(home: &mut Coordinator, now_ms: u64) -> Result<(), Repli
         })
         .map(|(a, _)| a.clone())
         .collect();
+    let mut changed = false;
     for id in ended {
         let Some(execution) = home.assignment(&id).and_then(|a| a.execution.as_deref()) else {
             continue;
@@ -1164,6 +1370,7 @@ pub(super) fn reconcile(home: &mut Coordinator, now_ms: u64) -> Result<(), Repli
                 ];
                 home.settle_revoked(&id, &local)
                     .map_err(|_| ReplicaError::Unreplicated)?;
+                changed = true;
                 continue;
             }
             Err(_) => return Err(ReplicaError::Unreplicated),
@@ -1202,14 +1409,48 @@ pub(super) fn reconcile(home: &mut Coordinator, now_ms: u64) -> Result<(), Repli
         }
         home.notify_parent(&id, &updates)
             .map_err(|_| ReplicaError::Unreplicated)?;
+        changed = true;
     }
     for run in super::runs(home)? {
         if run.state == RunState::Done && !journal::keys(home, &wake_prefix(&run.task))?.is_empty()
         {
             super::queue_run(home, &run.task)?;
+            changed = true;
         }
     }
+    if changed {
+        orbist_trace::event!("fleet.reconciled", "now_ms": now_ms);
+    }
     Ok(())
+}
+
+pub(super) fn local_result(home: &Coordinator, run: &Run) -> Result<Vec<Change>, ReplicaError> {
+    orbist_trace::skip!("Assemble parent wake and inbox entries for atomic local completion");
+    let Some(link) = origin(home, &run.task)? else {
+        return Ok(vec![]);
+    };
+    if home.check_caller(&run.task).is_err() {
+        return Ok(vec![]);
+    }
+    let parent = link.parent;
+    let position = super::turns(home, &run.task)?.len();
+    let id = format!("local-{}-{position}", run.task);
+    let body = orbist_remote::control::Report {
+        scope: orbist_remote::control::RunScope {
+            origin: parent.clone(),
+            task: run.task.clone(),
+            run: id.clone(),
+            worker: home.identity().device_name.clone(),
+        },
+        sequence: 1,
+        status: Status::Completed,
+        summary: run.detail.clone(),
+    }
+    .framed();
+    Ok(vec![
+        journal::put(format!("inbox/{parent}/{id}"), &body)?,
+        journal::put(format!("{}{id}", wake_prefix(&parent)), &body)?,
+    ])
 }
 
 pub(super) fn follow_ups(
@@ -1243,4 +1484,90 @@ pub(super) fn begin(
     }
     changes.push(journal::put(key, &pending)?);
     records::commit(home, &changes)
+}
+
+#[test]
+fn parent_hold_drains_then_releases_in_order() -> Result<(), Box<dyn std::error::Error>> {
+    use orbist_protocol::{PeerIdentity, TailnetId};
+    let folder = tempfile::tempdir()?;
+    let store = orbist_store::Store::open(&folder.path().join("parent.redb"))?;
+    let identity = PeerIdentity {
+        node_key: NodeKey("node-1".into()),
+        tailnet_id: TailnetId("tailnet-1".into()),
+        device_name: "host".into(),
+    };
+    let mut home = Coordinator::restore(identity, ([100, 64, 0, 1], 4100).into(), store)?;
+    let mut parent = Run::waiting("root");
+    parent.state = RunState::Working;
+    parent.account = "a".into();
+    parent.provider = "claude".into();
+    host::save(&mut home, &parent)?;
+    execution::record_login(&mut super::Journal(&mut home), "a", "claude")?;
+    execution::set_account_metric(&mut super::Journal(&mut home), "a", "metered", "true")?;
+    let sample = execution::Reading {
+        window: 1,
+        remaining: 0,
+        limit: None,
+        resets_at: None,
+        window_ms: None,
+        percentage: false,
+    };
+    execution::apply_reading(
+        &mut super::Journal(&mut home),
+        "a",
+        Ok(Some(sample)),
+        host::now() * 1000,
+    )?;
+    for i in 1..=5 {
+        let mut run = Run::waiting(&format!("t{i}"));
+        if i <= 2 {
+            run.state = RunState::Working;
+        }
+        host::save(&mut home, &run)?;
+        commit(
+            &mut home,
+            journal::put(
+                format!("{ORIGIN}{}", run.task),
+                &Origin {
+                    parent: "root".into(),
+                    grants: vec![],
+                },
+            )?,
+        )?;
+    }
+    let programs = execution::Programs::none();
+    let setup = host::Setup {
+        data: folder.path(),
+        programs: &programs,
+    };
+    assert!(host::prepare_runs(&mut home, setup)?.is_empty());
+    for i in 1..=5 {
+        let run = host::run_of(&home, &format!("t{i}"))?.unwrap();
+        if i <= 2 {
+            assert_eq!(run.state, RunState::Working);
+        } else {
+            assert_eq!(run.detail, "Parent unavailable · root");
+        }
+    }
+    execution::apply_reading(
+        &mut super::Journal(&mut home),
+        "a",
+        Ok(Some(execution::Reading {
+            window: 2,
+            remaining: 1,
+            ..sample
+        })),
+        host::now() * 1000,
+    )?;
+    assert_eq!(parent_hold(&mut home, "t3")?, None);
+    let key = pending_prompt("root");
+    commit(&mut home, journal::put(key.clone(), &vec!["result"; 5])?)?;
+    assert!(
+        parent_hold(&mut home, "t3")?
+            .unwrap()
+            .contains("5 unconsumed reports")
+    );
+    commit(&mut home, journal::delete(key))?;
+    assert_eq!(parent_hold(&mut home, "t3")?, None);
+    Ok(())
 }

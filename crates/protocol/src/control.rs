@@ -10,6 +10,8 @@ pub enum DeviceControl {
     Configure { values: Values },
     SignInCodex,
     Update { version: String },
+    Reclaim { target: u64 },
+    LimitConcurrency { limit: u32 },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

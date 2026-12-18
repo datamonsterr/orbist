@@ -17,6 +17,8 @@ pub enum ControlState {
 pub struct Controlled {
     pub order: ControlOrder,
     pub state: ControlState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,6 +37,7 @@ impl Coordinator {
         node: &NodeKey,
         action: DeviceControl,
     ) -> Result<u64, ReplicaError> {
+        orbist_trace::event!("fleet.control_ordered", "node": node.0.as_str());
         let id = self.control(node)?.map_or(1, |known| known.order.id + 1);
         let order = ControlOrder { id, action };
         self.save_control(
@@ -42,6 +45,7 @@ impl Coordinator {
             &Controlled {
                 order,
                 state: ControlState::Waiting,
+                outcome: None,
             },
         )?;
         Ok(id)
@@ -144,8 +148,9 @@ impl Coordinator {
         node: &NodeKey,
         id: u64,
         failure: Option<String>,
+        outcome: Option<String>,
     ) -> Result<(), ReplicaError> {
-        orbist_trace::event!("device.control_report", "success": failure.is_none());
+        orbist_trace::event!("fleet.control_settled", "node": node.0.clone(), "id": id, "ok": failure.is_none());
         if id & CONFIG != 0 {
             let mut config = self.device_settings(node)?;
             if config.pending() && id == (CONFIG | config.desired) {
@@ -162,7 +167,14 @@ impl Coordinator {
             return Ok(());
         };
         let state = failure.map_or(ControlState::Done, ControlState::Failed);
-        self.save_control(node, &Controlled { state, ..known })
+        self.save_control(
+            node,
+            &Controlled {
+                state,
+                outcome,
+                ..known
+            },
+        )
     }
 
     fn save_control(
@@ -234,6 +246,7 @@ impl Coordinator {
         self.settle_control(
             &self.identity().node_key.clone(),
             CONFIG | revision,
+            None,
             failure,
         )
     }

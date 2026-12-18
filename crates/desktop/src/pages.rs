@@ -71,6 +71,7 @@ pub enum Intent {
     NextStyle,
     NextLanguage,
     Ask(String),
+    NeedsAccount,
     SignIn(crate::sources::SignIn),
     ReadCode(String, gpui::Entity<gpui_component::input::InputState>),
     OpenSignInUrl(String),
@@ -79,15 +80,46 @@ pub enum Intent {
     Toggle(Flag),
     Wash(i8),
     Volume(i8),
+    SaveProjectDefaults(bool),
     AddProject,
     Close,
     Project(usize, ProjectChange),
     SetCap(usize),
     RenameProject(usize),
     TagProject(usize),
+    WorkspaceCreate,
+    WorkspaceSwitch(String),
+    AddRepository(usize),
+    RemoveRepository(usize, usize),
+    MoveRepository(usize, usize),
+    SelectRepository(usize, usize),
+    SaveSpecPath(usize),
+    SaveInstructions(usize),
+    CheckDrift(usize),
+    ApproveSuggestion {
+        project: u64,
+        kind: String,
+        subject: String,
+        personal: bool,
+        receipt: String,
+    },
+    DismissSuggestion {
+        project: u64,
+        kind: String,
+        subject: String,
+    },
+    UndoPreference(String),
+    PromotePreference(String),
+    Appearance(usize, [u8; 2]),
     Delivery(usize, usize),
     Autonomy(usize, usize),
     Preset(Workload),
+    EditLimit(
+        Option<String>,
+        &'static str,
+        gpui::Entity<gpui_component::input::InputState>,
+    ),
+    Limit(Option<String>, &'static str, String),
     Discover,
     DecideDesktop(orbist_protocol::DesktopRequest, bool),
     InvitePhone,
@@ -97,13 +129,40 @@ pub enum Intent {
     Authorize,
     CancelPairing,
     Revoke,
+    SetStandaloneHomes(String, bool),
+    ResolveSettingConflict {
+        node: String,
+        key: String,
+        keep_ours: bool,
+    },
+    PreviewImportHome {
+        source: String,
+        local: bool,
+    },
+    ImportHome {
+        source: String,
+        destination: String,
+        local: bool,
+        acknowledge: bool,
+        open_pr: bool,
+    },
+    ClearImportPreview,
+    ToggleImportLocal,
+    ToggleImportAck,
+    ToggleImportPr,
     RetryMove,
+    CancelHomeMove(String),
+    PromptTakeover,
+    ConfirmTakeover,
+    CancelTakeover,
+    PlannedTakeover(String),
     Device(String, DeviceAction),
     RenameDevice(String, gpui::Entity<gpui_component::input::InputState>),
     AddressDevice(String, gpui::Entity<gpui_component::input::InputState>),
     EndConnection(String),
     ProviderMode(String, bool),
     RoutingMode(usize),
+    RunLimits(Box<orbist_engine::execution::limits::Limits>),
     Menu(String),
     Model(ModelSlot, String),
     Reasoning(ModelSlot, usize),
@@ -117,6 +176,9 @@ pub enum Intent {
     StopFreeze,
     ExportCorpus,
     Refresh,
+    EditAccount(String, orbist_protocol::local::AccountSetting),
+    SaveAccount,
+    CancelAccount,
     Account(String, AccountChange),
     Login {
         mode: String,
@@ -129,8 +191,14 @@ pub enum Intent {
     SortByCost(bool),
     UsageModel(usize),
     MoreTasks,
+    RevokeAlways(String),
     EndAccess(String),
     SetAction(String, String, bool),
+    EditMcp(String),
+    SaveMcp,
+    Policy(String, String, bool),
+    RunMcp(String, String, bool),
+    ConfirmMcp,
     CheckIntegration(String),
     RemoveIntegration(String),
     CopySecret(String),
@@ -144,7 +212,7 @@ pub enum Intent {
     HeavyStop,
     ReviewHistory(bool),
     CheckSecret(String),
-    CustomEndpoint,
+    CustomEndpoint(Option<&'static str>),
     ConnectEndpoint,
     Pause(String, bool),
     ShowCommand(String),
@@ -153,10 +221,13 @@ pub enum Intent {
     MovePanel(String, bool, bool),
     RemovePanel(String),
     ResetPanels,
+    CopyRunbook(String),
     ToggleRunbook(String),
     ApproveProposal,
     ApproveWording(String),
     DismissProposal,
+    CreateRule,
+    PauseRule(usize, bool),
     PauseAll,
     ResumeAll,
     SetRule(usize, RuleChoice),
@@ -169,6 +240,9 @@ pub enum Intent {
     DeleteRule(usize),
     CheckProcess(String),
     RemoveProcess(String),
+    PromptFsevents,
+    ConfirmFsevents,
+    CancelFsevents,
     Approve(usize, String),
     Watch(String, usize),
     PauseWatching,
@@ -176,31 +250,56 @@ pub enum Intent {
     ConfirmPurge,
     PromptReset,
     ConfirmReset,
+    PromptRemoval(bool),
+    ConfirmRemoval(bool),
     CancelDestructive,
     ToggleRecoveryGuide,
+    MediaForm(Option<orbist_protocol::MediaKind>),
+    SaveSearchService,
+    ConfigureSearchService {
+        name: String,
+        endpoint: String,
+        api_key: Option<String>,
+    },
+    WithdrawMedia(orbist_protocol::MediaKind),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DestructivePrompt {
     Purge { preview: Option<usize> },
     Reset,
+    Removal(bool),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TakeoverPrompt {
+    Hidden,
+    Confirm,
 }
 
 #[derive(Clone, Debug)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct PageState {
     pub settings_error: Option<String>,
     pub history_confirmation: Option<bool>,
+    pub account_edit: Option<(String, orbist_protocol::local::AccountSetting)>,
     pub custom_endpoint: bool,
+    pub pi_provider: Option<&'static str>,
     pub vault_notice: Option<String>,
     pub tab: SettingsTab,
     pub cloud: crate::cloud::State,
     pub period: u16,
+    pub pending_mcp: Option<(String, String, serde_json::Value)>,
+    pub mcp_result: Option<String>,
     pub shown_command: Option<String>,
     pub shown_actions: Option<String>,
     pub observe: Observe,
     pub menu: Option<String>,
     pub confirming_retry: bool,
+    pub takeover: TakeoverPrompt,
+    pub confirming_fsevents: bool,
     pub recovery_guide: bool,
+    pub media_form: Option<orbist_protocol::MediaKind>,
     pub destructive: Option<DestructivePrompt>,
     pub usage: UsageView,
     pub rule: RuleView,
@@ -225,13 +324,18 @@ pub struct UsageView {
 impl PageState {
     pub(crate) fn open(&mut self, tab: SettingsTab, sources: &dyn SettingsSources) {
         self.history_confirmation = None;
+        self.account_edit = None;
         self.custom_endpoint = false;
         self.vault_notice = None;
         orbist_trace::skip!(
             "PageState::open is a storage helper and its caller records the resulting transition"
         );
+        self.pending_mcp = None;
+        self.mcp_result = None;
         self.tab = tab;
         self.settings_error = None;
+        self.confirming_fsevents = false;
+        self.media_form = None;
         self.rule = RuleView::default();
         self.cloud.open(tab, sources);
     }
@@ -257,16 +361,23 @@ impl Default for PageState {
             tab: SettingsTab::General,
             settings_error: None,
             history_confirmation: None,
+            account_edit: None,
             custom_endpoint: false,
+            pi_provider: None,
             vault_notice: None,
             cloud: crate::cloud::State::default(),
             period: 30,
+            pending_mcp: None,
+            mcp_result: None,
             shown_command: None,
             shown_actions: None,
             observe: Observe::default(),
             menu: None,
             confirming_retry: false,
+            takeover: TakeoverPrompt::Hidden,
+            confirming_fsevents: false,
             recovery_guide: false,
+            media_form: None,
             destructive: None,
             usage: UsageView::default(),
             rule: RuleView::default(),
@@ -347,6 +458,7 @@ fn command(intent: &Intent, sources: &dyn SettingsSources) {
         Intent::Reasoning(slot, reasoning) => sources.set_reasoning(*slot, *reasoning),
         Intent::Summarize(choice) => sources.set_summarize(*choice),
         Intent::Reporting(on) => sources.set_reporting(*on),
+        Intent::RevokeAlways(id) => sources.revoke_always(id),
         Intent::ApproveReporting => sources.approve_reporting(),
         Intent::DeclineReporting => sources.decline_reporting(),
         Intent::StartFreeze => sources.start_freeze(),
@@ -363,6 +475,7 @@ fn command(intent: &Intent, sources: &dyn SettingsSources) {
         Intent::ResetPanels => sources.reset_panels(),
         Intent::MovePanel(name, right, bottom) => sources.move_panel(name, *right, *bottom),
         Intent::RemovePanel(name) => sources.remove_panel(name),
+        Intent::CopyRunbook(name) => sources.copy_runbook(name),
         Intent::ToggleRunbook(name) => sources.toggle_runbook(name),
         Intent::Approve(rule, declared) => {
             let _exact = sources.approve(*rule, declared);
@@ -370,6 +483,8 @@ fn command(intent: &Intent, sources: &dyn SettingsSources) {
         Intent::ApproveProposal => sources.approve_proposal(None),
         Intent::ApproveWording(wording) => sources.approve_proposal(Some(wording)),
         Intent::DismissProposal => sources.dismiss_proposal(),
+        Intent::CreateRule => sources.create_rule(),
+        Intent::PauseRule(index, paused) => sources.pause_rule(*index, *paused),
         Intent::PauseAll => sources.pause_all(),
         Intent::ResumeAll => sources.resume_all(),
         _ => {}
@@ -489,17 +604,90 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         | Intent::Wash(..)
         | Intent::Volume(..) => return look(intent, sources),
         Intent::Project(project, change) => change_project(sources, state, *project, change),
+        Intent::Appearance(index, pair) => sources.set_project_appearance(*index, *pair),
         Intent::Delivery(project, delivery) => sources.set_delivery(*project, *delivery),
         Intent::Autonomy(project, autonomy) => sources.set_autonomy(*project, *autonomy),
+        Intent::Limit(node, key, value) => {
+            state.settings_error = sources.set_limit(node.clone(), key, value).err();
+        }
         Intent::Preset(preset) => sources.set_preset(*preset),
-        Intent::Discover => sources.set_enrollment(Some(Enrollment::default())),
+        Intent::Discover => {
+            state.settings_error = sources.discover_devices().err();
+            sources.set_enrollment(Some(Enrollment::default()));
+        }
         Intent::DecideDesktop(request, allow) => sources.decide_desktop(request, *allow),
         Intent::InvitePhone => sources.invite_phone(),
         Intent::RevokeInvites => sources.revoke_invites(),
         Intent::Choose(profile) => pairing(sources, |enrollment| enrollment.request(*profile)),
-        Intent::Authorize => pairing(sources, Enrollment::authorize),
-        Intent::CancelPairing => pairing(sources, Enrollment::cancel),
-        Intent::Revoke => pairing(sources, Enrollment::revoke),
+        Intent::Authorize => {
+            let board = sources.devices();
+            if let Some(profile) = board.enrollment.and_then(|item| item.chosen) {
+                let candidate = board.discovered.into_iter().next();
+                let name = candidate
+                    .as_ref()
+                    .map_or("worker", |item| item.name.as_str());
+                let addr = candidate.as_ref().map(|item| item.address.as_str());
+                let fp = candidate.as_ref().map(|item| item.fingerprint.as_str());
+                if let Err(err) = sources.authorize_pairing(name, profile.into(), addr, fp) {
+                    state.settings_error = Some(err);
+                }
+            }
+            pairing(sources, Enrollment::authorize);
+        }
+        Intent::CancelPairing => {
+            if let Some(pair) = sources.devices().pairing
+                && let Err(err) = sources.cancel_pairing(&pair.offer_id)
+            {
+                state.settings_error = Some(err);
+            }
+            pairing(sources, Enrollment::cancel);
+        }
+        Intent::Revoke => {
+            if let Some(pair) = sources.devices().pairing
+                && let Err(err) = sources.revoke_pairing(&pair.device_name)
+            {
+                state.settings_error = Some(err);
+            }
+            pairing(sources, Enrollment::revoke);
+        }
+        Intent::SetStandaloneHomes(node, enabled) => {
+            state.settings_error = sources.set_standalone_homes(node, *enabled).err();
+        }
+        Intent::ResolveSettingConflict {
+            node,
+            key,
+            keep_ours,
+        } => {
+            state.settings_error = sources
+                .resolve_setting_conflict(node, key, *keep_ours)
+                .err();
+        }
+        Intent::PreviewImportHome { source, local } => {
+            match sources.preview_import_home(source, *local) {
+                Ok(preview) => {
+                    state.cloud.message = None;
+                    state.settings_error = Some(
+                        preview
+                            .get("warning")
+                            .and_then(|w| w.as_str())
+                            .unwrap_or_else(|| tr!("Import preview ready"))
+                            .to_owned(),
+                    );
+                }
+                Err(err) => state.settings_error = Some(err),
+            }
+        }
+        Intent::ImportHome {
+            source,
+            destination,
+            local,
+            acknowledge,
+            open_pr,
+        } => {
+            state.settings_error = sources
+                .import_home(source, destination, *local, *acknowledge, *open_pr)
+                .err();
+        }
         Intent::Period(..)
         | Intent::ShowCost(..)
         | Intent::SavingsSource(..)
@@ -510,13 +698,28 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         | Intent::ShowCommand(..)
         | Intent::ShowActions(..) => view(intent, state),
         Intent::RetryMove => sources.retry_move(),
+        Intent::CancelHomeMove(id) => sources.cancel_home_move(id),
+        Intent::PromptTakeover => state.takeover = TakeoverPrompt::Confirm,
+        Intent::CancelTakeover => state.takeover = TakeoverPrompt::Hidden,
+        Intent::ConfirmTakeover => {
+            state.takeover = TakeoverPrompt::Hidden;
+            sources.take_over(true);
+        }
+        Intent::PlannedTakeover(target) => {
+            state.takeover = TakeoverPrompt::Hidden;
+            sources.planned_takeover(target);
+        }
         Intent::Device(name, action) => sources.device_action(name, action.clone()),
         Intent::EndConnection(address) => sources.end_connection(address),
         Intent::ProviderMode(provider, one_active) => {
             sources.set_provider_mode(provider, *one_active);
         }
         Intent::Refresh => sources.refresh_accounts(),
-        Intent::CustomEndpoint => state.custom_endpoint = !state.custom_endpoint,
+        Intent::CustomEndpoint(provider) => {
+            state.custom_endpoint = !state.custom_endpoint || state.pi_provider != *provider;
+            state.pi_provider = *provider;
+            state.vault_notice = None;
+        }
         Intent::ReviewHistory(export) => state.history_confirmation = Some(*export),
         Intent::DeleteHistory => {
             if state.history_confirmation.take() == Some(false) {
@@ -541,12 +744,22 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
             );
         }
         Intent::SignIn(op) => state.settings_error = sources.account_sign_in(op.clone()).err(),
+        Intent::EditAccount(id, setting) => {
+            state.account_edit = Some((id.clone(), *setting));
+            state.settings_error = None;
+        }
+        Intent::CancelAccount => {
+            state.account_edit = None;
+            state.settings_error = None;
+        }
         Intent::Account(id, change) => sources.change_account(id, *change),
+        Intent::RunLimits(limits) => state.settings_error = sources.set_limits(limits).err(),
         Intent::RoutingMode(..)
         | Intent::Model(..)
         | Intent::Reasoning(..)
         | Intent::Summarize(..)
         | Intent::Reporting(..)
+        | Intent::RevokeAlways(..)
         | Intent::ApproveReporting
         | Intent::DeclineReporting
         | Intent::StartFreeze
@@ -562,11 +775,14 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         | Intent::ResetPanels
         | Intent::MovePanel(..)
         | Intent::RemovePanel(..)
+        | Intent::CopyRunbook(..)
         | Intent::ToggleRunbook(..)
         | Intent::Approve(..)
         | Intent::ApproveProposal
         | Intent::ApproveWording(..)
         | Intent::DismissProposal
+        | Intent::CreateRule
+        | Intent::PauseRule(..)
         | Intent::PauseAll
         | Intent::ResumeAll => command(intent, sources),
         Intent::SetRule(rule, choice) => sources.choose_rule(*rule, choice),
@@ -577,24 +793,102 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
             sources.delete_rule(*rule);
             state.tab = SettingsTab::Automation;
         }
+        Intent::WorkspaceSwitch(workspace) => {
+            state.settings_error = sources.switch_workspace(workspace).err();
+            state.tab = SettingsTab::Projects;
+        }
+        Intent::RemoveRepository(project, repository) => {
+            state.settings_error = sources.remove_repository(*project, *repository).err();
+        }
+        Intent::SelectRepository(project, repository) => {
+            sources.select_repository(*project, *repository);
+        }
+        Intent::CheckDrift(project) => {
+            state.settings_error = sources.check_drift(*project).err();
+        }
+        Intent::DismissSuggestion {
+            project,
+            kind,
+            subject,
+        } => {
+            sources.dismiss_suggestion(*project, kind, subject);
+        }
+        Intent::UndoPreference(receipt) => sources.undo_preference(receipt),
+        Intent::PromotePreference(receipt) => sources.promote_preference(receipt),
         Intent::CheckProcess(name) => sources.check_process(name),
         Intent::RemoveProcess(name) => sources.remove_process(name),
+        Intent::PromptFsevents => state.confirming_fsevents = true,
+        Intent::CancelFsevents => state.confirming_fsevents = false,
+        Intent::ConfirmFsevents => {
+            state.confirming_fsevents = false;
+            state.settings_error = sources.restart_fsevents(true).err();
+        }
         Intent::Watch(key, index) => watch(sources, state, key, *index),
         Intent::PauseWatching => state.observe.paused = !state.observe.paused,
+        Intent::MediaForm(kind) => {
+            state.media_form = *kind;
+        }
+        Intent::ConfigureSearchService {
+            name,
+            endpoint,
+            api_key,
+        } => {
+            let image_model = sources.models().image;
+            state.settings_error = sources
+                .configure_media_provider(
+                    state
+                        .media_form
+                        .unwrap_or(orbist_protocol::MediaKind::Search),
+                    name,
+                    if state.media_form == Some(orbist_protocol::MediaKind::Image) {
+                        &image_model
+                    } else {
+                        ""
+                    },
+                    endpoint,
+                    api_key.as_deref(),
+                )
+                .err();
+            if state.settings_error.is_none() {
+                state.media_form = None;
+            }
+        }
+        Intent::WithdrawMedia(kind) => {
+            state.settings_error = sources.withdraw_media_provider(*kind).err();
+        }
         Intent::Menu(_)
+        | Intent::WorkspaceCreate
+        | Intent::AddRepository(_)
+        | Intent::MoveRepository(..)
+        | Intent::SaveSpecPath(_)
+        | Intent::SaveInstructions(_)
+        | Intent::ApproveSuggestion { .. }
+        | Intent::ClearImportPreview
+        | Intent::ToggleImportLocal
+        | Intent::ToggleImportAck
+        | Intent::ToggleImportPr
         | Intent::Login { .. }
+        | Intent::SaveProjectDefaults(_)
         | Intent::AddProject
         | Intent::Close
         | Intent::SetCap(_)
         | Intent::RenameProject(_)
         | Intent::TagProject(_)
+        | Intent::EditMcp(..)
+        | Intent::SaveMcp
+        | Intent::Policy(..)
+        | Intent::RunMcp(..)
+        | Intent::ConfirmMcp
+        | Intent::NeedsAccount
         | Intent::Ask(_)
         | Intent::PreviewRule(_)
         | Intent::SaveRule(_)
         | Intent::TurnOn(_)
+        | Intent::SaveAccount
         | Intent::ConnectEndpoint
         | Intent::CopySecret(_)
         | Intent::ReadCode(..)
+        | Intent::EditLimit(..)
         | Intent::RenameDevice(..)
         | Intent::AddressDevice(..)
         | Intent::RunHeavy(..)
@@ -605,10 +899,13 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         | Intent::Configuration(..)
         | Intent::Update(_)
         | Intent::SaveSecret
+        | Intent::SaveSearchService
         | Intent::PromptPurge
         | Intent::ConfirmPurge
         | Intent::PromptReset
         | Intent::ConfirmReset
+        | Intent::PromptRemoval(_)
+        | Intent::ConfirmRemoval(_)
         | Intent::CancelDestructive
         | Intent::ToggleRecoveryGuide => {}
     }

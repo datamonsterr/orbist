@@ -42,7 +42,7 @@ pub fn settings(home: &mut Coordinator, data: &Path, request: &LocalRequest) -> 
         return refused();
     }
     if let Scope::Project { project, .. } = scope
-        && !desktop::projects(home).is_ok_and(|ps| {
+        && !desktop::all_projects(home).is_ok_and(|ps| {
             ps.iter()
                 .any(|p| p.id.0.to_string() == *project && p.folder.is_dir())
         })
@@ -199,7 +199,7 @@ fn standalone(
     {
         return None;
     }
-    let mut matches = desktop::projects(home)
+    let mut matches = desktop::all_projects(home)
         .ok()?
         .into_iter()
         .filter(|p| p.folder == directory && p.folder.canonicalize().is_ok_and(|p| p == directory));
@@ -312,6 +312,7 @@ fn optimize(
     b: &Bound,
     data: &Path,
     event: &HookEvent,
+    allows_network: bool,
 ) -> Option<HookResult> {
     let config = &b.snapshot.effective;
     let field = match (event.harness.as_str(), event.event.as_str()) {
@@ -324,14 +325,17 @@ fn optimize(
                 .skills
                 .then(|| system1::bank(data, &b.snapshot.scope))
                 .flatten();
-            let append = bank
-                .as_ref()
-                .and_then(|bank| {
+            let append = if allows_network {
+                bank.as_ref().and_then(|bank| {
                     with_chain(home, &b.session(data, event), |chain| {
                         chain.instructions(bank, prompt, "")
                     })
                 })
-                .unwrap_or_else(|| execution::system1_context(config, bank.as_ref(), prompt, ""));
+            } else {
+                orbist_trace::event!("network.blocked", "surface": "provider", "mode": "offline");
+                None
+            }
+            .unwrap_or_else(|| execution::system1_context(config, bank.as_ref(), prompt, ""));
             return Some(if append.is_empty() || prompt.contains(&append) {
                 HookResult::Unchanged
             } else {
@@ -370,12 +374,17 @@ fn optimize(
         now.saturating_add(RETENTION),
         QUOTA,
     );
-    let spans = original(response).and_then(|output| {
-        with_chain(home, &b.session(data, event), |chain| {
-            chain.extraction(&output)
+    let spans = if allows_network {
+        original(response).and_then(|output| {
+            with_chain(home, &b.session(data, event), |chain| {
+                chain.extraction(&output)
+            })
+            .flatten()
         })
-        .flatten()
-    });
+    } else {
+        orbist_trace::event!("network.blocked", "surface": "provider", "mode": "offline");
+        None
+    };
     replace(
         &mut store,
         response,
@@ -508,6 +517,7 @@ impl Deliveries {
         home: &mut Coordinator,
         data: &Path,
         event: &HookEvent,
+        allows_network: bool,
     ) -> Option<LocalReply> {
         orbist_trace::skip!(
             "Processes system1 deliveries that carry prompts and tool output, so none of it is recorded"
@@ -524,7 +534,7 @@ impl Deliveries {
             return Some(LocalReply::Done);
         }
         let b = binding(home, data, event)?;
-        let result = optimize(home, &b, data, event)?;
+        let result = optimize(home, &b, data, event, allows_network)?;
         if event.operation != "unidentified"
             && self.0.len() < 256
             && result != HookResult::Unchanged
@@ -573,13 +583,16 @@ impl Deliveries {
         Some(LocalReply::System1Hook(result))
     }
 
-    pub(crate) fn hook(
+    pub(crate) fn hook_with(
         &mut self,
         home: &mut Coordinator,
         data: &Path,
         event: &HookEvent,
+        allows_network: bool,
     ) -> LocalReply {
-        self.process(home, data, event).unwrap_or_else(refused)
+        orbist_trace::skip!("Delegates System 1 hook execution with network gate");
+        self.process(home, data, event, allows_network)
+            .unwrap_or_else(refused)
     }
 }
 
@@ -602,7 +615,7 @@ fn read_page(
         if agent.is_some() {
             return None;
         }
-        let directory = desktop::projects(home)
+        let directory = desktop::all_projects(home)
             .ok()?
             .into_iter()
             .find(|p| p.id.0.to_string() == owner.project)?

@@ -104,7 +104,13 @@ fn an_ask_launches_the_native_agent_and_shows_what_it_did() {
     let landed = settled(&home);
     assert_eq!(crew(&landed).state, CrewState::Landed);
     assert_eq!(crew(&landed).note, "done from [system]");
-    assert_eq!(landed.tool_budget("t1"), Some((8, 8, false)));
+    assert!(
+        landed
+            .deck("global")
+            .iter()
+            .any(|card| card.lead.contains("Awaiting review"))
+    );
+    assert_eq!(landed.tool_budget("t1"), Some((9, 9, false)));
     let copy = folder.path().join("home/copies/t1/notes.txt");
     assert_eq!(
         fs::read_to_string(copy).expect("the agent wrote here"),
@@ -120,7 +126,7 @@ fn the_record_of_a_launched_task_shows_its_tool_budget(cx: &mut TestAppContext) 
     assert!(LiveWorkspace::new(Rc::clone(&home)).ask("global", "write the notes"));
     home.settle();
     let landed = settled(&home);
-    common::assert_seen(record(cx, landed), &["Tools: 8 of 8"]);
+    common::assert_seen(record(cx, landed), &["Tools: 9 of 9"]);
 }
 
 fn record(cx: &mut TestAppContext, workspace: LiveWorkspace) -> &mut gpui::VisualTestContext {
@@ -258,6 +264,30 @@ fn a_managed_login_runs_in_its_own_home_and_pinning_the_system_login_does_not() 
         .map(drop)
     })
     .expect("a sign-in");
+    home.seed(|engine| {
+        use orbist_engine::execution::{Reading, apply_reading};
+        let now = u64::try_from(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_millis(),
+        )
+        .expect("timestamp");
+        apply_reading(
+            &mut desktop::Journal(engine),
+            "team",
+            Ok(Some(Reading {
+                window: 1,
+                remaining: 50,
+                limit: Some(100),
+                resets_at: None,
+                window_ms: None,
+                percentage: false,
+            })),
+            now,
+        )
+    })
+    .expect("fresh managed quota");
     let workspace = LiveWorkspace::new(Rc::clone(&home));
     assert_eq!(workspace.login_mode("global"), "Auto");
 
@@ -433,7 +463,13 @@ fn a_permission_request_waits_on_a_card_and_the_answer_reaches_the_agent() {
                 .find(|card| card.chip == Chip::RequiredAction)?;
             Some((LiveWorkspace::new(Rc::clone(&home)), card))
         });
-        assert_eq!(card.lead, "Bash: cargo publish");
+        assert_eq!(card.lead, "Claude wants to run `cargo publish`");
+        assert!(
+            !card
+                .actions
+                .iter()
+                .any(|a| a.label == "Always for this project")
+        );
         assert_eq!(crew(&workspace).state, CrewState::Asking);
         workspace
             .decide(&card, choice, false)
@@ -514,8 +550,347 @@ fn a_system_login_with_no_known_quota_still_has_a_meter_and_menu(cx: &mut TestAp
     assert_eq!(workspace.login_mode("global"), "Pinned:system-claude");
 }
 
+fn seed_diamond_plan(served: &Served) -> (String, String, String, String) {
+    use orbist_domain::{plan::Step, projects::NavigationTarget};
+    use orbist_engine::work;
+    use orbist_protocol::{Capture, Command, RequestId};
+
+    served.seed(|home| {
+        let submit = |home: &mut _, id: &str, text: &str| {
+            let command = Command::Ask {
+                request: RequestId(id.to_owned()),
+                target: NavigationTarget::Global,
+                capture: Capture::Typed(text.to_owned()),
+            };
+            work::submit(home, "local", &command)
+                .expect("submit")
+                .expect("receipt")
+                .task
+        };
+        let root = submit(home, "req-root", "build schema");
+        let left = submit(home, "req-left", "wire api");
+        let right = submit(home, "req-right", "paint board");
+        let join = submit(home, "req-join", "ship release");
+        work::open_plan(
+            home,
+            "diamond",
+            [
+                Step {
+                    id: root.clone(),
+                    work: "Build schema".into(),
+                    parents: std::collections::BTreeSet::new(),
+                    tags: ["core".into()].into_iter().collect(),
+                },
+                Step {
+                    id: left.clone(),
+                    work: "Wire API".into(),
+                    parents: [root.clone()].into_iter().collect(),
+                    tags: ["backend".into()].into_iter().collect(),
+                },
+                Step {
+                    id: right.clone(),
+                    work: "Paint board".into(),
+                    parents: [root.clone()].into_iter().collect(),
+                    tags: ["ui".into()].into_iter().collect(),
+                },
+                Step {
+                    id: join.clone(),
+                    work: "Ship release".into(),
+                    parents: [left.clone(), right.clone()].into_iter().collect(),
+                    tags: ["release".into()].into_iter().collect(),
+                },
+            ],
+        )
+        .expect("open diamond plan");
+        (root.0, left.0, right.0, join.0)
+    })
+}
+
+#[gpui::test]
+fn diamond_plan_shows_blocked_then_ready_and_matches_engine_steps(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    agent(folder.path(), ANSWERS);
+    let served = open(folder.path());
+    let (root, left, right, join) = seed_diamond_plan(&served);
+
+    let before = LiveWorkspace::new(Rc::clone(&served));
+    let find = |ws: &LiveWorkspace, key: &str| {
+        ws.first_mates()[0]
+            .crew
+            .iter()
+            .find(|c| c.key == key)
+            .expect("crewmate")
+            .clone()
+    };
+    assert_eq!(find(&before, &root).state, CrewState::Queued);
+    assert_eq!(find(&before, &left).state, CrewState::Blocked);
+    assert_eq!(find(&before, &right).state, CrewState::Blocked);
+    assert_eq!(find(&before, &join).state, CrewState::Blocked);
+    assert_eq!(before.task_tags(&left), vec!["backend"]);
+    assert_eq!(before.task_tags(&right), vec!["ui"]);
+    assert_eq!(before.task_tags(&join), vec!["release"]);
+
+    let (shell, visual) = common::open_with(cx, Rc::new(before));
+    common::press(visual, "enter");
+    visual.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.show_stage(Stage::Board, window, cx);
+        });
+    });
+    visual.run_until_parked();
+    common::assert_seen(visual, &["Tag backend", "Tag ui", "Tag release"]);
+
+    visual.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.show_stage(Stage::Record(join.clone()), window, cx);
+        });
+    });
+    visual.run_until_parked();
+    let expected_deps = format!("Depends on: {left}, {right}");
+    common::assert_seen(
+        visual,
+        &[
+            &expected_deps,
+            "Tags: release",
+            "Build schema",
+            &format!("Wire API ({root})"),
+            &format!("Paint board ({root})"),
+            &format!("Ship release ({left}, {right})"),
+        ],
+    );
+    for invented in [
+        "Read the task",
+        "Make the plan",
+        "Change the code",
+        "Run checks",
+        "Review",
+        "Hand over",
+    ] {
+        assert!(!common::seen(visual, invented), "invented step {invented}");
+    }
+
+    let root_for_run = root.clone();
+    served.seed(move |home| {
+        desktop::queue_run(home, &root_for_run).expect("queue root");
+    });
+
+    let deadline = Instant::now() + Duration::from_secs(300);
+    let final_ws = loop {
+        served.settle();
+        let ws = LiveWorkspace::new(Rc::clone(&served));
+        ws.pump();
+        let ws = LiveWorkspace::new(Rc::clone(&served));
+        if [&root, &left, &right, &join]
+            .iter()
+            .all(|k| find(&ws, k).state == CrewState::Landed)
+        {
+            break ws;
+        }
+        assert!(Instant::now() < deadline, "{:?}", ws.first_mates()[0].crew);
+        std::thread::sleep(Duration::from_millis(20));
+    };
+
+    for key in [&root, &left, &right, &join] {
+        assert_eq!(find(&final_ws, key).state, CrewState::Landed);
+        let notes = fs::read_to_string(folder.path().join(format!("home/copies/{key}/notes.txt")))
+            .expect("notes written");
+        assert_eq!(
+            notes.lines().count(),
+            1,
+            "task {key} must release and run exactly once"
+        );
+    }
+}
+
+#[gpui::test]
+fn parallel_crewmates_editing_same_relative_path_show_distinct_copies(cx: &mut TestAppContext) {
+    use std::process::Command as ProcessCommand;
+
+    const WRITE_SHARED: &str = r#"
+read line
+pwd > shared.txt
+printf '{"type":"result","is_error":false,"session_id":"s1","result":"edited shared.txt"}\n'
+"#;
+
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let repo = folder.path().join("repo");
+    fs::create_dir_all(&repo).expect("repo dir");
+    let git = |args: &[&str]| {
+        let status = ProcessCommand::new("git")
+            .args(args)
+            .current_dir(&repo)
+            .status()
+            .expect("run git");
+        assert!(status.success(), "git {args:?} failed");
+    };
+    git(&["init", "-q"]);
+    git(&["config", "user.email", "test@orbist.dev"]);
+    git(&["config", "user.name", "Orbist Test"]);
+    fs::write(repo.join("shared.txt"), "base\n").expect("seed file");
+    git(&["add", "shared.txt"]);
+    git(&["commit", "-q", "-m", "init"]);
+
+    agent(folder.path(), WRITE_SHARED);
+    let served = open(folder.path());
+    let repo_for_seed = repo.clone();
+    let project_id = served.seed(move |home| {
+        let id = orbist_engine::work::register(
+            home,
+            &repo_for_seed,
+            std::slice::from_ref(&repo_for_seed),
+        )
+        .expect("register project");
+        orbist_engine::work::finish_setup(home, id).expect("finish setup");
+        orbist_engine::work::create_project(home, id, "parallel edits").expect("create project");
+        id.0
+    });
+    let mate_id = format!("project/{project_id}");
+
+    let ws = LiveWorkspace::new(Rc::clone(&served));
+    assert!(ws.ask(&mate_id, "first edit to shared.txt"));
+    assert!(ws.ask(&mate_id, "second edit to shared.txt"));
+
+    let deadline = Instant::now() + Duration::from_secs(300);
+    let settled_ws = loop {
+        served.settle();
+        let ws = LiveWorkspace::new(Rc::clone(&served));
+        ws.pump();
+        let ws = LiveWorkspace::new(Rc::clone(&served));
+        let mate = ws.first_mates().iter().find(|m| m.id == mate_id);
+        if let Some(mate) = mate
+            && mate.crew.len() == 2
+            && mate.crew.iter().all(|c| c.state == CrewState::Landed)
+        {
+            break ws;
+        }
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(20));
+    };
+
+    let mate = settled_ws
+        .first_mates()
+        .iter()
+        .find(|m| m.id == mate_id)
+        .expect("project mate");
+    let first_key = mate.crew[0].key.clone();
+    let second_key = mate.crew[1].key.clone();
+    let first_copy = mate.crew[0].copy_path.clone().expect("first copy path");
+    let second_copy = mate.crew[1].copy_path.clone().expect("second copy path");
+    assert_ne!(first_copy, second_copy, "copies must be distinct");
+
+    let first_content =
+        fs::read_to_string(Path::new(&first_copy).join("shared.txt")).expect("first shared.txt");
+    let second_content =
+        fs::read_to_string(Path::new(&second_copy).join("shared.txt")).expect("second shared.txt");
+    assert_ne!(
+        first_content.trim(),
+        second_content.trim(),
+        "each isolated copy must preserve its own edit"
+    );
+
+    let (shell, visual) = common::open_with(cx, Rc::new(settled_ws));
+    common::press(visual, "enter");
+    for (key, copy) in [(&first_key, &first_copy), (&second_key, &second_copy)] {
+        let mate_id = mate_id.clone();
+        let key = key.clone();
+        visual.update(|window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.activate(&mate_id, window, cx);
+                shell.show_stage(Stage::Record(key), window, cx);
+            });
+        });
+        visual.run_until_parked();
+        common::assert_seen(visual, &[&format!("Working copy: {copy}")]);
+    }
+}
+
 #[path = "live_run/delivery.rs"]
 mod delivery;
+
+#[test]
+fn always_reuses_only_the_reviewed_action_until_revoked() {
+    use orbist_desktop::sources::SecretSource;
+    let folder = tempfile::tempdir().expect("folder");
+    let state = folder.path().join("home");
+    fs::create_dir(&state).expect("home");
+    fs::write(
+        state.join("managed-policy.json"),
+        r#"{"agent/Bash":"Ask","agent/Delete":"Deny","mcp.launch":"Ask"}"#,
+    )
+    .expect("policy");
+    let asks = ASKS.replace("cargo publish", "cargo build");
+    let (_, tail) = asks
+        .split_once("echo '{\"type\":\"control_request\"")
+        .expect("request");
+    let (body, _) = tail
+        .split_once("echo '{\"type\":\"result\"")
+        .expect("result");
+    let request = format!("echo '{{\"type\":\"control_request\"{body}");
+    let repeated = format!(
+        "{}{}{}{}",
+        request,
+        request.replace("r1", "r2"),
+        request
+            .replace("r1", "r3")
+            .replace("cargo build", "cargo check"),
+        request.replace("r1", "r4")
+    );
+    agent(folder.path(), &asks.replace(&request, &repeated));
+    let home = open(folder.path());
+    assert_eq!(
+        home.permissions().managed,
+        Some(("managed-policy.json".into(), 3))
+    );
+    assert!(LiveWorkspace::new(Rc::clone(&home)).ask("global", "publish"));
+    let next = |previous: &str| {
+        pumped(&home, |workspace| {
+            workspace
+                .deck("global")
+                .into_iter()
+                .find(|card| card.chip == Chip::RequiredAction && card.id != previous)
+        })
+    };
+    let first = next("");
+    assert!(
+        first
+            .actions
+            .iter()
+            .any(|a| a.label == "Always for this project")
+    );
+    LiveWorkspace::new(Rc::clone(&home))
+        .decide(&first, "Always for this project", false)
+        .expect("approve");
+    let changed = next(&first.id);
+    assert_eq!(changed.lead, "Claude wants to run `cargo check`");
+    assert_eq!(
+        fs::read_to_string(folder.path().join("bin/answers"))
+            .expect("answers")
+            .matches("\"behavior\":\"allow\"")
+            .count(),
+        2
+    );
+    let grants = home.permissions().grants;
+    assert_eq!(grants.len(), 1);
+    home.revoke_always(&grants[0].id);
+    home.settle();
+    assert!(home.permissions().grants[0].ended);
+    LiveWorkspace::new(Rc::clone(&home))
+        .decide(&changed, "Deny", false)
+        .expect("deny");
+    let again = next(&changed.id);
+    assert_eq!(again.lead, first.lead);
+    LiveWorkspace::new(Rc::clone(&home))
+        .decide(&again, "Deny", false)
+        .expect("deny");
+    settled(&home);
+}
+
+#[test]
+fn unmanaged_settings_have_no_organization_row() {
+    use orbist_desktop::sources::SecretSource;
+    let folder = tempfile::tempdir().expect("folder");
+    assert!(open(folder.path()).permissions().managed.is_none());
+}
 
 #[test]
 fn only_active_overrides_the_native_model_for_an_ordinary_ask() {
@@ -737,4 +1112,49 @@ fn killed_writer_is_reconciled_without_a_second_write() {
             .iter()
             .any(|c| c.id == card.id)
     );
+}
+
+#[test]
+fn automation_pause_and_exact_approval_survive_reopening_the_home() {
+    use orbist_desktop::sources::AutomationSource;
+    let folder = tempfile::tempdir().expect("temporary home");
+    let home = open(folder.path());
+    home.create_rule();
+    home.settle();
+    home.edit_rule(0, "write the notes");
+    home.settle();
+    assert!(!home.approve(0, "different"));
+    let text = home.rules()[0].declared();
+    assert!(home.approve(0, &text));
+    home.settle();
+    home.pause_rule(0, true);
+    home.pause_all();
+    home.settle();
+    drop(home);
+    let home = open(folder.path());
+    assert!(home.all_paused());
+    home.resume_all();
+    home.settle();
+    assert!(home.rules()[0].paused);
+    home.pause_rule(0, false);
+    home.settle();
+    assert_eq!(home.rules()[0].state(), "On");
+    home.seed(|engine| {
+        let saved = desktop::rules(engine).expect("saved rules").remove(0);
+        desktop::save_rule_at(engine, &saved, Some(0)).expect("last observed tick");
+    });
+    drop(home);
+    let home = open(folder.path());
+    home.seed(|_| ());
+    home.settle();
+    assert_eq!(home.history(0).len(), 1);
+    drop(home);
+    let home = open(folder.path());
+    home.seed(|_| ());
+    home.settle();
+    assert_eq!(home.history(0).len(), 1);
+    assert_eq!(home.notes(0), "Scheduled by approved automation");
+    home.edit_rule(0, "new wording");
+    home.settle();
+    assert_eq!(home.rules()[0].state(), "Draft");
 }

@@ -1,4 +1,6 @@
-const VENDOR_DOMAINS: [&str; 7] = [
+const VENDOR_DOMAINS: [&str; 9] = [
+    "accounts.google.com",
+    "antigravity.google",
     "claude.ai",
     "claude.com",
     "anthropic.com",
@@ -41,7 +43,11 @@ pub fn vendor_url(text: &str) -> Option<String> {
                 .next()
                 .unwrap_or_default()
                 .to_ascii_lowercase();
-            !host.contains('@')
+            !rest
+                .split(['/', '?', '#'])
+                .next()
+                .unwrap_or_default()
+                .contains('@')
                 && VENDOR_DOMAINS.iter().any(|domain| {
                     host == *domain
                         || host

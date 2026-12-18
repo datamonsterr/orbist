@@ -28,7 +28,7 @@ pub use system::SystemPackages;
 pub use template::{
     BindingPolicy, LayerSource, LayerSpec, OverriddenLayer, PlatformSubstitution,
     ResolvedPermission, ResolvedPlan, ResolvedSetting, ResolvedTool, ToolSpec, device_layers,
-    resolve_template,
+    resolve_template, to_effective_settings,
 };
 pub use verify::{
     FsReadinessVerifier, PermissionExpectation, ReadinessFailure, ReadinessReport, ReadinessSpec,

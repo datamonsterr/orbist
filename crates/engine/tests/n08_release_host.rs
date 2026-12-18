@@ -7,8 +7,8 @@ mod release;
 use std::{fs, os::unix::fs::PermissionsExt, path::Path};
 
 use orbist_engine::execution::{
-    InstallStep, Installation, Phase, ReleaseChannel, ReleaseHost, UpdateHost, offer_release,
-    register_install, update_now, update_state,
+    FeedError, InstallStep, Installation, Phase, ReleaseChannel, ReleaseHost, UpdateHost,
+    offer_release, register_install, update_now, update_state,
 };
 use orbist_store::Store;
 use release::{Published, publish, script};
@@ -122,4 +122,151 @@ fn health_probe_accepts_a_tag_for_an_unprefixed_binary_version() {
     let mut host = ReleaseHost::new(&program, &release.key).unwrap();
     host.apply("v0.2.0", InstallStep::Health).unwrap();
     assert!(host.apply("v0.2.1", InstallStep::Health).is_err());
+}
+
+fn serve_feed(routes: Vec<(&'static str, &'static str, Vec<u8>)>) -> String {
+    use std::{
+        collections::BTreeMap,
+        io::{BufRead, BufReader, Write},
+        net::TcpListener,
+        thread,
+    };
+    let map: BTreeMap<String, (&'static str, Vec<u8>)> = routes
+        .into_iter()
+        .map(|(path, status, body)| (path.to_owned(), (status, body)))
+        .collect();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut request = String::new();
+            reader.read_line(&mut request).unwrap();
+            let mut header = String::new();
+            while reader.read_line(&mut header).unwrap() > 2 {
+                header.clear();
+            }
+            let path = request.split_whitespace().nth(1).unwrap_or_default();
+            let (status, body) = map
+                .get(path)
+                .cloned()
+                .unwrap_or(("404 Not Found", Vec::new()));
+            let head = format!(
+                "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            stream.write_all(head.as_bytes()).unwrap();
+            stream.write_all(&body).unwrap();
+        }
+    });
+    base
+}
+
+#[test]
+fn fetch_channel_reports_specific_errors_and_accepts_signed_v0_1_1_manifest() {
+    let directory = scratch();
+    let program = directory.path().join("orbist");
+    let mut host = ReleaseHost::for_updates(&program, None).unwrap();
+
+    let empty = serve_feed(vec![]);
+    let err = host
+        .fetch_channel(
+            ReleaseChannel::Stable,
+            Some(&format!("{empty}/update-manifest.json")),
+        )
+        .unwrap_err();
+    assert!(matches!(err, FeedError::NotFound { channel: "stable" }));
+    assert!(err.to_string().contains("404"));
+
+    let server_err = serve_feed(vec![(
+        "/update-manifest.json",
+        "500 Internal Server Error",
+        Vec::new(),
+    )]);
+    let err = host
+        .fetch_channel(
+            ReleaseChannel::Stable,
+            Some(&format!("{server_err}/update-manifest.json")),
+        )
+        .unwrap_err();
+    assert!(matches!(err, FeedError::Status(500)));
+
+    let bad_json = serve_feed(vec![("/update-manifest.json", "200 OK", b"{".to_vec())]);
+    let err = host
+        .fetch_channel(
+            ReleaseChannel::Stable,
+            Some(&format!("{bad_json}/update-manifest.json")),
+        )
+        .unwrap_err();
+    assert!(matches!(err, FeedError::Manifest(_)));
+
+    let manifest = serde_json::json!({
+        "schemaVersion": 1,
+        "version": "v0.1.1",
+        "channel": "stable",
+        "minSupportedVersion": "v0.0.0",
+        "releaseNotesUrl": "https://orbister.github.io/orbist/docs/whats-new/",
+        "artifacts": [],
+        "changes": []
+    })
+    .to_string()
+    .into_bytes();
+    let unsigned = serve_feed(vec![("/update-manifest.json", "200 OK", manifest.clone())]);
+    let release = publish(&script("0.1.1", 0), false, false);
+    let mut keyed = ReleaseHost::for_updates(&program, Some(&release.key)).unwrap();
+    let err = keyed
+        .fetch_channel(
+            ReleaseChannel::Stable,
+            Some(&format!("{unsigned}/update-manifest.json")),
+        )
+        .unwrap_err();
+    assert!(matches!(err, FeedError::MissingSignature(_)));
+
+    let forged = serve_feed(vec![
+        ("/update-manifest.json", "200 OK", manifest),
+        (
+            "/update-manifest.json.minisig",
+            "200 OK",
+            b"invalid".to_vec(),
+        ),
+    ]);
+    let err = keyed
+        .fetch_channel(
+            ReleaseChannel::Stable,
+            Some(&format!("{forged}/update-manifest.json")),
+        )
+        .unwrap_err();
+    assert!(matches!(err, FeedError::InvalidSignature));
+
+    let alg = minisign::KeyAlgorithm::Ed25519;
+    let signer = minisign::KeyPair::generate_unencrypted_keypair(alg).unwrap();
+    let v011 = serde_json::json!({
+        "schemaVersion": 1,
+        "version": "v0.1.1",
+        "channel": "stable",
+        "minSupportedVersion": "v0.0.0",
+        "releaseNotesUrl": "https://orbister.github.io/orbist/docs/whats-new/",
+        "artifacts": [],
+        "changes": []
+    })
+    .to_string()
+    .into_bytes();
+    let cursor = std::io::Cursor::new(&v011);
+    let sig = minisign::sign(None, &signer.sk, cursor, None, None)
+        .unwrap()
+        .into_string()
+        .into_bytes();
+    let signed_feed = serve_feed(vec![
+        ("/update-manifest.json", "200 OK", v011.clone()),
+        ("/update-manifest.json.minisig", "200 OK", sig),
+    ]);
+    let mut trusted = ReleaseHost::for_updates(&program, Some(&signer.pk.to_base64())).unwrap();
+    let fetched = trusted
+        .fetch_channel(
+            ReleaseChannel::Stable,
+            Some(&format!("{signed_feed}/update-manifest.json")),
+        )
+        .unwrap();
+    assert_eq!(fetched.as_bytes(), v011);
 }

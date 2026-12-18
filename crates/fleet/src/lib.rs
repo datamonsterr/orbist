@@ -21,7 +21,7 @@ pub use checkpoint::{
     CHECKPOINT_FORMAT, Captured, Checkpoint, CheckpointError, Package, RECOVERY_TARGET,
     TurnEvidence, Unsent, capture, hex, receive, received, restore, unsent,
 };
-pub use consensus::witness::CloudWitness;
+pub use consensus::witness::{CloudWitness, RemoteWitness};
 pub use consensus::{Fence, FenceReceipt, Takeover, Topology};
 pub use control::{ControlState, Controlled, WorkerVersion};
 pub use coordinator::enrollment;
@@ -36,7 +36,9 @@ pub use durable::{Durable, Replicated};
 pub use installs::{
     Applied, ApplyError, FileInstaller, Installer, applied_settings, apply_setting,
 };
-pub use jobs::{Cleanup, Identity, Job, Processes, cleanup_jobs, forget_job, register_job};
+pub use jobs::{
+    Cleanup, Identity, Job, Processes, cleanup_jobs, cleanup_matching, forget_job, register_job,
+};
 pub use movement::{HomeMove, MoveError, MoveStatus, MoveStep, Project, StartupPhase};
 pub use orbist_domain::tasks::AttemptId;
 pub use orders::{

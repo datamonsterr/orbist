@@ -89,9 +89,21 @@ class PhoneLookTest {
 /**
  * Part 4 of the plan to hand a whole set of pictures to a running task (the iPhone's `PhonePictureBudgetTests`): the
  * pickers offer the larger set when the home lists `message-picture-sets`, and four otherwise. A 2,048-pixel photo at
- * quality 0.85 runs about 1.2 MB, and one may reach the 5 MB each picture is allowed.
+ * quality 0.85 runs about 1.2 MB. Set budget cases also exercise legacy 5 MB pictures.
  */
 class PhonePictureBudgetTest {
+    @Test fun jpegLimitBeforeBase64() {
+        val image = java.awt.image.BufferedImage(2, 2, java.awt.image.BufferedImage.TYPE_INT_RGB)
+        val jpeg = java.io.ByteArrayOutputStream()
+        assertTrue(javax.imageio.ImageIO.write(image, "jpeg", jpeg))
+        // Pad after the JPEG end marker to hit the exact encoded byte boundaries.
+        for (size in listOf(4_194_303, 4_194_304, 4_194_305)) {
+            val data = jpeg.toByteArray().copyOf(size)
+            assertEquals(2, javax.imageio.ImageIO.read(data.inputStream()).width)
+            assertEquals(size <= 4_194_304, PhonePictureBudget.fitsJpeg(data.size))
+        }
+    }
+
     private val photo = 1_200_000
     private val largest = 5_000_000
 

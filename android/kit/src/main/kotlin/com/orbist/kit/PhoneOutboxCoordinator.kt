@@ -106,7 +106,7 @@ class PhoneOutboxCoordinator(
                 if (authority.supportsKeyedAsks &&
                     !updated.identityBlocked &&
                     !updated.lockedOrCorrupt &&
-                    updated.pending.any { it.status == OutboxEntryStatus.Queued }
+                    (updated.lost != null || updated.pending.any { it.status == OutboxEntryStatus.Queued })
                 ) {
                     drainOnce(session)
                 }
@@ -200,6 +200,33 @@ class PhoneOutboxCoordinator(
 
     suspend fun cachedRounds(scope: OutboxScope): List<CachedConversationRound> = outbox.cachedRounds(scope)
 
+    val computerReturned = MutableStateFlow(false)
+
+    suspend fun readDevices(session: PhoneSession) {
+        val pairing = session.orbistPairingId.value ?: return
+        val trust = try {
+            PhoneJson.format.decodeFromJsonElement(DeviceTrust.serializer(), session.read("inf:devices:trust"))
+        } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+        if (session.orbistPairingId.value == pairing && session.activeVerifiedSocket() != null) {
+            outbox.updateTrust(trust, pairing)
+            refreshState()
+        }
+    }
+
+    suspend fun revokeLost(id: String, notify: Boolean): Boolean {
+        if (!outbox.queueLoss(id, notify)) return false
+        refreshState()
+        scope.launch { drainBoundSessions() }
+        return true
+    }
+
+    suspend fun approveDevice(session: PhoneSession, row: TrustRow) {
+        val trust = state.value.trust ?: return
+        if (row !in trust.challenges || state.value.pairingId != session.orbistPairingId.value) return
+        session.manageDevice(row.device ?: return, row.id, java.util.UUID.randomUUID().toString(), trust.revision)
+        readDevices(session)
+    }
+
     private suspend fun drainBoundSessions() {
         for (session in boundSessions.keys.toList()) {
             if (currentVerifiedConnection(session) != null) {
@@ -212,6 +239,18 @@ class PhoneOutboxCoordinator(
         sendMutex.withLock {
             while (true) {
                 val conn = currentVerifiedConnection(session) ?: break
+                val loss = state.value.lost
+                if (loss != null) {
+                    if (conn.authority.pairingId != state.value.pairingId) break
+                    try {
+                        session.manageDevice(loss.device, null, loss.key, loss.revision)
+                    } catch (e: CancellationException) { throw e } catch (_: Exception) { break }
+                    if (session.activeVerifiedSocket() !== conn.socket || !outbox.deliveredLoss(loss.key)) break
+                    computerReturned.value = loss.notify
+                    refreshState()
+                    readDevices(session)
+                    continue
+                }
                 val begin = outbox.beginNextSend(conn.authority)
                 if (begin !is BeginSendResult.Ready) {
                     refreshState()

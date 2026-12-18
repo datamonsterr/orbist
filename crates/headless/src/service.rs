@@ -31,6 +31,7 @@ use crate::{
     view::{self, EARLIER_PRINCIPAL, PRINCIPAL},
 };
 
+mod browser;
 pub mod cloud;
 mod delivery;
 mod steering;
@@ -44,9 +45,12 @@ type QuotaResult = (
     Result<execution::HarnessSnapshot, String>,
 );
 
+mod webhook;
 pub(crate) enum Report {
+    Webhook(webhook::Delivery),
     Authorize(String, Sender<Result<(), orbist_protocol::Refusal>>),
     Session(String, String),
+    Observation(String, execution::limits::Observation),
     Ask(String, Ask, Sender<bool>),
     Done(
         String,
@@ -67,10 +71,22 @@ impl Report {
             Self::Authorize(task, _) | Self::Ask(task, ..) | Self::Done(task, ..) => {
                 home.check_caller(task)
             }
-            Self::Session(..) | Self::SignIn | Self::Quota(..) => Ok(()),
+            Self::Observation(..)
+            | Self::Webhook(_)
+            | Self::Session(..)
+            | Self::SignIn
+            | Self::Quota(..) => Ok(()),
             #[cfg(target_os = "linux")]
             Self::BeforeSleep(_) => Ok(()),
         }
+    }
+}
+
+fn authorize_launch(home: &mut Coordinator, task: &str) -> Result<(), Refusal> {
+    orbist_trace::skip!("Recheck current limits at the driver spawn boundary");
+    match desktop::machine::blocked(home, task) {
+        Ok(None) => authorize_spawn(home, task),
+        _ => Err(Refusal::Revoked),
     }
 }
 
@@ -80,6 +96,12 @@ struct Reporter {
 }
 
 impl Client for Reporter {
+    fn observer(&self) -> Box<dyn Fn(execution::limits::Observation) + Send> {
+        orbist_trace::skip!("Forward live driver telemetry to the coordinator");
+        let reports = self.reports.clone();
+        let task = self.task.clone();
+        Box::new(move |event| drop(reports.send(Report::Observation(task.clone(), event))))
+    }
     fn started(&self, session: &str) {
         drop(
             self.reports
@@ -101,7 +123,6 @@ const KEPT_KEYS: usize = 256;
 const CAPTURE_EVERY: Duration = Duration::from_secs(2);
 const SAMPLE_EVERY: Duration = Duration::from_secs(5);
 const SWEEP_EVERY: Duration = Duration::from_secs(60);
-const QUOTA_POLL_EVERY: Duration = Duration::from_secs(300);
 
 #[cfg(test)]
 thread_local! {
@@ -121,21 +142,25 @@ pub(crate) struct Service {
     batch: Batch,
     reports: mpsc::UnboundedSender<Report>,
     deferred: Vec<Report>,
+    last_tick: Option<u64>,
     delivery: delivery::Queue,
     waiting: HashMap<String, Vec<Waiter>>,
     deliveries: crate::system1::Deliveries,
     proxies: crate::proxy_service::Proxies,
+    stop_confirmation: Option<(String, u64, u64)>,
     stops: HashMap<String, Arc<AtomicBool>>,
     views: watch::Sender<LocalView>,
     door: Option<Door>,
     desktops: Option<Desktops>,
     captured: Instant,
     sampled: Instant,
+    probes: crate::integrations::Probes,
     swept: Instant,
     quota_polled: Option<Instant>,
     quota_refreshing: bool,
     recovery: view::Recovery,
     cloud: cloud::Runtime,
+    browsers: browser::Sessions,
     sign_ins: crate::account_sign_in::SignIns,
     forges: crate::account_sign_in::forge::Forges,
     developer: bool,
@@ -221,6 +246,10 @@ impl Service {
         batch: Batch,
         cloud: cloud::Runtime,
     ) -> Result<(Self, mpsc::UnboundedReceiver<Report>), ReplicaError> {
+        orbist_engine::execution::DeviceVault::new(&data)
+            .protect_output()
+            .map_err(|_| ReplicaError::Unconfirmed)?;
+        desktop::load_policy(home, &data)?;
         let term = home.authority_generation();
         let (reports, received) = mpsc::unbounded_channel();
         #[cfg(target_os = "linux")]
@@ -246,24 +275,28 @@ impl Service {
                 }
             });
         }
-        let setup = Setup {
-            data: &data,
-            programs: &programs,
-        };
-        let recovered = desktop::recover_runs(home, setup);
-        orbist_trace::event!("service.recovery", "success": recovered.is_ok());
-        if let Err(error) = recovered {
-            eprintln!("cannot recover the runs: {error}");
-        } else {
-            cloud.sample_health(home, 0);
-        }
-        if let Err(error) = adopt_selection(home) {
-            eprintln!("cannot carry the selected conversation over: {error}");
+        if term.is_some() {
+            let setup = Setup {
+                data: &data,
+                programs: &programs,
+            };
+            let recovered = desktop::recover_runs(home, setup);
+            orbist_trace::event!("service.recovery", "success": recovered.is_ok());
+            if let Err(error) = recovered {
+                eprintln!("cannot recover the runs: {error}");
+            } else {
+                cloud.sample_health(home, 0);
+            }
+            if let Err(error) = adopt_selection(home) {
+                eprintln!("cannot carry the selected conversation over: {error}");
+            }
         }
         let mut recovery = view::Recovery::default();
         let (views, _) = watch::channel(view::read_with(home, Some(&mut recovery), Some(&cloud))?);
         let sign_ins = crate::account_sign_in::SignIns::default();
+        webhook::listen(reports.downgrade());
         let service = Self {
+            last_tick: None,
             term,
             data,
             programs,
@@ -275,17 +308,20 @@ impl Service {
             waiting: HashMap::new(),
             deliveries: crate::system1::Deliveries::default(),
             proxies: crate::proxy_service::Proxies::default(),
+            stop_confirmation: None,
             stops: HashMap::new(),
             views,
             door: None,
             desktops: None,
             captured: Instant::now(),
             sampled: Instant::now(),
+            probes: crate::integrations::Probes::default(),
             swept: Instant::now(),
             quota_polled: None,
             quota_refreshing: false,
             recovery,
             cloud,
+            browsers: browser::Sessions::default(),
             sign_ins,
             forges: crate::account_sign_in::forge::Forges::default(),
             developer: developer_build(),
@@ -293,6 +329,72 @@ impl Service {
         };
         service.recheck_phone_diagnostics(home);
         Ok((service, received))
+    }
+
+    pub(crate) fn phone_devices(
+        &mut self,
+        home: &mut Coordinator,
+        phone: &phone::Phone,
+        channel: &str,
+        args: &[Value],
+    ) -> Result<Value, String> {
+        use orbist_protocol::cloud::{Change, DeviceApproval, Id};
+        orbist_trace::skip!(
+            "Caller checks live pairing and device management grant. Cloud dispatch persists receipts."
+        );
+        if !phone.approve_identity || !self.may_publish(home) {
+            return Err("Device management is disabled".into());
+        }
+        let view = self.cloud.read(home)?;
+        if channel == "inf:devices:trust" && args.is_empty() {
+            return Ok(
+                json!({"devices":view.devices.iter().map(|d|json!({"id":d.id.get().to_string(),"name":d.name})).collect::<Vec<_>>(),"challenges":view.challenges.iter().map(|c|json!({"id":c.id.get().to_string(),"device":c.device.get().to_string(),"name":c.target,"role":c.role})).collect::<Vec<_>>(),"revision":view.revision}),
+            );
+        }
+        let [arg] = args else {
+            return Err("invalid arguments".into());
+        };
+        let id = |field: &str| {
+            arg[field]
+                .as_str()
+                .and_then(|s| s.parse().ok())
+                .and_then(|n| Id::new(n).ok())
+                .ok_or("invalid device")
+        };
+        let device = id("device")?;
+        let key = arg["key"]
+            .as_str()
+            .filter(|s| !s.is_empty() && s.len() <= 64)
+            .ok_or("missing key")?;
+        let mut snapshot = view;
+        snapshot.revision = arg["revision"].as_u64().ok_or("missing revision")?;
+        let request = match channel {
+            "inf:devices:approve" => LocalRequest::ApproveDevice(Change::new(
+                &snapshot,
+                DeviceApproval {
+                    device,
+                    challenge: id("challenge")?,
+                },
+            )),
+            "inf:devices:revoke" => LocalRequest::RevokeDevice(Change::new(&snapshot, device)),
+            _ => return Err("unsupported".into()),
+        };
+        let scoped = format!(
+            "mobile/{}/{key}",
+            phone::pairing_id(&phone.pin, &phone.grant)
+        );
+        match self.cloud.handle(
+            home,
+            &request.keyed(scoped),
+            &self.data,
+            &cloud::Caller::owner(),
+        ) {
+            LocalReply::Done => {
+                self.refresh(home);
+                Ok(json!({"ok":true}))
+            }
+            _ => Err("refused".into()),
+        }
     }
 
     pub(crate) fn door(&self) -> Option<&Door> {
@@ -307,7 +409,31 @@ impl Service {
         self.desktops.is_some()
     }
 
-    pub(crate) fn open_door(&mut self, door: Door) {
+    pub(crate) fn network_mode(&self) -> orbist_cloud::NetworkMode {
+        orbist_trace::skip!("Pure read of the current NetworkMode");
+        self.cloud.network_gate.mode()
+    }
+
+    pub(crate) fn network_gate(&self) -> cloud::NetworkGate {
+        orbist_trace::skip!("Clones the shared watch handle for NetworkMode listeners");
+        self.cloud.network_gate.clone()
+    }
+
+    fn sync_network_door(&mut self) {
+        let allows = self.cloud.network_gate.allows_network();
+        if let Some(door) = &mut self.door {
+            door.sync_network(allows);
+        } else {
+            orbist_trace::skip!("Phone discovery door is not open on this service");
+        }
+    }
+
+    pub(crate) fn open_door(&mut self, mut door: Door) {
+        orbist_trace::event!(
+            "service.open_door",
+            "allows_network": self.cloud.network_gate.allows_network()
+        );
+        door.sync_network(self.cloud.network_gate.allows_network());
         self.door = Some(door);
     }
 
@@ -343,6 +469,16 @@ impl Service {
         home.may_publish(self.term)
     }
 
+    pub(crate) fn stale(home: &Coordinator) -> LocalReply {
+        orbist_trace::skip!("Formats a refusal for a stale authority without logging addresses");
+        let leader = home.redirect();
+        if leader.is_empty() {
+            refused(&Refusal::StaleGeneration)
+        } else {
+            refused(&orbist_fleet::SessionError::NotLeader { leader })
+        }
+    }
+
     fn publish_reply(
         &self,
         home: &Coordinator,
@@ -358,7 +494,7 @@ impl Service {
                 if self.may_publish(home) || (self.term.is_none() && read_only) {
                     answer
                 } else {
-                    refused(&Refusal::StaleGeneration)
+                    Self::stale(home)
                 },
             )
             .ok();
@@ -392,6 +528,14 @@ impl Service {
         }
         for report in std::mem::take(&mut self.deferred) {
             self.take(home, report);
+        }
+        self.poll_quota(home);
+        let now = now_millis();
+        if self.may_publish(home) && self.last_tick != Some(now / 60_000) {
+            self.last_tick = Some(now / 60_000);
+            if desktop::run_rules(home, now, &[]).is_err() {
+                orbist_trace::event!("rule.tick_failed");
+            }
         }
         let orders = desktop::prepare_runs(home, self.setup()).unwrap_or_else(|error| {
             orbist_trace::event!("service.prepare_error");
@@ -441,12 +585,18 @@ impl Service {
         }
         if self.swept.elapsed() >= SWEEP_EVERY {
             self.swept = Instant::now();
+            self.probes.start(home, &self.data);
             crate::system1::sweep(&self.data);
+            if orbist_net::system_socket().is_some() {
+                settings::probe_discovery(home);
+            }
         }
         if let Err(reason) = self.cloud.poll_inventory(home, &self.data) {
             orbist_trace::event!("inventory.paused");
             eprintln!("Inventory paused. {reason}");
         }
+        cloud::Runtime::sync_remote_health(home);
+        self.probes.finish(home);
         self.cloud.advance(home);
         self.cloud.auto_sync(home);
         self.sign_ins.settle(home);
@@ -459,16 +609,16 @@ impl Service {
         {
             orbist_trace::event!("delivery.storage_error");
         }
-        self.poll_quota(home);
+        self.sync_network_door();
         self.recheck_phone_diagnostics(home);
         self.refresh(home);
     }
 
     fn poll_quota(&mut self, home: &mut Coordinator) {
         if self.quota_refreshing
-            || self
-                .quota_polled
-                .is_some_and(|polled| polled.elapsed() < QUOTA_POLL_EVERY)
+            || self.quota_polled.is_some_and(|polled| {
+                polled.elapsed() < Duration::from_millis(execution::quota_ttl_ms() / 2)
+            })
         {
             return;
         }
@@ -520,6 +670,39 @@ impl Service {
         LocalReply::Done
     }
 
+    pub(crate) fn advance_home_moves(home: &mut Coordinator) {
+        orbist_trace::skip!(
+            "Periodic home move advancement; individual transitions trace in Coordinator"
+        );
+        let Ok(moves) = home.home_moves() else {
+            return;
+        };
+        let local_name = home.identity().device_name.clone();
+        let now = view::millis();
+        for mut moving in moves {
+            if moving.status != orbist_fleet::MoveStatus::Active {
+                continue;
+            }
+            if moving.target == local_name
+                && moving.step == orbist_fleet::MoveStep::Startup
+                && home.authority_generation().is_some()
+            {
+                if let Err(error) = home.finish_home_move(&mut moving) {
+                    orbist_trace::event!("fleet.home_move_finish_failed");
+                    eprintln!("cannot finish home move: {error}");
+                }
+            } else if moving.source == local_name && home.authority_generation().is_some() {
+                let Ok(projects) = desktop::fleet::home_move_projects(home) else {
+                    continue;
+                };
+                if let Err(error) = home.advance_home_move(&moving.id, &projects, now) {
+                    orbist_trace::event!("fleet.home_move_step_failed");
+                    eprintln!("home move interrupted: {error}");
+                }
+            }
+        }
+    }
+
     fn refresh(&mut self, home: &mut Coordinator) {
         match self.read(home) {
             Ok(latest) => {
@@ -569,6 +752,23 @@ impl Service {
         }
     }
 
+    fn take_quota(&mut self, home: &mut Coordinator, started: Instant, results: Vec<QuotaResult>) {
+        orbist_trace::skip!("Applies a finished quota poll recorded by its own events");
+        self.quota_refreshing = false;
+        if self.quota_polled == Some(started) {
+            let connected = quota_targets(home);
+            let current = results
+                .into_iter()
+                .filter(|(harness, id, _)| {
+                    connected
+                        .iter()
+                        .any(|(known, name)| known == harness && id == name)
+                })
+                .collect();
+            apply_quota_results(home, current, view::millis());
+        }
+    }
+
     fn defer_fenced_report(&mut self, report: Report) {
         orbist_trace::event!("service.report_fenced");
         match report {
@@ -578,6 +778,7 @@ impl Service {
             Report::Ask(_, _, answer) => {
                 answer.send(false).ok();
             }
+            Report::Webhook(_) => {}
             pending => self.deferred.push(pending),
         }
     }
@@ -593,8 +794,9 @@ impl Service {
             return;
         }
         let recorded = match report {
-            Report::Authorize(_, answer) => {
-                answer.send(authority).ok();
+            Report::Authorize(task, answer) => {
+                let result = authority.and_then(|()| authorize_launch(home, &task));
+                answer.send(result).ok();
                 return;
             }
             #[cfg(target_os = "linux")]
@@ -604,23 +806,16 @@ impl Service {
                 ready.send(()).ok();
                 return;
             }
+            Report::Webhook(delivery) => {
+                delivery.settle(home);
+                return;
+            }
             Report::SignIn => return,
             Report::Quota(started, results) => {
-                self.quota_refreshing = false;
-                if self.quota_polled == Some(started) {
-                    let connected = quota_targets(home);
-                    let current = results
-                        .into_iter()
-                        .filter(|(harness, id, _)| {
-                            connected
-                                .iter()
-                                .any(|(known, name)| known == harness && id == name)
-                        })
-                        .collect();
-                    apply_quota_results(home, current, view::millis());
-                }
+                self.take_quota(home, started, results);
                 Ok(())
             }
+            Report::Observation(task, event) => desktop::observation(home, &task, &event),
             Report::Session(task, session) => {
                 self.recovery.invalidate_active();
                 desktop::note_session(home, &task, &session)
@@ -687,6 +882,54 @@ impl Service {
         self.handle_as(home, request, reply, &cloud::Caller::owner());
     }
 
+    fn handle_cloud(
+        &mut self,
+        home: &mut Coordinator,
+        request: &LocalRequest,
+        caller: &cloud::Caller,
+    ) -> LocalReply {
+        orbist_trace::skip!("Cloud requests are traced by the cloud runtime that answers them");
+        self.batch.begin();
+        let mut answered = self.cloud.handle(home, request, &self.data, caller);
+        let writes = self.batch.take();
+        if !matches!(answered, LocalReply::Refused { .. })
+            && !writes.is_empty()
+            && home.commit_with(None, &writes).is_err()
+        {
+            answered = refused(&"Cannot save cloud settings. Retry this operation");
+        }
+        if !matches!(answered, LocalReply::Refused { .. })
+            && matches!(request, LocalRequest::Keyed { .. })
+        {
+            self.sync_network_door();
+            self.refresh(home);
+        }
+        answered
+    }
+
+    fn standby_reply(
+        &self,
+        home: &mut Coordinator,
+        request: &LocalRequest,
+        caller: &cloud::Caller,
+    ) -> Option<LocalReply> {
+        orbist_trace::skip!("Takeover is recorded by the coordinator");
+        if self.term.is_none() && caller.origin() == "local" {
+            let inner = match request {
+                LocalRequest::Keyed { request, .. } => request.as_ref(),
+                request => request,
+            };
+            if let LocalRequest::ManualTakeover { confirmed } = inner {
+                return Some(done(home.manual_takeover(*confirmed).map(drop)));
+            }
+        }
+        let read_only = matches!(
+            request,
+            LocalRequest::View | LocalRequest::Watch | LocalRequest::Records { .. }
+        );
+        (!(self.may_publish(home) || self.term.is_none() && read_only)).then(|| Self::stale(home))
+    }
+
     pub(crate) fn handle_as(
         &mut self,
         home: &mut Coordinator,
@@ -695,12 +938,8 @@ impl Service {
         caller: &cloud::Caller,
     ) {
         orbist_trace::skip!("Per-request dispatch on the service hot path");
-        let read_only = matches!(
-            request,
-            LocalRequest::View | LocalRequest::Watch | LocalRequest::Records { .. }
-        );
-        if !(self.may_publish(home) || self.term.is_none() && read_only) {
-            reply.send(refused(&Refusal::StaleGeneration)).ok();
+        if let Some(answer) = self.standby_reply(home, &request, caller) {
+            reply.send(answer).ok();
             return;
         }
         if steering::is_steer(&request) && !crate::remote::can_steer(home, caller) {
@@ -716,30 +955,38 @@ impl Service {
         if request.is_cloud()
             || matches!(&request,LocalRequest::Keyed{request,..} if request.is_cloud())
         {
-            self.batch.begin();
-            let mut answered = self.cloud.handle(home, &request, &self.data, caller);
-            let writes = self.batch.take();
-            if !matches!(answered, LocalReply::Refused { .. })
-                && !writes.is_empty()
-                && home.commit_with(None, &writes).is_err()
-            {
-                answered = refused(&"Cannot save cloud settings. Retry this operation");
-            }
-            if !matches!(answered, LocalReply::Refused { .. })
-                && matches!(&request, LocalRequest::Keyed { .. })
-            {
-                self.refresh(home);
-            }
+            let answered = self.handle_cloud(home, &request, caller);
             self.publish_reply(home, reply, answered);
             return;
         }
         let answered = match request {
+            LocalRequest::StartAccountSignIn { provider, device } => {
+                self.start_account_login(home, &provider, device, &caller.name)
+            }
+            LocalRequest::Browser { task, action } => {
+                if self
+                    .views
+                    .borrow()
+                    .mates
+                    .iter()
+                    .any(|mate| mate.crew.iter().any(|crew| crew.task == task))
+                {
+                    self.browsers.handle(home, &self.data, task, action)
+                } else {
+                    refused(&"Unknown browser task")
+                }
+            }
             LocalRequest::SteerRun { .. } => refused(&"Steering needs a delivery key"),
             LocalRequest::System1Hook { event } if event.harness == "mcp" => self
                 .proxies
                 .handle(home, &self.actions, &self.data, &event)
                 .unwrap_or_else(|| refused(&"MCP launch unavailable")),
-            LocalRequest::System1Hook { event } => self.deliveries.hook(home, &self.data, &event),
+            LocalRequest::System1Hook { event } => self.deliveries.hook_with(
+                home,
+                &self.data,
+                &event,
+                self.cloud.network_gate.allows_network(),
+            ),
             LocalRequest::RequerySystem1 {
                 handle,
                 offset,
@@ -835,7 +1082,9 @@ impl Service {
         if matches!(
             request,
             LocalRequest::Keyed { .. }
+                | LocalRequest::Browser { .. }
                 | LocalRequest::StoreCredential { .. }
+                | LocalRequest::PiKey { .. }
                 | LocalRequest::CustomEndpoint { .. }
                 | LocalRequest::CheckSecret { .. }
                 | LocalRequest::DecideDesktop { .. }
@@ -964,6 +1213,38 @@ impl Service {
         (reply, changes)
     }
 
+    fn start_account_login(
+        &mut self,
+        home: &mut Coordinator,
+        provider: &str,
+        device: bool,
+        owner: &str,
+    ) -> LocalReply {
+        orbist_trace::skip!("SignIns records the start without caller identity or credentials");
+        if !self.cloud.network_gate.allows_network() {
+            orbist_trace::event!(
+                "network.blocked",
+                "surface": "sign_in",
+                "mode": "offline"
+            );
+            return refused(&"Network access is disabled in offline mode");
+        }
+        let wake = self.sign_in_wake();
+        self.sign_ins
+            .start(
+                home,
+                &self.data,
+                &self.programs,
+                provider,
+                (device, owner),
+                wake,
+            )
+            .map_or_else(
+                |error| refused(&error),
+                |session| LocalReply::Output(json!({ "session": session })),
+            )
+    }
+
     fn sign_in_wake(&self) -> crate::account_sign_in::Wake {
         orbist_trace::skip!("The service records sign-in results when handling reports");
         let reports = self.reports.clone();
@@ -992,8 +1273,16 @@ impl Service {
                 card,
                 update,
                 answer,
-            } => done(desktop::record_decision(home, &card, &update, &answer)),
-            LocalRequest::Approve { approval, allow } => self.approve(home, &approval, allow),
+            } => decide_card(home, &card, &update, &answer),
+            LocalRequest::Approve {
+                approval,
+                allow,
+                lifetime,
+            } => self.approve(home, &approval, allow, lifetime),
+            LocalRequest::ReadPermissions => desktop::permissions(home)
+                .and_then(|view| Ok(serde_json::to_value(view)?))
+                .map_or_else(|e| refused(&e), LocalReply::Output),
+            LocalRequest::RevokeAlways { id } => done(desktop::revoke_grant(home, &id)),
             LocalRequest::RestoreCheckpoint { task, at } => done(desktop::restore_checkpoint(
                 home, &self.data, &task, at, false,
             )),
@@ -1006,6 +1295,14 @@ impl Service {
                 &task,
                 &effect,
             )),
+            LocalRequest::ApproveAlways { approval } => self.approve(
+                home,
+                &approval,
+                true,
+                orbist_protocol::local::ApprovalLifetime::AlwaysV1,
+            ),
+            LocalRequest::PinNote { note } => done(desktop::pin_note(home, &note)),
+            LocalRequest::UnpinNote { id } => done(desktop::unpin_note(home, &id)),
             LocalRequest::Retry { task } => retry(home, &task),
             LocalRequest::Stop { task } => self.stop(home, &task),
             LocalRequest::Steer { task, message } => steer(home, &task, &message),
@@ -1038,7 +1335,7 @@ impl Service {
             },
             LocalRequest::ForgetDesktop { fingerprint } => match &self.desktops {
                 Some(desktops) => done(desktops.forget(home, &fingerprint)),
-                None => refused(&"no other computer is allowed"),
+                None => done(crate::remote::forget_saved(home, &fingerprint)),
             },
             LocalRequest::InvitePhone => match &self.door {
                 Some(door) => phone::invite(home, door).map_or_else(
@@ -1056,26 +1353,14 @@ impl Service {
             }
             LocalRequest::RefreshQuota => self.refresh_quota(home),
             LocalRequest::StartAccountSignIn { provider, device } => {
-                let wake = self.sign_in_wake();
-                self.sign_ins
-                    .start(home, &self.data, &self.programs, &provider, device, wake)
-                    .map_or_else(
-                        |error| refused(&error),
-                        |session| LocalReply::Output(json!({ "session": session })),
-                    )
+                self.start_account_login(home, &provider, device, "owner")
             }
             LocalRequest::AccountSignInCode { session, code } => {
                 done(self.sign_ins.code(&session, &code))
             }
             LocalRequest::CancelAccountSignIn { session } => done(self.sign_ins.cancel(&session)),
             LocalRequest::StartForgeSignIn { forge, existing } => {
-                let wake = self.sign_in_wake();
-                self.forges
-                    .start(home, &self.data, &self.programs, &forge, existing, wake)
-                    .map_or_else(
-                        |error| refused(&error),
-                        |session| LocalReply::Output(json!({ "session": session })),
-                    )
+                self.start_forge_sign_in(home, &forge, existing)
             }
             LocalRequest::CancelForgeSignIn { session } => done(self.forges.cancel(&session)),
             LocalRequest::Deliver {
@@ -1097,6 +1382,31 @@ impl Service {
                 |view| LocalReply::View(Box::new(view)),
             ),
             request => settings::answer(home, &self.data, request),
+        }
+    }
+
+    fn start_forge_sign_in(
+        &mut self,
+        home: &mut Coordinator,
+        forge: &str,
+        existing: bool,
+    ) -> LocalReply {
+        if self.cloud.network_gate.allows_network() {
+            orbist_trace::skip!("Forge sign-in start is permitted under current NetworkMode");
+            let wake = self.sign_in_wake();
+            self.forges
+                .start(home, &self.data, &self.programs, forge, existing, wake)
+                .map_or_else(
+                    |error| refused(&error),
+                    |session| LocalReply::Output(json!({ "session": session })),
+                )
+        } else {
+            orbist_trace::event!(
+                "network.blocked",
+                "surface": "sign_in",
+                "mode": "offline"
+            );
+            refused(&"Network access is disabled in offline mode")
         }
     }
 
@@ -1165,15 +1475,48 @@ impl Service {
         }
     }
 
+    fn confirm_stop(&mut self, task: &str, started: u64, at: u64) -> bool {
+        orbist_trace::skip!(
+            "The enclosing stop request records the task, never the checkpoint path"
+        );
+        let evidence = (task.to_owned(), started, at);
+        if self.stop_confirmation.as_ref() == Some(&evidence) {
+            self.stop_confirmation = None;
+            true
+        } else {
+            self.stop_confirmation = Some(evidence);
+            false
+        }
+    }
+
     fn stop(&mut self, home: &mut Coordinator, task: &str) -> LocalReply {
-        let held = desktop::runs(home).map(|runs| {
-            runs.into_iter()
-                .find(|run| run.task == task)
-                .map(|run| run.state)
-        });
-        orbist_trace::event!("run.stop_requested", "task": task, "state": held.as_ref().ok());
-        match held {
-            Ok(Some(RunState::Working)) => match self.stops.get(task) {
+        let runs = match desktop::runs(home) {
+            Ok(runs) => runs,
+            Err(error) => return refused(&error),
+        };
+        let Some(run) = runs.iter().find(|r| r.task == task) else {
+            return refused(&"nothing is running");
+        };
+        orbist_trace::event!("run.stop_requested","task":task,"state":run.state);
+        if matches!(
+            run.state,
+            RunState::Waiting | RunState::WaitingOnUser | RunState::Working
+        ) {
+            let checkpoint = match desktop::checkpoint_result(home, run) {
+                Ok(summary) => summary,
+                Err(error) => return refused(&error),
+            };
+            if let Some(at) = checkpoint
+                && !self.confirm_stop(task, run.started, at)
+            {
+                return refused(&format!(
+                    "Stop {task} again to confirm discarding work from checkpoint {at} in {}",
+                    run.directory.display()
+                ));
+            }
+        }
+        match run.state {
+            RunState::Working => match self.stops.get(task) {
                 Some(stop) => {
                     if let Err(error) = execution::request_stop(&mut desktop::Journal(home), task) {
                         return refused(&error);
@@ -1184,18 +1527,23 @@ impl Service {
                 }
                 None => refused(&"nothing is running"),
             },
-            Ok(Some(RunState::Waiting | RunState::WaitingOnUser)) => done(desktop::settle_run(
+            RunState::Waiting | RunState::WaitingOnUser => done(desktop::settle_run(
                 home,
                 self.setup(),
                 task,
                 Err(STOPPED.to_owned().into()),
             )),
-            Ok(_) => refused(&"nothing is running"),
-            Err(error) => refused(&error),
+            _ => refused(&"nothing is running"),
         }
     }
 
-    fn approve(&mut self, home: &mut Coordinator, id: &str, allow: bool) -> LocalReply {
+    fn approve(
+        &mut self,
+        home: &mut Coordinator,
+        id: &str,
+        allow: bool,
+        lifetime: orbist_protocol::local::ApprovalLifetime,
+    ) -> LocalReply {
         orbist_trace::event!("approval.local_decision", "approval_id": id, "allow": allow);
         let found = desktop::pending_approvals(home)
             .map(|pending| pending.into_iter().find(|approval| approval.id == id));
@@ -1209,17 +1557,36 @@ impl Service {
             Err(Refusal::Revoked) => false,
             Err(error) => return refused(&error),
         };
+        if allow
+            && lifetime == orbist_protocol::local::ApprovalLifetime::AlwaysV1
+            && !approval.current(home)
+        {
+            return refused(&"Command revision or scope changed. Review the new request.");
+        }
         match self.waiting.remove(id) {
-            Some(waiters) => done(desktop::decide_approval(home, &approval, allow).map(
-                |allowed| {
+            Some(waiters) => done(
+                desktop::decide(home, &approval, allow, lifetime, false).map(|allowed| {
                     for waiter in waiters {
                         waiter(allowed && self.may_publish(home));
                     }
-                },
-            )),
-            None => done(desktop::decide_waiting(home, &approval, allow).map(drop)),
+                }),
+            ),
+            None => done(desktop::decide(home, &approval, allow, lifetime, true).map(drop)),
         }
     }
+}
+
+fn authorize_spawn(home: &mut Coordinator, task: &str) -> Result<(), Refusal> {
+    orbist_trace::skip!("Recheck project scope just before launch without exposing the login");
+    let run = desktop::runs(home)
+        .map_err(|_| Refusal::Revoked)?
+        .into_iter()
+        .find(|r| r.task == task)
+        .ok_or(Refusal::Revoked)?;
+    execution::in_scope(&desktop::Journal(home), &run.account, task)
+        .unwrap_or(false)
+        .then_some(())
+        .ok_or(Refusal::Revoked)
 }
 
 fn adopt_selection(home: &mut Coordinator) -> Result<(), String> {
@@ -1253,11 +1620,33 @@ fn submit(home: &mut Coordinator, command: &Command) -> LocalReply {
     queued.map_or_else(|error| refused(&error), |()| LocalReply::Accepted { task })
 }
 
+fn decide_card(home: &mut Coordinator, card: &str, update: &str, answer: &str) -> LocalReply {
+    orbist_trace::skip!("Carries the user's card answer, which must stay out of the trace");
+    if let Some((project, setting)) = card
+        .strip_prefix("drift/")
+        .and_then(|rest| rest.split_once('/'))
+        && let Ok(id) = project.parse::<u64>()
+    {
+        work::clear_drift(home, orbist_domain::projects::ProjectId(id), setting).ok();
+    }
+    done(desktop::record_decision(home, card, update, answer))
+}
+
 fn steer(home: &mut Coordinator, task: &str, message: &str) -> LocalReply {
+    orbist_trace::event!("service.steer", "task": task);
     let captain = home.identity().clone();
-    let task = TaskId(task.to_owned());
-    match work::generation(home, &task) {
-        Ok(generation) => done(work::steer(home, &captain, &task, generation, message)),
+    let task_id = TaskId(task.to_owned());
+    match work::generation(home, &task_id) {
+        Ok(generation) => {
+            let res = work::steer(home, &captain, &task_id, generation, message);
+            if res.is_ok()
+                && let Ok(Some(found)) = desktop::task_of(home, task)
+                && let orbist_domain::projects::NavigationTarget::Project(project) = found.target
+            {
+                work::note_correction(home, project, message, task).ok();
+            }
+            done(res)
+        }
         Err(error) => refused(&error),
     }
 }
@@ -1306,6 +1695,33 @@ fn quota_targets(home: &mut Coordinator) -> Vec<(execution::Harness, String)> {
     targets
 }
 
+fn sync_window(
+    home: &mut Coordinator,
+    harness: execution::Harness,
+    account: &str,
+    now: u64,
+) -> Result<(), ReplicaError> {
+    orbist_trace::skip!("Pool mirror of the accepted quota reading");
+    let mut journal = desktop::Journal(home);
+    let reading = execution::standing(&journal, account, now)?;
+    if let execution::Allowance::Fresh(left) = reading.allowance {
+        let provider = format!("{harness:?}").to_lowercase();
+        execution::record_window(
+            &mut journal,
+            account,
+            &provider,
+            execution::Window {
+                name: "provider".into(),
+                observed_at: reading.read_at,
+                remaining: u32::try_from(left).unwrap_or(u32::MAX),
+                resets_at: reading.resets_at.map_or(u64::MAX, |ms| ms.div_ceil(1000)),
+            },
+            now / 1000,
+        )?;
+    }
+    Ok(())
+}
+
 fn apply_quota_results(home: &mut Coordinator, results: Vec<QuotaResult>, now: u64) {
     orbist_trace::skip!("apply_reading and refresh_models record each account transition");
     for (harness, account, outcome) in results {
@@ -1318,6 +1734,8 @@ fn apply_quota_results(home: &mut Coordinator, results: Vec<QuotaResult>, now: u
                     now,
                 ) {
                     eprintln!("cannot record quota reading: {error}");
+                } else if let Err(error) = sync_window(home, harness, &account, now) {
+                    eprintln!("cannot record quota window: {error}");
                 }
                 if !snapshot.models.is_empty()
                     && let Err(error) = execution::refresh_models(
@@ -1391,6 +1809,15 @@ pub(crate) mod tests {
         (home, service)
     }
 
+    #[test]
+    fn stop_must_confirm_same_checkpoint() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_home, mut service) = open(dir.path());
+        assert!(!service.confirm_stop("t1", 1, 10));
+        assert!(!service.confirm_stop("t1", 1, 20));
+        assert!(service.confirm_stop("t1", 1, 20));
+        assert!(!service.confirm_stop("t1", 1, 20));
+    }
     fn keyed(key: &str, request: LocalRequest) -> LocalRequest {
         LocalRequest::Keyed {
             key: key.to_owned(),
@@ -1498,6 +1925,7 @@ pub(crate) mod tests {
             system: orbist_protocol::PhoneSystem::Android,
             node: None,
             push: None,
+            approve_identity: false,
         };
         home.commit_with(
             None,
@@ -1588,6 +2016,105 @@ pub(crate) mod tests {
             &phone,
         );
         assert!(matches!(changed, LocalReply::Refused { .. }));
+    }
+
+    #[test]
+    fn media_provider_roundtrip_records_usage_and_refuses_after_withdrawal() {
+        use std::io::{BufRead, BufReader, Read, Write};
+        use std::net::TcpListener;
+
+        let folder = tempfile::tempdir().unwrap();
+        let (mut home, mut service) = open(folder.path());
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let secret = "sk-headless-media-9";
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new((&mut stream).take(4096));
+            let mut headers = String::new();
+            while !headers.ends_with("\r\n\r\n") {
+                assert!(reader.read_line(&mut headers).unwrap() > 0);
+            }
+            assert!(headers.contains(&format!("Bearer {secret}")));
+            let length = headers
+                .lines()
+                .filter_map(|line| line.split_once(':'))
+                .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
+                .expect("media request content length")
+                .1
+                .trim()
+                .parse::<usize>()
+                .unwrap();
+            assert!(length <= 4096);
+            let mut payload = vec![0; length];
+            reader.read_exact(&mut payload).unwrap();
+            let request: Value = serde_json::from_slice(&payload).unwrap();
+            assert_eq!(request["effect"], "search-effect-1");
+            assert_eq!(request["prompt"], "orbist");
+            let body = format!("{{\"answer\":\"found {secret}\"}}");
+            let reply = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(reply.as_bytes()).unwrap();
+        });
+
+        assert_eq!(
+            call(
+                &mut home,
+                &mut service,
+                LocalRequest::ConfigureMediaProvider {
+                    kind: orbist_protocol::MediaKind::Search,
+                    name: "brave".into(),
+                    model: String::new(),
+                    endpoint: format!("http://{address}/search"),
+                    api_key: Some(secret.into()),
+                },
+            ),
+            LocalReply::Done
+        );
+
+        let reply = call(
+            &mut home,
+            &mut service,
+            LocalRequest::InvokeMediaProvider {
+                kind: orbist_protocol::MediaKind::Search,
+                effect: "search-effect-1".into(),
+                prompt: "orbist".into(),
+            },
+        );
+        let LocalReply::Output(value) = reply else {
+            panic!("expected Output, got {reply:?}");
+        };
+        let output = value["output"].as_str().unwrap();
+        assert!(!output.contains(secret), "{output}");
+        assert!(output.contains("[masked]"), "{output}");
+        server.join().unwrap();
+
+        let spends = desktop::spends(&home).unwrap();
+        assert!(spends.iter().any(|spend| spend.account == "brave"));
+
+        assert_eq!(
+            call(
+                &mut home,
+                &mut service,
+                LocalRequest::WithdrawMediaProvider {
+                    kind: orbist_protocol::MediaKind::Search,
+                },
+            ),
+            LocalReply::Done
+        );
+        let refused = call(
+            &mut home,
+            &mut service,
+            LocalRequest::InvokeMediaProvider {
+                kind: orbist_protocol::MediaKind::Search,
+                effect: "search-effect-2".into(),
+                prompt: "orbist".into(),
+            },
+        );
+        assert!(matches!(refused, LocalReply::Refused { .. }));
+        assert!(!format!("{refused:?}").contains(secret));
     }
 
     #[test]
@@ -1762,11 +2289,25 @@ done
             call(&mut home, &mut service, LocalRequest::RefreshQuota),
             LocalReply::Done
         );
+        assert_stale_hold(&mut home, first.read_at);
+    }
+
+    #[cfg(unix)]
+    fn assert_stale_hold(home: &mut Coordinator, read_at: Option<u64>) {
         let second =
-            execution::standing(&desktop::Journal(&mut home), "codex-1", view::millis()).unwrap();
+            execution::standing(&desktop::Journal(home), "codex-1", view::millis()).unwrap();
         assert_eq!(second.allowance, execution::Allowance::Stale(60));
         assert!(second.failed);
-        assert_eq!(second.read_at, first.read_at);
+        assert!(
+            !execution::available(
+                &desktop::Journal(home),
+                "codex-1",
+                "codex",
+                view::millis() / 1000
+            )
+            .unwrap()
+        );
+        assert_eq!(second.read_at, read_at);
     }
 
     #[test]

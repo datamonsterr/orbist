@@ -10,6 +10,38 @@ use orbist_protocol::{
 };
 use serde_json::{Value, json};
 
+pub(super) const SERVED: &[&str] = &[
+    "inf:app:first-run",
+    "inf:automation:list",
+    "inf:automation:pause-all",
+    "inf:cards:act",
+    "inf:cards:list",
+    "inf:cards:reply",
+    "inf:cards:seen",
+    "inf:cards:seen-update",
+    "inf:cards:thread",
+    "inf:computers:presence",
+    "inf:conversation:last-turn",
+    "inf:conversation:state",
+    "inf:conversation:thread",
+    "inf:converse",
+    "inf:devices:approve",
+    "inf:devices:push",
+    "inf:devices:revoke",
+    "inf:devices:trust",
+    "inf:feed:recent",
+    "inf:integrations:check",
+    "inf:integrations:list",
+    "inf:task:interrupt",
+    "inf:task:run",
+    "inf:task:steer",
+    "inf:tasks:board",
+    "inf:tasks:crewmate",
+    "inf:tasks:crewmate:live",
+    "inf:tasks:detail",
+    "inf:tasks:search",
+];
+
 fn project_key(id: &str) -> String {
     orbist_trace::skip!("Pure project key formatter");
     if id == "global" {
@@ -135,7 +167,7 @@ fn task_with_meta(
 ) -> Value {
     orbist_trace::skip!("Pure JSON projection of a phone task");
     let status = match row.status {
-        CrewStatus::Queued => "open",
+        CrewStatus::Queued | CrewStatus::Blocked => "open",
         CrewStatus::Working | CrewStatus::Asking | CrewStatus::Failed => "active",
         CrewStatus::Landed => "done",
     };
@@ -153,7 +185,7 @@ fn task_with_meta(
         obj.insert("startedAt".into(), json!(started));
     }
     let activity = match row.status {
-        CrewStatus::Queued => None,
+        CrewStatus::Queued | CrewStatus::Blocked => None,
         CrewStatus::Working => Some("running"),
         CrewStatus::Asking | CrewStatus::Landed => Some("idle"),
         CrewStatus::Failed => Some("interrupted"),
@@ -172,8 +204,8 @@ fn task_with_meta(
     obj.insert(
         "flags".into(),
         json!({
-            "blocked": row.status == CrewStatus::Asking,
-            "held": false,
+            "blocked": matches!(row.status, CrewStatus::Asking | CrewStatus::Blocked),
+            "held": row.status == CrewStatus::Blocked,
             "needsYou": row.status == CrewStatus::Asking,
             "ready": retry
         }),
@@ -227,6 +259,7 @@ fn card(row: &CardView) -> Value {
         CardKind::Attention => "Attention",
         CardKind::Consent => "Consent",
         CardKind::WhatsNew => "What’s New",
+        CardKind::Drift => "Drift",
         CardKind::Unknown => "Note",
     };
     json!({"id":card_id(row),"taskId":row.task,"author":"firstmate","title":title,"body":format!("<p>{body}</p>"),"createdAt":0,"actions":[]})
@@ -548,6 +581,57 @@ fn read(
     orbist_trace::skip!("Read-only phone channel dispatch");
     let first = args.first().unwrap_or(&Value::Null);
     Ok(Some(match channel {
+        "inf:automation:list" if args.is_empty() => {
+            let paused = orbist_engine::work::all_paused(home).map_err(|e| e.to_string())?;
+            let mut rows = Vec::new();
+            for rule in desktop::rules(home).map_err(|e| e.to_string())? {
+                let held = home
+                    .lookup(
+                        orbist_store::Scope::Engine,
+                        &format!("desktop/rule-paused/{}", rule.id),
+                    )
+                    .map_err(|e| e.to_string())?
+                    .is_some_and(|r| r.value == true);
+                let state = if rule.approved.is_none() {
+                    "draft"
+                } else if paused || held {
+                    "paused"
+                } else {
+                    "enabled"
+                };
+                rows.push(json!({"id":rule.id.to_string(),"name":rule.name,"when":rule.when,"state":state,"spec":{"kind":"every","minutes":rule.minutes},"nextFire":null}));
+            }
+            json!({"rules":rows,"paused":paused})
+        }
+        "inf:integrations:list" | "inf:integrations:check" => {
+            let rows = desktop::integrations(home).map_err(|e| e.to_string())?;
+            if channel == "inf:integrations:check"
+                && (args.len() != 1
+                    || !rows
+                        .iter()
+                        .any(|r| first.as_str() == Some(r.integration.name.as_str())))
+            {
+                return Err("unknown integration".into());
+            }
+            let statuses =
+                orbist_engine::work::integration_statuses(home).map_err(|e| e.to_string())?;
+            let list = rows
+                .into_iter()
+                .map(|r| {
+                    let name = r.integration.name;
+                    let health = if r.enabled {
+                        statuses.iter().find(|s| s.name == name).map_or_else(
+                            || "unknown".to_owned(),
+                            |s| format!("{:?}", s.health).to_lowercase(),
+                        )
+                    } else {
+                        "disabled".to_owned()
+                    };
+                    json!({"id":name,"kind":name,"health":health})
+                })
+                .collect::<Vec<_>>();
+            json!({"integrations":list})
+        }
         "inf:tasks:board"
         | "inf:tasks:detail"
         | "inf:tasks:search"
@@ -589,11 +673,15 @@ fn read(
 }
 
 fn message(view: &PhoneView, first: &Value, key: String) -> Result<PhoneRequest, String> {
+    orbist_trace::skip!("Service traces validated asks without their contents");
     let text = first
         .as_str()
         .or_else(|| first["text"].as_str())
-        .ok_or("missing text")?
-        .trim();
+        .ok_or("missing text")?;
+    if !orbist_mobile::fits_composer(text) {
+        return Err("Message exceeds 20,000 UTF-16 units".into());
+    }
+    let text = text.trim();
     let photos: Vec<Photo> = match first.get("images") {
         Some(Value::Array(images)) if images.len() <= super::PHOTOS => images
             .iter()
@@ -606,8 +694,7 @@ fn message(view: &PhoneView, first: &Value, key: String) -> Result<PhoneRequest,
         None => vec![],
         _ => return Err("invalid images".into()),
     };
-    if !first["replaces"].is_null() || text.len() > 16384 || (text.is_empty() && photos.is_empty())
-    {
+    if !first["replaces"].is_null() || (text.is_empty() && photos.is_empty()) {
         return Err("invalid message".into());
     }
     let target = match first.get("focusedProjectId") {
@@ -748,6 +835,15 @@ pub(super) fn invoke(
 ) -> Result<Value, String> {
     orbist_trace::skip!("serve traces phone writes and skips read-only phone views");
     let first = args.first().unwrap_or(&Value::Null);
+    if matches!(
+        channel,
+        "inf:devices:trust" | "inf:devices:approve" | "inf:devices:revoke"
+    ) {
+        let phone = super::phone(home, pin)
+            .map_err(|e| e.to_string())?
+            .ok_or("removed")?;
+        return service.phone_devices(home, &phone, channel, args);
+    }
     let request = if channel == "inf:devices:push" && args.len() == 1 {
         PhoneRequest::Push {
             registration: serde_json::from_value(first.clone()).map_err(|e| e.to_string())?,
@@ -782,6 +878,26 @@ pub(super) fn invoke(
         else {
             return Err("view unavailable".into());
         };
+        if channel == "inf:automation:pause-all" {
+            let phone = super::phone(home, pin)
+                .map_err(|e| e.to_string())?
+                .ok_or("removed")?;
+            let id = match args {
+                [] => key.as_str(),
+                [item] => item["key"]
+                    .as_str()
+                    .filter(|s| !s.is_empty() && s.len() <= 128)
+                    .ok_or("invalid key")?,
+                _ => return Err("invalid arguments".into()),
+            };
+            let receipt = format!(
+                "phone/pause/{}/{}",
+                super::pairing_id(pin, &phone.grant),
+                super::hashed(id)
+            );
+            orbist_engine::work::pause_once(home, &receipt).map_err(|e| e.to_string())?;
+            return Ok(json!({"ok":true}));
+        }
         let host = &service.door().ok_or("closed")?.pin;
         if let Some(value) = read(home, &view, channel, args, host)? {
             return Ok(value);
@@ -837,6 +953,7 @@ mod tests {
             tasks: Vec::new(),
             activity: Vec::new(),
             moves: Vec::new(),
+            pinned_notes: Vec::new(),
         };
         assert!(
             read(&home, &view, "inf:tasks:board", &[], "host").is_err(),
@@ -859,6 +976,7 @@ mod tests {
             }],
             activity: Vec::new(),
             moves: Vec::new(),
+            pinned_notes: Vec::new(),
         };
         assert!(
             write(&view, "inf:task:interrupt", &[json!("t1")], "k1".into()).is_err(),

@@ -193,6 +193,21 @@ fn switch(label: &str, on: bool) -> AnyElement {
     .into_any_element()
 }
 
+fn button_intent(label: &str, action: &str) -> Option<Intent> {
+    orbist_trace::skip!("Pure settings button mapping; run_setting traces the selected intent");
+    if label == "Purge task data" || label == tr!("Purge task data") {
+        Some(Intent::PromptPurge)
+    } else if label == "Delete all local data" || label == tr!("Delete all local data") {
+        Some(Intent::PromptReset)
+    } else if action == tr!("Reset Orbist…") {
+        Some(Intent::PromptRemoval(false))
+    } else if action == tr!("Uninstall Orbist…") {
+        Some(Intent::PromptRemoval(true))
+    } else {
+        None
+    }
+}
+
 fn control_of(row: &SettingsRow, cx: &mut Context<Shell>) -> Vec<AnyElement> {
     orbist_trace::skip!("Renders a settings row control; click handlers dispatch traced intents");
     let text = |value: &str| mono(value.to_owned(), 12.0).text_color(theme::muted());
@@ -258,15 +273,7 @@ fn control_of(row: &SettingsRow, cx: &mut Context<Shell>) -> Vec<AnyElement> {
             } else {
                 theme::text()
             };
-            let intent = if row.label == "Purge task data" || row.label == tr!("Purge task data") {
-                Some(Intent::PromptPurge)
-            } else if row.label == "Delete all local data"
-                || row.label == tr!("Delete all local data")
-            {
-                Some(Intent::PromptReset)
-            } else {
-                None
-            };
+            let intent = button_intent(&row.label, action);
             let mut btn = button(
                 gpui::SharedString::from(format!("button-{}", row.label)),
                 format!("{}: {action}", row.label),
@@ -339,25 +346,46 @@ fn setting(row: &SettingsRow, first: bool, cx: &mut Context<Shell>) -> AnyElemen
     line.children(control_of(row, cx)).into_any_element()
 }
 
-fn organization() -> AnyElement {
-    control(
-        "organization",
-        Role::Label,
-        tr!("Set by your organization, 2 settings"),
-    )
-    .flex()
-    .items_center()
-    .gap(px(10.0))
-    .h(px(40.0))
-    .px(px(16.0))
-    .rounded(px(12.0))
-    .border_1()
-    .border_color(theme::hairline())
-    .text_size(size_of(13.0))
-    .child(icon("building", 15.0, theme::quiet()))
-    .child(div().flex_1().child(tr!("Set by your organization")))
-    .child(mono(tr!("2 settings"), 12.0).text_color(theme::muted()))
-    .into_any_element()
+fn permissions(shell: &Shell, cx: &mut Context<Shell>) -> Vec<AnyElement> {
+    orbist_trace::skip!("Draws the cached local policy and grant summaries");
+    let view = shell.sources().permissions();
+    let mut rows = Vec::new();
+    if let Some((source, count)) = view.managed {
+        let text = tr!(
+            "Set by your organization · {source} · {count} settings",
+            source = source,
+            count = count
+        );
+        rows.push(
+            control("organization", Role::Label, text.clone())
+                .flex()
+                .items_center()
+                .gap(px(10.0))
+                .child(icon("building", 15.0, theme::quiet()))
+                .child(text)
+                .into_any_element(),
+        );
+    }
+    for grant in view.grants {
+        let mut row = div()
+            .flex()
+            .items_center()
+            .gap(px(10.0))
+            .child(tr!("Always"))
+            .child(div().flex_1().child(grant.summary.clone()));
+        if grant.ended {
+            row = row.child(mono(tr!("Ended"), 12.0));
+        } else {
+            row = row.child(boards::outline(
+                format!("{} {} {}", tr!("Revoke"), grant.summary, grant.id),
+                tr!("Revoke"),
+                Intent::RevokeAlways(grant.id),
+                cx,
+            ));
+        }
+        rows.push(row.into_any_element());
+    }
+    rows
 }
 
 const KEY_GROUPS: [(&str, &[Command]); 4] = [
@@ -733,6 +761,22 @@ fn destructive_confirmation(
             tr!("Confirm purge"),
             Intent::ConfirmPurge,
         ),
+        crate::pages::DestructivePrompt::Removal(false) => (
+            tr!("Reset Orbist?"),
+            tr!("Orbist will quit. Projects, checkouts and provider logins are kept."),
+            tr!("Local data, settings, traces, leases, Orbist credentials and autostart"),
+            tr!("Confirm reset"),
+            Intent::ConfirmRemoval(false),
+        ),
+        crate::pages::DestructivePrompt::Removal(true) => (
+            tr!("Uninstall Orbist?"),
+            tr!("Orbist will quit. Projects, checkouts and provider logins are kept."),
+            tr!(
+                "Local data, settings, traces, leases, Orbist credentials, autostart, app, launcher and icons. Remove managed packages separately."
+            ),
+            tr!("Confirm uninstall"),
+            Intent::ConfirmRemoval(true),
+        ),
         crate::pages::DestructivePrompt::Reset => (
             tr!("Delete all local data?"),
             tr!(
@@ -828,6 +872,26 @@ fn destructive_confirmation(
         .into_any_element()
 }
 
+#[allow(clippy::zombie_processes)]
+pub(super) fn remove_after_exit(uninstall: bool) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::process::{ChildStdin, Command, Stdio};
+    static CONFIRMATION: std::sync::OnceLock<ChildStdin> = std::sync::OnceLock::new();
+    orbist_trace::event!("desktop.removal_confirmed", "uninstall": uninstall);
+    let mut child = Command::new(std::env::current_exe()?)
+        .arg(if uninstall { "uninstall" } else { "clean" })
+        .stdin(Stdio::piped())
+        .spawn()?;
+    let mut input = child
+        .stdin
+        .take()
+        .ok_or_else(|| std::io::Error::other(tr!("Missing confirmation pipe")))?;
+    input.write_all(b"yes")?;
+    CONFIRMATION
+        .set(input)
+        .map_err(|_| std::io::Error::other(tr!("Already quitting")))
+}
+
 fn live_start_over(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     orbist_trace::skip!("Composes the live Start over section with destructive confirmation rows");
     let rows = [
@@ -848,6 +912,26 @@ fn live_start_over(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
             keycap: None,
             control: Control::Button {
                 action: tr!("Delete").to_owned(),
+                danger: true,
+            },
+        },
+        SettingsRow {
+            icon: "trash",
+            label: tr!("Reset this computer").to_owned(),
+            hint: None,
+            keycap: None,
+            control: Control::Button {
+                action: tr!("Reset Orbist…").to_owned(),
+                danger: true,
+            },
+        },
+        SettingsRow {
+            icon: "trash",
+            label: tr!("Remove the app").to_owned(),
+            hint: None,
+            keycap: None,
+            control: Control::Button {
+                action: tr!("Uninstall Orbist…").to_owned(),
                 danger: true,
             },
         },
@@ -876,6 +960,8 @@ fn live_start_over(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
 
 fn general(shell: &Shell, cx: &mut Context<Shell>) -> Vec<AnyElement> {
     orbist_trace::skip!("Composes General settings from current preferences");
+    let mut rows = permissions(shell, cx);
+    rows.push(shell.dictation.settings(cx));
     let sections = shell.workspace.general_settings().iter().map(|section| {
         if section.name == "Version" {
             return shell.update_settings(cx);
@@ -905,8 +991,7 @@ fn general(shell: &Shell, cx: &mut Context<Shell>) -> Vec<AnyElement> {
             .child(card)
             .into_any_element()
     });
-    let mut rows: Vec<_> = std::iter::once(organization()).chain(sections).collect();
-    rows.insert(1, shell.dictation.settings(cx));
+    rows.extend(sections);
     if shell.workspace.general_settings().is_empty() {
         rows.push(shell.update_settings(cx));
         rows.push(live_start_over(shell, cx));

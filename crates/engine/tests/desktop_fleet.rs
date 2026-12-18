@@ -506,13 +506,19 @@ fn verify_delivered_once(
     let programs = Programs::none();
     let prefix = format!("desktop/wake/{}/{}/", parent.0.len(), parent.0);
     let mut wakes = 0;
-    for _ in 0..2 {
+    for first_delivery in [true, false] {
         let mut restarted = Coordinator::restore(
             home_net.local_identity().clone(),
             home_net.local_address(),
             Store::open(db)?,
         )?;
+        let mut trace = orbist_trace::subscribe();
         let _ = desktop::prepare_runs(&mut restarted, setup_empty(data, &programs))?;
+        assert_eq!(
+            std::iter::from_fn(|| trace.try_recv().ok())
+                .any(|event| event["event"] == "fleet.reconciled"),
+            first_delivery
+        );
         assert_eq!(count_inbox(&restarted, parent)?, 1);
         for record in restarted.records(Scope::Engine)? {
             if record.key.starts_with(&prefix) {
@@ -579,7 +585,8 @@ async fn result_delivered_to_parent_once_after_coordinator_restart() -> TestResu
 
     let parent = submit_task(&mut coord, git_id, "req-parent", "plan")?;
     let child = submit_task(&mut coord, git_id, "req-child", "sub")?;
-    desktop::fleet::delegate(&mut coord, &parent.0, &child.0)?;
+    assert!(desktop::fleet::delegate(&mut coord, &parent.0, &child.0, " ").is_err());
+    desktop::fleet::delegate(&mut coord, &parent.0, &child.0, "Deliver requested change")?;
     desktop::queue_run(&mut coord, &child.0)?;
 
     let programs = Programs::none();
@@ -595,6 +602,8 @@ async fn result_delivered_to_parent_once_after_coordinator_restart() -> TestResu
     .await?;
     let order = batch.order.ok_or("expected child order")?;
     assert_eq!(order.origin, parent.0);
+    assert!(order.prompt.contains("Deliver requested change"));
+    assert!(order.prompt.contains("do not retry or raise limits"));
 
     let start_event = make_event(
         &order,
@@ -777,8 +786,13 @@ async fn child_order_inherits_narrowed_grants_and_requires_the_live_account_leas
     let parent = submit_task(&mut coord, git_id, "req-parent", "plan")?;
     let child = submit_task(&mut coord, git_id, "req-child", "split")?;
     let grandchild = submit_task(&mut coord, git_id, "req-grandchild", "leaf")?;
-    desktop::fleet::delegate(&mut coord, &parent.0, &child.0)?;
-    desktop::fleet::delegate(&mut coord, &child.0, &grandchild.0)?;
+    desktop::fleet::delegate(&mut coord, &parent.0, &child.0, "Deliver requested change")?;
+    desktop::fleet::delegate(
+        &mut coord,
+        &child.0,
+        &grandchild.0,
+        "Deliver requested change",
+    )?;
     work::grant(&mut coord, &conversation, "admin")?;
 
     store_lease(&mut coord, "node-elsewhere", 3)?;
@@ -902,8 +916,8 @@ async fn subtree_stop_survives_offline_worker_and_restart_and_cancels_pending_de
     let running = submit_task(&mut coord, git_id, "req-running", "sub one")?;
     let pending = submit_task(&mut coord, git_id, "req-pending", "sub two")?;
     let unrelated = submit_task(&mut coord, git_id, "req-other", "other")?;
-    desktop::fleet::delegate(&mut coord, &parent.0, &running.0)?;
-    desktop::fleet::delegate(&mut coord, &running.0, &pending.0)?;
+    desktop::fleet::delegate(&mut coord, &parent.0, &running.0, "Verify")?;
+    desktop::fleet::delegate(&mut coord, &running.0, &pending.0, "Verify")?;
 
     let programs = Programs::none();
     desktop::queue_run(&mut coord, &parent.0)?;

@@ -146,6 +146,7 @@ fn an_agent_uses_the_declared_actions_over_stdio() {
             "approval_request",
             "runbook_read",
             "report_publish",
+            "project",
         ]
     );
 
@@ -157,14 +158,28 @@ fn an_agent_uses_the_declared_actions_over_stdio() {
     let reported = client.view_after(&LocalRequest::View);
     assert_eq!(reported.turns[0].message, "half way");
 
-    let other = said(&actions.call("task_create", &json!({ "text": "tag it" })));
+    let missing = actions.call("task_create", &json!({"text":"tag it"}));
+    assert_eq!(missing["isError"], true);
+    assert!(missing.to_string().contains("criteria"));
+    let blank = actions.call("task_create", &json!({"text":"tag it","criteria":"  "}));
+    assert_eq!(blank["isError"], true);
+    let other = said(&actions.call(
+        "task_create",
+        &json!({"text":"tag it","criteria":"Tag exists"}),
+    ));
+    let child = said(&actions.call("task_status", &json!({"task":other["task"]})));
+    assert!(child["note"].as_str().unwrap().contains("Tag exists"));
     assert_ne!(other["task"], task);
 
     let asked = json!({ "name": "approval_request", "arguments": { "summary": "push tags" } });
     actions.post("tools/call", &asked);
     let pending = client.until(|view| !view.approvals.is_empty());
-    assert_eq!(pending.approvals[0].summary, "approval_request: push tags");
+    assert_eq!(
+        pending.approvals[0].summary,
+        "Claude wants to use approval_request on push tags"
+    );
     let approve = LocalRequest::Approve {
+        lifetime: orbist_protocol::local::ApprovalLifetime::Once,
         approval: pending.approvals[0].id.clone(),
         allow: false,
     };
@@ -236,7 +251,10 @@ fn a_launched_codex_agent_is_configured_with_the_actions() {
         r#"#!/bin/sh
 [ "$1" = --version ] && echo 9.9 && exit 0
 # Only record agent launches. The quota reader also starts app-server.
-[ "$2" = -c ] || exit 0
+case "$*" in
+    *mcp_servers.orbist.command=*) ;;
+    *) exit 0 ;;
+esac
 record='{}'
 printf '%s\n' "$@" > "$record.$$" && /bin/mv "$record.$$" "$record"
 "#,
@@ -262,11 +280,17 @@ fn ordered_review_handoff_over_stdio() {
     let (_home, _) = coordinator(&state, &bin, &[]);
     let reviewer = asked(&state);
     let mut review = Actions::start(&state, &reviewer);
-    let first = said(&review.call("task_create", &json!({"text":"prepare"})))["task"]
+    let first = said(&review.call(
+        "task_create",
+        &json!({"text":"prepare","criteria":"Prepared"}),
+    ))["task"]
         .as_str()
         .unwrap()
         .to_owned();
-    let second = said(&review.call("task_create", &json!({"text":"verify"})))["task"]
+    let second = said(&review.call(
+        "task_create",
+        &json!({"text":"verify","criteria":"Verified"}),
+    ))["task"]
         .as_str()
         .unwrap()
         .to_owned();
@@ -307,4 +331,118 @@ fn ordered_review_handoff_over_stdio() {
                 && card.lead.contains("Inspected the diff")
                 && card.lead.contains(&reviewer))
     );
+}
+
+#[test]
+fn diamond_plan_blocks_then_releases_each_node_once() {
+    use orbist_protocol::{CrewStatus, PlanStepState};
+
+    let temp = tempfile::tempdir().unwrap();
+    let state = temp.path().join("home");
+    let bin = temp.path().join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    let (_home, _) = coordinator(&state, &bin, &[]);
+    let root = asked(&state);
+    let mut actions = Actions::start(&state, &root);
+
+    check_missing_criteria(&mut actions);
+    let left = said(&actions.call(
+        "task_create",
+        &json!({"text":"wire api","backlog":"true","criteria":"Pass tests"}),
+    ))["task"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let right = said(&actions.call(
+        "task_create",
+        &json!({"text":"paint board","backlog":"true","criteria":"Pass tests"}),
+    ))["task"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let join = said(&actions.call(
+        "task_create",
+        &json!({"text":"ship release","backlog":"true","criteria":"Pass tests"}),
+    ))["task"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let steps = json!([
+        {"id": root, "work": "Build schema", "parents": [], "tags": ["core"]},
+        {"id": left, "work": "Wire API", "parents": [root], "tags": ["backend"]},
+        {"id": right, "work": "Paint board", "parents": [root], "tags": ["ui"]},
+        {"id": join, "work": "Ship release", "parents": [left, right], "tags": ["release"]}
+    ]);
+    let opened = said(&actions.call(
+        "crew_launch",
+        &json!({"plan": "diamond", "criteria":"Ship diamond", "action": "open", "steps": steps.to_string()}),
+    ));
+    assert_eq!(opened["ready"], json!([root]));
+
+    assert_eq!(
+        actions.call(
+            "crew_launch",
+            &json!({"task": left,"criteria":"Pass tests"})
+        )["isError"],
+        true
+    );
+
+    let view = Client::connect(&state).view_after(&LocalRequest::View);
+    let crew = &view.mates[0].crew;
+    let join_view = crew.iter().find(|c| c.task == join).unwrap();
+    assert_eq!(join_view.status, CrewStatus::Blocked);
+    assert_eq!(join_view.tags, vec!["release"]);
+    assert!(!join_view.ready);
+    assert!(join_view.backlogged);
+    assert!(join_view.note.contains("Pass tests"));
+    assert_eq!(join_view.dependencies.len(), 2);
+    assert_eq!(
+        join_view
+            .steps
+            .iter()
+            .map(|s| s.title.as_str())
+            .collect::<Vec<_>>(),
+        vec!["Build schema", "Wire API", "Paint board", "Ship release"]
+    );
+    assert_eq!(join_view.steps[0].state, PlanStepState::Ready);
+    assert_eq!(join_view.steps[3].state, PlanStepState::Waiting);
+
+    let revised_steps = json!([
+        {"id": root, "work": "Build schema", "parents": [], "tags": ["core"]},
+        {"id": left, "work": "Wire API v2", "parents": [root], "tags": ["api"]},
+        {"id": right, "work": "Paint board", "parents": [root], "tags": ["ui"]},
+        {"id": join, "work": "Ship release", "parents": [left, right], "tags": ["release"]}
+    ]);
+    let revised = said(&actions.call(
+        "crew_launch",
+        &json!({"plan": "diamond", "criteria":"Ship diamond", "action": "revise", "steps": revised_steps.to_string()}),
+    ));
+    assert_eq!(revised["revision"], json!(2));
+    let after_revise = Client::connect(&state).view_after(&LocalRequest::View);
+    let left_view = after_revise.mates[0]
+        .crew
+        .iter()
+        .find(|c| c.task == left)
+        .unwrap();
+    assert!(left_view.tags.contains(&"backend".to_owned()));
+    assert!(left_view.tags.contains(&"api".to_owned()));
+}
+
+fn check_missing_criteria(actions: &mut Actions) {
+    for (tool, args) in [
+        ("task_create", json!({"text":"missing","backlog":"true"})),
+        (
+            "crew_launch",
+            json!({"plan":"diamond","action":"open","steps":"[]"}),
+        ),
+        (
+            "crew_launch",
+            json!({"plan":"diamond","action":"run","criteria":" "}),
+        ),
+    ] {
+        let error = actions.call(tool, &args);
+        assert_eq!(error["isError"], true);
+        assert!(error.to_string().contains("criteria"));
+    }
 }

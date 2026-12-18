@@ -192,7 +192,7 @@ import Observation
 
     public func pauseAll() async {
         await change("pause-all") {
-            _ = try await self.session.request(.automationPauseAll, as: PhoneJSON.self)
+            _ = try await self.session.request(.automationPauseAll, args: [["key": UUID().uuidString]], as: PhoneJSON.self)
             await self.readAutomation()
         }
     }

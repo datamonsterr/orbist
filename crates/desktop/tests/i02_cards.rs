@@ -240,12 +240,16 @@ fn search_project_scope(cx: &mut TestAppContext) {
         shell.deliver_task_search(&request, vec!["Restore tab history".to_owned()])
     });
     assert!(!late, "a late match from another project is dropped");
+    press(cx, &primary_key("k"));
+    assert_seen(cx, &["Index field notes"]);
+    assert!(!seen(cx, "Restore tab history"));
+    press(cx, "escape");
     cx.update(|window, cx| {
         shell.update(cx, |shell, cx| shell.activate("global", window, cx));
     });
     press(cx, &primary_key("k"));
     assert_seen(cx, &["Stop all crewmates, Nothing is running"]);
-    assert!(!seen(cx, "Restore tab history"));
+    assert_seen(cx, &["Restore tab history"]);
 }
 
 #[gpui::test]
@@ -444,6 +448,7 @@ fn collapse_task_panels(cx: &mut TestAppContext) {
             "Asking you: 1",
             "Working: 1",
             "Queued: 1",
+            "Blocked: 1",
             "Landed: 1",
             "Failed: 1",
         ],
@@ -454,7 +459,7 @@ fn collapse_task_panels(cx: &mut TestAppContext) {
         &[
             "Waiting: 2",
             "Working: 1",
-            "Queued: 1",
+            "Queued: 2",
             "Done: 1",
             "Find a task",
             "Task board, Ctrl+B",
@@ -464,7 +469,7 @@ fn collapse_task_panels(cx: &mut TestAppContext) {
         shell.update(cx, |shell, cx| {
             let mut updated = FixtureWorkspace::every_state();
             if let Some(crew) = updated.crew_mut("orbist") {
-                crew.retain(|member| member.key != "ORB-27");
+                crew.retain(|member| member.key != "ORB-27" && member.key != "ORB-28");
             }
             shell.replace_workspace(std::rc::Rc::new(updated), window, cx);
         });

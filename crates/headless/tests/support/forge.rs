@@ -38,7 +38,18 @@ fn main() {
     }
     let hosts = hosts(config.as_deref());
     match args.as_str() {
-        "auth status --hostname github.com" => process::exit(i32::from(!hosts.exists())),
+        "auth status --hostname github.com" => {
+            #[cfg(unix)]
+            if config.is_none() {
+                use std::os::{fd::AsFd, unix::fs::FileTypeExt};
+                let output =
+                    fs::File::from(std::io::stdout().as_fd().try_clone_to_owned().unwrap());
+                if output.metadata().unwrap().file_type().is_fifo() {
+                    fs::write(beside("status-piped"), "").unwrap();
+                }
+            }
+            process::exit(i32::from(!hosts.exists()));
+        }
         "api user --jq .login" => match fs::read_to_string(&hosts) {
             Ok(user) => println!("{}", user.trim()),
             Err(_) => process::exit(1),
@@ -49,6 +60,11 @@ fn main() {
         "auth login --hostname github.com --git-protocol https --web --clipboard=false --insecure-storage" =>
         {
             let config = config.expect("a private config folder");
+            let no_browser = env::var_os("GH_BROWSER").is_some_and(|value| !value.is_empty())
+                || env::var_os("BROWSER").is_some_and(|value| !value.is_empty());
+            if !no_browser {
+                fs::write(config.join("cli-opened-browser"), "opened\n").unwrap();
+            }
             eprintln!("! First copy your one-time code: 21A2-11BE");
             eprintln!(
                 "Open this URL to continue in your web browser: https://github.com.evil.example/login/device"

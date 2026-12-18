@@ -27,7 +27,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import com.orbist.kit.PhoneLimits
 import com.orbist.kit.PhoneMessages
 import com.orbist.kit.PhonePictureBudget
 import kotlinx.coroutines.Dispatchers
@@ -59,8 +58,6 @@ class PhonePhoto private constructor(val data: ByteArray, val chip: Bitmap) {
     companion object {
         /** The longest side a photo is sent at, in pixels. */
         const val LONGEST = 2048
-        /** One photo's JPEG bytes at most, as the iPhone keeps them. */
-        const val MOST_BYTES = 5 * 1024 * 1024
 
         /** Reads a picked photo, as the Photo Picker hands it, already turned upright by the decoder. */
         suspend fun read(resolver: ContentResolver, uri: Uri): PhonePhoto = withContext(Dispatchers.IO) {
@@ -86,11 +83,17 @@ class PhonePhoto private constructor(val data: ByteArray, val chip: Bitmap) {
 
         fun of(bitmap: Bitmap): PhonePhoto {
             val out = ByteArrayOutputStream()
-            bitmap.compress(Bitmap.CompressFormat.JPEG, 85, out)
-            val data = out.toByteArray()
-            if (data.size > MOST_BYTES || (data.size + 2) / 3 * 4 > PhoneLimits.imageBase64) {
-                throw Refused(PhoneMessages.`phoneComposerPhotoTooLarge`())
+            for (quality in listOf(85, 70, 55)) {
+                out.reset()
+                if (!bitmap.compress(Bitmap.CompressFormat.JPEG, quality, out)) {
+                    throw Refused(PhoneMessages.`phoneComposerPhotoFailed`())
+                }
+                if (PhonePictureBudget.fitsJpeg(out.size())) break
             }
+            if (!PhonePictureBudget.fitsJpeg(out.size())) {
+                throw Refused("${PhoneMessages.`phoneComposerPhotoTooLarge`()} (4 MiB)")
+            }
+            val data = out.toByteArray()
             val side = 132.0 / max(1, min(bitmap.width, bitmap.height))
             val chip = if (side >= 1) bitmap else Bitmap.createScaledBitmap(
                 bitmap, max(1, (bitmap.width * side).roundToInt()), max(1, (bitmap.height * side).roundToInt()), true,
@@ -117,9 +120,14 @@ suspend fun addPickedPhotos(
     failed: String,
 ): String? {
     var problem: String? = null
-    for (uri in picked) {
+    for ((index, uri) in picked.withIndex()) {
         if (!PhonePictureBudget.hasRoom(held().map { it.data.size }, sets)) return picturesBudgetWords(sets, failed)
-        val photo = try { PhonePhoto.read(resolver, uri) } catch (refused: PhonePhoto.Refused) { problem = refused.message; continue }
+        val photo = try {
+            PhonePhoto.read(resolver, uri)
+        } catch (refused: PhonePhoto.Refused) {
+            problem = "#${index + 1}: ${refused.message}"
+            continue
+        }
         if (!PhonePictureBudget.takes(photo.data.size, held().map { it.data.size }, sets)) {
             problem = picturesBudgetWords(sets, failed)
             continue

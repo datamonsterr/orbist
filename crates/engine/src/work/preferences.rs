@@ -60,6 +60,48 @@ pub fn undo_preference(home: &mut Coordinator, receipt: &str) -> Result<(), Memo
     store(home, receipt, &undone)
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActivePreference {
+    pub receipt: String,
+    pub reach: Reach,
+    pub preference: String,
+}
+
+pub fn active_preferences(
+    home: &Coordinator,
+    project: ProjectId,
+) -> Result<Vec<ActivePreference>, ReplicaError> {
+    orbist_trace::skip!("Read-only listing of active approved preferences");
+    Ok(journal::entries::<Approved>(home, PREFIX)?
+        .into_iter()
+        .filter(|(_, approved)| {
+            !approved.undone && [Reach::Personal, Reach::Project(project)].contains(&approved.reach)
+        })
+        .filter_map(|(entry_key, approved)| {
+            let receipt = entry_key.strip_prefix(PREFIX)?.to_owned();
+            Some(ActivePreference {
+                receipt,
+                reach: approved.reach,
+                preference: approved.preference,
+            })
+        })
+        .collect())
+}
+
+pub fn promote_preference(home: &mut Coordinator, receipt: &str) -> Result<(), MemoryError> {
+    let approved: Approved = journal::get(home, &key(receipt))?.ok_or(MemoryError::Unknown)?;
+    if approved.undone || approved.reach == Reach::Personal {
+        return Ok(());
+    }
+    let promoted = Approved {
+        reach: Reach::Personal,
+        ..approved
+    };
+    store(home, receipt, &promoted)?;
+    orbist_trace::event!("preferences.promoted", "receipt": receipt);
+    Ok(())
+}
+
 pub fn preferences(home: &Coordinator, project: ProjectId) -> Result<Vec<String>, ReplicaError> {
     let active: BTreeSet<String> = journal::list::<Approved>(home, PREFIX)?
         .into_iter()

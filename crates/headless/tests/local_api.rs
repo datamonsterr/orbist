@@ -47,7 +47,7 @@ fn a_service_runs_an_ask_and_keeps_its_approval_across_a_restart() {
         }
     };
     assert_eq!(asked.task, task);
-    assert_eq!(asked.summary, "Bash: cargo publish");
+    assert_eq!(asked.summary, "Claude wants to run `cargo publish`");
     drop(home);
 
     let (home, _) = coordinator(&state, &bin, &[]);
@@ -58,6 +58,7 @@ fn a_service_runs_an_ask_and_keeps_its_approval_across_a_restart() {
     assert_eq!(client.view_after(&LocalRequest::View).approvals.len(), 1);
 
     let approve = LocalRequest::Approve {
+        lifetime: orbist_protocol::local::ApprovalLifetime::Once,
         approval: asked.id.clone(),
         allow: true,
     };
@@ -150,6 +151,7 @@ fn opposing_clients_spend_one_approval() {
     ));
     let view = right.until(|v| !v.approvals.is_empty());
     let decision = |allow| LocalRequest::Approve {
+        lifetime: orbist_protocol::local::ApprovalLifetime::Once,
         approval: view.approvals[0].id.clone(),
         allow,
     };
@@ -205,6 +207,7 @@ fn authorize_worker_during_active_work() {
     assert_eq!(enrolled.approvals, before.approvals);
     assert_eq!(
         client.call(&LocalRequest::Approve {
+            lifetime: orbist_protocol::local::ApprovalLifetime::Once,
             approval: before.approvals[0].id.clone(),
             allow: true
         }),
@@ -541,7 +544,7 @@ fn heavy_commands_settings_and_job_cleanup_use_production_services() {
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(&pre, fs::Permissions::from_mode(0o755)).unwrap();
     }
-    match client.call(&LocalRequest::RunHeavy {
+    match client.call(&LocalRequest::RunDeviceHeavy {
         task: task.clone(),
         command: "echo heavy".into(),
     }) {
@@ -553,7 +556,7 @@ fn heavy_commands_settings_and_job_cleanup_use_production_services() {
         other => panic!("unexpected {other:?}"),
     }
     fs::remove_file(&pre).unwrap();
-    match client.call(&LocalRequest::RunHeavy {
+    match client.call(&LocalRequest::RunDeviceHeavy {
         task,
         command: "echo heavy".into(),
     }) {

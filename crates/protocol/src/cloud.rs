@@ -1,5 +1,5 @@
 pub use orbist_cloud::{
-    Binding, Category, Destination, Id, Issuer, Phase, ProviderKind, Reason, Resource,
+    Binding, Category, Destination, Id, Issuer, NetworkMode, Phase, ProviderKind, Reason, Resource,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -97,6 +97,10 @@ pub struct MoveStatus {
     pub from: Destination,
     pub to: Destination,
     pub phase: Phase,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub digest: Option<[u8; 32]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paused: Option<String>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -215,6 +219,28 @@ pub struct ConflictResolution {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct KitExport {
+    pub request: Id,
+    pub kept_offline: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UnlockMethod {
+    AccountKit(String),
+    WorkspaceKit(String),
+    DeviceApproval(DeviceApproval),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UnlockRequest {
+    pub workspace: Id,
+    pub method: UnlockMethod,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RestoreRequest {
     pub copy: Id,
     pub proof: Id,
@@ -264,6 +290,10 @@ pub struct InventoryView {
     pub mode: ScanMode,
     pub repo: RepoChoice,
     pub items: BTreeMap<Id, String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub push_opt_in: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_pr: Option<String>,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -280,11 +310,29 @@ pub struct SetupRequest {
     pub profile: Profile,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetupStepView {
+    pub id: String,
+    pub label: String,
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocker: Option<String>,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionView {
     pub id: Id,
     pub request: SetupRequest,
     pub steps: Vec<String>,
     pub ready: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub state: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub step_details: Vec<SetupStepView>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocker: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_action: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub can_rollback: bool,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -352,16 +400,47 @@ pub struct CloudView {
     pub device_names: BTreeMap<Id, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proof: Option<Id>,
+    #[serde(default)]
+    pub network: NetworkMode,
+    #[serde(default)]
+    pub kit_available: bool,
+    #[serde(default)]
+    pub unlocked_workspaces: Vec<Id>,
+    #[serde(default)]
+    pub secret_recipients: Vec<(Id, String)>,
     pub version: u16,
     pub workspace: Id,
     pub revision: u64,
     pub routes: RouteChange,
     pub effective: Vec<Effective>,
     pub migration: Option<MoveStatus>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upgrade_id: Option<Id>,
     pub pinned: bool,
     pub identity: IdentityView,
     pub sync: SyncState,
     pub inventory: InventoryView,
     pub sessions: Vec<SessionView>,
     pub health: Vec<HealthView>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub challenges: Vec<ChallengeView>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub devices: Vec<CloudDeviceView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChallengeView {
+    pub id: Id,
+    pub device: Id,
+    pub target: String,
+    pub role: String,
+    pub expires: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CloudDeviceView {
+    pub id: Id,
+    pub name: String,
 }

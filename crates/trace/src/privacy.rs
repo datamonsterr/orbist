@@ -2,6 +2,16 @@ use regex::Regex;
 use serde_json::{Value, json};
 use std::sync::LazyLock;
 
+static KNOWN: std::sync::OnceLock<fn(&str) -> bool> = std::sync::OnceLock::new();
+
+pub fn register_secret_check(check: fn(&str) -> bool) {
+    KNOWN.set(check).ok();
+}
+
+fn sensitive(s: &str) -> bool {
+    KNOWN.get().is_some_and(|check| check(s)) || matches(&SECRET, s)
+}
+
 const REDACTED: &str = "[redacted]";
 static KEY: LazyLock<Result<Regex, regex::Error>> = LazyLock::new(|| {
     Regex::new(
@@ -35,7 +45,7 @@ fn matches(pattern: &Result<Regex, regex::Error>, s: &str) -> bool {
 pub fn text(s: &str) -> &str {
     if s.len() > 8192 {
         "[truncated]"
-    } else if matches(&SECRET, s) {
+    } else if sensitive(s) {
         REDACTED
     } else {
         s
@@ -55,7 +65,7 @@ fn visit(value: &mut Value, depth: usize, budget: &mut usize) -> bool {
     *budget -= 32;
     match value {
         Value::String(s) => {
-            if matches(&SECRET, s) {
+            if sensitive(s) {
                 REDACTED.clone_into(s);
             } else if s.len() > 8192 {
                 let original = s.len();

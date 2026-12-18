@@ -148,3 +148,105 @@ fn panels_cycle_their_visibility(cx: &mut TestAppContext) {
     click(cx, "Reset to defaults: Reset");
     assert_seen(cx, &["Standup notes: right rail, Hidden"]);
 }
+
+#[gpui::test]
+fn preview_card_wires_sandbox_blocking_host_capabilities(cx: &mut TestAppContext) {
+    let (shell, cx) = open_cards(cx, vec![orbist_desktop::cases::prototype()]);
+    click(cx, "Speed stop 2.6s");
+    assert_seen(cx, &["Speed 2.6s"]);
+    shell.update(cx, |shell, cx| {
+        assert!(!shell.request_preview_capability(Capability::HostFiles, "read ~/.ssh", cx));
+        assert!(!shell.request_preview_capability(Capability::Network, "fetch remote", cx));
+        assert!(!shell.request_preview_capability(Capability::PrivilegedCommand, "sudo rm", cx));
+    });
+    assert_seen(
+        cx,
+        &[
+            "Blocked: host files",
+            "Blocked: network",
+            "Blocked: privileged command",
+        ],
+    );
+}
+
+#[gpui::test]
+fn automation_shows_heavy_load_hooks_and_macos_service_confirmation(cx: &mut TestAppContext) {
+    use orbist_desktop::sources::{BackgroundService, HeavySummary};
+
+    let workspace = FixtureWorkspace::every_state()
+        .with_heavy(HeavySummary {
+            allowlist: vec!["cargo test".to_owned(), "echo".to_owned()],
+            cpu_percent: 72,
+            ram_mib: 4096,
+            last_command: Some("cargo test".to_owned()),
+            last_succeeded: Some(true),
+            hook_failure: Some("post-hook failed".to_owned()),
+        })
+        .with_background_service(BackgroundService {
+            supported: true,
+            authorized: true,
+            note: "fseventsd background indexing can be restarted on macOS".to_owned(),
+            last_action: None,
+        });
+    let (_, cx) = open_settings(cx, workspace, SettingsTab::Automation);
+    assert_seen(
+        cx,
+        &[
+            "Host load: CPU 72% · 4096 MiB",
+            "Allowed commands: cargo test, echo",
+            "cargo test: Hook: post-hook failed",
+            "macOS fseventsd: fseventsd background indexing can be restarted on macOS",
+            "Restart fseventsd",
+        ],
+    );
+    assert!(!seen(cx, "Restart fseventsd on this Mac?"));
+
+    click(cx, "Restart fseventsd");
+    assert_seen(
+        cx,
+        &[
+            "Restart fseventsd on this Mac?",
+            "Confirm restart",
+            "Cancel",
+        ],
+    );
+    click(cx, "Cancel");
+    assert!(!seen(cx, "Restart fseventsd on this Mac?"));
+
+    click(cx, "Restart fseventsd");
+    click(cx, "Confirm restart");
+    assert!(!seen(cx, "Restart fseventsd on this Mac?"));
+    assert_seen(
+        cx,
+        &[
+            "macOS fseventsd: fseventsd background indexing can be restarted on macOS · fseventsd restarted",
+        ],
+    );
+}
+
+#[gpui::test]
+fn automation_hides_fseventsd_restart_when_unauthorized_or_unsupported(cx: &mut TestAppContext) {
+    use orbist_desktop::sources::BackgroundService;
+
+    let unauthorized = FixtureWorkspace::every_state().with_background_service(BackgroundService {
+        supported: true,
+        authorized: false,
+        note: "fseventsd restart requires authorization on macOS".to_owned(),
+        last_action: None,
+    });
+    let (_, cx_unauth) = open_settings(cx, unauthorized, SettingsTab::Automation);
+    assert_seen(
+        cx_unauth,
+        &["macOS fseventsd: fseventsd restart requires authorization on macOS"],
+    );
+    assert!(!seen(cx_unauth, "Restart fseventsd"));
+
+    let unsupported = FixtureWorkspace::every_state().with_background_service(BackgroundService {
+        supported: false,
+        authorized: false,
+        note: String::new(),
+        last_action: None,
+    });
+    let (_, cx_linux) = open_settings(cx, unsupported, SettingsTab::Automation);
+    assert!(!seen(cx_linux, "Restart fseventsd"));
+}

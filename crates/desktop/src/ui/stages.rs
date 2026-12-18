@@ -26,14 +26,6 @@ pub const BROWSER_ADDRESS: &str = "localhost:5173/cards";
 const TABS: [&str; 7] = [
     "Info", "Timeline", "Cards", "Files", "Activity", "Crewmate", "Browser",
 ];
-const STEPS: [&str; 6] = [
-    "Read the task",
-    "Make the plan",
-    "Change the code",
-    "Run checks",
-    "Review",
-    "Hand over",
-];
 
 fn close(cx: &mut Context<Shell>) -> AnyElement {
     button("close-stage", Command::Dismiss.accessible_label())
@@ -105,8 +97,10 @@ fn chip_as(
 }
 
 fn sentence(state: CrewState) -> &'static str {
+    orbist_trace::skip!("Pure sentence-case state label");
     match state {
         CrewState::Queued => tr!("Queued"),
+        CrewState::Blocked => tr!("Blocked"),
         CrewState::Working => tr!("Working"),
         CrewState::Asking => tr!("Asking"),
         CrewState::Failed => tr!("Failed"),
@@ -115,8 +109,10 @@ fn sentence(state: CrewState) -> &'static str {
 }
 
 fn word(state: CrewState) -> &'static str {
+    orbist_trace::skip!("Pure lowercase state word");
     match state {
         CrewState::Queued => tr!("queued"),
+        CrewState::Blocked => tr!("blocked"),
         CrewState::Working => tr!("working"),
         CrewState::Asking => tr!("asking"),
         CrewState::Failed => tr!("failed"),
@@ -290,13 +286,16 @@ fn tag_row(shell: &Shell, members: &[Crewmate], cx: &mut Context<Shell>) -> AnyE
 }
 
 fn view_tabs(shell: &Shell, members: &[Crewmate], cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Render board counts from the active snapshot");
     let backlog = members
         .iter()
         .filter(|crew| shell.workspace.backlogged(&crew.key))
         .count();
     let done = members
         .iter()
-        .filter(|crew| crew.state == CrewState::Landed)
+        .filter(|crew| {
+            crew.state == CrewState::Landed && shell.workspace.recent_completion(&crew.key)
+        })
         .count();
     let views = [
         (tr!("Board"), Some(members.len())),
@@ -449,9 +448,15 @@ fn column(
 }
 
 fn board_columns(shell: &Shell, members: &[Crewmate], cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Pure task board column layout");
     let backlogged = |crew: &&Crewmate| shell.workspace.backlogged(&crew.key);
     let inside = |state: CrewState| members.iter().filter(move |crew| crew.state == state);
-    let backlog = || inside(CrewState::Queued).filter(backlogged).collect();
+    let queued_or_blocked = || {
+        members
+            .iter()
+            .filter(|crew| matches!(crew.state, CrewState::Queued | CrewState::Blocked))
+    };
+    let backlog = || queued_or_blocked().filter(backlogged).collect();
     let columns: Vec<AnyElement> = match shell.views.board.view {
         1 => vec![column(
             tr!("Backlog"),
@@ -464,7 +469,9 @@ fn board_columns(shell: &Shell, members: &[Crewmate], cx: &mut Context<Shell>) -
             tr!("Done"),
             tr!("Done · 7d"),
             CrewState::Landed,
-            inside(CrewState::Landed).collect(),
+            inside(CrewState::Landed)
+                .filter(|crew| shell.workspace.recent_completion(&crew.key))
+                .collect(),
             cx,
         )],
         3 => tags_of(shell, members)
@@ -489,7 +496,7 @@ fn board_columns(shell: &Shell, members: &[Crewmate], cx: &mut Context<Shell>) -
                 tr!("Queued"),
                 tr!("Queued"),
                 CrewState::Queued,
-                inside(CrewState::Queued)
+                queued_or_blocked()
                     .filter(|crew| !backlogged(crew))
                     .collect(),
                 cx,
@@ -609,6 +616,7 @@ fn record_head(
     label: &'static str,
     cx: &mut Context<Shell>,
 ) -> Vec<AnyElement> {
+    orbist_trace::skip!("Render task tabs without exposing page addresses");
     let head = div()
         .flex()
         .items_center()
@@ -640,7 +648,7 @@ fn record_head(
     let tabs = TABS.into_iter().enumerate().map(|(index, name)| {
         let number = (index + 1).to_string();
         let key = key.clone();
-        let text = if index == BROWSER_TAB {
+        let text = if index == BROWSER_TAB && shell.sources().browser_fixture() {
             tr!("{a0} · localhost:5173", a0 = crate::locale::shown(name))
         } else {
             crate::locale::shown(name).to_owned()
@@ -854,6 +862,16 @@ fn facts(shell: &Shell, crew: &Crewmate, cx: &mut Context<Shell>) -> AnyElement 
         ("branch", tr!("Goes into"), target),
     ]
     .into_iter()
+    .chain(
+        (!crew.dependencies.is_empty())
+            .then(|| ("branch", tr!("Depends on"), crew.dependencies.join(", "))),
+    )
+    .chain(
+        crew.copy_path
+            .as_ref()
+            .filter(|path| !path.is_empty())
+            .map(|path| ("folder", tr!("Working copy"), path.clone())),
+    )
     .chain(budget_of(shell, &crew.key).map(|value| ("intelligence", tr!("Tools"), value)))
     .chain(
         shell
@@ -896,48 +914,65 @@ fn facts(shell: &Shell, crew: &Crewmate, cx: &mut Context<Shell>) -> AnyElement 
 }
 
 fn plan(crew: &Crewmate) -> AnyElement {
-    let steps = (0..crew.steps_total).zip(STEPS).map(|(step, name)| {
-        let state = StepState::in_plan(step, crew.steps_done, crew.state == CrewState::Landed);
+    orbist_trace::skip!("Pure plan step strip rendering from real engine steps");
+    let steps_done = crew
+        .steps
+        .iter()
+        .filter(|step| step.state == StepState::Done)
+        .count();
+    let steps_total = crew.steps.len();
+    let steps = crew.steps.iter().map(|step| {
+        let state = step.state;
         let (fill, text) = match state {
             StepState::Done => (theme::accent(), theme::text()),
             StepState::Current => (theme::ember(), theme::text()),
-            StepState::Waiting | StepState::Failed => (theme::track(), theme::quiet()),
+            StepState::Waiting => (theme::track(), theme::quiet()),
+            StepState::Failed => (theme::lava(), theme::lava()),
         };
-        div()
-            .flex_1()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .gap(px(6.0))
-            .child(div().h(px(4.0)).rounded(px(2.0)).bg(fill))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(4.0))
-                    .child(mark(
-                        Cue::step(state),
-                        if state == StepState::Waiting {
-                            theme::quiet()
-                        } else {
-                            fill
-                        },
-                        7.0,
-                    ))
-                    .child(
-                        div()
-                            .truncate()
-                            .text_size(size_of(11.5))
-                            .text_color(text)
-                            .child(crate::locale::shown(name)),
-                    ),
-            )
+        let label = if step.parents.is_empty() {
+            step.title.clone()
+        } else {
+            format!("{} ({})", step.title, step.parents.join(", "))
+        };
+        control(
+            SharedString::from(format!("plan-step-{}", step.id)),
+            Role::Label,
+            label,
+        )
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap(px(6.0))
+        .child(div().h(px(4.0)).rounded(px(2.0)).bg(fill))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(4.0))
+                .child(mark(
+                    Cue::step(state),
+                    if state == StepState::Waiting {
+                        theme::quiet()
+                    } else {
+                        fill
+                    },
+                    7.0,
+                ))
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(size_of(11.5))
+                        .text_color(text)
+                        .child(step.title.clone()),
+                ),
+        )
     });
-    let summary = tr!(
-        "{a0} of {a1} done",
-        a0 = crew.steps_done,
-        a1 = crew.steps_total
-    );
+    let summary = if steps_total == 0 {
+        tr!("No plan steps").to_owned()
+    } else {
+        tr!("{a0} of {a1} done", a0 = steps_done, a1 = steps_total)
+    };
     control("plan", Role::Group, tr!("Plan"))
         .flex()
         .flex_col()
@@ -953,14 +988,56 @@ fn plan(crew: &Crewmate) -> AnyElement {
         .into_any_element()
 }
 
+fn verification_trace(trace: &orbist_protocol::TaskTraceView) -> AnyElement {
+    orbist_trace::skip!("Renders outcome-to-criteria-to-evidence links for a task");
+    let criteria: Vec<_> = trace
+        .criteria
+        .iter()
+        .map(|item| {
+            div()
+                .text_size(size_of(12.0))
+                .text_color(theme::muted())
+                .child(format!("• {item}"))
+                .into_any_element()
+        })
+        .collect();
+    let evidence: Vec<_> = trace
+        .evidence
+        .iter()
+        .map(|item| {
+            mono(format!("✓ {item}"), 11.5)
+                .text_color(theme::accent())
+                .into_any_element()
+        })
+        .collect();
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(6.0))
+        .p(px(12.0))
+        .rounded(px(8.0))
+        .border_1()
+        .border_color(theme::hairline())
+        .child(heading(tr!("Verification trace")))
+        .children((!trace.outcome.is_empty()).then(|| {
+            div()
+                .text_size(size_of(12.5))
+                .child(tr!("Outcome: {a0}", a0 = trace.outcome))
+        }))
+        .children(criteria)
+        .children(evidence)
+        .into_any_element()
+}
+
 fn tab_body(
     shell: &Shell,
     crew: &Crewmate,
     tab: usize,
     cx: &mut Context<Shell>,
 ) -> Vec<AnyElement> {
+    orbist_trace::skip!("Renders the selected Record stage tab body from projected state");
     if tab == 0 {
-        return vec![
+        let mut items = vec![
             facts(shell, crew, cx),
             plan(crew),
             div()
@@ -969,6 +1046,10 @@ fn tab_body(
                 .child(crew.note.clone())
                 .into_any_element(),
         ];
+        if let Some(trace) = shell.workspace.task_trace(&crew.key) {
+            items.push(verification_trace(trace));
+        }
+        return items;
     }
     let name = TABS.get(tab).copied().unwrap_or("Info");
     let text = match name {
@@ -977,7 +1058,15 @@ fn tab_body(
             a0 = crew.elapsed,
             a1 = crew.machine
         ),
-        "Files" => tr!("{a0} changed", a0 = crew.files),
+        "Files" => {
+            if crew.files.is_empty()
+                && let Some(path) = crew.copy_path.as_deref().filter(|path| !path.is_empty())
+            {
+                tr!("Working copy: {a0}", a0 = path)
+            } else {
+                tr!("{a0} changed", a0 = crew.files)
+            }
+        }
         "Crewmate" => tr!(
             "{a0}, size {a1}",
             a0 = crew.provider.name(),
@@ -1285,6 +1374,7 @@ fn tool(label: &str, glyph: &str, color: gpui::Hsla) -> gpui::Stateful<gpui::Div
 const MORE: &str = "browser-more";
 
 fn more(open: bool, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Renders browser overflow menu items; clicks open URLs via opener");
     let items = [
         (tr!("Copy page address"), "copy", None),
         (
@@ -1314,7 +1404,7 @@ fn more(open: bool, cx: &mut Context<Shell>) -> AnyElement {
                         .on_click(cx.listener(move |shell, _, _, cx| {
                             shell.pages.menu = None;
                             match url {
-                                Some(url) => cx.open_url(url),
+                                Some(url) => super::open_url(url, cx),
                                 None => cx.write_to_clipboard(gpui::ClipboardItem::new_string(
                                     BROWSER_ADDRESS.to_owned(),
                                 )),
@@ -1397,6 +1487,10 @@ fn browser_chrome(held: bool, menu: bool, cx: &mut Context<Shell>) -> AnyElement
 }
 
 pub fn browser(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Private browser rendering never records DOM contents");
+    if let Some(page) = &shell.browser_page {
+        return live_browser(shell, page, cx);
+    }
     let members = crew(shell);
     let worker = members
         .iter()
@@ -1487,7 +1581,74 @@ fn spot(index: usize, total: usize) -> (f32, f32) {
 }
 
 fn graph(purpose: &str, members: &[Crewmate]) -> AnyElement {
+    orbist_trace::skip!("Draw only real project membership edges");
     let total = members.len();
+    let spots: Vec<_> = (0..total).map(|index| spot(index, total)).collect();
+    let lines = spots.clone();
+    let wires = canvas(
+        |_, _, _| (),
+        move |bounds, (), window, _| {
+            let dim = Brush::solid(bounds.origin, 1.0, theme::hairline_strong());
+            let lit = Brush::solid(bounds.origin, 1.2, theme::accent().opacity(0.7));
+            for spot in &lines {
+                lit.polyline(&[(300.0, 210.0), *spot], false, window);
+                dim.circle(*spot, 4.0, window);
+            }
+            Brush::solid(bounds.origin, 1.0, theme::accent()).disc((300.0, 210.0), 7.0, window);
+        },
+    )
+    .absolute()
+    .size_full();
+    let labels = members.iter().zip(spots).map(|(crew, (x, y))| {
+        div()
+            .absolute()
+            .left(px(x + 8.0))
+            .top(px(y - 8.0))
+            .max_w(px(150.0))
+            .truncate()
+            .text_size(size_of(11.5))
+            .text_color(theme::muted())
+            .child(crew.title.clone())
+    });
+    control("graph", Role::Image, tr!("Knowledge graph"))
+        .relative()
+        .w(px(600.0))
+        .h(px(420.0))
+        .child(wires)
+        .children(labels)
+        .child(
+            div()
+                .absolute()
+                .left(px(312.0))
+                .top(px(198.0))
+                .max_w(px(180.0))
+                .truncate()
+                .text_size(size_of(12.0))
+                .child(purpose.to_owned()),
+        )
+        .into_any_element()
+}
+
+fn filtered_nodes(
+    nodes: &[orbist_protocol::KnowledgeNodeView],
+    tab: usize,
+) -> Vec<&orbist_protocol::KnowledgeNodeView> {
+    orbist_trace::skip!("Filters live knowledge nodes by the selected stage tab");
+    let kind = match tab {
+        0 => Some(orbist_protocol::KnowledgeKind::Direction),
+        2 => Some(orbist_protocol::KnowledgeKind::Reference),
+        3 => Some(orbist_protocol::KnowledgeKind::Finding),
+        _ => None,
+    };
+    nodes
+        .iter()
+        .filter(|node| kind.is_none_or(|wanted| node.kind == wanted))
+        .collect()
+}
+
+fn live_graph(purpose: &str, nodes: &[&orbist_protocol::KnowledgeNodeView]) -> AnyElement {
+    orbist_trace::skip!("Plots live knowledge nodes and connections in the stage canvas");
+    let total = nodes.len();
     let spots: Vec<_> = (0..total).map(|index| spot(index, total)).collect();
     let lines = spots.clone();
     let wires = canvas(
@@ -1507,16 +1668,21 @@ fn graph(purpose: &str, members: &[Crewmate]) -> AnyElement {
     )
     .absolute()
     .size_full();
-    let labels = members.iter().zip(spots).map(|(crew, (x, y))| {
+    let labels = nodes.iter().zip(spots).map(|(node, (x, y))| {
+        let color = if node.missing {
+            theme::lava()
+        } else {
+            theme::muted()
+        };
         div()
             .absolute()
             .left(px(x + 8.0))
             .top(px(y - 8.0))
-            .max_w(px(150.0))
+            .max_w(px(160.0))
             .truncate()
             .text_size(size_of(11.5))
-            .text_color(theme::muted())
-            .child(crew.title.clone())
+            .text_color(color)
+            .child(node.text.clone())
     });
     control("graph", Role::Image, tr!("Knowledge graph"))
         .relative()
@@ -1594,9 +1760,87 @@ fn description(members: &[Crewmate]) -> gpui::Stateful<gpui::Div> {
         .child(text)
 }
 
-fn inspector(name: &str, purpose: &str, members: &[Crewmate]) -> AnyElement {
-    let numbers = [
-        (tr!("Sources"), members.len().to_string()),
+fn knowledge_node_rows(nodes: &[&orbist_protocol::KnowledgeNodeView]) -> Vec<AnyElement> {
+    orbist_trace::skip!("Renders live knowledge nodes and missing-source badges");
+    nodes
+        .iter()
+        .enumerate()
+        .map(|(index, node)| {
+            let suffix = if node.missing {
+                tr!("{a0} · missing source", a0 = node.collection)
+            } else {
+                node.collection.clone()
+            };
+            control(("knowledge-node", index), Role::Label, node.text.clone())
+                .flex()
+                .flex_col()
+                .gap(px(2.0))
+                .p(px(6.0))
+                .rounded(px(6.0))
+                .border_1()
+                .border_color(if node.missing {
+                    theme::lava().opacity(0.5)
+                } else {
+                    theme::hairline()
+                })
+                .child(div().text_size(size_of(12.0)).child(node.text.clone()))
+                .child(mono(suffix, 10.5).text_color(if node.missing {
+                    theme::lava()
+                } else {
+                    theme::quiet()
+                }))
+                .into_any_element()
+        })
+        .collect()
+}
+
+fn knowledge_collection_rows(
+    collections: &[orbist_protocol::KnowledgeCollectionView],
+    cx: &mut Context<Shell>,
+) -> Vec<AnyElement> {
+    orbist_trace::skip!("Renders toggleable knowledge collection rows");
+    collections
+        .iter()
+        .map(|collection| {
+            let col_name = collection.name.clone();
+            let enabled = collection.enabled;
+            let state_text = if enabled { "On" } else { "Off" };
+            button(
+                SharedString::from(format!("collection-{}", collection.name)),
+                tr!(
+                    "Collection {a0}: {a1}",
+                    a0 = collection.name,
+                    a1 = state_text
+                ),
+            )
+            .justify_between()
+            .h(px(26.0))
+            .px(px(8.0))
+            .border_1()
+            .border_color(theme::hairline())
+            .text_size(size_of(11.5))
+            .child(collection.name.clone())
+            .child(mono(state_text.to_owned(), 11.0))
+            .on_click(cx.listener(move |shell, _, _, cx| {
+                shell
+                    .workspace
+                    .enable_knowledge_collection(&col_name, !enabled)
+                    .ok();
+                cx.notify();
+            }))
+            .into_any_element()
+        })
+        .collect()
+}
+
+fn inspector_numbers(
+    members: &[Crewmate],
+    nodes: &[&orbist_protocol::KnowledgeNodeView],
+    source_count: usize,
+) -> [gpui::Div; 3] {
+    orbist_trace::skip!("Renders source, usage, and link counters for the knowledge inspector");
+    [
+        (tr!("Sources"), source_count.to_string()),
         (
             tr!("Used"),
             format!(
@@ -1604,7 +1848,7 @@ fn inspector(name: &str, purpose: &str, members: &[Crewmate]) -> AnyElement {
                 members.iter().filter(|crew| crew.steps_done > 0).count()
             ),
         ),
-        (tr!("Links"), members.len().to_string()),
+        (tr!("Links"), nodes.len().max(members.len()).to_string()),
     ]
     .map(|(label, value)| {
         div()
@@ -1618,7 +1862,28 @@ fn inspector(name: &str, purpose: &str, members: &[Crewmate]) -> AnyElement {
             .gap(px(3.0))
             .child(heading(label))
             .child(mono(value, 16.0))
-    });
+    })
+}
+
+fn inspector(
+    name: &str,
+    purpose: &str,
+    members: &[Crewmate],
+    nodes: &[&orbist_protocol::KnowledgeNodeView],
+    collections: &[orbist_protocol::KnowledgeCollectionView],
+    cx: &mut Context<Shell>,
+) -> AnyElement {
+    orbist_trace::skip!(
+        "Renders the knowledge inspector with live nodes, sources, and collections"
+    );
+    let source_count = if nodes.is_empty() {
+        members.len()
+    } else {
+        nodes.len()
+    };
+    let numbers = inspector_numbers(members, nodes, source_count);
+    let node_list = knowledge_node_rows(nodes);
+    let collection_rows = knowledge_collection_rows(collections, cx);
     control("inspector", Role::Group, tr!("Inspector"))
         .w(px(300.0))
         .flex_none()
@@ -1646,7 +1911,7 @@ fn inspector(name: &str, purpose: &str, members: &[Crewmate]) -> AnyElement {
         )
         .child(
             mono(
-                tr!("{name} · {a0} links", name = name, a0 = members.len()),
+                tr!("{name} · {a0} links", name = name, a0 = source_count),
                 11.0,
             )
             .text_color(theme::quiet()),
@@ -1654,6 +1919,18 @@ fn inspector(name: &str, purpose: &str, members: &[Crewmate]) -> AnyElement {
         .child(inspector_tabs())
         .child(description(members))
         .child(div().flex().gap(px(6.0)).children(numbers))
+        .children(
+            (!node_list.is_empty())
+                .then(|| div().flex().flex_col().gap(px(6.0)).children(node_list)),
+        )
+        .children((!collection_rows.is_empty()).then(|| {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.0))
+                .child(heading(tr!("Collections")))
+                .children(collection_rows)
+        }))
         .child(div().flex_1())
         .child(
             button(
@@ -1671,7 +1948,17 @@ fn inspector(name: &str, purpose: &str, members: &[Crewmate]) -> AnyElement {
         .into_any_element()
 }
 
-fn graph_side(purpose: &str, members: &[Crewmate]) -> AnyElement {
+fn graph_side(
+    purpose: &str,
+    members: &[Crewmate],
+    nodes: &[&orbist_protocol::KnowledgeNodeView],
+) -> AnyElement {
+    orbist_trace::skip!("Renders either live knowledge nodes or the crew purpose graph");
+    let figure = if nodes.is_empty() {
+        graph(purpose, members)
+    } else {
+        live_graph(purpose, nodes)
+    };
     div()
         .flex_1()
         .min_w_0()
@@ -1682,7 +1969,7 @@ fn graph_side(purpose: &str, members: &[Crewmate]) -> AnyElement {
         .items_center()
         .justify_center()
         .overflow_hidden()
-        .child(graph(purpose, members))
+        .child(figure)
         .child(
             div()
                 .w_full()
@@ -1711,10 +1998,17 @@ fn graph_side(purpose: &str, members: &[Crewmate]) -> AnyElement {
 }
 
 pub fn knowledge(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!(
+        "Renders the Knowledge stage from live nodes, collections, and project purpose"
+    );
     let mate = shell.workspace.first_mate(shell.session.active());
     let purpose = mate.map_or_else(String::new, |mate| mate.purpose.clone());
     let name = mate.map_or_else(String::new, |mate| mate.name.clone());
     let members = crew(shell);
+    let all_nodes = shell.workspace.knowledge();
+    let collections = shell.workspace.knowledge_collections();
+    let selected_tab = shell.views.knowledge_tab;
+    let shown_nodes = filtered_nodes(all_nodes, selected_tab);
     let tabs = [
         tr!("Directions"),
         tr!("Graph"),
@@ -1724,9 +2018,15 @@ pub fn knowledge(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     .into_iter()
     .enumerate()
     .map(|(index, tab)| {
-        chip(tab, tab.to_owned(), index == 1)
-            .when(index != 1, |tab| tab.border_color(theme::clear()))
+        chip(tab, tab.to_owned(), index == selected_tab)
+            .when(index != selected_tab, |tab| {
+                tab.border_color(theme::clear())
+            })
             .child(keycap((index + 1).to_string()))
+            .on_click(cx.listener(move |shell, _, _, cx| {
+                shell.views.knowledge_tab = index;
+                cx.notify();
+            }))
     });
     let tabs = div()
         .flex()
@@ -1776,8 +2076,15 @@ pub fn knowledge(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .flex_1()
         .min_h_0()
         .flex()
-        .child(graph_side(&purpose, &members))
-        .child(inspector(&name, &purpose, &members))
+        .child(graph_side(&purpose, &members, &shown_nodes))
+        .child(inspector(
+            &name,
+            &purpose,
+            &members,
+            &shown_nodes,
+            collections,
+            cx,
+        ))
         .into_any_element();
     frame(vec![header, body])
 }
@@ -2065,13 +2372,44 @@ fn strip_item(
         }))
 }
 
+fn viewer_arrow(
+    id: &'static str,
+    label: &'static str,
+    glyph: &'static str,
+    delta: isize,
+    cx: &mut Context<Shell>,
+) -> gpui::Stateful<gpui::Div> {
+    orbist_trace::skip!("Renders previous/next navigation arrow in the artifact viewer");
+    button(id, label)
+        .flex_none()
+        .size(px(40.0))
+        .rounded_full()
+        .border_1()
+        .border_color(theme::hairline_strong())
+        .bg(theme::raised())
+        .child(icon(glyph, 16.0, theme::text()))
+        .on_click(cx.listener(move |shell, _, window, cx| shell.move_item(delta, window, cx)))
+}
+
 pub fn viewer(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!(
+        "Renders the artifact viewer from card evidence and live artifact metadata"
+    );
     let cards = shell.cards();
     let card = shell.deck.current(&cards);
+    let artifacts = shell.workspace.artifacts();
     let files = card.map_or_else(Vec::new, |card| card.evidence.clone());
+    let files = if files.is_empty() && !artifacts.is_empty() {
+        artifacts.iter().map(|item| item.name.clone()).collect()
+    } else {
+        files
+    };
     let from = card.map_or_else(String::new, |card| card.title.clone());
     let name = files.get(index).cloned().unwrap_or_default();
-    let missing = shell.missing.contains(&name);
+    let missing = shell.missing.contains(&name)
+        || artifacts
+            .iter()
+            .any(|item| item.name == name && item.missing);
     let label = if missing {
         tr!("{name} is missing", name = name)
     } else {
@@ -2083,19 +2421,8 @@ pub fn viewer(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> AnyElemen
         )
     };
     let top = viewer_top(shell, index, files.len(), &name, &from, cx);
-    let arrow = |id: &'static str, label: &'static str, glyph: &'static str, delta: isize| {
-        button(id, label)
-            .flex_none()
-            .size(px(40.0))
-            .rounded_full()
-            .border_1()
-            .border_color(theme::hairline_strong())
-            .bg(theme::raised())
-            .child(icon(glyph, 16.0, theme::text()))
-            .on_click(cx.listener(move |shell, _, window, cx| shell.move_item(delta, window, cx)))
-    };
-    let previous = arrow("previous-picture", tr!("Previous picture"), "prev", -1);
-    let next = arrow("next-picture", tr!("Next picture"), "next", 1);
+    let previous = viewer_arrow("previous-picture", tr!("Previous picture"), "prev", -1, cx);
+    let next = viewer_arrow("next-picture", tr!("Next picture"), "next", 1, cx);
     let shown = if missing {
         div()
             .size_full()
@@ -2161,4 +2488,172 @@ pub fn viewer(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> AnyElemen
                 .children(legend),
         )
         .into_any_element()
+}
+
+use orbist_protocol::local::{BrowserAction as Action, BrowserFrame};
+
+impl Shell {
+    pub(super) fn browser_action(&mut self, action: Action, cx: &mut Context<Self>) {
+        orbist_trace::skip!("Page content and input must remain private");
+        if let Some(reply) = self.sources().browser(&self.browser_task, action) {
+            if let Ok(frame) = reply {
+                self.browser_page = Some(frame);
+            } else {
+                self.browser_page.get_or_insert_default();
+                self.set_notice(
+                    Some(
+                        tr!("Browser unavailable. Check Chromium, site grant and control.").into(),
+                    ),
+                    cx,
+                );
+            }
+            cx.notify();
+        }
+    }
+}
+
+#[allow(clippy::too_many_lines)]
+fn live_browser(shell: &Shell, page: &BrowserFrame, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Render only the selected task's private DOM");
+    let Some(worker) = crew(shell)
+        .into_iter()
+        .find(|worker| worker.key == shell.browser_task)
+    else {
+        return frame(vec![
+            title(tr!("Browser unavailable"), tr!("Browser")),
+            close(cx),
+        ]);
+    };
+    let mut parts = record_head(shell, &worker, BROWSER_TAB, tr!("Built-in browser"), cx);
+    let mut bar = div()
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .p(px(12.))
+        .child(
+            div()
+                .flex_1()
+                .child(gpui_component::input::Input::new(&shell.browser_field)),
+        )
+        .child(
+            chip("grant", tr!("Grant site").into(), false).on_click(cx.listener(
+                |shell, _, _, cx| {
+                    shell.browser_action(
+                        Action::Grant(shell.browser_field.read(cx).value().to_string()),
+                        cx,
+                    );
+                },
+            )),
+        )
+        .child(
+            chip("open", tr!("Open URL").into(), false).on_click(cx.listener(
+                |shell, _, window, cx| {
+                    let url = shell.browser_field.read(cx).value().to_string();
+                    shell
+                        .browser_field
+                        .update(cx, |field, cx| field.set_value("", window, cx));
+                    shell.browser_action(Action::Open(url), cx);
+                },
+            )),
+        );
+    let held = page.held;
+    if !page.address.is_empty() || held {
+        bar = bar.child(
+            tool(
+                if held {
+                    tr!("Return control")
+                } else {
+                    tr!("Take control")
+                },
+                "pointer",
+                if held { theme::violet() } else { theme::text() },
+            )
+            .on_click(cx.listener(move |shell, _, _, cx| {
+                shell.browser_action(if held { Action::Return } else { Action::Take }, cx);
+            })),
+        );
+    }
+    parts.push(bar.into_any_element());
+    let mut body = div()
+        .id("browser-dom")
+        .flex_1()
+        .min_h_0()
+        .overflow_y_scroll()
+        .p(px(16.))
+        .flex()
+        .flex_col()
+        .gap(px(10.));
+    for site in &page.grants {
+        let revoke = site.clone();
+        body = body.child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(mono(site.clone(), 12.))
+                .child(
+                    chip(format!("revoke-{site}"), tr!("Revoke site").into(), false).on_click(
+                        cx.listener(move |shell, _, _, cx| {
+                            shell.browser_action(Action::Revoke(revoke.clone()), cx);
+                        }),
+                    ),
+                ),
+        );
+    }
+    if !page.address.is_empty() {
+        body = body.child(mono(page.address.clone(), 13.).text_color(if held {
+            theme::violet()
+        } else {
+            theme::text()
+        }));
+        if held {
+            let password = page.password;
+            if password {
+                body = body.child(gpui_component::input::Input::new(&shell.browser_password));
+            }
+            body = body.child(
+                chip(
+                    "browser-type",
+                    if password {
+                        tr!("Enter password")
+                    } else {
+                        tr!("Type into page")
+                    }
+                    .into(),
+                    true,
+                )
+                .on_click(cx.listener(move |shell, _, window, cx| {
+                    let field = if password {
+                        &shell.browser_password
+                    } else {
+                        &shell.browser_field
+                    };
+                    let text = field.read(cx).value().to_string();
+                    field.update(cx, |field, cx| field.set_value("", window, cx));
+                    shell.browser_action(
+                        if password {
+                            Action::SignIn(text)
+                        } else {
+                            Action::Input(text)
+                        },
+                        cx,
+                    );
+                })),
+            );
+        }
+        body = body.child(div().flex_none().child(page.text.clone()));
+        if held {
+            for (index, label) in page.controls.iter().enumerate() {
+                body = body.child(
+                    chip(format!("control-{index}"), label.clone(), false)
+                        .flex_none()
+                        .on_click(cx.listener(move |shell, _, _, cx| {
+                            shell.browser_action(Action::Click(index), cx);
+                        })),
+                );
+            }
+        }
+    }
+    parts.push(body.into_any_element());
+    sized_frame(shell.views.frame == Frame::Expanded, parts)
 }

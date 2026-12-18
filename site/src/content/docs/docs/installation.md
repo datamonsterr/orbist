@@ -98,4 +98,23 @@ If a download fails, check the release channel, version and architecture. A sour
 
 ## Removal
 
-Stop the service and quit Orbist. For packaged installs, use `sudo apt remove orbist`, move Orbist.app to Trash, or uninstall Orbist from Windows Settings. For archive installs, remove the installed executable from the chosen prefix and undo any PATH entry you added for it. Keep your state directory until you have backed up the projects and revoked the machine.
+Back up anything you need and revoke the machine before deleting its local identity. In **Settings → General → Start over**, choose **Reset Orbist…** to keep the app or **Uninstall Orbist…** to remove it too. Review the scope and confirm. Orbist quits before removing local data.
+
+From a terminal, quit the desktop and preview the operation first.
+
+```sh
+orbist clean --dry-run
+orbist uninstall --dry-run
+```
+
+Omit `--dry-run` to review the list and confirm. Use `--yes` for unattended removal. A package-managed installation prints the command to run separately. Local cleanup does not erase remote copies, projects, Git checkouts or provider logins.
+
+### Manual removal
+
+Quit the desktop and stop any foreground nodes. Remove only Orbist-owned files. If you set `ORBIST_DATA_DIR`, `--state` or custom trace and lease locations, inspect those locations first. Never delete a shared parent directory. Keep `~/.codex`, `~/.claude`, `~/.gemini` and project folders.
+
+- **Linux and WSL** — If installed, run `systemctl --user disable --now orbist.service` and remove `systemd/user/orbist.service` and `autostart/orbist.desktop` under `$XDG_CONFIG_HOME` (default `~/.config`). Remove `orbist` under `$XDG_DATA_HOME` (default `~/.local/share`). Delete entries for service `orbist` in Passwords and Keys. For Debian packages run `sudo apt remove orbist`. For a direct install delete the installed `~/.local/bin/orbist`, custom prefix binary or Orbist AppImage, plus any `applications/orbist.desktop` and `icons/hicolor/scalable/apps/orbist.svg` under the data home.
+- **macOS** — If installed, run `launchctl unload ~/Library/LaunchAgents/dev.orbist.service.plist` and delete that plist. Remove `~/Library/Application Support/Orbist` and the `orbist` service entries in Keychain Access. Move Orbist.app to Trash or delete the archive binary from the selected prefix (default `~/.local/bin/orbist`).
+- **Windows** — End and delete the Orbist task in Task Scheduler. Remove `%APPDATA%\Orbist` and Orbist generic credentials in Credential Manager. Use **Settings → Apps → Installed apps → Orbist → Uninstall** for the installer version. For the PowerShell archive remove `%LOCALAPPDATA%\Orbist\bin\orbist.exe` or the selected prefix binary.
+
+On every platform remove only `.orbist/traces` and `.orbist/checkout-leases` under your user home. For headless nodes remove the `orbist/coordinator` and `orbist/worker` directories under `XDG_STATE_HOME`, otherwise `$HOME/.local/state` or `%LOCALAPPDATA%` when HOME is unset. Undo any PATH entry you added manually.

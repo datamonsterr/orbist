@@ -121,7 +121,11 @@ fn title(card: &CardView, view: &PhoneView) -> String {
         CardKind::Attention => "Attention",
         CardKind::Consent => "Consent",
         CardKind::Merge => "Merge",
-        CardKind::Outcome | CardKind::Evidence | CardKind::WhatsNew | CardKind::Unknown => "Note",
+        CardKind::Outcome
+        | CardKind::Evidence
+        | CardKind::WhatsNew
+        | CardKind::Drift
+        | CardKind::Unknown => "Note",
     };
     let project = view
         .tasks
@@ -316,6 +320,15 @@ pub(crate) async fn notify(
                 let check = listen::ask(&jobs_for_check, move |home, service| {
                     if !service.may_publish(home) {
                         return Err(orbist_protocol::Refusal::StaleGeneration);
+                    }
+                    let mode = service.network_mode();
+                    if !mode.allows_orbist_service() {
+                        orbist_trace::event!(
+                            "network.blocked",
+                            "surface": "push",
+                            "mode": format!("{mode:?}").to_lowercase()
+                        );
+                        return Err(orbist_protocol::Refusal::Revoked);
                     }
                     listen::authorized(home, &recipient, node.as_deref(), Some(&grant))
                         .filter(|phone| phone.push.as_ref() == Some(&expected))

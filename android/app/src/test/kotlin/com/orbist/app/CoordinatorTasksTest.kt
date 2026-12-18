@@ -313,7 +313,11 @@ class CoordinatorTasksTest {
         session.start()
         until { computer.sent.isNotEmpty() }
         computer.welcome(seq = 0, catchUp = "reload", changes = listOf("orbist-workspace-v1", "orbist-keyed-asks-v1"), orbistPairingId = "pair-1")
-        until { computer.answer(StandInComputer.json(emptyList<Any>())); session.reach.value == PhoneReach.InReach }
+        until {
+            computer.answer(StandInComputer.json(emptyList<Any>()))
+            session.reach.value == PhoneReach.InReach &&
+                compose.onAllNodesWithTag("record-tab-crewmate").fetchSemanticsNodes().isNotEmpty()
+        }
 
         compose.onNodeWithTag("record-tab-crewmate").assertIsDisplayed().performClick()
         until { computer.answer(); compose.onAllNodesWithTag("steer-box").fetchSemanticsNodes().isNotEmpty() }

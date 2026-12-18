@@ -7,6 +7,8 @@ async fn isolate_delivery_batch() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[("left", Role::Worker), ("right", Role::Worker)]).await?;
     sim.act("home", Action::Grant("A", "check"))?;
     sim.act("home", Action::Grant("B", "review"))?;
+    sim.act("home", Action::Require("A", "Pass checks"))?;
+    sim.act("home", Action::Require("B", "Pass review"))?;
     sim.act("home", Action::Batch("A,B"))?;
     sim.act("left", Action::Edit("src/main", "v1"))?;
     sim.act("right", Action::Edit("src/main", "v2"))?;

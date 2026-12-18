@@ -29,12 +29,12 @@ pub(super) struct Scope {
 pub(super) fn title(tab: SettingsTab) -> &'static str {
     orbist_trace::skip!("Static page scope classification");
     match tab.group() {
-        SettingsTab::Intelligence => "Intelligence",
-        SettingsTab::Projects => "Projects",
-        SettingsTab::Panels => "Panels",
-        SettingsTab::Secrets => "Secrets",
-        SettingsTab::Observe => "Observe",
-        SettingsTab::Integrations => "Integrations",
+        SettingsTab::Intelligence => tr!("Intelligence"),
+        SettingsTab::Projects => tr!("Projects"),
+        SettingsTab::Panels => tr!("Panels"),
+        SettingsTab::Secrets => tr!("Secrets"),
+        SettingsTab::Observe => tr!("Observe"),
+        SettingsTab::Integrations => tr!("Integrations"),
         _ => "",
     }
 }
@@ -58,7 +58,7 @@ impl Shell {
             node: None,
             name: fleet
                 .home_device
-                .map_or_else(|| "This computer".into(), |(_, name)| name),
+                .map_or_else(|| tr!("This computer").into(), |(_, name)| name),
             online: true,
         }];
         choices.extend(
@@ -107,7 +107,7 @@ impl Shell {
         self.scope.generation += 1;
         let generation = self.scope.generation;
         let Some(reply) = self.sources().device_request(request) else {
-            self.scope.error = Some("unsupported".into());
+            self.scope.error = Some(tr!("unsupported").into());
             self.scope.config = None;
             return;
         };
@@ -117,10 +117,10 @@ impl Shell {
                 Ok(Ok(LocalReply::Output(view))) => {
                     serde_json::from_value::<DeviceSettings>(view["revision"].clone())
                         .map(|config| (config, view))
-                        .map_err(|_| "unsupported".to_owned())
+                        .map_err(|_| tr!("unsupported").to_owned())
                 }
                 Ok(Err(reason)) => Err(reason),
-                _ => Err("Device unavailable".into()),
+                _ => Err(tr!("Device unavailable").into()),
             }
         });
         cx.spawn(async move |shell, cx| {
@@ -152,6 +152,9 @@ impl Shell {
 
     fn toggle_device(&mut self, key: SettingKey, cx: &mut Context<Self>) {
         orbist_trace::skip!("device_call traces the submitted edit");
+        if self.scope.busy {
+            return;
+        }
         let Some(config) = self.scope.config.as_mut() else {
             return;
         };
@@ -187,16 +190,18 @@ pub(super) fn picker(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElemen
         return None;
     }
     let selected = choices.iter().find(|d| d.node == shell.scope.node);
-    let name = selected.map_or("unavailable", |d| d.name.as_str());
+    let name = selected.map_or(tr!("unavailable"), |d| d.name.as_str());
     let online = selected.is_some_and(|d| d.online);
-    let rev = shell
-        .scope
-        .config
-        .as_ref()
-        .map_or_else(String::new, |c| format!("rev {}/{}", c.applied, c.desired));
-    let state = if online { "" } else { "Offline" };
+    let rev = shell.scope.config.as_ref().map_or_else(String::new, |c| {
+        tr!(
+            "rev {applied}/{desired}",
+            applied = c.applied,
+            desired = c.desired
+        )
+    });
+    let state = if online { "" } else { tr!("Offline") };
     Some(
-        button("device-scope", "Device")
+        button("device-scope", tr!("Device"))
             .p(px(4.))
             .child(dot(
                 if online {
@@ -206,7 +211,12 @@ pub(super) fn picker(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElemen
                 },
                 7.,
             ))
-            .child(format!("Device  {name}  {state}  {rev} ▾"))
+            .child(tr!(
+                "Device  {name}  {state}  {rev} ▾",
+                name = name,
+                state = state,
+                rev = rev
+            ))
             .on_click(cx.listener(|shell, _, _, cx| {
                 shell.scope.menu = !shell.scope.menu;
                 cx.notify();
@@ -230,25 +240,27 @@ pub(super) fn menu(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement>
                 let label = if d.online {
                     d.name
                 } else {
-                    format!("{} · Offline", d.name)
+                    tr!("{name} · Offline", name = d.name)
                 };
-                button(("choose-device", index), format!("Device: {label}"))
-                    .p(px(6.))
-                    .child(label)
-                    .on_click(cx.listener(move |shell, _, _, cx| {
-                        shell.scope = Scope {
-                            node: d.node.clone(),
-                            generation: shell.scope.generation,
-                            ..Scope::default()
-                        };
-                        shell.read_device(cx);
-                    }))
+                button(
+                    ("choose-device", index),
+                    tr!("Device: {label}", label = label),
+                )
+                .p(px(6.))
+                .child(label)
+                .on_click(cx.listener(move |shell, _, _, cx| {
+                    shell.scope = Scope {
+                        node: d.node.clone(),
+                        generation: shell.scope.generation,
+                        ..Scope::default()
+                    };
+                    shell.read_device(cx);
+                }))
             }))
             .into_any_element(),
     )
 }
 
-#[allow(clippy::too_many_lines)]
 pub(super) fn banner(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
     orbist_trace::skip!("Display resolved rows without exposing local editors on another computer");
     if title(shell.pages.tab).is_empty() {
@@ -267,10 +279,10 @@ pub(super) fn banner(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElemen
         .bg(theme::hover());
     let Some(device) = choices.iter().find(|d| d.node == shell.scope.node) else {
         return Some(
-            body.child("Device unavailable · no longer available")
+            body.child(tr!("Device unavailable · no longer available"))
                 .child(
-                    button("reset-device", "Choose this computer")
-                        .child("Choose this computer")
+                    button("reset-device", tr!("Choose this computer"))
+                        .child(tr!("Choose this computer"))
                         .on_click(cx.listener(|shell, _, _, cx| {
                             shell.scope = Scope {
                                 generation: shell.scope.generation + 1,
@@ -283,11 +295,11 @@ pub(super) fn banner(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElemen
         );
     };
     let name = &device.name;
-    let label = format!("Editing {name}");
+    let label = tr!("Editing {name}", name = name);
     body = body.child(control("editing-device", Role::Label, label.clone()).child(label));
     if let Some(message) = &shell.scope.error {
-        body = body
-            .child(control("device-error", Role::Alert, message.clone()).child(message.clone()));
+        let message = label_for(message);
+        body = body.child(control("device-error", Role::Alert, message).child(message));
     }
     let Some(config) = &shell.scope.config else {
         return Some(body.into_any_element());
@@ -300,23 +312,38 @@ pub(super) fn banner(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElemen
             .unwrap_or_default()
             .as_secs()
             .saturating_sub(last / 1000);
-        body = body.child(format!(
-            "Offline · stale rev {} · last contact {seconds}s ago",
-            config.applied
+        body = body.child(tr!(
+            "Offline · stale rev {revision} · last contact {seconds}s ago",
+            revision = config.applied,
+            seconds = seconds
         ));
     }
     if config.failed {
-        body = body.child("Install failed · review settings");
+        body = body.child(tr!("Install failed · review settings"));
     } else if config.pending() {
         body = body.child(if device.online {
-            format!("Pending rev {}", config.desired)
+            tr!("Pending rev {revision}", revision = config.desired)
         } else {
-            format!(
-                "Pending rev {} · applies when {name} reconnects",
-                config.desired
+            tr!(
+                "Pending rev {revision} · applies when {name} reconnects",
+                revision = config.desired,
+                name = name
             )
         });
     }
+    Some(rows(shell, device, config, body, cx).into_any_element())
+}
+
+fn rows(
+    shell: &Shell,
+    device: &Choice,
+    config: &DeviceSettings,
+    mut body: gpui::Div,
+    cx: &mut Context<Shell>,
+) -> gpui::Div {
+    orbist_trace::skip!("Render only allowlisted fields on the selected page");
+    let view = &shell.scope.view;
+    let name = &device.name;
     let keys: &[SettingKey] = match shell.pages.tab.group() {
         SettingsTab::Intelligence => &[SettingKey::Routing, SettingKey::Preset, SettingKey::Cap],
         SettingsTab::Projects => &[SettingKey::ProjectIsolation],
@@ -331,27 +358,38 @@ pub(super) fn banner(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElemen
         let row = &view["settings"][format!("{key:?}")];
         let source = row["winner"].as_str().unwrap_or("machine");
         let limit = if key == SettingKey::Cap {
-            " · limit 2"
+            tr!(" · limit 2")
         } else {
             ""
         };
-        let label = format!("{key:?}: {value:?}");
+        let label = tr!(
+            "{key}: {value}",
+            key = label_for(&format!("{key:?}")),
+            value = label_for(&format!("{value:?}"))
+        );
         body = body.child(
             button(("device-row", key as usize), label.clone())
                 .p(px(6.))
-                .child(format!("{label} · {source}{limit}"))
+                .child(tr!(
+                    "{label} · {source}{limit}",
+                    label = label,
+                    source = label_for(source),
+                    limit = limit
+                ))
                 .on_click(cx.listener(move |shell, _, _, cx| shell.toggle_device(key, cx))),
         );
     }
     if let Some(node) = device.node.clone() {
         if shell.pages.tab == SettingsTab::Secrets {
-            body = body.child("Vault references only · credentials stay on this device");
+            body = body.child(tr!(
+                "Vault references only · credentials stay on this device"
+            ));
         }
         if shell.pages.tab == SettingsTab::Intelligence && device.online {
-            let label = format!("Sign in on {name}");
+            let label = tr!("Sign in on {name}", name = name);
             body = body.child(
                 button("device-login", label.clone())
-                    .child(format!("Codex · {label}"))
+                    .child(tr!("Codex · {label}", label = label))
                     .on_click(cx.listener(move |shell, _, _, cx| {
                         shell.device_call(
                             LocalRequest::DeviceSignIn {
@@ -362,9 +400,49 @@ pub(super) fn banner(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElemen
                     })),
             );
             if let Some(status) = view["sign_in"].as_str() {
-                body = body.child(status.to_owned());
+                body = body.child(label_for(status));
             }
         }
     }
-    Some(body.into_any_element())
+    body
+}
+
+fn label_for(value: &str) -> &'static str {
+    orbist_trace::skip!("Only known device labels and safe errors are displayed");
+    match value {
+        "Routing" => tr!("Routing"),
+        "Integrations" => tr!("Integrations"),
+        "VaultReference" => tr!("VaultReference"),
+        "Panels" => tr!("Panels"),
+        "Observe" => tr!("Observe"),
+        "ProjectIsolation" => tr!("ProjectIsolation"),
+        "Preset" => tr!("Preset"),
+        "Cap" => tr!("Cap"),
+        "On" => tr!("On"),
+        "Off" => tr!("Off"),
+        "Balanced" => tr!("Balanced"),
+        "Quiet" => tr!("Quiet"),
+        "DeviceVault" => tr!("DeviceVault"),
+        "AccountVault" => tr!("AccountVault"),
+        "One" => tr!("One"),
+        "Two" => tr!("Two"),
+        "machine" => tr!("machine"),
+        "project" => tr!("project"),
+        "template" => tr!("template"),
+        "Waiting" => tr!("Waiting"),
+        "Offline" => tr!("Offline"),
+        "Failed" => tr!("Failed"),
+        "unsupported" => tr!("unsupported"),
+        "Device unavailable" => tr!("Device unavailable"),
+        "Device unavailable · no longer available" => {
+            tr!("Device unavailable · no longer available")
+        }
+        "Complete the device prompt on that computer" => {
+            tr!("Complete the device prompt on that computer")
+        }
+        "Signed in" => tr!("Signed in"),
+        "Device busy" => tr!("Device busy"),
+        "Edited elsewhere — review" => tr!("Edited elsewhere — review"),
+        _ => tr!("Device unavailable"),
+    }
 }

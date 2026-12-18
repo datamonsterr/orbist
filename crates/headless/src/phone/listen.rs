@@ -12,6 +12,7 @@ use std::{
 use aws_lc_rs::rand::SecureRandom as _;
 use orbist_mobile::Backend;
 use orbist_protocol::{CrewStatus, LocalView, PhoneSystem, PhoneView};
+use orbist_store::Scope;
 use serde_json::{Value, json};
 use tokio::{
     net::TcpListener,
@@ -210,6 +211,116 @@ pub(super) fn authorized(
     try_authorized(home, pin, node, grant).ok().flatten()
 }
 
+const STANDBY_ASKED_KEY: &str = "phone/standby-asked";
+const STANDBY_TAKEOVER_ID_KEY: &str = "phone/takeover-id";
+
+fn standby_handle(
+    home: &mut orbist_fleet::Coordinator,
+    _service: &mut crate::service::Service,
+    phone: &Phone,
+    channel: &str,
+    args: &[Value],
+) -> std::result::Result<Value, String> {
+    orbist_trace::event!("phone.standby_ask", "channel": channel);
+    match channel {
+        "inf:standby:offer" => {
+            if !args.is_empty() {
+                return Err("invalid standby offer arguments".to_owned());
+            }
+            let (copy_at, _) = home.copy_status();
+            let standby = home.standby_status();
+            let home_name = standby
+                .as_ref()
+                .map(|s| s.active.clone())
+                .filter(|name| !name.is_empty())
+                .unwrap_or_else(|| home.identity().device_name.clone());
+            let contact = if home.authority_generation().is_some() {
+                "in-reach"
+            } else {
+                "lost"
+            };
+            let home_number = home.authority_generation().unwrap_or(1).max(1);
+            let asked = home
+                .lookup(Scope::Engine, STANDBY_ASKED_KEY)
+                .map_err(|e| e.to_string())?
+                .map(|record| record.value);
+            Ok(json!({
+                "copyAt": copy_at,
+                "home": {
+                    "name": home_name,
+                    "contact": contact,
+                    "heardAt": copy_at,
+                    "slept": false,
+                },
+                "homeNumber": home_number,
+                "copies": [],
+                "ready": contact == "lost" && copy_at.is_some() && standby.is_some_and(|s| s.witness.is_none() && !s.contested && s.standby_behind==0),
+                "asked": asked,
+            }))
+        }
+        "inf:standby:take-over" | "inf:standby:takeover" => {
+            let id = args
+                .first()
+                .and_then(|arg| arg["id"].as_str())
+                .filter(|id| {
+                    !id.is_empty()
+                        && id.len() <= 64
+                        && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                })
+                .ok_or_else(|| "invalid takeover request id".to_owned())?;
+            let scope = super::pairing_id(&phone.pin, &phone.grant);
+            let receipt_key = format!("phone/standby-takeover/{scope}/{id}");
+            if let Some(existing) = home
+                .lookup(Scope::Engine, &receipt_key)
+                .map_err(|e| e.to_string())?
+            {
+                return Ok(existing.value);
+            }
+            if home.authority_generation().is_some() {
+                return Ok(json!({
+                    "state": "refused",
+                    "text": format!("This computer still hears {}.", home.identity().device_name),
+                }));
+            }
+            if home.copy_status().0.is_none() {
+                return Ok(json!({
+                    "state": "refused",
+                    "text": "This computer does not hold a confirmed copy yet.",
+                }));
+            }
+            let answer = match home.manual_takeover(true) {
+                Ok(_) => json!({
+                    "state": "started",
+                    "text": "Taking over as home.",
+                }),
+                Err(error) => json!({
+                    "state": "refused",
+                    "text": error.to_string(),
+                }),
+            };
+            if answer["state"] != "started" {
+                return Ok(answer);
+            }
+            let changes = vec![
+                super::put(receipt_key, &answer)?,
+                super::put(STANDBY_ASKED_KEY.to_owned(), &answer)?,
+                super::put(STANDBY_TAKEOVER_ID_KEY.to_owned(), &id)?,
+            ];
+            super::commit(home, &changes)?;
+            Ok(answer)
+        }
+        _ => Err("unsupported".to_owned()),
+    }
+}
+
+fn standby_routes(view: &LocalView) -> Value {
+    orbist_trace::skip!("Routing metadata for paired phones contains private addresses and pins");
+    let routes = view.fleet.standby.iter().flat_map(|s|&s.phone_routes).map(|(name,(pin,addresses))| {
+        json!({"deviceId":pin,"name":name,"pin":pin,"listens":addresses})
+    });
+    Value::Array(routes.collect())
+}
+
 impl Backend for Session {
     type Changes = watch::Receiver<LocalView>;
     const FEATURES: &[&str] = &[
@@ -222,8 +333,10 @@ impl Backend for Session {
         "phone-scene-level",
         "orbist-workspace-v1",
         "orbist-keyed-asks-v1",
+        "standby-phone",
     ];
     const LIMIT: usize = 46 << 20;
+    const SUPPORTS_STANDBY: bool = true;
 
     fn subscribe(&self) -> anyhow::Result<(Self::Changes, u64)> {
         Ok((self.shared.views.clone(), 0))
@@ -238,6 +351,48 @@ impl Backend for Session {
         let phone_pin = self.phone_pin.as_deref()?;
         let grant = self.grant.as_deref()?;
         Some(super::pairing_id(phone_pin, grant))
+    }
+
+    fn channels(&self) -> &'static [&'static str] {
+        orbist_trace::skip!("Static list used for both welcome and request admission");
+        channels::SERVED
+    }
+
+    fn welcome_extra(&self) -> Option<Value> {
+        orbist_trace::skip!("Projects home number and standby routes into welcome");
+        let view = self.shared.views.borrow();
+        let home_number = view.fleet.authority.unwrap_or(1).max(1);
+        let mut extra = serde_json::Map::new();
+        extra.insert("homeNumber".into(), json!(home_number));
+        if let Some(progress) = &view.fleet.home_move {
+            extra.insert("homeMove".into(), json!(progress));
+        }
+        if let Some(takeover) = &view.fleet.takeover_id {
+            extra.insert("takeOver".into(), json!(takeover));
+        }
+        extra.insert("standbys".into(), standby_routes(&view));
+        Some(Value::Object(extra))
+    }
+
+    async fn standby_ask(
+        &self,
+        pin: String,
+        channel: String,
+        args: Vec<Value>,
+    ) -> std::result::Result<Value, String> {
+        orbist_trace::skip!(
+            "Standby phone offer and takeover dispatch; transitions trace inside Coordinator"
+        );
+        let node = self.node.clone();
+        let grant = self.grant.clone();
+        ask(&self.shared.jobs, move |home, service| {
+            let known = try_authorized(home, &pin, node.as_deref(), grant.as_deref())
+                .map_err(|_| "unavailable".to_owned())?
+                .ok_or_else(|| "removed".to_owned())?;
+            standby_handle(home, service, &known, &channel, &args)
+        })
+        .await
+        .map_err(|_| "unavailable".to_owned())?
     }
 
     async fn pair(&self, pin: String, body: Value) -> (u16, Value) {
@@ -255,6 +410,7 @@ impl Backend for Session {
                 },
                 node,
                 push: None,
+                approve_identity: false,
             };
             super::join(home, &pair.code, &joined, pair.again)
         })
@@ -357,7 +513,7 @@ impl Backend for Session {
                 self.pending_board = false;
                 self.seq += 1;
                 return Ok(
-                    json!({"t":"push","seq":self.seq,"channel":"inf:tasks","payload":payload}),
+                    json!({"t":"push","seq":self.seq,"channel":"inf:tasks","payload":payload,"homeMove":changes.borrow().fleet.home_move,"standbys":standby_routes(&changes.borrow())}),
                 );
             }
             if let Some((project_id, text)) = self.pending_replies.pop_front() {
@@ -419,11 +575,34 @@ mod tests {
             sign_ins: Vec::new(),
             forge_sign_ins: Vec::new(),
             forge: None,
+            workspace: String::new(),
+            workspaces: Vec::new(),
+            knowledge: Vec::new(),
+            collections: Vec::new(),
+            artifacts: Vec::new(),
+            suggestions: Vec::new(),
+            preferences: Vec::new(),
+            pinned_notes: Vec::new(),
         }
     }
 
     #[tokio::test]
     async fn transient_notes_do_not_emit_firstmate_reply_and_coalesced_landed_emit_all() {
+        let crew = |task: &str, title: &str, status, note: &str| CrewView {
+            review: None,
+            task: task.to_owned(),
+            title: title.to_owned(),
+            status,
+            note: note.to_owned(),
+            knowledge_used: 0,
+            trace: None,
+            dependencies: Vec::new(),
+            ready: false,
+            tags: Vec::new(),
+            backlogged: false,
+            steps: Vec::new(),
+            copy_path: None,
+        };
         let mut view = empty_view();
         view.mates.push(MateView {
             id: "global".to_owned(),
@@ -432,28 +611,14 @@ mod tests {
             login_mode: String::default(),
             draft: None,
             history: vec![],
+            recalled: vec![],
+            shared_instructions: String::new(),
+            private_instructions: String::new(),
+            spec_path: String::new(),
             crew: vec![
-                CrewView {
-                    review: None,
-                    task: "t-work".to_owned(),
-                    title: "work".to_owned(),
-                    status: CrewStatus::Working,
-                    note: "running tool...".to_owned(),
-                },
-                CrewView {
-                    review: None,
-                    task: "t-ask".to_owned(),
-                    title: "ask".to_owned(),
-                    status: CrewStatus::Asking,
-                    note: "Approve?".to_owned(),
-                },
-                CrewView {
-                    review: None,
-                    task: "t-fail".to_owned(),
-                    title: "fail".to_owned(),
-                    status: CrewStatus::Failed,
-                    note: "crashed".to_owned(),
-                },
+                crew("t-work", "work", CrewStatus::Working, "running tool..."),
+                crew("t-ask", "ask", CrewStatus::Asking, "Approve?"),
+                crew("t-fail", "fail", CrewStatus::Failed, "crashed"),
             ],
         });
         assert!(
@@ -462,20 +627,18 @@ mod tests {
         );
         assert_eq!(changed_replies(&view, &HashMap::new()), Vec::new());
 
-        view.mates[0].crew.push(CrewView {
-            review: None,
-            task: "t-done-1".to_owned(),
-            title: "done 1".to_owned(),
-            status: CrewStatus::Landed,
-            note: "First landed".to_owned(),
-        });
-        view.mates[0].crew.push(CrewView {
-            review: None,
-            task: "t-done-2".to_owned(),
-            title: "done 2".to_owned(),
-            status: CrewStatus::Landed,
-            note: "Second landed".to_owned(),
-        });
+        view.mates[0].crew.push(crew(
+            "t-done-1",
+            "done 1",
+            CrewStatus::Landed,
+            "First landed",
+        ));
+        view.mates[0].crew.push(crew(
+            "t-done-2",
+            "done 2",
+            CrewStatus::Landed,
+            "Second landed",
+        ));
         assert_eq!(
             changed_replies(&view, &HashMap::new()),
             vec![
@@ -493,6 +656,7 @@ mod tests {
             address: "127.0.0.1:0".parse().unwrap(),
             advertised: Vec::new(),
             pin: "host-pin".to_owned(),
+            announce: false,
             announced: None,
         });
         super::super::save(
@@ -504,6 +668,7 @@ mod tests {
                 system: PhoneSystem::Ios,
                 node: None,
                 push: None,
+                approve_identity: false,
             },
         )
         .unwrap();

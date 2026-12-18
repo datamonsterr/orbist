@@ -62,6 +62,9 @@ Native clients use self-signed P-256 identities and TLS 1.3. Select `ring` expli
 
 ## Verification
 
+Mobile v1 reads automation rules and integration status from the coordinator. Pause all uses a replay key scoped to the current pairing. The welcome lists supported channels. New peers reject unadvertised operations with the typed error `unsupported`. On older peers without a list, suppress these optional operations and retain legacy conversation support. Knowledge is outside mobile v1. Verify the [WebSocket journeys](../crates/headless/src/phone/tests.rs) and repeat against the paired Android and iOS apps, including unsupported peers and grant removal.
+
+
 On an Android 15 AOSP x86_64 emulator (WebView 124, 360 dp, portrait and landscape), we scanned the Rust companion’s terminal QR once with the emulated camera, confirmed the computer, sent a text and received a live human reply. We pointed to a note paragraph, sent a note-only annotation and marked the note done. After opting into system alerts, we tapped a generic alert, opened the correct question and answered **Yes** in landscape. Revocation disconnected the phone. Physical phones and Xcode UI remain unverified.
 
 Run [`python3 scripts/check-mobile`](../scripts/check-mobile) from the root for offline contract, bundle, fixture, identity and service checks. The frame bridge CSP regression check requires Node to verify script hashes. They cannot establish runtime parity.

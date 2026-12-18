@@ -515,11 +515,16 @@ fn a_suspended_home_wakes_as_a_follower_and_never_takes_authority_back() {
     );
     home.line_starting("replicated");
     home.line_starting("listening ");
+    Client::connect(&dir.join("desk")).view_after(&LocalRequest::View);
 
     signal(&home, Signal::STOP);
     let taken = generation(&standby, "leading");
     assert!(taken > 1);
     standby.line_starting("listening ");
+    assert!(matches!(
+        Client::connect(&dir.join("spare")).call(&LocalRequest::Status),
+        LocalReply::Status(_)
+    ));
     signal(&home, Signal::CONT);
 
     let followed = generation(&home, "following");
@@ -544,6 +549,10 @@ fn a_suspended_home_wakes_as_a_follower_and_never_takes_authority_back() {
     refused_on_return(&mut Client::connect(&dir.join("desk")));
     let mut leader = Client::connect(&dir.join("spare"));
     leader.view_after(&LocalRequest::View);
+    assert_eq!(
+        Client::connect(&dir.join("desk")).call(&LocalRequest::Shutdown),
+        LocalReply::Done
+    );
     drop((home, standby, witness));
 }
 

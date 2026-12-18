@@ -146,7 +146,8 @@ fn choice(
 const FOLDER_FORM: &str = "add folder";
 
 fn add(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> AnyElement {
-    let ask = |text: &str| Intent::Ask(text.to_owned());
+    orbist_trace::skip!("Rendering project settings only checks account availability");
+    let ask = |text: &str| shell.ask_setting(text.to_owned());
     let tiles = [
         (
             "search",
@@ -176,7 +177,7 @@ fn add(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> AnyElement 
             "move",
             tr!("Migrate a kunchenguid/firstmate setup"),
             tr!("Bring your projects over"),
-            ask(tr!("Migrate my kunchenguid/firstmate setup")),
+            Intent::Menu("firstmate-folder".into()),
         ),
     ]
     .into_iter()
@@ -202,7 +203,9 @@ fn add(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> AnyElement 
         )
         .into_any_element();
     let open = state.menu.as_deref() == Some(FOLDER_FORM);
+    let migrate = state.menu.as_deref() == Some("firstmate-folder");
     let form = card()
+        .children(migrate.then(|| div().child(tr!("Add one Firstmate folder at a time. Settings and secrets stay in the original tool."))))
         .flex_row()
         .flex_wrap()
         .items_center()
@@ -215,7 +218,10 @@ fn add(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> AnyElement 
             tr!("Add project"),
             Intent::AddProject,
             cx,
-        ));
+        ))
+        .when_some(shell.project_error.clone(), |form, error| {
+            form.child(div().w_full().child(error))
+        });
     div()
         .flex()
         .flex_col()
@@ -228,11 +234,53 @@ fn add(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> AnyElement 
                 .children(tiles)
                 .child(key),
         )
-        .children(open.then_some(form))
+        .children((open || migrate).then_some(form))
         .into_any_element()
 }
 
+fn workspace_section(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Builds workspace list and creation form from current settings");
+    let sources = shell.sources();
+    let active = sources.active_workspace();
+    let mut rows: Vec<AnyElement> = sources
+        .workspaces()
+        .into_iter()
+        .map(|workspace| {
+            let current = workspace.name == active;
+            let count = tr!("{a0} projects", a0 = workspace.projects);
+            let mut line = row(tr!("Workspace: {a0}", a0 = workspace.name))
+                .child(icon("folder", 15.0, theme::quiet()))
+                .child(titled(workspace.name.clone(), count));
+            if current {
+                line = line.child(mono(tr!("Active").to_owned(), 11.5).text_color(theme::accent()));
+            } else {
+                line = line.child(outline(
+                    tr!("{a0}: Switch", a0 = workspace.name),
+                    tr!("Switch"),
+                    Intent::WorkspaceSwitch(workspace.name),
+                    cx,
+                ));
+            }
+            line.into_any_element()
+        })
+        .collect();
+    rows.push(
+        row(tr!("New workspace"))
+            .child(icon("plus", 15.0, theme::quiet()))
+            .child(field(tr!("Workspace name"), &shell.forms.workspace).flex_1())
+            .child(outline(
+                tr!("New workspace: Create"),
+                tr!("Create"),
+                Intent::WorkspaceCreate,
+                cx,
+            ))
+            .into_any_element(),
+    );
+    divided(rows).into_any_element()
+}
+
 pub fn list(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
+    orbist_trace::skip!("Renders projects and workspaces settings page from current state");
     let rows: Vec<_> = shell
         .sources()
         .projects()
@@ -245,17 +293,17 @@ pub fn list(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head,
         row(tr!("New projects go in {home}", home = home))
             .child(icon("folder", 16.0, theme::quiet()))
             .child(titled(tr!("New projects go in"), ""))
-            .child(mono(home.clone(), 12.0).text_color(theme::quiet()))
+            .child(field(tr!("New projects go in"), &shell.forms.destination).flex_1())
             .child(outline(
-                tr!("Choose folder"),
-                tr!("Choose folder"),
-                Intent::Ask(tr!("Keep new projects in ").to_owned()),
+                tr!("Save project defaults"),
+                tr!("Save"),
+                Intent::SaveProjectDefaults(false),
                 cx,
             ))
             .child(link(
                 tr!("Use default"),
                 tr!("Use default"),
-                Intent::Ask(tr!("Keep new projects in the default folder").to_owned()),
+                Intent::SaveProjectDefaults(true),
                 cx,
             )),
     );
@@ -279,6 +327,7 @@ pub fn list(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head,
         head,
         vec![
             section(tr!("Your projects"), divided(rows)),
+            section(tr!("Workspaces"), workspace_section(shell, cx)),
             section(tr!("Add project"), add(shell, state, cx)),
             section(tr!("Where they live"), lives),
         ],
@@ -309,6 +358,54 @@ fn spoken_detail(
         .into_any_element()
 }
 
+fn appearance_rows(index: usize, appearance: [u8; 2], cx: &mut Context<Shell>) -> [AnyElement; 2] {
+    orbist_trace::skip!("Render color and icon choices for project settings");
+    [
+        row(tr!("Project color"))
+            .child(tr!("Color"))
+            .children((0..6).map(|color| {
+                let pair = [color, appearance[1]];
+                let (_, tint) = crate::ui::common::project_mark(pair);
+                act(
+                    tr!("Project color {number}", number = color + 1),
+                    Intent::Appearance(index, pair),
+                    cx,
+                )
+                .child(icon(
+                    if color == appearance[0] {
+                        "check-circle"
+                    } else {
+                        "folder"
+                    },
+                    18.,
+                    tint,
+                ))
+            }))
+            .into_any_element(),
+        row(tr!("Center icon"))
+            .child(tr!("Center icon"))
+            .children((0..6).map(|glyph| {
+                let pair = [appearance[0], glyph];
+                let (name, tint) = crate::ui::common::project_mark(pair);
+                act(
+                    tr!("Center icon {name}", name = name),
+                    Intent::Appearance(index, pair),
+                    cx,
+                )
+                .child(icon(
+                    name,
+                    18.,
+                    if glyph == appearance[1] {
+                        tint
+                    } else {
+                        theme::quiet()
+                    },
+                ))
+            }))
+            .into_any_element(),
+    ]
+}
+
 fn details(
     shell: &Shell,
     index: usize,
@@ -316,7 +413,9 @@ fn details(
     state: &PageState,
     cx: &mut Context<Shell>,
 ) -> AnyElement {
+    orbist_trace::skip!("Rendering project settings only checks account availability");
     let project = &settings.project;
+    orbist_trace::skip!("Render project controls without logging private settings");
     let renaming = state.menu.as_deref() == Some("rename");
     let value = if renaming {
         vec![
@@ -346,12 +445,15 @@ fn details(
     let scope = link(
         tr!("Scope: Edit"),
         tr!("Edit"),
-        Intent::Ask(tr!("Change what {a0} is for: ", a0 = project.name)),
+        shell.ask_setting(tr!("Change what {a0} is for: ", a0 = project.name)),
         cx,
     )
     .into_any_element();
+    let [color, center_icon] = appearance_rows(index, settings.appearance, cx);
     let mut rows = vec![
         rename,
+        color,
+        center_icon,
         spoken_detail(
             "scope",
             tr!("Goal"),
@@ -384,39 +486,73 @@ fn details(
     divided(rows).into_any_element()
 }
 
-fn repository_rows(settings: &ProjectSettings, cx: &mut Context<Shell>) -> AnyElement {
+fn repository_rows(
+    shell: &Shell,
+    index: usize,
+    settings: &ProjectSettings,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
+    orbist_trace::skip!("Builds repository management rows from project settings");
     let project = &settings.project;
+    let multi = project.repositories.len() > 1;
     let mut rows: Vec<AnyElement> = project
         .repositories
         .iter()
-        .map(|repository| {
-            row(tr!(
+        .enumerate()
+        .map(|(repo_index, repository)| {
+            let selected = repo_index == settings.selected_repository;
+            let mut line = row(tr!(
                 "Delivery target: {repository}",
                 repository = repository
             ))
             .child(icon("repo", 15.0, theme::quiet()))
             .child(titled(repository.clone(), ""))
-            .child(mono(project.folder.clone(), 12.0).text_color(theme::muted()))
-            .child(outline(
+            .child(mono(project.folder.clone(), 12.0).text_color(theme::muted()));
+            if multi {
+                if selected {
+                    line = line
+                        .child(mono(tr!("Active").to_owned(), 11.5).text_color(theme::accent()));
+                } else {
+                    line = line.child(link(
+                        tr!("{repository}: Select", repository = repository),
+                        tr!("Select"),
+                        Intent::SelectRepository(index, repo_index),
+                        cx,
+                    ));
+                }
+            }
+            line.child(outline(
                 tr!("{repository}: Move", repository = repository),
                 tr!("Move"),
-                Intent::Ask(tr!(
-                    "Move the repository {repository} to ",
-                    repository = repository
-                )),
+                Intent::MoveRepository(index, repo_index),
+                cx,
+            ))
+            .child(outline(
+                tr!("{repository}: Remove repository", repository = repository),
+                tr!("Remove"),
+                Intent::RemoveRepository(index, repo_index),
                 cx,
             ))
             .into_any_element()
         })
         .collect();
+    if !project.repositories.is_empty() {
+        rows.push(
+            row(tr!("Move target"))
+                .child(icon("folder", 15.0, theme::quiet()))
+                .child(titled(tr!("Destination folder"), ""))
+                .child(field(tr!("Destination folder"), &shell.forms.move_repo).w(px(220.0)))
+                .into_any_element(),
+        );
+    }
     rows.push(
         row(tr!("Add a repository"))
             .child(icon("plus", 15.0, theme::quiet()))
-            .child(titled(tr!("Add a repository"), ""))
+            .child(field(tr!("Repository folder"), &shell.forms.repo).w(px(220.0)))
             .child(outline(
                 tr!("Add a repository: Add"),
                 tr!("Add"),
-                Intent::Ask(tr!("Add a repository to {a0}: ", a0 = project.name)),
+                Intent::AddRepository(index),
                 cx,
             ))
             .into_any_element(),
@@ -431,6 +567,7 @@ fn tags(
     state: &PageState,
     cx: &mut Context<Shell>,
 ) -> AnyElement {
+    orbist_trace::skip!("Rendering project settings only checks account availability");
     let mut rows: Vec<AnyElement> = settings
         .project
         .tags
@@ -442,7 +579,7 @@ fn tags(
                 .child(link(
                     tr!("{tag}: Edit", tag = tag),
                     tr!("Edit"),
-                    Intent::Ask(tr!("Change the tag {tag}: ", tag = tag)),
+                    shell.ask_setting(tr!("Change the tag {tag}: ", tag = tag)),
                     cx,
                 ))
                 .into_any_element()
@@ -610,11 +747,54 @@ fn rigor(index: usize, settings: &ProjectSettings, cx: &mut Context<Shell>) -> A
     divided([setting("shield", tr!("Rigor"), spoken, rigor)]).into_any_element()
 }
 
-fn crew(index: usize, settings: &ProjectSettings, cx: &mut Context<Shell>) -> AnyElement {
+fn priority_control(
+    index: usize,
+    settings: &ProjectSettings,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
+    orbist_trace::skip!("Renders the project priority selector");
+    let priorities = ["Low", "Normal", "High"];
+    let selected_priority = priorities
+        .iter()
+        .position(|name| *name == settings.priority)
+        .unwrap_or(1);
+    segmented(
+        tr!("Priority"),
+        choices(priorities, |chosen| {
+            let value = priorities.get(chosen).copied().unwrap_or("Normal");
+            Intent::Project(index, ProjectChange::Priority(value.to_owned()))
+        }),
+        selected_priority,
+        cx,
+    )
+}
+
+fn crew(
+    shell: &Shell,
+    index: usize,
+    settings: &ProjectSettings,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
+    orbist_trace::skip!("Renders crew autonomy, instructions, spec location, and priority");
     let autonomy = segmented(
         tr!("Autonomy"),
         choices(AUTONOMY, |value| Intent::Autonomy(index, value)),
         settings.autonomy,
+        cx,
+    );
+    let ask_before_tools = segmented(
+        tr!("Ask before tools"),
+        vec![
+            (
+                tr!("Off").to_owned(),
+                Intent::Project(index, ProjectChange::AskBeforeTools(false)),
+            ),
+            (
+                tr!("On").to_owned(),
+                Intent::Project(index, ProjectChange::AskBeforeTools(true)),
+            ),
+        ],
+        usize::from(settings.ask_before_tools),
         cx,
     );
     divided([
@@ -624,14 +804,72 @@ fn crew(index: usize, settings: &ProjectSettings, cx: &mut Context<Shell>) -> An
             tr!("Setting Autonomy").to_owned(),
             autonomy,
         ),
+        setting(
+            "shield",
+            tr!("Ask before tools"),
+            tr!("Setting Ask before tools").to_owned(),
+            ask_before_tools,
+        ),
         detail(
             "doc",
             tr!("Instructions"),
             &settings.instructions,
-            Vec::new(),
+            vec![
+                outline(
+                    tr!("Instructions: Save"),
+                    tr!("Save instructions"),
+                    Intent::SaveInstructions(index),
+                    cx,
+                )
+                .into_any_element(),
+            ],
         ),
-        detail("doc", tr!("Specification"), &settings.spec, Vec::new()),
-        detail("usage", tr!("Priority"), &settings.priority, Vec::new()),
+        row(tr!("Shared instructions"))
+            .child(icon("doc", 15.0, theme::quiet()))
+            .child(titled(tr!("Shared instructions"), ""))
+            .child(field(tr!("Shared instructions"), &shell.forms.shared_instructions).w(px(260.0)))
+            .into_any_element(),
+        row(tr!("Private instructions"))
+            .child(icon("lock", 15.0, theme::quiet()))
+            .child(titled(tr!("Private instructions"), ""))
+            .child(
+                field(
+                    tr!("Private instructions"),
+                    &shell.forms.private_instructions,
+                )
+                .w(px(260.0)),
+            )
+            .into_any_element(),
+        detail(
+            "doc",
+            tr!("Specification"),
+            &settings.spec,
+            vec![
+                field(tr!("Specification path"), &shell.forms.spec_path)
+                    .w(px(180.0))
+                    .into_any_element(),
+                outline(
+                    tr!("Specification: Save"),
+                    tr!("Save path"),
+                    Intent::SaveSpecPath(index),
+                    cx,
+                )
+                .into_any_element(),
+                outline(
+                    tr!("Specification: Check drift"),
+                    tr!("Check drift"),
+                    Intent::CheckDrift(index),
+                    cx,
+                )
+                .into_any_element(),
+            ],
+        ),
+        detail(
+            "usage",
+            tr!("Priority"),
+            &settings.priority,
+            vec![priority_control(index, settings, cx)],
+        ),
     ])
     .into_any_element()
 }
@@ -745,9 +983,10 @@ pub fn page(
         details(shell, index, &settings, state, cx),
     )];
     let git = !settings.project.repositories.is_empty();
-    if git {
-        body.push(section(tr!("Repositories"), repository_rows(&settings, cx)));
-    }
+    body.push(section(
+        tr!("Repositories"),
+        repository_rows(shell, index, &settings, cx),
+    ));
     body.push(section(
         tr!("Tags"),
         tags(shell, index, &settings, state, cx),
@@ -811,8 +1050,19 @@ pub fn page(
     ));
     body.push(section(
         tr!("How the crew works"),
-        crew(index, &settings, cx),
+        crew(shell, index, &settings, cx),
     ));
+    let mate_id = format!("project/{}", settings.id);
+    if let Some(mate) = shell.workspace.first_mate(&mate_id)
+        && !mate.recalled.is_empty()
+    {
+        let recalled_rows: Vec<AnyElement> = mate
+            .recalled
+            .iter()
+            .map(|entry| detail("doc", tr!("Recalled"), entry, Vec::new()))
+            .collect();
+        body.push(section(tr!("Recalled context"), divided(recalled_rows)));
+    }
     body.push(section(tr!("Remove"), removal(index, &name, cx)));
     Some((head, body))
 }

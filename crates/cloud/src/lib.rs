@@ -1,5 +1,6 @@
 mod cloudflare;
 mod docker;
+mod hosted;
 mod http;
 mod ledger;
 mod local;
@@ -10,6 +11,7 @@ mod provider;
 mod remote;
 mod secrets;
 mod wire;
+mod witness;
 pub use cloudflare::*;
 pub use docker::*;
 pub use http::*;
@@ -22,6 +24,43 @@ pub use provider::*;
 pub use secrets::*;
 use serde::{Deserialize, Serialize};
 pub use wire::*;
+pub use witness::*;
+
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NetworkMode {
+    #[default]
+    Online,
+    Privacy,
+    Offline,
+}
+
+impl NetworkMode {
+    pub fn send<T>(
+        self,
+        endpoint: ProviderKind,
+        send: impl FnOnce() -> Result<T, Reason>,
+    ) -> Result<T, Reason> {
+        orbist_trace::skip!("Pure network-mode gate; callers trace blocked paths");
+        match (self, endpoint) {
+            (Self::Offline, _) => Err(Reason::Offline),
+            (Self::Privacy, ProviderKind::OrbistManaged) => Err(Reason::Denied),
+            _ => send(),
+        }
+    }
+
+    #[must_use]
+    pub const fn allows_network(self) -> bool {
+        orbist_trace::skip!("Pure check for outbound network access");
+        !matches!(self, Self::Offline)
+    }
+
+    #[must_use]
+    pub const fn allows_orbist_service(self) -> bool {
+        orbist_trace::skip!("Pure check for Orbist-operated service access");
+        matches!(self, Self::Online)
+    }
+}
 
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, thiserror::Error, serde::Serialize, serde::Deserialize,

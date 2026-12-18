@@ -88,7 +88,8 @@ pub(crate) fn usage(
 }
 
 impl Remote {
-    fn call(&self, request: Req, ctx: Option<&Context>) -> Result<Resp, Reason> {
+    pub(crate) fn call(&self, request: Req, ctx: Option<&Context>) -> Result<Resp, Reason> {
+        orbist_trace::skip!("Transport carries private bearer credentials");
         let secret = self.auth.secrets.secret(&self.auth.name)?;
         let mut request = request.header(
             self.auth.header,
@@ -245,5 +246,32 @@ impl Remote {
         let request = Req::new("POST", path).json(&body)?;
         let wire: LimitWire = Self::checked(self.call(request, Some(ctx))?)?.json()?;
         Ok(usage(wire.resource, wire.used, wire.limit, wire.reset))
+    }
+
+    pub(crate) fn witness_vote(
+        &self,
+        workspace: &str,
+        request: &crate::SignedBallot,
+    ) -> Result<crate::SignedVote, Reason> {
+        #[derive(serde::Serialize)]
+        struct BallotBody {
+            ballot: String,
+        }
+        #[derive(serde::Deserialize)]
+        struct VoteBody {
+            vote: String,
+        }
+        orbist_trace::event!("cloud.remote_witness_vote", "workspace": workspace);
+        if !crate::witness::valid_workspace(workspace) {
+            return Err(Reason::Invalid);
+        }
+        let body = BallotBody {
+            ballot: STANDARD.encode(&request.0),
+        };
+        let path = format!("/v1/workspaces/{workspace}/witness/vote");
+        let http = Req::new("POST", path).json(&body)?;
+        let reply: VoteBody = Self::checked(self.call(http, None)?)?.json()?;
+        let raw = STANDARD.decode(&reply.vote).map_err(|_| Reason::Corrupt)?;
+        Ok(crate::SignedVote(raw))
     }
 }

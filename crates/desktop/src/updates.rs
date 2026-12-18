@@ -1,6 +1,9 @@
-use std::{env, path::PathBuf};
+use std::{
+    env,
+    path::{Path, PathBuf},
+};
 
-use anyhow::{Context, ensure};
+use anyhow::ensure;
 use orbist_engine::execution::{
     Installation, Phase, ReleaseChannel, ReleaseHost, ReleaseManifest, Upgrade, dismiss_whats_new,
     offer_release, register_install, release_version, update_now, update_state, whats_new,
@@ -87,23 +90,43 @@ pub(crate) fn changed() -> anyhow::Result<Option<Banner>> {
 }
 
 pub(crate) fn check(prefs: &Preferences) -> anyhow::Result<Option<(Banner, Offer)>> {
+    orbist_trace::skip!("Delegates to check_url with optional manifest override");
+    let override_url = env::var("ORBIST_MANIFEST_URL")
+        .ok()
+        .map(|url| url.trim().to_owned())
+        .filter(|url| !url.is_empty());
+    check_url(prefs, override_url.as_deref())
+}
+
+pub(crate) fn check_url(
+    prefs: &Preferences,
+    override_url: Option<&str>,
+) -> anyhow::Result<Option<(Banner, Offer)>> {
     orbist_trace::event!("desktop.update_check", "channel": prefs.channel.name());
     let program = env::current_exe()?;
     let key = ReleaseHost::configured_key();
-    let mut host = ReleaseHost::for_updates(&program, key.as_deref())?;
-    let raw = host
-        .channel_latest(prefs.channel, None)
-        .context("No valid update feed")?;
+    check_with(prefs, &program, key.as_deref(), override_url)
+}
+
+fn check_with(
+    prefs: &Preferences,
+    program: &Path,
+    key: Option<&str>,
+    override_url: Option<&str>,
+) -> anyhow::Result<Option<(Banner, Offer)>> {
+    orbist_trace::skip!("Executes the release check after desktop.update_check records it");
+    let mut host = ReleaseHost::for_updates(program, key)?;
+    let raw = host.fetch_channel(prefs.channel, override_url)?;
     let manifest: ReleaseManifest = serde_json::from_str(&raw)?;
     Ok(prefs
-        .banner(&manifest, ReleaseHost::packaged(&program), key.is_some())
+        .banner(&manifest, ReleaseHost::packaged(program), key.is_some())
         .map(|banner| {
             (
                 banner,
                 Offer {
                     version: manifest.version,
                     raw,
-                    program,
+                    program: program.to_path_buf(),
                     host,
                 },
             )
@@ -190,6 +213,82 @@ mod tests {
                 Some(Banner::Available(_, false))
             ));
         }
+        Ok(())
+    }
+
+    fn mock_server(status: &str, body: &str) -> anyhow::Result<String> {
+        use std::{
+            io::{BufRead, BufReader, Write},
+            net::TcpListener,
+            thread,
+        };
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let url = format!("http://{}/update-manifest.json", listener.local_addr()?);
+        let status = status.to_owned();
+        let body = body.to_owned();
+        thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                if let Ok(reader_stream) = stream.try_clone() {
+                    let mut reader = BufReader::new(reader_stream);
+                    let mut line = String::new();
+                    while reader.read_line(&mut line).is_ok_and(|n| n > 2) {
+                        line.clear();
+                    }
+                }
+                let head = format!(
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                drop(stream.write_all(head.as_bytes()));
+                drop(stream.write_all(body.as_bytes()));
+            }
+        });
+        Ok(url)
+    }
+
+    #[test]
+    fn check_succeeds_against_mock_manifest_and_reports_specific_failures() -> anyhow::Result<()> {
+        let prefs = Preferences::default();
+        let program = PathBuf::from("/tmp/orbist-test");
+
+        let body = serde_json::json!({
+            "schemaVersion": 1,
+            "version": "v0.1.1",
+            "channel": "stable",
+            "minSupportedVersion": "v0.0.0",
+            "releaseNotesUrl": "https://orbister.github.io/orbist/docs/whats-new/",
+            "artifacts": [],
+            "changes": []
+        })
+        .to_string();
+        let ok_url = mock_server("200 OK", &body)?;
+        let offer = check_with(&prefs, &program, None, Some(&ok_url))?;
+        assert!(matches!(
+            offer,
+            Some((Banner::Available(ref upgrade, false), _)) if upgrade.version == "v0.1.1"
+        ));
+
+        let missing_url = mock_server("404 Not Found", "")?;
+        let missing = check_with(&prefs, &program, None, Some(&missing_url))
+            .err()
+            .ok_or_else(|| anyhow::anyhow!("expected 404 failure"))?;
+        assert!(
+            missing.to_string().contains("HTTP 404"),
+            "unexpected 404 error: {missing}"
+        );
+
+        let closed = std::net::TcpListener::bind("127.0.0.1:0")?;
+        let closed_url = format!("http://{}/update-manifest.json", closed.local_addr()?);
+        drop(closed);
+        let offline = check_with(&prefs, &program, None, Some(&closed_url))
+            .err()
+            .ok_or_else(|| anyhow::anyhow!("expected connection failure"))?;
+        assert!(
+            offline
+                .to_string()
+                .contains("could not reach the update server"),
+            "unexpected offline error: {offline}"
+        );
         Ok(())
     }
 }

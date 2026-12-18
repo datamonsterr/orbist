@@ -6161,6 +6161,7 @@ dependencies = [
  "keyring-core",
  "minisign",
  "minisign-verify",
+ "open",
  "orbist-cloud",
  "orbist-domain",
  "orbist-fleet",
@@ -6182,6 +6183,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.3",
+ "sysinfo",
  "tar",
  "tempfile",
  "thiserror 2.0.21",
@@ -6199,6 +6201,7 @@ name = "orbist-fleet"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "orbist-cloud",
  "orbist-domain",
  "orbist-net",
  "orbist-protocol",
@@ -6220,6 +6223,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "aws-lc-rs",
+ "axum",
  "base16ct",
  "base64 0.22.1",
  "clap",
@@ -6237,6 +6241,7 @@ dependencies = [
  "orbist-fleet",
  "orbist-mobile",
  "orbist-net",
+ "orbist-policy",
  "orbist-protocol",
  "orbist-remote",
  "orbist-store",
@@ -6260,6 +6265,7 @@ dependencies = [
  "tokio-rustls",
  "tokio-tungstenite",
  "ureq",
+ "url",
  "widestring",
  "zbus 5.19.0",
  "zeroize",

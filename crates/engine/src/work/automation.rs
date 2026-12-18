@@ -48,7 +48,23 @@ fn schedules(home: &Coordinator) -> Result<Vec<Schedule>, ReplicaError> {
     Ok(found)
 }
 
-pub(crate) fn all_paused(home: &Coordinator) -> Result<bool, ReplicaError> {
+pub fn pause_once(home: &mut Coordinator, receipt: &str) -> Result<(), ReplicaError> {
+    orbist_trace::event!("automation.pause_requested");
+    let key = format!("schedule-pause-receipt/{receipt}");
+    if journal::get::<bool>(home, &key)?.is_none() {
+        commit(
+            home,
+            &[
+                journal::put(PAUSED.to_owned(), &true)?,
+                journal::put(key, &true)?,
+            ],
+        )?;
+    }
+    Ok(())
+}
+
+pub fn all_paused(home: &Coordinator) -> Result<bool, ReplicaError> {
+    orbist_trace::skip!("Read-only global pause flag");
     Ok(journal::get(home, PAUSED)?.unwrap_or_default())
 }
 
@@ -78,7 +94,9 @@ pub fn pause_rule(home: &mut Coordinator, id: &str, paused: bool) -> Result<(), 
 
 pub fn pause_all(home: &mut Coordinator, paused: bool) -> Result<(), ReplicaError> {
     let change = journal::put(PAUSED.to_owned(), &paused)?;
-    commit(home, &[change])
+    commit(home, &[change])?;
+    orbist_trace::event!("automation.pause_changed", "paused": paused);
+    Ok(())
 }
 
 pub fn tick(home: &mut Coordinator, now: u64) -> Result<Vec<String>, ReplicaError> {

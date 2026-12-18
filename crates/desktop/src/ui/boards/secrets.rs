@@ -350,16 +350,16 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
                 .child(section(tr!("Signed-in sites"), signed)),
         )
         .into_any_element();
+    let move_intent = if shell.sources().intelligence().accounts.is_empty() {
+        Intent::NeedsAccount
+    } else {
+        Intent::Menu("move-secret".into())
+    };
     let bring = card().child(
         row(tr!("Bring your secrets over"))
             .child(icon("move", 16.0, theme::quiet()))
             .child(titled(tr!("Bring your secrets over"), ""))
-            .child(outline(
-                tr!("Move"),
-                tr!("Move"),
-                Intent::Ask(tr!("Bring my secrets over from ").to_owned()),
-                cx,
-            )),
+            .child(outline(tr!("Move"), tr!("Move"), move_intent, cx)),
     );
     (
         Head::new(
@@ -369,7 +369,14 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
         vec![
             keyring(&board, cx),
             super::quiet(shell.pages.vault_notice.clone().unwrap_or_default()).into_any_element(),
-            section(tr!("Add secret"), add(shell, cx)),
+            if shell.pages.menu.as_deref() == Some("move-secret") {
+                section(
+                    tr!("Copy one secret into the keyring. The source stays unchanged."),
+                    add(shell, cx),
+                )
+            } else {
+                section(tr!("Add secret"), add(shell, cx))
+            },
             section(tr!("Secrets"), divided(open)),
             pair,
             section(tr!("Move from another tool"), bring),

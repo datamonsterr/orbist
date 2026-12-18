@@ -418,6 +418,8 @@ fn work_request(home: &mut Coordinator, data: &Path, request: LocalRequest) -> L
                 }),
             );
         }
+        LocalRequest::HeavyStatus => return LocalReply::Output(desktop::heavy_status()),
+        LocalRequest::StopHeavy => desktop::stop_heavy_job(),
         LocalRequest::CleanupJobs { scope } => {
             return output(desktop::cleanup_task_jobs(data, &scope).map(|cleanup| {
                 json!({ "terminated": cleanup.terminated, "unresolved": cleanup.unresolved })

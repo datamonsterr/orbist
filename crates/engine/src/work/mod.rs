@@ -1,6 +1,7 @@
 mod advice;
 pub mod artifacts;
 mod automation;
+mod background;
 mod browsers;
 mod cards;
 mod cleanup;
@@ -67,6 +68,10 @@ pub use drift::{Drift, Reading, Sources, spec_drift};
 pub use evidence::{
     Resume, criteria, evidence, finish_task, finish_verified, finished_tasks, intend_edit,
     record_check, require, resume_point,
+};
+pub use background::{
+    BeforeOnly, DetachedShell, Finished, HeavyState, Running, Started, heavy_running, heavy_state,
+    stop_heavy, watch_heavy,
 };
 pub use system::{
     Busy, CommandHooks, Limits, SystemLoad, SystemProcesses, TrackedShell, admit, parse_cpu_percent,

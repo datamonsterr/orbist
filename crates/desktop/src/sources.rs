@@ -181,7 +181,37 @@ pub struct PhoneInvite {
     pub minutes_left: Option<u64>,
 }
 
+/// The heavy-job gate of the computer the desktop runs on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HeavyGate {
+    pub computer: String,
+    /// Why a new heavy job would be held; `None` when the machine is idle.
+    pub busy: Option<String>,
+    /// The measured load, for example `12% CPU, 8192 MiB free`.
+    pub load: String,
+    /// The running job: its command and seconds so far.
+    pub running: Option<(String, u64)>,
+    pub last: Option<String>,
+    /// The outcome of the last Run or Stop, including refusals.
+    pub notice: Option<String>,
+}
+
 pub trait DeviceSource {
+    /// The heavy gate for this computer, or `None` where the desktop cannot
+    /// run heavy jobs (a remote view or a preview).
+    fn heavy_gate(&self) -> Option<HeavyGate> {
+        orbist_trace::skip!("Fixtures and remote views have no local service");
+        None
+    }
+    /// Starts a heavy job through the service; the outcome shows in
+    /// [`HeavyGate::notice`].
+    fn run_heavy(&self, _command: &str) {
+        orbist_trace::skip!("Fixtures and remote views have no local service");
+    }
+    /// Stops the running heavy job.
+    fn stop_heavy(&self) {
+        orbist_trace::skip!("Fixtures and remote views have no local service");
+    }
     fn local_configuration(&self) -> Option<crate::configuration::Local> {
         orbist_trace::skip!("Fixtures and non-local views have no coordinator filesystem");
         None

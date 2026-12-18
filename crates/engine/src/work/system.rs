@@ -34,7 +34,7 @@ impl Default for Limits {
 pub enum Busy {
     #[error("the machine is busy: {0}% CPU")]
     Cpu(u8),
-    #[error("the machine is short of memory: {0} MiB free")]
+    #[error("the machine is busy: only {0} MiB of memory free")]
     Memory(u64),
 }
 

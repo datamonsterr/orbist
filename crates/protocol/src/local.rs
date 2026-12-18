@@ -363,6 +363,11 @@ pub enum LocalRequest {
         task: String,
         command: String,
     },
+    /// Reads the heavy gate (busy or idle with the measured load), the running
+    /// heavy job and how the last one ended.
+    HeavyStatus,
+    /// Stops the running heavy job.
+    StopHeavy,
     /// Stops the registered processes Orbist started for a task and reports
     /// what ended and what could not be resolved.
     CleanupJobs {

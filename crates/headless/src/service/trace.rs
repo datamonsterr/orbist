@@ -102,6 +102,7 @@ macro_rules! operation_only {
             | Request::RunCommand { .. }
             | Request::ApplySetting { .. }
             | Request::RunHeavy { .. }
+            | Request::StopHeavy
             | Request::CleanupJobs { .. }
             | Request::PinTask { .. }
             | Request::CloseTask { .. }
@@ -152,7 +153,8 @@ pub(crate) fn begin(caller: &Caller, mut request: &Request) -> Option<Pending> {
             | Request::Tools { .. }
             | Request::RecallLessons { .. }
             | Request::CommandRecord { .. }
-            | Request::AppliedSettings => {
+            | Request::AppliedSettings
+            | Request::HeavyStatus => {
                 orbist_trace::skip!("Repeated read-only queries and watches");
                 return None;
             }

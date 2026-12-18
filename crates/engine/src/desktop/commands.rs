@@ -126,15 +126,21 @@ pub fn run_task_command(
     Ok(ran)
 }
 
-/// Runs a granted task command under the load gate and the pre and post hooks
-/// in `<data>/hooks`. A busy or memory-starved machine holds the command
-/// before it starts; a `pre` hook that exits non-zero vetoes it.
+/// Starts a granted task command in the background under the load gate and
+/// the pre and post hooks in `<data>/hooks`, one heavy job at a time. A busy
+/// or memory-starved machine holds the command before it starts; a `pre` hook
+/// that exits non-zero vetoes it. Read progress with [`heavy_status`] and end
+/// it with [`stop_heavy_job`].
 pub fn run_heavy_command(
     home: &mut Coordinator,
     data: &Path,
     task: &str,
     command: &str,
 ) -> Result<work::HeavyReport, String> {
+    if work::heavy_running() {
+        orbist_trace::event!("heavy.refused", "reason": "running");
+        return Err("a heavy job is already running".to_owned());
+    }
     let mut probe = work::SystemLoad;
     if let Err(busy) = work::admit(work::LoadProbe::sample(&mut probe), work::Limits::default()) {
         orbist_trace::event!("heavy.held", "task": task, "reason": busy.to_string());
@@ -149,12 +155,13 @@ pub fn run_heavy_command(
         now: home.now().0,
     };
     let mut jobs = Store::open(&data.join(JOBS_FILE)).map_err(|error| error.to_string())?;
-    let mut shell = work::TrackedShell {
+    let mut shell = work::DetachedShell {
         directory: &prepared.directory,
         journal: &mut jobs,
         scope: JOB_SCOPE,
+        started: None,
     };
-    let mut hooks = work::CommandHooks::new(data.join(HOOKS_DIR));
+    let mut hooks = work::BeforeOnly(work::CommandHooks::new(data.join(HOOKS_DIR)));
     let report = work::run_heavy(
         home,
         &mut prepared.journal,
@@ -165,9 +172,57 @@ pub fn run_heavy_command(
         &request,
     )
     .map_err(|error| error.to_string())?;
+    let started = shell.started.take();
+    drop(shell);
+    drop(jobs);
+    if let Some(started) = started {
+        work::watch_heavy(
+            started,
+            data.join(JOBS_FILE),
+            data.join(HOOKS_DIR),
+            command.to_owned(),
+        );
+    }
     orbist_trace::event!("heavy.ran", "task": task, "started": report.ran.is_some(),
         "hook_failed": report.hook_failure.is_some(), "cpu_percent": report.load.cpu_percent);
     Ok(report)
+}
+
+/// The heavy gate and job state of this computer: whether a new job would be
+/// held and why, the running job and how the last one ended.
+#[must_use]
+pub fn heavy_status() -> serde_json::Value {
+    orbist_trace::skip!("Read-only poll of the heavy gate");
+    let limits = work::Limits::default();
+    let state = work::heavy_state(work::LoadProbe::sample(&mut work::SystemLoad), limits);
+    serde_json::json!({
+        "busy": state.busy.is_some(),
+        "reason": state.busy.map(|busy| busy.to_string()),
+        "cpu_percent": state.load.cpu_percent,
+        "free_mib": state.load.ram_mib,
+        "max_cpu_percent": limits.max_cpu_percent,
+        "min_free_mib": limits.min_free_mib,
+        "running": state.running.map(|running| serde_json::json!({
+            "command": running.command,
+            "pid": running.pid,
+            "seconds": running.started.elapsed().as_secs(),
+        })),
+        "last": state.last.map(|last| serde_json::json!({
+            "succeeded": last.succeeded,
+            "stopped": last.stopped,
+            "output": last.output,
+            "hook_failure": last.hook_failure,
+        })),
+    })
+}
+
+/// Stops the running heavy job's process group.
+pub fn stop_heavy_job() -> Result<(), String> {
+    if work::stop_heavy() {
+        Ok(())
+    } else {
+        Err("there is no heavy job to stop".to_owned())
+    }
 }
 
 /// Stops the process groups Orbist registered for `scope` that are still the

@@ -134,6 +134,9 @@ pub enum Intent {
     DeleteHistory,
     ExportHistory,
     StopJobs,
+    RunHeavy(gpui::Entity<gpui_component::input::InputState>),
+    HeavyRun(String),
+    HeavyStop,
     ReviewHistory(bool),
     CheckSecret(String),
     CustomEndpoint,
@@ -515,6 +518,8 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
                 state.vault_notice = Some(sources.export_history().unwrap_or_else(|error| error));
             }
         }
+        Intent::HeavyRun(command) => sources.run_heavy(command),
+        Intent::HeavyStop => sources.stop_heavy(),
         Intent::StopJobs => {
             state.vault_notice = Some(sources.stop_leftover_jobs().unwrap_or_else(|error| error));
         }
@@ -577,6 +582,7 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         | Intent::ReadCode(..)
         | Intent::RenameDevice(..)
         | Intent::AddressDevice(..)
+        | Intent::RunHeavy(..)
         | Intent::OpenSignInUrl(_)
         | Intent::CopySignIn(_)
         | Intent::CopyInvite(_)

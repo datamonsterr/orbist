@@ -17,7 +17,9 @@ use super::{Head, act, card, divided, floating, item, outline, row, section, seg
 use crate::flows::{Enrollment, Pairing, Profile};
 use crate::keys::keycap_for;
 use crate::pages::{Intent, PageState};
-use crate::sources::{Device, DeviceAction, DeviceBoard, Mate, PhoneInvite, TailscaleState};
+use crate::sources::{
+    Device, DeviceAction, DeviceBoard, HeavyGate, Mate, PhoneInvite, TailscaleState,
+};
 use crate::theme;
 
 const SPOTS: [(f32, f32); 4] = [(170.0, 60.0), (170.0, 180.0), (590.0, 60.0), (590.0, 180.0)];
@@ -805,6 +807,48 @@ fn in_effect(board: &DeviceBoard) -> AnyElement {
     .into_any_element()
 }
 
+fn heavy(
+    gate: &HeavyGate,
+    input: &gpui::Entity<gpui_component::input::InputState>,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
+    orbist_trace::skip!("Render only; the service records heavy requests");
+    let state = match &gate.busy {
+        Some(reason) => tr!("Busy: {reason} ({load})", reason = reason, load = gate.load),
+        None => tr!("Idle: {load}", load = gate.load),
+    };
+    let mut rows = vec![fact(tr!("Heavy gate"), &state)];
+    if let Some((command, seconds)) = &gate.running {
+        rows.push(fact(tr!("Running"), &format!("{command} · {seconds}s")));
+    }
+    if let Some(last) = &gate.last {
+        rows.push(fact(tr!("Last heavy job"), last));
+    }
+    if let Some(notice) = &gate.notice {
+        rows.push(fact(tr!("Heavy job"), notice));
+    }
+    rows.push(
+        row(tr!("Run or stop a heavy job").to_owned())
+            .child(super::field(tr!("Heavy command"), input).flex_1())
+            .child(outline(
+                tr!("Run heavy job"),
+                tr!("Run heavy job"),
+                Intent::RunHeavy(input.clone()),
+                cx,
+            ))
+            .when(gate.running.is_some(), |line| {
+                line.child(outline(
+                    tr!("Stop heavy job"),
+                    tr!("Stop heavy job"),
+                    Intent::HeavyStop,
+                    cx,
+                ))
+            })
+            .into_any_element(),
+    );
+    divided(rows).into_any_element()
+}
+
 pub fn view(
     shell: &Shell,
     state: &PageState,
@@ -896,6 +940,16 @@ pub fn view(
         tr!("How much work this computer takes"),
         workload(&board, cx),
     ));
+    if let Some(gate) = shell.sources().heavy_gate() {
+        let input =
+            window.use_keyed_state(SharedString::from("heavy-command"), cx, |window, cx| {
+                gpui_component::input::InputState::new(window, cx).placeholder(tr!("Heavy command"))
+            });
+        body.push(section(
+            tr!("Heavy jobs on {computer}", computer = gate.computer),
+            heavy(&gate, &input, cx),
+        ));
+    }
     body.push(section(tr!("Settings in effect"), in_effect(&board)));
     (
         Head::new(

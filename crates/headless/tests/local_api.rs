@@ -559,11 +559,29 @@ fn heavy_commands_settings_and_job_cleanup_use_production_services() {
     }) {
         LocalReply::Output(report) => {
             assert_eq!(report["started"], true, "{report}");
-            assert!(report["output"].as_str().unwrap().contains("heavy"));
+            assert!(report["output"].as_str().unwrap().contains("background"));
+            let mut finished = None;
+            for _ in 0..100 {
+                let LocalReply::Output(status) = client.call(&LocalRequest::HeavyStatus) else {
+                    panic!("expected the heavy status");
+                };
+                if status["last"].is_object() {
+                    finished = Some(status["last"].clone());
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            let finished = finished.expect("the heavy job finishes");
+            assert_eq!(finished["succeeded"], true, "{finished}");
+            assert!(finished["output"].as_str().unwrap().contains("heavy"));
         }
         LocalReply::Refused { reason } => assert!(reason.contains("machine is"), "{reason}"),
         other => panic!("unexpected {other:?}"),
     }
+    assert!(matches!(
+        client.call(&LocalRequest::StopHeavy),
+        LocalReply::Refused { .. }
+    ));
 
     let LocalReply::Output(receipt) = client.call(&LocalRequest::ApplySetting {
         name: "theme".into(),

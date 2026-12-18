@@ -6,8 +6,8 @@ use gpui::{
 use super::super::Shell;
 use super::super::common::{control, heading, icon, keycap, mono, size_of};
 use super::{
-    Head, act, divided, dropdown, item, label, link, outline, quiet, row, section, segmented,
-    switch, titled,
+    Head, act, divided, dropdown, field, item, label, link, outline, popup, quiet, row, section,
+    segmented, switch, titled,
 };
 use crate::model::Provider;
 use crate::pages::{Intent, PageState, SettingsTab};
@@ -17,7 +17,7 @@ use crate::sources::{
 };
 use crate::theme;
 use orbist_protocol::local::AccountSetting as Field;
-use orbist_protocol::{AccountSignInState, AccountSignInView};
+use orbist_protocol::{AccountSignInState, AccountSignInView, MediaKind};
 
 const TABS: [(&str, SettingsTab); 4] = [
     ("Accounts", SettingsTab::Intelligence),
@@ -112,31 +112,54 @@ fn pace(account: &Account) -> AnyElement {
         .into_any_element()
 }
 
-const EDITS: [(Field, &str, &str); 11] = [
-    (Field::Rename, "Rename", "Public account label"),
-    (
-        Field::UseOn,
-        "Use on",
-        "Project IDs separated by commas, or global",
-    ),
-    (Field::FirstMate, "Bind first mate", "Project ID or global"),
-    (Field::Crewmate, "Bind crewmate", "Project ID or global"),
-    (
-        Field::Share,
-        "Share account",
-        "Workspace IDs separated by commas",
-    ),
-    (Field::Model, "Model slot", "Model ID"),
-    (
-        Field::Price,
-        "Token price",
-        "Microdollars per million tokens",
-    ),
-    (Field::Budget, "Spending budget", "Total microdollars"),
-    (Field::Reserve, "Reserve for interactive", "on or off"),
-    (Field::Cap, "Concurrency cap", "Maximum simultaneous runs"),
-    (Field::Cooldown, "Cooldown", "on or off"),
-];
+fn edits() -> [(Field, &'static str, &'static str); 11] {
+    orbist_trace::skip!("Translate account controls without reading account data");
+    [
+        (Field::Rename, tr!("Rename"), tr!("Public account label")),
+        (
+            Field::UseOn,
+            tr!("Use on"),
+            tr!("Project IDs separated by commas, or global"),
+        ),
+        (
+            Field::FirstMate,
+            tr!("Bind first mate"),
+            tr!("Project ID or global"),
+        ),
+        (
+            Field::Crewmate,
+            tr!("Bind crewmate"),
+            tr!("Project ID or global"),
+        ),
+        (
+            Field::Share,
+            tr!("Share account"),
+            tr!("Workspace IDs separated by commas"),
+        ),
+        (Field::Model, tr!("Model slot"), tr!("Model ID")),
+        (
+            Field::Price,
+            tr!("Token price"),
+            tr!("Microdollars per million tokens"),
+        ),
+        (
+            Field::Budget,
+            tr!("Spending budget"),
+            tr!("Total microdollars"),
+        ),
+        (
+            Field::Reserve,
+            tr!("Reserve for interactive"),
+            tr!("on or off"),
+        ),
+        (
+            Field::Cap,
+            tr!("Concurrency cap"),
+            tr!("Maximum simultaneous runs"),
+        ),
+        (Field::Cooldown, tr!("Cooldown"), tr!("on or off")),
+    ]
+}
 
 fn row_menu(account: &Account, cx: &mut Context<Shell>) -> AnyElement {
     orbist_trace::skip!("Render account actions without recording labels");
@@ -159,7 +182,7 @@ fn row_menu(account: &Account, cx: &mut Context<Shell>) -> AnyElement {
         ),
     ]
     .into_iter()
-    .chain(EDITS.map(|(field, name, _)| ("pencil", name, Intent::EditAccount(id.clone(), field))))
+    .chain(edits().map(|(field, name, _)| ("pencil", name, Intent::EditAccount(id.clone(), field))))
     .chain([(
         "integrations",
         tr!("Disconnect"),
@@ -403,6 +426,8 @@ fn add_accounts(remote: bool, cx: &mut Context<Shell>) -> AnyElement {
         (tr!("Pi"), Some(Provider::Pi)),
         (tr!("Custom API"), None),
     ]
+    .into_iter()
+    .filter(|(_, provider)| !remote || !matches!(provider, None | Some(Provider::Pi)))
     .map(|(name, provider)| {
         let glyph = provider.map_or_else(
             || icon("code", 14.0, theme::muted()),
@@ -415,14 +440,6 @@ fn add_accounts(remote: bool, cx: &mut Context<Shell>) -> AnyElement {
             },
         );
         let spoken = tr!("Add account: {name}", name = name);
-        let reason = match provider {
-            None | Some(Provider::Antigravity | Provider::Pi) if remote => {
-                Some(tr!("Sign in on the host computer"))
-            }
-            Some(Provider::Claude | Provider::Codex | Provider::Antigravity | Provider::Pi)
-            | None => None,
-            _ => Some(tr!("No Orbist driver")),
-        };
         let chip = if provider == Some(Provider::Cursor) {
             act(
                 spoken,
@@ -433,15 +450,6 @@ fn add_accounts(remote: bool, cx: &mut Context<Shell>) -> AnyElement {
             .child(name)
             .child(quiet(tr!("No Orbist driver")))
             .child(" #216")
-        } else if let Some(reason) = reason {
-            label(spoken)
-                .flex()
-                .items_center()
-                .gap(px(8.0))
-                .text_color(theme::muted())
-                .child(glyph)
-                .child(name)
-                .child(quiet(reason))
         } else {
             act(
                 spoken,
@@ -694,17 +702,22 @@ fn mate(board: &IntelligenceBoard, state: &PageState, cx: &mut Context<Shell>) -
 fn connection_form(state: &PageState, shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     orbist_trace::skip!("Rendering endpoint and key entry must not expose field contents");
     section(
-        state.pi_provider.unwrap_or(tr!("Custom API")),
+        state
+            .pi_provider
+            .map_or(tr!("Custom API"), crate::locale::shown),
         super::card()
             .when(state.pi_provider.is_none(), |card| {
                 card.child(super::field(tr!("Base URL"), &shell.forms.base))
             })
             .when(state.pi_provider.is_some(), |mut card| {
-                for provider in ["OpenRouter", "Grok", "Kimi Code"] {
+                for (provider, name) in [
+                    ("OpenRouter", tr!("OpenRouter")),
+                    ("Grok", tr!("Grok")),
+                    ("Kimi Code", tr!("Kimi Code")),
+                ] {
                     if state.pi_provider != Some(provider) {
                         card = card.child(
-                            act(provider, Intent::CustomEndpoint(Some(provider)), cx)
-                                .child(provider),
+                            act(name, Intent::CustomEndpoint(Some(provider)), cx).child(name),
                         );
                     }
                 }
@@ -767,7 +780,7 @@ fn accounts_tab(
         );
     }
     if let Some((id, setting)) = &state.account_edit
-        && let Some((_, label, hint)) = EDITS.iter().find(|(field, _, _)| field == setting)
+        && let Some((_, label, hint)) = edits().iter().find(|(field, _, _)| field == setting)
     {
         body.push(section(
             &format!("{id} · {label}"),
@@ -1059,7 +1072,49 @@ fn append_switches(
     }
 }
 
-fn helpers(board: &ModelBoard, state: &PageState, cx: &mut Context<Shell>) -> AnyElement {
+fn search_service_form(shell: &Shell, kind: MediaKind, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Renders the direct search service setup form without tracing input");
+    let label = if kind == MediaKind::Search {
+        tr!("Save search service")
+    } else {
+        tr!("Save image service")
+    };
+    let save = act(label, Intent::SaveSearchService, cx)
+        .flex_none()
+        .h(px(34.0))
+        .px(px(14.0))
+        .rounded(px(10.0))
+        .border_1()
+        .border_color(theme::accent())
+        .bg(theme::accent_fill())
+        .text_size(size_of(13.0))
+        .child(label);
+    let cancel = link(
+        tr!("Cancel adding search service"),
+        tr!("Cancel"),
+        Intent::MediaForm(None),
+        cx,
+    );
+    div()
+        .p(px(12.0))
+        .flex()
+        .items_center()
+        .gap(px(10.0))
+        .child(field(tr!("Service name"), &shell.forms.search_provider).w(px(160.0)))
+        .child(field(tr!("Endpoint URL (optional)"), &shell.forms.search_endpoint).flex_1())
+        .child(field(tr!("API key (optional)"), &shell.forms.search_api_key).w(px(180.0)))
+        .child(save)
+        .child(cancel)
+        .into_any_element()
+}
+
+fn helpers(
+    shell: &Shell,
+    board: &ModelBoard,
+    state: &PageState,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
+    orbist_trace::skip!("Renders helper model and media provider settings from current state");
     let image = dropdown(
         tr!("Image model"),
         &board.image,
@@ -1070,13 +1125,56 @@ fn helpers(board: &ModelBoard, state: &PageState, cx: &mut Context<Shell>) -> An
     let search = link(
         tr!("Web search: Add search service"),
         tr!("Add search service"),
-        Intent::Ask(tr!("Add a search service: ").to_owned()),
+        Intent::MediaForm(Some(MediaKind::Search)),
         cx,
     )
     .into_any_element();
     let built = mono(board.web_search.clone(), 12.0)
         .text_color(theme::quiet())
         .into_any_element();
+    let mut search_controls = vec![built, search];
+    if board.web_search_active {
+        search_controls.push(
+            link(
+                tr!("Web search: Withdraw"),
+                tr!("Withdraw"),
+                Intent::WithdrawMedia(MediaKind::Search),
+                cx,
+            )
+            .into_any_element(),
+        );
+    }
+    let mut image_controls = vec![
+        image,
+        link(
+            tr!("Add image service"),
+            tr!("Add image service"),
+            Intent::MediaForm(Some(MediaKind::Image)),
+            cx,
+        )
+        .into_any_element(),
+    ];
+    if board.image_active {
+        image_controls.push(
+            link(
+                tr!("Image generation: Withdraw"),
+                tr!("Withdraw"),
+                Intent::WithdrawMedia(MediaKind::Image),
+                cx,
+            )
+            .into_any_element(),
+        );
+    }
+    let search_hint = if board.web_search_uses > 0 {
+        tr!("{a0} uses", a0 = board.web_search_uses)
+    } else {
+        String::new()
+    };
+    let image_hint = if board.image_uses > 0 {
+        tr!("{a0} uses", a0 = board.image_uses)
+    } else {
+        String::new()
+    };
     let mut rows = Vec::new();
     if board.system1.is_none() {
         let decisions = dropdown(
@@ -1094,22 +1192,23 @@ fn helpers(board: &ModelBoard, state: &PageState, cx: &mut Context<Shell>) -> An
             vec![decisions],
         ));
     }
-    rows.extend([
-        lined(
-            "globe",
-            tr!("Web search"),
-            "",
-            tr!("Web search: {a0}", a0 = board.web_search),
-            vec![built, search],
-        ),
-        lined(
-            "image",
-            tr!("Image generation"),
-            "",
-            tr!("Helper: Image generation").to_owned(),
-            vec![image],
-        ),
-    ]);
+    rows.push(lined(
+        "globe",
+        tr!("Web search"),
+        &search_hint,
+        tr!("Web search: {a0}", a0 = board.web_search),
+        search_controls,
+    ));
+    if let Some(kind) = state.media_form {
+        rows.push(search_service_form(shell, kind, cx));
+    }
+    rows.push(lined(
+        "image",
+        tr!("Image generation"),
+        &image_hint,
+        tr!("Helper: Image generation").to_owned(),
+        image_controls,
+    ));
     divided(rows).into_any_element()
 }
 
@@ -1223,6 +1322,107 @@ fn route(board: &ModelBoard) -> AnyElement {
     .into_any_element()
 }
 
+fn run_limits(board: &ModelBoard, cx: &mut Context<Shell>) -> [AnyElement; 9] {
+    orbist_trace::skip!("Render limit choices without recording the settings payload");
+    let policy = &board.limits;
+    let mut setting =
+        |title: &str,
+         current: u64,
+         values: [u64; 3],
+         change: fn(&mut orbist_engine::execution::limits::Limits, u64)| {
+            let mut choices = values.to_vec();
+            if !choices.contains(&current) {
+                choices.push(current);
+            }
+            let picked = choices
+                .iter()
+                .position(|n| *n == current)
+                .unwrap_or_default();
+            let options = choices
+                .into_iter()
+                .map(|n| {
+                    let mut next = policy.clone();
+                    change(&mut next, n);
+                    (
+                        if n == 0 {
+                            tr!("Off").to_owned()
+                        } else {
+                            n.to_string()
+                        },
+                        Intent::RunLimits(Box::new(next)),
+                    )
+                })
+                .collect();
+            lined(
+                "pulse",
+                title,
+                "",
+                title.to_owned(),
+                vec![segmented(title, options, picked, cx)],
+            )
+        };
+    [
+        setting(
+            tr!("Silence (seconds)"),
+            policy.silence,
+            [300, 600, 1800],
+            |p, n| p.silence = n,
+        ),
+        setting(
+            tr!("No progress (seconds)"),
+            policy.no_progress,
+            [600, 1800, 3600],
+            |p, n| p.no_progress = n,
+        ),
+        setting(
+            tr!("Work duration (seconds)"),
+            policy.wall_clock.unwrap_or_default(),
+            [0, 3600, 7200],
+            |p, n| p.wall_clock = (n > 0).then_some(n),
+        ),
+        setting(
+            tr!("Command timeout (seconds)"),
+            policy.commands.timeout,
+            [600, 1800, 3600],
+            |p, n| p.commands.timeout = n,
+        ),
+        setting(
+            tr!("Command memory (GiB)"),
+            policy.commands.max_rss >> 30,
+            [4, 8, 16],
+            |p, n| p.commands.max_rss = n << 30,
+        ),
+        setting(
+            tr!("Context ceiling (tokens)"),
+            policy.context.unwrap_or_default(),
+            [0, 100_000, 200_000],
+            |p, n| p.context = (n > 0).then_some(n),
+        ),
+        setting(
+            tr!("Large turn (tokens)"),
+            policy.large_input,
+            [50_000, 100_000, 200_000],
+            |p, n| p.large_input = n,
+        ),
+        setting(
+            tr!("Claude cache (seconds)"),
+            policy.cache_ttl.get("claude").copied().unwrap_or(300),
+            [0, 300, 3600],
+            |p, n| {
+                p.cache_ttl.insert("claude".into(), n);
+            },
+        ),
+        setting(
+            tr!("Codex cache (seconds)"),
+            policy.cache_ttl.get("codex").copied().unwrap_or(300),
+            [0, 300, 3600],
+            |p, n| {
+                p.cache_ttl.insert("codex".into(), n);
+            },
+        ),
+    ]
+}
+
 fn limits(board: &ModelBoard, cx: &mut Context<Shell>) -> AnyElement {
     let amount = act(
         tr!("Ask before spending more than ${a0}", a0 = board.ask_above),
@@ -1269,40 +1469,98 @@ fn limits(board: &ModelBoard, cx: &mut Context<Shell>) -> AnyElement {
         )
         .into_any_element(),
     ];
-    divided([
-        lined(
-            "coin",
-            tr!("Ask before a task spends more than"),
-            "",
-            tr!("Setting Spending").to_owned(),
-            vec![amount],
-        ),
-        lined(
-            "layers",
-            tr!("Summarize long conversations at"),
-            "",
-            tr!(
-                "Summarize at {a0}",
-                a0 = SUMMARIZE.get(board.summarize).copied().unwrap_or("")
+    orbist_trace::skip!("Render model and run limits for the current settings");
+    divided(
+        [
+            lined(
+                "coin",
+                tr!("Ask before a task spends more than"),
+                "",
+                tr!("Setting Spending").to_owned(),
+                vec![amount],
             ),
-            vec![summarize],
-        ),
-        lined(
-            "pulse",
-            tr!("Usage reporting"),
-            "",
-            tr!("Setting Usage reporting").to_owned(),
-            vec![reporting],
-        ),
-        lined(
-            "book",
-            tr!("Global instructions and skills"),
-            "",
-            tr!("Global instructions and skills: {a0}", a0 = board.skills),
-            skills,
-        ),
-    ])
+            lined(
+                "layers",
+                tr!("Summarize long conversations at"),
+                "",
+                tr!(
+                    "Summarize at {a0}",
+                    a0 = SUMMARIZE.get(board.summarize).copied().unwrap_or("")
+                ),
+                vec![summarize],
+            ),
+            lined(
+                "pulse",
+                tr!("Usage reporting"),
+                "",
+                tr!("Setting Usage reporting").to_owned(),
+                vec![reporting],
+            ),
+            lined(
+                "book",
+                tr!("Global instructions and skills"),
+                "",
+                tr!("Global instructions and skills: {a0}", a0 = board.skills),
+                skills,
+            ),
+        ]
+        .into_iter()
+        .chain(run_limits(board, cx)),
+    )
     .into_any_element()
+}
+
+fn sharing_preview(
+    preview: &crate::sources::SharingPreview,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
+    orbist_trace::skip!("Pure render of the diagnostic sharing consent preview");
+    let mut rows = vec![
+        row(format!("{}: {}", tr!("Payload"), preview.payload))
+            .child(titled(tr!("Payload").to_owned(), preview.payload.clone()))
+            .into_any_element(),
+        row(format!(
+            "{}: {}",
+            tr!("Never included"),
+            preview.never_included
+        ))
+        .child(titled(
+            tr!("Never included").to_owned(),
+            preview.never_included.clone(),
+        ))
+        .into_any_element(),
+        row(format!("{}: {}", tr!("Destination"), preview.destination))
+            .child(titled(
+                tr!("Destination").to_owned(),
+                preview.destination.clone(),
+            ))
+            .into_any_element(),
+    ];
+    for (channel, status) in &preview.disclosures {
+        rows.push(
+            row(format!("{channel}: {status}"))
+                .child(titled(channel.clone(), status.clone()))
+                .into_any_element(),
+        );
+    }
+    rows.push(
+        row(tr!("Share"))
+            .child(div().flex_1())
+            .child(outline(
+                tr!("Not now"),
+                tr!("Not now"),
+                Intent::DeclineReporting,
+                cx,
+            ))
+            .child(outline(
+                tr!("Share"),
+                tr!("Share"),
+                Intent::ApproveReporting,
+                cx,
+            ))
+            .into_any_element(),
+    );
+    divided(rows).into_any_element()
 }
 
 pub fn view(
@@ -1351,7 +1609,7 @@ pub fn view(
                 ))
                 .into_any_element(),
         );
-        body.push(section(tr!("Helpers"), helpers(&board, state, cx)));
+        body.push(section(tr!("Helpers"), helpers(shell, &board, state, cx)));
     }
     if all || state.tab == SettingsTab::Routing {
         body.push(section(tr!("Task routing"), routing(&board, cx)));
@@ -1360,6 +1618,12 @@ pub fn view(
     }
     if all || state.tab == SettingsTab::Limits {
         body.push(section(tr!("Limits"), limits(&board, cx)));
+        if let Some(preview) = shell.sources().sharing_preview() {
+            body.push(section(
+                tr!("What would leave this computer"),
+                sharing_preview(&preview, cx),
+            ));
+        }
     }
     (head, body)
 }

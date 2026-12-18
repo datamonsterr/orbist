@@ -102,6 +102,14 @@ fn projects_keep_their_settings_beside_the_registration() {
     assert_eq!(listed[0].folder, path.join("rail"));
     assert_eq!(listed[0].summary, "Ship the rail");
     assert_eq!(listed[0].settings.name, "rail");
+    let legacy = listed[0].settings.appearance.unwrap();
+    assert_eq!(legacy, [1, 1]);
+    let mut old = serde_json::to_value(&listed[0].settings).unwrap();
+    old.as_object_mut().unwrap().remove("appearance");
+    assert_eq!(
+        serde_json::from_value::<Settings>(old).unwrap().appearance,
+        None
+    );
     assert_eq!(listed[0].settings.goal, "Ship the rail");
 
     let settings = Settings {
@@ -112,6 +120,8 @@ fn projects_keep_their_settings_beside_the_registration() {
         autonomy: 0,
         rigor: 2,
         cost_limit: 1,
+        ask_before_tools: false,
+        appearance: Some([1, 4]),
         cap: Some(42),
         grants: vec!["check".into()],
     };
@@ -285,6 +295,7 @@ fn integrations_runbooks_and_jobs_are_listed_and_removed() {
         name: "github".into(),
         external: true,
         actions: vec!["push".into(), "read".into()],
+        ..Integration::default()
     };
     work::configure_integration(&mut engine, &github).unwrap();
     work::enable_action(&mut engine, "github", "push", false).unwrap();
@@ -342,7 +353,7 @@ fn secrets_are_references_and_rules_survive_a_restart() {
         &mut engine,
         &Rule {
             id: saved,
-            approved: Some("yes".into()),
+            approved: Some(rule.declared()),
             ..rule.clone()
         },
     )
@@ -353,7 +364,7 @@ fn secrets_are_references_and_rules_survive_a_restart() {
     assert_eq!(secrets(&engine).unwrap(), [secret]);
     let kept = rules(&engine).unwrap();
     assert_eq!(kept.len(), 1);
-    assert_eq!(kept[0].approved.as_deref(), Some("yes"));
+    assert_eq!(kept[0].approved, Some(rule.declared()));
     remove_secret(&mut engine, "DEPLOY_KEY").unwrap();
     remove_rule(&mut engine, saved).unwrap();
     assert_eq!(secrets(&engine).unwrap(), []);
@@ -561,22 +572,27 @@ fn usage_keeps_reported_and_estimated_costs_separate() {
 fn approved_rules_run_on_time_and_on_events_once() {
     let path = scratch("desktop-rule-runner");
     let mut engine = home(&path);
-    let id = project(&mut engine, &path, "Ship");
     let monday = 1_767_571_200_000;
     let hour = 3_600_000;
     let day = 24 * hour;
     let rule = |name: &str, when: &str, approved: bool| Rule {
         id: 0,
         name: name.to_owned(),
-        project: Some(id.0),
+        project: None,
         when: when.to_owned(),
         what: format!("Do {name}"),
         only_if: String::new(),
         minutes: 8 * 60 + 30,
         zone: "Europe/Berlin".to_owned(),
-        approved: approved.then(|| "text".to_owned()),
+        approved: approved.then(|| format!("When {when}, Do {name}")),
     };
     let morning = save_rule(&mut engine, &rule("review", "every day at 08:30", true)).unwrap();
+    let unsupported = rule(
+        "review\nRequires: ask, missing-action",
+        "every day at 08:30",
+        true,
+    );
+    let blocked = save_rule(&mut engine, &unsupported).unwrap();
     save_rule(&mut engine, &rule("friday", "every Friday at 08:30", true)).unwrap();
     let reply = save_rule(&mut engine, &rule("reply", "a customer writes", true)).unwrap();
     save_rule(&mut engine, &rule("draft", "every day at 08:30", false)).unwrap();
@@ -613,6 +629,7 @@ fn approved_rules_run_on_time_and_on_events_once() {
     assert_eq!(ran(&mut engine, later, &written), [(reply, later)]);
     assert_eq!(ran(&mut engine, later + 1, &written), []);
 
+    assert_eq!(rule_runs(&engine, blocked).unwrap(), []);
     note_run(&mut engine, morning, first, "nothing landed").unwrap();
     let history: Vec<_> = rule_runs(&engine, morning)
         .unwrap()
@@ -623,7 +640,11 @@ fn approved_rules_run_on_time_and_on_events_once() {
         history,
         [
             (first, Some("nothing landed".to_owned()), true),
-            (first + 2 * day, None, true),
+            (
+                first + 2 * day,
+                Some("Scheduled by approved automation".to_owned()),
+                true
+            ),
         ]
     );
 }
@@ -637,6 +658,7 @@ fn probing_records_the_status_of_each_configured_integration() {
             name: name.into(),
             external: true,
             actions: Vec::new(),
+            ..Integration::default()
         };
         work::configure_integration(&mut engine, &integration).unwrap();
     }
@@ -679,10 +701,13 @@ fn identity_proposals_and_turns_are_recorded_for_the_views() {
     let turn = Turn {
         message: "Read the failing test".into(),
         tokens: 900,
+        duration_ms: 1200,
         calls: vec![Call {
             tool: "read".into(),
             arguments: "tests/a.rs".into(),
             failed: false,
+            duration_ms: 450,
+            tokens: 300,
         }],
     };
     record_turn(&mut engine, "t1", &turn).unwrap();

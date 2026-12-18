@@ -351,6 +351,7 @@ fn lease_holders(home: &mut Coordinator) -> Result<BTreeMap<String, String>, Rep
 
 fn task_order(
     home: &Coordinator,
+    policy: &execution::limits::Limits,
     task: &work::Task,
     node: &NodeKey,
     profile: &Profile,
@@ -363,6 +364,14 @@ fn task_order(
     let origin =
         origin(home, &task.id.0)?.map_or_else(|| task.target.conversation().0, |o| o.parent);
     Ok(Order {
+        limits: (*policy != execution::limits::Limits::default()).then_some(
+            orbist_protocol::workload::RunLimits {
+                silence: policy.silence,
+                no_progress: policy.no_progress,
+                wall_clock: policy.wall_clock,
+                context: policy.context,
+            },
+        ),
         attempt,
         worker: node.clone(),
         origin,
@@ -388,7 +397,7 @@ pub fn next_attempt(home: &Coordinator, task: &TaskId) -> Option<AttemptRef> {
     })
 }
 
-fn hold(home: &mut Coordinator, run: &Run, message: &str) -> Result<bool, ReplicaError> {
+pub(super) fn hold(home: &mut Coordinator, run: &Run, message: &str) -> Result<bool, ReplicaError> {
     orbist_trace::event!("run.held", "task": run.task);
     if run.detail != message {
         host::save(
@@ -523,6 +532,50 @@ fn missing_candidate_reason(
     )
 }
 
+fn candidates(
+    home: &mut Coordinator,
+    now: u64,
+    task: &str,
+) -> Result<Vec<fleet::Worker>, ReplicaError> {
+    orbist_trace::skip!("Apply machine holds before ranking the remaining candidates");
+    let mut workers = workers(home, now)?;
+    for worker in &mut workers {
+        if worker.reason.is_none() {
+            worker.reason = super::machine::worker_blocked(home, worker, task)?.map(str::to_owned);
+        }
+    }
+    Ok(workers)
+}
+
+fn worker_policy_blocker(
+    home: &Coordinator,
+    worker: &fleet::Worker,
+    actions: &[&str],
+    pinned: bool,
+) -> Option<&'static str> {
+    orbist_trace::skip!("Read-only worker eligibility check before place records the decision");
+    if !actions.is_empty() {
+        let capabilities = home.capabilities(&worker.id);
+        if !actions.iter().all(|action| capabilities.contains(*action)) {
+            return Some("This automation requires an unavailable action.");
+        }
+    }
+    (!pinned && worker.mode == Participation::ExplicitOnly).then_some(
+        "Explicit-only participation. Pin this project or allow automatic placement in Devices.",
+    )
+}
+
+fn no_worker_message(best: Option<(Blocker, &str)>, pinned: bool) -> String {
+    orbist_trace::skip!("Pure hold message; hold records the placement refusal");
+    match best {
+        Some((_, reason)) => format!("No eligible worker. {reason}"),
+        None if pinned => {
+            "No eligible worker. The worker has not reported its settings yet.".to_owned()
+        }
+        None => VAGUE_NO_WORKER.to_owned(),
+    }
+}
+
 pub(super) fn place(
     home: &mut Coordinator,
     run: &Run,
@@ -543,6 +596,13 @@ pub(super) fn place(
         return Ok(false);
     };
     let choice = placement(home, project)?;
+    let required =
+        journal::get::<Vec<String>>(home, &format!("desktop/rule-actions/{}", run.task))?
+            .unwrap_or_default();
+    let actions = required.iter().map(String::as_str).collect::<Vec<_>>();
+    if !super::runner::supported(home, Some(project.0), &actions)? {
+        return hold(home, run, "This automation requires an unavailable action.");
+    }
     if matches!(choice, Placement::Here) || work::local_folder(home, project)? {
         return Ok(false);
     }
@@ -563,20 +623,17 @@ pub(super) fn place(
         return hold(home, run, "Project access has been revoked.");
     }
     let mode = super::login_mode(home, &task.target.conversation().0)?;
-    let workers = workers(home, now)?;
+    let workers = candidates(home, now, &run.task)?;
     let holders = lease_holders(home)?;
+    let policy = execution::limits::policy(&Journal(home), &task.id.0)?;
     let mut choices = BTreeMap::new();
     let mut best_blocker: Option<(Blocker, &str)> = None;
     for worker in &workers {
         if pin.is_some_and(|id| *id != worker.id) {
             continue;
         }
-        if pin.is_none() && worker.mode == Participation::ExplicitOnly {
-            record_blocker(
-                &mut best_blocker,
-                Blocker::Policy,
-                "Explicit-only participation. Pin this project or allow automatic placement in Devices.",
-            );
+        if let Some(reason) = worker_policy_blocker(home, worker, &actions, pin.is_some()) {
+            record_blocker(&mut best_blocker, Blocker::Policy, reason);
             continue;
         }
         if let Some(reason) = &worker.reason {
@@ -605,17 +662,11 @@ pub(super) fn place(
         }
     }
     let Some(node) = rank_worker(&workers, &choices) else {
-        let message = match best_blocker {
-            Some((_, reason)) => format!("No eligible worker. {reason}"),
-            None if pin.is_some() => {
-                "No eligible worker. The worker has not reported its settings yet.".to_owned()
-            }
-            None => VAGUE_NO_WORKER.to_owned(),
-        };
-        return hold(home, run, &message);
+        return hold(home, run, &no_worker_message(best_blocker, pin.is_some()));
     };
     let attempt = next_attempt(home, &task.id).ok_or(ReplicaError::Contested)?;
-    let order = task_order(home, &task, node, choices[node.0.as_str()], attempt)?;
+    let profile = choices[node.0.as_str()];
+    let order = task_order(home, &policy, &task, node, profile, attempt)?;
     let assigned = Run {
         detail: "Assigned. Waiting for the provider to start.".into(),
         ..run.clone()
@@ -1154,6 +1205,7 @@ pub(super) fn reconcile(home: &mut Coordinator, now_ms: u64) -> Result<(), Repli
                 let turn = Turn {
                     message: run.detail.clone(),
                     tokens: 0,
+                    duration_ms: 0,
                     calls: Vec::new(),
                 };
                 let local = [
@@ -1174,6 +1226,7 @@ pub(super) fn reconcile(home: &mut Coordinator, now_ms: u64) -> Result<(), Repli
         let turn = Turn {
             message,
             tokens: event.tokens,
+            duration_ms: 0,
             calls: Vec::new(),
         };
         let mut updates = vec![

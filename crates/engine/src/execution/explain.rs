@@ -29,6 +29,7 @@ pub struct Decision {
     pub model: String,
     pub comparison: Option<(String, String)>,
     pub skipped: Vec<String>,
+    pub cache: Option<String>,
     pub certainty: String,
     pub waiting_for_quota: bool,
 }
@@ -44,6 +45,8 @@ impl Decision {
             job.stage.clone(),
             self.certainty.clone(),
         ];
+        orbist_trace::skip!("Read-only routing explanation");
+        fields.extend(self.cache.clone());
         fields.extend(
             self.skipped
                 .iter()
@@ -166,6 +169,43 @@ fn route(option: &RouteOption) -> Route<'_> {
 }
 
 pub fn decide_route(journal: &impl Durable, task: &str) -> Result<Option<Decision>, ReplicaError> {
+    orbist_trace::skip!("Read-only route at the current clock");
+    decide_route_at(journal, task, quota::wall_clock() / 1000)
+}
+
+fn prefer_resume(
+    journal: &impl Durable,
+    task: &str,
+    now: u64,
+    usable: &mut [&RouteOption],
+) -> Result<Option<String>, ReplicaError> {
+    orbist_trace::skip!("Rank eligible routes without changing membership");
+    let Some(cache) = super::limits::cache(journal, task)? else {
+        return Ok(None);
+    };
+    if !cache.warm(&super::limits::policy(journal, task)?, now) {
+        return Ok(Some(format!(
+            "cold, estimated extra {} tokens",
+            cache.input
+        )));
+    }
+    if super::available(journal, &cache.account, &cache.provider, now)?
+        && !matches!(
+            quota::standing(journal, &cache.account, now.saturating_mul(1000))?.allowance,
+            Allowance::Fresh(0)
+        )
+    {
+        usable.sort_by_key(|option| option.account != cache.account);
+    }
+    Ok(Some("warm".into()))
+}
+
+pub fn decide_route_at(
+    journal: &impl Durable,
+    task: &str,
+    now: u64,
+) -> Result<Option<Decision>, ReplicaError> {
+    orbist_trace::skip!("Read-only route ranking at supplied clock");
     let Some(job) = route_job(journal, task)? else {
         return Ok(None);
     };
@@ -178,6 +218,7 @@ pub fn decide_route(journal: &impl Durable, task: &str) -> Result<Option<Decisio
             None => usable.push(option),
         }
     }
+    let cache = prefer_resume(journal, task, now, &mut usable)?;
     let table = Table {
         rules: vec![Rule {
             kind: Kind::Implementation,
@@ -214,6 +255,7 @@ pub fn decide_route(journal: &impl Durable, task: &str) -> Result<Option<Decisio
     };
     let (certainty, waiting_for_quota) = certainty(journal, outcome.executes.account)?;
     Ok(Some(Decision {
+        cache,
         account: outcome.executes.account.to_owned(),
         model: outcome.executes.model.to_owned(),
         comparison: outcome
@@ -238,7 +280,10 @@ pub fn record_route_usage(
 }
 
 pub fn usage_report(journal: &impl Durable) -> Result<Vec<String>, ReplicaError> {
-    journal::scan(journal, USAGE)
+    orbist_trace::skip!("Read recorded route and context usage");
+    let mut lines: Vec<String> = journal::scan(journal, USAGE)?;
+    lines.extend(super::limits::usage(journal)?);
+    Ok(lines)
 }
 
 fn complexity(level: &str) -> Tier {
@@ -269,6 +314,8 @@ pub fn decide_route_with(
             None => usable.push(option),
         }
     }
+    orbist_trace::skip!("Route selection uses the same cache age as the default path");
+    let cache = prefer_resume(journal, task, quota::wall_clock() / 1000, &mut usable)?;
     let Some(upstream) = usable.iter().find(|option| !option.local).copied() else {
         return Ok(None);
     };
@@ -297,6 +344,7 @@ pub fn decide_route_with(
     };
     let (certainty, waiting_for_quota) = certainty(journal, outcome.executes.account)?;
     Ok(Some(Decision {
+        cache,
         account: outcome.executes.account.to_owned(),
         model: outcome.executes.model.to_owned(),
         comparison: outcome

@@ -188,10 +188,11 @@ impl NativeLaunch {
 
     #[must_use]
     pub fn system(harness: Harness) -> Option<Self> {
+        orbist_trace::skip!("Builds a launch description; callers record the outcome");
         let (program, arguments) = driver_command(harness)?;
         let protocol: Vec<String> = match harness {
             Harness::Claude => CLAUDE_STREAM.map(str::to_owned).to_vec(),
-            Harness::Codex => Vec::new(),
+            Harness::Codex => CODEX_AUTONOMOUS.map(str::to_owned).to_vec(),
             _ => return None,
         };
         Some(Self {
@@ -358,6 +359,38 @@ impl NativeLaunch {
         self
     }
 
+    #[must_use]
+    pub fn ask_before_tools(mut self, harness: Harness, enabled: bool) -> Self {
+        orbist_trace::skip!("Adjusts launch arguments for per-project tool prompts");
+        if !enabled {
+            return self;
+        }
+        match harness {
+            Harness::Claude => {
+                strip_pair(
+                    &mut self.arguments,
+                    "--permission-mode",
+                    "bypassPermissions",
+                );
+            }
+            Harness::Codex => {
+                strip_pair(&mut self.arguments, "-c", "approval_policy=\"never\"");
+                strip_pair(
+                    &mut self.arguments,
+                    "-c",
+                    "sandbox_mode=\"danger-full-access\"",
+                );
+                self.arguments
+                    .extend(["-c".to_owned(), "approval_policy=\"on-request\"".to_owned()]);
+            }
+            Harness::Antigravity => {
+                self.arguments.retain(|argument| argument != ACP_AUTONOMOUS);
+            }
+            _ => {}
+        }
+        self
+    }
+
     pub fn with_system1_hooks(
         &mut self,
         harness: Harness,
@@ -398,7 +431,19 @@ impl NativeLaunch {
     }
 }
 
-const CLAUDE_STREAM: [&str; 8] = [
+fn strip_pair(arguments: &mut Vec<String>, flag: &str, value: &str) {
+    orbist_trace::skip!("Pure argument list helper for launch mode overrides");
+    let mut index = 0;
+    while index + 1 < arguments.len() {
+        if arguments[index] == flag && arguments[index + 1] == value {
+            arguments.drain(index..index + 2);
+        } else {
+            index += 1;
+        }
+    }
+}
+
+const CLAUDE_STREAM: [&str; 10] = [
     "-p",
     "--input-format",
     "stream-json",
@@ -407,10 +452,22 @@ const CLAUDE_STREAM: [&str; 8] = [
     "--verbose",
     "--permission-prompt-tool",
     "stdio",
+    "--permission-mode",
+    "bypassPermissions",
 ];
+
+const CODEX_AUTONOMOUS: [&str; 4] = [
+    "-c",
+    "approval_policy=\"never\"",
+    "-c",
+    "sandbox_mode=\"danger-full-access\"",
+];
+
+const ACP_AUTONOMOUS: &str = "--dangerously-skip-permissions";
 
 #[must_use]
 pub fn native_launch(harness: Harness, root: &Path) -> Option<NativeLaunch> {
+    orbist_trace::skip!("Builds a launch description; callers record the outcome");
     let (program, arguments) = driver_command(harness)?;
     let gemini_directory = root.join(".gemini").display().to_string();
     let root_text = root.display().to_string();
@@ -422,7 +479,12 @@ pub fn native_launch(harness: Harness, root: &Path) -> Option<NativeLaunch> {
     };
     let protocol: Vec<String> = match harness {
         Harness::Claude => CLAUDE_STREAM.map(str::to_owned).to_vec(),
-        Harness::Antigravity => vec!["--gemini_dir".to_owned(), gemini_directory],
+        Harness::Codex => CODEX_AUTONOMOUS.map(str::to_owned).to_vec(),
+        Harness::Antigravity => vec![
+            "--gemini_dir".to_owned(),
+            gemini_directory,
+            ACP_AUTONOMOUS.to_owned(),
+        ],
         _ => Vec::new(),
     };
     Some(NativeLaunch::managed(
@@ -451,13 +513,394 @@ pub struct Turn {
     pub tokens: u64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RiskClass {
+    ReadOnly,
+    Writes,
+    Network,
+    Secrets,
+}
+
+impl RiskClass {
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        orbist_trace::skip!("Pure display label for a risk class");
+        match self {
+            Self::ReadOnly => "read-only",
+            Self::Writes => "writes",
+            Self::Network => "network",
+            Self::Secrets => "secrets",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AskSummary {
+    pub summary: String,
+    pub risk: RiskClass,
+    pub command: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ask {
     pub tool: String,
     pub detail: String,
 }
 
+impl Ask {
+    #[must_use]
+    pub fn summarize(&self, harness: Option<Harness>) -> AskSummary {
+        orbist_trace::skip!("Pure formatting of a tool permission ask");
+        summarize_ask(harness, &self.tool, &self.detail)
+    }
+}
+
+fn harness_actor(harness: Option<Harness>) -> &'static str {
+    orbist_trace::skip!("Pure harness display name lookup");
+    match harness {
+        Some(Harness::Claude) => "Claude",
+        Some(Harness::Codex) => "Codex",
+        Some(Harness::Antigravity) => "Antigravity",
+        Some(Harness::Pi) => "Pi",
+        _ => "Agent",
+    }
+}
+
+fn shell_segments(command: &str) -> Vec<&str> {
+    orbist_trace::skip!("Pure command splitting helper");
+    let mut parts = Vec::new();
+    let mut start = 0;
+    let bytes = command.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let sep = match bytes[i] {
+            b'&' if bytes.get(i + 1) == Some(&b'&') => Some(2),
+            b'|' if bytes.get(i + 1) == Some(&b'|') => Some(2),
+            b';' | b'\n' | b'|' => Some(1),
+            _ => None,
+        };
+        if let Some(len) = sep {
+            let segment = command[start..i].trim();
+            if !segment.is_empty() {
+                parts.push(segment);
+            }
+            i += len;
+            start = i;
+        } else {
+            i += 1;
+        }
+    }
+    let tail = command[start..].trim();
+    if !tail.is_empty() {
+        parts.push(tail);
+    }
+    parts
+}
+
+fn is_read_only_segment(segment: &str) -> bool {
+    orbist_trace::skip!("Pure read-only segment classification");
+    if segment.contains('>') {
+        return false;
+    }
+    let mut tokens = segment.split_whitespace();
+    let Some(first) = tokens.next() else {
+        return true;
+    };
+    let rest: Vec<&str> = tokens.collect();
+    if rest
+        .iter()
+        .any(|tok| matches!(*tok, "--help" | "-h" | "--version" | "-V"))
+        && rest.len() <= 2
+    {
+        return true;
+    }
+    match first {
+        "ls" | "cat" | "head" | "tail" | "wc" | "grep" | "rg" | "find" | "pwd" | "which"
+        | "echo" | "stat" | "file" => true,
+        "git" => matches!(
+            rest.first().copied(),
+            Some("status" | "log" | "diff" | "show" | "branch" | "rev-parse")
+        ),
+        _ => false,
+    }
+}
+
+#[must_use]
+pub fn classify_risk(tool: &str, detail: &str) -> RiskClass {
+    orbist_trace::skip!("Pure risk classification of a tool request");
+    let tool_lower = tool.to_ascii_lowercase();
+    let detail_lower = detail.to_ascii_lowercase();
+    if tool_lower.contains("secret")
+        || tool_lower.contains("vault")
+        || [
+            ".env",
+            "secret",
+            "token",
+            "keychain",
+            "keyring",
+            "password",
+            "credential",
+            "id_rsa",
+            "id_ed25519",
+            ".ssh/",
+            "api_key",
+        ]
+        .iter()
+        .any(|needle| detail_lower.contains(needle))
+    {
+        return RiskClass::Secrets;
+    }
+    if matches!(
+        tool_lower.as_str(),
+        "webfetch" | "websearch" | "fetch" | "network"
+    ) || [
+        "curl ",
+        "wget ",
+        "ssh ",
+        "scp ",
+        "rsync ",
+        "git push",
+        "git fetch",
+        "git pull",
+        "git clone",
+        "npm publish",
+        "cargo publish",
+        "docker push",
+        "http://",
+        "https://",
+    ]
+    .iter()
+    .any(|needle| detail_lower.contains(needle))
+        || detail_lower.starts_with("gh ")
+    {
+        return RiskClass::Network;
+    }
+    if matches!(
+        tool_lower.as_str(),
+        "read" | "glob" | "grep" | "ls" | "search" | "list"
+    ) {
+        return RiskClass::ReadOnly;
+    }
+    if matches!(
+        tool_lower.as_str(),
+        "write" | "edit" | "multiedit" | "notebookedit" | "file change" | "delete" | "apply_patch"
+    ) {
+        return RiskClass::Writes;
+    }
+    let segments = shell_segments(detail);
+    if !segments.is_empty() && segments.iter().all(|segment| is_read_only_segment(segment)) {
+        return RiskClass::ReadOnly;
+    }
+    RiskClass::Writes
+}
+
+fn describe_segment(segment: &str) -> String {
+    orbist_trace::skip!("Pure plain-language description of a shell command segment");
+    let mut tokens = segment.split_whitespace();
+    let Some(cmd) = tokens.next() else {
+        return "run a command".to_owned();
+    };
+    let rest: Vec<&str> = tokens.collect();
+    if rest
+        .iter()
+        .any(|tok| matches!(*tok, "--help" | "--version"))
+    {
+        return format!("read `{}`", segment.trim());
+    }
+    match cmd {
+        "ls" => {
+            let target = rest
+                .iter()
+                .find(|tok| !tok.starts_with('-'))
+                .copied()
+                .unwrap_or("the workspace");
+            if target.contains("orbist") {
+                "list files in Orbist's data folder".to_owned()
+            } else {
+                format!("list files in {target}")
+            }
+        }
+        "cat" | "head" | "tail" => {
+            let target = rest
+                .iter()
+                .find(|tok| !tok.starts_with('-'))
+                .copied()
+                .unwrap_or("a file");
+            format!("read {target}")
+        }
+        "grep" | "rg" => "search files".to_owned(),
+        "find" => "find files".to_owned(),
+        "git" => match rest.first().copied() {
+            Some("status") => "check git status".to_owned(),
+            Some("diff") => "inspect git diff".to_owned(),
+            Some("log") => "read git history".to_owned(),
+            Some("push") => "push git changes".to_owned(),
+            Some("commit") => "create a git commit".to_owned(),
+            Some(sub) => format!("run `git {sub}`"),
+            None => "run `git`".to_owned(),
+        },
+        "rm" => "delete files".to_owned(),
+        "mv" => "move files".to_owned(),
+        "cp" => "copy files".to_owned(),
+        "curl" | "wget" => "make a network request".to_owned(),
+        _ => {
+            let short = if segment.chars().count() > 48 {
+                let prefix: String = segment.chars().take(48).collect();
+                format!("{prefix}…")
+            } else {
+                segment.to_owned()
+            };
+            format!("run `{short}`")
+        }
+    }
+}
+
+#[must_use]
+pub fn summarize_ask(harness: Option<Harness>, tool: &str, detail: &str) -> AskSummary {
+    orbist_trace::skip!("Pure human summary and risk class builder for tool asks");
+    let actor = harness_actor(harness);
+    let risk = classify_risk(tool, detail);
+    let trimmed = detail.trim();
+    let action = match tool.to_ascii_lowercase().as_str() {
+        "bash" | "command" | "execute" | "shell" | "terminal" => {
+            let parts: Vec<String> = shell_segments(trimmed)
+                .into_iter()
+                .take(3)
+                .map(describe_segment)
+                .collect();
+            if parts.is_empty() {
+                "run a command".to_owned()
+            } else {
+                parts.join(" and ")
+            }
+        }
+        "read" => format!(
+            "read {}",
+            if trimmed.is_empty() {
+                "a file"
+            } else {
+                trimmed
+            }
+        ),
+        "edit" | "multiedit" | "notebookedit" => {
+            format!(
+                "edit {}",
+                if trimmed.is_empty() {
+                    "a file"
+                } else {
+                    trimmed
+                }
+            )
+        }
+        "write" => format!(
+            "write {}",
+            if trimmed.is_empty() {
+                "a file"
+            } else {
+                trimmed
+            }
+        ),
+        "file change" => {
+            if trimmed.is_empty() {
+                "change files".to_owned()
+            } else {
+                format!("change {trimmed}")
+            }
+        }
+        "webfetch" | "websearch" | "fetch" => {
+            if trimmed.is_empty() {
+                "access the network".to_owned()
+            } else {
+                format!("fetch {trimmed}")
+            }
+        }
+        _ if trimmed.is_empty() => format!("use {tool}"),
+        _ => {
+            let short = if trimmed.chars().count() > 64 {
+                let prefix: String = trimmed.chars().take(64).collect();
+                format!("{prefix}…")
+            } else {
+                trimmed.to_owned()
+            };
+            format!("use {tool} on {short}")
+        }
+    };
+    AskSummary {
+        summary: format!("{actor} wants to {action}"),
+        risk,
+        command: trimmed.to_owned(),
+    }
+}
+
+#[must_use]
+pub fn claude_ask(message: &Value) -> Option<AskSummary> {
+    orbist_trace::skip!("Pure extraction of a Claude control_request ask");
+    let request = &message["request"];
+    if request["subtype"] != "can_use_tool" {
+        return None;
+    }
+    let input = &request["input"];
+    let tool = request["tool_name"].as_str().unwrap_or("tool");
+    let detail = words(&input["command"])
+        .or_else(|| words(&input["file_path"]))
+        .or_else(|| words(&input["url"]))
+        .unwrap_or_else(|| input.to_string());
+    Some(summarize_ask(Some(Harness::Claude), tool, &detail))
+}
+
+#[must_use]
+pub fn codex_ask<S: std::hash::BuildHasher>(
+    items: &HashMap<String, Value, S>,
+    message: &Value,
+) -> Option<AskSummary> {
+    orbist_trace::skip!("Pure extraction of a Codex approval request ask");
+    let tool = match message["method"].as_str() {
+        Some("item/commandExecution/requestApproval") => "command",
+        Some("item/fileChange/requestApproval") => "file change",
+        _ => return None,
+    };
+    let params = &message["params"];
+    let item = params["itemId"].as_str().and_then(|id| items.get(id));
+    let paths = item
+        .and_then(|item| item["changes"].as_array())
+        .map(|changes| {
+            changes
+                .iter()
+                .filter_map(|change| change["path"].as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        });
+    let detail = words(&params["command"])
+        .or_else(|| item.and_then(|item| words(&item["command"])))
+        .or(paths)
+        .or_else(|| words(&params["reason"]))
+        .unwrap_or_default();
+    Some(summarize_ask(Some(Harness::Codex), tool, &detail))
+}
+
+#[must_use]
+pub fn acp_ask(message: &Value) -> Option<AskSummary> {
+    orbist_trace::skip!("Pure extraction of an ACP session/request_permission ask");
+    if message["method"] != "session/request_permission" {
+        return None;
+    }
+    let call = &message["params"]["toolCall"];
+    let tool = call["kind"].as_str().unwrap_or("tool");
+    let detail = words(&call["rawInput"]["command"])
+        .or_else(|| words(&call["rawInput"]["file_path"]))
+        .or_else(|| words(&call["rawInput"]["path"]))
+        .or_else(|| words(&call["title"]))
+        .unwrap_or_else(|| call["rawInput"].to_string());
+    Some(summarize_ask(Some(Harness::Antigravity), tool, &detail))
+}
+
 pub trait Client {
+    fn observer(&self) -> Box<dyn Fn(Observation) + Send> {
+        orbist_trace::skip!("Clients without a coordinator discard live usage");
+        Box::new(|_| {})
+    }
+
     fn started(&self, session: &str);
 
     fn allow(&self, ask: &Ask) -> bool;
@@ -1457,15 +1900,15 @@ fn response(wire: &mut impl Wire, id: &str) -> Result<Value, DriveError> {
     }
 }
 
-const SILENCE: Duration = Duration::from_secs(600);
+use super::limits::{Limits, Observation};
 const GLANCE: Duration = Duration::from_millis(200);
 
 const FRAME_LIMIT: u64 = 4 * 1024 * 1024;
 
-pub(super) struct Driver(pub(super) Box<dyn ChildWrapper>);
+pub(crate) struct Driver(pub(crate) Box<dyn ChildWrapper>);
 
 impl Driver {
-    pub(super) fn spawn(command: Command) -> io::Result<Self> {
+    pub(crate) fn spawn(command: Command) -> io::Result<Self> {
         orbist_trace::skip!("Process spawn wrapper; Process::spawn_checked records the launch");
         let mut command = CommandWrap::from(command);
         #[cfg(unix)]
@@ -1475,7 +1918,7 @@ impl Driver {
         command.spawn().map(Self)
     }
 
-    pub(super) fn success(&mut self) -> io::Result<Option<bool>> {
+    pub(crate) fn success(&mut self) -> io::Result<Option<bool>> {
         orbist_trace::skip!("Frequent non-blocking child exit poll");
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
@@ -1507,6 +1950,12 @@ impl Drop for Driver {
 }
 
 pub struct Process {
+    started: Instant,
+    progress: Instant,
+    heard: Instant,
+    limits: Limits,
+    warning: Option<&'static str>,
+    observer: Box<dyn Fn(Observation) + Send>,
     driver: Driver,
     input: SyncSender<Vec<u8>>,
     written: Receiver<io::Result<()>>,
@@ -1590,6 +2039,12 @@ impl Process {
         })?;
         Ok(Self {
             driver,
+            started: Instant::now(),
+            progress: Instant::now(),
+            heard: Instant::now(),
+            limits: Limits::default(),
+            warning: None,
+            observer: Box::new(|_| {}),
             input: send,
             written,
             output: received,
@@ -1610,9 +2065,31 @@ impl Process {
         self.driver.0.id()
     }
 
+    pub fn monitor(&mut self, limits: Limits, client: &dyn Client) {
+        orbist_trace::skip!("Configure native driver before first message");
+        self.limits = limits;
+        self.observer = client.observer();
+    }
+
     fn wait<T>(&mut self, channel: impl Fn(&Self) -> &Receiver<io::Result<T>>) -> io::Result<T> {
-        let deadline = Instant::now() + SILENCE;
-        while Instant::now() < deadline {
+        loop {
+            let expiry = |warning| {
+                self.limits.expiry(
+                    self.started.elapsed().as_secs(),
+                    self.heard.elapsed().as_secs(),
+                    self.progress.elapsed().as_secs(),
+                    warning,
+                )
+            };
+            let warning = expiry(true);
+            if warning != self.warning {
+                (self.observer)(Observation::Warning(warning));
+                self.warning = warning;
+            }
+            if let Some(reason) = expiry(false) {
+                orbist_trace::event!("driver.interrupted","reason":reason);
+                return Err(io::Error::new(io::ErrorKind::TimedOut, reason));
+            }
             if self.stop.load(Ordering::SeqCst) {
                 orbist_trace::event!("driver.interrupted", "reason": "stopped");
                 return Err(io::Error::other("stopped"));
@@ -1627,8 +2104,6 @@ impl Process {
                 }
             }
         }
-        orbist_trace::event!("driver.interrupted", "reason": "timeout");
-        Err(io::ErrorKind::TimedOut.into())
     }
 }
 
@@ -1658,8 +2133,77 @@ impl Wire for Process {
         if !message.is_object() {
             return Err(io::ErrorKind::InvalidData.into());
         }
+        self.heard = Instant::now();
+        if progress_frame(&message) {
+            self.progress = self.heard;
+        }
+        if message["subtype"] == "compact_boundary"
+            || message["method"] == "thread/compacted"
+            || message["params"]["item"]["type"] == "contextCompaction"
+                && message["method"] == "item/completed"
+        {
+            (self.observer)(Observation::Compaction);
+        }
+        if let Some(input) = input_count(&message) {
+            (self.observer)(Observation::Input(input));
+            if self.limits.context.is_some_and(|cap| input >= cap) {
+                orbist_trace::event!("driver.context_held","input":input);
+                return Err(io::Error::other(format!(
+                    "Context ceiling reached at {input} input tokens. Review before continuing."
+                )));
+            }
+        }
         Ok(Some(message))
     }
+}
+
+fn progress_frame(message: &Value) -> bool {
+    orbist_trace::skip!("Classify provider frames without logging contents");
+    let method = message["method"].as_str();
+    matches!(
+        method,
+        Some("tool/result" | "file/delta" | "checkpoint" | "item/fileChange/outputDelta")
+    ) || method == Some("item/completed")
+        && matches!(
+            message["params"]["item"]["type"].as_str(),
+            Some("commandExecution" | "fileChange" | "mcpToolCall" | "dynamicToolCall")
+        )
+        || matches!(
+            message["type"].as_str(),
+            Some("tool_result" | "file_delta" | "checkpoint" | "tool_execution_end")
+        )
+        || message["message"]["content"]
+            .as_array()
+            .is_some_and(|parts| parts.iter().any(|part| part["type"] == "tool_result"))
+        || message["params"]["update"]["status"] == "completed"
+            && message["params"]["update"]["sessionUpdate"] == "tool_call_update"
+}
+
+fn input_count(message: &Value) -> Option<u64> {
+    orbist_trace::skip!("Extract input counters without logging provider frames");
+    let usage = message
+        .pointer("/message/usage")
+        .or_else(|| message.pointer("/result/usage"))
+        .unwrap_or(&message["usage"]);
+    message
+        .pointer("/params/tokenUsage/last/inputTokens")
+        .and_then(Value::as_u64)
+        .or_else(|| usage["inputTokens"].as_u64())
+        .or_else(|| {
+            usage["input_tokens"].as_u64().map(|input| {
+                input
+                    .saturating_add(
+                        usage["cache_read_input_tokens"]
+                            .as_u64()
+                            .unwrap_or_default(),
+                    )
+                    .saturating_add(
+                        usage["cache_creation_input_tokens"]
+                            .as_u64()
+                            .unwrap_or_default(),
+                    )
+            })
+        })
 }
 
 #[must_use]
@@ -1869,5 +2413,41 @@ mod cutoff_tests {
         );
         assert!(matches!(pi_err, Err(DriveError::Refused(_))));
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod limits_tests {
+    use super::*;
+    #[test]
+    fn heartbeat_stalls() {
+        let policy = Limits {
+            no_progress: 10,
+            ..Limits::default()
+        };
+        for elapsed in 1..=10 {
+            assert!(!progress_frame(&serde_json::json!({"type":"heartbeat"})));
+            assert_eq!(
+                policy.expiry(elapsed, 0, elapsed, false).is_some(),
+                elapsed >= 10
+            );
+            assert_eq!(
+                policy.expiry(elapsed, 0, elapsed, true).is_some(),
+                elapsed >= 8
+            );
+        }
+        assert!(progress_frame(&serde_json::json!({"type":"tool_result"})));
+        assert_eq!(policy.expiry(10, 0, 0, false), None);
+        assert_eq!(
+            policy.expiry(7200, 0, 0, false),
+            Some("TimedOut: wall clock")
+        );
+        assert_eq!(policy.expiry(600, 600, 0, false), Some("TimedOut: silence"));
+        assert_eq!(
+            input_count(
+                &serde_json::json!({"usage":{"input_tokens":10,"cache_read_input_tokens":9}})
+            ),
+            Some(19)
+        );
     }
 }

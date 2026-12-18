@@ -25,6 +25,7 @@ use orbist_protocol::{AccountSignInState, AccountSignInView};
 const KEPT_OUTPUT: usize = 64 * 1024;
 const PATIENCE: Duration = Duration::from_mins(15);
 const STEP: Duration = Duration::from_millis(100);
+pub(crate) const NO_BROWSER: &str = if cfg!(unix) { "true" } else { "false" };
 
 pub(crate) type Wake = Arc<dyn Fn() + Send + Sync>;
 
@@ -383,7 +384,9 @@ fn vendor_command(
         .iter()
         .map(|&argument| argument.to_owned())
         .collect();
-    launch.command(programs)
+    let mut command = launch.command(programs)?;
+    command.env("BROWSER", NO_BROWSER);
+    Ok(command)
 }
 
 fn launch(
@@ -397,7 +400,7 @@ fn launch(
         session.vendor.login
     };
     let mut command = vendor_command(session, programs, arguments).map_err(|e| e.to_string())?;
-    command.env("BROWSER", "false").env("NO_BROWSER", "1");
+    command.env("NO_BROWSER", "1");
     let status = vendor_command(session, programs, session.vendor.status)
         .map_err(|error| error.to_string())?;
     let (output, input) = attach(&mut command).map_err(|error| error.to_string())?;

@@ -191,6 +191,13 @@ fn report_heavy_tasks() {
         )
     };
 
+    assert!(heavy(&mut home, &mut hooks, "no-allowlist").is_err());
+    assert!(!folder.join("log").exists());
+    work::set_heavy_allowlist(&mut home, &["cargo test".to_owned()]).unwrap();
+    assert!(heavy(&mut home, &mut hooks, "outside-allowlist").is_err());
+    assert!(!folder.join("log").exists());
+
+    work::set_heavy_allowlist(&mut home, &["echo built>> log".to_owned()]).unwrap();
     assert!(heavy(&mut home, &mut hooks, "ungranted").is_err());
     assert!(!folder.join("log").exists());
     work::allow_commands(&mut home, &TaskId("h".into()), 2).unwrap();
@@ -199,6 +206,9 @@ fn report_heavy_tasks() {
     assert_eq!(report.load.cpu_percent, 90);
     assert_eq!(report.hook_failure.as_deref(), Some("notify [masked]"));
     assert_eq!(hooks.after, 1);
+    let saved = work::last_heavy_status(&home).unwrap().unwrap();
+    assert_eq!(saved.load.cpu_percent, 90);
+    assert_eq!(saved.hook_failure.as_deref(), Some("notify [masked]"));
 
     hooks.veto = true;
     let vetoed = heavy(&mut home, &mut hooks, "vetoed").unwrap();
@@ -211,8 +221,29 @@ fn report_heavy_tasks() {
             let offered = work::service_actions(platform, authorized);
             let expected = platform == Platform::MacOs && authorized;
             assert_eq!(!offered.is_empty(), expected, "{platform:?} {authorized}");
+            let unconfirmed = work::run_service_action(
+                &mut home,
+                platform,
+                authorized,
+                work::ServiceAction::RestartFsevents,
+                false,
+                |_| Ok("restarted".to_owned()),
+            );
+            assert!(unconfirmed.is_err());
+            let confirmed = work::run_service_action(
+                &mut home,
+                platform,
+                authorized,
+                work::ServiceAction::RestartFsevents,
+                true,
+                |_| Ok("fseventsd restarted".to_owned()),
+            );
+            assert_eq!(confirmed.is_ok(), expected, "{platform:?} {authorized}");
         }
     }
+    let service = work::service_report(&home, Platform::MacOs, true).unwrap();
+    assert_eq!(service.last_action.as_deref(), Some("fseventsd restarted"));
+    assert_eq!(service.actions, [work::ServiceAction::RestartFsevents]);
 }
 
 fn skill(name: &str, source: Source) -> Skill {
@@ -368,6 +399,7 @@ fn provider(name: &str, external: bool, actions: &[&str]) -> Integration {
         name: name.to_owned(),
         external,
         actions: actions.iter().map(|action| (*action).to_owned()).collect(),
+        ..Integration::default()
     }
 }
 
@@ -434,6 +466,126 @@ fn choose_media_providers() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
+fn configure_invoke_and_withdraw_media_providers() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    let folder = scratch("media-live");
+    let mut home = home(&folder);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let hits = Arc::new(AtomicUsize::new(0));
+    let server_hits = Arc::clone(&hits);
+    let server = std::thread::spawn(move || {
+        for _ in 0..2 {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0_u8; 4096];
+            let mut read = 0;
+            loop {
+                let count = stream.read(&mut buf[read..]).unwrap();
+                assert!(count > 0, "request ended early");
+                read += count;
+                let text = String::from_utf8_lossy(&buf[..read]).into_owned();
+                if let Some(end) = text.find("\r\n\r\n") {
+                    let length = text
+                        .to_ascii_lowercase()
+                        .lines()
+                        .find_map(|line| line.strip_prefix("content-length:")?.trim().parse().ok())
+                        .unwrap_or(0_usize);
+                    if read >= end + 4 + length {
+                        break;
+                    }
+                }
+            }
+            let req = String::from_utf8_lossy(&buf[..read]);
+            assert!(req.contains(&format!("Bearer {KEY}")));
+            server_hits.fetch_add(1, Ordering::SeqCst);
+            let body = format!("{{\"ok\":true,\"echo\":\"{KEY}\"}}");
+            let reply = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(reply.as_bytes()).unwrap();
+        }
+    });
+
+    let endpoint = format!("http://{address}/v1");
+    let search = work::configure_media_provider(
+        &mut home,
+        &folder,
+        orbist_protocol::MediaKind::Search,
+        "brave",
+        "",
+        &endpoint,
+        Some(KEY),
+    )
+    .unwrap();
+    assert!(search.enabled && search.has_key);
+
+    let image = work::configure_media_provider(
+        &mut home,
+        &folder,
+        orbist_protocol::MediaKind::Image,
+        "openai",
+        "gpt-image-1",
+        &endpoint,
+        Some(KEY),
+    )
+    .unwrap();
+    assert!(image.enabled && image.has_key);
+
+    let search_out = work::invoke_media_provider(
+        &mut home,
+        &folder,
+        orbist_protocol::MediaKind::Search,
+        "search-1",
+        "rust",
+    )
+    .unwrap();
+    assert!(!search_out.contains(KEY), "{search_out}");
+    assert!(search_out.contains("[masked]"), "{search_out}");
+
+    let image_out = work::invoke_media_provider(
+        &mut home,
+        &folder,
+        orbist_protocol::MediaKind::Image,
+        "image-1",
+        "lighthouse",
+    )
+    .unwrap();
+    assert!(!image_out.contains(KEY), "{image_out}");
+    assert!(image_out.contains("[masked]"), "{image_out}");
+
+    server.join().unwrap();
+    assert_eq!(hits.load(Ordering::SeqCst), 2);
+
+    let spends = orbist_engine::desktop::spends(&home).unwrap();
+    assert!(spends.iter().any(|spend| spend.account == "brave"));
+    assert!(spends.iter().any(|spend| spend.account == "openai"));
+
+    work::withdraw_media_provider(&mut home, &folder, orbist_protocol::MediaKind::Image).unwrap();
+    let refused = work::invoke_media_provider(
+        &mut home,
+        &folder,
+        orbist_protocol::MediaKind::Image,
+        "image-2",
+        "bridge",
+    )
+    .unwrap_err();
+    assert!(matches!(
+        refused,
+        work::MediaError::Integration(IntegrationError::Disabled)
+    ));
+    assert!(!refused.to_string().contains(KEY));
+    assert_eq!(hits.load(Ordering::SeqCst), 2);
+}
+
+#[test]
 fn enforce_integration_rules() {
     let mut home = home(&scratch("rules-home"));
     let mut journal = Store::open(&scratch("rules").join("journal.redb")).unwrap();
@@ -457,6 +609,17 @@ fn enforce_integration_rules() {
     )
     .unwrap();
 
+    work::set_integration_policy(&mut home, "forge", "merge", true).unwrap();
+    assert!(
+        call(
+            &mut home,
+            &mut journal,
+            &mut remote,
+            "no-grant",
+            "forge.merge"
+        )
+        .is_err()
+    );
     work::enable_action(&mut home, "forge", "merge", false).unwrap();
     assert_eq!(
         work::integration_actions(&home).unwrap(),
@@ -638,4 +801,70 @@ fn constrain_file_reads() {
         work::release_artifact(&home, &viewer, &task),
         Err(ArtifactError::Integrity)
     ));
+}
+
+#[test]
+fn timeout_is_clamped_replayed_and_counted_once() {
+    #[derive(Default)]
+    struct Fake(u32);
+    impl work::Shell for Fake {
+        fn run(&mut self, _: &str, limits: work::CommandLimits) -> work::Ran {
+            self.0 += 1;
+            assert_eq!(limits.timeout, 2);
+            assert_eq!(limits.max_rss, 256);
+            work::Ran {
+                succeeded: false,
+                output: "timed out".into(),
+            }
+        }
+    }
+    let mut home = home(&scratch("timeout-home"));
+    let mut journal = Store::open(&scratch("timeout-journal").join("journal.redb")).unwrap();
+    let task = TaskId("a".into());
+    work::allow_limited_commands(
+        &mut home,
+        &task,
+        2,
+        work::CommandLimits {
+            timeout: 2,
+            max_rss: 512,
+        },
+    )
+    .unwrap();
+    let mut shell = Fake::default();
+    let peer = home.identity().clone();
+    let scrubber = Scrubber::new([SecretString::from("unused-secret".to_owned())]).unwrap();
+    for id in ["one", "two", "three"] {
+        let mut op = request_for(
+            &mut journal,
+            &home,
+            id,
+            "shell.run",
+            "a",
+            "local",
+            "compile",
+        );
+        op.inputs.insert("timeout".into(), "500".into());
+        op.inputs.insert("max_rss".into(), "256".into());
+        let req = Request {
+            effect: id,
+            operation: &op,
+            peer: &peer,
+            now: 0,
+        };
+        let mut attempt =
+            || work::run_command(&mut home, &mut journal, &scrubber, &mut shell, &req);
+        if id == "three" {
+            assert!(matches!(
+                attempt(),
+                Err(work::ToolError::Stopped(work::Stop::Repeated))
+            ));
+        } else {
+            let ran = attempt().unwrap();
+            assert!(ran.output.contains("clamped") && ran.output.contains("timed out"));
+            assert_eq!(attempt().unwrap(), ran);
+        }
+    }
+    assert_eq!(shell.0, 2);
+    assert_eq!(work::command_record(&home, &task).unwrap().outputs.len(), 2);
 }

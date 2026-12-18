@@ -67,7 +67,7 @@ fn intelligence_is_one_page_with_tabs(cx: &mut TestAppContext) {
         cx,
         &[
             "Codex · Work: Disconnect",
-            "Codex · Work: Prefer for crew work",
+            "Codex · Work: Bind crewmate",
         ],
     );
     click(cx, "Codex · Work: Make active");
@@ -97,7 +97,14 @@ fn intelligence_is_one_page_with_tabs(cx: &mut TestAppContext) {
     click(cx, "Summarize at: Each model's limit");
     assert_seen(cx, &["Summarize at Each model's limit"]);
     click(cx, "Tab: Limits");
-    assert_seen(cx, &["Setting Usage reporting"]);
+    assert_seen(
+        cx,
+        &[
+            "Setting Usage reporting",
+            "Silence (seconds)",
+            "Context ceiling (tokens)",
+        ],
+    );
     assert!(!seen(cx, "System 1 & Decisions"));
 }
 
@@ -242,6 +249,8 @@ fn integrations_expand_to_permissions_and_offer_more(cx: &mut TestAppContext) {
         &["GitHub Create issues, on", "Create issues: asks first"],
     );
     click(cx, "GitHub: Sign out and remove");
+    assert_seen(cx, &["Remove saved settings for GitHub?"]);
+    click(cx, "Remove");
     assert!(!seen(cx, "GitHub is healthy"));
 }
 

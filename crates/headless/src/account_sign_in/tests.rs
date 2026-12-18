@@ -143,8 +143,15 @@ fn claude_sign_in_relays_the_pasted_code_and_registers_the_account() {
     );
 
     let root = bench.data.join("logins").join("claude-1");
+    assert!(
+        !root.join("cli-opened-browser").exists(),
+        "Orbist must disable the login CLI browser opener"
+    );
     let env = fs::read_to_string(root.join("env.txt")).unwrap();
-    assert!(env.lines().any(|line| line == "BROWSER=false"));
+    assert!(
+        env.lines()
+            .any(|line| line == format!("BROWSER={}", super::NO_BROWSER))
+    );
     let root = root.display().to_string();
     assert!(
         env.lines()
@@ -495,4 +502,36 @@ fn remote_device_frames_and_traces_exclude_provider_output() {
         let text = event.to_string();
         assert!(!text.contains("planted-private-token") && !text.contains("WXYZ-7K2Q"));
     }
+}
+
+#[test]
+fn login_cli_disables_browser_opening_when_launched_by_orbist() {
+    let bench = Bench::new(Some("codex"));
+    let name = format!("codex{}", std::env::consts::EXE_SUFFIX);
+    let fake_cli = bench.folder.path().join("bin").join(name);
+    let unguarded = bench.folder.path().join("unguarded");
+    fs::create_dir_all(&unguarded).unwrap();
+    let status = std::process::Command::new(&fake_cli)
+        .args(["login", "--device-auth"])
+        .env("HOME", &unguarded)
+        .env_remove("BROWSER")
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert!(unguarded.join("cli-opened-browser").exists());
+
+    let mut bench = Bench::new(Some("codex"));
+    bench.start("codex", true);
+    let signed = bench.until(|view| view.state != AccountSignInState::Waiting);
+    assert_eq!(signed.state, AccountSignInState::SignedIn);
+    let root = bench.data.join("logins").join("codex-1");
+    assert!(
+        !root.join("cli-opened-browser").exists(),
+        "login CLI must not open its own browser"
+    );
+    let env = fs::read_to_string(root.join("env.txt")).unwrap();
+    assert!(
+        env.lines()
+            .any(|line| line == format!("BROWSER={}", super::NO_BROWSER))
+    );
 }

@@ -748,7 +748,7 @@ impl Worker {
                 SignIn::Start { device: true, .. } | SignIn::Cancel(_)
             )
         {
-            return Err(tr!("Sign in on the host computer").to_owned());
+            return Err(tr!("Only device sign-in is available over this connection.").to_owned());
         }
         let request = match action {
             SignIn::Start {
@@ -792,6 +792,12 @@ impl Worker {
                 if matches!(
                     request,
                     LocalRequest::Keyed { .. }
+                        | LocalRequest::ConfigureMediaProvider { .. }
+                        | LocalRequest::WithdrawMediaProvider { .. }
+                        | LocalRequest::CheckProcess { .. }
+                        | LocalRequest::ConfigureIntegration { .. }
+                        | LocalRequest::SetIntegrationPolicy { .. }
+                        | LocalRequest::CheckIntegration { .. }
                         | LocalRequest::StoreCredential { .. }
                         | LocalRequest::ConfigureAccount { .. }
                         | LocalRequest::PiKey { .. }
@@ -1118,7 +1124,7 @@ impl Link {
                 SignIn::Start { device: true, .. } | SignIn::Cancel(_)
             )
         {
-            return Err(tr!("Sign in on the host computer").to_owned());
+            return Err(tr!("Only device sign-in is available over this connection.").to_owned());
         }
         if mirror.state != State::Connected {
             return Err(tr!("The Orbist service is not connected").to_owned());

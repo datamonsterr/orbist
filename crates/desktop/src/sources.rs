@@ -720,10 +720,32 @@ pub struct Process {
     pub computer: String,
 }
 
-pub const FREQUENCIES: [&str; 3] = ["every day", "every Monday", "every Friday"];
+pub const FREQUENCIES: [&str; 5] = [
+    "every day",
+    "every Monday",
+    "every Friday",
+    "issue",
+    "pull_request",
+];
 pub const ZONES: [&str; 3] = ["Europe/Berlin", "UTC", "America/New_York"];
 
 pub trait AutomationSource {
+    fn create_rule(&self);
+    fn pause_rule(&self, index: usize, paused: bool);
+    fn all_paused(&self) -> bool {
+        orbist_trace::skip!("Read fixture pause state");
+        let rules = self.rules();
+        !rules.is_empty() && rules.iter().all(|rule| rule.paused)
+    }
+    fn inbox(&self) -> Vec<String> {
+        orbist_trace::skip!("No outside items in sample settings");
+        Vec::new()
+    }
+    fn branch(&self, _index: usize) -> String {
+        orbist_trace::skip!("Sample default branch");
+        "main".into()
+    }
+
     fn rules(&self) -> Vec<Rule>;
     fn pause_all(&self);
     fn resume_all(&self);

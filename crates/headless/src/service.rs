@@ -44,7 +44,9 @@ type QuotaResult = (
     Result<execution::HarnessSnapshot, String>,
 );
 
+mod webhook;
 pub(crate) enum Report {
+    Webhook(webhook::Delivery),
     Authorize(String, Sender<Result<(), orbist_protocol::Refusal>>),
     Session(String, String),
     Ask(String, Ask, Sender<bool>),
@@ -67,7 +69,7 @@ impl Report {
             Self::Authorize(task, _) | Self::Ask(task, ..) | Self::Done(task, ..) => {
                 home.check_caller(task)
             }
-            Self::Session(..) | Self::SignIn | Self::Quota(..) => Ok(()),
+            Self::Webhook(_) | Self::Session(..) | Self::SignIn | Self::Quota(..) => Ok(()),
             #[cfg(target_os = "linux")]
             Self::BeforeSleep(_) => Ok(()),
         }
@@ -121,6 +123,7 @@ pub(crate) struct Service {
     batch: Batch,
     reports: mpsc::UnboundedSender<Report>,
     deferred: Vec<Report>,
+    last_tick: Option<u64>,
     delivery: delivery::Queue,
     waiting: HashMap<String, Vec<Waiter>>,
     deliveries: crate::system1::Deliveries,
@@ -263,7 +266,9 @@ impl Service {
         let mut recovery = view::Recovery::default();
         let (views, _) = watch::channel(view::read_with(home, Some(&mut recovery), Some(&cloud))?);
         let sign_ins = crate::account_sign_in::SignIns::default();
+        webhook::listen(reports.downgrade());
         let service = Self {
+            last_tick: None,
             term,
             data,
             programs,
@@ -392,6 +397,13 @@ impl Service {
         }
         for report in std::mem::take(&mut self.deferred) {
             self.take(home, report);
+        }
+        let now = now_millis();
+        if self.may_publish(home) && self.last_tick != Some(now / 60_000) {
+            self.last_tick = Some(now / 60_000);
+            if desktop::run_rules(home, now, &[]).is_err() {
+                orbist_trace::event!("rule.tick_failed");
+            }
         }
         let orders = desktop::prepare_runs(home, self.setup()).unwrap_or_else(|error| {
             orbist_trace::event!("service.prepare_error");
@@ -578,6 +590,7 @@ impl Service {
             Report::Ask(_, _, answer) => {
                 answer.send(false).ok();
             }
+            Report::Webhook(_) => {}
             pending => self.deferred.push(pending),
         }
     }
@@ -602,6 +615,10 @@ impl Service {
                 orbist_trace::event!("recovery.before_sleep");
                 self.capture(home);
                 ready.send(()).ok();
+                return;
+            }
+            Report::Webhook(delivery) => {
+                delivery.settle(home);
                 return;
             }
             Report::SignIn => return,

@@ -18,6 +18,7 @@ orbist-system1 = { path = "../system1" }
 anyhow = "1"
 orbist-mobile = { path = "../mobile" }
 aws-lc-rs = "1"
+axum = "0.8"
 getrandom = "0.4"
 base16ct = { version = "1", features = ["alloc"] }
 base64 = "0.22"

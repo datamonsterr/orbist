@@ -163,7 +163,7 @@ impl Home {
             accounts: u8::try_from(self.accounts().len()).unwrap_or(u8::MAX),
             remote: String::new(),
             working_branch: String::new(),
-            default_branch: String::new(),
+            default_branch: desktop::default_branch(&saved.folder),
             tag_notes: Vec::new(),
         }
     }
@@ -2122,47 +2122,126 @@ impl RunbookSource for Home {
 }
 
 impl AutomationSource for Home {
+    fn create_rule(&self) {
+        orbist_trace::skip!("Service records rule creation");
+        report(
+            self.send(&LocalRequest::EditRule {
+                rule: 0,
+                edit: RuleEdit::Create,
+            }),
+            "create automation",
+        );
+    }
+    fn pause_rule(&self, index: usize, paused: bool) {
+        orbist_trace::skip!("Runner records per-rule pause");
+        self.edit_kept(index, RuleEdit::Pause(paused));
+    }
+    fn all_paused(&self) -> bool {
+        orbist_trace::skip!("Read persisted global pause");
+        work::all_paused(&self.coordinator()).unwrap_or(true)
+    }
+    fn inbox(&self) -> Vec<String> {
+        orbist_trace::skip!("Never record outside text");
+        report(work::outside_inbox(&self.coordinator()), "load inbox")
+            .into_iter()
+            .map(|item| {
+                let state = if item.accepted {
+                    "Awaiting triage"
+                } else {
+                    "Refused · no active approved intake rule"
+                };
+                format!(
+                    "{} · {:?} · {} · {state} — {}",
+                    item.source, item.target, item.kind, item.text
+                )
+            })
+            .collect()
+    }
+    fn branch(&self, index: usize) -> String {
+        orbist_trace::skip!("Read project branch for automation setup");
+        let Some(rule) = self.kept_rules().into_iter().nth(index) else {
+            return String::new();
+        };
+        self.listed_projects()
+            .iter()
+            .find(|p| Some(p.id.0) == rule.project)
+            .map_or_else(String::new, |p| {
+                format!(
+                    "{} · .orbist/rules/{}.txt",
+                    desktop::default_branch(&p.folder),
+                    rule.id
+                )
+            })
+    }
+
     fn rules(&self) -> Vec<Rule> {
         let projects = self.listed_projects();
-        let paused = self.prefs.borrow().paused;
-        self.kept_rules()
+        orbist_trace::skip!("Render saved rules without recording text");
+        let held = self.all_paused();
+        let rules = self.kept_rules();
+        let home = self.coordinator();
+        rules
             .into_iter()
-            .map(|rule| Rule {
-                project: rule
-                    .project
-                    .and_then(|id| projects.iter().find(|known| known.id.0 == id))
-                    .map_or_else(String::new, |known| known.settings.name.clone()),
-                name: rule.name,
-                when: rule.when,
-                what: rule.what,
-                only_if: rule.only_if,
-                next_run: String::new(),
-                approved: rule.approved,
-                paused,
-                icon: "clock",
-                minutes: rule.minutes,
-                zone: rule.zone,
+            .map(|mut rule| {
+                let paused = held || desktop::rule_paused(&home, rule.id).unwrap_or(true);
+                if rule.approved.is_some() && !desktop::declaration_matches(&home, &rule) {
+                    rule.approved = None;
+                }
+                let next_run =
+                    desktop::next_run(&rule, now_millis()).unwrap_or_else(|| rule.when.clone());
+                Rule {
+                    project: rule
+                        .project
+                        .and_then(|id| projects.iter().find(|known| known.id.0 == id))
+                        .map_or_else(String::new, |known| known.settings.name.clone()),
+                    name: rule.name,
+                    when: rule.when,
+                    what: rule.what,
+                    only_if: rule.only_if,
+                    next_run,
+                    approved: rule.approved,
+                    paused,
+                    icon: "clock",
+                    minutes: rule.minutes,
+                    zone: rule.zone,
+                }
             })
             .collect()
     }
 
     fn pause_all(&self) {
-        self.change(|prefs| prefs.paused = true);
+        orbist_trace::skip!("Service records global automation pause");
+        report(
+            self.send(&LocalRequest::EditRule {
+                rule: 0,
+                edit: RuleEdit::PauseAll(true),
+            }),
+            "change automation pause",
+        );
     }
 
     fn resume_all(&self) {
-        self.change(|prefs| prefs.paused = false);
+        orbist_trace::skip!("Service records global automation pause");
+        report(
+            self.send(&LocalRequest::EditRule {
+                rule: 0,
+                edit: RuleEdit::PauseAll(false),
+            }),
+            "change automation pause",
+        );
     }
 
     fn approve(&self, rule: usize, declared: &str) -> bool {
-        let matches = self
-            .rules()
-            .get(rule)
-            .is_some_and(|shown| shown.declared() == declared);
-        if matches {
-            self.edit_kept(rule, RuleEdit::Approve(declared.to_owned()));
-        }
-        matches
+        orbist_trace::skip!("Home verifies the private declaration");
+        self.kept_rules().get(rule).is_some_and(|saved| {
+            saved.declared() == declared
+                && self
+                    .send(&LocalRequest::EditRule {
+                        rule: saved.id,
+                        edit: RuleEdit::Approve(declared.into()),
+                    })
+                    .is_ok()
+        })
     }
 
     fn edit_rule(&self, rule: usize, what: &str) {
@@ -2202,12 +2281,39 @@ impl AutomationSource for Home {
         }
     }
 
-    fn history(&self, _rule: usize) -> Vec<(String, String)> {
-        Vec::new()
+    fn history(&self, rule: usize) -> Vec<(String, String)> {
+        orbist_trace::skip!("Read rule run history");
+        let Some(saved) = self.kept_rules().into_iter().nth(rule) else {
+            return Vec::new();
+        };
+        report(
+            desktop::rule_runs(&self.coordinator(), saved.id),
+            "load history",
+        )
+        .into_iter()
+        .rev()
+        .map(|run| {
+            (
+                run.at.to_string(),
+                run.task.map_or(run.occurrence, |task| task.0),
+            )
+        })
+        .collect()
     }
-
-    fn notes(&self, _rule: usize) -> String {
-        String::new()
+    fn notes(&self, rule: usize) -> String {
+        orbist_trace::skip!("Private notes read for display");
+        let Some(saved) = self.kept_rules().into_iter().nth(rule) else {
+            return String::new();
+        };
+        report(
+            desktop::rule_runs(&self.coordinator(), saved.id),
+            "load notes",
+        )
+        .into_iter()
+        .rev()
+        .filter_map(|run| run.note)
+        .collect::<Vec<_>>()
+        .join("\n")
     }
 
     fn processes(&self) -> Vec<Process> {

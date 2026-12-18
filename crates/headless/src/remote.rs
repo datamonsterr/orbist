@@ -368,7 +368,9 @@ fn allowed(role: Role, request: &LocalRequest) -> bool {
         request if request.is_cloud() => crate::service::cloud::permits(role, request),
         LocalRequest::Keyed { request, .. } => allowed(role, request),
         LocalRequest::View | LocalRequest::Watch | LocalRequest::Records { .. } => true,
-        LocalRequest::Shutdown
+        LocalRequest::EditRule { .. }
+        | LocalRequest::RemoveRule { .. }
+        | LocalRequest::Shutdown
         | LocalRequest::RequerySystem1 { .. }
         | LocalRequest::System1Hook { .. }
         | LocalRequest::Tool { .. }
@@ -3275,6 +3277,15 @@ mod tests {
 #[test]
 fn remote_roles_cannot_use_local_task_controls_or_read_lessons_and_command_records() {
     let requests = [
+        LocalRequest::EditRule {
+            rule: 0,
+            edit: orbist_protocol::RuleEdit::Create,
+        },
+        LocalRequest::EditRule {
+            rule: 0,
+            edit: orbist_protocol::RuleEdit::PauseAll(false),
+        },
+        LocalRequest::RemoveRule { rule: 1 },
         LocalRequest::ExpireSession { task: "1".into() },
         LocalRequest::TeachLesson {
             project: 1,

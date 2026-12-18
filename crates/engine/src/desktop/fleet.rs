@@ -543,6 +543,13 @@ pub(super) fn place(
         return Ok(false);
     };
     let choice = placement(home, project)?;
+    let required =
+        journal::get::<Vec<String>>(home, &format!("desktop/rule-actions/{}", run.task))?
+            .unwrap_or_default();
+    let actions = required.iter().map(String::as_str).collect::<Vec<_>>();
+    if !super::runner::supported(home, Some(project.0), &actions)? {
+        return hold(home, run, "This automation requires an unavailable action.");
+    }
     if matches!(choice, Placement::Here) || work::local_folder(home, project)? {
         return Ok(false);
     }
@@ -569,6 +576,18 @@ pub(super) fn place(
     let mut best_blocker: Option<(Blocker, &str)> = None;
     for worker in &workers {
         if pin.is_some_and(|id| *id != worker.id) {
+            continue;
+        }
+        if !actions.is_empty()
+            && !actions
+                .iter()
+                .all(|action| home.capabilities(&worker.id).contains(*action))
+        {
+            record_blocker(
+                &mut best_blocker,
+                Blocker::Policy,
+                "This automation requires an unavailable action.",
+            );
             continue;
         }
         if pin.is_none() && worker.mode == Participation::ExplicitOnly {

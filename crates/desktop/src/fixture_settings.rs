@@ -1768,6 +1768,22 @@ impl AutomationSource for FixtureSettings {
     fn rules(&self) -> Vec<Rule> {
         self.rules.borrow().clone()
     }
+    fn create_rule(&self) {
+        orbist_trace::skip!("In-memory automation sample");
+        let mut rules = self.rules.borrow_mut();
+        if let Some(mut draft) = rules.first().cloned() {
+            draft.name = "New automation".into();
+            draft.approved = None;
+            draft.what.clear();
+            rules.push(draft);
+        }
+    }
+    fn pause_rule(&self, index: usize, paused: bool) {
+        orbist_trace::skip!("In-memory pause sample");
+        if let Some(rule) = self.rules.borrow_mut().get_mut(index) {
+            rule.paused = paused;
+        }
+    }
     fn pause_all(&self) {
         for rule in self.rules.borrow_mut().iter_mut() {
             rule.paused = true;

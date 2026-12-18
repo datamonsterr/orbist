@@ -738,3 +738,49 @@ fn killed_writer_is_reconciled_without_a_second_write() {
             .any(|c| c.id == card.id)
     );
 }
+
+#[test]
+fn automation_pause_and_exact_approval_survive_reopening_the_home() {
+    use orbist_desktop::sources::AutomationSource;
+    let folder = tempfile::tempdir().expect("temporary home");
+    let home = open(folder.path());
+    home.create_rule();
+    home.settle();
+    home.edit_rule(0, "write the notes");
+    home.settle();
+    assert!(!home.approve(0, "different"));
+    let text = home.rules()[0].declared();
+    assert!(home.approve(0, &text));
+    home.settle();
+    home.pause_rule(0, true);
+    home.pause_all();
+    home.settle();
+    drop(home);
+    let home = open(folder.path());
+    assert!(home.all_paused());
+    home.resume_all();
+    home.settle();
+    assert!(home.rules()[0].paused);
+    home.pause_rule(0, false);
+    home.settle();
+    assert_eq!(home.rules()[0].state(), "On");
+    // Simulate a missed occurrence during downtime, then let the home loop catch up.
+    home.seed(|engine| {
+        let saved = desktop::rules(engine).expect("saved rules").remove(0);
+        desktop::save_rule_at(engine, &saved, Some(0)).expect("last observed tick");
+    });
+    drop(home);
+    let home = open(folder.path());
+    home.seed(|_| ());
+    home.settle();
+    assert_eq!(home.history(0).len(), 1);
+    drop(home);
+    let home = open(folder.path());
+    home.seed(|_| ());
+    home.settle();
+    assert_eq!(home.history(0).len(), 1);
+    assert!(!home.notes(0).is_empty());
+    home.edit_rule(0, "new wording");
+    home.settle();
+    assert_eq!(home.rules()[0].state(), "Draft");
+}

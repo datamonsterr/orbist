@@ -153,6 +153,8 @@ pub enum Intent {
     ApproveProposal,
     ApproveWording(String),
     DismissProposal,
+    CreateRule,
+    PauseRule(usize, bool),
     PauseAll,
     ResumeAll,
     SetRule(usize, RuleChoice),
@@ -366,6 +368,8 @@ fn command(intent: &Intent, sources: &dyn SettingsSources) {
         Intent::ApproveProposal => sources.approve_proposal(None),
         Intent::ApproveWording(wording) => sources.approve_proposal(Some(wording)),
         Intent::DismissProposal => sources.dismiss_proposal(),
+        Intent::CreateRule => sources.create_rule(),
+        Intent::PauseRule(index, paused) => sources.pause_rule(*index, *paused),
         Intent::PauseAll => sources.pause_all(),
         Intent::ResumeAll => sources.resume_all(),
         _ => {}
@@ -558,6 +562,8 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         | Intent::ApproveProposal
         | Intent::ApproveWording(..)
         | Intent::DismissProposal
+        | Intent::CreateRule
+        | Intent::PauseRule(..)
         | Intent::PauseAll
         | Intent::ResumeAll => command(intent, sources),
         Intent::SetRule(rule, choice) => sources.choose_rule(*rule, choice),

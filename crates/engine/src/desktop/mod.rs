@@ -12,7 +12,7 @@ mod projects;
 mod records;
 mod restore;
 mod routes;
-mod runner;
+pub(crate) mod runner;
 pub use routes::{RouteDetails, latest_route, route_details};
 
 pub use activity::{
@@ -27,7 +27,7 @@ pub use cards::{task_cards, upgrade_card};
 pub use catalog::{
     Account, AccountChange, Listed, Rule, Runbook, Secret, Slot, accounts, change_account,
     integrations, refresh_account_versions, remove_integration, remove_rule, remove_secret, rules,
-    runbooks, save_rule, save_secret, secrets, slots,
+    runbooks, save_rule, save_rule_at, save_secret, secrets, slots,
 };
 pub use checkpoints::{
     CaptureError, RecoveryView, capture_run, capture_runs, recovery_summary, recovery_view,
@@ -48,5 +48,6 @@ pub use records::{
 };
 pub use restore::restore_checkpoint;
 pub use runner::{
-    RuleEvent, RuleRun, RunnerError, note_run, pause_runner_rule, rule_runs, run_rules,
+    RuleEvent, RuleRun, RunnerError, declaration_matches, default_branch, next_run, note_run,
+    pause_runner_rule, rule_paused, rule_runs, run_rules,
 };

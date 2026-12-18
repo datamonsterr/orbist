@@ -180,13 +180,47 @@ fn edit_project(home: &mut Coordinator, id: u64, edit: ProjectEdit) -> Outcome {
 }
 
 fn edit_rule(home: &mut Coordinator, id: u64, edit: RuleEdit) -> Outcome {
+    orbist_trace::event!("rule.edit", "rule": id);
+    match &edit {
+        RuleEdit::PauseAll(paused) => return work::pause_all(home, *paused).map_err(text),
+        RuleEdit::Pause(paused) => {
+            return desktop::pause_runner_rule(home, id, *paused).map_err(text);
+        }
+        RuleEdit::Create => {
+            return desktop::save_rule(
+                home,
+                &desktop::Rule {
+                    id: 0,
+                    name: "New automation".into(),
+                    project: None,
+                    when: "every day at 09:00".into(),
+                    what: String::new(),
+                    only_if: String::new(),
+                    minutes: 30,
+                    zone: "UTC".into(),
+                    approved: None,
+                },
+            )
+            .map(drop)
+            .map_err(text);
+        }
+        _ => {}
+    }
     let mut rule = desktop::rules(home)
         .map_err(text)?
         .into_iter()
         .find(|rule| rule.id == id)
         .ok_or("no such rule")?;
     match edit {
-        RuleEdit::Approve(declared) => rule.approved = Some(declared),
+        RuleEdit::Create | RuleEdit::Pause(_) | RuleEdit::PauseAll(_) => {
+            return Err("invalid edit".into());
+        }
+        RuleEdit::Approve(declared) => {
+            rule.approved = Some(declared);
+            if !desktop::declaration_matches(home, &rule) {
+                return Err("Check the exact text and default branch declaration".into());
+            }
+        }
         RuleEdit::What(what) => rule.what = what,
         RuleEdit::Draft {
             when,
@@ -200,15 +234,23 @@ fn edit_rule(home: &mut Coordinator, id: u64, edit: RuleEdit) -> Outcome {
             rule.minutes = minutes;
         }
         RuleEdit::Frequency(frequency) => {
-            rule.when = match rule.when.split_once(" at ") {
-                Some((_, time)) => format!("{frequency} at {time}"),
-                None => frequency,
-            };
+            if matches!(frequency.as_str(), "issue" | "pull_request") {
+                rule.when = frequency;
+                rule.what = "Send to inbox".into();
+                rule.only_if.clear();
+            } else {
+                rule.when = match rule.when.split_once(" at ") {
+                    Some((_, time)) => format!("{frequency} at {time}"),
+                    None => format!("{frequency} at 09:00"),
+                };
+            }
         }
         RuleEdit::Zone(zone) => rule.zone = zone,
         RuleEdit::Project(project) => rule.project = project,
     }
-    desktop::save_rule(home, &rule).map(drop).map_err(text)
+    desktop::save_rule_at(home, &rule, Some(crate::view::millis()))
+        .map(drop)
+        .map_err(text)
 }
 
 fn follow(home: &mut Coordinator, target: NavigationTarget, task: &str, notice: &str) -> Outcome {

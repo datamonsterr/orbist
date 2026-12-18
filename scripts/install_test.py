@@ -300,6 +300,55 @@ class CleanHost(Installer):
         self.assertIn("Cancelled", declined.stderr)
         self.assertFalse(self.prefix.exists())
 
+    def test_channel_choice(self):
+        stable = self.release()
+        kept = self.artifact.with_name(f"stable-{self.artifact.name}")
+        self.artifact.rename(kept)
+        stable["artifacts"][0]["url"] = kept.as_uri()
+        self.manifest(stable, "updates/stable/update-manifest.json")
+        self.manifest(self.release(b"nightly build", "v1.2.4-nightly.20261217.1", "nightly"),
+                      "updates/nightly/update-manifest.json")
+        base = ("--base-url", self.root.as_uri())
+        cases = [("1", b"new build"), ("", b"new build"), ("2", b"nightly build"), ("nightly", b"nightly build")]
+        for answer, body in cases:
+            with self.subTest(answer=answer):
+                code, output = self.answer(*base, text=f"{answer}\ny\n")
+                self.assertEqual(code, 0, output)
+                self.assertIn("2) nightly", output)
+                self.assertEqual((self.prefix / "bin" / NAME).read_bytes(), body)
+        code, output = self.answer(*base, text="3\n")
+        self.assertNotEqual(code, 0, output)
+        self.assertIn("Expected 1, 2, stable or nightly", output)
+        code, output = self.answer(*base, "--channel", "nightly", text="y\n")
+        self.assertEqual(code, 0, output)
+        self.assertNotIn("Choose a channel", output)
+
+    def answer(self, *args, text):
+        command = self.command(*args)
+        if WINDOWS:
+            result = subprocess.run(**command, input=text, capture_output=True, text=True, timeout=60)
+            return result.returncode, result.stdout + result.stderr
+        import pty
+        import shlex
+
+        options = shlex.join(str(part) for part in command["args"][2:])
+        script = f"cat {shlex.quote(str(INSTALLER))} | sh -s -- {options}"
+        child, terminal = pty.fork()
+        if child == 0:
+            os.execvpe("sh", ["sh", "-c", script], command["env"])
+        os.write(terminal, text.encode())
+        output = b""
+        while True:
+            try:
+                block = os.read(terminal, 4096)
+            except OSError:
+                break
+            if not block:
+                break
+            output += block
+        os.close(terminal)
+        return os.waitstatus_to_exitcode(os.waitpid(child, 0)[1]), output.decode()
+
     def test_one_line_install(self):
         env = dict(self.env, ORBIST_MANIFEST_URL=self.both_builds())
         if WINDOWS:

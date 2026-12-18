@@ -84,8 +84,17 @@ struct WhoisNode {
 struct Status {
     #[serde(rename = "Self")]
     this: StatusNode,
-    #[serde(rename = "Peer", default)]
-    peers: std::collections::BTreeMap<String, StatusNode>,
+    #[serde(rename = "Peer", default, deserialize_with = "null_as_default")]
+    peers: std::collections::BTreeMap<String, serde_json::Value>,
+}
+
+fn null_as_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de> + Default,
+{
+    orbist_trace::skip!("Normalizes nullable collections in polled Tailscale status replies");
+    Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
 }
 
 #[derive(Deserialize)]
@@ -94,7 +103,7 @@ struct StatusNode {
     stable_id: String,
     #[serde(rename = "DNSName")]
     dns_name: String,
-    #[serde(rename = "TailscaleIPs")]
+    #[serde(rename = "TailscaleIPs", default, deserialize_with = "null_as_default")]
     addresses: Vec<IpAddr>,
 }
 
@@ -148,6 +157,9 @@ impl LocalApi {
         let status: Status = self.get("/localapi/v0/status?peers=true").await?;
         let mut peers = Vec::new();
         for peer in status.peers.into_values() {
+            let Ok(peer) = serde_json::from_value::<StatusNode>(peer) else {
+                continue;
+            };
             let Some(address) = peer.addresses.first().copied() else {
                 continue;
             };

@@ -13,20 +13,30 @@ use orbist_protocol::{NodeKey, PeerIdentity, TailnetId};
 use tokio::net::{TcpListener, TcpStream};
 #[cfg(unix)]
 use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     net::UnixListener,
 };
 
 #[cfg(unix)]
-fn serve_local_api(name: &str, status: &'static str, body: &'static str) -> PathBuf {
+fn serve_local_api(
+    name: &str,
+    status: &'static str,
+    body: &str,
+    expected: &'static str,
+) -> PathBuf {
+    let body = body.to_owned();
     let path = std::env::temp_dir().join(format!("orbist-{name}-{}.sock", std::process::id()));
     std::fs::remove_file(&path).ok();
     let listener = UnixListener::bind(&path).unwrap();
     tokio::spawn(async move {
         loop {
             let (mut stream, _) = listener.accept().await.unwrap();
-            let mut request = [0; 1024];
-            let _ = stream.read(&mut request).await.unwrap();
+            let mut request = String::new();
+            BufReader::new(&mut stream)
+                .read_line(&mut request)
+                .await
+                .unwrap();
+            assert!(request.starts_with(expected), "{request}");
             let response = format!(
                 "HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
                 body.len()
@@ -76,6 +86,7 @@ async fn whois_yields_the_stable_node_tailnet_and_device_name() {
         "whois",
         "200 OK",
         r#"{"Node":{"StableID":"nStable","Name":"dat-1.acme.ts.net.","New":1},"UserProfile":{}}"#,
+        "GET /localapi/v0/whois?",
     );
     let peer = LocalApi::new(socket)
         .whois(SocketAddr::from(([100, 64, 0, 2], 1)))
@@ -98,6 +109,7 @@ async fn whois_without_a_tailnet_id_fails_closed() {
         "no-tailnet",
         "200 OK",
         r#"{"Node":{"StableID":"nStable","Name":"dat-1"}}"#,
+        "GET /localapi/v0/whois?",
     );
     let result = LocalApi::new(socket)
         .whois(SocketAddr::from(([100, 64, 0, 2], 1)))
@@ -108,7 +120,12 @@ async fn whois_without_a_tailnet_id_fails_closed() {
 #[cfg(unix)]
 #[tokio::test]
 async fn whois_for_an_unknown_address_reports_the_status() {
-    let socket = serve_local_api("unknown", "404 Not Found", "no match");
+    let socket = serve_local_api(
+        "unknown",
+        "404 Not Found",
+        "no match",
+        "GET /localapi/v0/whois?",
+    );
     let result = LocalApi::new(socket)
         .whois(SocketAddr::from(([10, 0, 0, 1], 1)))
         .await;
@@ -116,35 +133,110 @@ async fn whois_for_an_unknown_address_reports_the_status() {
 }
 
 #[cfg(unix)]
-#[tokio::test]
-async fn status_reads_this_device_address_and_identity() {
-    let socket = serve_local_api(
-        "status-ok",
+fn status_reply() -> serde_json::Value {
+    serde_json::json!({
+        "Version": "1.106.5", "TUN": true, "BackendState": "Running",
+        "HaveNodeKey": true, "AuthURL": "", "TailscaleIPs": ["100.64.0.9"],
+        "Self": {"ID":"nSelf","DNSName":"desk.acme.ts.net.","TailscaleIPs":["100.64.0.9"]},
+        "Health": [], "MagicDNSSuffix": "acme.ts.net",
+        "CurrentTailnet": {"Name":"acme","MagicDNSSuffix":"acme.ts.net","MagicDNSEnabled":true},
+        "CertDomains": null, "ExtraRecords": null, "Peer": null,
+        "User": {"42":{"ID":42,"LoginName":"sky@example.org","DisplayName":"Sky"}},
+        "ClientVersion": {"RunningLatest":true}
+    })
+}
+
+#[cfg(unix)]
+fn status_api(name: &str, body: &serde_json::Value) -> LocalApi {
+    LocalApi::new(serve_local_api(
+        name,
         "200 OK",
-        r#"{"Self":{"ID":"nSelf","DNSName":"desk.acme.ts.net.","TailscaleIPs":["100.64.0.9"]}}"#,
-    );
-    let status = LocalApi::new(socket).status().await.unwrap();
-    assert_eq!(status.address, std::net::IpAddr::from([100, 64, 0, 9]));
-    assert_eq!(
-        status.identity,
-        PeerIdentity {
-            node_key: NodeKey("nSelf".into()),
-            tailnet_id: TailnetId("acme.ts.net".into()),
-            device_name: "desk".into(),
-        }
-    );
+        &body.to_string(),
+        "GET /localapi/v0/status?peers=false ",
+    ))
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn status_accepts_null_missing_and_empty_peer_maps() {
+    let mut missing = status_reply();
+    missing.as_object_mut().unwrap().remove("Peer");
+    let mut empty = status_reply();
+    empty["Peer"] = serde_json::json!({});
+    for reply in [status_reply(), missing, empty] {
+        let status = status_api("map", &reply).status().await.unwrap();
+        assert_eq!(status.address, std::net::IpAddr::from([100, 64, 0, 9]));
+        assert_eq!(
+            status.identity,
+            PeerIdentity {
+                node_key: NodeKey("nSelf".into()),
+                tailnet_id: TailnetId("acme.ts.net".into()),
+                device_name: "desk".into(),
+            }
+        );
+    }
 }
 
 #[cfg(unix)]
 #[tokio::test]
 async fn status_without_addresses_reports_no_address() {
+    let mut missing = status_reply();
+    missing["Self"]
+        .as_object_mut()
+        .unwrap()
+        .remove("TailscaleIPs");
+    let mut null = status_reply();
+    null["Self"]["TailscaleIPs"] = serde_json::Value::Null;
+    let mut empty = status_reply();
+    empty["Self"] = serde_json::json!({"ID":"","DNSName":"","TailscaleIPs":[]});
+    for reply in [null, missing, empty] {
+        assert!(matches!(
+            status_api("ips", &reply).status().await,
+            Err(LocalApiError::NoAddress)
+        ));
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn status_rejects_wrong_collection_types() {
+    let mut bad_map = status_reply();
+    bad_map["Peer"] = serde_json::json!(false);
+    let mut bad_ips = status_reply();
+    bad_ips["Peer"] = serde_json::json!({});
+    bad_ips["Self"]["TailscaleIPs"] = serde_json::json!("100.64.0.9");
+    for reply in [bad_map, bad_ips] {
+        assert!(matches!(
+            status_api("type", &reply).status().await,
+            Err(LocalApiError::Decode(_))
+        ));
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn peers_skip_addressless_and_malformed_nodes() {
+    let mut reply = status_reply();
+    reply["Peer"] = serde_json::json!({
+        "nodekey:a":{"ID":"nA","DNSName":"a.acme.ts.net.","TailscaleIPs":["100.64.0.1"]},
+        "nodekey:b":{"ID":"nB","DNSName":"b.acme.ts.net.","TailscaleIPs":null},
+        "nodekey:c":{"ID":"nC","DNSName":"c.acme.ts.net.","TailscaleIPs":["bad-ip"]},
+        "nodekey:d":{"ID":"nD","DNSName":"d.acme.ts.net.","TailscaleIPs":["100.64.0.4"]}
+    });
     let socket = serve_local_api(
-        "status-empty",
+        "peers",
         "200 OK",
-        r#"{"Self":{"ID":"","DNSName":"","TailscaleIPs":[]}}"#,
+        &reply.to_string(),
+        "GET /localapi/v0/status?peers=true ",
     );
-    let result = LocalApi::new(socket).status().await;
-    assert!(matches!(result, Err(LocalApiError::NoAddress)));
+    let peers = LocalApi::new(socket).peers().await.unwrap();
+    assert_eq!(
+        peers
+            .iter()
+            .map(|peer| peer.identity.device_name.as_str())
+            .collect::<Vec<_>>(),
+        ["a", "d"]
+    );
 }
 
 struct LoopbackNode {

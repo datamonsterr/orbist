@@ -22,7 +22,12 @@ pub(super) struct Updates {
     busy: bool,
     installing: bool,
     offer: Option<updates::Offer>,
-    status: Option<&'static str>,
+    status: Option<String>,
+}
+
+fn failure_status(error: &anyhow::Error) -> String {
+    orbist_trace::skip!("Formats update errors for display under Settings -> General -> Updates");
+    tr!("Update failed: {reason}", reason = format!("{error:#}"))
 }
 
 impl Shell {
@@ -72,7 +77,7 @@ impl Shell {
         let prefs = state.prefs.clone();
         let channel = prefs.channel;
         state.busy = true;
-        state.status = Some(tr!("Checking for updates…"));
+        state.status = Some(tr!("Checking for updates…").to_owned());
         cx.notify();
         let task = cx.background_spawn(async move { updates::check(&prefs) });
         cx.spawn(async move |shell, cx| {
@@ -85,13 +90,16 @@ impl Shell {
                     return shell.check_release(cx);
                 }
                 match result {
-                    Err(_) => state.status = Some(tr!("Update failed. Try again later.")),
+                    Err(error) => state.status = Some(failure_status(&error)),
                     Ok(result) => {
-                        state.status = Some(if result.is_some() {
-                            tr!("Update available")
-                        } else {
-                            tr!("No new updates")
-                        });
+                        state.status = Some(
+                            if result.is_some() {
+                                tr!("Update available")
+                            } else {
+                                tr!("No new updates")
+                            }
+                            .to_owned(),
+                        );
                         let (banner, offer) = result.unzip();
                         state.offer = offer;
                         if !matches!(state.banner, Some(Banner::Changed(_))) {
@@ -120,7 +128,7 @@ impl Shell {
         orbist_trace::event!("desktop.install_started", "automatic": state.prefs.automatic);
         state.busy = true;
         state.installing = true;
-        state.status = Some(tr!("Installing update…"));
+        state.status = Some(tr!("Installing update…").to_owned());
         cx.notify();
         let task = cx.background_spawn(async move { updates::install(offer, channel) });
         cx.spawn(async move |shell, cx| {
@@ -129,14 +137,17 @@ impl Shell {
                 let state = &mut shell.updates;
                 state.busy = false;
                 state.installing = false;
-                state.status = Some(if let Ok(banner) = result {
-                    state.banner = Some(banner);
-                    tr!("Restart to finish updating")
-                } else {
-                    let error = tr!("Update failed. Try again later.");
-                    shell.notice = Some(error.to_owned());
-                    orbist_trace::event!("desktop.install_failed");
-                    error
+                state.status = Some(match result {
+                    Ok(banner) => {
+                        state.banner = Some(banner);
+                        tr!("Restart to finish updating").to_owned()
+                    }
+                    Err(error) => {
+                        let status = failure_status(&error);
+                        shell.notice = Some(status.clone());
+                        orbist_trace::event!("desktop.install_failed");
+                        status
+                    }
                 });
                 cx.notify();
             });
@@ -172,9 +183,10 @@ impl Shell {
                     &state.banner
                 {
                     let version = upgrade.version.trim_start_matches('v');
-                    cx.open_url(&format!(
-                        "https://github.com/orbister/orbist/releases/tag/v{version}"
-                    ));
+                    super::open_url(
+                        format!("https://github.com/orbister/orbist/releases/tag/v{version}"),
+                        cx,
+                    );
                 }
                 return;
             }
@@ -247,7 +259,7 @@ impl Shell {
                     .child(icon("refresh", 16., theme::quiet()))
                     .child(boards::titled(
                         tr!("Orbist v{version}", version = env!("CARGO_PKG_VERSION")),
-                        self.updates.status.unwrap_or_default(),
+                        self.updates.status.clone().unwrap_or_default(),
                     ))
                     .child(boards::outline(check, check, Update(Action::Check), cx))
                     .into_any_element(),
@@ -316,7 +328,7 @@ impl Shell {
                     Action::Notes,
                 ));
                 if self.updates.busy {
-                    row = row.child(self.updates.status.unwrap_or_default());
+                    row = row.child(self.updates.status.clone().unwrap_or_default());
                 } else {
                     if *allowed {
                         row = row.child(add(tr!("Update now"), Action::Install));

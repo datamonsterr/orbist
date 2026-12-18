@@ -8,6 +8,7 @@ fn main() {
     }
     let home = PathBuf::from(env::var_os("HOME").unwrap());
     let ok = home.join("ok");
+    let no_browser = env::var_os("BROWSER").is_some_and(|value| !value.is_empty());
     match args.as_str() {
         "auth status --json" => {
             println!("{{\"loggedIn\":{}}}", ok.exists());
@@ -15,6 +16,9 @@ fn main() {
         }
         "login status" => process::exit(i32::from(!ok.exists())),
         "auth login --claudeai" => {
+            if !no_browser {
+                fs::write(home.join("cli-opened-browser"), "opened\n").unwrap();
+            }
             if env::current_exe().unwrap().with_extension("skip").exists() {
                 return;
             }
@@ -34,11 +38,17 @@ fn main() {
             }
         }
         "login --device-auth" => {
+            if !no_browser {
+                fs::write(home.join("cli-opened-browser"), "opened\n").unwrap();
+            }
             println!("Open https://auth.openai.com/codex/device in your browser");
             println!("and enter this one-time code: WXYZ-7K2Q");
             thread::sleep(Duration::from_secs(1));
         }
         "login" => {
+            if !no_browser {
+                fs::write(home.join("cli-opened-browser"), "opened\n").unwrap();
+            }
             fs::write(home.join("pid"), process::id().to_string()).unwrap();
             println!("Starting local login server on http://localhost:1455");
             println!("https://auth.openai.com/oauth/authorize?response_type=code");

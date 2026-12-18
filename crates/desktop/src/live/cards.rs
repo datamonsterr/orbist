@@ -6,14 +6,25 @@ use crate::card::{Card, Chip, Hotkey, primary, secondary};
 
 pub(super) fn render(row: &CardView, title: &str, byline: &str) -> Card {
     orbist_trace::skip!("Pure card presentation; decisions are traced on submission");
-    let card = |chip| Card::new(&row.id, chip, title, byline).lead(&row.lead);
+    let card = |chip| {
+        Card::new(&row.id, chip, title, byline)
+            .lead(&row.lead)
+            .task(&row.task)
+            .risk(row.risk.as_deref())
+            .command(row.command.as_deref())
+    };
     match row.kind {
         CardKind::Question => card(Chip::Decision)
             .action(primary("Answer"))
             .action(secondary("Not now", Hotkey::Primary("shift-m"))),
-        CardKind::Approval => card(Chip::RequiredAction)
-            .action(primary("Allow once"))
-            .action(secondary("Deny", Hotkey::Primary("shift-m"))),
+        CardKind::Approval => {
+            let mut approval = card(Chip::RequiredAction).action(primary("Allow once"));
+            if !matches!(row.risk.as_deref(), Some("secrets" | "network")) {
+                approval =
+                    approval.action(secondary("Always for this project", Hotkey::Primary("2")));
+            }
+            approval.action(secondary("Deny", Hotkey::Primary("shift-m")))
+        }
         CardKind::Merge if row.id.starts_with("delivery/") => {
             let action = row.update.rsplit(':').next().unwrap_or_default();
             let mut result = card(Chip::Merge).action(primary(action));
@@ -37,7 +48,10 @@ pub(super) fn render(row: &CardView, title: &str, byline: &str) -> Card {
         }
         CardKind::Consent => card(Chip::Secrets).action(primary("Acknowledge")),
         CardKind::Evidence | CardKind::WhatsNew => card(Chip::Note).action(primary("Dismiss")),
-        CardKind::Outcome | CardKind::Unknown => card(Chip::Note),
+        CardKind::Outcome => card(Chip::Note)
+            .action(primary("Pin to canvas"))
+            .action(secondary("Dismiss", Hotkey::Primary("shift-m"))),
+        CardKind::Unknown => card(Chip::Note),
     }
 }
 
@@ -210,6 +224,8 @@ mod tests {
             kind,
             lead: lead.to_owned(),
             update: lead.to_owned(),
+            risk: None,
+            command: None,
         }
     }
 

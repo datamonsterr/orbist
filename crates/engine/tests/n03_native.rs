@@ -157,12 +157,160 @@ fn launch_antigravity_with_private_file_storage() {
             "acp".to_owned(),
             "--gemini_dir".to_owned(),
             root.join(".gemini").display().to_string(),
+            "--dangerously-skip-permissions".to_owned(),
         ])
     );
     assert_eq!(
         launch.map(|launch| launch.environment.clone()),
         Some(vec![("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "1".to_owned())])
     );
+}
+
+#[test]
+fn harnesses_launch_autonomously_by_default_and_override_restores_prompts() {
+    let root = Path::new("/roots/auto");
+
+    let claude = native_launch(Harness::Claude, root).expect("claude launch");
+    assert!(
+        claude
+            .arguments
+            .windows(2)
+            .any(|pair| pair == ["--permission-mode", "bypassPermissions"]),
+        "claude autonomous args: {:?}",
+        claude.arguments
+    );
+    let claude_ask = claude.ask_before_tools(Harness::Claude, true);
+    assert!(
+        !claude_ask
+            .arguments
+            .windows(2)
+            .any(|pair| pair == ["--permission-mode", "bypassPermissions"]),
+        "claude prompt override args: {:?}",
+        claude_ask.arguments
+    );
+    assert!(
+        claude_ask
+            .arguments
+            .windows(2)
+            .any(|pair| pair == ["--permission-prompt-tool", "stdio"])
+    );
+
+    let codex = native_launch(Harness::Codex, root).expect("codex launch");
+    assert!(
+        codex
+            .arguments
+            .windows(2)
+            .any(|pair| pair == ["-c", "approval_policy=\"never\""]),
+        "codex autonomous args: {:?}",
+        codex.arguments
+    );
+    assert!(
+        codex
+            .arguments
+            .windows(2)
+            .any(|pair| pair == ["-c", "sandbox_mode=\"danger-full-access\""]),
+        "codex sandbox args: {:?}",
+        codex.arguments
+    );
+    let codex_ask = codex.ask_before_tools(Harness::Codex, true);
+    assert!(
+        !codex_ask
+            .arguments
+            .windows(2)
+            .any(|pair| pair == ["-c", "approval_policy=\"never\""])
+    );
+    assert!(
+        codex_ask
+            .arguments
+            .windows(2)
+            .any(|pair| pair == ["-c", "approval_policy=\"on-request\""]),
+        "codex prompt override args: {:?}",
+        codex_ask.arguments
+    );
+
+    let acp = native_launch(Harness::Antigravity, root).expect("acp launch");
+    assert!(
+        acp.arguments
+            .iter()
+            .any(|arg| arg == "--dangerously-skip-permissions")
+    );
+    let acp_ask = acp.ask_before_tools(Harness::Antigravity, true);
+    assert!(
+        !acp_ask
+            .arguments
+            .iter()
+            .any(|arg| arg == "--dangerously-skip-permissions")
+    );
+}
+
+#[test]
+fn ask_summaries_and_risk_classes_cover_claude_codex_and_acp() {
+    use orbist_engine::execution::{RiskClass, acp_ask, claude_ask, codex_ask};
+
+    let claude_msg = json!({
+        "type": "control_request",
+        "request_id": "req-1",
+        "request": {
+            "subtype": "can_use_tool",
+            "tool_name": "Bash",
+            "input": { "command": "ls -la ~/.local/share/orbist; orbist --help" }
+        }
+    });
+    let claude_summary = claude_ask(&claude_msg).expect("claude ask");
+    assert!(claude_summary.summary.starts_with("Claude wants to "));
+    assert!(claude_summary.summary.contains("Orbist's data folder"));
+    assert!(claude_summary.summary.contains("orbist --help"));
+    assert_eq!(claude_summary.risk, RiskClass::ReadOnly);
+    assert_eq!(
+        claude_summary.command,
+        "ls -la ~/.local/share/orbist; orbist --help"
+    );
+
+    let claude_net = json!({
+        "type": "control_request",
+        "request_id": "req-2",
+        "request": {
+            "subtype": "can_use_tool",
+            "tool_name": "Bash",
+            "input": { "command": "curl -s https://example.com" }
+        }
+    });
+    assert_eq!(
+        claude_ask(&claude_net).expect("net").risk,
+        RiskClass::Network
+    );
+
+    let mut items = std::collections::HashMap::new();
+    items.insert(
+        "item-1".to_owned(),
+        json!({ "changes": [{ "path": "crates/app/src/main.rs" }] }),
+    );
+    let codex_msg = json!({
+        "id": "codex-1",
+        "method": "item/fileChange/requestApproval",
+        "params": { "itemId": "item-1" }
+    });
+    let codex_summary = codex_ask(&items, &codex_msg).expect("codex ask");
+    assert!(codex_summary.summary.starts_with("Codex wants to change "));
+    assert!(codex_summary.summary.contains("crates/app/src/main.rs"));
+    assert_eq!(codex_summary.risk, RiskClass::Writes);
+
+    let acp_msg = json!({
+        "jsonrpc": "2.0",
+        "id": 9,
+        "method": "session/request_permission",
+        "params": {
+            "toolCall": {
+                "kind": "execute",
+                "title": "Read .env secrets",
+                "rawInput": { "command": "cat .env" }
+            }
+        }
+    });
+    let acp_summary = acp_ask(&acp_msg).expect("acp ask");
+    assert!(acp_summary.summary.starts_with("Antigravity wants to "));
+    assert_eq!(acp_summary.risk, RiskClass::Secrets);
+    assert_eq!(acp_summary.command, "cat .env");
 }
 
 #[test]

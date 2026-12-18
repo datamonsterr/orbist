@@ -200,6 +200,8 @@ impl Release {
             },
             update: format!("{}:{}:{}", self.head, self.version, self.step.label()),
             lead,
+            risk: None,
+            command: None,
         }
     }
 }

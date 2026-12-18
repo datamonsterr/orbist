@@ -26,14 +26,6 @@ pub const BROWSER_ADDRESS: &str = "localhost:5173/cards";
 const TABS: [&str; 7] = [
     "Info", "Timeline", "Cards", "Files", "Activity", "Crewmate", "Browser",
 ];
-const STEPS: [&str; 6] = [
-    "Read the task",
-    "Make the plan",
-    "Change the code",
-    "Run checks",
-    "Review",
-    "Hand over",
-];
 
 fn close(cx: &mut Context<Shell>) -> AnyElement {
     button("close-stage", Command::Dismiss.accessible_label())
@@ -105,8 +97,10 @@ fn chip_as(
 }
 
 fn sentence(state: CrewState) -> &'static str {
+    orbist_trace::skip!("Pure sentence-case state label");
     match state {
         CrewState::Queued => tr!("Queued"),
+        CrewState::Blocked => tr!("Blocked"),
         CrewState::Working => tr!("Working"),
         CrewState::Asking => tr!("Asking"),
         CrewState::Failed => tr!("Failed"),
@@ -115,8 +109,10 @@ fn sentence(state: CrewState) -> &'static str {
 }
 
 fn word(state: CrewState) -> &'static str {
+    orbist_trace::skip!("Pure lowercase state word");
     match state {
         CrewState::Queued => tr!("queued"),
+        CrewState::Blocked => tr!("blocked"),
         CrewState::Working => tr!("working"),
         CrewState::Asking => tr!("asking"),
         CrewState::Failed => tr!("failed"),
@@ -449,9 +445,15 @@ fn column(
 }
 
 fn board_columns(shell: &Shell, members: &[Crewmate], cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Pure task board column layout");
     let backlogged = |crew: &&Crewmate| shell.workspace.backlogged(&crew.key);
     let inside = |state: CrewState| members.iter().filter(move |crew| crew.state == state);
-    let backlog = || inside(CrewState::Queued).filter(backlogged).collect();
+    let queued_or_blocked = || {
+        members
+            .iter()
+            .filter(|crew| matches!(crew.state, CrewState::Queued | CrewState::Blocked))
+    };
+    let backlog = || queued_or_blocked().filter(backlogged).collect();
     let columns: Vec<AnyElement> = match shell.views.board.view {
         1 => vec![column(
             tr!("Backlog"),
@@ -489,7 +491,7 @@ fn board_columns(shell: &Shell, members: &[Crewmate], cx: &mut Context<Shell>) -
                 tr!("Queued"),
                 tr!("Queued"),
                 CrewState::Queued,
-                inside(CrewState::Queued)
+                queued_or_blocked()
                     .filter(|crew| !backlogged(crew))
                     .collect(),
                 cx,
@@ -609,6 +611,7 @@ fn record_head(
     label: &'static str,
     cx: &mut Context<Shell>,
 ) -> Vec<AnyElement> {
+    orbist_trace::skip!("Render task tabs without exposing page addresses");
     let head = div()
         .flex()
         .items_center()
@@ -640,7 +643,7 @@ fn record_head(
     let tabs = TABS.into_iter().enumerate().map(|(index, name)| {
         let number = (index + 1).to_string();
         let key = key.clone();
-        let text = if index == BROWSER_TAB {
+        let text = if index == BROWSER_TAB && shell.sources().browser_fixture() {
             tr!("{a0} · localhost:5173", a0 = crate::locale::shown(name))
         } else {
             crate::locale::shown(name).to_owned()
@@ -854,6 +857,16 @@ fn facts(shell: &Shell, crew: &Crewmate, cx: &mut Context<Shell>) -> AnyElement 
         ("branch", tr!("Goes into"), target),
     ]
     .into_iter()
+    .chain(
+        (!crew.dependencies.is_empty())
+            .then(|| ("branch", tr!("Depends on"), crew.dependencies.join(", "))),
+    )
+    .chain(
+        crew.copy_path
+            .as_ref()
+            .filter(|path| !path.is_empty())
+            .map(|path| ("folder", tr!("Working copy"), path.clone())),
+    )
     .chain(budget_of(shell, &crew.key).map(|value| ("intelligence", tr!("Tools"), value)))
     .chain(
         shell
@@ -896,48 +909,65 @@ fn facts(shell: &Shell, crew: &Crewmate, cx: &mut Context<Shell>) -> AnyElement 
 }
 
 fn plan(crew: &Crewmate) -> AnyElement {
-    let steps = (0..crew.steps_total).zip(STEPS).map(|(step, name)| {
-        let state = StepState::in_plan(step, crew.steps_done, crew.state == CrewState::Landed);
+    orbist_trace::skip!("Pure plan step strip rendering from real engine steps");
+    let steps_done = crew
+        .steps
+        .iter()
+        .filter(|step| step.state == StepState::Done)
+        .count();
+    let steps_total = crew.steps.len();
+    let steps = crew.steps.iter().map(|step| {
+        let state = step.state;
         let (fill, text) = match state {
             StepState::Done => (theme::accent(), theme::text()),
             StepState::Current => (theme::ember(), theme::text()),
-            StepState::Waiting | StepState::Failed => (theme::track(), theme::quiet()),
+            StepState::Waiting => (theme::track(), theme::quiet()),
+            StepState::Failed => (theme::lava(), theme::lava()),
         };
-        div()
-            .flex_1()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .gap(px(6.0))
-            .child(div().h(px(4.0)).rounded(px(2.0)).bg(fill))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(4.0))
-                    .child(mark(
-                        Cue::step(state),
-                        if state == StepState::Waiting {
-                            theme::quiet()
-                        } else {
-                            fill
-                        },
-                        7.0,
-                    ))
-                    .child(
-                        div()
-                            .truncate()
-                            .text_size(size_of(11.5))
-                            .text_color(text)
-                            .child(crate::locale::shown(name)),
-                    ),
-            )
+        let label = if step.parents.is_empty() {
+            step.title.clone()
+        } else {
+            format!("{} ({})", step.title, step.parents.join(", "))
+        };
+        control(
+            SharedString::from(format!("plan-step-{}", step.id)),
+            Role::Label,
+            label,
+        )
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap(px(6.0))
+        .child(div().h(px(4.0)).rounded(px(2.0)).bg(fill))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(4.0))
+                .child(mark(
+                    Cue::step(state),
+                    if state == StepState::Waiting {
+                        theme::quiet()
+                    } else {
+                        fill
+                    },
+                    7.0,
+                ))
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(size_of(11.5))
+                        .text_color(text)
+                        .child(step.title.clone()),
+                ),
+        )
     });
-    let summary = tr!(
-        "{a0} of {a1} done",
-        a0 = crew.steps_done,
-        a1 = crew.steps_total
-    );
+    let summary = if steps_total == 0 {
+        tr!("No plan steps").to_owned()
+    } else {
+        tr!("{a0} of {a1} done", a0 = steps_done, a1 = steps_total)
+    };
     control("plan", Role::Group, tr!("Plan"))
         .flex()
         .flex_col()
@@ -1023,7 +1053,15 @@ fn tab_body(
             a0 = crew.elapsed,
             a1 = crew.machine
         ),
-        "Files" => tr!("{a0} changed", a0 = crew.files),
+        "Files" => {
+            if crew.files.is_empty()
+                && let Some(path) = crew.copy_path.as_deref().filter(|path| !path.is_empty())
+            {
+                tr!("Working copy: {a0}", a0 = path)
+            } else {
+                tr!("{a0} changed", a0 = crew.files)
+            }
+        }
         "Crewmate" => tr!(
             "{a0}, size {a1}",
             a0 = crew.provider.name(),
@@ -1331,6 +1369,7 @@ fn tool(label: &str, glyph: &str, color: gpui::Hsla) -> gpui::Stateful<gpui::Div
 const MORE: &str = "browser-more";
 
 fn more(open: bool, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Renders browser overflow menu items; clicks open URLs via opener");
     let items = [
         (tr!("Copy page address"), "copy", None),
         (
@@ -1360,7 +1399,7 @@ fn more(open: bool, cx: &mut Context<Shell>) -> AnyElement {
                         .on_click(cx.listener(move |shell, _, _, cx| {
                             shell.pages.menu = None;
                             match url {
-                                Some(url) => cx.open_url(url),
+                                Some(url) => super::open_url(url, cx),
                                 None => cx.write_to_clipboard(gpui::ClipboardItem::new_string(
                                     BROWSER_ADDRESS.to_owned(),
                                 )),
@@ -1443,6 +1482,10 @@ fn browser_chrome(held: bool, menu: bool, cx: &mut Context<Shell>) -> AnyElement
 }
 
 pub fn browser(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Private browser rendering never records DOM contents");
+    if let Some(page) = &shell.browser_page {
+        return live_browser(shell, page, cx);
+    }
     let members = crew(shell);
     let worker = members
         .iter()
@@ -2442,4 +2485,172 @@ pub fn viewer(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> AnyElemen
                 .children(legend),
         )
         .into_any_element()
+}
+
+use orbist_protocol::local::{BrowserAction as Action, BrowserFrame};
+
+impl Shell {
+    pub(super) fn browser_action(&mut self, action: Action, cx: &mut Context<Self>) {
+        orbist_trace::skip!("Page content and input must remain private");
+        if let Some(reply) = self.sources().browser(&self.browser_task, action) {
+            if let Ok(frame) = reply {
+                self.browser_page = Some(frame);
+            } else {
+                self.browser_page.get_or_insert_default();
+                self.set_notice(
+                    Some(
+                        tr!("Browser unavailable. Check Chromium, site grant and control.").into(),
+                    ),
+                    cx,
+                );
+            }
+            cx.notify();
+        }
+    }
+}
+
+#[allow(clippy::too_many_lines)]
+fn live_browser(shell: &Shell, page: &BrowserFrame, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Render only the selected task's private DOM");
+    let Some(worker) = crew(shell)
+        .into_iter()
+        .find(|worker| worker.key == shell.browser_task)
+    else {
+        return frame(vec![
+            title(tr!("Browser unavailable"), tr!("Browser")),
+            close(cx),
+        ]);
+    };
+    let mut parts = record_head(shell, &worker, BROWSER_TAB, tr!("Built-in browser"), cx);
+    let mut bar = div()
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .p(px(12.))
+        .child(
+            div()
+                .flex_1()
+                .child(gpui_component::input::Input::new(&shell.browser_field)),
+        )
+        .child(
+            chip("grant", tr!("Grant site").into(), false).on_click(cx.listener(
+                |shell, _, _, cx| {
+                    shell.browser_action(
+                        Action::Grant(shell.browser_field.read(cx).value().to_string()),
+                        cx,
+                    );
+                },
+            )),
+        )
+        .child(
+            chip("open", tr!("Open URL").into(), false).on_click(cx.listener(
+                |shell, _, window, cx| {
+                    let url = shell.browser_field.read(cx).value().to_string();
+                    shell
+                        .browser_field
+                        .update(cx, |field, cx| field.set_value("", window, cx));
+                    shell.browser_action(Action::Open(url), cx);
+                },
+            )),
+        );
+    let held = page.held;
+    if !page.address.is_empty() || held {
+        bar = bar.child(
+            tool(
+                if held {
+                    tr!("Return control")
+                } else {
+                    tr!("Take control")
+                },
+                "pointer",
+                if held { theme::violet() } else { theme::text() },
+            )
+            .on_click(cx.listener(move |shell, _, _, cx| {
+                shell.browser_action(if held { Action::Return } else { Action::Take }, cx);
+            })),
+        );
+    }
+    parts.push(bar.into_any_element());
+    let mut body = div()
+        .id("browser-dom")
+        .flex_1()
+        .min_h_0()
+        .overflow_y_scroll()
+        .p(px(16.))
+        .flex()
+        .flex_col()
+        .gap(px(10.));
+    for site in &page.grants {
+        let revoke = site.clone();
+        body = body.child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(mono(site.clone(), 12.))
+                .child(
+                    chip(format!("revoke-{site}"), tr!("Revoke site").into(), false).on_click(
+                        cx.listener(move |shell, _, _, cx| {
+                            shell.browser_action(Action::Revoke(revoke.clone()), cx);
+                        }),
+                    ),
+                ),
+        );
+    }
+    if !page.address.is_empty() {
+        body = body.child(mono(page.address.clone(), 13.).text_color(if held {
+            theme::violet()
+        } else {
+            theme::text()
+        }));
+        if held {
+            let password = page.password;
+            if password {
+                body = body.child(gpui_component::input::Input::new(&shell.browser_password));
+            }
+            body = body.child(
+                chip(
+                    "browser-type",
+                    if password {
+                        tr!("Enter password")
+                    } else {
+                        tr!("Type into page")
+                    }
+                    .into(),
+                    true,
+                )
+                .on_click(cx.listener(move |shell, _, window, cx| {
+                    let field = if password {
+                        &shell.browser_password
+                    } else {
+                        &shell.browser_field
+                    };
+                    let text = field.read(cx).value().to_string();
+                    field.update(cx, |field, cx| field.set_value("", window, cx));
+                    shell.browser_action(
+                        if password {
+                            Action::SignIn(text)
+                        } else {
+                            Action::Input(text)
+                        },
+                        cx,
+                    );
+                })),
+            );
+        }
+        body = body.child(div().flex_none().child(page.text.clone()));
+        if held {
+            for (index, label) in page.controls.iter().enumerate() {
+                body = body.child(
+                    chip(format!("control-{index}"), label.clone(), false)
+                        .flex_none()
+                        .on_click(cx.listener(move |shell, _, _, cx| {
+                            shell.browser_action(Action::Click(index), cx);
+                        })),
+                );
+            }
+        }
+    }
+    parts.push(body.into_any_element());
+    sized_frame(shell.views.frame == Frame::Expanded, parts)
 }

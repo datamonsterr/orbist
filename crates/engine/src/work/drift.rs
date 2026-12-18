@@ -61,7 +61,7 @@ pub fn spec_drift(
     let mut drift = Vec::new();
     for setting in settings {
         let mut readings = Vec::new();
-        for file in files {
+        for file in files.into_iter().filter(|file| !file.is_empty()) {
             readings.extend(reading(repository, file, setting)?);
         }
         let agreed = readings.len() > 1

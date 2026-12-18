@@ -76,6 +76,17 @@ class ReleasesTest(unittest.TestCase):
         for channel in ("stable", "nightly"):
             self.assertEqual((self.feeds / channel / "update-manifest.txt").read_bytes(), bytes([2]))
 
+    @patch("releases.download", side_effect=lambda asset: bytes([asset]))
+    def test_v0_1_1_publishes_stable_and_nightly_manifests(self, download):
+        signed = [name + suffix for name in releases.MANIFESTS for suffix in ("", ".minisig")]
+        releases.stage([
+            release("v0.1.0-nightly.20261217.3", signed, start=10),
+            release("v0.1.1", signed, start=20),
+        ], False)
+        for channel in ("stable", "nightly"):
+            for i, name in enumerate(signed, 20):
+                self.assertEqual((self.feeds / channel / name).read_bytes(), bytes([i]))
+
 
 if __name__ == "__main__":
     unittest.main()

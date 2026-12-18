@@ -3,6 +3,7 @@ pub mod availability;
 pub mod budget;
 pub mod forecast;
 pub mod judgment;
+pub mod placement;
 pub mod presets;
 pub mod reuse;
 pub mod routes;
@@ -89,6 +90,34 @@ pub struct Admission {
 }
 
 impl Admission {
+    pub fn check(self, demand: Resources, priority: Priority) -> Result<(), HoldReason> {
+        orbist_trace::skip!("Pure admission checks shared by placement and final dispatch");
+        let admission = self;
+        if admission.paused {
+            Err(HoldReason::Paused)
+        } else if matches!(priority, Priority::Background { opted_in: false }) {
+            Err(HoldReason::BackgroundNotOptedIn)
+        } else if admission.battery_blocked {
+            Err(HoldReason::Battery)
+        } else if admission.thermal_blocked {
+            Err(HoldReason::Thermal)
+        } else if admission.outside_schedule {
+            Err(HoldReason::OutsideSchedule)
+        } else if !admission.cpu.fits(demand.cpu_millicores) {
+            Err(HoldReason::CpuLimit)
+        } else if !admission.ram.fits(demand.ram_mib) {
+            Err(HoldReason::RamLimit)
+        } else if !admission.disk.fits(demand.disk_mib) {
+            Err(HoldReason::DiskLimit)
+        } else if !admission.network.fits(demand.network_kbps) {
+            Err(HoldReason::NetworkLimit)
+        } else if !admission.gpu.fits(demand.gpu_milli_devices) {
+            Err(HoldReason::GpuLimit)
+        } else {
+            Ok(())
+        }
+    }
+
     pub const UNRESTRICTED: Self = Self {
         paused: false,
         battery_blocked: false,
@@ -199,6 +228,7 @@ pub fn select_machine<'id>(
 }
 
 fn check_eligibility(task: &Task<'_>, worker: &Worker<'_>) -> Result<Slots, HoldReason> {
+    orbist_trace::skip!("Pure eligibility calculation, placement records the selected route");
     if !worker.trusted {
         return Err(HoldReason::Untrusted);
     }
@@ -227,27 +257,8 @@ fn check_eligibility(task: &Task<'_>, worker: &Worker<'_>) -> Result<Slots, Hold
         WorkKind::Agent => worker.agent_slots,
         WorkKind::Build => worker.build_slots,
     };
-    if admission.paused {
-        Err(HoldReason::Paused)
-    } else if matches!(task.priority, Priority::Background { opted_in: false }) {
-        Err(HoldReason::BackgroundNotOptedIn)
-    } else if admission.battery_blocked {
-        Err(HoldReason::Battery)
-    } else if admission.thermal_blocked {
-        Err(HoldReason::Thermal)
-    } else if admission.outside_schedule {
-        Err(HoldReason::OutsideSchedule)
-    } else if !admission.cpu.fits(demand.cpu_millicores) {
-        Err(HoldReason::CpuLimit)
-    } else if !admission.ram.fits(demand.ram_mib) {
-        Err(HoldReason::RamLimit)
-    } else if !admission.disk.fits(demand.disk_mib) {
-        Err(HoldReason::DiskLimit)
-    } else if !admission.network.fits(demand.network_kbps) {
-        Err(HoldReason::NetworkLimit)
-    } else if !admission.gpu.fits(demand.gpu_milli_devices) {
-        Err(HoldReason::GpuLimit)
-    } else if slots.active >= slots.capacity {
+    admission.check(demand, task.priority)?;
+    if slots.active >= slots.capacity {
         Err(HoldReason::AtCapacity)
     } else if matches!(task.priority, Priority::Background { .. })
         && slots.active >= slots.capacity.saturating_sub(slots.interactive_reserve)

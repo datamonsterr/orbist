@@ -344,6 +344,12 @@ fn multi_repo_workspaces_knowledge_artifacts_and_context_work_end_to_end() {
     );
 
     assert_eq!(
+        client.call(&LocalRequest::Fleet(fleet::Action::Learning {
+            enabled: true
+        })),
+        LocalReply::Done
+    );
+    assert_eq!(
         client.call(&LocalRequest::NoteCorrection {
             project: 1,
             correction: "use sentence case".into(),
@@ -359,15 +365,17 @@ fn multi_repo_workspaces_knowledge_artifacts_and_context_work_end_to_end() {
         }),
         LocalReply::Done
     );
-    assert_eq!(
-        client.call(&LocalRequest::NoteFailure {
-            project: 1,
-            failure: "migration panic on empty db".into(),
-            evidence: "cargo test -p orbist-store".into(),
-            reproducible: true,
-        }),
-        LocalReply::Done
-    );
+    for evidence in ["first migration run", "second migration run"] {
+        assert_eq!(
+            client.call(&LocalRequest::NoteFailure {
+                project: 1,
+                failure: "migration panic on empty db".into(),
+                evidence: evidence.into(),
+                reproducible: true,
+            }),
+            LocalReply::Done
+        );
+    }
     let advice_view = client.view_after(&LocalRequest::View);
     assert!(
         advice_view

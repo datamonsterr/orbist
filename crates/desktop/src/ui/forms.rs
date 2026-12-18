@@ -6,7 +6,11 @@ use crate::pages::{Intent, SettingsTab};
 use crate::sources::{ProjectChange, RuleDraft, sentence};
 
 pub struct Forms {
+    pub mcp_name: Entity<InputState>,
+    pub endpoint: Entity<InputState>,
+    pub arguments: Entity<InputState>,
     pub destination: Entity<InputState>,
+    pub recovery_kit: Entity<InputState>,
     pub search: Entity<InputState>,
     pub what: Entity<InputState>,
     pub only_if: Entity<InputState>,
@@ -16,6 +20,9 @@ pub struct Forms {
     pub api_key: Entity<InputState>,
     pub secret_name: Entity<InputState>,
     pub secret_value: Entity<InputState>,
+    pub search_provider: Entity<InputState>,
+    pub search_endpoint: Entity<InputState>,
+    pub search_api_key: Entity<InputState>,
     pub cap: Entity<InputState>,
     pub rename: Entity<InputState>,
     pub tag: Entity<InputState>,
@@ -35,7 +42,11 @@ impl Forms {
             cx.new(|cx| InputState::new(window, cx).masked(masked).placeholder(hint))
         };
         Self {
+            mcp_name: input(tr!("Integration name"), false),
+            endpoint: input(tr!("Absolute program path or HTTPS URL"), false),
+            arguments: input(tr!("JSON arguments"), false),
             destination: input(tr!("Destination ID"), false),
+            recovery_kit: input(tr!("Recovery kit"), true),
             search: input(tr!("Search automations"), false),
             what: input(tr!("What should happen"), false),
             only_if: input(tr!("Optional condition"), false),
@@ -45,6 +56,9 @@ impl Forms {
             api_key: input(tr!("API key"), true),
             secret_name: input(tr!("NAME"), false),
             secret_value: input(tr!("Value"), true),
+            search_provider: input(tr!("Service name"), false),
+            search_endpoint: input(tr!("Endpoint URL (optional)"), false),
+            search_api_key: input(tr!("API key (optional)"), true),
             cap: input("0", false),
             rename: input(tr!("Project name"), false),
             tag: input(tr!("New tag"), false),
@@ -161,6 +175,11 @@ impl Shell {
     pub(super) fn drafted(&self, intent: &Intent, cx: &Context<Self>) -> Option<Intent> {
         orbist_trace::skip!("Drafted field contents remain private until submission");
         match intent {
+            Intent::EditLimit(node, key, field) => Some(Intent::Limit(
+                node.clone(),
+                key,
+                field.read(cx).value().trim().to_owned(),
+            )),
             Intent::RenameDevice(name, field) | Intent::AddressDevice(name, field) => {
                 let value = field.read(cx).value().trim().to_owned();
                 let action = if matches!(intent, Intent::RenameDevice(..)) {
@@ -261,6 +280,38 @@ impl Shell {
                 self.pages.settings_error = self.sources().add_secret(&name, &value).err();
                 None
             }
+            Intent::SaveSearchService => {
+                let name = self
+                    .forms
+                    .search_provider
+                    .read(cx)
+                    .value()
+                    .trim()
+                    .to_owned();
+                let endpoint = self
+                    .forms
+                    .search_endpoint
+                    .read(cx)
+                    .value()
+                    .trim()
+                    .to_owned();
+                let api_key = self.forms.search_api_key.read(cx).value().trim().to_owned();
+                if name.is_empty() {
+                    return None;
+                }
+                for field in [
+                    &self.forms.search_provider,
+                    &self.forms.search_endpoint,
+                    &self.forms.search_api_key,
+                ] {
+                    field.update(cx, |input, cx| input.set_value("", window, cx));
+                }
+                Some(Intent::ConfigureSearchService {
+                    name,
+                    endpoint,
+                    api_key: (!api_key.is_empty()).then_some(api_key),
+                })
+            }
             Intent::CopySecret(name) => {
                 if let Some(value) = self.sources().secret_value(name) {
                     cx.write_to_clipboard(ClipboardItem::new_string(value));
@@ -272,15 +323,12 @@ impl Shell {
     }
 
     pub(super) fn settings_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        orbist_trace::skip!("Settings keyboard shortcut dispatch");
         if self.pages.tab != SettingsTab::Automation || !self.root_focus.is_focused(window) {
             return;
         }
         match key {
-            "n" => self.run_setting(
-                &Intent::Ask(tr!("Create an automation that ").to_owned()),
-                window,
-                cx,
-            ),
+            "n" => self.run_setting(&Intent::CreateRule, window, cx),
             "/" => {
                 self.forms
                     .search

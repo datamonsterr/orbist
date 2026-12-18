@@ -217,6 +217,9 @@ impl Backend for Session {
         "phone-push",
         "phone-push-withdraw",
         "phone-push-fcm",
+        "phone-diagnostics",
+        "android-system",
+        "phone-scene-level",
         "orbist-workspace-v1",
         "orbist-keyed-asks-v1",
     ];
@@ -423,6 +426,7 @@ mod tests {
             artifacts: Vec::new(),
             suggestions: Vec::new(),
             preferences: Vec::new(),
+            pinned_notes: Vec::new(),
         }
     }
 
@@ -449,6 +453,12 @@ mod tests {
                     note: "running tool...".to_owned(),
                     knowledge_used: 0,
                     trace: None,
+                    dependencies: Vec::new(),
+                    ready: false,
+                    tags: Vec::new(),
+                    backlogged: false,
+                    steps: Vec::new(),
+                    copy_path: None,
                 },
                 CrewView {
                     review: None,
@@ -458,6 +468,12 @@ mod tests {
                     note: "Approve?".to_owned(),
                     knowledge_used: 0,
                     trace: None,
+                    dependencies: Vec::new(),
+                    ready: false,
+                    tags: Vec::new(),
+                    backlogged: false,
+                    steps: Vec::new(),
+                    copy_path: None,
                 },
                 CrewView {
                     review: None,
@@ -467,6 +483,12 @@ mod tests {
                     note: "crashed".to_owned(),
                     knowledge_used: 0,
                     trace: None,
+                    dependencies: Vec::new(),
+                    ready: false,
+                    tags: Vec::new(),
+                    backlogged: false,
+                    steps: Vec::new(),
+                    copy_path: None,
                 },
             ],
         });
@@ -484,6 +506,12 @@ mod tests {
             note: "First landed".to_owned(),
             knowledge_used: 0,
             trace: None,
+            dependencies: Vec::new(),
+            ready: false,
+            tags: Vec::new(),
+            backlogged: false,
+            steps: Vec::new(),
+            copy_path: None,
         });
         view.mates[0].crew.push(CrewView {
             review: None,
@@ -493,6 +521,12 @@ mod tests {
             note: "Second landed".to_owned(),
             knowledge_used: 0,
             trace: None,
+            dependencies: Vec::new(),
+            ready: false,
+            tags: Vec::new(),
+            backlogged: false,
+            steps: Vec::new(),
+            copy_path: None,
         });
         assert_eq!(
             changed_replies(&view, &HashMap::new()),
@@ -511,6 +545,7 @@ mod tests {
             address: "127.0.0.1:0".parse().unwrap(),
             advertised: Vec::new(),
             pin: "host-pin".to_owned(),
+            announce: false,
             announced: None,
         });
         super::super::save(

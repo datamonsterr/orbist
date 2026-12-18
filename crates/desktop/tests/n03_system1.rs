@@ -215,6 +215,7 @@ mod recorded {
             artifacts: Vec::new(),
             suggestions: Vec::new(),
             preferences: Vec::new(),
+            pinned_notes: vec![],
         }
     }
 

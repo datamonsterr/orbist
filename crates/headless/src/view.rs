@@ -13,8 +13,8 @@ use orbist_fleet::{Coordinator, ReplicaError};
 use orbist_protocol::{
     ApprovalView, ArtifactView, CardKind, CardView, CrewStatus, CrewView, DecisionView,
     KnowledgeCollectionView, KnowledgeKind, KnowledgeNodeView, LocalView, LoginView, MachineView,
-    MateView, NoticeView, PreferenceView, RecoveryView, RunView, SuggestionView, TaskTraceView,
-    TurnView, WorkspaceView,
+    MateView, NoticeView, PlanStepState, PreferenceView, RecoveryView, RunView, SuggestionView,
+    TaskTraceView, TurnView, WorkspaceView,
 };
 
 pub(crate) const PRINCIPAL: &str = "local";
@@ -85,7 +85,7 @@ pub(crate) fn read_with(
         cloud: cloud.and_then(|c| c.read(home).ok()).map(Box::new),
         selected: work::selected(home, PRINCIPAL)?.unwrap_or(NavigationTarget::Global),
         mates: Vec::new(),
-        cards: Vec::new(),
+        cards: desktop::summaries(home)?,
         notices: Vec::new(),
         runs: Vec::new(),
         approvals: snapshot
@@ -95,6 +95,8 @@ pub(crate) fn read_with(
                 id: approval.id.clone(),
                 task: approval.task.clone(),
                 summary: approval.summary.clone(),
+                risk: (!approval.risk.is_empty()).then(|| approval.risk.clone()),
+                command: (!approval.command.is_empty()).then(|| approval.command.clone()),
             })
             .collect(),
         turns: Vec::new(),
@@ -120,6 +122,7 @@ pub(crate) fn read_with(
         artifacts: artifact_views(home)?,
         suggestions: Vec::new(),
         preferences: Vec::new(),
+        pinned_notes: desktop::pinned_notes(home)?,
     };
     let projects = desktop::projects(home)?;
     populate_advice(home, &projects, &mut view)?;
@@ -132,6 +135,7 @@ pub(crate) fn read_with(
         &mut view,
     )?;
     for project in projects {
+        view.cards.extend(desktop::project_cards(home, project.id)?);
         let target = NavigationTarget::Project(project.id);
         mate(
             home,
@@ -311,6 +315,74 @@ fn run_view(home: &mut Coordinator, run: &Run, recovery: Option<RecoveryView>) -
         tool_limit: toolset.as_ref().map_or(0, |set| set.limit),
         tools_held: held,
         recovery,
+        directory: (!run.directory.as_os_str().is_empty())
+            .then(|| run.directory.to_string_lossy().into_owned()),
+    }
+}
+
+fn crew_status(asking: bool, finished: bool, run: Option<&Run>, blocked: bool) -> CrewStatus {
+    orbist_trace::skip!("Pure status derivation for a task row");
+    if asking {
+        CrewStatus::Asking
+    } else if finished {
+        CrewStatus::Landed
+    } else if let Some(run) = run {
+        if run.state == RunState::Waiting && blocked {
+            CrewStatus::Blocked
+        } else {
+            status(run.state)
+        }
+    } else if blocked {
+        CrewStatus::Blocked
+    } else {
+        CrewStatus::Queued
+    }
+}
+
+struct ProjectedPlan {
+    dependencies: Vec<String>,
+    ready: bool,
+    tags: Vec<String>,
+    backlogged: bool,
+    steps: Vec<orbist_protocol::PlanStepView>,
+}
+
+fn plan_fields(
+    plan_info: Option<work::TaskPlanInfo>,
+    status: CrewStatus,
+    runs: &[Run],
+) -> ProjectedPlan {
+    orbist_trace::skip!("Pure projection of task plan metadata into view fields");
+    let (dependencies, ready, tags, backlogged, mut steps) = match plan_info {
+        Some(info) => (
+            info.dependencies,
+            info.ready,
+            info.tags,
+            info.backlogged,
+            info.steps,
+        ),
+        None => (
+            Vec::new(),
+            status == CrewStatus::Queued,
+            Vec::new(),
+            false,
+            Vec::new(),
+        ),
+    };
+    for step in &mut steps {
+        if runs
+            .iter()
+            .any(|active| active.task == step.id && active.state == RunState::Working)
+        {
+            step.state = PlanStepState::Working;
+        }
+    }
+    ProjectedPlan {
+        dependencies,
+        ready,
+        tags,
+        backlogged,
+        steps,
     }
 }
 
@@ -325,26 +397,37 @@ fn mate(
     orbist_trace::skip!("Read-only per-mate projection during service refresh");
     let id = target.conversation().0;
     let mut crew = Vec::new();
-    if let NavigationTarget::Project(project_id) = target {
-        view.cards.extend(desktop::project_cards(home, project_id)?);
-    }
     for task in work::tasks(home, target)? {
         let key = task.id.0.clone();
         let question = work::blocked(home, &key)?.into_iter().next();
         let approval = snapshot.approvals.iter().find(|found| found.task == key);
         let run = snapshot.runs.iter().find(|run| run.task == key);
-        let status = if question.is_some() || approval.is_some() {
-            CrewStatus::Asking
-        } else if snapshot.finished.contains(&key) {
-            CrewStatus::Landed
-        } else {
-            run.map_or(CrewStatus::Queued, |run| status(run.state))
-        };
-        let note = question
+        let plan_info = work::task_plan_info(home, &task.id)?;
+        let blocked = plan_info.as_ref().is_some_and(|info| info.blocked);
+        let status = crew_status(
+            question.is_some() || approval.is_some(),
+            snapshot.finished.contains(&key),
+            run,
+            blocked,
+        );
+        let ProjectedPlan {
+            dependencies,
+            ready,
+            tags,
+            backlogged,
+            steps,
+        } = plan_fields(plan_info, status, &snapshot.runs);
+        let mut note = question
             .clone()
             .or_else(|| approval.map(|approval| approval.summary.clone()))
             .or_else(|| run.map(|run| run.detail.clone()))
             .unwrap_or_default();
+        if status == CrewStatus::Blocked && note.is_empty() && !dependencies.is_empty() {
+            note = format!("Waiting on {}", dependencies.join(", "));
+        }
+        let copy_path = run
+            .filter(|run| !run.directory.as_os_str().is_empty())
+            .map(|run| run.directory.to_string_lossy().into_owned());
         let cards = desktop::task_cards(home, &task.id, run)?;
         if let Some(question) = question {
             if work::notice_state(home, &question)? == Some(NoticeState::Open) {
@@ -360,27 +443,17 @@ fn mate(
                 kind: CardKind::Question,
                 lead: question.clone(),
                 update: question,
+                risk: None,
+                command: None,
             });
         } else if let Some(approval) = approval {
-            view.cards.push(CardView {
-                id: approval.id.clone(),
-                task: key.clone(),
-                kind: CardKind::Approval,
-                lead: approval.summary.clone(),
-                update: approval.id.clone(),
-            });
+            push_approval_card(view, &id, &key, approval);
         } else if matches!(status, CrewStatus::Landed | CrewStatus::Failed)
             && !cards
                 .iter()
                 .any(|card| card.id.starts_with("checkpoint/") || card.id.starts_with("effect/"))
         {
-            view.cards.push(CardView {
-                id: key.clone(),
-                task: key.clone(),
-                kind: CardKind::Outcome,
-                lead: note.clone(),
-                update: format!("{key}:{status:?}"),
-            });
+            push_outcome_card(view, &id, &key, status, &note);
         }
         view.cards.extend(cards);
         let trace = task_trace(home, &task, project)?;
@@ -392,6 +465,12 @@ fn mate(
             note,
             knowledge_used: work::knowledge_used(home, &task.id)?,
             trace,
+            dependencies,
+            ready,
+            tags,
+            backlogged,
+            steps,
+            copy_path,
         });
     }
     let (recalled, shared_instructions, private_instructions, spec_path) =
@@ -474,6 +553,50 @@ fn mate_context(
         work::private_instructions(home, proj.id)?.unwrap_or_default(),
         spec_rel,
     ))
+}
+
+fn push_approval_card(view: &mut LocalView, mate: &str, key: &str, approval: &Approval) {
+    orbist_trace::skip!("Read-only approval card projection during service refresh");
+    view.notices.push(NoticeView {
+        id: approval.id.clone(),
+        task: key.to_owned(),
+        mate: mate.to_owned(),
+    });
+    view.cards.push(CardView {
+        id: approval.id.clone(),
+        task: key.to_owned(),
+        kind: CardKind::Approval,
+        lead: approval.summary.clone(),
+        update: approval.id.clone(),
+        risk: (!approval.risk.is_empty()).then(|| approval.risk.clone()),
+        command: (!approval.command.is_empty()).then(|| approval.command.clone()),
+    });
+}
+
+fn push_outcome_card(view: &mut LocalView, mate: &str, key: &str, status: CrewStatus, note: &str) {
+    orbist_trace::skip!("Read-only outcome card projection during service refresh");
+    let update = format!("{key}:{status:?}");
+    if status == CrewStatus::Landed
+        && !view
+            .decisions
+            .iter()
+            .any(|decision| decision.card == key && decision.update == update)
+    {
+        view.notices.push(NoticeView {
+            id: format!("done/{key}"),
+            task: key.to_owned(),
+            mate: mate.to_owned(),
+        });
+    }
+    view.cards.push(CardView {
+        id: key.to_owned(),
+        task: key.to_owned(),
+        kind: CardKind::Outcome,
+        lead: note.to_owned(),
+        update,
+        risk: None,
+        command: None,
+    });
 }
 
 fn logins(home: &mut Coordinator) -> Result<Vec<LoginView>, ReplicaError> {

@@ -52,15 +52,9 @@ pub fn remove_job(home: &mut Coordinator, scope: &str, pid: u32) -> Result<(), R
 pub struct HostProcesses;
 
 #[cfg(target_os = "linux")]
-fn command_line(pid: u32) -> String {
+fn command_line(pid: u32) -> Vec<u8> {
     orbist_trace::skip!("Command lines can contain private arguments");
-    std::fs::read(format!("/proc/{pid}/cmdline"))
-        .unwrap_or_default()
-        .split(|byte| *byte == 0)
-        .filter(|part| !part.is_empty())
-        .map(|part| String::from_utf8_lossy(part).into_owned())
-        .collect::<Vec<_>>()
-        .join(" ")
+    std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default()
 }
 
 #[cfg(target_os = "linux")]
@@ -74,15 +68,21 @@ fn linux_process_identity(pid: u32) -> Option<Identity> {
         .nth(19)?
         .parse::<u64>()
         .ok()?;
-    let own = (pid != std::process::id()).then(|| command_line(std::process::id()));
-    let mut cmdline = String::new();
+    let own = command_line(std::process::id());
+    let mut raw = Vec::new();
     for _ in 0..50 {
-        cmdline = command_line(pid);
-        if !cmdline.is_empty() && own.as_ref() != Some(&cmdline) {
+        raw = command_line(pid);
+        if pid == std::process::id() || !own.starts_with(&raw) {
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
+    let cmdline = raw
+        .split(|byte| *byte == 0)
+        .filter(|part| !part.is_empty())
+        .map(|part| String::from_utf8_lossy(part).into_owned())
+        .collect::<Vec<_>>()
+        .join(" ");
     let command = if cmdline.is_empty() {
         let open = stat.find('(')?;
         stat.get(open + 1..close)?.to_owned()

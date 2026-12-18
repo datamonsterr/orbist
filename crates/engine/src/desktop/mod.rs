@@ -34,7 +34,10 @@ pub use checkpoints::{
     CaptureError, RecoveryView, capture_run, capture_runs, checkpoint_result, recovery_summary,
     recovery_view,
 };
-pub use commands::{allow_task_commands, export_history, run_task_command};
+pub use commands::{
+    HEAVY_SCOPE, allow_task_commands, applied_device_settings, apply_device_setting,
+    export_history, heavy_status, run_task_command, start_heavy_command, stop_heavy_job,
+};
 pub use decisions::{Decision, answer, decisions, record_decision};
 pub(crate) use host::working;
 pub use host::{
@@ -56,3 +59,23 @@ pub use runner::{
     RuleEvent, RuleRun, RunnerError, declaration_matches, default_branch, next_run, note_run,
     pause_runner_rule, rule_paused, rule_runs, run_rules,
 };
+
+pub fn install_revision(
+    data: &std::path::Path,
+    revision: u64,
+    values: &orbist_protocol::control::Values,
+) -> Result<(), String> {
+    orbist_trace::skip!("apply_device_setting records each verified receipt");
+    if values.is_empty() || values.iter().any(|(k, v)| !k.choices().contains(v)) {
+        return Err("unsupported setting".into());
+    }
+    for (key, value) in values {
+        let name = format!("device.{key:?}");
+        let value = format!("{value:?}");
+        let receipt = apply_device_setting(data, &name, revision, &value)?;
+        if receipt.revision != revision || receipt.value != value {
+            return Err("Edited elsewhere — review".into());
+        }
+    }
+    Ok(())
+}

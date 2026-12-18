@@ -6101,12 +6101,14 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
+ "flate2",
  "gpui-component",
  "gpui-pre",
  "gpui-pre-platform",
  "image",
  "interprocess",
  "jiff 0.2.46",
+ "minisign",
  "notify-rust",
  "orbist-cloud",
  "orbist-domain",
@@ -6129,12 +6131,14 @@ dependencies = [
  "serde_json",
  "sha2 0.11.3",
  "strum_macros",
+ "tar",
  "tempfile",
  "tiny_http",
  "tokio",
  "tray-icon",
  "ureq",
  "url",
+ "windows 0.62.2",
 ]
 
 [[package]]
@@ -6385,6 +6389,7 @@ dependencies = [
  "orbist-routing",
  "orbist-store",
  "orbist-system1",
+ "orbist-trace",
  "rcgen",
  "rustls",
  "secrecy",

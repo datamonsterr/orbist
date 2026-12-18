@@ -476,6 +476,41 @@ pub fn run_heavy_command(
     command: &str,
     effect: &str,
 ) -> Result<HeavyReport, ToolError> {
+    orbist_trace::skip!("Delegates to run_heavy_command_with which records the outcome");
+    let config = heavy_config(home)?;
+    let mut hooks = ShellHooks {
+        directory,
+        pre: config.pre_hook,
+        post: config.post_hook,
+    };
+    let mut shell = LocalShell { directory };
+    let job = HeavyJob {
+        task,
+        command,
+        effect,
+    };
+    run_heavy_command_with(home, journal, &job, &mut hooks, &mut shell)
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct HeavyJob<'a> {
+    pub task: &'a str,
+    pub command: &'a str,
+    pub effect: &'a str,
+}
+
+pub fn run_heavy_command_with(
+    home: &mut Coordinator,
+    journal: &mut impl Durable,
+    job: &HeavyJob<'_>,
+    hooks: &mut impl Hook,
+    shell: &mut impl Shell,
+) -> Result<HeavyReport, ToolError> {
+    let HeavyJob {
+        task,
+        command,
+        effect,
+    } = *job;
     let config = heavy_config(home)?;
     if !allowlist_matches(&config.allowlist, command) {
         orbist_trace::event!(
@@ -517,16 +552,8 @@ pub fn run_heavy_command(
         now: 0,
     };
     let scrubber = Scrubber::new(Vec::new()).map_err(|_| Refusal::OutOfScope)?;
-    let mut hooks = ShellHooks {
-        directory,
-        pre: config.pre_hook,
-        post: config.post_hook,
-    };
     let mut probe = HostLoadProbe;
-    let mut shell = LocalShell { directory };
-    run_heavy(
-        home, journal, &mut hooks, &mut probe, &scrubber, &mut shell, &request,
-    )
+    run_heavy(home, journal, hooks, &mut probe, &scrubber, shell, &request)
 }
 
 #[cfg(test)]

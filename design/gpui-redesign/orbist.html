@@ -419,6 +419,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       <span class="grow"></span>
       <div class="top-actions">
         <button class="plain fleet-link" type="button" id="open-devices" aria-label="Devices" title="Open Devices"><svg class="i" aria-hidden="true"><use href="#i-devices"/></svg><span class="action-text">Devices</span></button>
+        <button class="icon-button" type="button" id="open-motion" aria-label="Motion controls" title="Motion controls"><svg class="i" aria-hidden="true"><use href="#i-orbit"/></svg></button>
+        <button class="icon-button" type="button" id="open-keys" aria-label="Keyboard shortcuts" title="Keyboard shortcuts">?</button>
         <button class="plain" type="button" id="open-search" aria-label="Search" title="Search"><svg class="i" aria-hidden="true"><use href="#i-search"/></svg><kbd data-key="K"></kbd></button>
         <button class="icon-button" type="button" id="open-board" aria-label="Crew task board" title="Crew task board"><svg class="i" aria-hidden="true"><use href="#i-board"/></svg></button>
         <button class="icon-button" type="button" id="open-settings" aria-label="Settings" title="Settings"><svg class="i" aria-hidden="true"><use href="#i-settings"/></svg></button>
@@ -435,7 +437,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     <strong class="cyan" id="update-status" role="status"></strong>
     <details class="grow" id="update-notes">
       <summary>What’s new</summary>
-      <p class="small muted">Choose Stable or Nightly in Settings. Install updates automatically and restart when you’re ready.</p>
+      <p class="small muted">Choose Stable or Nightly in Settings. Install updates automatically and restart when you’re ready. <a href="https://orbister.github.io/orbist/docs/whats-new/">Release notes</a></p>
     </details>
     <button class="button primary" id="update-action" type="button">Update now</button>
     <button class="plain" id="update-later" type="button">Later</button>
@@ -533,6 +535,10 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     </nav>
     <div class="settings-main">
       <header>
+        <label id="device-picker" style="float:right" hidden>Device
+          <select id="device-target" class="button" aria-label="Device"></select>
+        </label>
+        <div id="device-banner" role="status" hidden></div>
         <p class="eyebrow" id="settings-eyebrow">Settings</p>
         <h1 id="settings-title" tabindex="-1">General</h1>
         <p class="muted" id="settings-lede"></p>
@@ -893,13 +899,10 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   }
   const settingsPages = [
     ["You", "general", "General", "settings", "How Orbist starts, talks and keeps its files.", [
-      ["Set by your organization", [["managed-policy.json", "", "2 settings"]]],
-      ["Always", [["Bash · cargo build", "Current task", "Revoke"], ["MCP · notes", "Previous task", "Ended"]]],
-      ["Everyday", [["Start at login", "", "On"], ["Notify me when my first mate needs me", "", "On"], ["Show in dock", "Mac only", "Off"]]],
-      ["Crew", [["Crew actions", "", "Edit"], ["Hooks", "", "Edit"], ["Stop command", "", "none"], ["Your panels", "", "Panels"]]],
-      ["Working files", [["Keep a closed task’s working files", "", "On"], ["How long to keep working files", "", "7 days"]]],
-      ["Claude Code policy", [["Claude crewmates", "Claude Code’s reviewer checks each action", "Auto mode"], ["Claude first mate", "Its tools are refused; choose a model that is not Claude", "Stopped"]]],
-      ["Sharing", [["Diagnostics", "Crash and error reports, never your work", "On"], ["Contribution", "", "Off"], ["What would leave this computer", "", "3 sent"], ["Website sign-ins", "Kept in Secrets", "Secrets"]]],
+      ["Everyday", [["Start at login", "", "login"], ["Notify me when my first mate needs me", "", "notify"], ["Show in dock", "", "Mac only"]]],
+      ["Working files", [["Keep a closed task's working files", "Off removes eligible copies at the next sweep after closure", "keep"], ["How long to keep working files", "Only clean copies whose changes are saved elsewhere are removed", "days"]]],
+      ["Claude Code policy", [["Claude crewmates", "Claude Code runs without its own prompts. Orbist asks before publish, deploy, secrets and spend.", "Orbist approves"], ["Set by your organization", "", "None"]]],
+      ["Dictation", []],
       ["Updates", []],
       ["Start over", [["Purge task data", "", "Purge"], ["Delete all local data", "", "Delete"], ["Reset this computer", "", '<button class="button" id="reset-app">Reset Orbist…</button>'], ["Remove the app", "", '<button class="button" id="remove-app">Uninstall Orbist…</button>']]]]],
     ["You", "appearance", "Appearance", "orbit", "Size, color, fonts and sound.", [
@@ -936,36 +939,59 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   let settingsPage = "general";
 
   const updateVersion = "v0.2.0";
-  let updateReady = false, updated = false;
+  let updateReady = false, updated = false, updateFailure = "";
+  const updateScenario = new URLSearchParams(location.search).get("update");
   function updateRows() {
     return setting("branch", "Release channel", "Nightly includes early builds and stable releases.",
       `<select class="select" id="release-channel" aria-label="Release channel">${options(["Stable", "Nightly"], state.releaseChannel)}</select>`) +
       setting("shield", "Install updates automatically", "You choose when to restart.",
         `<input type="checkbox" role="switch" aria-label="Install updates automatically" id="auto-update"${state.autoUpdate ? " checked" : ""}>`) +
-      setting("orbit", "Orbist", updated ? updateVersion : "v0.1.0",
-        '<button class="button" type="button" id="check-updates">Check for updates</button>');
+      setting("orbit", "Orbist", updated ? updateVersion : updateFailure || "v0.1.0",
+        '<button class="button" type="button" id="check-updates">Check for updates</button>') +
+      (updated ? setting("orbit", "Update history", updateVersion + " · " + state.releaseChannel,
+        '<a class="button" href="https://orbister.github.io/orbist/docs/whats-new/">Release notes</a>') : "");
   }
   function showUpdate() {
     $("update-banner").hidden = false;
+    if (updateFailure) {
+      $("update-status").textContent = updateFailure;
+      $("update-action").hidden = $("update-notes").hidden = true;
+      $("update-later").textContent = "Dismiss";
+      $("update-later").focus();
+      return;
+    }
+    $("update-notes").hidden = false;
     $("update-status").textContent = updated ? `Orbist ${updateVersion} installed` :
       updateReady ? `Orbist ${updateVersion} ready to restart` : `Orbist ${updateVersion} available`;
     $("update-action").textContent = updateReady ? "Restart now" : "Update now";
     $("update-action").hidden = updated;
-    $("update-later").textContent = updated ? "Done" : "Later";
+    $("update-later").textContent = updated ? "Dismiss" : "Later";
     $("update-notes").querySelector("summary").textContent = updated ? "What’s changed" : "What’s new";
     $("update-notes").open = updated;
     window.scrollTo(0, 0);
     (updated ? $("update-later") : $("update-action")).focus();
   }
+  function installUpdate() {
+    $("update-status").textContent = "Installing update…";
+    $("update-action").hidden = $("update-later").hidden = true;
+    setTimeout(() => {
+      if (updateScenario === "failed") updateFailure = "Update verification failed. Running Orbist v0.1.0.";
+      else if (updateScenario === "rollback") updateFailure = "Update failed its health check. Rolled back to Orbist v0.1.0.";
+      else updateReady = true;
+      $("update-later").hidden = false;
+      if (inSettings && settingsPage === "general") renderSettings();
+      showUpdate();
+    }, 500);
+  }
   $("update-action").onclick = () => {
     if (updateReady) {
       updated = true;
       if (inSettings && settingsPage === "general") renderSettings();
-    } else updateReady = true;
+    } else return installUpdate();
     showUpdate();
   };
   $("update-later").onclick = () => {
-    if (!updated) {
+    if (!updated && !updateFailure) {
       state.dismissedUpdate = updateVersion;
       save();
     }
@@ -973,15 +999,57 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     (inSettings ? $("settings-title") : $("tab-" + state.active)).focus();
   };
 
+  const computers = [
+    { name: "This computer", applied: 3, revision: 3, values: { Preset: "Balanced", Cap: 3 }, desired: {} },
+    { name: "studio-mac", applied: 4, revision: 4, values: { Preset: "Dedicated", Cap: 1 }, desired: {} },
+    { name: "Laptop", offline: true, applied: 2, revision: 2, values: { Preset: "Background", Cap: 1 }, desired: {} }
+  ];
+  let selectedComputer = 0;
+  function renderScope(id) {
+    const scoped = id === "intelligence" && computers.length >= 2;
+    $("device-picker").hidden = $("device-banner").hidden = !scoped;
+    if (!scoped) return;
+    const target = computers[selectedComputer];
+    $("device-target").innerHTML = computers.map((d,i) =>
+      `<option value="${i}" ${i === selectedComputer ? "selected" : ""}>● ${d.name}${d.offline ? " · Offline" : ""} · rev ${d.applied}/${d.revision}</option>`).join("");
+    $("device-target").onchange = event => { selectedComputer = Number(event.target.value); renderSettings(); };
+    const pending = target.applied !== target.revision ? ` · Pending rev ${target.revision} · applies when ${target.name} reconnects` : "";
+    $("device-banner").textContent = "Editing " + target.name + (target.offline ? " · Stale · last contact 15 min ago" : "") + pending;
+    for (const [key, first, second] of [["Preset", "Balanced", "Background"], ["Cap", 1, 2]]) {
+      const edit = document.createElement("button");
+      edit.className = "button";
+      const desired = target.desired[key];
+      const source = desired && !target.offline ? "Device" : key === "Preset" ? "Machine policy" : selectedComputer ? "Worker capacity" : "Preset";
+      const limit = key === "Cap" ? " · limit " + ({Dedicated: 4, Balanced: 3, Background: 2})[target.values.Preset] : "";
+      edit.textContent = key + ": " + target.values[key] + " · " + source + limit + (desired ? " · desired " + desired : "");
+      edit.onclick = () => {
+        target.desired[key] = (desired ?? target.values[key]) === second ? first : second;
+        target.revision++;
+        if (!target.offline) {
+          target.values[key] = target.desired[key];
+          if (key === "Preset" && !selectedComputer && !target.desired.Cap) target.values.Cap = target.values.Preset === "Balanced" ? 3 : 2;
+          target.applied = target.revision;
+        }
+        renderScope(id);
+      };
+      $("device-banner").append(" ", edit);
+    }
+  }
   function renderSettings() {
     const [group, id, title, , lede, sections] = settingsPages.find(page => page[1] === settingsPage);
     $("settings-pages").innerHTML = settingsPages.map(([name, key, label, glyph], index) =>
       (name !== settingsPages[index - 1]?.[0] ? `<p class="eyebrow">${name}</p>` : "") +
       `<button class="plain" type="button" data-settings-page="${key}"${key === settingsPage ? ' aria-current="location"' : ""}>${icon(glyph)}${label}</button>`).join("");
+    renderScope(id);
     $("settings-eyebrow").textContent = "Settings / " + group;
     $("settings-title").textContent = title;
     $("settings-lede").textContent = lede;
     $("devices-page").hidden = id !== "devices";
+    if (!$("device-picker").hidden && selectedComputer !== 0) {
+      const target = computers[selectedComputer];
+      $("settings-page").textContent = !target.offline ? "Codex · Sign in on " + target.name : "";
+      return;
+    }
     if (id === "models") {
       $("settings-page").replaceChildren(sections);
       $("route-mode").onchange = event => {
@@ -995,12 +1063,23 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     }
     const panel = (heading, rows) => `<section class="settings-section"><header class="section-head"><h2>${heading}</h2></header><div class="panel list">${rows}</div></section>`;
     const row = ([label, hint, value]) => `<div class="list-row"><span class="grow">${label}${hint ? `<br><span class="small quiet">${hint}</span>` : ""}</span><span class="mono quiet">${value}</span></div>`;
-    let html = (sections || []).map(([heading, rows]) => panel(heading, heading === "Updates" ? updateRows() : rows.map(row).join(""))).join("");
-    if (id === "general") html = panel("Dictation", `
+    const dictation = `
       <label class="list-row">Base URL <input value="https://api.openai.com/v1"></label>
       <label class="list-row">Model <input value="whisper-1"></label>
       <label class="list-row">API key <input type="password" id="speech-key" autocomplete="off" placeholder="Sample only"></label>
-      <div class="list-row"><button class="button" id="speech-check" type="button">Verify</button><span role="status" id="speech-status">Simulation only</span></div>`) + html;
+      <div class="list-row"><button class="button" id="speech-check" type="button">Verify</button><span role="status" id="speech-status">Simulation only</span></div>`;
+    const generalRow = ([label, hint, value]) => {
+      if (["login", "notify", "keep"].includes(value)) {
+        const checked = state[value] ?? (value !== "login");
+        value = `<input type="checkbox" role="switch" aria-label="${label}" data-choice="${value}"${checked ? " checked" : ""}>`;
+      } else if (value === "days") {
+        value = `<select class="select" data-choice="days" aria-label="${label}">${options(["1 day", "7 days", "30 days", "Forever"], state.days || "Forever")}</select>`;
+      } else if (["Purge", "Delete"].includes(value)) {
+        value = `<button class="button" data-clear="${label}">${value}</button>`;
+      }
+      return row([label, hint, value]);
+    };
+    let html = (sections || []).map(([heading, rows]) => panel(heading, heading === "Updates" ? updateRows() : heading === "Dictation" ? dictation : rows.map(id === "general" ? generalRow : row).join(""))).join("");
     if (id === "appearance") html += panel("Motion", `<label class="list-row"><input id="motion-control" type="checkbox"${state.motion ? " checked" : ""}><span class="grow">Reduce motion<br><span class="small quiet">Keep orbit state cues still</span></span></label>`);
     if (id === "keyboard") html = shortcuts.map(([group, rows]) => panel(group, rows.map(([name, keys]) => {
       const cap = keys.replace("⌘", keyPrefix).replace("⇧", "Shift+").replace("⌥", "Alt+");
@@ -1054,6 +1133,17 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       $("speech-status").textContent = "Verified (simulation)";
     };
     if (id === "general") {
+      document.querySelectorAll("[data-choice]").forEach(input => {
+        input.onchange = () => {
+          state[input.dataset.choice] = input.type === "checkbox" ? input.checked : input.value;
+          save();
+        };
+      });
+      document.querySelectorAll("[data-clear]").forEach(button => {
+        button.onclick = () => {
+          if (window.confirm(button.dataset.clear + "? Preview only.")) announce("Simulation only. Nothing removed.", true);
+        };
+      });
       for (const [id, action] of [["reset-app", "Reset"], ["remove-app", "Uninstall"]]) {
         $(id).onclick = () => {
           const extra = action === "Uninstall" ? ", app, launcher and icons" : "";
@@ -1065,8 +1155,9 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       $("check-updates").onclick = () => {
         if (updated) return announce(`Orbist ${updateVersion} is up to date.`, true);
         if (state.dismissedUpdate === updateVersion) return announce(`Orbist ${updateVersion} was dismissed.`, true);
-        if (state.autoUpdate) updateReady = true;
+        updateFailure = "";
         showUpdate();
+        if (state.autoUpdate && !updateReady) installUpdate();
       };
     }
   }
@@ -1377,7 +1468,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     modal("Switch first mate", `<div class="stack"><p class="muted small">Use <kbd>${keyPrefix}.</kbd> to return to the previous first mate. Keep the modifier held and press period again to continue through recent tabs.</p><div class="list">${state.recent.map(id => {
       const item = project(id);
       return `<button class="list-row" type="button" data-action="switch" data-id="${id}">${icon(id === "global" ? "pin" : "folder")}<span class="grow">${escape(item.name)}</span><span class="quiet small">${id === state.active ? "Current" : id === "global" ? "Pinned" : ""}</span></button>`;
-    }).join("")}</div></div>`, { label: "Recently used" });
+    }).join("")}<button class="list-row" data-action="add">Add another first mate</button><button class="list-row" data-action="manage-mates">Manage first mates</button></div></div>`, { label: "Recently used" });
   }
   function openAdd() {
     modal("Add a project", `<form id="project-form" class="stack">
@@ -2083,6 +2174,46 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     renderForecast();
     updateFooter();
   }
+  function renderHeavy(id) {
+    const item = deviceInfo(id);
+    state.heavy ||= {};
+    const heavy = state.heavy[id] ||= { load: "Idle", job: "", last: "", notice: "" };
+    const local = id === "studio";
+    const busy = heavy.load === "Busy";
+    const load = busy ? "96% CPU, 6144 MiB free" : "14% CPU, 6144 MiB free";
+    const block = document.createElement("section");
+    block.className = "stack";
+    block.id = "heavy";
+    block.setAttribute("aria-label", "Heavy jobs on " + item.name);
+    block.innerHTML = `<div class="row spread wrap"><h3>Heavy jobs on ${item.name}</h3><span class="badge ${busy ? "warn" : "ok"}">${busy ? "Busy" : "Idle"}</span></div>
+      <p class="small" id="heavy-gate">Heavy gate · ${busy ? "Busy: the machine is busy: 96% CPU over 90% (" + load + ")" : "Idle: " + load}</p>
+      ${heavy.job ? `<p class="small">Running · <span class="mono">${escape(heavy.job)}</span></p>` : ""}
+      ${heavy.last ? `<p class="small quiet">Last heavy job · ${heavy.last}</p>` : ""}
+      ${local ? `<div class="field"><label for="heavy-command">Heavy command</label><input id="heavy-command" value="cargo build --release" autocomplete="off"></div>
+        <div class="row wrap"><button class="button" id="heavy-run" type="button">Run heavy job</button>${heavy.job ? '<button class="button lava" id="heavy-stop" type="button">Stop heavy job</button>' : ""}
+          <label class="small quiet" for="heavy-load">Simulate load</label><select id="heavy-load">${options(["Idle", "Busy"], heavy.load)}</select></div>` :
+        '<p class="small quiet">Run heavy jobs from this computer. Remote callers cannot start or stop them.</p>'}
+      <p class="small ${busy && heavy.notice ? "ember" : "quiet"}" id="heavy-notice" role="status" tabindex="-1">${heavy.notice}</p>`;
+    $("device-detail").append(block);
+    if (!local) return;
+    $("heavy-load").onchange = event => { heavy.load = event.target.value; heavy.notice = ""; renderDeviceDetail(); $("heavy-load").focus(); };
+    $("heavy-run").onclick = () => {
+      const command = $("heavy-command").value.trim();
+      if (heavy.job) heavy.notice = "A heavy job is already running.";
+      else if (!command) heavy.notice = "Enter a command to run.";
+      else if (busy) heavy.notice = "Held · the machine is busy: 96% CPU over 90%. Try again when the load drops.";
+      else { heavy.job = command; heavy.notice = "Started"; }
+      renderDeviceDetail();
+      $("heavy-notice").focus();
+    };
+    if (heavy.job) $("heavy-stop").onclick = () => {
+      heavy.last = "Stopped " + heavy.job;
+      heavy.job = "";
+      heavy.notice = "Stopping";
+      renderDeviceDetail();
+      $("heavy-notice").focus();
+    };
+  }
   function previewRetirement(id) {
     const item = deviceInfo(id);
     const active = Object.entries(state.runs).filter(([, run]) => run.destination === id || (run.worker === id && (!run.done || run.pendingChild)));
@@ -2155,6 +2286,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       workerHint();
       $("retirement").onclick = () => previewRetirement(deviceId);
     }
+    if (!item.voteOnly) renderHeavy(deviceId);
     if ($("route")) $("route").onchange = event => {
       state.route = event.target.value;
       reconcilePreferences();
@@ -2305,6 +2437,9 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     "home-repair": button => reviewHome(button, 18), "home-rollback": button => reviewHome(button, 17),
     "home-cancel": () => openHealth(), "home-confirm": button => updateHome(Number(button.dataset.revision)),
     add: openAdd, board: openBoard, history: openHistory, settings: openSettings,
+    "manage-mates": () => { showSettings(returnFocus, "projects"); focusAfterClose($("settings-title")); },
+    "all-keys": () => { showSettings(returnFocus, "keyboard"); focusAfterClose($("settings-title")); },
+    "toggle-motion": () => { state.motion = !state.motion; applyMotion(); overlay.close(); },
     devices: () => { const opener = inSettings ? previousSettingsFocus : returnFocus; showSettings(opener); focusAfterClose($("settings-title")); },
     switch: button => goToMate(button.dataset.id),
     compose: () => {
@@ -2458,6 +2593,11 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   $("rail-history").addEventListener("click", openHistory);
   $("stage-history").addEventListener("click", openHistory);
   $("stage-action").addEventListener("click", () => state.active === "global" ? openBrief() : openContext());
+  $("open-motion").addEventListener("click", () => {
+    const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    modal("Motion controls", `<div class="stack"><p>System motion: ${reduced ? "reduced" : "full"}</p><p>Orbist motion: ${state.motion || reduced ? "reduced" : "full"}</p><button class="button" data-action="toggle-motion">${state.motion ? "Follow system motion" : "Always reduce motion"}</button></div>`);
+  });
+  $("open-keys").addEventListener("click", () => modal("Keyboard shortcuts", `<div class="stack"><p>Search <kbd>${keyPrefix}K</kbd> · Settings <kbd>${keyPrefix},</kbd> · Close <kbd>Esc</kbd></p><button class="button" data-action="all-keys">All keyboard shortcuts</button></div>`));
   $("add-project").addEventListener("click", openAdd);
   $("open-decision").addEventListener("click", openDecision);
   document.querySelector(".settings-nav").addEventListener("click", event => {

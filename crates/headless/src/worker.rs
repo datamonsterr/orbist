@@ -167,7 +167,7 @@ impl Worker {
             updates_tx,
             updates_rx,
             last_now_ms: 0,
-            max_concurrent: 1,
+            max_concurrent: orbist_protocol::control::DEFAULT_WORKER_SLOTS,
             handoff: crate::transfer::imported,
             transfer_reply: None,
             launch_time: wall_ms,
@@ -230,6 +230,23 @@ impl Worker {
             self.current_ms() / 1000,
         )
         .map_err(io::Error::other)
+    }
+
+    pub(crate) fn load_device_cap(&mut self, data: &Path) -> io::Result<()> {
+        orbist_trace::skip!("Worker advertises only the verified slot cap");
+        let settings =
+            orbist_engine::desktop::applied_device_settings(data).map_err(io::Error::other)?;
+        self.max_concurrent = match settings
+            .iter()
+            .find(|row| row.name == "device.Cap")
+            .map(|row| row.value.as_str())
+        {
+            Some("One") => 1,
+            Some("Two") => 2,
+            None => orbist_protocol::control::DEFAULT_WORKER_SLOTS,
+            Some(_) => return Err(io::Error::other("Invalid worker slot cap")),
+        };
+        Ok(())
     }
 
     pub(crate) fn poll(&mut self, device: &mut Device, now_ms: u64) -> io::Result<Poll> {

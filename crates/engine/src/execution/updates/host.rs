@@ -339,6 +339,26 @@ impl ReleaseHost {
         fs::rename(staged, &self.program)
     }
 
+    fn reinstate(&self, previous: &Path) -> bool {
+        orbist_trace::skip!("Rollback reports only its outcome without executable paths");
+        if !previous.symlink_metadata().is_ok_and(|meta| meta.is_file()) {
+            return false;
+        }
+        if !cfg!(windows) || !self.program.exists() {
+            return fs::rename(previous, &self.program).is_ok();
+        }
+        let failed = sibling(&self.program, ".failed");
+        if fs::rename(&self.program, &failed).is_err() {
+            return false;
+        }
+        if fs::rename(previous, &self.program).is_err() {
+            let _restored = fs::rename(failed, &self.program);
+            return false;
+        }
+        let _discarded = fs::remove_file(failed);
+        true
+    }
+
     fn healthy(&self, version: &str) -> Result<(), InstallError> {
         let output = Command::new(&self.program)
             .args(&self.probe)
@@ -408,13 +428,12 @@ impl UpdateHost for ReleaseHost {
         if self.key.is_none() || Self::packaged(&self.program) {
             return false;
         }
-        let _discarded = fs::remove_file(self.staged()).is_ok();
-        let previous = self.previous();
-        if previous.exists() {
-            fs::rename(previous, &self.program).is_ok()
-        } else {
-            self.program.exists()
+        let staged = self.staged();
+        if staged.exists() && self.program.is_file() {
+            return fs::remove_file(staged).is_ok();
         }
+        let _discarded = fs::remove_file(staged);
+        self.reinstate(&self.previous())
     }
 
     fn apply(&mut self, version: &str, step: InstallStep<'_>) -> Result<(), InstallError> {

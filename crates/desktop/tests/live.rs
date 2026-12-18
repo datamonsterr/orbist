@@ -2946,3 +2946,144 @@ fn move_secret_uses_the_masked_vault_form(cx: &mut TestAppContext) {
     assert_eq!(first.secrets().secrets[0].name, "DEPLOY_KEY");
     assert_eq!(asks(&first, NavigationTarget::Global), Vec::<String>::new());
 }
+
+#[gpui::test]
+fn live_toolbar_popovers_return_focus(cx: &mut TestAppContext) {
+    orbist_trace::skip!("Live keyboard and accessible label journey");
+    let folder = tempfile::tempdir().expect("temporary folder");
+    let first = home(folder.path());
+    let notes = project(folder.path(), &first, "notes");
+    let (shell, cx) = window(cx, &first);
+    press(cx, "enter");
+    cx.simulate_accessibility_activation();
+    assert_seen(
+        cx,
+        &[
+            "First mate switcher",
+            "Motion controls",
+            "Keyboard shortcuts",
+        ],
+    );
+    press(cx, "f6");
+    for label in [
+        "Manage first mates",
+        "Always reduce motion",
+        "All keyboard shortcuts",
+    ] {
+        let invoker = cx
+            .update(|window, cx| window.focused(cx))
+            .expect("focused button");
+        press(cx, "enter");
+        assert_seen(cx, &[label]);
+        let tree = cx
+            .update(|window, _| window.debug_a11y_tree_json())
+            .expect("screen reader tree");
+        let tree: serde_json::Value = serde_json::from_str(&tree).expect("accessibility data");
+        assert!(
+            tree["nodes"]
+                .as_object()
+                .expect("accessible nodes")
+                .values()
+                .any(|node| { node["aria"]["role"] == "Button" && node["aria"]["label"] == label })
+        );
+        assert!(!cx.update(|window, _| invoker.is_focused(window)));
+        press(cx, "escape");
+        assert!(!common::seen(cx, label));
+        assert!(cx.update(|window, _| invoker.is_focused(window)));
+        press(cx, "tab");
+    }
+    press(cx, "enter down enter");
+    assert_eq!(active(&shell, cx), notes);
+    press(cx, "f6 tab enter enter");
+    assert!(cx.update(|_, cx| cx.reduce_motion()));
+    assert!(first.appearance().reduced_motion);
+}
+
+#[gpui::test]
+fn live_toolbar_tray_tracks_the_service_pause_switch(cx: &mut TestAppContext) {
+    use orbist_desktop::tray::TrayAction;
+
+    orbist_trace::skip!("Exercise tray commands against an isolated service");
+    let folder = tempfile::tempdir().expect("temporary home");
+    let home = home(folder.path());
+    let (shell, cx) = window(cx, &home);
+    for (label, paused) in [("Pause all", true), ("Resume all", false)] {
+        let action = TrayAction::automation(home.all_paused());
+        assert_eq!(action.label(), label);
+        cx.update(|window, cx| {
+            shell.update(cx, |shell, cx| shell.tray(action, window, cx));
+        });
+        home.settle();
+        assert_eq!(home.all_paused(), paused);
+    }
+}
+
+#[gpui::test]
+fn general_shows_live_choices_and_restores_them_after_restart(cx: &mut TestAppContext) {
+    orbist_trace::skip!("Reduced-motion window journey in a temporary home");
+    let folder = tempfile::tempdir().expect("temporary home");
+    let state = folder.path().join("home");
+    fs::create_dir(&state).expect("home");
+    fs::write(state.join("managed-policy.json"), r#"{"agent/Bash":"Ask"}"#).expect("policy");
+    {
+        let first = home(folder.path());
+        let (shell, cx) = window(cx, &first);
+        press(cx, "enter");
+        cx.simulate_resize(gpui::size(gpui::px(1440.), gpui::px(3200.)));
+        cx.update(|_, cx| cx.set_reduce_motion(true));
+        common::show_settings(&shell, cx, SettingsTab::General);
+        assert_seen(
+            cx,
+            &[
+                "Everyday",
+                "Start at login, off",
+                "Notify me when my first mate needs me, on",
+                if cfg!(target_os = "macos") {
+                    "Show in dock: Orbist cannot hide its dock icon yet"
+                } else {
+                    "Show in dock: Mac only"
+                },
+                "Working files",
+                "Keep a closed task's working files, on",
+                "How long to keep working files, Forever",
+                "Claude Code policy",
+                "Orbist approves",
+                "managed-policy.json · 1",
+                "Dictation",
+                "Verify",
+                "Updates",
+                "Release channel: Stable",
+                "Check for updates",
+                "Start over",
+                "Purge task data: Purge",
+                "Delete all local data: Delete",
+                "Reset this computer: Reset Orbist…",
+                "Remove the app: Uninstall Orbist…",
+            ],
+        );
+        press(cx, "tab");
+        press(cx, "tab");
+        press(cx, "enter");
+        assert_seen(cx, &["Notify me when my first mate needs me, off"]);
+        assert!(!shell.read_with(cx, |shell, _| shell.notify_enabled()));
+        assert!(cx.update(|_, cx| cx.reduce_motion()));
+        click(cx, "How long to keep working files: 7 days");
+        assert_seen(cx, &["How long to keep working files, 7 days"]);
+        drop(shell);
+        cx.update(|window, _| window.remove_window());
+        cx.run_until_parked();
+    }
+    cx.run_until_parked();
+    let reopened = home(folder.path());
+    let (shell, cx) = window(cx, &reopened);
+    cx.simulate_resize(gpui::size(gpui::px(1440.), gpui::px(3200.)));
+    common::show_settings(&shell, cx, SettingsTab::General);
+    assert_seen(
+        cx,
+        &[
+            "Notify me when my first mate needs me, off",
+            "How long to keep working files, 7 days",
+        ],
+    );
+    assert!(!shell.read_with(cx, |shell, _| shell.notify_enabled()));
+}

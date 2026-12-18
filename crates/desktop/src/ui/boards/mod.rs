@@ -8,7 +8,7 @@ mod intelligence;
 #[cfg(any(debug_assertions, feature = "alpha"))]
 mod observe;
 mod panels;
-mod projects;
+pub(super) mod projects;
 mod runbooks;
 mod secrets;
 mod usage;
@@ -111,7 +111,8 @@ pub fn act(
     }
     let keyboard = matches!(
         &intent,
-        Intent::EditMcp(..)
+        Intent::NextLanguage
+            | Intent::EditMcp(..)
             | Intent::SaveMcp
             | Intent::RunMcp(..)
             | Intent::ConfirmMcp
@@ -137,6 +138,14 @@ pub fn act(
             | Intent::OpenSignInUrl(_)
             | Intent::CopySignIn(_)
             | Intent::System1(_)
+            | Intent::General(_)
+            | Intent::PromptPurge
+            | Intent::PromptReset
+            | Intent::PromptRemoval(_)
+            | Intent::ConfirmPurge
+            | Intent::ConfirmReset
+            | Intent::ConfirmRemoval(_)
+            | Intent::CancelDestructive
             | Intent::Update(_)
             | Intent::Fleet(_)
             | Intent::SavingsSource(_)
@@ -150,7 +159,12 @@ pub fn act(
                     | SettingsTab::MachineSetup(_)
             )
     ) || matches!(&intent, Intent::Menu(name) if name == tr!("Decision & extraction chain"));
-    button(label.clone(), label)
+    let id = if matches!(intent, Intent::NextLanguage) {
+        SharedString::from("language-change")
+    } else {
+        label.clone()
+    };
+    button(id, label)
         .when(keyboard, |button| {
             let action = intent.clone();
             button

@@ -116,7 +116,7 @@ fn follower(home: &str, peer: Option<String>, automatic: bool) -> Vec<String> {
 #[test]
 fn a_coordinator_process_rolls_a_release_onto_its_members() {
     let root = tempfile::tempdir().unwrap();
-    let release = publish(RELEASE, false, false);
+    let release = publish(RELEASE, false, false).expect("publish test feed");
     let [desk, spare, judge] = [free_address(), free_address(), free_address()];
     let standby = node(
         root.path(),
@@ -169,7 +169,7 @@ fn a_coordinator_process_rolls_a_release_onto_its_members() {
 #[test]
 fn a_two_machine_fleet_is_not_rolled_automatically() {
     let root = tempfile::tempdir().unwrap();
-    let release = publish(RELEASE, false, false);
+    let release = publish(RELEASE, false, false).expect("publish test feed");
     let [desk, spare] = [free_address(), free_address()];
     let standby = node(
         root.path(),
@@ -208,7 +208,7 @@ fn a_two_machine_fleet_is_not_rolled_automatically() {
 #[test]
 fn a_member_that_did_not_opt_in_refuses_the_rollout() {
     let root = tempfile::tempdir().unwrap();
-    let release = publish(RELEASE, false, false);
+    let release = publish(RELEASE, false, false).expect("publish test feed");
     let [desk, spare, judge] = [free_address(), free_address(), free_address()];
     let standby = node(
         root.path(),
@@ -254,9 +254,9 @@ fn a_member_that_did_not_opt_in_refuses_the_rollout() {
     assert!(!witness.updated());
 }
 
-fn crew(automatic: bool) -> (tempfile::TempDir, Published, Node, Node) {
-    let root = tempfile::tempdir().unwrap();
-    let release = publish(RELEASE, false, false);
+fn crew(automatic: bool) -> std::io::Result<(tempfile::TempDir, Published, Node, Node)> {
+    let root = tempfile::tempdir()?;
+    let release = publish(RELEASE, false, false)?;
     let [desk, bench] = [free_address(), free_address()];
     let home = node(
         root.path(),
@@ -283,12 +283,12 @@ fn crew(automatic: bool) -> (tempfile::TempDir, Published, Node, Node) {
         flags.extend(["--update-interval".to_owned(), "3600".to_owned()]);
     }
     let worker = node(root.path(), "worker", "box", &bench, &release, &flags);
-    (root, release, home, worker)
+    Ok((root, release, home, worker))
 }
 
 #[test]
 fn a_rollout_brings_an_opted_in_worker_to_the_coordinator_version() {
-    let (_root, _release, home, worker) = crew(true);
+    let (_root, _release, home, worker) = crew(true).expect("start crew");
     home.line_starting("restarted 0.2.0");
     home.line_starting("worker box matches 0.2.0");
     assert!(worker.updated());
@@ -296,7 +296,7 @@ fn a_rollout_brings_an_opted_in_worker_to_the_coordinator_version() {
 
 #[test]
 fn a_worker_that_did_not_opt_in_is_named_for_manual_upgrade() {
-    let (_root, _release, home, worker) = crew(false);
+    let (_root, _release, home, worker) = crew(false).expect("start crew");
     home.line_starting("restarted 0.2.0");
     assert_eq!(
         home.line_starting("worker box: "),

@@ -1388,16 +1388,44 @@ async fn session<C: Connection>(
     Ok(())
 }
 
+type WorkerLogin = (u64, std::sync::mpsc::Receiver<bool>);
+
 async fn follow_orders<T: Transport>(
-    transport: &T,
+    login: &mut Option<WorkerLogin>,
+    worker: Option<&mut Worker>,
     directory: &Path,
+    agents: &Agents,
+    transport: &T,
     device: &mut Device,
     updater: Option<&Updater>,
 ) {
     let Some(order) = device.take_control() else {
+        if let Some((id, result)) = login
+            && let Ok(success) = result.try_recv()
+        {
+            device.report_control(*id, (!success).then(|| "Sign-in failed".into()));
+            *login = None;
+        }
         return;
     };
     match order.action {
+        DeviceControl::Configure { values } => {
+            let revision = order.id & !orbist_protocol::control::CONFIG_BIT;
+            let result = orbist_engine::desktop::install_revision(directory, revision, &values)
+                .and_then(|()| {
+                    worker
+                        .ok_or("Worker unavailable")?
+                        .load_device_cap(directory)
+                        .map_err(|_| "Install failed".to_owned())
+                });
+            device.report_control(order.id, result.err().map(|_| "Install failed".into()));
+        }
+        DeviceControl::SignInCodex => {
+            match crate::account_sign_in::worker_login(directory, &agents.programs) {
+                Ok(result) => *login = Some((order.id, result)),
+                Err(_) => device.report_control(order.id, Some("Sign-in failed".into())),
+            }
+        }
         DeviceControl::Update { version } => {
             orbist_trace::event!("worker.control_update");
             let followed = updater.map_or_else(
@@ -1552,13 +1580,15 @@ async fn work<T: Transport>(
     let root = directory.join("worker");
     let mut worker = if device.role().runs_work() {
         let node = transport.local_identity().node_key.clone();
-        let worker = Worker::open(&root, &agents.programs, &node)?;
+        let mut worker = Worker::open(&root, &agents.programs, &node)?;
+        worker.load_device_cap(directory)?;
         transfer::cleanup(&root)?;
         Some(worker)
     } else {
         None
     };
     let mut enrolled = false;
+    let mut login = None;
     let mut health = WorkerHealth::new();
     loop {
         health.poll(&mut device).await;
@@ -1591,7 +1621,16 @@ async fn work<T: Transport>(
                 if once {
                     return Ok(());
                 }
-                follow_orders(transport, directory, &mut device, agents.updater.as_deref()).await;
+                follow_orders(
+                    &mut login,
+                    worker.as_mut(),
+                    directory,
+                    agents,
+                    transport,
+                    &mut device,
+                    agents.updater.as_deref(),
+                )
+                .await;
             }
             Err(error) => {
                 connection(match error {

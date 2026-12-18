@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Desktop updates</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+.updates{box-sizing:border-box;width:1120px;min-height:700px;padding:54px;background:#05070d;color:#e9edff;font:15px/1.5 "Space Grotesk",system-ui,sans-serif}
+.updates section{display:flex;align-items:center;gap:16px;padding:18px 24px;background:#0f1424;border:1px solid #293550;border-radius:14px;margin:18px 0}
+.updates div{flex:1;color:#aebbd6}
+.updates strong{display:block;color:#79e5fa;font-weight:600}
+.updates .warning strong{color:#ffc389}
+.updates span{border:1px solid #485675;border-radius:10px;padding:6px 14px}
+.updates a{color:#79e5fa}
+</style>
+</helmet>
+<main class="updates">
+<h1>Desktop updates</h1>
+<section><div><strong>Orbist v0.2.0 available</strong>Choose Stable or Nightly in Settings</div><span>What’s new</span><span>Update now</span><span>Later</span></section>
+<section><div><strong>Orbist v0.2.0 available</strong>Installing update…</div><span>What’s new</span></section>
+<section class="warning"><div><strong>Update verification failed. Running Orbist v0.1.0.</strong></div><span>Dismiss</span></section>
+<section class="warning"><div><strong>Update failed its health check. Rolled back to Orbist v0.1.0.</strong></div><span>Dismiss</span></section>
+<section><div><strong>What’s changed · Orbist v0.2.0 · Stable · 2 changes</strong>Choose Stable or Nightly in Settings</div><span>Release notes</span><span>Dismiss</span></section>
+<section><div><strong>Update history</strong>Orbist v0.2.0 · Stable · 2 changes</div><span>Release notes</span></section>
+</main>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1120,"height":700}}'>
+class Component extends DCLogic {}
+</script>
+</body>
+</html>

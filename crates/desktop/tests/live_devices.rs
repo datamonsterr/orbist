@@ -289,6 +289,62 @@ fn isolated_standby(folder: &tempfile::TempDir) -> (Link, Link) {
 }
 
 #[gpui::test]
+fn live_devices_worker_rollout(cx: &mut TestAppContext) {
+    orbist_trace::skip!("Exercises coordinator rollout orders over in-memory transport");
+    let folder = tempfile::tempdir().expect("temporary home");
+    let served = Served::new(folder.path(), Programs::none());
+    let (home, remote, mut studio, _) = enroll(&served);
+    let (home, remote, mut studio) = served.seed(move |coordinator| {
+        coordinator
+            .require_worker_version("2.0.0")
+            .expect("require worker version");
+        run_exchange(
+            coordinator,
+            &home,
+            &mut studio,
+            &remote,
+            Timestamp(now_ms()),
+        );
+        (home, remote, studio)
+    });
+    let (shell, cx) = window(cx, &served);
+    press(cx, "enter");
+    show_settings(&shell, cx, SettingsTab::Devices);
+    assert!(seen(
+        cx,
+        "Waiting for workers · studio needs to confirm 2.0.0"
+    ));
+    served.seed(move |coordinator| {
+        let order = studio.take_control().expect("worker update order");
+        studio.report_control(order.id, Some("private failure detail".into()));
+        run_exchange(
+            coordinator,
+            &home,
+            &mut studio,
+            &remote,
+            Timestamp(now_ms()),
+        );
+    });
+    served.settle();
+    cx.run_until_parked();
+    let board = served.devices();
+    let worker = board
+        .devices
+        .iter()
+        .find(|d| d.name == "studio")
+        .expect("studio row");
+    assert_eq!(worker.status, "Version mismatch");
+    assert!(seen(
+        cx,
+        "Version mismatch on studio. Update to 2.0.0 manually to resume work."
+    ));
+    assert!(!seen(
+        cx,
+        "Waiting for workers · studio needs to confirm 2.0.0"
+    ));
+}
+
+#[gpui::test]
 fn live_devices_rows_and_control_actions_over_a_two_computer_fleet(cx: &mut TestAppContext) {
     let folder = tempfile::tempdir().expect("a temporary folder");
     let served = Served::new(folder.path(), Programs::none());
@@ -312,6 +368,11 @@ fn live_devices_rows_and_control_actions_over_a_two_computer_fleet(cx: &mut Test
         .expect("studio row");
     assert_eq!(studio_row.status, "Updating 0%");
     assert_eq!(studio_row.progress, Some(0));
+    let waiting = format!(
+        "Waiting for workers · studio needs to confirm {}",
+        env!("CARGO_PKG_VERSION")
+    );
+    assert!(seen(cx, &waiting));
 
     let (home_transport, studio_transport, mut studio) = served.seed(move |coordinator| {
         let mut studio = studio;
@@ -348,6 +409,9 @@ fn live_devices_rows_and_control_actions_over_a_two_computer_fleet(cx: &mut Test
         studio_row.status
     );
     assert_eq!(studio_row.progress, None);
+    served.settle();
+    cx.run_until_parked();
+    assert!(!seen(cx, &waiting));
 
     click(cx, "studio: More");
     click(cx, "studio: Restart Orbist");
@@ -483,6 +547,88 @@ fn live_standby_shows_blocked_election_and_goes_quiet_after_failover(cx: &mut Te
         after.standby.remedy
     );
     assert!(!seen(cx, "Election: blocked: only one vote is reachable"));
+}
+
+#[gpui::test]
+fn picker_edits_only_the_selected_worker(cx: &mut TestAppContext) {
+    use orbist_protocol::control::{CONFIG_BIT, SettingKey, SettingValue};
+    orbist_trace::skip!("Exercise scoped settings through the desktop");
+    let folder = tempfile::tempdir().unwrap();
+    let served = Served::new(folder.path(), Programs::none());
+    let (shell, cx) = window(cx, &served);
+    press(cx, "enter");
+    show_settings(&shell, cx, SettingsTab::Intelligence);
+    assert!(!seen(cx, "Device"));
+    let (home, peer, mut studio, _) = enroll(&served);
+    show_settings(&shell, cx, SettingsTab::Intelligence);
+    click(cx, "Device");
+    click(cx, "Device: studio");
+    assert_seen(cx, &["Editing studio", "Sign in on studio"]);
+    let initial = [
+        "Preset: Balanced",
+        "Preset: Background",
+        "Preset: Dedicated",
+    ]
+    .into_iter()
+    .find(|label| seen(cx, label))
+    .expect("applied worker preset");
+    let expected = if initial == "Preset: Background" {
+        SettingValue::Balanced
+    } else {
+        SettingValue::Background
+    };
+    click(cx, initial);
+    served.settle();
+    assert_seen(cx, &[initial]);
+    let worker = folder.path().join("studio");
+    std::fs::create_dir(&worker).unwrap();
+    served.seed(move |coordinator| {
+        let node = peer.local_identity().node_key.clone();
+        run_exchange(coordinator, &home, &mut studio, &peer, Timestamp(now_ms()));
+        let order = studio.take_control().unwrap();
+        let values = match order.action {
+            DeviceControl::Configure { values } => Some(values),
+            _ => None,
+        }
+        .expect("expected settings");
+        orbist_engine::desktop::install_revision(&worker, order.id & !CONFIG_BIT, &values).unwrap();
+        let installed = orbist_engine::desktop::applied_device_settings(&worker).unwrap();
+        assert_eq!(installed[0].value, format!("{expected:?}"));
+        studio.report_control(order.id, None);
+        run_exchange(coordinator, &home, &mut studio, &peer, Timestamp(now_ms()));
+        let read = coordinator.device_settings(&node).unwrap();
+        assert_eq!(read.applied, 1);
+        assert_eq!(read.installed[&SettingKey::Preset], expected);
+        assert_eq!(
+            coordinator
+                .device_settings(&coordinator.identity().node_key)
+                .unwrap()
+                .desired,
+            0
+        );
+    });
+    for tab in [
+        SettingsTab::Panels,
+        SettingsTab::Integrations,
+        SettingsTab::Projects,
+        SettingsTab::Secrets,
+        SettingsTab::Observe,
+        SettingsTab::Models,
+        SettingsTab::Routing,
+        SettingsTab::Limits,
+        SettingsTab::Devices,
+        SettingsTab::General,
+        SettingsTab::Keyboard,
+        SettingsTab::Appearance,
+    ] {
+        show_settings(&shell, cx, tab);
+        assert!(!seen(cx, "Device"));
+    }
+    show_settings(&shell, cx, SettingsTab::Intelligence);
+    assert_seen(cx, &["Editing studio"]);
+    click(cx, "Device");
+    click(cx, "Device: studio");
+    assert_seen(cx, &[&format!("Preset: {expected:?}")]);
 }
 
 #[gpui::test]

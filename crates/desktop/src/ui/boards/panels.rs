@@ -34,7 +34,10 @@ impl Render for Dragged {
 }
 
 fn glyph(name: &str) -> &'static str {
+    orbist_trace::skip!("Static panel icon mapping");
     match name {
+        "Batches" => "batch",
+        "Automation" => "automation",
         "Activity" => "activity",
         "Tasks" => "board",
         "Knowledge" => "knowledge",
@@ -150,7 +153,17 @@ fn grip() -> gpui::Div {
         }))
 }
 
+fn display_name(panel: &PanelEntry) -> &str {
+    orbist_trace::skip!("Translate built-in panel names without changing stored identifiers");
+    match panel.name.as_str() {
+        "Batches" => tr!("Batches"),
+        "Automation" => tr!("Automation"),
+        name => name,
+    }
+}
+
 fn pill(panel: &PanelEntry, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Read-only rendering of one panel choice");
     let state = panel.visibility;
     let (text, edge, cue, tint) = match state {
         Visibility::Shown => (theme::text(), theme::accent(), Cue::Solid, theme::accent()),
@@ -168,7 +181,7 @@ fn pill(panel: &PanelEntry, cx: &mut Context<Shell>) -> AnyElement {
         ),
     };
     act(
-        format!("{}: {}", panel.name, state.name()),
+        format!("{}: {}", display_name(panel), state.name()),
         Intent::CyclePanel(panel.name.clone()),
         cx,
     )
@@ -187,7 +200,8 @@ fn pill(panel: &PanelEntry, cx: &mut Context<Shell>) -> AnyElement {
 }
 
 fn panel_row(panel: &PanelEntry, cx: &mut Context<Shell>) -> AnyElement {
-    let name = panel.name.clone();
+    orbist_trace::skip!("Render panel controls using stable stored identifiers");
+    let name = display_name(panel).to_owned();
     let side = if panel.right {
         tr!("right rail")
     } else {
@@ -209,7 +223,7 @@ fn panel_row(panel: &PanelEntry, cx: &mut Context<Shell>) -> AnyElement {
         .size(px(16.0))
         .cursor_grab()
         .child(grip())
-        .on_drag(name.clone(), |name, _, _, cx| {
+        .on_drag(panel.name.clone(), |name, _, _, cx| {
             cx.new(|_| Dragged(name.clone()))
         });
     row(format!("{name}: {side}, {}", panel.visibility.name()))
@@ -217,7 +231,7 @@ fn panel_row(panel: &PanelEntry, cx: &mut Context<Shell>) -> AnyElement {
         .gap(px(10.0))
         .px(px(12.0))
         .child(handle)
-        .child(icon(glyph(&name), 15.0, theme::muted()))
+        .child(icon(glyph(&panel.name), 15.0, theme::muted()))
         .child(
             div()
                 .flex_1()
@@ -244,7 +258,7 @@ fn panel_row(panel: &PanelEntry, cx: &mut Context<Shell>) -> AnyElement {
         .child(
             act(
                 tr!("{name}: Remove", name = name),
-                Intent::RemovePanel(name),
+                Intent::RemovePanel(panel.name.clone()),
                 cx,
             )
             .flex_none()

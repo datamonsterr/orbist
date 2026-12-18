@@ -24,11 +24,11 @@ use crate::model::{
     Crewmate, Event, Failure, FirstMate, Notice, PodSize, Provider, Quota, Resume, ServiceNotice,
     Speaker, StoreRecovery, StoreRecoveryKind, Turn, Unsent, Workspace,
 };
-use crate::settings::SettingsSection;
 use crate::sources::SettingsSources;
 
 mod cards;
 mod diagnostics;
+mod general;
 mod link;
 mod outbox;
 mod prefs;
@@ -130,6 +130,8 @@ pub struct Home {
     key: OnceCell<Option<String>>,
     coordinator: RefCell<Coordinator>,
     desktop: Store,
+    login_entry: Option<PathBuf>,
+    installed_desktop: bool,
     prefs: RefCell<Prefs>,
     computer: String,
     upgrade: RefCell<Option<CardView>>,
@@ -147,8 +149,13 @@ impl Home {
     }
 
     pub fn open(folder: &Path) -> anyhow::Result<Rc<Self>> {
+        orbist_trace::skip!("Marks the installed desktop; the link traces the connection");
         let data = folder.to_owned();
-        Self::supervised(folder, Box::new(move || service::find_or_start(&data)))
+        let mut home = Self::supervised(folder, Box::new(move || service::find_or_start(&data)))?;
+        let desktop = Rc::get_mut(&mut home).context("shared desktop during startup")?;
+        desktop.installed_desktop = true;
+        desktop.login_entry = general::login_entry();
+        Ok(home)
     }
 
     pub fn connect(folder: &Path, served: &Path) -> anyhow::Result<Rc<Self>> {
@@ -174,7 +181,7 @@ impl Home {
         orbist_trace::skip!("Initializes the local vault matcher before connecting");
         orbist_engine::execution::DeviceVault::new(folder).protect_output()?;
         let desktop = Store::open(&folder.join("desktop.redb"))?;
-        let prefs: Prefs = desktop
+        let mut prefs: Prefs = desktop
             .records(Scope::Engine)?
             .into_iter()
             .find(|record| record.key == PREFS)
@@ -182,6 +189,7 @@ impl Home {
             .transpose()
             .context("the saved desktop settings are unreadable")?
             .unwrap_or_default();
+        prefs.upgrade_panels();
         let link = Link::new(start, folder.join("outbox.json"))?;
         let coordinator = restore(&link)?;
         let diagnostics = diagnostics::State::new(prefs.reporting, folder);
@@ -191,6 +199,8 @@ impl Home {
             key: OnceCell::new(),
             coordinator: RefCell::new(coordinator),
             desktop,
+            installed_desktop: false,
+            login_entry: crate::autostart::entry(crate::autostart::current(), folder, None),
             prefs: RefCell::new(prefs),
             computer: "This computer".to_owned(),
             upgrade: RefCell::default(),
@@ -1093,10 +1103,6 @@ impl Workspace for LiveWorkspace {
 
     fn needs_first_run(&self) -> bool {
         !self.home.prefs.borrow().first_run_done
-    }
-
-    fn general_settings(&self) -> &[SettingsSection] {
-        &[]
     }
 
     fn sources(&self) -> &dyn SettingsSources {

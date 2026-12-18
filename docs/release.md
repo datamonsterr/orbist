@@ -147,6 +147,12 @@ Paired workers follow the coordinator. A coordinator with `--update-automatic` o
 
 After healthy restart, compare the previous successful version with the installed version. Show one accessible, dismissible What's changed card per profile and version. Include version, channel, ordered highlight titles and bodies, docs links and a full What's New action. Fall back to a summary when highlights are empty. Persist seen state across restarts, keep history in Settings and suppress the card on fresh installation, failure or rollback.
 
+### Desktop update journeys
+
+The [Unix desktop journey](../crates/desktop/src/updates/journey.rs) uses loopback HTTP, throwaway minisign keys, temporary executables and a temporary journal. It covers the restart offer, rejection of a forged archive signature, restoration after a failed health probe, admission and persisted dismissal. The [Devices tests](../crates/desktop/tests/live_devices.rs) exercise waiting and mismatched workers. Compare the [update board](../design/gpui-redesign/canvas/Stg-Updates.dc.html) with the [preview](../design/gpui-redesign/orbist.html) under Settings → General. Append `?update=failed` or `?update=rollback` to preview recovery.
+
+On disposable Windows, macOS and Linux hosts, verify the running process can replace and relaunch itself, including interruption between staging and restart. Force a failed probe and check the previous version resumes work without another automatic attempt. Verify package ownership and missing-key cases with automatic installation enabled. With reduced motion and Narrator, VoiceOver or Orca, tab through channel, automatic installation, check, notes, install, Later, restart and dismissal. Confirm screen readers announce the outcome, version and highlights, focus returns after dismissal, and only Settings history remains after relaunch. Verify each documentation link and the full notes.
+
 ## Milestone tracker
 
 - [x] M1 · Foundation tooling and site build. Ledger, CLI tests, source release, installer scripts, Pages workflow, mobile readiness checks and in-repository Astro/Starlight build.
@@ -154,4 +160,4 @@ After healthy restart, compare the previous successful version with the installe
 - [x] M1 · Deploy the site from `main` and verify live navigation and installer URLs. First nightly [v0.1.0-nightly.20261217.3](https://github.com/orbister/orbist/releases/tag/v0.1.0-nightly.20261217.3) published with verified checksums, signatures and nightly feed.
 - [ ] M2 · Add GPUI desktop and headless crates, signed archives and clean-machine install tests on every target, including checksum failure and WSL.
 - [ ] M3 · Supply native projects, metadata and credentials. Verify TestFlight and Internal, Closed and production releases, then publish and scan QR links.
-- [ ] M4 · Implement the updater and card. Test opt-in, channel switches, tampering, busy crew, interrupted migration, rollback, offline fleet convergence and notification deduplication.
+- [ ] M4 · Complete the native desktop update journeys above, busy crew drain, interrupted migration and offline fleet convergence on real hosts.

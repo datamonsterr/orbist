@@ -183,7 +183,7 @@ In the device detail show the active coordinator, standby readiness, last confir
 
 ## Stage views and functions
 
-On first launch offer GitHub and Google for an Orbist account. Explain encrypted sync and workspace recovery before the choice. Give **Skip and work locally** equal keyboard access. Skip goes straight to the fresh workspace without a reminder. Cancellation or failure keeps Skip available. Sign-in can be revisited in Devices and leaves Local selected until a cloud is chosen. Agent logins stay separate. Show both read-only `config migrate` commands on [Stg-FirstRun](canvas/Stg-FirstRun.dc.html) with Copy Git preview and Copy local preview. Warn about secrets and private instructions before copying. Never scan or import a home on first run.
+On first launch offer GitHub and Google for an Orbist account. Explain encrypted sync and workspace recovery before the choice. Give **Skip and work locally** equal keyboard access. Skip goes straight to the fresh workspace without a reminder. Cancellation or failure keeps Skip available. An issuer without a usable client shows disabled with the reason and a Setup steps link. An unconnected hosted provider names the missing files in `personal-cloud/<name>/` and asks for a restart, or shows a problem with Setup steps on error. Managed stays available when signed out. Sign-in can be revisited in Devices and leaves Local selected until a cloud is chosen. Agent logins stay separate. Show both read-only `config migrate` commands on [Stg-FirstRun](canvas/Stg-FirstRun.dc.html) with Copy Git preview and Copy local preview. Warn about secrets and private instructions before copying. Never scan or import a home on first run.
 
 | View | What the redesign decides |
 | --- | --- |

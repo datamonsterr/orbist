@@ -27,6 +27,12 @@
 
 - **Move projects from every workspace** — Moving your home to another computer now includes projects from every workspace, not only the open one.
 
+### Cloud
+
+#### Features
+
+- **See why sign-in or a cloud provider is unavailable** — Disabled GitHub and Google sign-in and unconnected providers now state the reason and link to Setup steps. Skip always works.
+
 ### Installation
 
 #### Improvements

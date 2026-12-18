@@ -23,7 +23,8 @@ fn value(name: &str, value: &str) -> AnyElement {
 }
 
 fn leading(glyph: &str) -> AnyElement {
-    icon(glyph, 16.0, theme::quiet())
+    orbist_trace::skip!("Builds a row icon element");
+    crate::ui::common::glyph(glyph, 16.0, theme::quiet())
 }
 
 fn line(glyph: &str, name: &str, hint: &str, controls: Vec<AnyElement>) -> AnyElement {
@@ -401,7 +402,7 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
     let music = music(&now, cx);
     let sounds = divided([
         line("mic", tr!("Voice model"), "", model),
-        flag("mic", tr!("Mute"), voice.muted, Flag::Mute, cx),
+        flag("vol", tr!("Mute"), voice.muted, Flag::Mute, cx),
         flag("music", tr!("Music"), voice.music, Flag::Music, cx),
         flag(
             "bell",

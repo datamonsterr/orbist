@@ -346,8 +346,9 @@ fn spoken_detail(
     value: &str,
     extra: Vec<AnyElement>,
 ) -> AnyElement {
+    orbist_trace::skip!("Builds a project detail row from values already on screen");
     row(format!("{spoken}: {value}"))
-        .child(icon(glyph, 15.0, theme::quiet()))
+        .child(crate::ui::common::glyph(glyph, 15.0, theme::quiet()))
         .child(
             div()
                 .flex_1()
@@ -356,6 +357,21 @@ fn spoken_detail(
         )
         .child(mono(value.to_owned(), 12.0).text_color(theme::muted()))
         .children(extra)
+        .into_any_element()
+}
+
+fn listed(name: &str, value: &str) -> AnyElement {
+    orbist_trace::skip!("Builds one recalled entry row from text already on screen");
+    row(format!("{name}: {value}"))
+        .child(icon("doc", 15.0, theme::quiet()))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_size(size_of(14.0))
+                .child(name.to_owned()),
+        )
+        .child(mono(value.to_owned(), 12.0).text_color(theme::muted()))
         .into_any_element()
 }
 
@@ -478,7 +494,7 @@ fn details(
             Vec::new(),
         ));
         rows.push(detail(
-            "branch",
+            "pin",
             tr!("Default branch"),
             &settings.default_branch,
             Vec::new(),
@@ -842,7 +858,7 @@ fn crew(
             )
             .into_any_element(),
         detail(
-            "doc",
+            "list",
             tr!("Specification"),
             &settings.spec,
             vec![
@@ -1059,7 +1075,7 @@ pub fn page(
         let recalled_rows: Vec<AnyElement> = mate
             .recalled
             .iter()
-            .map(|entry| detail("doc", tr!("Recalled"), entry, Vec::new()))
+            .map(|entry| listed(tr!("Recalled"), entry))
             .collect();
         body.push(section(tr!("Recalled context"), divided(recalled_rows)));
     }

@@ -991,7 +991,7 @@ fn append_switches(
     };
     for (glyph, name, hint, on, applied, change) in [
         (
-            "cpu",
+            "power",
             tr!("Enable System 1"),
             tr!("Requires a configured provider API key"),
             config.enabled,
@@ -1256,6 +1256,7 @@ fn routing(board: &ModelBoard, cx: &mut Context<Shell>) -> AnyElement {
 }
 
 fn table(board: &ModelBoard, state: &PageState, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Builds the model table from current state and changes nothing");
     let header = div()
         .flex()
         .px(px(16.0))
@@ -1294,7 +1295,6 @@ fn table(board: &ModelBoard, state: &PageState, cx: &mut Context<Shell>) -> AnyE
         );
         rows.push(
             row(tr!("Task {a0}", a0 = task.kind))
-                .flex_nowrap()
                 .gap(px(0.0))
                 .child(
                     div()
@@ -1303,10 +1303,10 @@ fn table(board: &ModelBoard, state: &PageState, cx: &mut Context<Shell>) -> AnyE
                         .items_center()
                         .gap(px(10.0))
                         .text_size(size_of(14.0))
-                        .child(icon(glyph, 14.0, theme::quiet()))
+                        .child(crate::ui::common::glyph(glyph, 14.0, theme::quiet()))
                         .child(task.kind.clone()),
                 )
-                .child(div().flex_1().flex().child(model))
+                .child(div().flex_1().min_w_0().flex().child(model))
                 .child(div().w(px(150.0)).flex().child(reasoning))
                 .into_any_element(),
         );

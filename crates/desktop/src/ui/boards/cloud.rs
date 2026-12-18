@@ -1337,13 +1337,14 @@ fn tight(line: gpui::Stateful<gpui::Div>) -> gpui::Stateful<gpui::Div> {
 }
 
 fn glyph_row(glyph: &str, title: &str, sub: String, value: String) -> AnyElement {
+    orbist_trace::skip!("Builds a device health row from values already read");
     let spoken = [title, sub.as_str(), value.as_str()]
         .into_iter()
         .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()
         .join(" · ");
     tight(row(spoken))
-        .child(icon(glyph, 18.0, theme::muted()))
+        .child(crate::ui::common::glyph(glyph, 18.0, theme::muted()))
         .child(titled(title.to_owned(), sub).gap(px(0.0)))
         .children((!value.is_empty()).then(|| mono(value, 12.0).text_color(theme::muted())))
         .into_any_element()
@@ -1488,7 +1489,7 @@ fn session_row(
         },
     );
     tight(row(title))
-        .child(icon(glyph, 18.0, theme::muted()))
+        .child(crate::ui::common::glyph(glyph, 18.0, theme::muted()))
         .child(titled(title, sub).gap(px(0.0)))
         .child(neutral(
             tr!("Open session"),
@@ -1878,8 +1879,9 @@ fn metrics(reading: &HealthView, sample: Option<&Sample>) -> Vec<AnyElement> {
     rows
 }
 fn choice_row(glyph: &str, title: &str, note: String, value: String) -> AnyElement {
+    orbist_trace::skip!("Builds a setup choice row from values already read");
     tight(row(format!("{title} · {value}")))
-        .child(icon(glyph, 18.0, theme::muted()))
+        .child(crate::ui::common::glyph(glyph, 18.0, theme::muted()))
         .child(titled(title.to_owned(), note).gap(px(0.0)))
         .child(
             div()

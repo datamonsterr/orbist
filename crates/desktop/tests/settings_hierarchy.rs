@@ -1,8 +1,8 @@
 mod common;
 
 use common::{
-    MINIMUM_WINDOW, assert_contained, assert_seen, center_of, click, escaping, laid_out,
-    open_settings, overlay, press, repeated_glyphs, seen,
+    MINIMUM_WINDOW, assert_seen, center_of, click, escaping, laid_out, open_settings, overlay,
+    press, repeated_glyphs, seen,
 };
 use gpui::{Bounds, Modifiers, MouseButton, TestAppContext, point, px, size};
 use orbist_desktop::fixture::FixtureWorkspace;
@@ -249,6 +249,18 @@ fn a_phone_row_opens_its_own_detail_page(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn escape_leaves_a_computer_page_after_a_control_was_used(cx: &mut TestAppContext) {
+    let (shell, cx) = open_settings(cx, FixtureWorkspace::sample(), SettingsTab::Devices);
+    click(cx, "studio-mac: Health and history");
+    click(cx, "Drain");
+    press(cx, "escape");
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.settings_tab()),
+        SettingsTab::Devices
+    );
+}
+
+#[gpui::test]
 fn add_a_phone_opens_a_dialog_that_closes_by_button_and_escape(cx: &mut TestAppContext) {
     let (shell, cx) = open_settings(cx, FixtureWorkspace::sample(), SettingsTab::Devices);
     let focused = |cx: &mut gpui::VisualTestContext| {
@@ -307,13 +319,10 @@ fn first_mates_keep_their_actions_when_the_board_has_them(cx: &mut TestAppContex
 }
 
 #[gpui::test]
-fn intelligence_cards_give_every_setting_its_own_icon(cx: &mut TestAppContext) {
+fn every_settings_card_gives_every_setting_its_own_icon(cx: &mut TestAppContext) {
     let (shell, cx) = open_settings(cx, FixtureWorkspace::sample(), SettingsTab::Limits);
-    for tab in [
-        SettingsTab::Models,
-        SettingsTab::Routing,
-        SettingsTab::Limits,
-    ] {
+    let mut problems = Vec::new();
+    for tab in every_tab() {
         common::show_settings(&shell, cx, tab);
         let items = laid_out(cx);
         let glyphs = items
@@ -323,20 +332,30 @@ fn intelligence_cards_give_every_setting_its_own_icon(cx: &mut TestAppContext) {
         if tab == SettingsTab::Limits {
             assert!(glyphs >= 13, "{tab:?}: {glyphs} row icons");
         }
-        assert_eq!(repeated_glyphs(&items), Vec::<String>::new(), "{tab:?}");
+        problems.extend(
+            repeated_glyphs(&items)
+                .into_iter()
+                .map(|repeat| format!("{tab:?}: {repeat}")),
+        );
     }
+    assert!(problems.is_empty(), "{problems:#?}");
 }
 
 #[gpui::test]
 fn long_content_stays_inside_its_card_and_the_column(cx: &mut TestAppContext) {
     let (shell, cx) = open_settings(cx, FixtureWorkspace::crowded(), SettingsTab::General);
+    let mut problems = Vec::new();
     for tab in every_tab() {
         common::show_settings(&shell, cx, tab);
         for (width, height) in [(1440.0, 900.0), MINIMUM_WINDOW] {
             cx.simulate_resize(size(px(width), px(height)));
-            assert_contained(cx, &format!("{tab:?} at {width}x{height}"));
+            problems.extend(common::containment_problems(
+                cx,
+                &format!("{tab:?} at {width}x{height}"),
+            ));
         }
     }
+    assert!(problems.is_empty(), "{problems:#?}");
 }
 
 #[test]

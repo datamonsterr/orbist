@@ -2517,7 +2517,12 @@ impl Shell {
             .iter()
             .any(|context| context.contains(ROOT))
         {
-            return;
+            let lost = self.session.overlay() == Some(&Overlay::Settings)
+                && !self.root_focus.contains_focused(window, cx);
+            if !lost {
+                return;
+            }
+            self.root_focus.focus(window, cx);
         }
         let stroke = spelled(&event.keystroke);
         if let Some(command) = self.recording {

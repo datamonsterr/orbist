@@ -198,23 +198,22 @@ pub fn escaping(
     problems
 }
 
-#[track_caller]
-pub fn assert_contained(cx: &mut VisualTestContext, what: &str) {
+pub fn containment_problems(cx: &mut VisualTestContext, what: &str) -> Vec<String> {
     let items = laid_out(cx);
     let column = items
         .iter()
         .find(|(label, _)| label == "settings-column")
         .map(|(_, bounds)| *bounds);
     let Some(column) = column else {
-        panic!("{what}: the settings column was not drawn");
+        return vec![format!("{what}: the settings column was not drawn")];
     };
-    assert!(
-        items.len() > 10,
-        "{what}: only {} elements measured",
-        items.len()
-    );
-    let problems = escaping(&items, column);
-    assert!(problems.is_empty(), "{what}: {problems:#?}");
+    if items.len() <= 10 {
+        return vec![format!("{what}: only {} elements measured", items.len())];
+    }
+    escaping(&items, column)
+        .into_iter()
+        .map(|problem| format!("{what}: {problem}"))
+        .collect()
 }
 
 pub fn repeated_glyphs(items: &[(String, gpui::Bounds<gpui::Pixels>)]) -> Vec<String> {

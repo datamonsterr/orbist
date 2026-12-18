@@ -55,6 +55,7 @@ fn tile(runbook: &Runbook, cx: &mut Context<Shell>) -> AnyElement {
     });
     card()
         .w(px(WIDTH))
+        .max_w_full()
         .min_h(px(HEIGHT))
         .p(px(12.0))
         .gap(px(8.0))
@@ -68,6 +69,7 @@ fn tile(runbook: &Runbook, cx: &mut Context<Shell>) -> AnyElement {
         )
         .child(
             div()
+                .min_w_0()
                 .text_size(size_of(14.0))
                 .text_color(if on { theme::text() } else { theme::muted() })
                 .child(runbook.name.clone()),
@@ -75,6 +77,7 @@ fn tile(runbook: &Runbook, cx: &mut Context<Shell>) -> AnyElement {
         .child(
             div()
                 .flex_1()
+                .min_w_0()
                 .text_size(size_of(12.5))
                 .text_color(theme::quiet())
                 .child(runbook.hint.clone()),
@@ -82,8 +85,10 @@ fn tile(runbook: &Runbook, cx: &mut Context<Shell>) -> AnyElement {
         .child(
             div()
                 .flex()
+                .flex_wrap()
                 .justify_between()
                 .items_center()
+                .gap(px(6.0))
                 .child(view)
                 .children((!runbook.yours).then(|| {
                     link(
@@ -102,6 +107,7 @@ fn grid(tiles: Vec<AnyElement>) -> AnyElement {
     div()
         .flex()
         .flex_wrap()
+        .min_w_0()
         .gap(px(10.0))
         .children(tiles)
         .into_any_element()
@@ -193,6 +199,7 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
         )
         .flex_col()
         .w(px(WIDTH))
+        .max_w_full()
         .min_h(px(HEIGHT))
         .rounded(px(12.0))
         .border_1()

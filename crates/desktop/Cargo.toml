@@ -10,6 +10,7 @@ path = "src/main.rs"
 
 [features]
 snapshot = ["gpui/test-support", "gpui_platform/test-support"]
+alpha = []
 
 [dependencies]
 url = "2"

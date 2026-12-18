@@ -17,6 +17,10 @@ pub struct Approval {
     pub id: String,
     pub task: String,
     pub summary: String,
+    #[serde(default)]
+    pub risk: String,
+    #[serde(default)]
+    pub command: String,
     operation: Operation,
 }
 
@@ -130,7 +134,11 @@ pub fn request_approval(
         return Ok(Ruled::Denied);
     };
     let detail = host::scrubbed(&ask.detail);
-    let summary = format!("{}: {detail}", ask.tool);
+    let harness = execution::harness_for(&run.provider);
+    let summarized = ask.summarize(Some(harness));
+    let summary = host::scrubbed(&summarized.summary);
+    let risk = summarized.risk.label().to_owned();
+    let command = host::scrubbed(&summarized.command);
     let earlier = journal::list::<Kept>(home, APPROVALS)?
         .into_iter()
         .find(|kept| kept.approval.task == task && kept.approval.summary == summary);
@@ -180,6 +188,8 @@ pub fn request_approval(
                 id,
                 task: task.to_owned(),
                 summary,
+                risk,
+                command,
                 operation,
             };
             keep(home, &approval, None)?;
@@ -212,19 +222,48 @@ pub fn decide_approval(
     })
 }
 
+pub fn decide_approval_always(
+    home: &mut Coordinator,
+    approval: &Approval,
+) -> Result<bool, ReplicaError> {
+    let lifetime = if matches!(approval.risk.as_str(), "secrets" | "network") {
+        Lifetime::Once
+    } else {
+        Lifetime::Always
+    };
+    apply_approval_with_lifetime(home, approval, true, lifetime).inspect(|allowed| {
+        orbist_trace::event!(
+            "approval.decided_always",
+            "task": approval.task,
+            "approval_id": approval.id,
+            "allowed": allowed,
+        );
+    })
+}
+
 fn apply_approval(
     home: &mut Coordinator,
     approval: &Approval,
     allow: bool,
 ) -> Result<bool, ReplicaError> {
     orbist_trace::skip!("decide_approval records the result after policy checks");
+    apply_approval_with_lifetime(home, approval, allow, Lifetime::Once)
+}
+
+fn apply_approval_with_lifetime(
+    home: &mut Coordinator,
+    approval: &Approval,
+    allow: bool,
+    lifetime: Lifetime,
+) -> Result<bool, ReplicaError> {
+    orbist_trace::skip!("Callers record the approval decision after policy checks");
     forget(home, &approval.id)?;
     if !allow {
         execution::withhold(&mut Journal(home), &approval.id, Consent::Denied)?;
         return Ok(false);
     }
     let review = Review::of(approval.operation.clone());
-    let Ok(grant) = review.approve(&approval.operation, Lifetime::Once) else {
+    let Ok(grant) = review.approve(&approval.operation, lifetime) else {
         return Ok(false);
     };
     execution::approve(&mut Journal(home), &approval.id, &grant)?;
@@ -284,6 +323,8 @@ pub fn approve_proxy(
                     host::scrubbed(server),
                     host::scrubbed(directory)
                 ),
+                risk: "writes".to_owned(),
+                command: host::scrubbed(server),
                 operation,
             };
             keep(home, &approval, None)?;

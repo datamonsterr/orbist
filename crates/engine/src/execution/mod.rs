@@ -5,7 +5,7 @@ mod binding;
 mod comparison;
 mod custody;
 mod debug;
-mod disclosure;
+pub mod disclosure;
 mod drivers;
 mod effects;
 mod endpoints;
@@ -16,8 +16,10 @@ mod holds;
 mod hooks;
 mod judgment;
 mod lease;
+pub mod limits;
 mod models;
 mod native;
+pub(crate) use native::Driver;
 mod pi;
 mod placement;
 mod pools;
@@ -77,9 +79,9 @@ pub use effects::{
 };
 pub use endpoints::{Endpoint, EndpointError, EndpointProfile, Reviewed, open_reviewed};
 pub use explain::{
-    Decision, RouteJob, RouteOption, add_route_option, decide_route, decide_route_with,
-    keep_route_candidates, keep_route_job, record_route_usage, route_candidates, route_job,
-    route_options, routing_mode, set_routing_mode, usage_report,
+    Decision, RouteJob, RouteOption, add_route_option, decide_route, decide_route_at,
+    decide_route_with, keep_route_candidates, keep_route_job, record_route_usage, route_candidates,
+    route_job, route_options, routing_mode, set_routing_mode, usage_report,
 };
 pub use forge::{
     ForgeError, ForgeHost, ForgeMethod, connect_forge, forge_identity, publish, revoke_forge,
@@ -97,9 +99,10 @@ pub use lease::{
 };
 pub use models::{Model, SlotError, launch_model, refresh_models, select_model};
 pub use native::{
-    Ask, Cause, Client, CutOff, DriveError, NativeLaunch, Opening, Process, SYSTEM1_SESSION_ENV,
-    ToolServer, Turn, Wire, claude_hooks_config, codex_hooks_config, converse, native_launch,
-    opencode_bridge, system1_context, write_opencode_bridge,
+    Ask, AskSummary, Cause, Client, CutOff, DriveError, NativeLaunch, Opening, Process, RiskClass,
+    SYSTEM1_SESSION_ENV, ToolServer, Turn, Wire, acp_ask, classify_risk, claude_ask,
+    claude_hooks_config, codex_ask, codex_hooks_config, converse, native_launch, opencode_bridge,
+    summarize_ask, system1_context, write_opencode_bridge,
 };
 pub use orbist_routing::{Priority, Resources, WorkKind, presets::Preset};
 pub use pi::{pi_launch, prepare_pi_home};
@@ -129,16 +132,17 @@ pub use recovery::{
 pub(crate) use recovery::{
     finish_change, recovery_change, reset_attempt, tracked as tracked_attempt,
 };
-pub(crate) use routing::check_destination;
 pub use routing::{
     AGED_AFTER_SECS, Blocked, Capacity, Context, Demand, Doubt, Gauge, Launch, PlacementReview,
     Routed, Selection, Station, TELEMETRY_FRESH_SECS, TELEMETRY_PROTOCOL, Telemetry,
     TelemetryReport, Terms, Urgency, Withdrawal, WorkerObservation, WorkerPressure, admit, backlog,
-    capacity, claim, context, demand, observe_worker, rebalance, release, report_shortfall,
-    report_telemetry, report_worker, reservations, review_nodes, review_placement, route, routed,
-    selection, set_backlog, set_capacity, set_context, set_demand, set_explicit_only, set_long_job,
-    set_selection, set_terms, shortfall, telemetry, terms, withdraw_account,
+    capacity, claim, claim_at, context, demand, observe_worker, rebalance, reclaim_expired,
+    release, report_shortfall, report_telemetry, report_worker, reservations, review_nodes,
+    review_placement, route, routed, selection, set_backlog, set_capacity, set_context, set_demand,
+    set_explicit_only, set_long_job, set_selection, set_terms, shortfall, telemetry, terms,
+    withdraw_account,
 };
+pub(crate) use routing::{check_destination, held};
 pub use scope::{
     RoleBinding, account_models, bind_role, in_scope, list_account_models, role_binding,
     set_task_project, set_use_on,

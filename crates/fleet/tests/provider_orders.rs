@@ -71,6 +71,7 @@ fn order(worker: &NodeKey, id: AttemptRef, prof: Profile) -> Order {
         profile: prof,
         prompt: "implement feature".into(),
         instructions: vec!["be concise".into()],
+        limits: None,
         handoff: None,
     }
 }

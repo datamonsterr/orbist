@@ -83,7 +83,7 @@ fn asking_leaves_the_ring_failed_drops_and_landed_rests_on_the_shelf() {
         let dx = (placed.x - RING.center_x) / RING.radius_x;
         let dy = (placed.y - RING.center_y) / RING.radius_y;
         match placed.state {
-            CrewState::Working | CrewState::Queued => {
+            CrewState::Working | CrewState::Queued | CrewState::Blocked => {
                 assert_eq!(placed.zone, Zone::Ring);
                 assert!((dx * dx + dy * dy - 1.0).abs() < 0.01, "{}", placed.key);
             }

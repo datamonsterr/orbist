@@ -134,6 +134,13 @@ pub(super) fn spawn_native(
     let work_dir = workspace.to_path_buf();
     let stop_for_thread = Arc::clone(&stop);
 
+    let mut limits = orbist_engine::execution::limits::Limits::default();
+    if let Some(policy) = &order.limits {
+        limits.silence = policy.silence;
+        limits.no_progress = policy.no_progress;
+        limits.wall_clock = policy.wall_clock;
+        limits.context = policy.context;
+    }
     let handle = thread::spawn(move || {
         let client = WorkerClient {
             attempt: attempt.clone(),
@@ -141,6 +148,7 @@ pub(super) fn spawn_native(
             stop: Arc::clone(&stop_for_thread),
             updates: updates.clone(),
         };
+        process.monitor(limits, &client);
         let opening = Opening {
             resume: resume.as_deref(),
             instructions: instructions.as_deref(),

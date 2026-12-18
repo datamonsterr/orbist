@@ -5,7 +5,8 @@ use orbist_domain::projects::NavigationTarget;
 use orbist_engine::desktop;
 use orbist_fleet::Coordinator;
 use orbist_protocol::{
-    CardKind, CardView, CrewStatus, PhoneReply, PhoneRequest, PhoneTask, PhoneView, Photo,
+    CardKind, CardView, CrewStatus, PhoneDiagnostic, PhoneReply, PhoneRequest, PhoneTask,
+    PhoneView, Photo,
 };
 use serde_json::{Value, json};
 
@@ -134,7 +135,7 @@ fn task_with_meta(
 ) -> Value {
     orbist_trace::skip!("Pure JSON projection of a phone task");
     let status = match row.status {
-        CrewStatus::Queued => "open",
+        CrewStatus::Queued | CrewStatus::Blocked => "open",
         CrewStatus::Working | CrewStatus::Asking | CrewStatus::Failed => "active",
         CrewStatus::Landed => "done",
     };
@@ -152,7 +153,7 @@ fn task_with_meta(
         obj.insert("startedAt".into(), json!(started));
     }
     let activity = match row.status {
-        CrewStatus::Queued => None,
+        CrewStatus::Queued | CrewStatus::Blocked => None,
         CrewStatus::Working => Some("running"),
         CrewStatus::Asking | CrewStatus::Landed => Some("idle"),
         CrewStatus::Failed => Some("interrupted"),
@@ -171,8 +172,8 @@ fn task_with_meta(
     obj.insert(
         "flags".into(),
         json!({
-            "blocked": row.status == CrewStatus::Asking,
-            "held": false,
+            "blocked": matches!(row.status, CrewStatus::Asking | CrewStatus::Blocked),
+            "held": row.status == CrewStatus::Blocked,
             "needsYou": row.status == CrewStatus::Asking,
             "ready": retry
         }),
@@ -751,6 +752,30 @@ pub(super) fn invoke(
         PhoneRequest::Push {
             registration: serde_json::from_value(first.clone()).map_err(|e| e.to_string())?,
         }
+    } else if channel == "inf:settings:sharing:phone" && args.len() == 1 {
+        let name = first["name"]
+            .as_str()
+            .ok_or("missing diagnostic event name")?
+            .to_owned();
+        let device = first["data"]["device"]
+            .as_str()
+            .ok_or("missing diagnostic device")?
+            .to_owned();
+        let level = first["data"]["level"].as_str().map(str::to_owned);
+        let version = first["version"]
+            .as_str()
+            .ok_or("missing diagnostic version")?
+            .to_owned();
+        let at = first["at"].as_u64().ok_or("missing diagnostic timestamp")?;
+        PhoneRequest::Diagnostic {
+            event: PhoneDiagnostic {
+                name,
+                device,
+                level,
+                version,
+                at,
+            },
+        }
     } else {
         let project = first["focusedProjectId"].as_str().map(str::to_owned);
         let PhoneReply::View(view) = serve(home, service, pin, PhoneRequest::View { project })
@@ -812,6 +837,7 @@ mod tests {
             tasks: Vec::new(),
             activity: Vec::new(),
             moves: Vec::new(),
+            pinned_notes: Vec::new(),
         };
         assert!(
             read(&home, &view, "inf:tasks:board", &[], "host").is_err(),
@@ -834,6 +860,7 @@ mod tests {
             }],
             activity: Vec::new(),
             moves: Vec::new(),
+            pinned_notes: Vec::new(),
         };
         assert!(
             write(&view, "inf:task:interrupt", &[json!("t1")], "k1".into()).is_err(),

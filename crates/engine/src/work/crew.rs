@@ -224,6 +224,187 @@ pub fn run_plan(
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskPlanInfo {
+    pub dependencies: Vec<String>,
+    pub ready: bool,
+    pub blocked: bool,
+    pub backlogged: bool,
+    pub tags: Vec<String>,
+    pub steps: Vec<orbist_protocol::PlanStepView>,
+}
+
+fn backlog_key(task: &TaskId) -> String {
+    orbist_trace::skip!("Pure key helper for task backlog state");
+    format!("backlog/{}", task.0)
+}
+
+pub fn set_task_backlog(
+    home: &mut Coordinator,
+    task: &TaskId,
+    backlogged: bool,
+) -> Result<(), ReplicaError> {
+    let change = if backlogged {
+        journal::put(backlog_key(task), &true)?
+    } else {
+        journal::delete(backlog_key(task))
+    };
+    home.commit_with(None, &[change])
+        .map_err(|_| ReplicaError::Unreplicated)?;
+    orbist_trace::event!(
+        "task.backlog_updated",
+        "task": task.0,
+        "backlogged": backlogged,
+    );
+    Ok(())
+}
+
+pub fn is_task_backlogged(home: &Coordinator, task: &TaskId) -> Result<bool, ReplicaError> {
+    orbist_trace::skip!("Read-only backlog check during view projection");
+    Ok(journal::get::<bool>(home, &backlog_key(task))?.unwrap_or(false))
+}
+
+fn step_views(crew: &Crew) -> Vec<orbist_protocol::PlanStepView> {
+    use orbist_protocol::{PlanStepState, PlanStepView};
+    orbist_trace::skip!("Pure projection of plan steps into protocol views");
+    crew.plan
+        .ids()
+        .filter_map(|id| {
+            let step = crew.plan.step(id)?;
+            let state = match crew.plan.state(id)? {
+                StepState::Waiting => PlanStepState::Waiting,
+                StepState::Ready => {
+                    if crew.started.as_ref() == Some(id) {
+                        PlanStepState::Working
+                    } else {
+                        PlanStepState::Ready
+                    }
+                }
+                StepState::Succeeded => PlanStepState::Succeeded,
+                StepState::Failed => PlanStepState::Failed,
+                StepState::Blocked => PlanStepState::Blocked,
+            };
+            Some(PlanStepView {
+                id: step.id.0.clone(),
+                title: step.work.clone(),
+                state,
+                parents: step.parents.iter().map(|parent| parent.0.clone()).collect(),
+                tags: step.tags.iter().cloned().collect(),
+            })
+        })
+        .collect()
+}
+
+pub fn task_plan_info(
+    home: &Coordinator,
+    task: &TaskId,
+) -> Result<Option<TaskPlanInfo>, ReplicaError> {
+    orbist_trace::skip!("Read-only task plan projection on every task refresh");
+    let explicit_backlog = is_task_backlogged(home, task)?
+        || journal::get::<serde_json::Value>(home, &journal::held_key(&task.0))?.is_some();
+    let mut entries = journal::entries::<Crew>(home, "plan/")?;
+    entries.sort_by(|left, right| left.0.cmp(&right.0));
+    let steps_key = format!("plan/steps/{}", task.0);
+    for (entry_key, crew) in &entries {
+        if entry_key.starts_with("plan/review/") {
+            continue;
+        }
+        if let Some(step) = crew.plan.step(task) {
+            let state = crew.plan.state(task);
+            let ready = state == Some(StepState::Ready);
+            let blocked = matches!(state, Some(StepState::Waiting | StepState::Blocked));
+            let backlogged = explicit_backlog || step.tags.contains("backlog");
+            return Ok(Some(TaskPlanInfo {
+                dependencies: step.parents.iter().map(|parent| parent.0.clone()).collect(),
+                ready,
+                blocked,
+                backlogged,
+                tags: step.tags.iter().cloned().collect(),
+                steps: step_views(crew),
+            }));
+        }
+        if entry_key == &steps_key {
+            return Ok(Some(TaskPlanInfo {
+                dependencies: Vec::new(),
+                ready: !explicit_backlog,
+                blocked: false,
+                backlogged: explicit_backlog,
+                tags: Vec::new(),
+                steps: step_views(crew),
+            }));
+        }
+    }
+    if explicit_backlog {
+        return Ok(Some(TaskPlanInfo {
+            dependencies: Vec::new(),
+            ready: false,
+            blocked: false,
+            backlogged: true,
+            tags: Vec::new(),
+            steps: Vec::new(),
+        }));
+    }
+    Ok(None)
+}
+
+pub fn is_task_blocked(home: &Coordinator, task: &TaskId) -> Result<bool, ReplicaError> {
+    orbist_trace::skip!("Read-only dependency readiness check before launch");
+    for (entry_key, crew) in journal::entries::<Crew>(home, "plan/")? {
+        if entry_key.starts_with("plan/review/") {
+            continue;
+        }
+        if matches!(
+            crew.plan.state(task),
+            Some(StepState::Waiting | StepState::Blocked)
+        ) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+pub fn advance_plans_for_task(
+    home: &mut Coordinator,
+    task: &TaskId,
+    outcome: Outcome,
+) -> Result<Vec<TaskId>, CrewError> {
+    let mut entries = journal::entries::<Crew>(home, "plan/")?;
+    entries.sort_by(|left, right| left.0.cmp(&right.0));
+    let mut released = Vec::new();
+    for (entry_key, mut crew) in entries {
+        if entry_key.starts_with("plan/review/") {
+            continue;
+        }
+        if crew.plan.state(task) != Some(StepState::Ready) {
+            continue;
+        }
+        let name = entry_key.strip_prefix("plan/").unwrap_or(&entry_key);
+        match outcome {
+            Outcome::Succeeded => {
+                for next in crew.plan.succeed(task)? {
+                    if !released.contains(&next) {
+                        released.push(next);
+                    }
+                }
+            }
+            Outcome::Failed => crew.plan.fail(task)?,
+        }
+        crew.started = crew.started.take().filter(|held| held != task);
+        crew.present()?;
+        save(home, name, &crew)?;
+        orbist_trace::event!(
+            "plan.step_resolved",
+            "plan": name,
+            "step": task.0,
+            "outcome": match outcome {
+                Outcome::Succeeded => "succeeded",
+                Outcome::Failed => "failed",
+            },
+        );
+    }
+    Ok(released)
+}
+
 pub fn resolve_step(
     home: &mut Coordinator,
     name: &str,

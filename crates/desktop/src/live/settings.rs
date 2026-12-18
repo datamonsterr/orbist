@@ -1,9 +1,11 @@
 use std::path::PathBuf;
 
+use crate::flows::{Pairing, Profile};
 use execution::{TaskVault, Vault};
 use orbist_domain::projects::NavigationTarget;
 use orbist_engine::desktop;
-use orbist_engine::execution::{self, Allowance, Harness, Model};
+use orbist_engine::desktop::machine::{Enrollment as Registration, Policy, Profile as Access};
+use orbist_engine::execution::{self, Allowance, Harness, Model, Preset};
 use orbist_engine::work;
 use orbist_fleet::Liveness;
 use orbist_protocol::fleet::DeviceControlView;
@@ -155,6 +157,7 @@ impl Home {
             waiting: u8::try_from(waiting).unwrap_or(u8::MAX),
             working: 0,
             rigor: settings.rigor,
+            appearance: settings.appearance.unwrap_or_default(),
             cost_limit: settings.cost_limit,
             cap: settings.cap,
             grants: settings.grants.clone(),
@@ -165,6 +168,7 @@ impl Home {
             working_branch: String::new(),
             default_branch: String::new(),
             tag_notes: Vec::new(),
+            ask_before_tools: settings.ask_before_tools,
         }
     }
 
@@ -303,6 +307,7 @@ impl Home {
     }
 
     fn turns(&self, task: &str) -> Vec<Turn> {
+        orbist_trace::skip!("Read-only conversion of observed turns for the Observe view");
         let observed = report(
             desktop::turns(&self.coordinator(), task),
             "read the observed turns",
@@ -320,7 +325,7 @@ impl Home {
                     .map(|call| Call {
                         tool: call.tool,
                         args: call.arguments,
-                        cost: String::new(),
+                        cost: super::diagnostics::format_call_cost(call.tokens, call.duration_ms),
                         failed: call.failed,
                     })
                     .collect(),
@@ -364,6 +369,10 @@ impl ProjectSource for Home {
         report(self.register(folder, goal), "add the project");
     }
 
+    fn set_project_appearance(&self, index: usize, pair: [u8; 2]) {
+        orbist_trace::skip!("Project settings service records appearance edits");
+        self.edit_project(index, ProjectEdit::Appearance(pair));
+    }
     fn set_delivery(&self, project: usize, delivery: usize) {
         self.edit_project(project, ProjectEdit::Delivery(delivery));
     }
@@ -390,6 +399,9 @@ impl ProjectSource for Home {
             }
             ProjectChange::CostLimit(limit) => {
                 self.edit_project(project, ProjectEdit::CostLimit(*limit));
+            }
+            ProjectChange::AskBeforeTools(enabled) => {
+                self.edit_project(project, ProjectEdit::AskBeforeTools(*enabled));
             }
             ProjectChange::Remove => report(self.forget(project), "remove the project"),
         }
@@ -723,6 +735,70 @@ impl Home {
     }
 }
 
+fn workload(preset: Preset) -> Workload {
+    orbist_trace::skip!("Pure mapping to desktop workload labels");
+    match preset {
+        Preset::Dedicated => Workload::Dedicated,
+        Preset::Balanced => Workload::Balanced,
+        Preset::Background => Workload::Background,
+        Preset::Paused => Workload::Paused,
+    }
+}
+
+fn enrollment(saved: Registration) -> Enrollment {
+    orbist_trace::skip!("Project the installed enrollment state into Devices");
+    let profile = |p| match p {
+        Access::Personal => Profile::Personal,
+        Access::Worker => Profile::Worker,
+        Access::Restricted => Profile::Restricted,
+    };
+    match saved {
+        Registration::Discovered => Enrollment::default(),
+        Registration::Waiting(p) => Enrollment {
+            state: Pairing::Waiting,
+            chosen: Some(profile(p)),
+        },
+        Registration::Paired(p) => Enrollment {
+            state: Pairing::Paired,
+            chosen: Some(profile(p)),
+        },
+        Registration::Revoked => Enrollment {
+            state: Pairing::Revoked,
+            chosen: None,
+        },
+    }
+}
+
+impl Home {
+    fn policy(
+        &self,
+        node: Option<String>,
+        update: Option<&Policy>,
+    ) -> Result<(Policy, Preset), String> {
+        orbist_trace::skip!("The coordinator records policy reads and writes");
+        match self.link.request(LocalRequest::MachinePolicy {
+            node,
+            update: update.map(encoded).transpose()?,
+        })? {
+            LocalReply::Output(value) => serde_json::from_value(value).map_err(|e| e.to_string()),
+            _ => Err("Invalid machine policy response".into()),
+        }
+    }
+
+    fn edit_policy(
+        &self,
+        node: Option<String>,
+        edit: impl FnOnce(&mut Policy) -> Result<(), String>,
+    ) -> Result<(), String> {
+        orbist_trace::skip!("The service checks the revision when committing this edit");
+        let (mut policy, _) = self.policy(node.clone(), None)?;
+        edit(&mut policy)?;
+        self.policy(node, Some(&policy))?;
+        self.settle();
+        Ok(())
+    }
+}
+
 impl DeviceSource for Home {
     fn local_configuration(&self) -> Option<crate::configuration::Local> {
         use orbist_system1::Scope as ScopeTarget;
@@ -764,6 +840,31 @@ impl DeviceSource for Home {
         })
     }
 
+    fn browser_fixture(&self) -> bool {
+        orbist_trace::skip!("Live browser pages never use sample content");
+        false
+    }
+    fn browser(
+        &self,
+        task: &str,
+        action: orbist_protocol::local::BrowserAction,
+    ) -> Option<Result<orbist_protocol::local::BrowserFrame, String>> {
+        orbist_trace::skip!("Browser requests bypass replay and contain private input");
+        Some(if self.link.mirror().remote {
+            Err(tr!("Browser unavailable").into())
+        } else {
+            self.link
+                .request(LocalRequest::Browser {
+                    task: task.to_owned(),
+                    action,
+                })
+                .and_then(|reply| match reply {
+                    LocalReply::Output(value) => serde_json::from_value(value)
+                        .map_err(|_| tr!("Browser unavailable").to_owned()),
+                    _ => Err(tr!("Browser unavailable").into()),
+                })
+        })
+    }
     fn fleet(&self) -> orbist_protocol::fleet::View {
         orbist_trace::skip!(
             "Reads fleet devices for the settings view; the listing can include identifiers not worth recording"
@@ -934,16 +1035,34 @@ impl DeviceSource for Home {
                 Some((format!("{} · {constraint}", r.task), r.detail))
             })
             .collect();
+        let settings = if remote {
+            None
+        } else {
+            desktop::machine::view(&mut self.coordinator(), None).ok()
+        };
+        let (policy, recommended) = settings.clone().unwrap_or_default();
         DeviceBoard {
+            policies: settings
+                .into_iter()
+                .map(|(p, r)| (None, self.computer.clone(), p, r))
+                .chain(fleet.workers.iter().filter_map(|w| {
+                    if remote {
+                        return None;
+                    }
+                    let node = Some(w.id.0.clone());
+                    let (p, r) = desktop::machine::view(&mut self.coordinator(), Some(w)).ok()?;
+                    Some((node, w.name.clone(), p, r))
+                }))
+                .collect(),
             requests,
             devices,
             standby: live_standby(&self.computer, &fleet),
             placement: Placement {
-                recommended: Workload::Balanced,
-                chosen: None,
+                recommended: workload(recommended),
+                chosen: policy.chosen.map(|_| workload(policy.capacity.preset)),
             },
             configuration: Configuration::machine_default(&self.computer),
-            enrollment: None,
+            enrollment: policy.enrollment.map(enrollment),
             moving: None,
             refusals,
             mates: Vec::new(),
@@ -954,8 +1073,41 @@ impl DeviceSource for Home {
         }
     }
 
-    fn set_preset(&self, _preset: Workload) {}
-    fn set_enrollment(&self, _enrollment: Option<Enrollment>) {}
+    fn set_preset(&self, preset: Workload) {
+        orbist_trace::skip!("The coordinator records the installed preset");
+        report(
+            self.set_limit(None, "Preset", preset.name()),
+            "apply workload",
+        );
+    }
+
+    fn set_limit(&self, node: Option<String>, key: &str, value: &str) -> Result<(), String> {
+        orbist_trace::skip!("The coordinator validates and records resource overrides");
+        self.edit_policy(node, |policy| policy.edit(key, value))
+    }
+
+    fn set_enrollment(&self, enrollment: Option<Enrollment>) {
+        orbist_trace::skip!("The coordinator records the installed enrollment profile");
+        report(
+            self.edit_policy(None, |policy| {
+                policy.enrollment = enrollment.map(|e| {
+                    let profile = e.chosen.map(|p| match p {
+                        Profile::Personal => Access::Personal,
+                        Profile::Worker => Access::Worker,
+                        Profile::Restricted => Access::Restricted,
+                    });
+                    match (e.state, profile) {
+                        (Pairing::Waiting, Some(p)) => Registration::Waiting(p),
+                        (Pairing::Paired, Some(p)) => Registration::Paired(p),
+                        (Pairing::Revoked, _) => Registration::Revoked,
+                        _ => Registration::Discovered,
+                    }
+                });
+                Ok(())
+            }),
+            "apply enrollment",
+        );
+    }
     fn retry_move(&self) {}
 
     fn device_action(&self, name: &str, action: DeviceAction) {
@@ -1249,6 +1401,10 @@ impl ModelSource for Home {
             })
             .collect();
         ModelBoard {
+            limits: report(
+                execution::limits::policy(&desktop::Journal(&mut self.coordinator()), ""),
+                "read run limits",
+            ),
             system1,
             levels,
             decisions: chosen("decisions"),
@@ -1266,6 +1422,13 @@ impl ModelSource for Home {
         }
     }
 
+    fn set_limits(&self, limits: &execution::limits::Limits) -> Result<(), String> {
+        orbist_trace::skip!("The coordinator records successful policy changes");
+        self.send(&LocalRequest::SetRunLimits {
+            task: None,
+            limits: encoded(limits)?,
+        })
+    }
     fn set_routing_mode(&self, mode: usize) {
         orbist_trace::skip!("The engine records successful routing mode changes");
         if let Some(name) = crate::sources::ROUTING_MODES.get(mode) {
@@ -1293,7 +1456,25 @@ impl ModelSource for Home {
     }
 
     fn set_reporting(&self, on: bool) {
-        self.change(|prefs| prefs.reporting = on);
+        orbist_trace::skip!(
+            "Delegates to Home::request_reporting which traces preview and disable"
+        );
+        self.request_reporting(on);
+    }
+
+    fn sharing_preview(&self) -> Option<crate::sources::SharingPreview> {
+        orbist_trace::skip!("Pure read of the current diagnostic sharing preview");
+        self.diagnostics.borrow().preview()
+    }
+
+    fn approve_reporting(&self) {
+        orbist_trace::skip!("Delegates to Home::approve_diagnostic_reporting");
+        self.approve_diagnostic_reporting();
+    }
+
+    fn decline_reporting(&self) {
+        orbist_trace::skip!("Delegates to Home::decline_diagnostic_reporting");
+        self.decline_diagnostic_reporting();
     }
 }
 
@@ -1556,6 +1737,28 @@ fn token_parts(
     ]
 }
 
+impl Home {
+    fn context_days(&self, since: u64) -> Vec<String> {
+        orbist_trace::skip!("Read daily context counts without disclosing conversations");
+
+        report(
+            execution::limits::daily(&desktop::Journal(&mut self.coordinator()), since),
+            "read context usage",
+        )
+        .into_iter()
+        .map(|(day, t)| {
+            tr!(
+                "{day} · {cold} cold resumes · {large} large turns · {count} compactions",
+                day = date(day),
+                cold = t.cold,
+                large = t.large,
+                count = t.compactions
+            )
+        })
+        .collect()
+    }
+}
+
 impl UsageSource for Home {
     fn usage(&self, days: u16, work: usize) -> UsageBoard {
         orbist_trace::skip!("Read-only usage listing for display");
@@ -1603,6 +1806,7 @@ impl UsageSource for Home {
         let charged = by(&|spend| spend.charge.clone()).len();
         let records = self.link.records();
         UsageBoard {
+            context_days: chosen.map_or_else(|| self.context_days(since), |_| Vec::new()),
             savings,
             days,
             total: used.amount(),
@@ -2220,15 +2424,13 @@ impl AutomationSource for Home {
 
 impl ObserveSource for Home {
     fn build(&self) -> Build {
-        if cfg!(debug_assertions) {
-            Build::Development
-        } else {
-            Build::Normal
-        }
+        orbist_trace::skip!("Pure build channel classification");
+        crate::flows::current_build()
     }
 
     fn observe_preference(&self) -> bool {
-        false
+        orbist_trace::skip!("Pure read of saved Observe preference");
+        self.prefs.borrow().observe
     }
 
     fn traces(&self) -> Vec<Trace> {
@@ -2262,7 +2464,7 @@ impl ObserveSource for Home {
                                 .map(|model| model.name)
                         })
                         .unwrap_or_default(),
-                    duration: String::new(),
+                    duration: super::diagnostics::format_duration(trace.duration_ms),
                     input: trace.task.input,
                     output: trace.evidence.join("\n"),
                     turns,
@@ -2270,6 +2472,36 @@ impl ObserveSource for Home {
                 }
             })
             .collect()
+    }
+
+    fn freeze_running(&self) -> bool {
+        orbist_trace::skip!("Pure read of freeze recorder UI state");
+        self.diagnostics.borrow().freeze_running
+    }
+
+    fn freeze_status(&self) -> String {
+        orbist_trace::skip!("Pure read of freeze recorder status text");
+        self.diagnostics.borrow().freeze_status.clone()
+    }
+
+    fn start_freeze(&self) {
+        orbist_trace::skip!("Delegates to Home::start_freeze_recording");
+        self.start_freeze_recording();
+    }
+
+    fn stop_freeze(&self) {
+        orbist_trace::skip!("Delegates to Home::stop_freeze_recording");
+        self.stop_freeze_recording();
+    }
+
+    fn corpus_status(&self) -> String {
+        orbist_trace::skip!("Pure read of corpus export status text");
+        self.diagnostics.borrow().corpus_status.clone()
+    }
+
+    fn export_corpus(&self) {
+        orbist_trace::skip!("Delegates to Home::export_diagnostic_corpus");
+        self.export_diagnostic_corpus();
     }
 }
 

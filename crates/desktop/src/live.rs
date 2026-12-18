@@ -28,6 +28,7 @@ use crate::settings::SettingsSection;
 use crate::sources::SettingsSources;
 
 mod cards;
+mod diagnostics;
 mod link;
 mod outbox;
 mod prefs;
@@ -48,26 +49,7 @@ pub fn answers(directory: &Path) -> bool {
     link::answers(directory)
 }
 
-pub fn data_dir() -> anyhow::Result<PathBuf> {
-    if let Some(chosen) = std::env::var_os("ORBIST_DATA_DIR") {
-        return Ok(chosen.into());
-    }
-    let home = || {
-        std::env::var_os("HOME")
-            .map(PathBuf::from)
-            .context("HOME is not set")
-    };
-    Ok(if cfg!(target_os = "macos") {
-        home()?.join("Library/Application Support/Orbist")
-    } else if cfg!(windows) {
-        PathBuf::from(std::env::var_os("APPDATA").context("APPDATA is not set")?).join("Orbist")
-    } else {
-        match std::env::var_os("XDG_DATA_HOME") {
-            Some(data) => PathBuf::from(data).join("orbist"),
-            None => home()?.join(".local/share/orbist"),
-        }
-    })
-}
+pub use orbist_headless::removal::data_dir;
 
 fn downloads() -> anyhow::Result<PathBuf> {
     if let Some(chosen) = std::env::var_os("XDG_DOWNLOAD_DIR") {
@@ -143,6 +125,7 @@ pub struct Home {
     upgrade: RefCell<Option<CardView>>,
     requests: RefCell<u64>,
     vault_status: RefCell<Option<(&'static str, bool)>>,
+    diagnostics: RefCell<diagnostics::State>,
 }
 
 impl Home {
@@ -177,7 +160,7 @@ impl Home {
         fs::create_dir_all(folder)
             .with_context(|| format!("cannot create {}", folder.display()))?;
         let desktop = Store::open(&folder.join("desktop.redb"))?;
-        let prefs = desktop
+        let prefs: Prefs = desktop
             .records(Scope::Engine)?
             .into_iter()
             .find(|record| record.key == PREFS)
@@ -187,6 +170,7 @@ impl Home {
             .unwrap_or_default();
         let link = Link::new(start, folder.join("outbox.json"))?;
         let coordinator = restore(&link)?;
+        let diagnostics = diagnostics::State::new(prefs.reporting, folder);
         Ok(Rc::new(Self {
             link,
             folder: folder.to_owned(),
@@ -198,11 +182,131 @@ impl Home {
             upgrade: RefCell::default(),
             requests: RefCell::new(0),
             vault_status: RefCell::default(),
+            diagnostics: RefCell::new(diagnostics),
         }))
     }
 
     pub fn set_system1_scope(&self, scope: orbist_system1::Scope) {
         self.link.set_system1_scope(scope);
+    }
+
+    pub fn set_diagnostic_sink(
+        &self,
+        sink: Box<dyn orbist_engine::execution::disclosure::Outbound>,
+    ) {
+        orbist_trace::skip!("Configures the diagnostic outbound sink on Home");
+        self.diagnostics.borrow_mut().set_sink(sink);
+    }
+
+    pub fn register_diagnostic_secret(&self, secret: secrecy::SecretString) {
+        orbist_trace::skip!("Registers a secret canary with Home's diagnostic scrubber");
+        self.diagnostics.borrow_mut().register_secret(secret);
+    }
+
+    pub fn send_usage_report(&self, account: &str, provider: &str, tokens: u64, time: u64) -> bool {
+        orbist_trace::skip!("Delegates to diagnostics::State::send_usage which traces delivery");
+        self.diagnostics
+            .borrow_mut()
+            .send_usage(account, provider, tokens, time)
+    }
+
+    fn persist_reporting(&self, active: bool) {
+        orbist_trace::skip!("UsageLog records the destination-specific consent change");
+        let directory = self.link.mirror().local_data.clone();
+        let directory = directory.as_deref().unwrap_or(&self.folder);
+        if let Err(error) =
+            orbist_engine::execution::disclosure::UsageLog::set_reporting(directory, active)
+        {
+            eprintln!("Cannot save phone diagnostic consent: {error}");
+        }
+        self.change(|prefs| prefs.reporting = active);
+    }
+
+    pub(super) fn request_reporting(&self, on: bool) {
+        orbist_trace::skip!(
+            "Delegates to diagnostics::State::request_reporting which traces preview/disable"
+        );
+        let spends = desktop::spends(&self.coordinator()).unwrap_or_default();
+        let (account, tokens) = spends.last().map_or_else(
+            || ("local".to_owned(), 0),
+            |spend| (spend.account.clone(), spend.cost),
+        );
+        let time = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_secs());
+        let active = self
+            .diagnostics
+            .borrow_mut()
+            .request_reporting(on, &account, "orbist", tokens, time);
+        self.persist_reporting(active);
+    }
+
+    pub(super) fn approve_diagnostic_reporting(&self) {
+        orbist_trace::skip!("Delegates to diagnostics::State::approve which traces approval");
+        let active = self.diagnostics.borrow_mut().approve();
+        self.persist_reporting(active);
+    }
+
+    pub(super) fn decline_diagnostic_reporting(&self) {
+        orbist_trace::skip!("Delegates to diagnostics::State::decline which traces refusal");
+        let active = self.diagnostics.borrow_mut().decline();
+        self.persist_reporting(active);
+    }
+
+    pub(super) fn start_freeze_recording(&self) {
+        match self.link.request(LocalRequest::StartFreeze {
+            threshold_ms: 250,
+            limit: 64,
+        }) {
+            Ok(orbist_protocol::LocalReply::Done) => {
+                let mut state = self.diagnostics.borrow_mut();
+                state.freeze_running = true;
+                "Recording stalls".clone_into(&mut state.freeze_status);
+                orbist_trace::event!("desktop.freeze_started");
+            }
+            Ok(orbist_protocol::LocalReply::Refused { reason }) | Err(reason) => {
+                let mut state = self.diagnostics.borrow_mut();
+                state.freeze_running = false;
+                state.freeze_status = reason;
+                orbist_trace::event!("desktop.freeze_refused");
+            }
+            Ok(_) => {}
+        }
+    }
+
+    pub(super) fn stop_freeze_recording(&self) {
+        match self.link.request(LocalRequest::StopFreeze) {
+            Ok(orbist_protocol::LocalReply::FreezeStopped { stalls, dropped }) => {
+                let mut state = self.diagnostics.borrow_mut();
+                state.freeze_running = false;
+                state.freeze_status = format!("{} stalls, {} dropped", stalls.len(), dropped);
+                orbist_trace::event!("desktop.freeze_stopped", "stalls": stalls.len(), "dropped": dropped);
+            }
+            Ok(orbist_protocol::LocalReply::Refused { reason }) | Err(reason) => {
+                let mut state = self.diagnostics.borrow_mut();
+                state.freeze_running = false;
+                state.freeze_status = reason;
+                orbist_trace::event!("desktop.freeze_refused");
+            }
+            Ok(_) => {}
+        }
+    }
+
+    pub(super) fn export_diagnostic_corpus(&self) {
+        let path = self.folder.join("corpus.json");
+        match self.link.request(LocalRequest::ExportCorpus {
+            path: path.to_string_lossy().into_owned(),
+        }) {
+            Ok(orbist_protocol::LocalReply::CorpusExported { events, .. }) => {
+                self.diagnostics.borrow_mut().corpus_status = format!("Exported {events} events");
+                orbist_trace::event!("desktop.corpus_exported", "events": events);
+            }
+            Ok(orbist_protocol::LocalReply::Refused { reason }) | Err(reason) => {
+                self.diagnostics.borrow_mut().corpus_status = reason;
+                orbist_trace::event!("desktop.corpus_export_refused");
+            }
+            Ok(_) => {}
+        }
     }
 
     pub fn settle(&self) {
@@ -410,6 +514,24 @@ fn append_review(note: &mut String, key: &str, review: &orbist_protocol::local::
     }
 }
 
+fn task_card(row: &CardView, mate: &Crewmate, byline: &str, note: &str) -> Card {
+    orbist_trace::skip!("Read-only presentation of task actions and review details");
+    let mut card = if row.kind == CardKind::Outcome && mate.state != crate::model::CrewState::Landed
+    {
+        crew_card(mate)
+    } else {
+        cards::render(row, &mate.title, byline)
+    };
+    if row.kind == CardKind::Outcome
+        && (note.starts_with("Awaiting review")
+            || note.contains(" · Acceptance criteria · ")
+            || note.contains(" · No automated check · "))
+    {
+        note.clone_into(&mut card.lead);
+    }
+    card
+}
+
 fn order_cards(
     cards: &mut [Card],
     source: &[(u64, CardView)],
@@ -475,7 +597,30 @@ fn classify_store_recovery(reason: &str) -> Option<StoreRecoveryKind> {
     }
 }
 
+fn project_steps(steps: &[orbist_protocol::PlanStepView]) -> (Vec<crate::model::PlanStep>, u8, u8) {
+    orbist_trace::skip!("Pure projection of protocol plan steps for display");
+    let projected: Vec<crate::model::PlanStep> = steps
+        .iter()
+        .map(|step| crate::model::PlanStep {
+            id: step.id.clone(),
+            title: step.title.clone(),
+            state: runs::step_state_of(step.state),
+            parents: step.parents.clone(),
+        })
+        .collect();
+    let done = u8::try_from(
+        projected
+            .iter()
+            .filter(|step| step.state == crate::card::StepState::Done)
+            .count(),
+    )
+    .unwrap_or(u8::MAX);
+    let total = u8::try_from(projected.len()).unwrap_or(u8::MAX);
+    (projected, done, total)
+}
+
 pub struct LiveWorkspace {
+    navigation: Option<desktop::Navigation>,
     home: Rc<Home>,
     first_mates: Vec<FirstMate>,
     cards: HashMap<String, Vec<Card>>,
@@ -538,7 +683,9 @@ impl LiveWorkspace {
                 service,
             )
         };
+        let navigation = desktop::navigation(&home.coordinator()).ok().flatten();
         let mut workspace = Self {
+            navigation,
             home,
             first_mates: Vec::new(),
             cards: HashMap::new(),
@@ -556,6 +703,16 @@ impl LiveWorkspace {
 
     fn run(&self, key: &str) -> Option<&orbist_protocol::RunView> {
         self.shown.as_ref()?.runs.iter().find(|run| run.task == key)
+    }
+
+    fn crew_view(&self, key: &str) -> Option<&orbist_protocol::CrewView> {
+        orbist_trace::skip!("Read-only lookup of a cached CrewView in the shown snapshot");
+        self.shown
+            .as_ref()?
+            .mates
+            .iter()
+            .flat_map(|mate| &mate.crew)
+            .find(|crew| crew.task == key)
     }
 
     fn read(&mut self) {
@@ -605,6 +762,55 @@ impl LiveWorkspace {
         }
     }
 
+    fn pin_output(&self, card: &Card) -> Result<(), String> {
+        orbist_trace::skip!("pin_note traces the request before sending it");
+        let mate = self
+            .shown
+            .as_ref()
+            .and_then(|view| {
+                let task = card.task.as_deref().unwrap_or(&card.id);
+                view.mates
+                    .iter()
+                    .find(|mate| mate.crew.iter().any(|crew| crew.task == task))
+                    .map(|mate| mate.id.clone())
+            })
+            .unwrap_or_else(|| GLOBAL.to_owned());
+        self.pin_note(orbist_protocol::PinnedNoteView {
+            id: format!("note/{}", card.id),
+            task: card.task.clone().unwrap_or_else(|| card.id.clone()),
+            mate,
+            title: card.title.clone(),
+            summary: card.lead.clone(),
+            links: card
+                .lead
+                .split_whitespace()
+                .filter(|word| word.starts_with("https://") || word.starts_with("http://"))
+                .map(str::to_owned)
+                .collect(),
+            files: Vec::new(),
+            pr: None,
+        })
+    }
+
+    fn approval_request(id: String, answer: &str) -> (&'static str, LocalRequest) {
+        orbist_trace::skip!("decide traces the selected approval action");
+        if answer == "Always for this project" {
+            (
+                "approve_always",
+                LocalRequest::ApproveAlways { approval: id },
+            )
+        } else {
+            let allow = answer == "Allow once";
+            (
+                if allow { "approve" } else { "deny" },
+                LocalRequest::Approve {
+                    approval: id,
+                    allow,
+                },
+            )
+        }
+    }
+
     fn add_mate(&mut self, target: NavigationTarget, project: Option<&desktop::Project>) {
         orbist_trace::skip!("Assembles a mate view from the already shown state for display only");
         let id = target.conversation().0;
@@ -617,7 +823,9 @@ impl LiveWorkspace {
             let key = task.task.clone();
             let run = view.and_then(|view| view.runs.iter().find(|run| run.task == key));
             let state = runs::state_of(task.status);
-            let mut note = if task.status == CrewStatus::Asking {
+            let mut note = if task.status == CrewStatus::Asking
+                || (task.status == CrewStatus::Blocked && !task.note.is_empty())
+            {
                 task.note.clone()
             } else {
                 runs::note_of(state, run)
@@ -625,6 +833,11 @@ impl LiveWorkspace {
             if let Some(review) = &task.review {
                 append_review(&mut note, &key, review);
             }
+            let (steps, steps_done, steps_total) = project_steps(&task.steps);
+            let copy_path = task
+                .copy_path
+                .clone()
+                .or_else(|| run.and_then(|run| run.directory.clone()));
             let mate = Crewmate {
                 key: key.clone(),
                 title: task.title.clone(),
@@ -635,8 +848,11 @@ impl LiveWorkspace {
                 machine: self.home.computer.clone(),
                 elapsed: run.map_or_else(String::new, runs::elapsed_of),
                 files: String::new(),
-                steps_done: 0,
-                steps_total: 0,
+                steps_done,
+                steps_total,
+                steps,
+                dependencies: task.dependencies.clone(),
+                copy_path,
             };
             let byline = format!("{key} · {}", mate.machine);
             let mut route = None;
@@ -645,18 +861,7 @@ impl LiveWorkspace {
                 .iter()
                 .filter(|(_, row)| row.task == key)
             {
-                let mut card = if row.kind == CardKind::Outcome {
-                    let mut card = crew_card(&mate);
-                    if task.note.starts_with("Awaiting review")
-                        || task.note.contains(" · Acceptance criteria · ")
-                        || task.note.contains(" · No automated check · ")
-                    {
-                        card.lead.clone_from(&task.note);
-                    }
-                    card
-                } else {
-                    cards::render(row, &mate.title, &byline)
-                };
+                let mut card = task_card(row, &mate, &byline, &task.note);
                 let details = route.get_or_insert_with(|| {
                     desktop::route_details(&mut self.home.coordinator(), &key).unwrap_or_default()
                 });
@@ -684,6 +889,7 @@ impl LiveWorkspace {
         self.add_notices(&id);
         self.cards.insert(id.clone(), cards);
         self.first_mates.push(FirstMate {
+            appearance: project.and_then(|p| p.settings.appearance),
             id,
             name: project.map_or_else(
                 || "Global".to_owned(),
@@ -702,6 +908,10 @@ impl LiveWorkspace {
 }
 
 impl Workspace for LiveWorkspace {
+    fn navigation(&self) -> Option<&desktop::Navigation> {
+        orbist_trace::skip!("Read already projected route");
+        self.navigation.as_ref()
+    }
     fn keymap(&self) -> crate::keys::Keymap {
         orbist_trace::skip!("Reading private keyboard preferences");
         self.home.prefs.borrow().keymap.clone()
@@ -870,6 +1080,16 @@ impl Workspace for LiveWorkspace {
         }
     }
 
+    fn task_tags(&self, key: &str) -> Vec<String> {
+        orbist_trace::skip!("Reads cached task tags from the shown snapshot");
+        self.crew_view(key).map_or_default(|crew| crew.tags.clone())
+    }
+
+    fn backlogged(&self, key: &str) -> bool {
+        orbist_trace::skip!("Reads cached backlog flag from the shown snapshot");
+        self.crew_view(key).is_some_and(|crew| crew.backlogged)
+    }
+
     fn desktop_key(&self) -> Option<String> {
         let key = self
             .home
@@ -991,12 +1211,15 @@ impl Workspace for LiveWorkspace {
                     },
                 )
             } else if card.chip == Chip::RequiredAction {
-                let allow = answer == "Allow once";
+                Self::approval_request(id, answer)
+            } else if card.chip == Chip::Note && answer == "Pin to canvas" {
+                self.pin_output(card)?;
                 (
-                    if allow { "approve" } else { "deny" },
-                    LocalRequest::Approve {
-                        approval: id,
-                        allow,
+                    "pin_note",
+                    LocalRequest::Decide {
+                        card: id,
+                        update: self.updates.get(&card.id).cloned().unwrap_or_default(),
+                        answer: answer.to_owned(),
                     },
                 )
             } else if let Some(question) = question
@@ -1058,6 +1281,36 @@ impl Workspace for LiveWorkspace {
             "notice": notice
         );
         Some((mate.clone(), task.clone()))
+    }
+
+    fn notice_mate(&self, notice: &str) -> Option<String> {
+        orbist_trace::skip!("Read-only lookup of the mate owning a notice");
+        self.notices
+            .iter()
+            .find(|(known, ..)| known.id == notice)
+            .map(|(_, mate, _)| mate.clone())
+    }
+
+    fn pinned_notes(&self, mate: &str) -> Vec<orbist_protocol::PinnedNoteView> {
+        orbist_trace::skip!("Read-only projection of persisted pinned notes for a mate");
+        self.shown.as_ref().map_or_else(Vec::new, |view| {
+            view.pinned_notes
+                .iter()
+                .filter(|note| note.mate == mate)
+                .cloned()
+                .collect()
+        })
+    }
+
+    fn pin_note(&self, note: orbist_protocol::PinnedNoteView) -> Result<(), String> {
+        orbist_trace::event!("desktop.pin_note", "id": &note.id, "task": &note.task);
+        self.home.send(&LocalRequest::PinNote { note })
+    }
+
+    fn unpin_note(&self, id: &str) -> Result<(), String> {
+        orbist_trace::event!("desktop.unpin_note", "id": id);
+        self.home
+            .send(&LocalRequest::UnpinNote { id: id.to_owned() })
     }
 
     fn activity(&self, mate: &str) -> Vec<Event> {
@@ -1228,6 +1481,34 @@ mod tests {
         );
     }
 
+    fn crew_row(task: &str, title: &str, status: CrewStatus) -> CrewView {
+        CrewView {
+            review: None,
+            task: task.to_owned(),
+            title: title.to_owned(),
+            status,
+            note: String::new(),
+            dependencies: Vec::new(),
+            ready: false,
+            tags: Vec::new(),
+            backlogged: false,
+            steps: Vec::new(),
+            copy_path: None,
+        }
+    }
+
+    fn card_view(id: &str, task: &str, kind: CardKind, lead: &str, update: &str) -> CardView {
+        CardView {
+            id: id.to_owned(),
+            task: task.to_owned(),
+            kind,
+            lead: lead.to_owned(),
+            update: update.to_owned(),
+            risk: None,
+            command: None,
+        }
+    }
+
     #[test]
     fn order_cards_prioritizes_urgent_approvals_and_excludes_unauthorized_tasks() {
         let mate = MateView {
@@ -1238,69 +1519,33 @@ mod tests {
             draft: None,
             history: Vec::new(),
             crew: vec![
-                CrewView {
-                    review: None,
-                    task: "t1".to_owned(),
-                    title: "Question one".to_owned(),
-                    status: CrewStatus::Asking,
-                    note: String::new(),
-                },
-                CrewView {
-                    review: None,
-                    task: "t2".to_owned(),
-                    title: "Outcome two".to_owned(),
-                    status: CrewStatus::Landed,
-                    note: String::new(),
-                },
-                CrewView {
-                    review: None,
-                    task: "t3".to_owned(),
-                    title: "Approval three".to_owned(),
-                    status: CrewStatus::Working,
-                    note: String::new(),
-                },
+                crew_row("t1", "Question one", CrewStatus::Asking),
+                crew_row("t2", "Outcome two", CrewStatus::Landed),
+                crew_row("t3", "Approval three", CrewStatus::Working),
             ],
         };
         let projected = vec![
             (
                 1,
-                CardView {
-                    id: "t1".to_owned(),
-                    task: "t1".to_owned(),
-                    kind: CardKind::Question,
-                    lead: "Need answer".to_owned(),
-                    update: "u1".to_owned(),
-                },
+                card_view("t1", "t1", CardKind::Question, "Need answer", "u1"),
             ),
             (
                 2,
-                CardView {
-                    id: "t2".to_owned(),
-                    task: "t2".to_owned(),
-                    kind: CardKind::Outcome,
-                    lead: "Finished".to_owned(),
-                    update: "u2".to_owned(),
-                },
+                card_view("t2", "t2", CardKind::Outcome, "Finished", "u2"),
             ),
             (
                 3,
-                CardView {
-                    id: "a3".to_owned(),
-                    task: "t3".to_owned(),
-                    kind: CardKind::Approval,
-                    lead: "Approve".to_owned(),
-                    update: "a3".to_owned(),
-                },
+                card_view("a3", "t3", CardKind::Approval, "Approve", "a3"),
             ),
             (
                 0,
-                CardView {
-                    id: "hidden".to_owned(),
-                    task: "other-project-task".to_owned(),
-                    kind: CardKind::Approval,
-                    lead: "Hidden".to_owned(),
-                    update: "hidden".to_owned(),
-                },
+                card_view(
+                    "hidden",
+                    "other-project-task",
+                    CardKind::Approval,
+                    "Hidden",
+                    "hidden",
+                ),
             ),
         ];
         let mut cards = vec![

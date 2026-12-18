@@ -289,6 +289,28 @@ pub enum Build {
 }
 
 #[must_use]
+pub fn build_kind(debug: bool, version: &str, alpha_feature: bool) -> Build {
+    orbist_trace::skip!("Pure build channel classification from compile flags and version");
+    if debug {
+        Build::Development
+    } else if alpha_feature || version.contains("-nightly") || version.contains("-alpha") {
+        Build::Alpha
+    } else {
+        Build::Normal
+    }
+}
+
+#[must_use]
+pub fn current_build() -> Build {
+    orbist_trace::skip!("Pure wrapper around compile-time build classification");
+    build_kind(
+        cfg!(debug_assertions),
+        env!("CARGO_PKG_VERSION"),
+        cfg!(feature = "alpha"),
+    )
+}
+
+#[must_use]
 pub fn observe_available(build: Build, saved_preference: bool) -> bool {
     saved_preference && build != Build::Normal
 }

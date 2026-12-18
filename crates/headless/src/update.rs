@@ -100,6 +100,7 @@ pub(crate) struct Updater {
     interval: Duration,
     gate: Mutex<()>,
     restarting: AtomicBool,
+    network: std::sync::RwLock<crate::service::cloud::NetworkGate>,
 }
 
 #[derive(Default)]
@@ -121,6 +122,32 @@ pub(crate) struct Fleet<F> {
 }
 
 impl Updater {
+    pub(crate) fn bind_network(&self, gate: crate::service::cloud::NetworkGate) {
+        orbist_trace::skip!("Binds updater poll checks to the live NetworkMode watch gate");
+        *self.network.write().unwrap_or_else(PoisonError::into_inner) = gate;
+    }
+
+    fn network_allows_fetch(&self) -> bool {
+        let mode = self
+            .network
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .mode();
+        let allowed =
+            mode.allows_network() && (mode.allows_orbist_service() || self.manifest.is_some());
+        if allowed {
+            orbist_trace::skip!("Update feed lookup is permitted under current NetworkMode");
+        } else {
+            let label = match mode {
+                orbist_cloud::NetworkMode::Offline => "offline",
+                orbist_cloud::NetworkMode::Privacy => "privacy",
+                orbist_cloud::NetworkMode::Online => "online",
+            };
+            orbist_trace::event!("network.blocked", "surface": "update", "mode": label);
+        }
+        allowed
+    }
+
     fn host(&self) -> Result<ReleaseHost, CheckError> {
         orbist_trace::skip!("Host configuration includes key and private executable path");
         let mut host = ReleaseHost::for_updates(&self.program, self.key.as_deref())?;
@@ -155,6 +182,9 @@ impl Updater {
 
     fn fetch(&self, install: &str, host: &mut ReleaseHost) -> Result<Store, CheckError> {
         orbist_trace::skip!("ReleaseHost records feed lookup without exposing its URL");
+        if !self.network_allows_fetch() {
+            return Err(CheckError::Unreachable);
+        }
         let manifest = host
             .channel_latest(self.channel, self.manifest.as_deref())
             .ok_or(CheckError::Unreachable)?;
@@ -181,6 +211,9 @@ impl Updater {
 
     fn check(&self) -> Result<bool, CheckError> {
         orbist_trace::skip!("Update polling and peer requests share the traced feed lookup");
+        if !self.network_allows_fetch() {
+            return Err(CheckError::Unreachable);
+        }
         let _held = self.gate.lock().unwrap_or_else(PoisonError::into_inner);
         let mut host = self.host()?;
         let mut journal = self.fetch(INSTALL, &mut host)?;
@@ -192,6 +225,9 @@ impl Updater {
 
     fn check_fleet<F: Follower>(&self, fleet: &Fleet<F>) -> Result<bool, CheckError> {
         orbist_trace::skip!("Update polling and peer requests share the traced feed lookup");
+        if !self.network_allows_fetch() {
+            return Err(CheckError::Unreachable);
+        }
         let _held = self.gate.lock().unwrap_or_else(PoisonError::into_inner);
         let name = fleet.name.as_str();
         let mut host = self.host()?;
@@ -240,6 +276,9 @@ impl Updater {
         body: &str,
     ) -> Option<String> {
         orbist_trace::skip!("Update polling and peer requests share the traced feed lookup");
+        if !self.network_allows_fetch() {
+            return None;
+        }
         let _held = self.gate.lock().unwrap_or_else(PoisonError::into_inner);
         let mut host = self.host().ok()?;
         let mut journal = self.open(name).ok()?;
@@ -396,5 +435,6 @@ pub(crate) fn configure(
         interval: Duration::from_secs(settings.interval.max(1)),
         gate: Mutex::new(()),
         restarting: AtomicBool::new(false),
+        network: std::sync::RwLock::new(crate::service::cloud::NetworkGate::default()),
     })))
 }

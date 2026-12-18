@@ -269,6 +269,10 @@ async fn remote_dispatch_projects_states_and_keeps_non_git_local() -> TestResult
         .ok_or("missing projected run")?;
     assert_eq!(run.state, RunState::Waiting);
     assert!(run.detail.contains("Assigned"));
+    assert_eq!(
+        desktop::fleet::view(&coord, 5_000)?.workers[0].free_slots,
+        1
+    );
 
     let batch = poll_worker(
         &mut coord,
@@ -306,6 +310,10 @@ async fn remote_dispatch_projects_states_and_keeps_non_git_local() -> TestResult
         .ok_or("missing started run")?;
     assert_eq!(run.state, RunState::Working);
     assert!(run.detail.contains("Provider started"));
+    assert_eq!(
+        desktop::fleet::view(&coord, 6_500)?.workers[0].free_slots,
+        1
+    );
     assert_eq!(run.provider, "claude");
     assert_eq!(run.account, "acct-***1");
     Ok(())
@@ -829,6 +837,7 @@ async fn start_delivered(
     device: &mut Device,
     prof: &[Profile],
     repo_dir: &Path,
+    free_before_start: u32,
     at_ms: u64,
 ) -> Result<Order, Box<dyn Error>> {
     let (home_net, worker_net) = nets;
@@ -837,7 +846,7 @@ async fn start_delivered(
         home_net,
         device,
         worker_net,
-        &poll_with(prof.to_vec(), 2, at_ms, None),
+        &poll_with(prof.to_vec(), free_before_start, at_ms, None),
         at_ms,
     )
     .await?;
@@ -855,7 +864,12 @@ async fn start_delivered(
         home_net,
         device,
         worker_net,
-        &poll_with(prof.to_vec(), 2, at_ms + 100, Some(started)),
+        &poll_with(
+            prof.to_vec(),
+            free_before_start - 1,
+            at_ms + 100,
+            Some(started),
+        ),
         at_ms + 100,
     )
     .await?;
@@ -903,10 +917,10 @@ async fn subtree_stop_survives_offline_worker_and_restart_and_cancels_pending_de
     desktop::queue_run(&mut coord, &parent.0)?;
     let _ = desktop::prepare_runs(&mut coord, setup_empty(dir.path(), &programs))?;
     let nets = (&home_net, &worker_net);
-    let root = start_delivered(&mut coord, nets, &mut device, &prof, &repo_dir, 6_000).await?;
+    let root = start_delivered(&mut coord, nets, &mut device, &prof, &repo_dir, 2, 6_000).await?;
     desktop::queue_run(&mut coord, &running.0)?;
     let _ = desktop::prepare_runs(&mut coord, setup_empty(dir.path(), &programs))?;
-    let child = start_delivered(&mut coord, nets, &mut device, &prof, &repo_dir, 6_500).await?;
+    let child = start_delivered(&mut coord, nets, &mut device, &prof, &repo_dir, 1, 6_500).await?;
     assert_eq!(child.attempt.task_id, running);
 
     desktop::queue_run(&mut coord, &pending.0)?;

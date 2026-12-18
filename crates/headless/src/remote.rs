@@ -472,6 +472,7 @@ fn allowed_workspace_request(role: Role, request: &LocalRequest) -> bool {
         LocalRequest::EditRule { .. }
         | LocalRequest::RemoveRule { .. }
         | LocalRequest::Shutdown
+        | LocalRequest::ShutdownIfIdle { .. }
         | LocalRequest::ReadPermissions
         | LocalRequest::RevokeAlways { .. }
         | LocalRequest::Approve {
@@ -1215,6 +1216,7 @@ fn needs_idempotency_key(request: &LocalRequest) -> bool {
             | LocalRequest::Records { .. }
             | LocalRequest::ServiceReport
             | LocalRequest::Shutdown
+            | LocalRequest::ShutdownIfIdle { .. }
             | LocalRequest::StartAccountSignIn { .. }
             | LocalRequest::CancelAccountSignIn { .. }
     )
@@ -3546,6 +3548,7 @@ fn remote_roles_cannot_use_local_task_controls_or_read_lessons_and_command_recor
         LocalRequest::ExportHistory,
         LocalRequest::SetCopyRetention { days: Some(1) },
         LocalRequest::Shutdown,
+        LocalRequest::ShutdownIfIdle { debug_only: false },
     ];
     for role in [
         Role::Worker,

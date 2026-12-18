@@ -1,4 +1,5 @@
-use std::{io, path::Path};
+use super::Job;
+use std::{io, path::Path, sync::mpsc::Sender};
 #[cfg(unix)]
 use std::{
     io::{Read, Write},
@@ -79,11 +80,11 @@ fn handshake(socket: &Path) -> io::Result<UnixStream> {
 }
 
 #[cfg(unix)]
-pub(super) fn attach(socket: &Path) -> Option<Subscription> {
+pub(super) fn attach(socket: &Path, jobs: Sender<Job>, id: u64) -> Option<Subscription> {
     if !orbist_trace::enabled() {
         return None;
     }
-    match connect(socket) {
+    match connect(socket, jobs, id) {
         Ok(link) => {
             orbist_trace::event!("trace.link.attached");
             Some(link)
@@ -96,7 +97,7 @@ pub(super) fn attach(socket: &Path) -> Option<Subscription> {
 }
 
 #[cfg(windows)]
-pub(super) fn attach(_socket: &Path) -> Option<Subscription> {
+pub(super) fn attach(_socket: &Path, _jobs: Sender<Job>, _id: u64) -> Option<Subscription> {
     if !orbist_trace::enabled() {
         return None;
     }
@@ -105,7 +106,7 @@ pub(super) fn attach(_socket: &Path) -> Option<Subscription> {
 }
 
 #[cfg(unix)]
-fn connect(socket: &Path) -> io::Result<Subscription> {
+fn connect(socket: &Path, jobs: Sender<Job>, id: u64) -> io::Result<Subscription> {
     orbist_trace::skip!("attach reports the outcome after the reader starts");
     let stream = handshake(socket)?;
     let control = stream.try_clone()?;
@@ -113,7 +114,7 @@ fn connect(socket: &Path) -> io::Result<Subscription> {
     let reader_stop = Arc::clone(&stop);
     let reader = thread::Builder::new()
         .name("orbist-trace-link".to_owned())
-        .spawn(move || read_loop(stream, &reader_stop))?;
+        .spawn(move || read_loop(stream, &reader_stop, &jobs, id))?;
     Ok(Subscription {
         stop,
         stream: control,
@@ -139,12 +140,13 @@ fn read_frame(stream: &mut UnixStream) -> io::Result<Vec<u8>> {
 }
 
 #[cfg_attr(not(unix), allow(dead_code))]
-fn forward(payload: &[u8]) -> io::Result<()> {
+fn forward(payload: &[u8]) -> io::Result<bool> {
+    orbist_trace::skip!("Re-records the service event without duplicating it");
     let Value::Object(mut frame) = serde_json::from_slice(payload)? else {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid_frame"));
     };
     if frame.get("pid").and_then(Value::as_u64) == Some(u64::from(std::process::id())) {
-        return Ok(());
+        return Ok(false);
     }
     let Some(Value::String(event)) = frame.remove("event") else {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid_frame"));
@@ -162,19 +164,12 @@ fn forward(payload: &[u8]) -> io::Result<()> {
     if let Some(ts_ms) = frame.remove("ts_ms") {
         fields.insert("coordinator_ts_ms".to_owned(), ts_ms);
     }
-    if event == "trace.off" {
-        use std::io::Write as _;
-        drop(writeln!(
-            io::stderr(),
-            "Orbist service tracing is off; start the service with --debug to collect its events"
-        ));
-    }
     orbist_trace::record(&event, Value::Object(fields));
-    Ok(())
+    Ok(event == "trace.off")
 }
 
 #[cfg(unix)]
-fn read_loop(mut stream: UnixStream, stop: &AtomicBool) {
+fn read_loop(mut stream: UnixStream, stop: &AtomicBool, jobs: &Sender<Job>, id: u64) {
     let reason = loop {
         if stop.load(Ordering::Acquire) {
             break "closed".to_owned();
@@ -183,7 +178,11 @@ fn read_loop(mut stream: UnixStream, stop: &AtomicBool) {
             break "disabled".to_owned();
         }
         match read_frame(&mut stream).and_then(|payload| forward(&payload)) {
-            Ok(()) => {}
+            Ok(true) => {
+                jobs.send(Job::TraceOff(id)).ok();
+                break "trace_off".to_owned();
+            }
+            Ok(false) => {}
             Err(_) if stop.load(Ordering::Acquire) => break "closed".to_owned(),
             Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => break "eof".to_owned(),
             Err(error) => break error.to_string(),
@@ -260,7 +259,8 @@ mod tests {
         });
 
         let mut rx = orbist_trace::subscribe();
-        let subscription = attach(&socket).ok_or("expected trace subscription")?;
+        let subscription = attach(&socket, std::sync::mpsc::channel().0, 0)
+            .ok_or("expected trace subscription")?;
         let mut saw_self = false;
         let forwarded = next_matching(
             || rx.try_recv(),
@@ -313,7 +313,7 @@ mod tests {
             Ok(())
         });
         let mut rx = orbist_trace::subscribe();
-        assert!(attach(&socket).is_none());
+        assert!(attach(&socket, std::sync::mpsc::channel().0, 0).is_none());
         assert!(
             next_matching(|| rx.try_recv(), |v| v["event"] == "trace.link.unsupported").is_some()
         );

@@ -168,7 +168,7 @@ impl Home {
                 Ok(service::Found {
                     directory: directory.clone(),
                     fallback: None,
-                    remote: false,
+                    kind: service::ServiceKind::External,
                 })
             }),
         )?;
@@ -796,24 +796,41 @@ impl LiveWorkspace {
                     .iter()
                     .flat_map(|mate| &mate.crew)
                     .filter(|crew| {
-                        view.runs
-                            .iter()
-                            .any(|run| run.task == crew.task && run.status == CrewStatus::Working)
+                        view.runs.iter().any(|run| {
+                            run.task == crew.task
+                                && !matches!(run.status, CrewStatus::Landed | CrewStatus::Failed)
+                        })
                     })
                     .map(|crew| crew.title.clone())
                     .collect()
             });
-            let service = service.map(|(text, reason, reconnect)| ServiceNotice {
-                retry: reason.is_some(),
-                reconnect,
-                pauses,
-                text: reason.map_or(text, |reason| {
-                    tr!(
-                        "Could not join your tailnet: {reason}. Running on this computer only.",
-                        reason = reason
-                    )
-                }),
-            });
+            let trace_notice = mirror
+                .trace_notice
+                .as_ref()
+                .filter(|_| mirror.state == State::Connected);
+            let service = service
+                .or_else(|| trace_notice.map(|_| (String::new(), None, false)))
+                .map(|(text, reason, reconnect)| {
+                    let retry = reason.is_some() || trace_notice.is_some_and(|(_, retry)| *retry);
+                    let mut text = reason.map_or(text, |reason| {
+                        tr!(
+                            "Could not join your tailnet: {reason}. Running on this computer only.",
+                            reason = reason
+                        )
+                    });
+                    if let Some((notice, _)) = trace_notice {
+                        if !text.is_empty() {
+                            text.push(' ');
+                        }
+                        text.push_str(notice);
+                    }
+                    ServiceNotice {
+                        text,
+                        retry,
+                        reconnect,
+                        pauses,
+                    }
+                });
             (
                 mirror.view.clone(),
                 mirror.cards.cards(),

@@ -1382,6 +1382,7 @@ impl Service {
                 |error| refused(&error),
                 |view| LocalReply::View(Box::new(view)),
             ),
+            LocalRequest::ShutdownIfIdle { .. } => refused(&"service restart deferred"),
             request => settings::answer(home, &self.data, request),
         }
     }

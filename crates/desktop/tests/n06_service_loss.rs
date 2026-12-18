@@ -83,7 +83,7 @@ fn start_with(
             Ok(service::Found {
                 directory: folder.clone(),
                 fallback: launched.fallback,
-                remote: false,
+                kind: service::ServiceKind::External,
             })
         }),
     )
@@ -464,7 +464,7 @@ fn a_moved_home_shows_successor_offers_reconnect_and_backs_off(cx: &mut TestAppC
             Ok(service::Found {
                 directory,
                 fallback: None,
-                remote: false,
+                kind: service::ServiceKind::External,
             })
         }),
     )

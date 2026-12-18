@@ -25,6 +25,10 @@ See the [combined CI runner estimates](#ci-runner-estimates) for job times and p
 
 ## Debug trace coverage
 
+Run `orbist --debug` to record desktop events and, on Unix, events from the attached local service. Use the desktop trace ID with `scripts/debug-trace --summary ID`. Each process writes its own private recording. The desktop passes `--debug` before the headless subcommand, including on loopback fallback. Remote hosts require a separate recording.
+
+Closing the window leaves the service running and recording. The next ordinary launch restarts an idle desktop-managed debug coordinator without tracing. If work is active, let it finish and launch again. Conversely, a debug desktop receiving `trace.off` restarts an idle managed coordinator with tracing. If the service cannot confirm it is idle, Retry lets you review the work a restart will pause. For an installed Linux service, insert `--debug` before `coordinator` in the `ExecStart` line of `orbist.service`, then run `systemctl --user daemon-reload && systemctl --user restart orbist.service` when idle. Remove the flag and repeat those commands to stop recording.
+
 Run `CHECK_BASE=origin/main cargo --locked xtask trace-coverage` to check a branch. Both `scripts/check --quick` and CI enforce the rule. Without `CHECK_BASE`, the check uses the common ancestor of `HEAD` and `origin/main`, or `HEAD` when the remote branch is unavailable.
 
 The check compares Rust function bodies under `crates/*/src`, including methods, default trait implementations and untracked files. Tests, simulations, the trace recorder and xtask are outside this check.

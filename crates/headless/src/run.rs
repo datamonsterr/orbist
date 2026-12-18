@@ -950,6 +950,23 @@ where
     }
 }
 
+fn shutdown_allowed(request: &LocalRequest, home: &Coordinator) -> bool {
+    use orbist_engine::desktop::{RunState, runs};
+    match request {
+        LocalRequest::Shutdown => true,
+        LocalRequest::ShutdownIfIdle { debug_only } => {
+            let idle = (!debug_only || orbist_trace::recording())
+                && runs(home).is_ok_and(|runs| {
+                    runs.iter()
+                        .all(|run| matches!(run.state, RunState::Done | RunState::Failed))
+                });
+            orbist_trace::event!("service.shutdown_checked", "allowed": idle, "debug_only": debug_only);
+            idle
+        }
+        _ => false,
+    }
+}
+
 async fn elected(
     replica: &Link,
     home: &mut Coordinator,
@@ -985,7 +1002,7 @@ async fn elected(
             ()=tokio::time::sleep(ELECTION_POLL)=>{}
             Some(job)=phone::next(phones)=>job(home,service),
             Some((request,reply,caller,completion))=calls.recv()=> {
-                if request == LocalRequest::Shutdown && caller.origin() == "local" {
+                if caller.origin() == "local" && shutdown_allowed(&request, home) {
                     local::acknowledge_shutdown(reply, completion).await;
                     return None;
                 }
@@ -1307,7 +1324,7 @@ async fn coordinate<T: Transport>(
                 reply.send(enroll::handle_wire_request(&mut coordinator, request, now())).ok();
             }
             Some((request, reply, caller, completion)) = calls.recv() => {
-                if request == LocalRequest::Shutdown {
+                if caller.origin() == "local" && shutdown_allowed(&request, &coordinator) {
                     local::acknowledge_shutdown(reply, completion).await;
                     return Ok(());
                 }

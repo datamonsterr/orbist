@@ -616,7 +616,7 @@ mod tests {
                 assert!(text.contains(needle), "{text}");
             }
             if program.starts_with("/usr") {
-                assert!(plan.files.is_empty());
+                assert_eq!(plan.files, Vec::<PathBuf>::new());
             }
         }
         Ok(())

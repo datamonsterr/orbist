@@ -191,6 +191,21 @@ fn switch(label: &str, on: bool) -> AnyElement {
     .into_any_element()
 }
 
+fn button_intent(label: &str, action: &str) -> Option<Intent> {
+    orbist_trace::skip!("Pure settings button mapping; run_setting traces the selected intent");
+    if label == "Purge task data" || label == tr!("Purge task data") {
+        Some(Intent::PromptPurge)
+    } else if label == "Delete all local data" || label == tr!("Delete all local data") {
+        Some(Intent::PromptReset)
+    } else if action == tr!("Reset Orbist…") {
+        Some(Intent::PromptRemoval(false))
+    } else if action == tr!("Uninstall Orbist…") {
+        Some(Intent::PromptRemoval(true))
+    } else {
+        None
+    }
+}
+
 fn control_of(row: &SettingsRow, cx: &mut Context<Shell>) -> Vec<AnyElement> {
     orbist_trace::skip!("Renders a settings row control; click handlers dispatch traced intents");
     let text = |value: &str| mono(value.to_owned(), 12.0).text_color(theme::muted());
@@ -256,19 +271,7 @@ fn control_of(row: &SettingsRow, cx: &mut Context<Shell>) -> Vec<AnyElement> {
             } else {
                 theme::text()
             };
-            let intent = if row.label == "Purge task data" || row.label == tr!("Purge task data") {
-                Some(Intent::PromptPurge)
-            } else if row.label == "Delete all local data"
-                || row.label == tr!("Delete all local data")
-            {
-                Some(Intent::PromptReset)
-            } else if action == tr!("Reset Orbist…") {
-                Some(Intent::PromptRemoval(false))
-            } else if action == tr!("Uninstall Orbist…") {
-                Some(Intent::PromptRemoval(true))
-            } else {
-                None
-            };
+            let intent = button_intent(&row.label, action);
             let mut btn = button(
                 gpui::SharedString::from(format!("button-{}", row.label)),
                 format!("{}: {action}", row.label),

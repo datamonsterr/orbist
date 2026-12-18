@@ -65,8 +65,9 @@ struct Lease(File);
 
 impl Drop for Lease {
     fn drop(&mut self) {
+        orbist_trace::skip!("Cleanup during teardown cannot report an outcome");
         if let Err(error) = self.0.unlock() {
-            eprintln!("cannot release the store: {error}");
+            orbist_trace::err!("cannot release the store: {error}");
         }
     }
 }

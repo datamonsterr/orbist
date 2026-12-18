@@ -90,7 +90,7 @@ pub(crate) async fn show(state: Option<PathBuf>, json: bool) -> Result<(), RunEr
         Err(error) => return Err(unreachable(&directory, &error).into()),
     };
     match reply {
-        LocalReply::Status(view) if json => println!(
+        LocalReply::Status(view) if json => orbist_trace::out!(
             "{}",
             serde_json::to_string_pretty(&view).map_err(io::Error::other)?
         ),

@@ -190,7 +190,7 @@ impl Runtime {
         if let Ok(write) = put(STATE.into(), next, &view)
             && home.commit_with(None, &[write]).is_err()
         {
-            eprintln!("Cannot save migration progress. Rechecking provider receipts");
+            orbist_trace::err!("Cannot save migration progress. Rechecking provider receipts");
         }
     }
     fn held(&self, view: &CloudView, rollback: bool, p: cloud::MovePlan) -> Vec<(Resource, Id)> {

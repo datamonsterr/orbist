@@ -618,7 +618,7 @@ fn approved_rules_run_on_time_and_on_events_once() {
     assert_eq!(ran(&mut engine, later, &written), [(reply, later)]);
     assert_eq!(ran(&mut engine, later + 1, &written), []);
 
-    assert!(rule_runs(&engine, blocked).unwrap().is_empty());
+    assert_eq!(rule_runs(&engine, blocked).unwrap(), []);
     note_run(&mut engine, morning, first, "nothing landed").unwrap();
     let history: Vec<_> = rule_runs(&engine, morning)
         .unwrap()

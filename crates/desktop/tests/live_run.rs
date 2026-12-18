@@ -778,7 +778,7 @@ fn automation_pause_and_exact_approval_survive_reopening_the_home() {
     home.seed(|_| ());
     home.settle();
     assert_eq!(home.history(0).len(), 1);
-    assert!(!home.notes(0).is_empty());
+    assert_eq!(home.notes(0), "Scheduled by approved automation");
     home.edit_rule(0, "new wording");
     home.settle();
     assert_eq!(home.rules()[0].state(), "Draft");

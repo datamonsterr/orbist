@@ -295,6 +295,6 @@ mod tests {
                 .all(|task| task.input == "Outside item awaiting inbox triage")
         );
         assert_eq!(desktop::rule_runs(&home, 1).unwrap().len(), 2);
-        assert!(desktop::runs(&home).unwrap().is_empty());
+        assert_eq!(desktop::runs(&home).unwrap(), []);
     }
 }

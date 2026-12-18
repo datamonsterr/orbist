@@ -639,6 +639,14 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .w(px(STAGE_WIDTH))
         .h(px(STAGE_HEIGHT))
         .child(orbit_view(shell, scene, cx))
+        .child(
+            div()
+                .absolute()
+                .top(px(514.))
+                .left(px(100.))
+                .w(px(560.))
+                .child(super::provider::placement(shell, cx)),
+        )
         .child(composer(shell, asking, cx));
     div()
         .flex_1()

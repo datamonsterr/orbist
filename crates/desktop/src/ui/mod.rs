@@ -9,6 +9,7 @@ mod draw;
 mod figures;
 mod first_run;
 mod forms;
+mod provider;
 mod search_panel;
 mod settings_figures;
 mod settings_page;
@@ -199,6 +200,7 @@ pub struct Shell {
     workspace: Rc<dyn Workspace>,
     session: Session,
     motion: Motion,
+    provider: provider::Cloud,
     composer: Entity<InputState>,
     steering: Entity<InputState>,
     steer_target: Option<String>,
@@ -338,6 +340,7 @@ impl Shell {
             workspace,
             session,
             motion,
+            provider: provider::Cloud::default(),
             composer,
             steering,
             steer_target: None,
@@ -563,6 +566,7 @@ impl Shell {
                 } else {
                     self.workspace.save_draft(self.session.active(), &value);
                     self.session.set_draft(value);
+                    cx.notify();
                 }
             }
             InputEvent::Focus => {
@@ -578,7 +582,9 @@ impl Shell {
         if self.talk.recording.is_some() || self.talk.processing || text.trim().is_empty() {
             return;
         }
-        let sent = if self.talk.spoken {
+        let sent = if let Some(sent) = self.provider.send(self.session.active(), &text) {
+            sent
+        } else if self.talk.spoken {
             self.workspace.capture(
                 self.session.active(),
                 orbist_protocol::Capture::Spoken(text),
@@ -590,6 +596,8 @@ impl Shell {
             return;
         }
         orbist_trace::skip!("Sending clears private composer history navigation");
+        self.workspace.save_draft(self.session.active(), "");
+        cx.notify();
         self.recall = None;
         if self.talk.spoken {
             self.notice = None;
@@ -666,6 +674,9 @@ impl Shell {
     }
 
     pub fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.provider.pump() {
+            cx.notify();
+        }
         self.update_audio(window, cx);
         self.check_microphone(cx);
         if self.workspace.pump() {

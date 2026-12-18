@@ -3526,7 +3526,7 @@ fn remote_roles_cannot_use_local_task_controls_or_read_lessons_and_command_recor
         LocalRequest::SetDeviceSetting {
             device: None,
             key: orbist_protocol::control::SettingKey::Cap,
-            value: orbist_protocol::control::SettingValue::On,
+            value: orbist_protocol::control::SettingValue::Balanced,
             base_revision: 0,
         },
         LocalRequest::StartHeavy {
@@ -4167,8 +4167,8 @@ fn settings_reads_require_work_and_frames_cannot_forward_secrets_or_targets()
     let request = LocalRequest::DeviceConfig { device: None };
     let edit = LocalRequest::SetDeviceSetting {
         device: Some(orbist_protocol::NodeKey("studio".into())),
-        key: SettingKey::Panels,
-        value: SettingValue::On,
+        key: SettingKey::Preset,
+        value: SettingValue::Balanced,
         base_revision: 0,
     };
     for role in [
@@ -4189,7 +4189,17 @@ fn settings_reads_require_work_and_frames_cannot_forward_secrets_or_targets()
     let mut wire = serde_json::to_value(&edit)?;
     wire["body"]["key"] = serde_json::json!("credential");
     assert!(serde_json::from_value::<LocalRequest>(wire).is_err());
-    assert!(serde_json::from_str::<SettingKey>(r#""credential""#).is_err());
+    for key in [
+        "credential",
+        "routing",
+        "integrations",
+        "vault_reference",
+        "panels",
+        "observe",
+        "project_isolation",
+    ] {
+        assert!(serde_json::from_value::<SettingKey>(serde_json::json!(key)).is_err());
+    }
     assert!(serde_json::from_str::<SettingValue>(r#""secret-token""#).is_err());
     assert!(
         serde_json::from_str::<orbist_protocol::DeviceControl>(

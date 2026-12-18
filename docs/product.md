@@ -214,7 +214,7 @@ Start the desktop or a headless node with `--debug` to record a private local ti
 <a id="n01"></a>
 ### N01 · Native, quiet desktop
 
-With two or more enrolled computers, the Settings title bar offers Device on Intelligence (including presets and caps), Integrations, Secrets (vault references only), Projects (machine overrides), Observe and Panels. The column starts with “Editing <device>”. Keep the selection across tabs. Hide the picker for Appearance, Keyboard, Devices, recovery and other global pages.
+With two or more enrolled computers, show Device in the Settings title bar only on Intelligence. Start the column with “Editing <device>”. Remember the selection when returning from other pages. Scope only the preset, agent slot cap and Codex sign-in to that computer. Hide coordinator forms while editing another computer.
 
 Validate new project folders on the computer that owns the workspace. Keep both fields and show the reason inline if registration fails.
 
@@ -268,7 +268,7 @@ Show [unavailable workers and their reasons](../crates/desktop/tests/n02_fleet.r
 <a id="n03"></a>
 ### N03 · Effective configuration per computer
 
-Identify the target by enrollment key. Omit it for the coordinator. Show state and applied/desired revisions. Offline shows stale data and last contact. Queue edits as “Pending rev N · applies when <device> reconnects” and hold work until verified. Removed devices stay unavailable until another choice. Older peers show “unsupported”. Apply optimistic edits, discard superseded replies and re-read on errors. A stale base returns “Edited elsewhere — review”.
+Identify the target by enrollment key. Omit it for the coordinator. Show state and applied/desired revisions. For Preset and Cap show the effective applied value, winning source, any policy limit and the desired override when set. Toggle the desired override, starting from the effective value when unset. Allow Balanced or Background for Preset and one or two agent slots for Cap. A paused machine stays paused. Explicit machine slot limits take precedence over higher device caps. Without an explicit machine limit, Dedicated, Balanced and Background provide four, three and two local slots respectively. Workers start with one slot and reload verified caps on restart. Offline shows stale data and last contact. Queue edits as “Pending rev N · applies when <device> reconnects” and hold work until verified. Removed devices stay unavailable until another choice. Older peers show “unsupported”. Apply optimistic edits, discard superseded replies and re-read on errors. A stale base returns “Edited elsewhere — review”.
 
 Work access permits remote DeviceConfig reads and SetDeviceSetting edits for explicitly allowed key and value pairs. DeviceSignIn requires a local coordinator client. The authenticated fleet session delivers an allowlisted typed snapshot without a forwarding target. Reject arbitrary names, secret values and unsupported combinations. Acknowledge the exact revision after installation.
 

@@ -103,7 +103,7 @@ Boards: `Pan-Rails`, `Pan-Anatomy`, `Pan-Details`.
 
 ## Settings
 
-In the 40 px Settings bar put Device immediately left of Settings when two computers are enrolled. Combine a state dot, name, text status and rev applied/desired. Open the list below the bar, aligned right. Begin the column with Editing and the selected name. Keep the same device across Intelligence, Integrations, vault references, project machine overrides, Observe and Panels. Hide scope on global and recovery pages. Offline shows last contact and pending revision. A lost enrollment stays unavailable until an explicit selection. Offer Sign in on the named machine beside Codex.
+In the 40 px Settings bar put Device immediately left of Settings only on Intelligence when at least two computers are enrolled. Combine a state dot, name, text status and rev applied/desired. Open the list below the bar, aligned right. Begin the column with Editing and the selected name. Remember the selection on return. Show Preset (Balanced or Background) and Cap (one or two agent slots) with the applied value, source, optional policy limit and desired override. Hide local forms for a remote selection. Offline shows last contact and pending revision. A lost enrollment stays unavailable until an explicit selection. Offer Sign in on the named machine beside Codex when online.
 
 General shows the managed policy source and setting count only when policy applies. List Always grants with task and destination. Revoke changes the row to Ended. On a live execution prompt, Enter allows once. Deny is separate. Hide Always for this project for secrets and network requests. A changed MCP command requires fresh review.
 

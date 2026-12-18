@@ -20,19 +20,14 @@ pub struct ControlOrder {
     pub action: DeviceControl,
 }
 
-pub const SETTINGS: &str = "device-settings-v1";
+pub const SETTINGS: &str = "device-settings-v2";
+pub const DEFAULT_WORKER_SLOTS: u32 = 1;
 pub const CONFIG_BIT: u64 = 1 << 63;
 pub type Values = std::collections::BTreeMap<SettingKey, SettingValue>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SettingKey {
-    Routing,
-    Integrations,
-    VaultReference,
-    Panels,
-    Observe,
-    ProjectIsolation,
     Preset,
     Cap,
 }
@@ -40,12 +35,8 @@ pub enum SettingKey {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SettingValue {
-    On,
-    Off,
     Balanced,
-    Quiet,
-    DeviceVault,
-    AccountVault,
+    Background,
     One,
     Two,
 }
@@ -53,17 +44,11 @@ pub enum SettingValue {
 impl SettingKey {
     #[must_use]
     pub fn choices(self) -> [SettingValue; 2] {
-        use SettingValue::{Balanced, Off, On, One, Quiet, Two};
+        use SettingValue::{Background, Balanced, One, Two};
         orbist_trace::skip!("Static allowlist shared by picker and installer");
         match self {
-            Self::VaultReference => [SettingValue::DeviceVault, SettingValue::AccountVault],
-            Self::Preset => [Balanced, Quiet],
+            Self::Preset => [Balanced, Background],
             Self::Cap => [One, Two],
-            Self::Routing
-            | Self::Integrations
-            | Self::Panels
-            | Self::Observe
-            | Self::ProjectIsolation => [Off, On],
         }
     }
 }
@@ -77,6 +62,16 @@ pub struct DeviceSettings {
     pub failed: bool,
 }
 impl DeviceSettings {
+    #[must_use]
+    pub fn agent_cap(&self) -> Option<u32> {
+        orbist_trace::skip!("Only verified concurrency settings constrain admission");
+        match self.installed.get(&SettingKey::Cap) {
+            Some(SettingValue::One) => Some(1),
+            Some(SettingValue::Two) => Some(2),
+            _ => None,
+        }
+    }
+
     #[must_use]
     pub fn pending(&self) -> bool {
         orbist_trace::skip!("Read-only receipt comparison");

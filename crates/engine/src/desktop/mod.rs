@@ -79,3 +79,22 @@ pub fn install_revision(
     }
     Ok(())
 }
+
+pub fn installed_setting(
+    data: &std::path::Path,
+    key: orbist_protocol::control::SettingKey,
+) -> Result<Option<orbist_protocol::control::SettingValue>, String> {
+    orbist_trace::skip!("Read verified typed receipt without exposing installation values");
+    let name = format!("device.{key:?}");
+    applied_device_settings(data)?
+        .into_iter()
+        .find(|row| row.name == name)
+        .map(|row| {
+            key.choices()
+                .iter()
+                .copied()
+                .find(|value| format!("{value:?}") == row.value)
+                .ok_or_else(|| "unsupported setting".to_owned())
+        })
+        .transpose()
+}

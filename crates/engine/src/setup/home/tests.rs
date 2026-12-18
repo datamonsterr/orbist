@@ -202,3 +202,35 @@ fn capture_is_closed_over_future_targets_without_bundling_unrelated_files() {
     fs::write(root.path().join("office"), "token = 'LEAK'").unwrap();
     assert!(capture(root.path(), &Target::default()).is_err());
 }
+
+#[test]
+fn inherited_servers_follow_installed_device_policy() {
+    use crate::{desktop, setup::inherited};
+    use orbist_protocol::control::{SettingKey, SettingValue, Values};
+    orbist_trace::skip!("Verify the actual managed account config after each install");
+    let root =
+        repo("version=1\n[defaults.settings]\nmodel='base'\n[defaults.mcp]\ndocs='serve-docs'");
+    let state = tempfile::tempdir().unwrap();
+    let data = state.path();
+    let target = Target {
+        account: "bob".into(),
+        ..Target::default()
+    };
+    let (plan, files) = capture(root.path(), &target).unwrap();
+    inherited::approve(data, &plan.revision, &files, &[]).unwrap();
+    for (revision, mode) in [
+        (1, SettingValue::Configured),
+        (2, SettingValue::Disabled),
+        (3, SettingValue::Configured),
+    ] {
+        desktop::install_revision(data, revision, &Values::from([(SettingKey::Mcp, mode)]))
+            .unwrap();
+        inherited::prepare(data, &target, "codex").unwrap();
+        let config = fs::read_to_string(data.join("logins/bob/config.toml")).unwrap();
+        assert_eq!(
+            config.contains("serve-docs"),
+            mode == SettingValue::Configured
+        );
+        assert!(config.contains("base"));
+    }
+}

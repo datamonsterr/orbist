@@ -608,11 +608,6 @@ fn picker_edits_only_the_selected_worker(cx: &mut TestAppContext) {
         );
     });
     for tab in [
-        SettingsTab::Panels,
-        SettingsTab::Integrations,
-        SettingsTab::Projects,
-        SettingsTab::Secrets,
-        SettingsTab::Observe,
         SettingsTab::Models,
         SettingsTab::Routing,
         SettingsTab::Limits,
@@ -629,6 +624,147 @@ fn picker_edits_only_the_selected_worker(cx: &mut TestAppContext) {
     click(cx, "Device");
     click(cx, "Device: studio");
     assert_seen(cx, &[&format!("Preset: {expected:?}")]);
+}
+
+#[gpui::test]
+fn panels_keep_local_controls_while_a_worker_is_selected(cx: &mut TestAppContext) {
+    orbist_trace::skip!("Verify panel layout stays on this desktop");
+    let folder = tempfile::tempdir().unwrap();
+    let served = Served::new(folder.path(), Programs::none());
+    let _fleet = enroll(&served);
+    let (shell, cx) = window(cx, &served);
+    press(cx, "enter");
+    show_settings(&shell, cx, SettingsTab::Intelligence);
+    click(cx, "Device");
+    click(cx, "Device: studio");
+    show_settings(&shell, cx, SettingsTab::Panels);
+    assert!(!seen(cx, "Device"));
+    assert!(!seen(cx, "Editing studio"));
+    assert_seen(cx, &["Reset to defaults: Reset"]);
+    show_settings(&shell, cx, SettingsTab::Projects);
+    assert_seen(cx, &["Editing studio"]);
+}
+
+#[cfg(any(debug_assertions, feature = "alpha"))]
+fn verify_worker_tools(data: &std::path::Path) {
+    use orbist_engine::execution::NativeLaunch;
+    orbist_trace::skip!("Check the production worker launch policy after desktop edits");
+    let launch = NativeLaunch::system(Harness::Claude).unwrap();
+    let (launch, ask) = launch.worker_settings(data, Harness::Claude).unwrap();
+    assert!(ask);
+    assert!(
+        !launch
+            .arguments
+            .iter()
+            .any(|arg| arg == "bypassPermissions")
+    );
+    assert!(
+        launch
+            .arguments
+            .iter()
+            .any(|arg| arg == "--strict-mcp-config")
+    );
+}
+
+#[cfg(any(debug_assertions, feature = "alpha"))]
+#[gpui::test]
+fn scoped_pages_change_worker_launch_and_show_its_receipt(cx: &mut TestAppContext) {
+    use orbist_engine::desktop::{install_revision, installed_setting};
+    use orbist_protocol::control::{CONFIG_BIT, SettingKey, SettingValue};
+    orbist_trace::skip!("Follow desktop edits through worker delivery and effective readback");
+    let folder = tempfile::tempdir().unwrap();
+    let served = Served::new(folder.path(), Programs::none());
+    let (shell, cx) = window(cx, &served);
+    press(cx, "enter");
+    let edits = [
+        (
+            SettingsTab::Projects,
+            "Tool permission: Inherit",
+            "Tool permission: Ask before tools",
+            SettingKey::Permission,
+            SettingValue::Ask,
+        ),
+        (
+            SettingsTab::Integrations,
+            "MCP: Configured servers",
+            "MCP: Disabled",
+            SettingKey::Mcp,
+            SettingValue::Disabled,
+        ),
+        (
+            SettingsTab::Observe,
+            "Health readings in trace: Normal",
+            "Health readings in trace: Quiet",
+            SettingKey::Diagnostics,
+            SettingValue::Quiet,
+        ),
+        (
+            SettingsTab::Intelligence,
+            "Routing: Automatic",
+            "Routing: Explicit only",
+            SettingKey::Routing,
+            SettingValue::ExplicitOnly,
+        ),
+    ];
+    for (tab, before, _, key, _) in edits {
+        show_settings(&shell, cx, tab);
+        assert!(!seen(cx, "Device"));
+        assert_eq!(seen(cx, before), key != SettingKey::Routing);
+    }
+    show_settings(&shell, cx, SettingsTab::Secrets);
+    assert!(!seen(cx, "Device"));
+    assert_seen(cx, &["Credential reference: Automatic"]);
+    let (home, peer, mut studio, _) = enroll(&served);
+    show_settings(&shell, cx, SettingsTab::Secrets);
+    click(cx, "Device");
+    click(cx, "Device: studio");
+    assert_seen(cx, &["Editing studio", "Credential reference: Automatic"]);
+    assert!(!seen(cx, "Check again"));
+    for (tab, before, _, _, _) in edits {
+        show_settings(&shell, cx, tab);
+        assert_seen(cx, &["Device", "Editing studio", before]);
+        assert_eq!(
+            seen(cx, "Sign in on studio"),
+            tab == SettingsTab::Intelligence
+        );
+        click(cx, before);
+        served.settle();
+    }
+    let worker = folder.path().join("studio");
+    std::fs::create_dir(&worker).unwrap();
+    served.seed(move |coordinator| {
+        let node = peer.local_identity().node_key.clone();
+        run_exchange(coordinator, &home, &mut studio, &peer, Timestamp(now_ms()));
+        let order = studio.take_control().unwrap();
+        let values = match order.action {
+            DeviceControl::Configure { values } => Some(values),
+            _ => None,
+        }
+        .expect("worker configuration");
+        install_revision(&worker, order.id & !CONFIG_BIT, &values).unwrap();
+        verify_worker_tools(&worker);
+        studio.report_control(order.id, None);
+        run_exchange(coordinator, &home, &mut studio, &peer, Timestamp(now_ms()));
+        let config = coordinator.device_settings(&node).unwrap();
+        for (_, _, _, key, value) in edits {
+            assert_eq!(installed_setting(&worker, key).unwrap(), Some(value));
+            assert_eq!(config.installed[&key], value);
+        }
+        assert_eq!(
+            coordinator
+                .device_settings(&coordinator.identity().node_key)
+                .unwrap()
+                .desired,
+            0
+        );
+    });
+    click(cx, "Device");
+    click(cx, "Device: studio");
+    for (tab, _, after, _, _) in edits {
+        show_settings(&shell, cx, tab);
+        assert_seen(cx, &[after]);
+        assert_eq!(seen(cx, "Online · rev 4/4"), tab == SettingsTab::Observe);
+    }
 }
 
 #[gpui::test]
@@ -1034,17 +1170,24 @@ fn live_n03_per_machine_effective_configuration_conflicts_and_revision_gating(
         assert_eq!(config.value["last_verified_ms"], status.last_seen.0);
     });
 
+    for key in ["Permission", "MCP", "Routing"] {
+        assert!(
+            served
+                .edit_machine_setting("studio", key, "danger-full-access")
+                .is_err()
+        );
+    }
     let clamped = served
-        .edit_machine_setting("studio", "Permission", "danger-full-access")
-        .expect("edit permission setting");
-    let perm = clamped
+        .edit_machine_setting("studio", "Environment", "danger-full-access")
+        .expect("edit environment setting");
+    let environment = clamped
         .settings
         .iter()
-        .find(|s| s.key == "Permission")
-        .expect("permission row");
-    assert_ne!(perm.value, "danger-full-access");
+        .find(|s| s.key == "Environment")
+        .expect("environment row");
+    assert_eq!(environment.value, "workspace-write");
     assert!(
-        perm.policy_limit.is_some(),
+        environment.policy_limit.is_some(),
         "policy limit clamp must explain why value changed"
     );
 

@@ -6,6 +6,7 @@ use orbist_protocol::workload::{Order, Poll, Profile};
 use orbist_protocol::{
     DeviceControl, DeviceKey, NodeKey, PeerIdentity, Role, TailnetId, Timestamp,
     control::{CONFIG_BIT, SettingKey, SettingValue},
+    fleet::Participation,
 };
 use orbist_store::Store;
 
@@ -64,6 +65,10 @@ async fn pending_device_revision_converges_after_reconnect()
             .edit_device(&node, SettingKey::Cap, SettingValue::Balanced, 1)
             .is_err()
     );
+    let pending =
+        coordinator.edit_device(&node, SettingKey::Routing, SettingValue::ExplicitOnly, 1)?;
+    assert!(pending.pending());
+    assert!(!pending.installed.contains_key(&SettingKey::Routing));
     exchange(
         &mut coordinator,
         &home,
@@ -77,6 +82,10 @@ async fn pending_device_revision_converges_after_reconnect()
         return Err("expected settings".into());
     };
     orbist_engine::desktop::install_revision(folder.path(), order.id & !CONFIG_BIT, &values)?;
+    assert_eq!(
+        orbist_engine::desktop::installed_setting(folder.path(), SettingKey::Routing)?,
+        Some(SettingValue::ExplicitOnly)
+    );
     device.report_control(order.id, None);
     exchange(
         &mut coordinator,
@@ -134,6 +143,21 @@ async fn verify_dispatch(
     }
     let view = fleet::view(coordinator, now.0)?;
     assert_eq!(view.workers[0].free_slots, 2);
+    assert_eq!(view.workers[0].mode, Participation::ExplicitOnly);
+    let config = fleet::config::machine_configuration(coordinator, &node.0)?;
+    for key in ["Routing", "Permission", "MCP", "Diagnostics", "Reference"] {
+        assert_eq!(
+            config
+                .settings
+                .iter()
+                .filter(|row| row.key.eq_ignore_ascii_case(key))
+                .count(),
+            1
+        );
+        assert!(
+            fleet::config::edit_machine_setting(coordinator, &node.0, key, "fake", now.0).is_err()
+        );
+    }
     let local = machine::device_layers(coordinator, &coordinator.identity().node_key)?;
     assert_eq!(local["Cap"].value, "4");
     let order = |task: &str| Order {

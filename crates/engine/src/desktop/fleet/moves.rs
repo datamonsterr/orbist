@@ -1,7 +1,7 @@
 use super::{
     AttemptRef, Coordinator, NavigationTarget, NodeKey, ProjectId, ReplicaError, RunState, TaskId,
-    attempts, candidate, children, fleet, follow_ups, lease_holders, next_attempt, project_folder,
-    task_order, text, work, workers,
+    attempts, children, fleet, follow_ups, lease_holders, next_attempt, project_folder, task_order,
+    text, work, worker_candidate, workers,
 };
 use crate::desktop::{login_mode, runs, task_of};
 use orbist_fleet::transfer::{Move, Stage};
@@ -73,7 +73,8 @@ fn plan(
     let holders = lease_holders(home).map_err(text)?;
     let policy =
         super::execution::limits::policy(&super::Journal(home), &task.id.0).map_err(text)?;
-    let profile = candidate(home, &worker, project, &repo, &mode)
+    let profile = worker_candidate(home, &worker, project, &repo, &mode)
+        .map_err(text)?
         .ok_or("Approve this Git project and provider on the destination first.")?;
     if holders
         .get(&profile.account)

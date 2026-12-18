@@ -19,6 +19,22 @@ def start(browser, errors):
     return page
 
 
+def device_scope(page):
+    page.click("#open-settings")
+    page.click('[data-settings-page="intelligence"]')
+    page.select_option("#device-target", "2")
+    for key in ("intelligence", "projects", "integrations", "secrets", "observe"):
+        page.click(f'[data-settings-page="{key}"]')
+        expect(page.locator("#device-banner")).to_contain_text("Editing Laptop")
+        page.locator("#device-banner button").last.click()
+        expect(page.locator("#device-banner")).to_contain_text("Pending rev")
+    page.click('[data-settings-page="panels"]')
+    expect(page.locator("#device-picker")).to_be_hidden()
+    page.click('[data-settings-page="projects"]')
+    page.select_option("#device-target", "0")
+    expect(page.locator("#device-banner")).not_to_contain_text("Pending rev")
+
+
 def settings(page):
     page.click("#open-settings")
     page.click('[data-settings-page="models"]')
@@ -299,7 +315,7 @@ def participation(page):
 if __name__ == "__main__":
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=which("chromium"))
-        for journey in (updates, keyboard, legacy, managed_limits, configuration, preferences, move, stop, devices, approval, participation):
+        for journey in (device_scope, updates, keyboard, legacy, managed_limits, configuration, preferences, move, stop, devices, approval, participation):
             errors = []
             page = start(browser, errors)
             try:

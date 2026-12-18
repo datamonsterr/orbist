@@ -591,8 +591,6 @@ fn relay(mut output: impl Read, progress: &Arc<Mutex<Progress>>, wake: &Wake) {
             held.declined,
         );
         refresh_link(&mut held, &text, ended);
-        let unsettled =
-            !ended && held.url.is_none() && unwrapped(&text, false) != unwrapped(&text, true);
         held.device_code = text
             .lines()
             .filter(|line| !line.contains("://") && !line.contains('='))

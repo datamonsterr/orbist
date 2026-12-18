@@ -239,7 +239,7 @@ fn text<E: std::fmt::Display>(error: E) -> String {
     message
 }
 
-fn routing_mode(mode: Participation, settings: &DeviceSettings) -> Participation {
+pub(super) fn routing_mode(mode: Participation, settings: &DeviceSettings) -> Participation {
     orbist_trace::skip!("Installed routing can only restrict participation");
     if mode == Participation::Automatic
         && settings.installed.get(&SettingKey::Routing) == Some(&SettingValue::ExplicitOnly)

@@ -1034,17 +1034,24 @@ fn live_n03_per_machine_effective_configuration_conflicts_and_revision_gating(
         assert_eq!(config.value["last_verified_ms"], status.last_seen.0);
     });
 
+    for key in ["Permission", "MCP", "Routing"] {
+        assert!(
+            served
+                .edit_machine_setting("studio", key, "danger-full-access")
+                .is_err()
+        );
+    }
     let clamped = served
-        .edit_machine_setting("studio", "Permission", "danger-full-access")
-        .expect("edit permission setting");
-    let perm = clamped
+        .edit_machine_setting("studio", "Environment", "danger-full-access")
+        .expect("edit environment setting");
+    let environment = clamped
         .settings
         .iter()
-        .find(|s| s.key == "Permission")
-        .expect("permission row");
-    assert_ne!(perm.value, "danger-full-access");
+        .find(|s| s.key == "Environment")
+        .expect("environment row");
+    assert_eq!(environment.value, "workspace-write");
     assert!(
-        perm.policy_limit.is_some(),
+        environment.policy_limit.is_some(),
         "policy limit clamp must explain why value changed"
     );
 

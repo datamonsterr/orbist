@@ -551,8 +551,8 @@ fn live_standby_shows_blocked_election_and_goes_quiet_after_failover(cx: &mut Te
 
 #[gpui::test]
 fn picker_edits_only_the_selected_worker(cx: &mut TestAppContext) {
-    orbist_trace::skip!("Exercise scoped settings through the desktop");
     use orbist_protocol::control::{CONFIG_BIT, SettingKey, SettingValue};
+    orbist_trace::skip!("Exercise scoped settings through the desktop");
     let folder = tempfile::tempdir().unwrap();
     let served = Served::new(folder.path(), Programs::none());
     let (shell, cx) = window(cx, &served);

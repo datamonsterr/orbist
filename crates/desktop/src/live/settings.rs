@@ -1589,6 +1589,34 @@ impl DeviceSource for Home {
         report(self.send(&LocalRequest::RevokeInvites), "revoke the invite");
     }
 
+    fn remote_desktops(
+        &self,
+        records: &[Record],
+        remote: bool,
+    ) -> (Vec<orbist_protocol::DesktopRequest>, Vec<(String, String)>) {
+        orbist_trace::skip!(
+            "Reads desktop requests and allowed desktops from records already held"
+        );
+        if remote {
+            return (Vec::new(), Vec::new());
+        }
+        let requests = records
+            .iter()
+            .filter(|record| record.key.starts_with("remote/request/"))
+            .filter_map(|record| serde_json::from_value(record.value.clone()).ok())
+            .collect();
+        let connections = records
+            .iter()
+            .filter_map(|record| {
+                let fingerprint = record.key.strip_prefix("remote/desktop/")?;
+                let desktop =
+                    serde_json::from_value::<AllowedDesktop>(record.value.clone()).ok()?;
+                Some((fingerprint.to_owned(), format!("{:?}", desktop.role)))
+            })
+            .collect();
+        (requests, connections)
+    }
+
     fn devices(&self) -> DeviceBoard {
         orbist_trace::skip!("Per-render board builder; the probe thread records Tailscale changes");
         let fleet = self.fleet();
@@ -1608,25 +1636,7 @@ impl DeviceSource for Home {
         };
         let devices = self.device_rows(&fleet, &tailscale, view_logins);
         let records = self.engine_records();
-        let requests = if remote {
-            Vec::new()
-        } else {
-            records
-                .iter()
-                .filter(|record| record.key.starts_with("remote/request/"))
-                .filter_map(|record| serde_json::from_value(record.value.clone()).ok())
-                .collect()
-        };
-        let connections = records
-            .iter()
-            .filter(|_| !remote)
-            .filter_map(|record| {
-                let fingerprint = record.key.strip_prefix("remote/desktop/")?;
-                let desktop =
-                    serde_json::from_value::<AllowedDesktop>(record.value.clone()).ok()?;
-                Some((fingerprint.to_owned(), format!("{:?}", desktop.role)))
-            })
-            .collect();
+        let (requests, connections) = self.remote_desktops(&records, remote);
         let moving = fleet.home_move.as_ref().map(move_percent);
         let standby_info = live_standby(&self.computer, &fleet);
         let mate_names: Vec<String> = std::iter::once(tr!("Global").to_owned())

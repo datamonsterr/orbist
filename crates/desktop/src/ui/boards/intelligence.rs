@@ -1323,45 +1323,55 @@ fn route(board: &ModelBoard) -> AnyElement {
     .into_any_element()
 }
 
+type LimitChange = fn(&mut orbist_engine::execution::limits::Limits, u64);
+
+fn limit_row(
+    policy: &orbist_engine::execution::limits::Limits,
+    title: &str,
+    glyph: &str,
+    (current, values): (u64, [u64; 3]),
+    change: LimitChange,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
+    orbist_trace::skip!("Render one limit choice without recording the settings payload");
+    let mut choices = values.to_vec();
+    if !choices.contains(&current) {
+        choices.push(current);
+    }
+    let picked = choices
+        .iter()
+        .position(|n| *n == current)
+        .unwrap_or_default();
+    let options = choices
+        .into_iter()
+        .map(|n| {
+            let mut next = policy.clone();
+            change(&mut next, n);
+            (
+                if n == 0 {
+                    tr!("Off").to_owned()
+                } else {
+                    n.to_string()
+                },
+                Intent::RunLimits(Box::new(next)),
+            )
+        })
+        .collect();
+    lined(
+        glyph,
+        title,
+        "",
+        title.to_owned(),
+        vec![segmented(title, options, picked, cx)],
+    )
+}
+
 fn run_limits(board: &ModelBoard, cx: &mut Context<Shell>) -> [AnyElement; 9] {
     orbist_trace::skip!("Render limit choices without recording the settings payload");
     let policy = &board.limits;
     let mut setting =
-        |title: &str,
-         glyph: &str,
-         current: u64,
-         values: [u64; 3],
-         change: fn(&mut orbist_engine::execution::limits::Limits, u64)| {
-            let mut choices = values.to_vec();
-            if !choices.contains(&current) {
-                choices.push(current);
-            }
-            let picked = choices
-                .iter()
-                .position(|n| *n == current)
-                .unwrap_or_default();
-            let options = choices
-                .into_iter()
-                .map(|n| {
-                    let mut next = policy.clone();
-                    change(&mut next, n);
-                    (
-                        if n == 0 {
-                            tr!("Off").to_owned()
-                        } else {
-                            n.to_string()
-                        },
-                        Intent::RunLimits(Box::new(next)),
-                    )
-                })
-                .collect();
-            lined(
-                glyph,
-                title,
-                "",
-                title.to_owned(),
-                vec![segmented(title, options, picked, cx)],
-            )
+        |title: &str, glyph: &str, current: u64, values: [u64; 3], change: LimitChange| {
+            limit_row(policy, title, glyph, (current, values), change, cx)
         };
     [
         setting(
@@ -1434,6 +1444,46 @@ fn run_limits(board: &ModelBoard, cx: &mut Context<Shell>) -> [AnyElement; 9] {
     ]
 }
 
+fn skills_row(board: &ModelBoard, cx: &mut Context<Shell>) -> (String, Vec<AnyElement>) {
+    orbist_trace::skip!("Render the skills row from the current board");
+    let names: Vec<&str> = board
+        .skills
+        .split(", ")
+        .filter(|name| !name.is_empty())
+        .collect();
+    let count: String = match names.len() {
+        0 => tr!("No skills").to_owned(),
+        1 => tr!("1 skill").to_owned(),
+        many => tr!("{count} skills", count = many),
+    };
+    let skills = vec![
+        link(
+            tr!("Global instructions and skills: Edit"),
+            tr!("Edit"),
+            Intent::Ask(tr!("Edit the global instructions and skills").to_owned()),
+            cx,
+        )
+        .into_any_element(),
+        div()
+            .w_full()
+            .min_w_0()
+            .flex()
+            .flex_wrap()
+            .gap(px(6.0))
+            .pl(px(28.0))
+            .children(names.into_iter().map(|name| {
+                mono(name.to_owned(), 12.0)
+                    .px(px(8.0))
+                    .py(px(2.0))
+                    .rounded(px(6.0))
+                    .bg(theme::raised())
+                    .text_color(theme::quiet())
+            }))
+            .into_any_element(),
+    ];
+    (count, skills)
+}
+
 fn limits(board: &ModelBoard, cx: &mut Context<Shell>) -> AnyElement {
     let amount = act(
         tr!("Ask before spending more than ${a0}", a0 = board.ask_above),
@@ -1468,41 +1518,7 @@ fn limits(board: &ModelBoard, cx: &mut Context<Shell>) -> AnyElement {
         Intent::Reporting(!board.reporting),
         cx,
     );
-    let names: Vec<&str> = board
-        .skills
-        .split(", ")
-        .filter(|name| !name.is_empty())
-        .collect();
-    let count = match names.len() {
-        0 => tr!("No skills").to_owned(),
-        1 => tr!("1 skill").to_owned(),
-        many => tr!("{count} skills", count = many),
-    };
-    let skills = vec![
-        link(
-            tr!("Global instructions and skills: Edit"),
-            tr!("Edit"),
-            Intent::Ask(tr!("Edit the global instructions and skills").to_owned()),
-            cx,
-        )
-        .into_any_element(),
-        div()
-            .w_full()
-            .min_w_0()
-            .flex()
-            .flex_wrap()
-            .gap(px(6.0))
-            .pl(px(28.0))
-            .children(names.into_iter().map(|name| {
-                mono(name.to_owned(), 12.0)
-                    .px(px(8.0))
-                    .py(px(2.0))
-                    .rounded(px(6.0))
-                    .bg(theme::raised())
-                    .text_color(theme::quiet())
-            }))
-            .into_any_element(),
-    ];
+    let (count, skills) = skills_row(board, cx);
     orbist_trace::skip!("Render model and run limits for the current settings");
     divided(
         [

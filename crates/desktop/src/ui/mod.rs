@@ -2505,6 +2505,16 @@ impl Shell {
         self.press_primary_key(&stroke, window, cx);
     }
 
+    fn regain_settings_focus(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        orbist_trace::skip!("Moves keyboard focus back to the window root and records nothing");
+        let lost = self.session.overlay() == Some(&Overlay::Settings)
+            && !self.root_focus.contains_focused(window, cx);
+        if lost {
+            self.root_focus.focus(window, cx);
+        }
+        lost
+    }
+
     fn shortcut(
         &mut self,
         event: &gpui::KeystrokeEvent,
@@ -2516,13 +2526,9 @@ impl Shell {
             .context_stack
             .iter()
             .any(|context| context.contains(ROOT))
+            && !self.regain_settings_focus(window, cx)
         {
-            let lost = self.session.overlay() == Some(&Overlay::Settings)
-                && !self.root_focus.contains_focused(window, cx);
-            if !lost {
-                return;
-            }
-            self.root_focus.focus(window, cx);
+            return;
         }
         let stroke = spelled(&event.keystroke);
         if let Some(command) = self.recording {

@@ -311,6 +311,15 @@
    "page": "stage",
    "is_interactive": true
   },
+  "Stg-Updates.dc.html": {
+   "x": 0,
+   "y": 8590,
+   "w": 1120,
+   "h": 700,
+   "title": "Desktop updates",
+   "page": "stage",
+   "is_interactive": false
+  },
   "Stg-Board.dc.html": {
    "x": 1520,
    "y": 2840,
@@ -655,6 +664,7 @@
   "Stg-Input.dc.html",
   "Stg-Search.dc.html",
   "Stg-TopBar.dc.html",
+  "Stg-Updates.dc.html",
   "Stg-Board.dc.html",
   "Stg-Record.dc.html",
   "Stg-Browser.dc.html",

@@ -37,7 +37,7 @@ SUITES = {
             i06_personal_cloud i06_system1 i08_compatibility i09_diagnostics n02_retirement n03_accounts
             n03_configuration n03_isolation n03_native n03_native_runtime n03_personal_cloud n03_shared
             n03_system1 n04_context n06_approvals n06_periodic n06_recovery n06_units n07_routing run_limits
-            n07_system1 n07_transport n08_channels n08_fleet_peers n08_release_host n10_personal_cloud
+            n07_system1 n07_transport n08_channels n08_fleet_peers n08_release_host n08_windows_swap n10_personal_cloud
             n11_host_inventory n11_personal_cloud n12_host_health n12_personal_cloud platform_drills
             r01_drivers r01_reuse sealed
         """,

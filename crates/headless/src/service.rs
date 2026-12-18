@@ -1391,7 +1391,7 @@ impl Service {
                 |error| refused(&error),
                 |view| LocalReply::View(Box::new(view)),
             ),
-            LocalRequest::ShutdownIfIdle => refused(&if crate::peers::desktop_started() {
+            LocalRequest::ShutdownIfIdle { .. } => refused(&if crate::peers::desktop_started() {
                 orbist_protocol::local::RESTART_DEFERRED
             } else {
                 orbist_protocol::local::NOT_DESKTOP_STARTED

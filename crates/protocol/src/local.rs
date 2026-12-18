@@ -235,7 +235,9 @@ pub enum LocalRequest {
     Status,
     Watch,
     Shutdown,
-    ShutdownIfIdle,
+    ShutdownIfIdle {
+        watching: u32,
+    },
     Keyed {
         key: String,
         request: Box<LocalRequest>,

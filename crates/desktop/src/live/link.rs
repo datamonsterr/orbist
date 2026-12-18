@@ -6,6 +6,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicUsize, Ordering},
         mpsc::{Receiver, RecvTimeoutError, Sender, channel},
     },
     thread,
@@ -665,8 +666,26 @@ struct Worker {
     checked_startup: bool,
     attempted: bool,
     proved_owned: bool,
+    watching: Arc<AtomicUsize>,
     last_logged_error: Option<String>,
     logs: usize,
+}
+
+struct Watching(Arc<AtomicUsize>);
+
+impl Watching {
+    fn begin(counter: &Arc<AtomicUsize>) -> Self {
+        orbist_trace::skip!("Counts this desktop's own watch streams for the restart check");
+        counter.fetch_add(1, Ordering::SeqCst);
+        Self(Arc::clone(counter))
+    }
+}
+
+impl Drop for Watching {
+    fn drop(&mut self) {
+        orbist_trace::skip!("Counts one fewer own watch stream for the restart check");
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -723,6 +742,7 @@ impl Worker {
             checked_startup: false,
             attempted: false,
             proved_owned: false,
+            watching: Arc::default(),
             last_logged_error: None,
             logs: 0,
         }
@@ -1073,7 +1093,8 @@ impl Worker {
         let Some(socket) = self.socket.clone() else {
             return Restart::Unowned;
         };
-        let outcome = match call(&socket, &LocalRequest::ShutdownIfIdle) {
+        let watching = u32::try_from(self.watching.load(Ordering::SeqCst)).unwrap_or(u32::MAX);
+        let outcome = match call(&socket, &LocalRequest::ShutdownIfIdle { watching }) {
             Ok(LocalReply::Done) => Restart::Done,
             Ok(LocalReply::Refused { reason })
                 if reason == orbist_protocol::local::RESTART_DEFERRED =>
@@ -1375,7 +1396,9 @@ impl Worker {
         self.watch_id = self.watch_id.wrapping_add(1);
         let id = self.watch_id;
         let sender = self.sender.clone();
+        let own = Watching::begin(&self.watching);
         thread::spawn(move || {
+            let _own = own;
             let watched = connect(&socket).and_then(|mut stream| {
                 send(&mut stream, &LocalRequest::Watch)?;
                 loop {
@@ -1915,7 +1938,7 @@ mod tests {
             let request = server
                 .join()
                 .map_err(|_| anyhow::anyhow!("server panicked"))?;
-            assert_eq!(request?, LocalRequest::ShutdownIfIdle);
+            assert_eq!(request?, LocalRequest::ShutdownIfIdle { watching: 0 });
             assert_eq!(worker.proved_owned, owned);
             assert!(worker.socket.is_some());
             let notice = held(&worker.mirror).trace_notice.clone().expect("a notice");
@@ -1970,7 +1993,7 @@ mod tests {
                 .join()
                 .map_err(|_| anyhow::anyhow!("server panicked"))?;
             if recovered {
-                assert_eq!(request?, LocalRequest::ShutdownIfIdle);
+                assert_eq!(request?, LocalRequest::ShutdownIfIdle { watching: 0 });
                 assert!(worker.socket.is_none());
                 assert_eq!(held(&worker.mirror).state, State::Restarting);
             } else {

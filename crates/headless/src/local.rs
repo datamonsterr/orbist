@@ -178,7 +178,7 @@ async fn serve(
         let (reply, replied) = oneshot::channel();
         let (written, completion) = matches!(
             request,
-            LocalRequest::Shutdown | LocalRequest::ShutdownIfIdle
+            LocalRequest::Shutdown | LocalRequest::ShutdownIfIdle { .. }
         )
         .then(oneshot::channel)
         .unzip();

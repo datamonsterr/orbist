@@ -318,6 +318,9 @@ async fn start_node(
         "updates": node.update.manifest.is_some(), "phone": node.phone_listen.is_some(),
         "remote": node.remote_listen.is_some());
     let directory = state::directory(node.state.clone(), role)?;
+    if crate::peers::desktop_started() {
+        crate::peers::hold(&directory);
+    }
     if role == "coordinator" {
         eprintln!(
             "Starting the coordinator; state directory {}",
@@ -957,14 +960,17 @@ fn shutdown_allowed(request: &LocalRequest, home: &Coordinator, service: &Servic
     orbist_trace::skip!("The restartable check records each idle decision");
     match request {
         LocalRequest::Shutdown => true,
-        LocalRequest::ShutdownIfIdle => {
+        LocalRequest::ShutdownIfIdle { watching } => {
             let states = runs(home)
                 .ok()
                 .map(|runs| runs.into_iter().map(|run| run.state).collect::<Vec<_>>());
             crate::peers::restartable(
-                crate::peers::desktop_started(),
+                (crate::peers::desktop_started(), crate::peers::locked()),
                 service.signing_in(),
-                crate::peers::attached(),
+                (
+                    crate::peers::attached(),
+                    usize::try_from(*watching).unwrap_or(usize::MAX),
+                ),
                 states.as_deref(),
             )
         }
@@ -1275,9 +1281,6 @@ async fn coordinate<T: Transport>(
         if replica.is_none() {
             updater.schedule();
         }
-    }
-    if crate::peers::desktop_started() {
-        crate::peers::hold(directory);
     }
     let (callers, mut calls) = local::listen(directory, service.views())?;
     let desktops = remote::Gate {

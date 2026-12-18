@@ -61,6 +61,11 @@ pub(crate) fn desktop_started() -> bool {
     DESKTOP_STARTED.load(Ordering::SeqCst)
 }
 
+pub(crate) fn locked() -> bool {
+    orbist_trace::skip!("Read-only check that this service holds its lock for the idle check");
+    HELD.get().is_some()
+}
+
 pub(crate) fn hold(directory: &Path) {
     let held = fs::OpenOptions::new()
         .read(true)
@@ -73,22 +78,24 @@ pub(crate) fn hold(directory: &Path) {
 }
 
 pub(crate) fn restartable(
-    owned: bool,
+    (started, locked): (bool, bool),
     signing_in: bool,
-    (local, remote): (usize, usize),
+    ((local, remote), watching): ((usize, usize), usize),
     runs: Option<&[orbist_engine::desktop::RunState]>,
 ) -> bool {
     use orbist_engine::desktop::RunState;
+    let owned = started && locked;
     let idle = owned
         && !signing_in
-        && local <= 1
+        && local <= watching
         && remote == 0
         && runs.is_some_and(|runs| {
             runs.iter()
                 .all(|state| matches!(state, RunState::Done | RunState::Failed))
         });
     orbist_trace::event!("service.shutdown_checked", "allowed": idle, "owned": owned,
-        "signing_in": signing_in, "local": local, "remote": remote);
+        "locked": locked, "signing_in": signing_in, "local": local, "remote": remote,
+        "watching": watching);
     idle
 }
 
@@ -100,41 +107,52 @@ mod tests {
 
     const IDLE: [RunState; 2] = [RunState::Done, RunState::Failed];
 
-    #[test]
-    fn an_idle_service_started_by_the_desktop_may_restart() {
-        assert!(restartable(true, false, (1, 0), Some(&IDLE)));
-        assert!(restartable(true, false, (0, 0), Some(&[])));
+    fn allowed(
+        (started, locked): (bool, bool),
+        signing_in: bool,
+        peers: ((usize, usize), usize),
+        runs: Option<&[RunState]>,
+    ) -> bool {
+        restartable((started, locked), signing_in, peers, runs)
     }
 
     #[test]
-    fn a_service_without_the_desktop_marker_never_restarts() {
-        assert!(!restartable(false, false, (1, 0), Some(&IDLE)));
+    fn an_idle_locked_service_started_by_the_desktop_may_restart() {
+        assert!(allowed((true, true), false, ((1, 0), 1), Some(&IDLE)));
+        assert!(allowed((true, true), false, ((0, 0), 0), Some(&[])));
+    }
+
+    #[test]
+    fn a_service_without_the_marker_or_the_lock_never_restarts() {
+        assert!(!allowed((false, true), false, ((0, 0), 0), Some(&IDLE)));
+        assert!(!allowed((true, false), false, ((0, 0), 0), Some(&IDLE)));
     }
 
     #[test]
     fn an_open_sign_in_blocks_a_restart() {
-        assert!(!restartable(true, true, (1, 0), Some(&IDLE)));
+        assert!(!allowed((true, true), true, ((0, 0), 0), Some(&IDLE)));
     }
 
     #[test]
-    fn another_desktop_or_phone_blocks_a_restart() {
-        assert!(!restartable(true, false, (2, 0), Some(&IDLE)));
-        assert!(!restartable(true, false, (1, 1), Some(&IDLE)));
-        assert!(!restartable(true, false, (0, 1), Some(&IDLE)));
+    fn any_watcher_other_than_the_requester_blocks_a_restart() {
+        assert!(!allowed((true, true), false, ((1, 0), 0), Some(&IDLE)));
+        assert!(!allowed((true, true), false, ((2, 0), 1), Some(&IDLE)));
+        assert!(!allowed((true, true), false, ((1, 1), 1), Some(&IDLE)));
+        assert!(!allowed((true, true), false, ((0, 1), 0), Some(&IDLE)));
     }
 
     #[test]
     fn unreadable_or_active_runs_count_as_busy() {
-        assert!(!restartable(true, false, (1, 0), None));
+        assert!(!allowed((true, true), false, ((0, 0), 0), None));
         for state in [
             RunState::Waiting,
             RunState::WaitingOnUser,
             RunState::Working,
         ] {
-            assert!(!restartable(
-                true,
+            assert!(!allowed(
+                (true, true),
                 false,
-                (1, 0),
+                ((0, 0), 0),
                 Some(&[RunState::Done, state])
             ));
         }

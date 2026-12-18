@@ -5,8 +5,9 @@ use std::{
 
 use anyhow::ensure;
 use orbist_engine::execution::{
-    Installation, Phase, ReleaseChannel, ReleaseHost, ReleaseManifest, Upgrade, dismiss_whats_new,
-    offer_release, register_install, release_version, update_now, update_state, whats_new,
+    FeedError, Installation, Phase, ReleaseChannel, ReleaseHost, ReleaseManifest, Upgrade,
+    cancel_update, dismiss_whats_new, offer_release, recover_update, register_install,
+    release_version, update_now, update_state, whats_new,
 };
 use orbist_store::Store;
 use serde::{Deserialize, Serialize};
@@ -22,6 +23,8 @@ pub enum Action {
     Install,
     Later,
     Notes,
+    History,
+    Docs(usize, usize),
     Restart,
 }
 
@@ -45,7 +48,17 @@ impl Preferences {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Failure {
+    Verification,
+    Restart,
+    RolledBack,
+    Recovery,
+    Install,
+}
+
 pub(crate) enum Banner {
+    Failed(Failure),
     Available(Upgrade, bool),
     Installed(PathBuf),
     Changed(Upgrade),
@@ -78,15 +91,85 @@ fn journal() -> anyhow::Result<Store> {
     )?)
 }
 
-pub(crate) fn changed() -> anyhow::Result<Option<Banner>> {
+pub(crate) fn changed() -> anyhow::Result<(Option<Banner>, Option<Upgrade>)> {
+    orbist_trace::event!("desktop.upgrade_notice");
     let mut store = journal()?;
-    let notice = whats_new(&store, DESKTOP, DESKTOP)?
-        .filter(|upgrade| release_version(&upgrade.version) == release_version(VERSION));
-    if notice.is_some() {
-        dismiss_whats_new(&mut store, DESKTOP, DESKTOP)?;
+    match update_state(&store, DESKTOP)?.phase {
+        Phase::Draining => {
+            cancel_update(&mut store, DESKTOP)?;
+            let history = update_state(&store, DESKTOP)?.history.pop();
+            return Ok((Some(Banner::Failed(Failure::Restart)), history));
+        }
+        Phase::Staged | Phase::Restarting => {
+            let program = env::current_exe()?;
+            let key = ReleaseHost::configured_key();
+            if let Some(key) = key.filter(|_| !ReleaseHost::packaged(&program)) {
+                recover_update(&mut store, DESKTOP, &mut ReleaseHost::new(&program, &key)?)?;
+                let state = update_state(&store, DESKTOP)?;
+                if state.phase == Phase::Admitting
+                    && release_version(&state.installation.version) != release_version(VERSION)
+                {
+                    return Ok((
+                        Some(Banner::Installed(program)),
+                        state.history.into_iter().rev().nth(1),
+                    ));
+                }
+            }
+        }
+        _ => {}
     }
-    orbist_trace::event!("desktop.upgrade_notice", "available": notice.is_some());
-    Ok(notice.map(Banner::Changed))
+    startup(&store, VERSION)
+}
+
+fn startup(store: &Store, running: &str) -> anyhow::Result<(Option<Banner>, Option<Upgrade>)> {
+    orbist_trace::skip!("Reads the last confirmed upgrade without marking it seen");
+    let mut state = update_state(store, DESKTOP)?;
+    let mut history = state.history.pop();
+    let banner = if !state.admits() {
+        Some(Banner::Failed(Failure::Recovery))
+    } else if state
+        .status
+        .first()
+        .is_some_and(|status| status == "rolled back")
+    {
+        Some(Banner::Failed(Failure::RolledBack))
+    } else if state.phase == Phase::Admitting
+        && release_version(&state.installation.version)
+            .zip(release_version(running))
+            .is_some_and(|(expected, current)| expected > current)
+    {
+        history = state.history.pop();
+        Some(Banner::Failed(Failure::Restart))
+    } else {
+        whats_new(store, DESKTOP, DESKTOP)?
+            .filter(|upgrade| release_version(&upgrade.version) == release_version(running))
+            .map(Banner::Changed)
+    };
+    Ok((banner, history))
+}
+
+fn dismiss(store: &mut Store) -> anyhow::Result<()> {
+    orbist_trace::skip!("Only an explicit dismissal marks the current notice seen");
+    Ok(dismiss_whats_new(store, DESKTOP, DESKTOP)?)
+}
+
+pub(crate) fn dismiss_notice() -> anyhow::Result<()> {
+    orbist_trace::event!("desktop.upgrade_notice_dismissed");
+    dismiss(&mut journal()?)
+}
+
+pub(crate) fn verification_failed(error: &anyhow::Error) -> bool {
+    orbist_trace::skip!("Classifies feed errors without exposing URLs or response data");
+    matches!(
+        error.downcast_ref::<FeedError>(),
+        Some(
+            FeedError::InvalidSignature
+                | FeedError::MissingSignature(_)
+                | FeedError::Contract
+                | FeedError::Manifest(_)
+                | FeedError::InsecureUrl
+        )
+    )
 }
 
 pub(crate) fn check(prefs: &Preferences) -> anyhow::Result<Option<(Banner, Offer)>> {
@@ -134,19 +217,26 @@ fn check_with(
 }
 
 pub(crate) fn install(offer: Offer, channel: ReleaseChannel) -> anyhow::Result<Banner> {
+    orbist_trace::skip!("Install outcomes are reported without verification key data");
+    ensure!(ReleaseHost::configured_key().is_some(), "Notification only");
+    install_with(offer, channel, &mut journal()?)
+}
+
+fn install_with(
+    offer: Offer,
+    channel: ReleaseChannel,
+    store: &mut Store,
+) -> anyhow::Result<Banner> {
+    orbist_trace::skip!("The desktop reports installation outcomes without paths or feed contents");
     let Offer {
         version,
         raw,
         program,
         mut host,
     } = offer;
-    ensure!(
-        !ReleaseHost::packaged(&program) && ReleaseHost::configured_key().is_some(),
-        "Notification only"
-    );
-    let mut store = journal()?;
+    ensure!(!ReleaseHost::packaged(&program), "Notification only");
     register_install(
-        &mut store,
+        store,
         DESKTOP,
         Installation {
             version: VERSION.into(),
@@ -154,13 +244,26 @@ pub(crate) fn install(offer: Offer, channel: ReleaseChannel) -> anyhow::Result<B
             ..Installation::default()
         },
     )?;
-    offer_release(&mut store, DESKTOP, &raw)?;
-    update_now(&mut store, DESKTOP, &mut host)?;
-    let state = update_state(&store, DESKTOP)?;
-    ensure!(
-        state.phase == Phase::Admitting && state.installation.version == version,
-        "Upgrade failed"
-    );
+    offer_release(store, DESKTOP, &raw)?;
+    if let Err(error) = update_now(store, DESKTOP, &mut host) {
+        cancel_update(store, DESKTOP)?;
+        return Err(error.into());
+    }
+    let state = update_state(store, DESKTOP)?;
+    if state.phase != Phase::Admitting || state.installation.version != version {
+        let failure = if !state.admits() {
+            Failure::Recovery
+        } else if state
+            .status
+            .first()
+            .is_some_and(|status| status == "rolled back")
+        {
+            Failure::RolledBack
+        } else {
+            Failure::Verification
+        };
+        return Ok(Banner::Failed(failure));
+    }
     orbist_trace::event!("desktop.update_installed");
     Ok(Banner::Installed(program))
 }
@@ -292,3 +395,10 @@ mod tests {
         Ok(())
     }
 }
+
+#[cfg(all(test, unix))]
+#[path = "../../engine/tests/support/release.rs"]
+mod release;
+
+#[cfg(all(test, unix))]
+mod journey;

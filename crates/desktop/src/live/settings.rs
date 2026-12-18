@@ -748,16 +748,12 @@ fn control_status(
         Some(DeviceControlView::UpdateDone { version }) => {
             (tr!("Updated to {version}", version = version), None)
         }
-        Some(DeviceControlView::UpdateFailed { reason, .. }) => {
-            (tr!("Update failed: {reason}", reason = reason), None)
-        }
+        Some(DeviceControlView::UpdateFailed { .. }) => (tr!("Version mismatch").to_owned(), None),
         Some(DeviceControlView::RestartWaiting | DeviceControlView::RestartSent) => {
             (tr!("Restarting").to_owned(), None)
         }
         Some(DeviceControlView::RestartDone) => (tr!("Restarted").to_owned(), None),
-        Some(DeviceControlView::RestartFailed { reason }) => {
-            (tr!("Restart failed: {reason}", reason = reason), None)
-        }
+        Some(DeviceControlView::RestartFailed { .. }) => (tr!("Restart failed").to_owned(), None),
         None if online => (tr!("Up to date").to_owned(), None),
         None => (tr!("offline").to_owned(), None),
     }

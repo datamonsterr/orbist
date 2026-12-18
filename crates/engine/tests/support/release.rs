@@ -90,7 +90,8 @@ pub fn publish(new: &str, forge_metadata: bool, forge_artifact: bool) -> Publish
             "url": format!("{base}/orbist.tar.gz"),
             "sha256": digest,
         }))),
-        "changes": [],
+        "highlights": ["history"],
+        "changes": [{"id":"history","title":"Update history","body":"Read earlier notes","docsPages":["docs/updates"]}],
     })
     .to_string()
     .into_bytes();

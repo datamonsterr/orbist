@@ -2091,6 +2091,9 @@ impl Shell {
         }
         if let Intent::Update(action) = intent {
             self.update_action(*action, cx);
+            if matches!(action, crate::updates::Action::Later) {
+                self.root_focus.focus(window, cx);
+            }
             return;
         }
         if self.handle_data_intent(intent, window, cx) {

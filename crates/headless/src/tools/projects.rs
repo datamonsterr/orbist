@@ -104,6 +104,37 @@ fn clone_repo(repo: &str, folder: Option<PathBuf>) -> Result<PathBuf, String> {
     Ok(dest)
 }
 
+fn create(
+    home: &mut Coordinator,
+    name: Option<&str>,
+    folder: Option<PathBuf>,
+    repo: Option<String>,
+) -> Result<Value, String> {
+    orbist_trace::skip!("add_project and the navigation commit record project creation");
+    let path = match repo {
+        Some(url) => Some(clone_repo(&url, folder)?),
+        None => folder,
+    };
+    let Some(path) = path.filter(|p| p.is_absolute() && p.is_dir()) else {
+        return go(
+            home,
+            NavigationTarget::Global,
+            Destination::Folder,
+            name.map(String::from),
+        );
+    };
+    let id = crate::settings::add_project(
+        home,
+        path.to_str().ok_or("Invalid path")?,
+        name.unwrap_or_default(),
+        name,
+    )?;
+    if !work::project_enabled(home, id).map_err(text)? {
+        return Err("Project unavailable".into());
+    }
+    go(home, NavigationTarget::Project(id), Destination::Home, None)
+}
+
 pub(super) fn handle(
     home: &mut Coordinator,
     agent: &str,
@@ -127,28 +158,7 @@ pub(super) fn handle(
         return Err("Invalid project name".into());
     }
     if matches!(action, Action::Create) {
-        let path = match repo {
-            Some(url) => Some(clone_repo(&url, folder)?),
-            None => folder,
-        };
-        let Some(path) = path.filter(|p| p.is_absolute() && p.is_dir()) else {
-            return go(
-                home,
-                NavigationTarget::Global,
-                Destination::Folder,
-                name.map(String::from),
-            );
-        };
-        let id = crate::settings::add_project(
-            home,
-            path.to_str().ok_or("Invalid path")?,
-            name.unwrap_or_default(),
-            name,
-        )?;
-        if !work::project_enabled(home, id).map_err(text)? {
-            return Err("Project unavailable".into());
-        }
-        return go(home, NavigationTarget::Project(id), Destination::Home, None);
+        return create(home, name, folder, repo);
     }
     let view = view::read(home).map_err(text)?;
     let summary = matches!(action, Action::Progress | Action::Usage);
@@ -201,6 +211,8 @@ pub(super) fn handle(
                     kind: CardKind::Evidence,
                     lead: lead.clone(),
                     update: format!("{id}/{}", view::millis()),
+                    risk: None,
+                    command: None,
                 },
             )
             .map_err(text)?;
@@ -224,7 +236,7 @@ fn progress(home: &Coordinator, mate: &MateView) -> Result<String, String> {
                 blocked += 1;
                 decisions.push(format!("{} — {}", crew.title, crew.note));
             }
-            CrewStatus::Failed => blocked += 1,
+            CrewStatus::Failed | CrewStatus::Blocked => blocked += 1,
             CrewStatus::Queued | CrewStatus::Working => {}
         }
         let mut evidence = work::evidence(home, &TaskId(crew.task.clone())).map_err(text)?;

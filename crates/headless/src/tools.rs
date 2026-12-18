@@ -812,6 +812,7 @@ mod tests {
             &desktop::Turn {
                 message: "ready".into(),
                 tokens: 42,
+                duration_ms: 0,
                 calls: vec![],
             },
         )?;

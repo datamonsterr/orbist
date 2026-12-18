@@ -1107,6 +1107,13 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self
+            .sources()
+            .cloud()
+            .is_some_and(|view| !crate::cloud::sign_in_enabled(&view, &choice))
+        {
+            return;
+        }
         let skip = choice == SignInChoice::Skip;
         orbist_trace::event!("desktop.first_run_choice", "skip": skip);
         self.pages

@@ -22,6 +22,13 @@ fn old_and_new_watch_views_round_trip() -> serde_json::Result<()> {
         version: VERSION,
         ..CloudView::default()
     };
+    let legacy = serde_json::to_value(&cloud)?;
+    assert!(legacy.get("sign_in").is_none());
+    assert!(legacy.get("provider_setup").is_none());
+    let decoded = serde_json::from_value::<CloudView>(legacy)?;
+    assert_eq!(decoded.sign_in, None);
+    assert!(decoded.provider_setup.is_empty());
+    cloud.sign_in = Some(Vec::new());
     cloud.device_names.insert(Id::default(), "local".into());
     view.cloud = Some(Box::new(cloud));
     let reply = LocalReply::View(view);

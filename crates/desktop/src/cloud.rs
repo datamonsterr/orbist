@@ -2,13 +2,25 @@ use crate::pages::SettingsTab;
 use crate::sources::SettingsSources;
 use orbist_protocol::cloud::{
     ApprovedPlan, ApprovedPrune, Capability, Category, Change, CloudView, ConflictChoice,
-    ConflictResolution, Destination, HistoryPage, HistoryQuery, Id, InventoryEdit, KitExport,
-    MaintenanceRequest, MovePlan, NetworkMode, Preview, Profile, ProviderKind, Reason, RepoChoice,
-    Resource, RestoreRequest, ScanMode, ScanRequest, SetupRequest, Side, SignInChoice,
+    ConflictResolution, Destination, HistoryPage, HistoryQuery, Id, InventoryEdit, Issuer,
+    KitExport, MaintenanceRequest, MovePlan, NetworkMode, Preview, Profile, ProviderKind, Reason,
+    RepoChoice, Resource, RestoreRequest, ScanMode, ScanRequest, SetupRequest, Side, SignInChoice,
     SyncConflicts, UnlockMethod, UnlockRequest, UpgradeChoice,
 };
 use orbist_protocol::{LocalReply, LocalRequest};
 use std::collections::BTreeMap;
+
+pub(crate) fn sign_in_enabled(view: &CloudView, choice: &SignInChoice) -> bool {
+    orbist_trace::skip!("Read-only check of advertised sign-in support");
+    let issuer = match choice {
+        SignInChoice::Skip => return true,
+        SignInChoice::GitHub => Issuer::GitHub,
+        SignInChoice::Google => Issuer::Google,
+    };
+    view.sign_in
+        .as_ref()
+        .is_none_or(|apps| apps.contains(&issuer))
+}
 
 #[derive(Default)]
 pub struct Details {
@@ -342,6 +354,7 @@ impl State {
             Action::Revoke(id) if self.revoking.take() == Some(*id) => {
                 LocalRequest::RevokeDevice(Change::new(&view, *id))
             }
+            Action::SignIn(choice) if !sign_in_enabled(&view, choice) => return,
             Action::SignIn(choice) => LocalRequest::SignIn(Change::new(&view, choice.clone())),
             Action::SetNetwork(mode) => LocalRequest::SetNetworkMode(Change::new(&view, *mode)),
             Action::Select(kind) => {
@@ -352,6 +365,9 @@ impl State {
                 self.selected = Some(*kind);
                 if *kind == ProviderKind::OrbistManaged && view.identity.issuer.is_none() {
                     self.account = true;
+                    return;
+                }
+                if view.provider_setup.iter().any(|setup| setup.kind == *kind) {
                     return;
                 }
                 let Some(instance) = saved_instance(&view, *kind) else {

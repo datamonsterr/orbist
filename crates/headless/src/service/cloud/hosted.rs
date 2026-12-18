@@ -5,6 +5,7 @@ use orbist_cloud::{
     ProviderKind, Reason, Req, Resp, Secrets, Service, Stage, Store, Transport, UnixSocket,
     UpgradeHost,
 };
+use orbist_protocol::cloud::ProviderSetup;
 use std::{
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -48,6 +49,40 @@ impl Platform for Provisioned {
             return Err(Reason::Denied);
         }
         Ok(d.instance)
+    }
+}
+
+const HOSTED: [(&str, ProviderKind, &[&str]); 3] = [
+    ("managed", ProviderKind::OrbistManaged, &["endpoint"]),
+    (
+        "cloudflare",
+        ProviderKind::Cloudflare,
+        &["account", "api-token", "scopes"],
+    ),
+    ("docker", ProviderKind::Docker, &["endpoint", "port"]),
+];
+
+fn setup(dir: &Path, kind: ProviderKind, extra: &[&str]) -> ProviderSetup {
+    orbist_trace::skip!("Inspect private provider files without exposing their paths or values");
+    let secrets = DirSecrets::new(dir.to_owned());
+    let mut missing = Vec::new();
+    let mut problem = None;
+    for name in ["instance", "token", "store-key"]
+        .into_iter()
+        .chain(extra.iter().copied())
+    {
+        if std::fs::symlink_metadata(dir.join(name))
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        {
+            missing.push(name.to_owned());
+        } else if let Err(reason) = secrets.secret(name) {
+            problem = Some(reason);
+        }
+    }
+    ProviderSetup {
+        kind,
+        missing,
+        problem,
     }
 }
 
@@ -213,34 +248,66 @@ impl UpgradeHost for Driver {
 }
 
 impl Runtime {
+    fn connected(&self, kind: ProviderKind) -> bool {
+        orbist_trace::skip!("Local lookup in the registered providers");
+        self.providers
+            .iter()
+            .any(|(provider, _)| provider.destination().kind == kind)
+    }
+
+    pub(super) fn provider_setup(&self) -> Vec<ProviderSetup> {
+        orbist_trace::skip!("Read file names and cached registration failures without networking");
+        let Some(vault) = &self.vault else {
+            return Vec::new();
+        };
+        HOSTED
+            .into_iter()
+            .filter(|(_, kind, _)| !self.connected(*kind))
+            .map(|(name, kind, extra)| {
+                let mut status = setup(&vault.path(name), kind, extra);
+                if status.missing.is_empty() && status.problem.is_none() {
+                    status.problem = self
+                        .connect_errors
+                        .iter()
+                        .find(|(k, _)| *k == kind)
+                        .map(|(_, reason)| *reason)
+                        .or_else(|| self.network_gate.mode().send(kind, || Ok(())).err());
+                }
+                status
+            })
+            .collect()
+    }
+
     pub(super) fn register(&mut self, base: &Path, workspace: Id) {
         orbist_trace::skip!("Only successful provider registrations emit an event");
-        for (name, kind) in [
-            ("managed", ProviderKind::OrbistManaged),
-            ("cloudflare", ProviderKind::Cloudflare),
-            ("docker", ProviderKind::Docker),
-        ] {
-            if self.network_gate.mode().send(kind, || Ok(())).is_err()
-                || self
-                    .providers
-                    .iter()
-                    .any(|(provider, _)| provider.destination().kind == kind)
-            {
+        self.connect_errors.clear();
+        for (name, kind, extra) in HOSTED {
+            if self.network_gate.mode().send(kind, || Ok(())).is_err() || self.connected(kind) {
                 continue;
             }
             let driver = Driver(base.join(name));
             if ProviderKind::SELF_HOSTED.contains(&kind)
                 && driver.0.join("upgrading").exists()
-                && driver.recover().is_err()
+                && let Err(reason) = driver.recover()
             {
+                self.connect_errors.push((kind, reason));
                 continue;
             }
-            if let Ok(pair) = connect(&self.network_gate, base, name, kind, workspace) {
-                orbist_trace::event!("cloud.provider.connected");
-                if ProviderKind::SELF_HOSTED.contains(&kind) && driver.0.join("upgrade").is_file() {
-                    self.drivers.push((pair.0.destination(), driver.0));
+            let status = setup(&driver.0, kind, extra);
+            if !status.missing.is_empty() || status.problem.is_some() {
+                continue;
+            }
+            match connect(&self.network_gate, base, name, kind, workspace) {
+                Ok(pair) => {
+                    orbist_trace::event!("cloud.provider.connected");
+                    if ProviderKind::SELF_HOSTED.contains(&kind)
+                        && driver.0.join("upgrade").is_file()
+                    {
+                        self.drivers.push((pair.0.destination(), driver.0));
+                    }
+                    self.providers.push(pair);
                 }
-                self.providers.push(pair);
+                Err(reason) => self.connect_errors.push((kind, reason)),
             }
         }
     }
@@ -342,4 +409,76 @@ fn hosted_transport_checks_live_policy_before_sending() {
     gate.set(NetworkMode::Online);
     guarded.send(&request).unwrap();
     assert_eq!(calls.load(Ordering::Relaxed), 2);
+}
+
+#[test]
+fn setup_tracks_missing_files_and_registration_failures() {
+    use super::vault::write_private;
+    let root = tempfile::tempdir().unwrap();
+    let mut runtime = Runtime::open(root.path()).unwrap();
+    let base = root.path().join("personal-cloud");
+    let entries = runtime.provider_setup();
+    assert_eq!(entries.len(), 3);
+    assert_eq!(
+        entries[0].missing,
+        ["instance", "token", "store-key", "endpoint"]
+    );
+    assert_eq!(
+        entries[1].missing,
+        [
+            "instance",
+            "token",
+            "store-key",
+            "account",
+            "api-token",
+            "scopes"
+        ]
+    );
+    assert_eq!(
+        entries[2].missing,
+        ["instance", "token", "store-key", "endpoint", "port"]
+    );
+    assert!(entries.iter().all(|entry| entry.problem.is_none()));
+
+    let dir = base.join("managed");
+    std::fs::create_dir(&dir).unwrap();
+    write_private(&dir.join("instance"), b"invalid").unwrap();
+    write_private(&dir.join("token"), b"placeholder").unwrap();
+    assert_eq!(
+        runtime.provider_setup()[0].missing,
+        ["store-key", "endpoint"]
+    );
+    write_private(&dir.join("store-key"), &[b'0'; 64]).unwrap();
+    write_private(&dir.join("endpoint"), b"https://example.invalid").unwrap();
+    runtime.register(&base, Id::default());
+    let entries = runtime.provider_setup();
+    assert!(entries[0].missing.is_empty());
+    assert_eq!(entries[0].problem, Some(Reason::Invalid));
+
+    write_private(&dir.join("instance"), b"7").unwrap();
+    let gate = runtime.network_gate.clone();
+    gate.set(orbist_cloud::NetworkMode::Offline);
+    runtime.register(&base, Id::default());
+    assert_eq!(runtime.provider_setup()[0].problem, Some(Reason::Offline));
+    gate.set(orbist_cloud::NetworkMode::Online);
+    runtime.register(&base, Id::default());
+    assert!(
+        runtime
+            .provider_setup()
+            .iter()
+            .all(|entry| entry.kind != ProviderKind::OrbistManaged)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn insecure_provider_file_is_denied_instead_of_missing() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("token");
+    std::fs::write(&path, b"placeholder").unwrap();
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let entry = setup(dir.path(), ProviderKind::Docker, &["endpoint", "port"]);
+    assert_eq!(entry.problem, Some(Reason::Denied));
+    assert!(!entry.missing.iter().any(|name| name == "token"));
 }

@@ -1841,19 +1841,21 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   };
 
   const cloud = state.cloud ??= { primary: "Local", history: [] };
+  const unconfigured = new URLSearchParams(location.search).get("cloud") === "unconfigured";
   const providers = ["Local", "Orbist Managed", "Cloudflare", "Docker"];
   function openWelcome(managed = false) {
     modal("Keep your work within reach", `<div class="stack">
       <p>Find locked workspaces, set up encrypted sync and recover on another computer. Sign-in alone grants no device access. Agent logins stay separate.</p>
       <p class="muted small">Sign in later in Settings → Devices.</p>
-      <button class="button" id="github">Continue with GitHub <kbd>${keyPrefix}1</kbd></button>
-      <button class="button" id="google">Continue with Google <kbd>${keyPrefix}2</kbd></button>
+      <button class="button" id="github" ${unconfigured ? "disabled" : ""}>Continue with GitHub <kbd>${keyPrefix}1</kbd></button>
+      <button class="button" id="google" ${unconfigured ? "disabled" : ""}>Continue with Google <kbd>${keyPrefix}2</kbd></button>
+      ${unconfigured ? '<p class="muted small">This build has no GitHub or Google sign-in app. <a href="https://github.com/orbister/orbist/blob/main/docs/development.md#sign-in-setup">Setup steps</a></p>' : ""}
       <div class="row spread wrap"><span class="quiet small">Preview only · No real sign-in</span>
         <button class="plain" data-action="close">Skip and work locally <kbd>Esc</kbd></button></div>
       <p class="muted small">Start with defaults or preview an import. Replace the paths before running. Local files may contain secrets or private instructions. Review before sharing.</p>
       <div class="row wrap"><button class="button" id="preview-git">Copy Git preview</button>
         <button class="button" id="preview-local">Copy local preview</button></div>
-    </div>`, { label: "First run", kind: "signin", focus: "github" });
+    </div>`, { label: "First run", kind: "signin", focus: unconfigured ? null : "github" });
     $("preview-git").onclick = () => navigator.clipboard.writeText("orbist --headless config migrate --source CHECKOUT_PATH --repo NEW_FOLDER --json");
     $("preview-local").onclick = () => navigator.clipboard.writeText("orbist --headless config migrate --source HOME_PATH --repo NEW_FOLDER --local --json");
     for (const provider of ["GitHub", "Google"]) {
@@ -2020,6 +2022,15 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     $("primary").onchange = event => {
       const provider = event.target.value;
       event.target.value = cloud.primary;
+      if (unconfigured && provider !== "Local") {
+        const folder = provider === "Orbist Managed" ? "managed" : provider.toLowerCase();
+        const extra = { managed: "endpoint", cloudflare: "account, api-token, scopes", docker: "endpoint, port" }[folder];
+        return modal(provider, `<div class="stack">
+          <p>Missing files in personal-cloud/${folder}/ in the coordinator’s state directory: instance, token, store-key, ${extra}. Restart Orbist after adding them.</p>
+          ${folder === "cloudflare" ? '<p>SQLite Durable Objects need "SqliteObject" in scopes and an empty sqlite-object file.</p>' : ""}
+          <a href="https://github.com/orbister/orbist/blob/main/docs/development.md#provider-setup">Setup steps</a>
+          ${closeButton}</div>`, { label: "Personal cloud · Simulation" });
+      }
       if (provider === "Orbist Managed" && !cloud.account) return openWelcome(true);
       const destination = { "Orbist Managed": "Orbist Managed", Cloudflare: "Cloudflare · studio.example", Docker: "Docker · vault.example" }[provider];
       modal("Use " + provider + "?", `<div class="stack">

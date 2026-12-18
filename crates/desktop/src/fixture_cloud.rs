@@ -137,6 +137,7 @@ fn observed(n: u64) -> HealthView {
 }
 
 pub fn sample() -> CloudView {
+    orbist_trace::skip!("Builds static fixture cloud data for previews and tests");
     let mut view = CloudView {
         version: VERSION,
         destinations: vec![Destination {
@@ -175,6 +176,15 @@ pub fn sample() -> CloudView {
                 tr!("Install tools").into(),
             ],
             ready: n != 2,
+            state: if n == 2 {
+                "Paused".into()
+            } else {
+                "Ready".into()
+            },
+            step_details: Vec::new(),
+            blocker: None,
+            next_action: None,
+            can_rollback: false,
         });
     }
     view

@@ -20,10 +20,36 @@ pub struct PairingAccept {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HealthReport {
+    pub boot: u64,
+    pub sequence: u64,
+    pub observed: u64,
+    pub revision: u64,
+    pub free_mib: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub battery_percent: Option<u8>,
+    #[serde(default)]
+    pub external_power: bool,
+    #[serde(default)]
+    pub celsius: u16,
+    pub cores: u32,
+    #[serde(default)]
+    pub agents: u32,
+    #[serde(default)]
+    pub builds: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub applied_revision: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_verified_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Heartbeat {
     pub sequence: u64,
     pub free_slots: u32,
     pub running: Vec<AttemptRef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub health: Option<HealthReport>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -118,6 +144,8 @@ pub enum Message {
     ControlReport {
         id: u64,
         failure: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outcome: Option<String>,
     },
     ProgressRequest {
         attempt: AttemptRef,

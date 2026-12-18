@@ -490,7 +490,7 @@ fn launch(session: &Session, programs: &Programs, wake: Wake) -> Result<JoinHand
     let reader_progress = Arc::clone(&progress);
     let reader_wake = Arc::clone(&wake);
     thread::spawn(move || {
-        relay(output, &reader_progress, &*reader_wake);
+        relay(output, &reader_progress, &reader_wake);
         finished.send(()).ok();
     });
     let cancel = Arc::clone(&session.cancel);

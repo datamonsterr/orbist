@@ -25,6 +25,7 @@ use orbist_protocol::{AccountSignInState, AccountSignInView};
 const KEPT_OUTPUT: usize = 64 * 1024;
 const PATIENCE: Duration = Duration::from_mins(15);
 const SILENCE: Duration = Duration::from_secs(15);
+const SETTLE: Duration = Duration::from_millis(400);
 const STEP: Duration = Duration::from_millis(100);
 pub(crate) const NO_BROWSER: &str = if cfg!(unix) { "true" } else { "false" };
 
@@ -91,6 +92,7 @@ struct Progress {
     declined: bool,
     tail: String,
     outcome: Option<Authentication>,
+    received: u64,
 }
 
 struct Session {
@@ -435,7 +437,7 @@ fn launch(
     let reader_progress = Arc::clone(&progress);
     let reader_wake = Arc::clone(&wake);
     thread::spawn(move || {
-        relay(output, &reader_progress, &*reader_wake);
+        relay(output, &reader_progress, &reader_wake);
         finished.send(()).ok();
     });
     let timer_wake = Arc::clone(&wake);
@@ -536,18 +538,68 @@ fn summary(tail: &str, fallback: &str) -> String {
     fallback.to_owned()
 }
 
-fn relay(mut output: impl Read, progress: &Mutex<Progress>, wake: &(dyn Fn() + Send + Sync)) {
-    orbist_trace::skip!("Streams vendor CLI output, which may carry one-time codes");
-    let mut buffer = [0_u8; 4096];
-    loop {
-        let read = match output.read(&mut buffer) {
-            Ok(0) | Err(_) => return,
-            Ok(read) => read,
-        };
+fn refresh_link(held: &mut Progress, text: &str, settled: bool) {
+    orbist_trace::skip!("Link policy over scrubbed output; refusals record a fixed reason code");
+    let joined = unwrapped(text, settled);
+    let Some(url) = vendor_url(&joined) else {
+        return;
+    };
+    let complete = joined
+        .split_once(&url)
+        .is_some_and(|(_, rest)| rest.starts_with(char::is_whitespace));
+    if !complete {
+        return;
+    }
+    let extends = |old: &str| url.len() > old.len() && url.starts_with(old);
+    match refusal(&url) {
+        None if held.url.is_none() || held.url.as_deref().is_some_and(extends) => {
+            held.url = Some(url);
+        }
+        None => {}
+        Some(reason) => {
+            if !held.declined {
+                orbist_trace::event!("account.sign_in_link_refused", "reason": reason);
+            }
+            held.declined = true;
+            if held.url.as_deref().is_some_and(|old| url.starts_with(old)) {
+                held.url = None;
+            }
+        }
+    }
+}
+
+fn settle_later(progress: Arc<Mutex<Progress>>, wake: Wake, seen: u64) {
+    orbist_trace::skip!("Waits for quiet output before offering a link whose end is unknown");
+    thread::spawn(move || {
+        thread::sleep(SETTLE);
         let Ok(mut held) = progress.lock() else {
             return;
         };
+        if held.received != seen {
+            return;
+        }
+        let before = (held.url.clone(), held.declined);
+        let text = plain(&held.raw);
+        refresh_link(&mut held, &text, true);
+        let changed = before != (held.url.clone(), held.declined);
+        drop(held);
+        if changed {
+            wake();
+        }
+    });
+}
+
+fn relay(mut output: impl Read, progress: &Arc<Mutex<Progress>>, wake: &Wake) {
+    orbist_trace::skip!("Streams vendor CLI output, which may carry one-time codes");
+    let mut buffer = [0_u8; 4096];
+    loop {
+        let read = output.read(&mut buffer).unwrap_or(0);
+        let Ok(mut held) = progress.lock() else {
+            return;
+        };
+        let ended = read == 0;
         held.raw.extend_from_slice(&buffer[..read]);
+        held.received += 1;
         if held.raw.len() > KEPT_OUTPUT {
             let excess = held.raw.len() - KEPT_OUTPUT;
             held.raw.drain(..excess);
@@ -559,26 +611,9 @@ fn relay(mut output: impl Read, progress: &Mutex<Progress>, wake: &(dyn Fn() + S
             held.needs_code,
             held.declined,
         );
-        let mut declined = held.declined;
-        held.url = held.url.take().or_else(|| {
-            let joined = unwrapped(&text);
-            let url = vendor_url(&joined)?;
-            let complete = joined.split_once(&url)?.1.starts_with(char::is_whitespace);
-            if !complete {
-                return None;
-            }
-            match refusal(&url) {
-                None => Some(url),
-                Some(reason) => {
-                    if !declined {
-                        orbist_trace::event!("account.sign_in_link_refused", "reason": reason);
-                    }
-                    declined = true;
-                    None
-                }
-            }
-        });
-        held.declined = declined;
+        refresh_link(&mut held, &text, ended);
+        let unsettled =
+            !ended && held.url.is_none() && unwrapped(&text, false) != unwrapped(&text, true);
         held.device_code = text
             .lines()
             .filter(|line| !line.contains("://") && !line.contains('='))
@@ -595,9 +630,16 @@ fn relay(mut output: impl Read, progress: &Mutex<Progress>, wake: &(dyn Fn() + S
                 held.needs_code,
                 held.declined,
             );
+        let seen = held.received;
         drop(held);
+        if unsettled {
+            settle_later(Arc::clone(progress), Arc::clone(wake), seen);
+        }
         if changed {
             wake();
+        }
+        if ended {
+            return;
         }
     }
 }
@@ -615,7 +657,14 @@ const SECRET_MARKS: [&str; 10] = [
     "credential",
 ];
 
-const REQUEST_KEYS: [&str; 18] = [
+const REQUEST_KEYS: [&str; 25] = [
+    "organizationuuid",
+    "includegrantedscopes",
+    "authuser",
+    "selectaccount",
+    "originator",
+    "codexclisimplifiedflow",
+    "idtokenaddorganizations",
     "responsetype",
     "clientid",
     "redirecturi",
@@ -742,7 +791,7 @@ fn piece(more: &str, width: usize) -> Piece {
     }
 }
 
-fn unwrapped(text: &str) -> String {
+fn unwrapped(text: &str, settled: bool) -> String {
     orbist_trace::skip!("Pure terminal text cleanup");
     let lines: Vec<&str> = text.lines().collect();
     let mut out = String::with_capacity(text.len());
@@ -751,18 +800,16 @@ fn unwrapped(text: &str) -> String {
         let mut line = lines[next].trim_end().to_owned();
         let width = line.chars().count();
         next += 1;
-        let wrapped = (40..=200).contains(&width)
+        let wrapped = (8..=1000).contains(&width)
             && line
                 .split_whitespace()
                 .next_back()
                 .is_some_and(|last| last.contains("https://"));
         let mut open = false;
+        let mut full = true;
         while wrapped && let Some(more) = lines.get(next).map(|more| more.trim_end()) {
             match piece(more, width) {
-                Piece::Other => {
-                    open = false;
-                    break;
-                }
+                Piece::Other => break,
                 Piece::Word => {
                     open = true;
                     break;
@@ -770,14 +817,14 @@ fn unwrapped(text: &str) -> String {
                 Piece::Link => {
                     line.push_str(more);
                     next += 1;
-                    open = more.chars().count() == width;
-                    if !open {
+                    full = more.chars().count() == width;
+                    if !full {
                         break;
                     }
                 }
             }
         }
-        if open {
+        if open || (wrapped && full && !settled && next >= lines.len() && text.ends_with('\n')) {
             line.push('"');
         }
         out.push_str(&line);

@@ -1,6 +1,6 @@
 use std::{
     fs,
-    path::{Path, PathBuf},
+    path::PathBuf,
     thread,
     time::{Duration, Instant},
 };
@@ -150,7 +150,7 @@ fn claude_sign_in_relays_the_pasted_code_and_registers_the_account() {
     let env = fs::read_to_string(root.join("env.txt")).unwrap();
     assert!(
         env.lines()
-            .any(|line| line == format!("BROWSER={}", super::super::NO_BROWSER))
+            .any(|line| line == format!("BROWSER={}", super::NO_BROWSER))
     );
     let root = root.display().to_string();
     assert!(
@@ -263,7 +263,7 @@ fn cancel_stops_the_cli_and_removes_its_home() {
     }
     #[cfg(target_os = "linux")]
     assert!(
-        !Path::new(&format!("/proc/{}", pid.trim())).exists(),
+        !std::path::Path::new(&format!("/proc/{}", pid.trim())).exists(),
         "the CLI was stopped"
     );
     drop(pid);
@@ -400,6 +400,6 @@ fn login_cli_disables_browser_opening_when_launched_by_orbist() {
     let env = fs::read_to_string(root.join("env.txt")).unwrap();
     assert!(
         env.lines()
-            .any(|line| line == format!("BROWSER={}", super::super::NO_BROWSER))
+            .any(|line| line == format!("BROWSER={}", super::NO_BROWSER))
     );
 }

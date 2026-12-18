@@ -284,7 +284,9 @@ mod tests {
             .err()
             .ok_or_else(|| anyhow::anyhow!("expected connection failure"))?;
         assert!(
-            offline.to_string().contains("could not reach the update server"),
+            offline
+                .to_string()
+                .contains("could not reach the update server"),
             "unexpected offline error: {offline}"
         );
         Ok(())

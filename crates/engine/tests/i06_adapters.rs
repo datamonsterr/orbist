@@ -63,7 +63,10 @@ const OPENER: &str = r#"#!/bin/sh
 dir="${1#https://sign-in.test}"
 echo "$1" >>"$dir/opened"
 if [ -d /proc/$$/fd ]; then
-  for fd in 0 1 2; do readlink /proc/$$/fd/$fd >>"$dir/stdio"; done
+  for fd in 0 1 2; do
+    target=$(readlink /proc/$$/fd/$fd)
+    echo "$target" >>"$dir/stdio"
+  done
 fi
 "#;
 
@@ -544,6 +547,7 @@ fn sign_in_opener_spawns_with_null_stdio() {
     let mut world = World::new("opener-stdio", Adapter::SignIn);
     world.grant(Lifetime::Once);
     world.attempt().unwrap();
+    assert_eq!(world.effects(), 1);
     let stdio = fs::read_to_string(world.directory.join("stdio")).unwrap();
     let fds: Vec<_> = stdio.lines().collect();
     assert_eq!(fds, ["/dev/null", "/dev/null", "/dev/null"]);

@@ -240,8 +240,12 @@ impl ReleaseHost {
             override_url.map_or_else(|| channel.feed_url(), str::to_owned),
             channel.name(),
         );
-        let stable = (override_url.is_none() && channel == ReleaseChannel::Nightly)
-            .then(|| (ReleaseChannel::Stable.feed_url(), ReleaseChannel::Stable.name()));
+        let stable = (override_url.is_none() && channel == ReleaseChannel::Nightly).then(|| {
+            (
+                ReleaseChannel::Stable.feed_url(),
+                ReleaseChannel::Stable.name(),
+            )
+        });
         let mut best: Option<(semver::Version, (String, String))> = None;
         let mut first_error = None;
         for (url, feed_channel) in std::iter::once(first).chain(stable) {

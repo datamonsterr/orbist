@@ -78,7 +78,7 @@ fn relay_trace(reader: io::PipeReader, program: String) -> Option<mpsc::Receiver
         .stack_size(64 * 1024)
         .spawn(move || {
             drain_trace(reader, &program);
-            drop(done_tx.send(()));
+            let _sent = done_tx.send(());
         })
         .ok()
         .map(|_| done_rx)
@@ -132,7 +132,7 @@ fn spawn_detached_command(
     if status.is_some()
         && let Some(drained) = drained
     {
-        drop(drained.recv_timeout(TRACE_DRAIN_WAIT));
+        let _drained = drained.recv_timeout(TRACE_DRAIN_WAIT);
     }
     Ok(status)
 }
@@ -182,7 +182,7 @@ fn run_opener_command(mut command: Command, trace_output: bool) -> io::Result<bo
     let drained = reader.and_then(|reader| relay_trace(reader, program));
     let status = child.wait()?;
     if let Some(drained) = drained {
-        drop(drained.recv_timeout(TRACE_DRAIN_WAIT));
+        let _drained = drained.recv_timeout(TRACE_DRAIN_WAIT);
     }
     Ok(status.success())
 }
@@ -190,22 +190,18 @@ fn run_opener_command(mut command: Command, trace_output: bool) -> io::Result<bo
 pub(super) fn run_opener(opener: &Path, arguments: &[&str], url: &str) -> Option<()> {
     let mut command = Command::new(opener);
     command.args(arguments).arg(url);
-    let ok = run_opener_command(command, orbist_trace::enabled())
-        .ok()
-        .is_some_and(|succeeded| succeeded);
+    let ok = run_opener_command(command, orbist_trace::enabled()).is_ok_and(|succeeded| succeeded);
     orbist_trace::event!("browser.action_open", "ok": ok);
     ok.then_some(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
     use std::fs;
-    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
 
     #[test]
-    #[cfg(target_os = "linux")]
     fn detached_opener_uses_null_stdio_by_default_and_captures_in_trace() -> io::Result<()> {
         let dir = tempfile::tempdir()?;
         let stdio_log = dir.path().join("stdio.txt");
@@ -213,7 +209,7 @@ mod tests {
         let script = format!(
             concat!(
                 "#!/bin/sh\n",
-                "for fd in 0 1 2; do readlink /proc/$$/fd/$fd >> {}; done\n",
+                "for fd in 0 1 2; do target=$(readlink /proc/$$/fd/$fd); echo \"$target\" >> \"{}\"; done\n",
                 "echo 'Opening in existing browser session.'\n",
                 "echo 'zygote_main_linux.cc: Broken pipe (32)' >&2\n",
             ),

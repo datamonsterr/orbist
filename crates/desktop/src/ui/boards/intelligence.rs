@@ -174,7 +174,7 @@ fn edit_glyph(field: Field) -> &'static str {
         Field::Reserve => "chat",
         Field::Cap => "layers",
         Field::Cooldown => "clock",
-        _ => "pencil",
+        Field::Rename => "pencil",
     }
 }
 
@@ -269,6 +269,15 @@ fn pace_description(account: &Account, id: &str, reset: &str) -> String {
     }
 }
 
+fn detail_line(details: String) -> impl IntoElement {
+    orbist_trace::skip!("Aligns account details with the account name");
+    label(details.clone())
+        .pl(px(62.0))
+        .pr(px(16.0))
+        .pb(px(12.0))
+        .child(quiet(details))
+}
+
 fn account_row(account: &Account, state: &PageState, cx: &mut Context<Shell>) -> AnyElement {
     let id = account.id();
     let others = if account.machines.is_empty() {
@@ -358,13 +367,7 @@ fn account_row(account: &Account, state: &PageState, cx: &mut Context<Shell>) ->
                     ),
                 ),
         )
-        .child(
-            label(details.clone())
-                .pl(px(62.0))
-                .pr(px(16.0))
-                .pb(px(12.0))
-                .child(quiet(details)),
-        )
+        .child(detail_line(details))
         .children(open.then(|| row_menu(account, cx)))
         .children(
             account

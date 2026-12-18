@@ -597,6 +597,20 @@ fn live_n03_per_machine_effective_configuration_conflicts_and_revision_gating(
         "live fleet must project real per-machine configurations"
     );
 
+    served.settle();
+    served.seed(|home| {
+        let studio = NodeKey("node-studio".to_owned());
+        let status = home.status(&studio, home.now()).expect("studio status");
+        let config = home
+            .lookup(
+                orbist_store::Scope::Engine,
+                "desktop/machine_config/node-studio",
+            )
+            .expect("read studio configuration")
+            .expect("studio configuration");
+        assert_eq!(config.value["last_verified_ms"], status.last_seen.0);
+    });
+
     let clamped = served
         .edit_machine_setting("studio", "Permission", "danger-full-access")
         .expect("edit permission setting");
@@ -705,7 +719,7 @@ fn maintain(
         ))
         .expect("maintain reply");
     let orbist_protocol::LocalReply::Maintenance(decision) = reply else {
-        panic!("expected Maintenance decision");
+        unreachable!("expected Maintenance decision");
     };
     decision
 }
@@ -865,7 +879,10 @@ fn live_n11_remote_setup_import_and_machine_memory(cx: &mut TestAppContext) {
     let orbist_protocol::LocalReply::Setup(session2) = resumed else {
         panic!("expected Setup reply after resume");
     };
-    assert!(!session2.step_details.is_empty());
+    assert_ne!(
+        session2.step_details,
+        [] as [orbist_protocol::cloud::SetupStepView; 0]
+    );
 
     served.settle();
     let view3 = served.cloud().expect("cloud view after resume");
@@ -908,7 +925,10 @@ fn live_n11_remote_setup_import_and_machine_memory(cx: &mut TestAppContext) {
             false,
         )
         .expect("apply import after acknowledgement");
-    assert_eq!(applied.get("applied").and_then(|v| v.as_bool()), Some(true));
+    assert_eq!(
+        applied.get("applied").and_then(serde_json::Value::as_bool),
+        Some(true)
+    );
     assert!(import_dest.exists());
 
     let push_off = served

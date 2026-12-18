@@ -344,7 +344,6 @@ impl Runtime {
                 eprintln!("Cannot record remote health for {}: {reason}", node.0);
             }
         }
-        let verified_now = crate::view::millis();
         let workers: Vec<_> = home
             .member_nodes()
             .filter(|node| *node != &home.identity().node_key)
@@ -354,16 +353,16 @@ impl Runtime {
             if let Err(reason) = machine::settle_remote_maintenance(home, &node) {
                 eprintln!("Cannot settle remote maintenance for {}: {reason}", node.0);
             }
-            let online = home
-                .status(&node, home.now())
-                .is_some_and(|status| status.liveness == orbist_fleet::Liveness::Online);
-            if online {
+            // Advancing the service without worker contact must not trigger replication.
+            if let Some(status) = home.status(&node, home.now())
+                && status.liveness == orbist_fleet::Liveness::Online
+            {
                 drop(
                     orbist_engine::desktop::fleet::config::record_worker_revision(
                         home,
                         &node,
                         None,
-                        Some(verified_now),
+                        Some(status.last_seen.0),
                     ),
                 );
             }

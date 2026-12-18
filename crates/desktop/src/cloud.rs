@@ -323,6 +323,7 @@ fn plan(view: &CloudView, kind: ProviderKind, instance: Id) -> LocalRequest {
 }
 
 pub(crate) fn device_id(sources: &dyn SettingsSources, index: usize) -> Option<Id> {
+    orbist_trace::skip!("Maps a device row to its cloud ID without performing an action");
     let details = sources.cloud_details();
     if details.devices.is_empty() {
         return (index == 0).then(Id::default);

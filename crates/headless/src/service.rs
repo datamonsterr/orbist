@@ -123,7 +123,6 @@ const KEPT_KEYS: usize = 256;
 const CAPTURE_EVERY: Duration = Duration::from_secs(2);
 const SAMPLE_EVERY: Duration = Duration::from_secs(5);
 const SWEEP_EVERY: Duration = Duration::from_secs(60);
-const QUOTA_POLL_EVERY: Duration = Duration::from_secs(300);
 
 #[cfg(test)]
 thread_local! {
@@ -148,6 +147,7 @@ pub(crate) struct Service {
     waiting: HashMap<String, Vec<Waiter>>,
     deliveries: crate::system1::Deliveries,
     proxies: crate::proxy_service::Proxies,
+    stop_confirmation: Option<(String, u64, u64)>,
     stops: HashMap<String, Arc<AtomicBool>>,
     views: watch::Sender<LocalView>,
     door: Option<Door>,
@@ -302,6 +302,7 @@ impl Service {
             waiting: HashMap::new(),
             deliveries: crate::system1::Deliveries::default(),
             proxies: crate::proxy_service::Proxies::default(),
+            stop_confirmation: None,
             stops: HashMap::new(),
             views,
             door: None,
@@ -446,6 +447,7 @@ impl Service {
         for report in std::mem::take(&mut self.deferred) {
             self.take(home, report);
         }
+        self.poll_quota(home);
         let now = now_millis();
         if self.may_publish(home) && self.last_tick != Some(now / 60_000) {
             self.last_tick = Some(now / 60_000);
@@ -521,7 +523,6 @@ impl Service {
         {
             orbist_trace::event!("delivery.storage_error");
         }
-        self.poll_quota(home);
         self.sync_network_door();
         self.recheck_phone_diagnostics(home);
         self.refresh(home);
@@ -529,9 +530,9 @@ impl Service {
 
     fn poll_quota(&mut self, home: &mut Coordinator) {
         if self.quota_refreshing
-            || self
-                .quota_polled
-                .is_some_and(|polled| polled.elapsed() < QUOTA_POLL_EVERY)
+            || self.quota_polled.is_some_and(|polled| {
+                polled.elapsed() < Duration::from_millis(execution::quota_ttl_ms() / 2)
+            })
         {
             return;
         }
@@ -1312,15 +1313,48 @@ impl Service {
         }
     }
 
+    fn confirm_stop(&mut self, task: &str, started: u64, at: u64) -> bool {
+        orbist_trace::skip!(
+            "The enclosing stop request records the task, never the checkpoint path"
+        );
+        let evidence = (task.to_owned(), started, at);
+        if self.stop_confirmation.as_ref() == Some(&evidence) {
+            self.stop_confirmation = None;
+            true
+        } else {
+            self.stop_confirmation = Some(evidence);
+            false
+        }
+    }
+
     fn stop(&mut self, home: &mut Coordinator, task: &str) -> LocalReply {
-        let held = desktop::runs(home).map(|runs| {
-            runs.into_iter()
-                .find(|run| run.task == task)
-                .map(|run| run.state)
-        });
-        orbist_trace::event!("run.stop_requested", "task": task, "state": held.as_ref().ok());
-        match held {
-            Ok(Some(RunState::Working)) => match self.stops.get(task) {
+        let runs = match desktop::runs(home) {
+            Ok(runs) => runs,
+            Err(error) => return refused(&error),
+        };
+        let Some(run) = runs.iter().find(|r| r.task == task) else {
+            return refused(&"nothing is running");
+        };
+        orbist_trace::event!("run.stop_requested","task":task,"state":run.state);
+        if matches!(
+            run.state,
+            RunState::Waiting | RunState::WaitingOnUser | RunState::Working
+        ) {
+            let checkpoint = match desktop::checkpoint_result(home, run) {
+                Ok(summary) => summary,
+                Err(error) => return refused(&error),
+            };
+            if let Some(at) = checkpoint
+                && !self.confirm_stop(task, run.started, at)
+            {
+                return refused(&format!(
+                    "Stop {task} again to confirm discarding work from checkpoint {at} in {}",
+                    run.directory.display()
+                ));
+            }
+        }
+        match run.state {
+            RunState::Working => match self.stops.get(task) {
                 Some(stop) => {
                     if let Err(error) = execution::request_stop(&mut desktop::Journal(home), task) {
                         return refused(&error);
@@ -1331,14 +1365,13 @@ impl Service {
                 }
                 None => refused(&"nothing is running"),
             },
-            Ok(Some(RunState::Waiting | RunState::WaitingOnUser)) => done(desktop::settle_run(
+            RunState::Waiting | RunState::WaitingOnUser => done(desktop::settle_run(
                 home,
                 self.setup(),
                 task,
                 Err(STOPPED.to_owned().into()),
             )),
-            Ok(_) => refused(&"nothing is running"),
-            Err(error) => refused(&error),
+            _ => refused(&"nothing is running"),
         }
     }
 
@@ -1482,6 +1515,33 @@ fn quota_targets(home: &mut Coordinator) -> Vec<(execution::Harness, String)> {
     targets
 }
 
+fn sync_window(
+    home: &mut Coordinator,
+    harness: execution::Harness,
+    account: &str,
+    now: u64,
+) -> Result<(), ReplicaError> {
+    orbist_trace::skip!("Pool mirror of the accepted quota reading");
+    let mut journal = desktop::Journal(home);
+    let reading = execution::standing(&journal, account, now)?;
+    if let execution::Allowance::Fresh(left) = reading.allowance {
+        let provider = format!("{harness:?}").to_lowercase();
+        execution::record_window(
+            &mut journal,
+            account,
+            &provider,
+            execution::Window {
+                name: "provider".into(),
+                observed_at: reading.read_at,
+                remaining: u32::try_from(left).unwrap_or(u32::MAX),
+                resets_at: reading.resets_at.map_or(u64::MAX, |ms| ms.div_ceil(1000)),
+            },
+            now / 1000,
+        )?;
+    }
+    Ok(())
+}
+
 fn apply_quota_results(home: &mut Coordinator, results: Vec<QuotaResult>, now: u64) {
     orbist_trace::skip!("apply_reading and refresh_models record each account transition");
     for (harness, account, outcome) in results {
@@ -1494,6 +1554,8 @@ fn apply_quota_results(home: &mut Coordinator, results: Vec<QuotaResult>, now: u
                     now,
                 ) {
                     eprintln!("cannot record quota reading: {error}");
+                } else if let Err(error) = sync_window(home, harness, &account, now) {
+                    eprintln!("cannot record quota window: {error}");
                 }
                 if !snapshot.models.is_empty()
                     && let Err(error) = execution::refresh_models(
@@ -1567,6 +1629,15 @@ pub(crate) mod tests {
         (home, service)
     }
 
+    #[test]
+    fn stop_must_confirm_same_checkpoint() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_home, mut service) = open(dir.path());
+        assert!(!service.confirm_stop("t1", 1, 10));
+        assert!(!service.confirm_stop("t1", 1, 20));
+        assert!(service.confirm_stop("t1", 1, 20));
+        assert!(!service.confirm_stop("t1", 1, 20));
+    }
     fn keyed(key: &str, request: LocalRequest) -> LocalRequest {
         LocalRequest::Keyed {
             key: key.to_owned(),
@@ -2025,11 +2096,25 @@ done
             call(&mut home, &mut service, LocalRequest::RefreshQuota),
             LocalReply::Done
         );
+        assert_stale_hold(&mut home, first.read_at);
+    }
+
+    #[cfg(unix)]
+    fn assert_stale_hold(home: &mut Coordinator, read_at: Option<u64>) {
         let second =
-            execution::standing(&desktop::Journal(&mut home), "codex-1", view::millis()).unwrap();
+            execution::standing(&desktop::Journal(home), "codex-1", view::millis()).unwrap();
         assert_eq!(second.allowance, execution::Allowance::Stale(60));
         assert!(second.failed);
-        assert_eq!(second.read_at, first.read_at);
+        assert!(
+            !execution::available(
+                &desktop::Journal(home),
+                "codex-1",
+                "codex",
+                view::millis() / 1000
+            )
+            .unwrap()
+        );
+        assert_eq!(second.read_at, read_at);
     }
 
     #[test]

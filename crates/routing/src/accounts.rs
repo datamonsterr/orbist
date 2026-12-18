@@ -91,3 +91,35 @@ pub fn widest_sibling<'a>(
         .max_by_key(|account| (account.headroom, Reverse(account.id)))
         .map(|account| account.id)
 }
+
+#[test]
+fn spread_thirty_launches() {
+    let mut accounts = ["c", "a", "b"].map(|id| AccountState {
+        id,
+        barrier: None,
+        reserved_for_interactive: false,
+        active: 0,
+        cap: 30,
+        headroom: 100,
+        burn: 0,
+        resets_in: 1,
+        local_holder: true,
+        warm: false,
+        priority: 0,
+        last_used: 0,
+    });
+    for i in 0..30 {
+        let ranked = rank_accounts(
+            &accounts,
+            AccountRequest {
+                interactive: false,
+                demand: 1,
+            },
+            Choice::Auto,
+        );
+        let id = ranked[0].to_owned();
+        assert_eq!(id, ["a", "b", "c"][i % 3]);
+        accounts.iter_mut().find(|a| a.id == id).unwrap().active += 1;
+    }
+    assert!(accounts.iter().all(|a| a.active == 10));
+}

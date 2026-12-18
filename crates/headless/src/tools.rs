@@ -39,8 +39,8 @@ pub(crate) const DECLARED: [Declared; 12] = [
     },
     Declared {
         name: "task_create",
-        description: "Create a task and queue it for a crewmate, or hold it with backlog=true. mate is global or project/<number>",
-        required: &["text"],
+        description: "Create a task and queue it for a crewmate, or hold it with backlog=true. mate is global or project/<number>. Supply criteria or No automated check.",
+        required: &["text", "criteria"],
         optional: &["mate", "backlog"],
     },
     Declared {
@@ -57,8 +57,8 @@ pub(crate) const DECLARED: [Declared; 12] = [
     },
     Declared {
         name: "crew_launch",
-        description: "Queue a new run for a task, or open/revise/run a dependency plan with plan, action (open, revise, run) and steps (JSON array of {id, work, parents, tags})",
-        required: &[],
+        description: "Queue a new run for a task, or open/revise/run a dependency plan with plan, action (open, revise, run) and steps (JSON array of {id, work, parents, tags}). Supply criteria or No automated check.",
+        required: &["criteria"],
         optional: &["task", "plan", "action", "steps"],
     },
     Declared {
@@ -107,6 +107,7 @@ pub(crate) const DECLARED: [Declared; 12] = [
 
 #[derive(Deserialize)]
 struct Create {
+    criteria: String,
     text: String,
     mate: Option<String>,
     backlog: Option<String>,
@@ -125,6 +126,7 @@ struct Assign {
 
 #[derive(Deserialize)]
 struct LaunchArgs {
+    criteria: String,
     task: Option<String>,
     plan: Option<String>,
     action: Option<String>,
@@ -317,7 +319,12 @@ fn known(home: &mut Coordinator, task: &str) -> Result<(NavigationTarget, Value)
         .ok_or_else(|| format!("no task {task}"))
 }
 
-fn launch(home: &mut Coordinator, task: &str) -> Result<Value, String> {
+fn launch(
+    home: &mut Coordinator,
+    agent: &str,
+    task: &str,
+    criteria: &str,
+) -> Result<Value, String> {
     orbist_trace::skip!(
         "Tool launch carrying arguments and environment, so none of it is recorded"
     );
@@ -333,11 +340,22 @@ fn launch(home: &mut Coordinator, task: &str) -> Result<Value, String> {
     }) {
         return Err(format!("{task} is already running"));
     }
+    desktop::fleet::delegate(home, agent, task, criteria).map_err(text)?;
     desktop::queue_run(home, task).map_err(text)?;
     Ok(json!({ "task": task }))
 }
 
+fn validate_criteria(criteria: &str) -> Result<(), String> {
+    orbist_trace::skip!("Validate private tool arguments before any task or plan mutation");
+    if criteria.trim().is_empty() {
+        return Err("Provide criteria or explicitly waive with No automated check".into());
+    }
+    Ok(())
+}
+
 fn create(home: &mut Coordinator, agent: &str, wanted: Create) -> Result<Value, String> {
+    orbist_trace::skip!("Delegate records only parent and task identifiers after validation");
+    validate_criteria(&wanted.criteria)?;
     let mate = wanted
         .mate
         .unwrap_or_else(|| NavigationTarget::Global.conversation().0);
@@ -365,10 +383,11 @@ fn create(home: &mut Coordinator, agent: &str, wanted: Create) -> Result<Value, 
         .as_deref()
         .is_some_and(|flag| flag.eq_ignore_ascii_case("true"))
     {
+        desktop::fleet::delegate(home, agent, &receipt.task.0, &wanted.criteria).map_err(text)?;
         work::set_task_backlog(home, &receipt.task, true).map_err(text)?;
         return Ok(json!({ "task": receipt.task.0, "backlogged": true }));
     }
-    launch(home, &receipt.task.0)
+    launch(home, agent, &receipt.task.0, &wanted.criteria)
 }
 
 fn parse_steps(raw: &str) -> Result<Vec<orbist_domain::plan::Step>, String> {
@@ -405,7 +424,12 @@ fn plan_summary(name: &str, plan: &orbist_domain::plan::Plan) -> Value {
     })
 }
 
-fn launch_or_plan(home: &mut Coordinator, wanted: LaunchArgs) -> Result<Value, String> {
+fn launch_or_plan(
+    home: &mut Coordinator,
+    agent: &str,
+    wanted: LaunchArgs,
+) -> Result<Value, String> {
+    validate_criteria(&wanted.criteria)?;
     if let Some(name) = wanted.plan {
         if name.trim().is_empty() || name.starts_with("review/") {
             return Err("Invalid plan name".into());
@@ -444,7 +468,9 @@ fn launch_or_plan(home: &mut Coordinator, wanted: LaunchArgs) -> Result<Value, S
                 }
                 let mut launched = Vec::new();
                 for task in candidates {
-                    if known(home, &task).is_ok() && launch(home, &task).is_ok() {
+                    if known(home, &task).is_ok()
+                        && launch(home, agent, &task, &wanted.criteria).is_ok()
+                    {
                         launched.push(task);
                     }
                 }
@@ -461,7 +487,7 @@ fn launch_or_plan(home: &mut Coordinator, wanted: LaunchArgs) -> Result<Value, S
         return Err(format!("{task} is blocked by unfinished dependencies"));
     }
     work::set_task_backlog(home, &id, false).map_err(text)?;
-    launch(home, &task)
+    launch(home, agent, &task, &wanted.criteria)
 }
 
 fn assign(home: &mut Coordinator, wanted: &Assign) -> Result<Value, String> {
@@ -615,7 +641,7 @@ pub(crate) fn act(
             known(home, wanted.task.as_deref().unwrap_or(agent)).map(|(_, crew)| crew)
         }
         "task_assign" => assign(home, &read(arguments)?),
-        "crew_launch" => launch_or_plan(home, read(arguments)?),
+        "crew_launch" => launch_or_plan(home, agent, read(arguments)?),
         "crew_steer" => {
             let wanted: Steer = read(arguments)?;
             let captain = home.identity().clone();

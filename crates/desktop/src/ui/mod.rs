@@ -40,7 +40,7 @@ use crate::card::{Card, Hotkey};
 use crate::deck::{Answer, CardSize, CardView, Deck};
 use crate::flows::{Event, Inbox, Scale};
 use crate::keys::{Command, Keymap, keycap_for, primary_keystroke};
-use crate::model::{Notice, PodSize, Workspace};
+use crate::model::{Notice, PodSize, Workspace, fresh_notices};
 use crate::pages::{self, Effect, Intent, PageState, SettingsTab};
 use crate::search::{SearchEntry, search};
 use crate::session::{Focus, Overlay, Panel, Session, Stage};
@@ -885,10 +885,7 @@ impl Shell {
                         .workspace
                         .refreshed()
                         .map_or_else(|| shell.workspace.notices(), |next| next.notices());
-                    let fresh: Vec<_> = latest
-                        .into_iter()
-                        .filter(|notice| announced.insert(notice.id.clone()))
-                        .collect();
+                    let fresh = fresh_notices(latest, &mut announced);
                     if !fresh.is_empty() {
                         shell.refresh(window, cx);
                         let volume = shell.sources().voice().chime();

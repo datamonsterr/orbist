@@ -392,8 +392,15 @@ class CleanHost(Installer):
         self.assertIn(f'Exec="{str(self.target).replace("%", "%%")}"', entry.read_text())
         self.assertIn("StartupWMClass=orbist", entry.read_text())
         self.assertEqual(icon.read_bytes(), (INSTALLER.parents[2] / "crates/desktop/assets/brand/app-icon.svg").read_bytes())
+        self.prefix = self.root / "moved"
+        self.target = self.prefix / "bin/orbist"
+        self.installed(self.install("--yes", manifest=manifest))
+        self.assertIn(f'Exec="{self.target}"', entry.read_text())
         if shutil.which("desktop-file-validate"):
             subprocess.run(["desktop-file-validate", entry], check=True, timeout=10)
+        entry.write_text("custom launcher")
+        self.installed(self.install("--yes", manifest=manifest))
+        self.assertEqual(entry.read_text(), "custom launcher")
 
     @unittest.skipIf(WINDOWS, "shell installer")
     def test_path_setup(self):
@@ -403,7 +410,7 @@ class CleanHost(Installer):
             profile = self.root / name
             line = (f"fish_add_path --path '{self.prefix}/bin'" if shell == "fish"
                     else f'''export PATH='{self.prefix}/bin':"$PATH"''')
-            for args in [(), ("--yes",), ("--yes", "--modify-path")]:
+            for args in [(), ("--yes",)]:
                 result = self.install(*args)
                 self.assertIn(line, result.stdout)
                 self.assertFalse(profile.exists())
@@ -411,6 +418,9 @@ class CleanHost(Installer):
                 code, output = self.answer(*args, text=answers)
                 self.assertEqual(code, 0, output)
                 self.assertFalse(profile.exists())
+            self.installed(self.install("--yes", "--modify-path"))
+            self.assertIn(line, profile.read_text())
+            profile.unlink()
             code, output = self.answer("--modify-path", text="y\n")
             self.assertEqual(code, 0, output)
             self.assertNotIn("to PATH in", output)

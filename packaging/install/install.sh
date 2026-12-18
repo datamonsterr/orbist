@@ -50,7 +50,7 @@ Installs to DIR/bin/orbist (default ~/.local/bin/orbist).
 Linux checks desktop libraries before replacement and adds a user menu entry
 (except on WSL without a display). Use --headless for servers.
 Offers PATH setup for bash, zsh or fish. --modify-path accepts, --no-modify-path
-declines. --yes or no terminal only prints the command. --dry-run previews changes.
+declines. Otherwise --yes or no terminal only prints the command. --dry-run previews changes.
 Asks for a channel in a terminal unless --channel, --version or --yes is given.
 The default is stable. Nightly also accepts stable releases. Pin a tag with --version.
 Use a mirror base URL or set ORBIST_MANIFEST_URL to a trusted manifest.
@@ -158,15 +158,15 @@ setup_path() {
         if [ -f "$profile_file" ] && grep -Fxq "$marker" "$profile_file"; then
             echo "Orbist PATH block already in $profile_file"
         elif "$dry"; then
-            if "$yes" || [ "$modify_path" = no ]; then
-                echo "Would leave $profile_file unchanged."
-            elif [ "$modify_path" = yes ]; then
+            if [ "$modify_path" = yes ]; then
                 echo "Would append a marked PATH block to $profile_file after install confirmation."
+            elif "$yes" || [ "$modify_path" = no ]; then
+                echo "Would leave $profile_file unchanged."
             else
                 echo "Would offer to append a marked PATH block to $profile_file in a terminal."
             fi
-        elif ! "$yes" && { [ "$modify_path" = yes ] ||
-            { [ "$modify_path" = ask ] && ask_confirm "Add $prefix/bin to PATH in $profile_file? [y/N] "; }; }; then
+        elif [ "$modify_path" = yes ] ||
+            { [ "$modify_path" = ask ] && ! "$yes" && ask_confirm "Add $prefix/bin to PATH in $profile_file? [y/N] "; }; then
             mkdir -p "${profile_file%/*}"
             end='# <<< orbist PATH <<<'
             [ -e "$profile_file" ] || end="$end (created)"
@@ -459,18 +459,14 @@ if "$menu"; then
 SVG
         ) || echo "Could not write $icon" >&2
     fi
+    printf '%s\n' '[Desktop Entry]' Type=Application Name=Orbist "Exec=\"$exec_path\"" Icon=orbist \
+        Terminal=false 'Categories=Development;' StartupWMClass=orbist > "$work/entry"
+    if [ -f "$entry" ] && [ ! -L "$entry" ] &&
+        [ "$(grep -v '^Exec=' "$entry")" = "$(grep -v '^Exec=' "$work/entry")" ]; then
+        rm -f "$entry"
+    fi
     if [ ! -e "$entry" ] && [ ! -L "$entry" ]; then
-        (set -C; cat > "$entry" <<EOF
-[Desktop Entry]
-Type=Application
-Name=Orbist
-Exec="$exec_path"
-Icon=orbist
-Terminal=false
-Categories=Development;
-StartupWMClass=orbist
-EOF
-        ) || echo "Could not write $entry" >&2
+        (set -C; cat "$work/entry" > "$entry") || echo "Could not write $entry" >&2
     fi
     if command -v update-desktop-database >/dev/null; then
         update-desktop-database "${entry%/*}" || echo "Could not refresh application menu" >&2

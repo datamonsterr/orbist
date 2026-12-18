@@ -2174,16 +2174,6 @@ impl Shell {
     ) {
         orbist_trace::skip!("Called from run_setting which records desktop.setting_action");
         match intent {
-            Intent::AddProject => {
-                let folder = self.new_folder.read(cx).value().trim().to_owned();
-                let goal = self.new_goal.read(cx).value().trim().to_owned();
-                if !folder.is_empty() && !goal.is_empty() {
-                    self.workspace.sources().add_project(&folder, &goal);
-                    for input in [&self.new_folder, &self.new_goal] {
-                        input.update(cx, |input, cx| input.set_value("", window, cx));
-                    }
-                }
-            }
             Intent::WorkspaceCreate => {
                 let name = self.forms.workspace.read(cx).value().trim().to_owned();
                 if !name.is_empty() {

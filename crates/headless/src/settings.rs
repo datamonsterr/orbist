@@ -120,6 +120,19 @@ fn records(home: &Coordinator, scope: String) -> Result<LocalReply, String> {
     Ok(LocalReply::Records { records })
 }
 
+fn home_relative(folder: &str) -> PathBuf {
+    orbist_trace::skip!("Expands a private user path; callers trace the request");
+    match (folder.strip_prefix("~/"), std::env::var_os("HOME")) {
+        (Some(rest), Some(home)) => PathBuf::from(home).join(rest),
+        _ => PathBuf::from(folder),
+    }
+}
+
+fn local_folder(folder: &str) -> Result<PathBuf, String> {
+    orbist_trace::skip!("Resolves a private user path; callers trace the request");
+    home_relative(folder).canonicalize().map_err(text)
+}
+
 pub(crate) fn add_project(
     home: &mut Coordinator,
     folder: &str,
@@ -127,11 +140,7 @@ pub(crate) fn add_project(
     name: Option<&str>,
 ) -> Result<ProjectId, String> {
     orbist_trace::event!("project.setup_requested");
-    let folder = match (folder.strip_prefix("~/"), std::env::var_os("HOME")) {
-        (Some(rest), Some(home)) => PathBuf::from(home).join(rest),
-        _ => PathBuf::from(folder),
-    };
-    let path = folder.canonicalize().map_err(text)?;
+    let path = local_folder(folder)?;
     if !path.is_dir() {
         return Err(format!("{} is not a folder", path.display()));
     }
@@ -1286,7 +1295,9 @@ fn apply_context_request(home: &mut Coordinator, request: LocalRequest) -> Outco
     match request {
         LocalRequest::SwitchWorkspace { workspace } => switch_workspace_request(home, &workspace),
         LocalRequest::AddRepository { project, folder } => {
-            work::add_repository(home, ProjectId(project), Path::new(&folder)).map_err(text)
+            local_folder(&folder).and_then(|folder| {
+                work::add_repository(home, ProjectId(project), &folder).map_err(text)
+            })
         }
         LocalRequest::RemoveRepository {
             project,
@@ -1301,7 +1312,7 @@ fn apply_context_request(home: &mut Coordinator, request: LocalRequest) -> Outco
             home,
             ProjectId(project),
             RepositoryId(repository),
-            Path::new(&destination),
+            &home_relative(&destination),
         )
         .map_err(text),
         LocalRequest::SelectRepository {

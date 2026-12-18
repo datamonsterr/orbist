@@ -579,7 +579,7 @@ impl ProjectSource for Home {
         orbist_trace::event!("desktop.repo_add", "project": id.0);
         self.send(&LocalRequest::AddRepository {
             project: id.0,
-            folder: expand(folder).to_string_lossy().into_owned(),
+            folder: folder.to_owned(),
         })
     }
 
@@ -607,7 +607,7 @@ impl ProjectSource for Home {
         self.send(&LocalRequest::MoveRepository {
             project: id.0,
             repository: u64::try_from(repository).unwrap_or(u64::MAX),
-            destination: expand(destination).to_string_lossy().into_owned(),
+            destination: destination.to_owned(),
         })
     }
 

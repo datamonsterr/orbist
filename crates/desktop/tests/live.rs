@@ -1832,7 +1832,9 @@ fn workspaces_isolate_global_search_and_projects_expose_live_fields(cx: &mut Tes
         );
     }
 
-    first.add_project(&folder.path().join("alpha-one").to_string_lossy(), "Multi");
+    first
+        .add_project(&folder.path().join("alpha-one").to_string_lossy(), "Multi")
+        .expect("project added");
     first.settle();
     first
         .add_repository(0, &repo_two.to_string_lossy())
@@ -1883,7 +1885,9 @@ fn live_knowledge_stage_and_artifact_viewer_render_stored_data(cx: &mut TestAppC
     let first = home(folder.path());
     let proj_dir = folder.path().join("notes");
     fs::create_dir_all(&proj_dir).expect("proj dir");
-    first.add_project(&proj_dir.to_string_lossy(), "Research notes");
+    first
+        .add_project(&proj_dir.to_string_lossy(), "Research notes")
+        .expect("project added");
     first.settle();
     let src_file = proj_dir.join("guide.md");
     fs::write(&src_file, "Keep entries concise.").expect("guide");
@@ -1937,7 +1941,9 @@ fn living_spec_instructions_recall_and_suggestions_roundtrip_in_live_ui(cx: &mut
     let first = home(folder.path());
     let proj_dir = folder.path().join("ctx");
     fs::create_dir_all(&proj_dir).expect("proj dir");
-    first.add_project(&proj_dir.to_string_lossy(), "Context test");
+    first
+        .add_project(&proj_dir.to_string_lossy(), "Context test")
+        .expect("project added");
     first.settle();
     first.change_project(
         0,

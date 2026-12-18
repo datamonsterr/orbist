@@ -1867,7 +1867,7 @@ pub(crate) mod tests {
 
     #[test]
     fn media_provider_roundtrip_records_usage_and_refuses_after_withdrawal() {
-        use std::io::{Read, Write};
+        use std::io::{BufRead, BufReader, Read, Write};
         use std::net::TcpListener;
 
         let folder = tempfile::tempdir().unwrap();
@@ -1877,15 +1877,28 @@ pub(crate) mod tests {
         let secret = "sk-headless-media-9";
         let server = std::thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
-            let mut buf = [0_u8; 4096];
-            let mut read = 0;
-            while !buf[..read].windows(4).any(|part| part == b"\r\n\r\n") {
-                let count = stream.read(&mut buf[read..]).unwrap();
-                assert!(count > 0, "request ended before its headers");
-                read += count;
+            let mut reader = BufReader::new((&mut stream).take(4096));
+            let mut headers = String::new();
+            while !headers.ends_with("\r\n\r\n") {
+                assert!(reader.read_line(&mut headers).unwrap() > 0);
             }
-            let req = String::from_utf8_lossy(&buf[..read]);
-            assert!(req.contains(&format!("Bearer {secret}")));
+            assert!(headers.contains(&format!("Bearer {secret}")));
+            // Closing with unread POST data can reset the connection on Windows.
+            let length = headers
+                .lines()
+                .filter_map(|line| line.split_once(':'))
+                .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
+                .expect("media request content length")
+                .1
+                .trim()
+                .parse::<usize>()
+                .unwrap();
+            assert!(length <= 4096);
+            let mut payload = vec![0; length];
+            reader.read_exact(&mut payload).unwrap();
+            let request: Value = serde_json::from_slice(&payload).unwrap();
+            assert_eq!(request["effect"], "search-effect-1");
+            assert_eq!(request["prompt"], "orbist");
             let body = format!("{{\"answer\":\"found {secret}\"}}");
             let reply = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",

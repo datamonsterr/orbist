@@ -94,7 +94,7 @@ pub(crate) async fn show(state: Option<PathBuf>, json: bool) -> Result<(), RunEr
             "{}",
             serde_json::to_string_pretty(&view).map_err(io::Error::other)?
         ),
-        LocalReply::Status(view) => print!("{}", render(&view)),
+        LocalReply::Status(view) => orbist_trace::out!("{}", render(&view).trim_end()),
         LocalReply::Refused { reason } => return Err(io::Error::other(reason).into()),
         _ => return Err(io::Error::other("the coordinator sent an unexpected reply").into()),
     }

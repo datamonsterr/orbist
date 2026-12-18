@@ -148,7 +148,7 @@ fn print_unit(platform: ServicePlatform, arguments: &[String]) -> Result<(), Run
     let program = std::env::current_exe()?.display().to_string();
     let unit = service_unit(platform, &program, arguments);
     orbist_trace::err!("save as {} then run: {}", unit.file, unit.enable);
-    print!("{}", unit.contents);
+    orbist_trace::out!("{}", unit.contents.trim_end());
     Ok(())
 }
 

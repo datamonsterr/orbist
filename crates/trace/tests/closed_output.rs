@@ -64,7 +64,10 @@ fn shipped_code_never_uses_the_panicking_print_macros() -> Result<(), Box<dyn Er
     let mut offenders = Vec::new();
     for path in found {
         let text = fs::read_to_string(&path)?;
-        if text.contains(concat!("print", "ln!(")) {
+        if [concat!("print", "ln!("), concat!("print", "!(")]
+            .iter()
+            .any(|name| text.contains(name))
+        {
             offenders.push(path);
         }
     }

@@ -610,13 +610,13 @@ fn device_row(
                     .text_size(size_of(14.0))
                     .child(device.name.clone()),
             )
-            .child(
+            .children((!device.role.is_empty()).then(|| {
                 div()
                     .min_w_0()
                     .text_size(size_of(12.5))
                     .text_color(theme::quiet())
-                    .child(device.role.clone()),
-            ),
+                    .child(device.role.clone())
+            })),
     )
     .child(
         div()

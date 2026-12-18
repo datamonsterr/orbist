@@ -902,6 +902,32 @@ fn verify_takeover(
     standby_link: &Link,
 ) {
     use orbist_headless::testing::Embedded;
+    {
+        let isolated = folder.path().join("isolated");
+        let _service = Embedded::start_durable(
+            &isolated,
+            Programs::none(),
+            Replicated::new(standby_link.clone(), Vec::<Link>::new()),
+        )
+        .unwrap();
+        let live = Home::connect(&isolated, &isolated).unwrap();
+        live.settle();
+        let (shell, cx) = window(cx, &live);
+        cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(2400.0)));
+        press(cx, "enter");
+        show_settings(&shell, cx, SettingsTab::Devices);
+        click(cx, "Take over");
+        click(cx, "Confirm take over");
+        assert_seen(
+            cx,
+            &[
+                "The current home cannot be reached, so this computer cannot safely take over. Start the home again, then try Take over.",
+            ],
+        );
+        assert!(standby_link.lock().authority().is_none());
+        cx.update(|window, _| window.remove_window());
+        cx.run_until_parked();
+    }
     let standby_dir = folder.path().join("standby-service");
     let standby_service = Embedded::start_durable(
         &standby_dir,
@@ -1041,6 +1067,8 @@ fn live_standby_panel_shows_witness_reachable_and_unreachable(cx: &mut TestAppCo
 
 #[gpui::test]
 fn live_n02_discovery_pairing_route_and_revocation(cx: &mut TestAppContext) {
+    use orbist_desktop::flows::{Enrollment, Pairing, Profile};
+
     let folder = tempfile::tempdir().expect("tempdir");
     let served = Served::new(folder.path(), Programs::none());
     let (_shell, visual_cx) = window(cx, &served);
@@ -1097,6 +1125,9 @@ fn live_n02_discovery_pairing_route_and_revocation(cx: &mut TestAppContext) {
         "join command must never place secrets in argv"
     );
 
+    served.discover_devices().unwrap();
+    assert_eq!(served.devices().pairing.unwrap().offer_id, pairing.offer_id);
+
     let token_path = pairing
         .join_command
         .split("--join-file ")
@@ -1131,6 +1162,22 @@ fn live_n02_discovery_pairing_route_and_revocation(cx: &mut TestAppContext) {
         .expect("builder-linux enrolled");
     assert_eq!(row.route.as_deref(), Some("Relay"));
     assert!(row.last_contact_ms.is_some());
+
+    assert_eq!(
+        board.pairing.unwrap().status,
+        orbist_protocol::fleet::PairingStatus::Paired
+    );
+    served.set_enrollment(Some(Enrollment {
+        state: Pairing::Paired,
+        chosen: Some(Profile::Worker),
+    }));
+    served.discover_devices().unwrap();
+    served.settle();
+    let fresh = served.devices();
+    assert!(fresh.pairing.is_none());
+    let enrollment = fresh.enrollment.unwrap();
+    assert_eq!(enrollment.state, Pairing::Discovered);
+    assert!(enrollment.chosen.is_none());
 
     served
         .revoke_pairing("builder-linux")

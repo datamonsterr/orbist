@@ -363,6 +363,7 @@ pub trait DeviceSource {
     fn set_enrollment(&self, enrollment: Option<Enrollment>);
     fn discover_devices(&self) -> Result<Vec<orbist_protocol::fleet::DiscoveredDevice>, String> {
         orbist_trace::skip!("Fixtures have no live discovery daemon");
+        self.set_enrollment(Some(Enrollment::default()));
         Ok(Vec::new())
     }
     fn authorize_pairing(
@@ -432,8 +433,9 @@ pub trait DeviceSource {
     fn cancel_home_move(&self, _id: &str) {
         orbist_trace::skip!("Default action for sources without live fleet controls");
     }
-    fn take_over(&self, _confirmed: bool) {
+    fn take_over(&self, _confirmed: bool) -> Result<(), String> {
         orbist_trace::skip!("Default action for sources without live fleet controls");
+        Ok(())
     }
     fn planned_takeover(&self, _target: &str) {
         orbist_trace::skip!("Default action for sources without live fleet controls");

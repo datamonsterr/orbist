@@ -52,6 +52,22 @@ pub enum PromotionBlock {
     MajorityRequired,
 }
 
+impl std::fmt::Display for PromotionBlock {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        orbist_trace::skip!("Formats the refusal already recorded by the takeover operation");
+        f.write_str(match self {
+            Self::InvalidTopology => "Check the home and standby setup before trying again.",
+            Self::IneligibleCandidate => "This computer cannot take over. Choose a standby.",
+            Self::StaleEpoch => "The home has changed. Refresh Devices and try again.",
+            Self::StaleData => "Wait for this standby to catch up, then try again.",
+            Self::PriorLeaderUnfenced => "The current home cannot be reached, so this computer cannot safely take over. Start the home again, then try Take over.",
+            Self::HandoffOrManualRecoveryRequired => "Hand off from the home or confirm Take over on the standby.",
+            Self::InvalidVotes => "Votes could not be verified. Reconnect the voters and try again.",
+            Self::MajorityRequired => "Reconnect a majority of voters and try again.",
+        })
+    }
+}
+
 #[allow(clippy::missing_errors_doc)]
 pub fn admit_promotion(
     topology: &CommittedTopology<'_>,

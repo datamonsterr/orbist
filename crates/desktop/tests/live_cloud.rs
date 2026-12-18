@@ -255,20 +255,10 @@ fn keyboard_opens_the_setup_session_for_the_local_computer(cx: &mut gpui::TestAp
     assert_eq!(home.cloud().expect("view").sessions.len(), 1);
 }
 
-#[test]
-fn hosted_move_survives_interruption_before_and_after_activation() -> anyhow::Result<()> {
-    use orbist_protocol::cloud::{ApprovedPlan, ApprovedPrune, Destination, Phase, ProviderKind};
-    use std::{
-        fs,
-        os::unix::fs::PermissionsExt,
-        sync::{
-            Arc,
-            atomic::{AtomicBool, Ordering},
-        },
-    };
+fn managed_server(base: &std::path::Path) -> anyhow::Result<tiny_http::Server> {
+    use std::{fs, os::unix::fs::PermissionsExt};
     use tiny_http::Server;
-    let folder = tempfile::tempdir()?;
-    let base = folder.path().join("home/personal-cloud");
+
     let vault = base.join("managed");
     fs::create_dir_all(&vault)?;
     let server = Server::http("127.0.0.1:0").expect("mock managed");
@@ -284,6 +274,22 @@ fn hosted_move_survives_interruption_before_and_after_activation() -> anyhow::Re
         fs::write(&path, value)?;
         fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
     }
+    Ok(server)
+}
+
+#[test]
+fn hosted_move_survives_interruption_before_and_after_activation() -> anyhow::Result<()> {
+    use orbist_protocol::cloud::{ApprovedPlan, ApprovedPrune, Destination, Phase, ProviderKind};
+    use std::{
+        fs,
+        sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        },
+    };
+    let folder = tempfile::tempdir()?;
+    let base = folder.path().join("home/personal-cloud");
+    let server = managed_server(&base)?;
     let managed = Destination {
         kind: ProviderKind::OrbistManaged,
         ..Destination::default()

@@ -180,7 +180,6 @@ fn promoted_home_reports_confirmed_checkpoint_and_pending_tip() {
         .unwrap();
     let mut home = b.lock();
     home.campaign(&mut links(&[witness])).unwrap();
-    // Promotion appends a barrier and clears peer matches until the old home replies.
     let promoted = home.standby_status();
     assert_eq!(
         (promoted.commit_index, promoted.tip, promoted.standby_behind),

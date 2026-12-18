@@ -2817,7 +2817,7 @@ fn phone_diagnostic_rechecks_enrollment_after_restart() {
     assert_eq!(diagnostics::list(&home).unwrap().len(), 1);
     std::fs::remove_dir(&log).unwrap();
     service.advance(&mut home);
-    assert!(diagnostics::list(&home).unwrap().is_empty());
+    assert_eq!(diagnostics::list(&home).unwrap(), []);
     let sent = std::fs::read_to_string(log).unwrap();
     assert_eq!(sent.lines().count(), 1);
     assert!(sent.contains("iphone"));
@@ -2872,7 +2872,7 @@ fn phone_diagnostic_discards_removed_and_repaired_grants() {
                 delivered: 0
             }
         );
-        assert!(diagnostics::list(&home).unwrap().is_empty());
+        assert_eq!(diagnostics::list(&home).unwrap(), []);
         assert!(!dir.path().join("diagnostics.jsonl").exists());
     }
 }

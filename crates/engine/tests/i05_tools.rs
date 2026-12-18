@@ -235,12 +235,7 @@ fn service_permission_tracks_only_confirmed_macos_attempts() {
     .unwrap();
     let action = work::ServiceAction::RestartFsevents;
     for platform in [Platform::Linux, Platform::Windows] {
-        assert!(
-            work::service_report(&home, platform)
-                .unwrap()
-                .actions
-                .is_empty()
-        );
+        assert_eq!(work::service_report(&home, platform).unwrap().actions, []);
         assert!(
             work::run_service_action(&mut home, platform, action, true, |_| unreachable!())
                 .is_err()

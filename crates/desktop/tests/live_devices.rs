@@ -1065,10 +1065,24 @@ fn live_standby_panel_shows_witness_reachable_and_unreachable(cx: &mut TestAppCo
     assert_seen(cx, &["Witness: cloud-witness, voting only (reachable)"]);
 }
 
-#[gpui::test]
-fn live_n02_discovery_pairing_route_and_revocation(cx: &mut TestAppContext) {
+fn verify_fresh_offer(served: &Served) {
     use orbist_desktop::flows::{Enrollment, Pairing, Profile};
 
+    served.set_enrollment(Some(Enrollment {
+        state: Pairing::Paired,
+        chosen: Some(Profile::Worker),
+    }));
+    served.discover_devices().unwrap();
+    served.settle();
+    let fresh = served.devices();
+    assert!(fresh.pairing.is_none());
+    let enrollment = fresh.enrollment.unwrap();
+    assert_eq!(enrollment.state, Pairing::Discovered);
+    assert!(enrollment.chosen.is_none());
+}
+
+#[gpui::test]
+fn live_n02_discovery_pairing_route_and_revocation(cx: &mut TestAppContext) {
     let folder = tempfile::tempdir().expect("tempdir");
     let served = Served::new(folder.path(), Programs::none());
     let (_shell, visual_cx) = window(cx, &served);
@@ -1167,17 +1181,7 @@ fn live_n02_discovery_pairing_route_and_revocation(cx: &mut TestAppContext) {
         board.pairing.unwrap().status,
         orbist_protocol::fleet::PairingStatus::Paired
     );
-    served.set_enrollment(Some(Enrollment {
-        state: Pairing::Paired,
-        chosen: Some(Profile::Worker),
-    }));
-    served.discover_devices().unwrap();
-    served.settle();
-    let fresh = served.devices();
-    assert!(fresh.pairing.is_none());
-    let enrollment = fresh.enrollment.unwrap();
-    assert_eq!(enrollment.state, Pairing::Discovered);
-    assert!(enrollment.chosen.is_none());
+    verify_fresh_offer(&served);
 
     served
         .revoke_pairing("builder-linux")

@@ -150,13 +150,70 @@ impl Journey {
         self.card()
     }
 
-    async fn import(&mut self) -> TestResult {
+    async fn deliver(&mut self) -> TestResult {
         self.destination().await?;
         self.destination().await?;
         self.origin().await?;
         self.origin().await?;
-        self.destination().await?;
         self.destination().await
+    }
+
+    async fn import(&mut self) -> TestResult {
+        self.deliver().await?;
+        self.destination().await
+    }
+
+    async fn finish_successor(&mut self, root: &Path, order: Order, path: &Path) -> TestResult {
+        use super::{Status, receive_batch};
+
+        self.destination().await?;
+        self.destination().await?;
+        assert_eq!(self.right.executions(), 1);
+        self.reopen(root)?;
+        receive_batch(
+            &mut self.target,
+            &mut self.right,
+            Some(order.clone()),
+            vec![],
+        )?;
+        for status in [Status::Started, Status::Completed] {
+            let event = wait_for_event(&mut self.target, &mut self.right, self.now)?;
+            assert_eq!(event.report.status, status);
+            self.destination().await?;
+        }
+        self.reopen(root)?;
+        let execution = self
+            .fleet
+            .coordinator
+            .assignment(&order.attempt)
+            .and_then(|a| a.execution.as_ref())
+            .ok_or("missing execution")?;
+        let [start, end] = execution.events.as_slice() else {
+            return Err("expected one start and one result".into());
+        };
+        let stamp = start.started.as_ref().ok_or("missing start stamp")?;
+        assert_eq!(stamp.machine, self.target.node.0);
+        assert_eq!(Path::new(&stamp.workspace), path);
+        assert_eq!(
+            fs::read_to_string(path.join("worker-proof.txt"))?.trim(),
+            stamp.pid.to_string()
+        );
+        assert_eq!(end.report.summary, "e2e completed");
+
+        receive_batch(
+            &mut self.source,
+            &mut self.left,
+            Some(self.order.clone()),
+            vec![],
+        )?;
+        receive_batch(&mut self.target, &mut self.right, Some(order), vec![])?;
+        assert_eq!(self.left.executions(), 1);
+        assert_eq!(self.right.executions(), 1);
+        assert_eq!(
+            fs::read_to_string(root.join("launches"))?,
+            "launch\nlaunch\n"
+        );
+        Ok(())
     }
 
     fn unchanged(&self) -> TestResult {
@@ -320,11 +377,29 @@ async fn transfer_rechecks_readiness_after_confirmation_restart() -> TestResult 
     j.preview()?;
     let card = j.export().await?;
     fleet::apply(&mut j.fleet.coordinator, &card.action, j.now)?;
-    let lease = j.reopen(temp.path())?;
+    j.reopen(temp.path())?;
     assert_eq!(j.card()?.id, card.id);
     fleet::apply(&mut j.fleet.coordinator, &card.action, j.now)?;
-    j.import().await?;
+    j.deliver().await?;
+    for _ in 0..2 {
+        assert!(matches!(
+            j.target.transfer_reply,
+            Some(super::Transfer::Restored { .. })
+        ));
+        j.unchanged()?;
+        drop(j.target);
+        j.target = Worker::open(
+            &temp.path().join("destination"),
+            &j.source.programs,
+            &identity("right").node_key,
+        )?;
+        j.reopen(temp.path())?;
+        j.destination().await?;
+    }
+    j.destination().await?;
     assert_eq!(Move::list(&j.fleet.coordinator)?[0].stage, Stage::Restored);
+    let lease = j.reopen(temp.path())?;
+    j.destination().await?;
     lease.store(false, Ordering::Relaxed);
     j.reconcile()?;
     j.unchanged()?;
@@ -380,13 +455,9 @@ async fn transfer_rechecks_readiness_after_confirmation_restart() -> TestResult 
         2
     );
     assert_eq!(Move::list(home)?[0].stage, Stage::Finished);
-    let profile = &new
-        .execution
-        .as_ref()
-        .ok_or("missing execution")?
-        .order
-        .profile;
-    let path = crate::transfer::imported(&j.target.directory, &card.id, profile, &successor)?;
+    let order = &new.execution.as_ref().ok_or("missing execution")?.order;
+    let path =
+        crate::transfer::imported(&j.target.directory, &card.id, &order.profile, &successor)?;
     assert_eq!(
         fs::read(path.join("worker-proof.txt"))?,
         fs::read(
@@ -395,7 +466,7 @@ async fn transfer_rechecks_readiness_after_confirmation_restart() -> TestResult 
                 .join("worker-proof.txt")
         )?
     );
-    Ok(())
+    j.finish_successor(temp.path(), order.clone(), &path).await
 }
 
 #[tokio::test]

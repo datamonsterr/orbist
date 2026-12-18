@@ -515,6 +515,7 @@ fn view(intent: &Intent, state: &mut PageState) {
 }
 
 fn look(intent: &Intent, sources: &dyn SettingsSources) -> Effect {
+    orbist_trace::skip!("Appearance choices trace where the setting is applied");
     match intent {
         Intent::Theme(theme) => change(sources, |appearance| appearance.theme = *theme),
         Intent::CardSize(size) => change(sources, |appearance| appearance.card_size = *size),

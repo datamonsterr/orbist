@@ -82,7 +82,7 @@ SUITES = {
             lib:orbist_desktop bin:orbist brand i02_appearance i02_cues i02_panels i03_system1
             i06_consent i09_diagnostics live_run n02_enrollment n03_system1 n06_recovery n07_routing
             n10_personal_cloud r01_reuse shell view_model headless_flag i02_brand i02_language i02_tray
-            i04_delivery i07_devices live live_devices n01_desktop n02_fleet n04_context n06_service_loss n07_system1
+            i04_delivery i07_devices live live_devices live_heavy n01_desktop n02_fleet n04_context n06_service_loss n07_system1
             n12_personal_cloud session theme visual_states i01_delegation i02_cards i02_locales
             i03_accounts i05_tools i08_compatibility live_cloud n01_remote n03_configuration
             n05_failover n06_window n09_personal_cloud packaged settings_boards verdict_fixes j12_walk

@@ -751,7 +751,7 @@ mod tests {
         plan.shell_paths(home, home, home, Path::new("/bin"))?;
         plan.apply(|_| unreachable!())?;
         assert!(!home.join(".bashrc").exists());
-        assert!(fs::read(home.join(".zshrc"))?.is_empty());
+        assert_eq!(fs::read_to_string(home.join(".zshrc"))?, "");
         Ok(())
     }
 

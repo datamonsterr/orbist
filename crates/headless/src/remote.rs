@@ -529,6 +529,11 @@ fn allowed_workspace_request(role: Role, request: &LocalRequest) -> bool {
         | LocalRequest::WithdrawCommands { .. }
         | LocalRequest::RunCommand { .. }
         | LocalRequest::CommandRecord { .. }
+        | LocalRequest::ApplySetting { .. }
+        | LocalRequest::AppliedSettings
+        | LocalRequest::StartHeavy { .. }
+        | LocalRequest::HeavyStatus
+        | LocalRequest::StopHeavy
         | LocalRequest::PinTask { .. }
         | LocalRequest::CloseTask { .. }
         | LocalRequest::RetainTasks { .. }
@@ -3503,6 +3508,18 @@ fn remote_roles_cannot_use_local_task_controls_or_read_lessons_and_command_recor
             command: "pwd".into(),
         },
         LocalRequest::CommandRecord { task: "1".into() },
+        LocalRequest::ApplySetting {
+            name: "theme".into(),
+            revision: 1,
+            value: "dark".into(),
+        },
+        LocalRequest::AppliedSettings,
+        LocalRequest::StartHeavy {
+            task: "1".into(),
+            command: "pwd".into(),
+        },
+        LocalRequest::HeavyStatus,
+        LocalRequest::StopHeavy,
         LocalRequest::PinTask { task: "1".into() },
         LocalRequest::CloseTask {
             task: "1".into(),

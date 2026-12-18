@@ -206,6 +206,9 @@ pub enum Intent {
     CheckKeyring,
     DeleteHistory,
     ExportHistory,
+    RunHeavy(gpui::Entity<gpui_component::input::InputState>),
+    HeavyRun(String),
+    HeavyStop,
     ReviewHistory(bool),
     CheckSecret(String),
     CustomEndpoint(Option<&'static str>),
@@ -727,6 +730,8 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
                 state.vault_notice = Some(sources.export_history().unwrap_or_else(|error| error));
             }
         }
+        Intent::HeavyRun(command) => sources.run_heavy(command),
+        Intent::HeavyStop => sources.stop_heavy(),
         Intent::CheckSecret(name) => {
             state.vault_notice = Some(
                 sources
@@ -882,6 +887,7 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         | Intent::EditLimit(..)
         | Intent::RenameDevice(..)
         | Intent::AddressDevice(..)
+        | Intent::RunHeavy(..)
         | Intent::OpenSignInUrl(_)
         | Intent::CopySignIn(_)
         | Intent::CopyInvite(_)

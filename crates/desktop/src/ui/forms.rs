@@ -195,6 +195,10 @@ impl Shell {
                 };
                 (!value.is_empty()).then_some(Intent::Device(name.clone(), action))
             }
+            Intent::RunHeavy(field) => {
+                let command = field.read(cx).value().trim().to_owned();
+                (!command.is_empty()).then_some(Intent::HeavyRun(command))
+            }
             Intent::SetCap(index) => {
                 orbist_trace::skip!("Parses unsigned ledger units before saving the project");
                 self.forms

@@ -26,7 +26,7 @@ use crate::flows::{
 use crate::sources::{
     Account, AccountChange, Action, ActivePreference, Amount, Appearance, AppearanceSource,
     AutomationSource, BackgroundService, Call, CostKind, Day, DecisionTarget, Device, DeviceAction,
-    DeviceBoard, DeviceSource, HeavySummary, Identity, Integration, IntegrationSource,
+    DeviceBoard, DeviceSource, HeavyGate, HeavySummary, Identity, Integration, IntegrationSource,
     IntelligenceBoard, IntelligenceSource, Level, LiveSuggestion, Mate, ModelBoard, ModelSlot,
     ModelSource, ModelSpend, ObserveSource, PanelEntry, PanelSource, PhoneInvite, Process,
     ProjectChange, ProjectSettings, ProjectSource, REASONING, Rule, RuleChoice, RuleDraft, Runbook,
@@ -1220,7 +1220,92 @@ impl Home {
     }
 }
 
+thread_local! {
+    static HEAVY_NOTICE: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+const HEAVY_TASK: &str = "devices-heavy";
+
+impl Home {
+    fn heavy_outcome(&self, command: &str) -> String {
+        orbist_trace::skip!("The service records the heavy request");
+        let start = LocalRequest::StartHeavy {
+            task: HEAVY_TASK.to_owned(),
+            command: command.to_owned(),
+        };
+        match self.link.request(start) {
+            Ok(LocalReply::Output(report)) => {
+                if let Some(failure) = report["hook_failure"].as_str() {
+                    tr!("A pre hook held the job: {failure}", failure = failure)
+                } else if report["ran"]["succeeded"] == true {
+                    tr!("Started").to_owned()
+                } else {
+                    report["ran"]["output"]
+                        .as_str()
+                        .unwrap_or_else(|| tr!("Not started"))
+                        .to_owned()
+                }
+            }
+            Ok(LocalReply::Refused { reason }) | Err(reason) => reason,
+            Ok(_) => tr!("The heavy job did not start").to_owned(),
+        }
+    }
+}
+
 impl DeviceSource for Home {
+    fn heavy_gate(&self) -> Option<HeavyGate> {
+        orbist_trace::skip!("Frequent poll of local load; the service records requests");
+        if self.link.mirror().remote {
+            return None;
+        }
+        let LocalReply::Output(status) = self.link.request(LocalRequest::HeavyStatus).ok()? else {
+            return None;
+        };
+        let load = tr!("{load}% CPU", load = status["cpu_percent"]);
+        let last = status["last"].as_object().map(|last| {
+            let how = if last["stopped"] == true {
+                tr!("Stopped")
+            } else if last["succeeded"] == true {
+                tr!("Finished")
+            } else {
+                tr!("Failed")
+            };
+            let output = last["output"].as_str().unwrap_or_default().trim();
+            let failure = last["hook_failure"].as_str().unwrap_or_default().trim();
+            format!("{how} {output} {failure}").trim().to_owned()
+        });
+        Some(HeavyGate {
+            computer: self.computer.clone(),
+            busy: status["reason"].as_str().map(str::to_owned),
+            load,
+            running: status["running"].as_object().map(|running| {
+                (
+                    running["command"].as_str().unwrap_or_default().to_owned(),
+                    running["seconds"].as_u64().unwrap_or_default(),
+                )
+            }),
+            last,
+            notice: HEAVY_NOTICE.with(|notice| notice.borrow().clone()),
+        })
+    }
+    fn run_heavy(&self, command: &str) {
+        orbist_trace::skip!("The service records the heavy request");
+        let outcome = if self.link.mirror().remote {
+            tr!("Use the host computer").to_owned()
+        } else {
+            self.heavy_outcome(command)
+        };
+        HEAVY_NOTICE.with(|notice| *notice.borrow_mut() = Some(outcome));
+    }
+    fn stop_heavy(&self) {
+        orbist_trace::skip!("The service records the heavy stop");
+        let outcome = match self.link.request(LocalRequest::StopHeavy) {
+            Ok(LocalReply::Done) => tr!("Stopping").to_owned(),
+            Ok(LocalReply::Refused { reason }) | Err(reason) => reason,
+            Ok(_) => tr!("The heavy job did not stop").to_owned(),
+        };
+        HEAVY_NOTICE.with(|notice| *notice.borrow_mut() = Some(outcome));
+    }
     fn local_configuration(&self) -> Option<crate::configuration::Local> {
         use orbist_system1::Scope as ScopeTarget;
         orbist_trace::skip!("Local service paths and account identifiers remain private");

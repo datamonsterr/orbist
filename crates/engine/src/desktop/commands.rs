@@ -1,7 +1,7 @@
 use std::{collections::BTreeMap, path::Path};
 
 use orbist_domain::tasks::TaskId;
-use orbist_fleet::Coordinator;
+use orbist_fleet::{Applied, Coordinator, FileInstaller, Job, Processes};
 use orbist_policy::{Operation, Permission};
 use orbist_store::{Export, Scope, Store};
 
@@ -97,4 +97,137 @@ pub fn export_history(home: &Coordinator) -> Result<Export, String> {
     let exported = work::history_export(Export { schema: 1, records }, &scrubber);
     orbist_trace::event!("history.exported", "records": exported.records.len());
     Ok(exported)
+}
+
+pub const HEAVY_SCOPE: &str = "heavy";
+const SETTINGS_FILE: &str = "settings.redb";
+const SETTINGS_DIR: &str = "settings";
+
+fn reap_heavy_jobs(home: &mut Coordinator) -> Result<(), String> {
+    orbist_trace::skip!("Bookkeeping; start and status requests record outcomes");
+    let ended: Vec<u32> = super::jobs(home)
+        .map_err(|error| error.to_string())?
+        .into_iter()
+        .filter(|job| job.scope == HEAVY_SCOPE && super::HostProcesses.identity(job.pid).is_none())
+        .map(|job| job.pid)
+        .collect();
+    for pid in ended {
+        super::remove_job(home, HEAVY_SCOPE, pid).map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
+pub fn start_heavy_command(
+    home: &mut Coordinator,
+    data: &Path,
+    task: &str,
+    command: &str,
+) -> Result<work::HeavyReport, String> {
+    if work::heavy_running() {
+        orbist_trace::event!("heavy.refused", "reason": "running");
+        return Err("a heavy job is already running".to_owned());
+    }
+    let load = work::LoadProbe::sample(&mut work::HostLoadProbe);
+    if let Err(busy) = work::admit(load, work::Limits::default()) {
+        orbist_trace::event!("heavy.held", "task": task, "cpu_percent": load.cpu_percent);
+        return Err(busy.to_string());
+    }
+    reap_heavy_jobs(home)?;
+    let mut journal =
+        Store::open(&data.join("heavy-journal.redb")).map_err(|error| error.to_string())?;
+    let config = work::heavy_config(home).map_err(|error| error.to_string())?;
+    let effect = format!("heavy-{task}-{}", home.now().0);
+    let mut hooks = work::BeforeOnly(work::ShellHooks {
+        directory: data,
+        pre: config.pre_hook,
+        post: None,
+    });
+    let mut shell = work::DetachedShell::new(data, config.post_hook);
+    let job = work::HeavyJob {
+        task,
+        command,
+        effect: &effect,
+    };
+    let report = work::run_heavy_command_with(home, &mut journal, &job, &mut hooks, &mut shell)
+        .map_err(|error| error.to_string())?;
+    if let Some(pid) = shell.pid()
+        && let Some(identity) = super::HostProcesses.identity(pid)
+    {
+        let registered = Job {
+            pid,
+            identity,
+            scope: HEAVY_SCOPE.to_owned(),
+        };
+        orbist_fleet::register_job(&mut super::Journal(home), &registered)
+            .map_err(|error| error.to_string())?;
+    }
+    orbist_trace::event!("heavy.started", "task": task, "started": report.ran.is_some(),
+        "hook_failed": report.hook_failure.is_some());
+    Ok(report)
+}
+
+pub fn heavy_status(home: &mut Coordinator) -> Result<serde_json::Value, String> {
+    orbist_trace::skip!("Read-only poll of the heavy gate");
+    if !work::heavy_running() {
+        reap_heavy_jobs(home)?;
+    }
+    let limits = work::Limits::default();
+    let state = work::heavy_state(work::LoadProbe::sample(&mut work::HostLoadProbe), limits);
+    Ok(serde_json::json!({
+        "busy": state.busy.is_some(),
+        "reason": state.busy.map(|busy| busy.to_string()),
+        "cpu_percent": state.load.cpu_percent,
+        "max_cpu_percent": limits.max_cpu_percent,
+        "running": state.running.map(|running| serde_json::json!({
+            "command": running.command,
+            "pid": running.pid,
+            "seconds": running.started.elapsed().as_secs(),
+        })),
+        "last": state.last.map(|last| serde_json::json!({
+            "succeeded": last.succeeded,
+            "stopped": last.stopped,
+            "output": last.output,
+            "hook_failure": last.hook_failure,
+        })),
+    }))
+}
+
+pub fn stop_heavy_job() -> Result<(), String> {
+    orbist_trace::skip!("work::stop_heavy records the stop");
+    if work::stop_heavy() {
+        Ok(())
+    } else {
+        Err("there is no heavy job to stop".to_owned())
+    }
+}
+
+pub fn apply_device_setting(
+    data: &Path,
+    name: &str,
+    revision: u64,
+    value: &str,
+) -> Result<Applied, String> {
+    let mut journal = Store::open(&data.join(SETTINGS_FILE)).map_err(|error| error.to_string())?;
+    let mut installer = FileInstaller::new(data.join(SETTINGS_DIR));
+    let wanted = Applied {
+        name: name.to_owned(),
+        revision,
+        value: value.to_owned(),
+    };
+    match orbist_fleet::apply_setting(&mut journal, &mut installer, &wanted) {
+        Ok(receipt) => {
+            orbist_trace::event!("setting.applied", "name": name, "revision": receipt.revision);
+            Ok(receipt)
+        }
+        Err(error) => {
+            orbist_trace::event!("setting.refused", "name": name);
+            Err(error.to_string())
+        }
+    }
+}
+
+pub fn applied_device_settings(data: &Path) -> Result<Vec<Applied>, String> {
+    orbist_trace::skip!("Read-only listing");
+    let journal = Store::open(&data.join(SETTINGS_FILE)).map_err(|error| error.to_string())?;
+    orbist_fleet::applied_settings(&journal).map_err(|error| error.to_string())
 }

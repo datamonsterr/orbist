@@ -565,8 +565,40 @@ fn storage_request(
         LocalRequest::RunServiceAction { action, confirmed } => Some(data_reply(
             run_service_action_reply(home, action, *confirmed),
         )),
-        _ => None,
+        other => device_request(home, data, other),
     }
+}
+
+fn device_request(
+    home: &mut Coordinator,
+    data: &Path,
+    request: &LocalRequest,
+) -> Option<LocalReply> {
+    orbist_trace::skip!("Carries setting and heavy payloads; the service records the operation");
+    Some(match request {
+        LocalRequest::ApplySetting {
+            name,
+            revision,
+            value,
+        } => output(
+            desktop::apply_device_setting(data, name, *revision, value)
+                .and_then(|receipt| serde_json::to_value(receipt).map_err(text)),
+        ),
+        LocalRequest::AppliedSettings => output(
+            desktop::applied_device_settings(data)
+                .and_then(|receipts| serde_json::to_value(receipts).map_err(text)),
+        ),
+        LocalRequest::StartHeavy { task, command } => output(
+            desktop::start_heavy_command(home, data, task, command)
+                .and_then(|report| serde_json::to_value(report).map_err(text)),
+        ),
+        LocalRequest::HeavyStatus => output(desktop::heavy_status(home)),
+        LocalRequest::StopHeavy => desktop::stop_heavy_job().map_or_else(
+            |reason| LocalReply::Refused { reason },
+            |()| LocalReply::Done,
+        ),
+        _ => return None,
+    })
 }
 
 fn device_control(home: &mut Coordinator, target: &str, action: DeviceControl) -> Outcome {

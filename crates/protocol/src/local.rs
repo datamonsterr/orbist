@@ -581,6 +581,18 @@ pub enum LocalRequest {
     CommandRecord {
         task: String,
     },
+    ApplySetting {
+        name: String,
+        revision: u64,
+        value: String,
+    },
+    AppliedSettings,
+    StartHeavy {
+        task: String,
+        command: String,
+    },
+    HeavyStatus,
+    StopHeavy,
     PinTask {
         task: String,
     },

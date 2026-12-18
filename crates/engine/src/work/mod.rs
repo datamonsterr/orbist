@@ -1,6 +1,7 @@
 mod advice;
 pub mod artifacts;
 mod automation;
+mod background;
 mod browsers;
 mod cards;
 mod cleanup;
@@ -26,6 +27,7 @@ mod resources;
 mod retention;
 mod spec;
 mod spent;
+mod system;
 mod tools;
 mod turns;
 
@@ -42,6 +44,10 @@ pub use automation::{
     run_history, schedule, tick,
 };
 pub use automation::{all_paused, pause_once};
+pub use background::{
+    BeforeOnly, DetachedShell, Finished, HeavyState, Running, heavy_running, heavy_state,
+    stop_heavy,
+};
 pub use browsers::{
     Browser, BrowserError, BrowserState, Page, browse, browser_holder, browser_state,
     complete_sign_in, deliver_input, grant_site, queue_input, return_control, revoke_site,
@@ -72,10 +78,11 @@ pub use evidence::{
     record_check, require, resume_point,
 };
 pub use heavy::{
-    HeavyConfig, HeavyReport, HeavyStatus, HostLoadProbe, Load, LoadProbe, Platform, ServiceAction,
-    ServiceActionError, ServiceReport, ShellHooks, allowlist_matches, execute_host_service_action,
-    heavy_allowlist, heavy_config, last_heavy_status, run_heavy, run_heavy_command,
-    run_service_action, service_actions, service_report, set_heavy_allowlist, set_heavy_config,
+    HeavyConfig, HeavyJob, HeavyReport, HeavyStatus, HostLoadProbe, Load, LoadProbe, Platform,
+    ServiceAction, ServiceActionError, ServiceReport, ShellHooks, allowlist_matches,
+    execute_host_service_action, heavy_allowlist, heavy_config, last_heavy_status, run_heavy,
+    run_heavy_command, run_heavy_command_with, run_service_action, service_actions, service_report,
+    set_heavy_allowlist, set_heavy_config,
 };
 pub use inbox::{
     SteerError, acknowledge, authorize, generation, inbox, pending, receive, steer, switch_model,
@@ -138,9 +145,11 @@ pub use spec::{
     set_maintenance, set_spec_location, shared_instructions, spec_digest, spec_location,
 };
 pub use spent::{SpentError, answer_spent, hold_spent, spent_decisions};
+pub use system::{Busy, Limits, admit};
 pub use tools::{
-    CommandLimits, CommandRecord, LocalShell, Ran, Shell, Stop, ToolError, allow_commands,
-    allow_limited_commands, command_record, run_command, withdraw_commands,
+    CommandLimits, CommandRecord, LocalShell, Observer, Ran, Shell, Stop, ToolError,
+    allow_commands, allow_limited_commands, command_record, run_command, run_observed,
+    withdraw_commands,
 };
 pub(crate) use turns::git;
 pub use turns::{

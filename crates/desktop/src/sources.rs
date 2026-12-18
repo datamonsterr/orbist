@@ -303,7 +303,27 @@ pub struct PhoneInvite {
     pub minutes_left: Option<u64>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HeavyGate {
+    pub computer: String,
+    pub busy: Option<String>,
+    pub load: String,
+    pub running: Option<(String, u64)>,
+    pub last: Option<String>,
+    pub notice: Option<String>,
+}
+
 pub trait DeviceSource {
+    fn heavy_gate(&self) -> Option<HeavyGate> {
+        orbist_trace::skip!("Fixtures and remote views have no local service");
+        None
+    }
+    fn run_heavy(&self, _command: &str) {
+        orbist_trace::skip!("Fixtures and remote views have no local service");
+    }
+    fn stop_heavy(&self) {
+        orbist_trace::skip!("Fixtures and remote views have no local service");
+    }
     fn set_limit(&self, _node: Option<String>, _key: &str, _value: &str) -> Result<(), String> {
         orbist_trace::skip!("Only live devices support coordinator policy edits");
         Err("No local service".into())

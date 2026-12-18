@@ -2083,6 +2083,46 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     renderForecast();
     updateFooter();
   }
+  function renderHeavy(id) {
+    const item = deviceInfo(id);
+    state.heavy ||= {};
+    const heavy = state.heavy[id] ||= { load: "Idle", job: "", last: "", notice: "" };
+    const local = id === "studio";
+    const busy = heavy.load === "Busy";
+    const load = busy ? "96% CPU, 6144 MiB free" : "14% CPU, 6144 MiB free";
+    const block = document.createElement("section");
+    block.className = "stack";
+    block.id = "heavy";
+    block.setAttribute("aria-label", "Heavy jobs on " + item.name);
+    block.innerHTML = `<div class="row spread wrap"><h3>Heavy jobs on ${item.name}</h3><span class="badge ${busy ? "warn" : "ok"}">${busy ? "Busy" : "Idle"}</span></div>
+      <p class="small" id="heavy-gate">Heavy gate · ${busy ? "Busy: the machine is busy: 96% CPU over 90% (" + load + ")" : "Idle: " + load}</p>
+      ${heavy.job ? `<p class="small">Running · <span class="mono">${escape(heavy.job)}</span></p>` : ""}
+      ${heavy.last ? `<p class="small quiet">Last heavy job · ${heavy.last}</p>` : ""}
+      ${local ? `<div class="field"><label for="heavy-command">Heavy command</label><input id="heavy-command" value="cargo build --release" autocomplete="off"></div>
+        <div class="row wrap"><button class="button" id="heavy-run" type="button">Run heavy job</button>${heavy.job ? '<button class="button lava" id="heavy-stop" type="button">Stop heavy job</button>' : ""}
+          <label class="small quiet" for="heavy-load">Simulate load</label><select id="heavy-load">${options(["Idle", "Busy"], heavy.load)}</select></div>` :
+        '<p class="small quiet">Run heavy jobs from this computer. Remote callers cannot start or stop them.</p>'}
+      <p class="small ${busy && heavy.notice ? "ember" : "quiet"}" id="heavy-notice" role="status" tabindex="-1">${heavy.notice}</p>`;
+    $("device-detail").append(block);
+    if (!local) return;
+    $("heavy-load").onchange = event => { heavy.load = event.target.value; heavy.notice = ""; renderDeviceDetail(); $("heavy-load").focus(); };
+    $("heavy-run").onclick = () => {
+      const command = $("heavy-command").value.trim();
+      if (heavy.job) heavy.notice = "A heavy job is already running.";
+      else if (!command) heavy.notice = "Enter a command to run.";
+      else if (busy) heavy.notice = "Held · the machine is busy: 96% CPU over 90%. Try again when the load drops.";
+      else { heavy.job = command; heavy.notice = "Started"; }
+      renderDeviceDetail();
+      $("heavy-notice").focus();
+    };
+    if (heavy.job) $("heavy-stop").onclick = () => {
+      heavy.last = "Stopped " + heavy.job;
+      heavy.job = "";
+      heavy.notice = "Stopping";
+      renderDeviceDetail();
+      $("heavy-notice").focus();
+    };
+  }
   function previewRetirement(id) {
     const item = deviceInfo(id);
     const active = Object.entries(state.runs).filter(([, run]) => run.destination === id || (run.worker === id && (!run.done || run.pendingChild)));
@@ -2155,6 +2195,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       workerHint();
       $("retirement").onclick = () => previewRetirement(deviceId);
     }
+    if (!item.voteOnly) renderHeavy(deviceId);
     if ($("route")) $("route").onchange = event => {
       state.route = event.target.value;
       reconcilePreferences();

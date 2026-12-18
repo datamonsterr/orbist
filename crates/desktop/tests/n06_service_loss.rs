@@ -361,7 +361,6 @@ fn a_write_given_up_on_keeps_its_words_until_retried_or_discarded(cx: &mut TestA
     assert!(!common::seen(cx, again));
 }
 
-#[allow(clippy::too_many_arguments)]
 fn moved_proxy(
     mut from: UnixStream,
     to: &Path,

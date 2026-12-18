@@ -1,6 +1,7 @@
 use super::super::common::{control, icon, keycap, mono, size_of};
 use super::{
-    Head, Shell, act, card, divided, field, label, link, outline, row, section, segmented, titled,
+    Head, Shell, act, card, divided, field, label, link, outline, row, section, segmented, switch,
+    titled,
 };
 use crate::cloud::{Action, Sample, State, device_id};
 use crate::model::Provider;
@@ -11,11 +12,317 @@ use gpui::{
     AnyElement, Context, FontWeight, IntoElement, ParentElement, Role, SharedString, Styled, div,
     px, svg,
 };
+use orbist_engine::personal_cloud::DEFAULT_CATEGORIES;
 use orbist_protocol::cloud::{
-    Capability, Category, CloudView, HealthView, HistoryPage, Id, Issuer, Profile, ProviderKind,
-    Reason, Resource, SessionView, SignInChoice, Usage,
+    Capability, Category, CloudView, HealthView, HistoryPage, Id, Issuer, NetworkMode, Profile,
+    ProviderKind, Reason, Resource, SessionView, Side, SignInChoice, Usage,
 };
 
+fn network_label(mode: NetworkMode) -> &'static str {
+    orbist_trace::skip!("Pure display text mapping for NetworkMode");
+    match mode {
+        NetworkMode::Online => tr!("Online"),
+        NetworkMode::Privacy => tr!("Privacy"),
+        NetworkMode::Offline => tr!("Offline"),
+    }
+}
+fn network_note(mode: NetworkMode) -> &'static str {
+    orbist_trace::skip!("Pure display text mapping for NetworkMode explanation");
+    match mode {
+        NetworkMode::Online => tr!("All network features and Orbist services are enabled."),
+        NetworkMode::Privacy => {
+            tr!(
+                "Direct sync and authorized providers stay active. Orbist services and diagnostics are blocked."
+            )
+        }
+        NetworkMode::Offline => {
+            tr!(
+                "Strict offline mode. Zero outbound traffic, including discovery, providers, push, and diagnostics."
+            )
+        }
+    }
+}
+fn network(view: &CloudView, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Render only; SetNetwork actions trace transitions");
+    let modes = [
+        NetworkMode::Online,
+        NetworkMode::Privacy,
+        NetworkMode::Offline,
+    ];
+    let choices = modes.map(|m| {
+        (
+            network_label(m).into(),
+            Intent::Cloud(Action::SetNetwork(m)),
+        )
+    });
+    let picked = modes
+        .iter()
+        .position(|m| *m == view.network)
+        .unwrap_or_default();
+    let title = tr!("Network mode");
+    let rows = vec![
+        row(format!("{title} · {}", network_label(view.network)))
+            .child(titled(title, network_label(view.network)))
+            .child(segmented(title, choices.into(), picked, cx))
+            .into_any_element(),
+        text(network_note(view.network)),
+    ];
+    section(title, divided(rows))
+}
+fn policy(view: &CloudView, state: &State, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Render only; policy actions trace transitions");
+    let blocked = view.sync.stalled == Some(Reason::Conflict)
+        || state
+            .conflicts
+            .as_ref()
+            .is_some_and(|c| !c.conflicts.is_empty());
+    let mut rows = Vec::new();
+    if blocked {
+        rows.push(
+            row(tr!("Sync policy locked"))
+                .child(titled(
+                    tr!("Sync policy locked"),
+                    tr!("Resolve sync conflicts before changing sync settings."),
+                ))
+                .into_any_element(),
+        );
+    }
+    let retention_label = tr!("Retention");
+    let retention_sub = tr!(
+        "Keep last {count} verified copies",
+        count = view.sync.policy.retention
+    );
+    let mut retention_row = row(format!("{retention_label} · {retention_sub}"))
+        .child(titled(retention_label, retention_sub));
+    if !blocked {
+        for (copies, button) in [
+            (1, tr!("Keep 1")),
+            (5, tr!("Keep 5")),
+            (10, tr!("Keep 10")),
+            (25, tr!("Keep 25")),
+        ] {
+            let active = view.sync.policy.retention == copies;
+            let mut pill = outline(
+                format!("{retention_label}: {button}"),
+                button,
+                Intent::Cloud(Action::SetRetention(copies)),
+                cx,
+            );
+            if active {
+                pill = pill.border_color(theme::accent()).bg(theme::accent_fill());
+            }
+            retention_row = retention_row.child(pill);
+        }
+        retention_row = retention_row.child(action(tr!("Sync now"), Action::Retry, cx));
+    }
+    rows.push(retention_row.into_any_element());
+    policy_category_rows(view, blocked, &mut rows, cx);
+    policy_secret_rows(view, blocked, &mut rows, cx);
+    section(tr!("Sync policy"), divided(rows))
+}
+
+fn policy_category_rows(
+    view: &CloudView,
+    blocked: bool,
+    rows: &mut Vec<AnyElement>,
+    cx: &mut Context<Shell>,
+) {
+    orbist_trace::skip!("Render only; category toggle actions trace transitions");
+    for item in DEFAULT_CATEGORIES
+        .into_iter()
+        .chain(std::iter::once(Category::RawEdits))
+    {
+        let enabled = if item == Category::RawEdits {
+            view.sync.policy.edits.is_some()
+        } else {
+            !view.sync.policy.excluded.contains(&item)
+        };
+        let name = category(item);
+        let note = if item == Category::RawEdits {
+            tr!("Opt-in backup of uncommitted working edits.")
+        } else {
+            ""
+        };
+        let mut line = row(format!(
+            "{name} · {}",
+            if enabled { tr!("on") } else { tr!("off") }
+        ))
+        .child(titled(name, note));
+        if blocked {
+            line = line.child(text(if enabled {
+                tr!("Included")
+            } else {
+                tr!("Excluded")
+            }));
+        } else {
+            line = line.child(switch(
+                name,
+                enabled,
+                Intent::Cloud(Action::ToggleCategory(item)),
+                cx,
+            ));
+        }
+        rows.push(line.into_any_element());
+    }
+}
+
+fn policy_secret_rows(
+    view: &CloudView,
+    blocked: bool,
+    rows: &mut Vec<AnyElement>,
+    cx: &mut Context<Shell>,
+) {
+    orbist_trace::skip!("Render only; secret recipient actions trace transitions");
+    if view.secret_recipients.is_empty() {
+        return;
+    }
+    let current = view.sync.policy.secrets;
+    let current_name = current
+        .and_then(|id| {
+            view.secret_recipients
+                .iter()
+                .find(|(member_id, _)| *member_id == id)
+                .map(|(_, name)| name.clone())
+        })
+        .unwrap_or_else(|| tr!("Excluded").to_owned());
+    let secrets_title = tr!("Encrypted secrets");
+    let mut secret_row =
+        row(format!("{secrets_title} · {current_name}")).child(titled(secrets_title, current_name));
+    if !blocked {
+        secret_row = secret_row.child(outline(
+            tr!("Exclude secrets"),
+            tr!("Exclude"),
+            Intent::Cloud(Action::ToggleSecret(None)),
+            cx,
+        ));
+        for (member_id, member_name) in &view.secret_recipients {
+            let mut button = outline(
+                tr!("Share secrets with {name}", name = member_name),
+                member_name.clone(),
+                Intent::Cloud(Action::ToggleSecret(Some(*member_id))),
+                cx,
+            );
+            if current == Some(*member_id) {
+                button = button
+                    .border_color(theme::accent())
+                    .bg(theme::accent_fill());
+            }
+            secret_row = secret_row.child(button);
+        }
+    }
+    rows.push(secret_row.into_any_element());
+}
+fn conflict_section(
+    view: &CloudView,
+    state: &State,
+    cx: &mut Context<Shell>,
+) -> Option<AnyElement> {
+    orbist_trace::skip!("Render only; conflict resolution actions trace transitions");
+    if view.sync.stalled != Some(Reason::Conflict) && state.conflicts.is_none() {
+        return None;
+    }
+    let mut rows = Vec::new();
+    if let Some(conflicts) = &state.conflicts {
+        if conflicts.conflicts.is_empty() {
+            rows.push(text(tr!("No conflicting fields remain.")));
+        } else {
+            for conflict in &conflicts.conflicts {
+                rows.push(conflict_row(conflict, state, cx));
+            }
+            let ready = conflicts
+                .conflicts
+                .iter()
+                .all(|c| state.choices.contains_key(&(c.category, c.field.clone())));
+            if ready {
+                rows.push(
+                    row(tr!("Apply resolution"))
+                        .child(primary(
+                            tr!("Resolve conflicts"),
+                            Intent::Cloud(Action::ApplyConflicts),
+                            cx,
+                        ))
+                        .into_any_element(),
+                );
+            } else {
+                rows.push(text(tr!("Select a side for every conflicting field.")));
+            }
+        }
+    } else {
+        rows.push(
+            row(tr!("Conflicting changes detected"))
+                .child(titled(
+                    tr!("Conflicting changes detected"),
+                    tr!("Inspect both sides before sync can continue."),
+                ))
+                .child(action(tr!("Review conflicts"), Action::LoadConflicts, cx))
+                .into_any_element(),
+        );
+    }
+    Some(section(tr!("Sync conflicts"), divided(rows)))
+}
+
+fn conflict_row(
+    conflict: &orbist_protocol::cloud::ConflictView,
+    state: &State,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
+    orbist_trace::skip!("Render only; conflict side selection traces on apply");
+    let name = format!("{} · {}", category(conflict.category), conflict.field);
+    let ours = conflict
+        .ours
+        .as_ref()
+        .map_or_else(|| tr!("Missing").to_owned(), ToString::to_string);
+    let theirs = conflict
+        .theirs
+        .as_ref()
+        .map_or_else(|| tr!("Missing").to_owned(), ToString::to_string);
+    let picked = state
+        .choices
+        .get(&(conflict.category, conflict.field.clone()))
+        .copied();
+    let mut keep_ours = outline(
+        tr!("Keep ours ({field})", field = conflict.field),
+        tr!("Keep ours"),
+        Intent::Cloud(Action::ChooseSide(
+            conflict.category,
+            conflict.field.clone(),
+            Side::Ours,
+        )),
+        cx,
+    );
+    if picked == Some(Side::Ours) {
+        keep_ours = keep_ours
+            .border_color(theme::accent())
+            .bg(theme::accent_fill());
+    }
+    let mut use_theirs = outline(
+        tr!("Use theirs ({field})", field = conflict.field),
+        tr!("Use theirs"),
+        Intent::Cloud(Action::ChooseSide(
+            conflict.category,
+            conflict.field.clone(),
+            Side::Theirs,
+        )),
+        cx,
+    );
+    if picked == Some(Side::Theirs) {
+        use_theirs = use_theirs
+            .border_color(theme::accent())
+            .bg(theme::accent_fill());
+    }
+    row(format!("{name} · {ours} · {theirs}"))
+        .child(titled(
+            name,
+            tr!(
+                "Ours: {ours} · Theirs: {theirs}",
+                ours = ours,
+                theirs = theirs
+            ),
+        ))
+        .child(keep_ours)
+        .child(use_theirs)
+        .into_any_element()
+}
 fn provider(kind: ProviderKind) -> &'static str {
     match kind {
         ProviderKind::Local => tr!("Local"),
@@ -514,13 +821,15 @@ fn number(id: Id) -> String {
     serde_json::to_string(&id).unwrap_or_default()
 }
 fn recovery(shell: &Shell, view: &CloudView, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Render only; recovery and kit actions trace without exposing secrets");
+    let state = &shell.pages.cloud;
     let title = tr!("Last confirmed copy");
     let value = confirmed(view);
     let mut rows = vec![
         row(format!("{title} · {value}"))
             .child(titled(title, value))
             .children(
-                (shell.pages.cloud.preview.is_none() && view.sync.last.is_some())
+                (state.preview.is_none() && view.sync.last.is_some())
                     .then(|| primary(tr!("Review recovery"), Intent::Cloud(Action::Recover), cx)),
             )
             .into_any_element(),
@@ -542,7 +851,9 @@ fn recovery(shell: &Shell, view: &CloudView, cx: &mut Context<Shell>) -> AnyElem
                 .into_any_element(),
         );
     }
-    if let Some(change) = &shell.pages.cloud.preview {
+    recovery_kit_rows(view, state, &mut rows, cx);
+    locked_workspace_rows(shell, view, state, &mut rows, cx);
+    if let Some(change) = &state.preview {
         let preview = &change.value;
         let workspace = shell
             .sources()
@@ -583,13 +894,145 @@ fn recovery(shell: &Shell, view: &CloudView, cx: &mut Context<Shell>) -> AnyElem
                 .into_any_element(),
         );
     }
-    if shell.pages.cloud.preview.is_none() {
+    if state.preview.is_none() {
         return section(tr!("Recovery"), card().child(columns(rows, 340.0)));
     }
     section(tr!("Recovery"), divided(rows))
 }
+
+fn recovery_kit_rows(
+    view: &CloudView,
+    state: &State,
+    rows: &mut Vec<AnyElement>,
+    cx: &mut Context<Shell>,
+) {
+    orbist_trace::skip!("Render only; recovery kit export UI without tracing secret material");
+    if let Some(kit) = &state.exported_kit {
+        rows.push(
+            row(tr!("Recovery kit exported"))
+                .child(titled(
+                    tr!("Recovery kit"),
+                    tr!("Shown once. Store this kit offline."),
+                ))
+                .child(mono(kit.clone(), 12.0))
+                .child(action(tr!("Copy recovery kit"), Action::CopyKit, cx))
+                .child(action(tr!("Done"), Action::ClearKit, cx))
+                .into_any_element(),
+        );
+    } else if let Some((_, consent)) = state.kit_request {
+        rows.push(
+            row(tr!("Confirm offline storage"))
+                .child(titled(
+                    tr!("Confirm offline storage"),
+                    tr!("I will keep this recovery kit offline and never ask Orbist to store it."),
+                ))
+                .child(switch(
+                    tr!("Confirm offline storage"),
+                    consent,
+                    Intent::Cloud(Action::ToggleKitConsent),
+                    cx,
+                ))
+                .into_any_element(),
+        );
+        rows.push(
+            row(tr!("Export recovery kit"))
+                .child(primary(
+                    tr!("Export recovery kit"),
+                    Intent::Cloud(Action::ExportKit),
+                    cx,
+                ))
+                .child(action(tr!("Cancel"), Action::ClearKit, cx))
+                .into_any_element(),
+        );
+    } else if view.kit_available {
+        rows.push(
+            row(tr!("Recovery kit"))
+                .child(titled(
+                    tr!("Recovery kit"),
+                    tr!("Export a one-time offline key for workspace recovery."),
+                ))
+                .child(action(tr!("Request recovery kit"), Action::RequestKit, cx))
+                .child(action(tr!("Retire kit"), Action::RetireKit, cx))
+                .into_any_element(),
+        );
+    }
+}
+
+fn locked_workspace_rows(
+    shell: &Shell,
+    view: &CloudView,
+    state: &State,
+    rows: &mut Vec<AnyElement>,
+    cx: &mut Context<Shell>,
+) {
+    orbist_trace::skip!("Render only; locked workspace unlock controls");
+    for &ws in &view.identity.locked {
+        let mut select_button = outline(
+            tr!("Select locked workspace #{id}", id = number(ws)),
+            tr!("Select isolated key"),
+            Intent::Cloud(Action::SelectLocked(Some(ws))),
+            cx,
+        );
+        if state.unlock_target == Some(ws) {
+            select_button = select_button
+                .border_color(theme::accent())
+                .bg(theme::accent_fill());
+        }
+        rows.push(
+            row(tr!("Locked workspace #{id}", id = number(ws)))
+                .child(titled(
+                    tr!("Locked workspace #{id}", id = number(ws)),
+                    tr!("Unlock with a trusted device or matching recovery kit."),
+                ))
+                .child(select_button)
+                .into_any_element(),
+        );
+    }
+    if !view.identity.locked.is_empty() {
+        let mut unlock_row = row(tr!("Unlock workspaces"))
+            .child(titled(
+                tr!("Unlock workspaces"),
+                tr!("Account kit unlocks default workspaces. Isolated workspaces stay locked until their own kit is entered."),
+            ))
+            .child(field(tr!("Enter recovery kit"), &shell.forms.recovery_kit).w(px(220.0)))
+            .child(outline(
+                tr!("Unlock account workspaces"),
+                tr!("Unlock with account kit"),
+                Intent::Cloud(Action::UnlockWithKit {
+                    workspace: Id::default(),
+                    kit: String::new(),
+                    isolated: false,
+                }),
+                cx,
+            ));
+        if let Some(target) = state.unlock_target {
+            unlock_row = unlock_row.child(outline(
+                tr!("Unlock selected workspace"),
+                tr!("Unlock isolated workspace"),
+                Intent::Cloud(Action::UnlockWithKit {
+                    workspace: target,
+                    kit: String::new(),
+                    isolated: true,
+                }),
+                cx,
+            ));
+        }
+        rows.push(unlock_row.into_any_element());
+    }
+    for &ws in &view.unlocked_workspaces {
+        rows.push(
+            row(tr!("Unlocked workspace #{id}", id = number(ws)))
+                .child(titled(
+                    tr!("Unlocked workspace #{id}", id = number(ws)),
+                    tr!("Key verified on this computer."),
+                ))
+                .into_any_element(),
+        );
+    }
+}
+
 pub fn page(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
-    orbist_trace::skip!("Render local trust controls without tracing identities");
+    orbist_trace::skip!("Render only; Personal cloud settings board");
     let head = headline(
         tr!("Personal cloud"),
         tr!("Choose where to sync and recover your work. New workspaces start on Local."),
@@ -603,6 +1046,7 @@ pub fn page(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
         body.push(text(message));
     }
     if state.preview.is_none() {
+        body.push(network(&view, cx));
         body.push(storage(shell, &view, cx));
     }
     if state.selected.is_none() && !state.account && state.plan.is_none() {
@@ -640,9 +1084,19 @@ pub fn page(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
                 }
                 body.push(line.into_any_element());
             }
+            if let Some(panel) = conflict_section(&view, state, cx) {
+                body.push(panel);
+            }
+            body.push(policy(&view, state, cx));
             body.extend(limits(shell, &view, cx));
         }
-        if view.routes.primary.kind != ProviderKind::Local {
+        if view.routes.primary.kind != ProviderKind::Local
+            || view.kit_available
+            || !view.identity.locked.is_empty()
+            || !view.unlocked_workspaces.is_empty()
+            || state.exported_kit.is_some()
+            || state.kit_request.is_some()
+        {
             body.push(recovery(shell, &view, cx));
         }
     }

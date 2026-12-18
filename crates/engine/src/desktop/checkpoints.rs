@@ -120,6 +120,21 @@ pub(super) fn confirm_restart(
     Ok(())
 }
 
+pub fn checkpoint_result(home: &mut Coordinator, run: &Run) -> Result<Option<u64>, ReplicaError> {
+    orbist_trace::skip!("Read-only check for work at risk before stopping an attempt");
+    Ok(latest(home, run)?
+        .filter(|c| {
+            !c.evidence.completed.is_empty()
+                || !c.evidence.tool_results.is_empty()
+                || !c.evidence.artifacts.is_empty()
+                || !c.files.is_empty()
+                || !c.deleted.is_empty()
+                || !c.staged.is_empty()
+                || !c.staged_deletions.is_empty()
+        })
+        .map(|c| c.captured_at))
+}
+
 pub fn recovery_summary(
     home: &mut Coordinator,
     run: &Run,
@@ -154,6 +169,7 @@ fn oldest_age(changes: &[Unsent], now: u64) -> u64 {
 }
 
 pub(super) fn evidence(home: &mut Coordinator, run: &Run) -> Result<TurnEvidence, ReplicaError> {
+    orbist_trace::skip!("Read-only checkpoint assembly, capture records the write");
     let turns = turns(home, &run.task)?;
     let objective = task_of(home, &run.task)?.map_or_else(String::new, |task| task.input);
     let provider_session =
@@ -161,7 +177,7 @@ pub(super) fn evidence(home: &mut Coordinator, run: &Run) -> Result<TurnEvidence
     Ok(TurnEvidence {
         attempt: attempt(run),
         objective,
-        acceptance: Vec::new(),
+        acceptance: crate::work::criteria(home, &orbist_domain::tasks::TaskId(run.task.clone()))?,
         completed: turns.iter().map(|turn| turn.message.clone()).collect(),
         tool_results: turns
             .iter()

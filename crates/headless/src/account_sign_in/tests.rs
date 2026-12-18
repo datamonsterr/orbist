@@ -1,6 +1,6 @@
 use std::{
     fs,
-    path::{Path, PathBuf},
+    path::PathBuf,
     thread,
     time::{Duration, Instant},
 };
@@ -143,7 +143,15 @@ fn claude_sign_in_relays_the_pasted_code_and_registers_the_account() {
     );
 
     let root = bench.data.join("logins").join("claude-1");
+    assert!(
+        !root.join("cli-opened-browser").exists(),
+        "Orbist must disable the login CLI browser opener"
+    );
     let env = fs::read_to_string(root.join("env.txt")).unwrap();
+    assert!(
+        env.lines()
+            .any(|line| line == format!("BROWSER={}", super::NO_BROWSER))
+    );
     let root = root.display().to_string();
     assert!(
         env.lines()
@@ -255,7 +263,7 @@ fn cancel_stops_the_cli_and_removes_its_home() {
     }
     #[cfg(target_os = "linux")]
     assert!(
-        !Path::new(&format!("/proc/{}", pid.trim())).exists(),
+        !std::path::Path::new(&format!("/proc/{}", pid.trim())).exists(),
         "the CLI was stopped"
     );
     drop(pid);
@@ -362,4 +370,168 @@ fn terminal_output_is_read_as_plain_text() {
         Some("ABCD-12EF".into())
     );
     assert_eq!(device_code("2026-12-17 and abcd-efgh"), None);
+}
+
+#[test]
+fn account_settings_bind_roles_restrict_pins_and_meter_two_workspaces() {
+    use orbist_engine::execution;
+    use orbist_protocol::local::AccountSetting as Field;
+    let mut bench = Bench::new(Some("codex"));
+    bench.start("codex", true);
+    bench.until(|v| v.state == AccountSignInState::SignedIn);
+    let id = "codex-1";
+    for (setting, value) in [
+        (Field::FirstMate, "1"),
+        (Field::Crewmate, "2"),
+        (Field::UseOn, "1,2"),
+        (Field::Price, "500000"),
+        (Field::Share, "alpha,beta"),
+        (Field::Cap, "2"),
+        (Field::Reserve, "on"),
+        (Field::Cooldown, "on"),
+        (Field::Cooldown, "off"),
+    ] {
+        assert_eq!(
+            bench.call(LocalRequest::ConfigureAccount {
+                identity: id.into(),
+                setting,
+                value: value.into()
+            }),
+            LocalReply::Done
+        );
+    }
+    {
+        let mut j = desktop::Journal(&mut bench.home);
+        for role in ["1/first-mate", "2/crewmate"] {
+            assert_eq!(
+                execution::role_binding(&j, role).unwrap().unwrap().account,
+                id
+            );
+        }
+        assert_eq!(execution::role_binding(&j, "2/first-mate").unwrap(), None);
+        execution::set_task_project(&mut j, "task", "2").unwrap();
+        assert!(execution::in_scope(&j, id, "task").unwrap());
+        let metrics = execution::pool_account(&j, id).unwrap().metrics;
+        assert_eq!(metrics["reserve"], "interactive");
+        assert_eq!(metrics["cap"], "2");
+        assert!(!metrics.contains_key("cooldown"));
+        execution::reset_allowance(&mut j, id, 2).unwrap();
+    }
+    assert_eq!(
+        bench.call(LocalRequest::ConfigureAccount {
+            identity: id.into(),
+            setting: Field::UseOn,
+            value: "1".into()
+        }),
+        LocalReply::Done
+    );
+    assert!(!execution::in_scope(&desktop::Journal(&mut bench.home), id, "task").unwrap());
+    for (workspace, run, allowed) in [
+        ("other", "a", false),
+        ("alpha", "a", true),
+        ("alpha", "a", false),
+        ("beta", "a", true),
+        ("beta", "b", false),
+    ] {
+        assert_eq!(
+            bench.call(LocalRequest::AdmitSharedRun {
+                identity: id.into(),
+                workspace: workspace.into(),
+                run: run.into()
+            }) == LocalReply::Done,
+            allowed
+        );
+    }
+    assert_eq!(
+        execution::allowance(&desktop::Journal(&mut bench.home), id).unwrap(),
+        execution::Allowance::Fresh(0)
+    );
+}
+
+#[test]
+fn login_output_never_forwards_failure_text_or_bearer_links() {
+    let progress = std::sync::Mutex::new(super::Progress::default());
+    super::relay(&b"https://auth.openai.com/codex/device?access_token=planted-token\nOAuth error: planted-token\n"[..],&progress,&||{});
+    let progress = progress.lock().unwrap();
+    assert!(progress.url.is_none());
+    assert_eq!(super::summary(&progress.tail, "Failed"), "Failed");
+    assert_eq!(
+        super::summary("access_denied: planted-token", "Failed"),
+        "access_denied"
+    );
+}
+
+#[test]
+fn remote_device_frames_and_traces_exclude_provider_output() {
+    let mut bench = Bench::new(Some("codex"));
+    let mut events = orbist_trace::subscribe();
+    let peer = cloud::Caller::remote("desktop-test", orbist_protocol::Role::Worker);
+    let (send, mut receive) = tokio::sync::oneshot::channel();
+    bench.service.handle_as(
+        &mut bench.home,
+        LocalRequest::StartAccountSignIn {
+            provider: "codex".into(),
+            device: true,
+        },
+        send,
+        &peer,
+    );
+    let first = receive.try_recv().unwrap();
+    assert!(matches!(first, LocalReply::Output(_)));
+    let mut frames = vec![serde_json::to_string(&first).unwrap()];
+    let deadline = Instant::now() + PATIENCE;
+    let mut code_seen = false;
+    loop {
+        bench.service.advance(&mut bench.home);
+        let mut view = bench.view();
+        crate::remote::for_peer(&mut view, &peer);
+        let card = &view.sign_ins[0];
+        code_seen |= card.device_code.as_deref() == Some("WXYZ-7K2Q")
+            && card.url.as_deref() == Some("https://auth.openai.com/codex/device");
+        assert!(card.detail.is_empty() && card.recovery.is_empty() && !card.needs_code);
+        frames.push(serde_json::to_string(&view).unwrap());
+        if card.state == AccountSignInState::SignedIn {
+            break;
+        }
+        assert!(Instant::now() < deadline);
+        thread::sleep(Duration::from_millis(50));
+    }
+    assert!(code_seen);
+    assert!(!frames.join("").contains("planted-private-token"));
+    while let Ok(event) = events.try_recv() {
+        let text = event.to_string();
+        assert!(!text.contains("planted-private-token") && !text.contains("WXYZ-7K2Q"));
+    }
+}
+
+#[test]
+fn login_cli_disables_browser_opening_when_launched_by_orbist() {
+    let bench = Bench::new(Some("codex"));
+    let name = format!("codex{}", std::env::consts::EXE_SUFFIX);
+    let fake_cli = bench.folder.path().join("bin").join(name);
+    let unguarded = bench.folder.path().join("unguarded");
+    fs::create_dir_all(&unguarded).unwrap();
+    let status = std::process::Command::new(&fake_cli)
+        .args(["login", "--device-auth"])
+        .env("HOME", &unguarded)
+        .env_remove("BROWSER")
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert!(unguarded.join("cli-opened-browser").exists());
+
+    let mut bench = Bench::new(Some("codex"));
+    bench.start("codex", true);
+    let signed = bench.until(|view| view.state != AccountSignInState::Waiting);
+    assert_eq!(signed.state, AccountSignInState::SignedIn);
+    let root = bench.data.join("logins").join("codex-1");
+    assert!(
+        !root.join("cli-opened-browser").exists(),
+        "login CLI must not open its own browser"
+    );
+    let env = fs::read_to_string(root.join("env.txt")).unwrap();
+    assert!(
+        env.lines()
+            .any(|line| line == format!("BROWSER={}", super::NO_BROWSER))
+    );
 }

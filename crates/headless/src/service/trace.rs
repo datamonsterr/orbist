@@ -36,6 +36,11 @@ macro_rules! operation_only {
             | Request::RetrySync(..)
             | Request::ResolveSync(..)
             | Request::ResolveConflicts(..)
+            | Request::SetNetworkMode(..)
+            | Request::RequestKitExport(..)
+            | Request::ExportAccountKit(..)
+            | Request::RetireAccountKit(..)
+            | Request::UnlockWorkspace(..)
             | Request::PreviewRestore(..)
             | Request::ConfirmRestore(..)
             | Request::ScanMachine(..)
@@ -62,32 +67,48 @@ macro_rules! operation_only {
             | Request::SelectModel { .. }
             | Request::EditRule { .. }
             | Request::RemoveRule { .. }
+            | Request::CopyRunbook { .. }
             | Request::EnableRunbook { .. }
             | Request::ApproveProposal { .. }
             | Request::DismissProposal { .. }
             | Request::RemoveJob { .. }
+            | Request::CheckProcess { .. }
+            | Request::SetHeavyConfig { .. }
+            | Request::RunHeavy { .. }
+            | Request::RunServiceAction { .. }
             | Request::Revoke { .. }
             | Request::DeviceUpdate { .. }
             | Request::DeviceRestart { .. }
             | Request::RenameDevice { .. }
             | Request::ChangeDeviceAddress { .. }
             | Request::StoreCredential { .. }
+            | Request::PiKey { .. }
             | Request::CustomEndpoint { .. }
             | Request::CheckSecret { .. }
             | Request::SaveSecret { .. }
             | Request::RemoveSecret { .. }
+            | Request::MachinePolicy { .. }
+            | Request::SetRunLimits { .. }
+            | Request::ContextUsage
             | Request::SetRoutingMode { .. }
             | Request::SetProviderMode { .. }
             | Request::DecideRoute { .. }
+            | Request::ConfigureAccount { .. }
+            | Request::AdmitSharedRun { .. }
             | Request::ChangeAccount { .. }
             | Request::RefreshQuota
             | Request::StartAccountSignIn { .. }
+            | Request::Browser { .. }
             | Request::AccountSignInCode { .. }
             | Request::CancelAccountSignIn { .. }
             | Request::StartForgeSignIn { .. }
             | Request::CancelForgeSignIn { .. }
             | Request::Deliver { .. }
             | Request::DisconnectForge { .. }
+            | Request::ConfigureIntegration { .. }
+            | Request::CheckIntegration { .. }
+            | Request::SetIntegrationPolicy { .. }
+            | Request::InvokeIntegration { .. }
             | Request::EnableIntegration { .. }
             | Request::EnableAction { .. }
             | Request::RemoveIntegration { .. }
@@ -99,6 +120,9 @@ macro_rules! operation_only {
             | Request::AppointStandby { .. }
             | Request::AppointWitness { .. }
             | Request::SetPhoneApprover { .. }
+            | Request::ConfigureMediaProvider { .. }
+            | Request::WithdrawMediaProvider { .. }
+            | Request::InvokeMediaProvider { .. }
             | Request::ExportData { .. }
             | Request::ConfirmRetain { .. }
             | Request::ResetData { .. }
@@ -112,6 +136,12 @@ macro_rules! operation_only {
             | Request::CloseTask { .. }
             | Request::RetainTasks { .. }
             | Request::ExportHistory
+            | Request::PinNote { .. }
+            | Request::UnpinNote { .. }
+            | Request::ApproveAlways { .. }
+            | Request::StartFreeze { .. }
+            | Request::StopFreeze
+            | Request::ExportCorpus { .. }
     };
 }
 
@@ -154,6 +184,7 @@ pub(crate) fn begin(caller: &Caller, mut request: &Request) -> Option<Pending> {
             | Request::Watch
             | Request::Records { .. }
             | Request::PreviewRetain { .. }
+            | Request::ServiceReport
             | Request::Tools { .. }
             | Request::RecallLessons { .. }
             | Request::CommandRecord { .. } => {
@@ -249,6 +280,8 @@ pub(crate) fn finish(op: Option<Pending>, reply: Option<&Reply>) {
         | Reply::Identity(_)
         | Reply::Sync(_)
         | Reply::SyncConflicts(_)
+        | Reply::KitRequest(_)
+        | Reply::AccountKit(_)
         | Reply::RecoveryPreview(_)
         | Reply::Restored(_)
         | Reply::Inventory(_)
@@ -263,6 +296,8 @@ pub(crate) fn finish(op: Option<Pending>, reply: Option<&Reply>) {
         | Reply::Tools(_)
         | Reply::Output(_)
         | Reply::Records { .. }
+        | Reply::FreezeStopped { .. }
+        | Reply::CorpusExported { .. }
         | Reply::Maintenance(_) => "ok",
     });
     orbist_trace::event!("service.reply", "operation": operation, "request_id": id, "outcome": outcome,
@@ -274,6 +309,12 @@ pub(super) fn cloud(
     before: Option<&orbist_protocol::cloud::CloudView>,
     after: &orbist_protocol::cloud::CloudView,
 ) {
+    if before.is_none_or(|view| view.network != after.network) {
+        orbist_trace::event!(
+            "cloud.network",
+            "mode": format!("{:?}", after.network).to_lowercase()
+        );
+    }
     if before.is_none_or(|view| view.sync != after.sync) {
         let sync = &after.sync;
         orbist_trace::event!("cloud.sync", "provider": sync.destination.kind, "pending": sync.pending,
@@ -398,6 +439,23 @@ mod tests {
     }
 
     #[test]
+    fn browser_sign_in_is_private() {
+        let mut events = orbist_trace::subscribe();
+        let request = Request::Browser {
+            task: "private-task".into(),
+            action: orbist_protocol::local::BrowserAction::SignIn("private-password".into()),
+        };
+        let op = begin(&Caller::owner(), &request).unwrap();
+        finish(Some(op), Some(&Reply::Output(json!("private-page"))));
+        let records: Vec<_> = std::iter::from_fn(|| events.try_recv().ok())
+            .filter(|event| event["fields"]["request_id"] == op.id)
+            .collect();
+        assert_eq!(records.len(), 2);
+        assert!(!json!(records).to_string().contains("private-"));
+        assert!(!format!("{request:?}").contains("private-password"));
+    }
+
+    #[test]
     fn secret_requests_record_only_operation_and_outcome() {
         let mut events = orbist_trace::subscribe();
         let op = begin(
@@ -416,5 +474,45 @@ mod tests {
         assert_eq!(records[0]["fields"]["operation"], "store_credential");
         assert_eq!(records[1]["fields"]["outcome"], "interrupted");
         assert!(!json!(records).to_string().contains("private-"));
+    }
+
+    #[test]
+    fn media_provider_requests_omit_credentials_and_prompts() {
+        let mut events = orbist_trace::subscribe();
+        let configure = begin(
+            &Caller::owner(),
+            &Request::ConfigureMediaProvider {
+                kind: orbist_protocol::MediaKind::Search,
+                name: "brave".into(),
+                model: String::new(),
+                endpoint: "https://private-search.example/v1".into(),
+                api_key: Some("sk-private-media-key".into()),
+            },
+        )
+        .unwrap();
+        finish(Some(configure), Some(&Reply::Done));
+        let invoke = begin(
+            &Caller::owner(),
+            &Request::InvokeMediaProvider {
+                kind: orbist_protocol::MediaKind::Search,
+                effect: "q1".into(),
+                prompt: "private-search-query".into(),
+            },
+        )
+        .unwrap();
+        finish(
+            Some(invoke),
+            Some(&Reply::Output(json!({ "output": "ok" }))),
+        );
+        let records: Vec<_> = std::iter::from_fn(|| events.try_recv().ok())
+            .filter(|event| {
+                event["fields"]["request_id"] == configure.id
+                    || event["fields"]["request_id"] == invoke.id
+            })
+            .collect();
+        assert_eq!(records.len(), 4);
+        let serialized = json!(records).to_string();
+        assert!(!serialized.contains("sk-private-media-key"));
+        assert!(!serialized.contains("private-search"));
     }
 }

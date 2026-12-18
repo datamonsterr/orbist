@@ -29,6 +29,8 @@ const CONFIRMATION_LEASE: Duration = Duration::from_secs(10);
 
 #[derive(Debug, thiserror::Error)]
 pub enum ReplicaError {
+    #[error("Provide acceptance criteria or explicitly waive with No automated check")]
+    MissingCriteria,
     #[error("this node does not hold authority")]
     NotLeader,
     #[error("this node already holds authority")]

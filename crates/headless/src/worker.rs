@@ -55,6 +55,8 @@ enum Lifecycle {
 
 #[derive(Debug, Serialize, Deserialize)]
 struct RunEntry {
+    #[serde(default)]
+    limits: Option<orbist_protocol::workload::RunLimits>,
     attempt: AttemptRef,
     origin: String,
     digest: [u8; 32],
@@ -408,6 +410,7 @@ impl Worker {
                             started: None,
                             tokens: 0,
                             workspace: None,
+                            limits: None,
                             handoff: false,
                             session: None,
                             lifecycle: Lifecycle::Finished,
@@ -446,6 +449,7 @@ impl Worker {
                 started: None,
                 tokens: 0,
                 workspace: None,
+                limits: order.limits.clone(),
                 handoff: order.handoff.is_some(),
                 session: None,
                 lifecycle: Lifecycle::Pending,
@@ -681,6 +685,7 @@ impl Worker {
             worker: self.node.clone(),
             profile,
             prompt: String::new(),
+            limits: entry.limits.clone(),
             instructions: entry.instructions.clone(),
             handoff: None,
         };

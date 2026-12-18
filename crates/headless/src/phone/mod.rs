@@ -1,4 +1,5 @@
 mod channels;
+pub(crate) mod diagnostics;
 #[cfg(test)]
 mod fixtures;
 mod listen;
@@ -71,7 +72,31 @@ pub(crate) struct Door {
     pub address: SocketAddr,
     pub advertised: Vec<SocketAddr>,
     pub pin: String,
+    pub announce: bool,
     pub announced: Option<nearby::Announcement>,
+}
+
+impl Door {
+    pub(crate) fn sync_network(&mut self, allows_network: bool) {
+        if !self.announce {
+            orbist_trace::skip!("Nearby discovery announcement is disabled on this gate");
+            return;
+        }
+        if allows_network {
+            if self.announced.is_none() {
+                orbist_trace::event!("phone.discovery", "enabled": true);
+                self.announced = nearby::Announcement::new(self)
+                    .map_err(|error| eprintln!("phone: cannot announce nearby: {error}"))
+                    .ok();
+            } else {
+                orbist_trace::skip!("Nearby announcement is already active");
+            }
+        } else if self.announced.take().is_some() {
+            orbist_trace::event!("network.blocked", "surface": "discovery", "mode": "offline");
+        } else {
+            orbist_trace::skip!("Nearby announcement is already stopped");
+        }
+    }
 }
 
 const PORT: u16 = 47_624;
@@ -82,6 +107,7 @@ pub(crate) struct Gate {
     pub whois: Whois,
     pub relay: Option<Posting>,
     pub announce: bool,
+    pub network: crate::service::cloud::NetworkGate,
 }
 
 const VIRTUAL: [&str; 4] = ["docker", "br-", "veth", "virbr"];
@@ -144,12 +170,21 @@ impl Gate {
             advertised: advertised(started.address, self.tailnet, interfaces()),
             address: started.address,
             pin: started.pin,
+            announce: self.announce,
             announced: None,
         };
         if self.announce {
-            door.announced = nearby::Announcement::new(&door)
-                .map_err(|error| eprintln!("phone: cannot announce nearby: {error}"))
-                .ok();
+            if self.network.allows_network() {
+                door.announced = nearby::Announcement::new(&door)
+                    .map_err(|error| eprintln!("phone: cannot announce nearby: {error}"))
+                    .ok();
+            } else {
+                orbist_trace::event!(
+                    "network.blocked",
+                    "surface": "discovery",
+                    "mode": "offline"
+                );
+            }
         }
         println!("phones {}", door.address);
         service.open_door(door);
@@ -354,6 +389,7 @@ fn moves(home: &Coordinator) -> Result<Vec<PhoneMove>, ReplicaError> {
 }
 
 fn narrowed(view: LocalView, moves: Vec<PhoneMove>, project: Option<&str>) -> PhoneView {
+    orbist_trace::skip!("Pure read-only projection of LocalView for a phone client");
     let mates: Vec<_> = view
         .mates
         .into_iter()
@@ -387,6 +423,11 @@ fn narrowed(view: LocalView, moves: Vec<PhoneMove>, project: Option<&str>) -> Ph
         .into_iter()
         .filter(|turn| shown(&turn.task))
         .collect();
+    let pinned_notes = view
+        .pinned_notes
+        .into_iter()
+        .filter(|note| project.is_none_or(|wanted| note.mate == wanted))
+        .collect();
     PhoneView {
         projects: mates
             .into_iter()
@@ -400,6 +441,7 @@ fn narrowed(view: LocalView, moves: Vec<PhoneMove>, project: Option<&str>) -> Ph
         tasks,
         activity,
         moves,
+        pinned_notes,
     }
 }
 
@@ -501,7 +543,10 @@ fn write_of(
         PhoneRequest::Steer { key, task, message } => (key, LocalRequest::Steer { task, message }),
         PhoneRequest::Stop { key, task } => (key, LocalRequest::Stop { task }),
         PhoneRequest::Continue { key, task } => (key, LocalRequest::Retry { task }),
-        PhoneRequest::View { .. } | PhoneRequest::Push { .. } | PhoneRequest::Leave => {
+        PhoneRequest::View { .. }
+        | PhoneRequest::Push { .. }
+        | PhoneRequest::Diagnostic { .. }
+        | PhoneRequest::Leave => {
             return Err(request_refused("not a change a phone makes"));
         }
     })
@@ -549,6 +594,14 @@ pub(crate) fn serve(
                 |error| request_refused(&error),
                 |()| PhoneReply::PushKept { kept },
             )
+        }
+        PhoneRequest::Diagnostic { event } => {
+            if let Err(reason) = diagnostics::validate(&event) {
+                orbist_trace::event!("phone.diagnostic_refused", "reason": reason);
+                return request_refused(reason);
+            }
+            diagnostics::accept(home, &known, event)
+                .map_or_else(|error| request_refused(&error), |_| PhoneReply::Done)
         }
         PhoneRequest::Leave => {
             let removed = remove(home, pin);

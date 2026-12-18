@@ -22,6 +22,10 @@ pub struct Settings {
     pub rigor: usize,
     pub cost_limit: usize,
     #[serde(default)]
+    pub ask_before_tools: bool,
+    #[serde(default)]
+    pub appearance: Option<[u8; 2]>,
+    #[serde(default)]
     pub cap: Option<u64>,
     #[serde(default)]
     pub grants: Vec<String>,
@@ -60,7 +64,7 @@ pub fn projects(home: &Coordinator) -> Result<Vec<Project>, ReplicaError> {
                     .and_then(|project| project.summary)
                     .unwrap_or_default();
             let saved = journal::get(home, &extras_key(registered.id))?;
-            let settings = saved.unwrap_or_else(|| Settings {
+            let mut settings = saved.unwrap_or_else(|| Settings {
                 name: registered.folder.file_name().map_or_else(
                     || registered.folder.display().to_string(),
                     |name| name.to_string_lossy().into_owned(),
@@ -71,9 +75,15 @@ pub fn projects(home: &Coordinator) -> Result<Vec<Project>, ReplicaError> {
                 autonomy: 1,
                 rigor: 1,
                 cost_limit: 0,
+                ask_before_tools: false,
+                appearance: None,
                 cap: None,
                 grants: Vec::new(),
             });
+            let [first, second, ..] = registered.id.to_le_bytes();
+            settings
+                .appearance
+                .get_or_insert([first % 6, (first ^ second) % 6]);
             Ok(Project {
                 id: ProjectId(registered.id),
                 folder: registered.folder,
@@ -137,6 +147,49 @@ pub fn assign(
     home.commit_with(None, &repeated)
         .map_err(|_| ReplicaError::Unreplicated)?;
     Ok(outcome)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Destination {
+    Home,
+    Board,
+    Settings,
+    Folder,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Navigation {
+    pub nonce: u64,
+    pub target: NavigationTarget,
+    pub destination: Destination,
+    pub name: Option<String>,
+}
+
+pub fn navigate(home: &mut Coordinator, request: &Navigation) -> Result<(), ReplicaError> {
+    orbist_trace::event!("desktop.navigation_requested");
+    super::records::commit(home, &[journal::put("desktop/navigation".into(), request)?])
+}
+
+pub fn navigation(home: &Coordinator) -> Result<Option<Navigation>, ReplicaError> {
+    orbist_trace::skip!("Read last requested desktop route on refresh");
+    journal::get(home, "desktop/navigation")
+}
+
+pub fn publish_summary(
+    home: &mut Coordinator,
+    card: &orbist_protocol::CardView,
+) -> Result<(), ReplicaError> {
+    orbist_trace::event!("project.summary_published", "task": card.task);
+    super::records::commit(
+        home,
+        &[journal::put(format!("desktop/summary/{}", card.id), card)?],
+    )
+}
+
+pub fn summaries(home: &Coordinator) -> Result<Vec<orbist_protocol::CardView>, ReplicaError> {
+    orbist_trace::skip!("Read summary cards for the desktop feed");
+    journal::list(home, "desktop/summary/")
 }
 
 impl Project {

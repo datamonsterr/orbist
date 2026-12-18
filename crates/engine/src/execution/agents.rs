@@ -95,7 +95,7 @@ fn another_is_active(journal: &impl Durable, chosen: &Login) -> Result<bool, Rep
     }
     Ok(false)
 }
-pub const ORBIST_ACTIONS: [&str; 8] = [
+pub const ORBIST_ACTIONS: [&str; 9] = [
     "task_create",
     "task_status",
     "task_assign",
@@ -104,6 +104,7 @@ pub const ORBIST_ACTIONS: [&str; 8] = [
     "approval_request",
     "runbook_read",
     "report_publish",
+    "project",
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -260,7 +261,12 @@ pub fn launch_agent(
         instructions: journal::read(journal, &format!("instructions/{agent}"))?,
         tools,
     };
+    let counter = format!("launch-count/{}", launch.account);
+    let count = journal::read::<u64>(journal, &counter)?
+        .unwrap_or_default()
+        .saturating_add(1);
     journal.record(&[
+        journal::put(counter, &count)?,
         journal::put(format!("{AGENTS}{agent}"), &launch)?,
         journal::delete(held),
         journal::delete(format!("{QUEUED}{agent}")),

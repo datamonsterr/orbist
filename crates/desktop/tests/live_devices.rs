@@ -485,7 +485,6 @@ fn live_standby_shows_blocked_election_and_goes_quiet_after_failover(cx: &mut Te
     assert!(!seen(cx, "Election: blocked: only one vote is reachable"));
 }
 
-#[allow(clippy::too_many_lines)]
 #[gpui::test]
 fn live_home_move_mid_move_reopen_fallback_cancel_retry_and_takeover(cx: &mut TestAppContext) {
     use orbist_headless::testing::Embedded;
@@ -567,8 +566,16 @@ fn live_home_move_mid_move_reopen_fallback_cancel_retry_and_takeover(cx: &mut Te
     let home_service = launch();
     let live_home = Home::connect(&home_dir, &home_dir).expect("connect to primary service");
     live_home.settle();
+    verify_retry(cx, &live_home, &original);
+    drop(live_home);
+    drop(home_service);
+
+    verify_takeover(cx, &folder, &home_link, &standby_link);
+}
+
+fn verify_retry(cx: &mut TestAppContext, live_home: &Rc<Home>, original: &str) {
     {
-        let (shell, cx) = window(cx, &live_home);
+        let (shell, cx) = window(cx, live_home);
         cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(2400.0)));
         press(cx, "enter");
         show_settings(&shell, cx, SettingsTab::Devices);
@@ -604,9 +611,15 @@ fn live_home_move_mid_move_reopen_fallback_cancel_retry_and_takeover(cx: &mut Te
         cx.update(|window, _| window.remove_window());
         cx.run_until_parked();
     }
-    drop(live_home);
-    drop(home_service);
+}
 
+fn verify_takeover(
+    cx: &mut TestAppContext,
+    folder: &tempfile::TempDir,
+    home_link: &Link,
+    standby_link: &Link,
+) {
+    use orbist_headless::testing::Embedded;
     let standby_dir = folder.path().join("standby-service");
     let standby_service = Embedded::start_durable(
         &standby_dir,

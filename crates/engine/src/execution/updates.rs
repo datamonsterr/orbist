@@ -14,7 +14,7 @@ pub use fleet::{
     Attestation, Census, Peers, Proposal, ProposalRefusal, UpdateConsent, accept_proposal,
     await_returning, recheck_fleet, roll_fleet,
 };
-pub use host::{HostError, ReleaseHost};
+pub use host::{FeedError, HostError, ReleaseHost};
 pub use install::{
     InstallError, InstallStep, advance, cancel, recover, scheduled_check, update_now,
 };

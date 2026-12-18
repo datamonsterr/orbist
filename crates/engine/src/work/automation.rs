@@ -64,6 +64,7 @@ pub fn pause_once(home: &mut Coordinator, receipt: &str) -> Result<(), ReplicaEr
 }
 
 pub fn all_paused(home: &Coordinator) -> Result<bool, ReplicaError> {
+    orbist_trace::skip!("Read-only global pause flag");
     Ok(journal::get(home, PAUSED)?.unwrap_or_default())
 }
 

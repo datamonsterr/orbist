@@ -30,6 +30,7 @@ fn hold(store: &mut Store) -> Result {
         "a",
         "pool",
         Window {
+            observed_at: None,
             name: "daily".into(),
             remaining: 80,
             resets_at: 60,
@@ -54,6 +55,7 @@ fn late_sample_cannot_release_before_reset_and_restart_cannot_repeat_it() -> Res
             "a",
             "pool",
             Window {
+                observed_at: None,
                 name: "daily".into(),
                 remaining: 90,
                 resets_at: 120,
@@ -121,6 +123,7 @@ fn switching_accounts_cancels_the_old_arm() -> Result {
         "b",
         "pool",
         Window {
+            observed_at: None,
             name: "daily".into(),
             remaining: 50,
             resets_at: 90,
@@ -229,6 +232,7 @@ fn auth_without_a_future_reset_stays_exhausted_despite_an_old_window() -> Result
         "a",
         "pool",
         Window {
+            observed_at: None,
             name: "daily".into(),
             remaining: 50,
             resets_at: 60,
@@ -340,6 +344,55 @@ fn interrupted_heartbeat_resumes_in_task_order_without_repeating_the_first() -> 
             assignment(&store, task)?.ok_or("missing")?.turns,
             [format!("owner:{task}")]
         );
+    }
+    Ok(())
+}
+
+#[test]
+fn metered_admission_and_cooldown() -> Result {
+    let legacy: Window = serde_json::from_str(r#"{"name":"daily","remaining":1,"resets_at":60}"#)?;
+    assert_eq!(legacy.observed_at, None);
+    let dir = tempfile::tempdir()?;
+    let mut store = Store::open(&dir.path().join("quota.redb"))?;
+    assert!(available(&store, "a", "pool", 1)?);
+    set_account_metric(&mut store, "a", "metered", "true")?;
+    assert!(!available(&store, "a", "pool", 1)?);
+    let mut reading = crate::execution::Reading {
+        window: 1,
+        remaining: 1,
+        limit: None,
+        resets_at: None,
+        window_ms: None,
+        percentage: false,
+    };
+    crate::execution::apply_reading(&mut store, "a", Ok(Some(reading)), 1000)?;
+    assert!(available(&store, "a", "pool", 2)?);
+    assert!(!available(&store, "a", "pool", 122)?);
+    crate::execution::apply_reading(&mut store, "a", Err("offline"), 123_000)?;
+    assert!(!available(&store, "a", "pool", 123)?);
+    reading.remaining = 0;
+    crate::execution::apply_reading(&mut store, "a", Ok(Some(reading)), 124_000)?;
+    assert!(!available(&store, "a", "pool", 124)?);
+    fast_failure(&mut store, "b", "auth", 1)?;
+    assert!(available(&store, "b", "pool", 2)?);
+    fast_failure(&mut store, "b", "auth", 3)?;
+    assert!(!available(&store, "b", "pool", 4)?);
+    assert!(available(&store, "c", "pool", 4)?);
+    assert!(available(&store, "b", "pool", 123)?);
+    Ok(())
+}
+
+#[test]
+fn spread_sequential_launches_after_release() -> Result {
+    let dir = tempfile::tempdir()?;
+    let mut store = Store::open(&dir.path().join("spread.redb"))?;
+    for id in ["c", "b", "a"] {
+        crate::execution::record_login(&mut store, id, "claude")?;
+    }
+    for i in 0..30 {
+        let launch = crate::execution::launch_agent(&mut store, dir.path(), "task", "Auto")?;
+        assert_eq!(launch.account, ["a", "b", "c"][i % 3]);
+        crate::execution::finish_agent(&mut store, dir.path(), "task")?;
     }
     Ok(())
 }

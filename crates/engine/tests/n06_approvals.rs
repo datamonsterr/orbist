@@ -265,6 +265,7 @@ mod recovery {
             "system-claude",
             "claude",
             execution::Window {
+                observed_at: None,
                 name: "daily".into(),
                 remaining: 100,
                 resets_at: reset,
@@ -387,7 +388,9 @@ echo '{{"type":"result","session_id":"session-recorded","result":"done"}}'
                 );
                 let prompt = delivered_prompt(setup, &order);
                 if account == "system-claude" {
-                    assert_eq!(prompt, "new request");
+                    assert!(prompt.ends_with("new request"));
+                    assert!(prompt.contains("do not retry or raise limits"));
+                    assert!(!prompt.contains("previous answer"));
                 } else {
                     assert!(prompt.contains("previous answer"));
                     assert!(prompt.ends_with("new request"));

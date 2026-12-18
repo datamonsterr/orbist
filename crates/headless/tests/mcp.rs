@@ -158,7 +158,17 @@ fn an_agent_uses_the_declared_actions_over_stdio() {
     let reported = client.view_after(&LocalRequest::View);
     assert_eq!(reported.turns[0].message, "half way");
 
-    let other = said(&actions.call("task_create", &json!({ "text": "tag it" })));
+    let missing = actions.call("task_create", &json!({"text":"tag it"}));
+    assert_eq!(missing["isError"], true);
+    assert!(missing.to_string().contains("criteria"));
+    let blank = actions.call("task_create", &json!({"text":"tag it","criteria":"  "}));
+    assert_eq!(blank["isError"], true);
+    let other = said(&actions.call(
+        "task_create",
+        &json!({"text":"tag it","criteria":"Tag exists"}),
+    ));
+    let child = said(&actions.call("task_status", &json!({"task":other["task"]})));
+    assert!(child["note"].as_str().unwrap().contains("Tag exists"));
     assert_ne!(other["task"], task);
 
     let asked = json!({ "name": "approval_request", "arguments": { "summary": "push tags" } });
@@ -269,11 +279,17 @@ fn ordered_review_handoff_over_stdio() {
     let (_home, _) = coordinator(&state, &bin, &[]);
     let reviewer = asked(&state);
     let mut review = Actions::start(&state, &reviewer);
-    let first = said(&review.call("task_create", &json!({"text":"prepare"})))["task"]
+    let first = said(&review.call(
+        "task_create",
+        &json!({"text":"prepare","criteria":"Prepared"}),
+    ))["task"]
         .as_str()
         .unwrap()
         .to_owned();
-    let second = said(&review.call("task_create", &json!({"text":"verify"})))["task"]
+    let second = said(&review.call(
+        "task_create",
+        &json!({"text":"verify","criteria":"Verified"}),
+    ))["task"]
         .as_str()
         .unwrap()
         .to_owned();
@@ -328,21 +344,24 @@ fn diamond_plan_blocks_then_releases_each_node_once() {
     let root = asked(&state);
     let mut actions = Actions::start(&state, &root);
 
-    let left =
-        said(&actions.call("task_create", &json!({"text":"wire api","backlog":"true"})))["task"]
-            .as_str()
-            .unwrap()
-            .to_owned();
+    check_missing_criteria(&mut actions);
+    let left = said(&actions.call(
+        "task_create",
+        &json!({"text":"wire api","backlog":"true","criteria":"Pass tests"}),
+    ))["task"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     let right = said(&actions.call(
         "task_create",
-        &json!({"text":"paint board","backlog":"true"}),
+        &json!({"text":"paint board","backlog":"true","criteria":"Pass tests"}),
     ))["task"]
         .as_str()
         .unwrap()
         .to_owned();
     let join = said(&actions.call(
         "task_create",
-        &json!({"text":"ship release","backlog":"true"}),
+        &json!({"text":"ship release","backlog":"true","criteria":"Pass tests"}),
     ))["task"]
         .as_str()
         .unwrap()
@@ -356,12 +375,15 @@ fn diamond_plan_blocks_then_releases_each_node_once() {
     ]);
     let opened = said(&actions.call(
         "crew_launch",
-        &json!({"plan": "diamond", "action": "open", "steps": steps.to_string()}),
+        &json!({"plan": "diamond", "criteria":"Ship diamond", "action": "open", "steps": steps.to_string()}),
     ));
     assert_eq!(opened["ready"], json!([root]));
 
     assert_eq!(
-        actions.call("crew_launch", &json!({"task": left}))["isError"],
+        actions.call(
+            "crew_launch",
+            &json!({"task": left,"criteria":"Pass tests"})
+        )["isError"],
         true
     );
 
@@ -372,6 +394,7 @@ fn diamond_plan_blocks_then_releases_each_node_once() {
     assert_eq!(join_view.tags, vec!["release"]);
     assert!(!join_view.ready);
     assert!(join_view.backlogged);
+    assert!(join_view.note.contains("Pass tests"));
     assert_eq!(join_view.dependencies.len(), 2);
     assert_eq!(
         join_view
@@ -392,7 +415,7 @@ fn diamond_plan_blocks_then_releases_each_node_once() {
     ]);
     let revised = said(&actions.call(
         "crew_launch",
-        &json!({"plan": "diamond", "action": "revise", "steps": revised_steps.to_string()}),
+        &json!({"plan": "diamond", "criteria":"Ship diamond", "action": "revise", "steps": revised_steps.to_string()}),
     ));
     assert_eq!(revised["revision"], json!(2));
     let after_revise = Client::connect(&state).view_after(&LocalRequest::View);
@@ -403,4 +426,22 @@ fn diamond_plan_blocks_then_releases_each_node_once() {
         .unwrap();
     assert!(left_view.tags.contains(&"backend".to_owned()));
     assert!(left_view.tags.contains(&"api".to_owned()));
+}
+
+fn check_missing_criteria(actions: &mut Actions) {
+    for (tool, args) in [
+        ("task_create", json!({"text":"missing","backlog":"true"})),
+        (
+            "crew_launch",
+            json!({"plan":"diamond","action":"open","steps":"[]"}),
+        ),
+        (
+            "crew_launch",
+            json!({"plan":"diamond","action":"run","criteria":" "}),
+        ),
+    ] {
+        let error = actions.call(tool, &args);
+        assert_eq!(error["isError"], true);
+        assert!(error.to_string().contains("criteria"));
+    }
 }

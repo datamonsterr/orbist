@@ -13,6 +13,8 @@ use crate::journal;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Window {
+    #[serde(default)]
+    pub observed_at: Option<u64>,
     pub name: String,
     pub remaining: u32,
     pub resets_at: u64,
@@ -130,8 +132,12 @@ pub fn record_window(
     now: u64,
 ) -> Result<(), ReplicaError> {
     let mut known = pool_account(journal, account)?;
+    orbist_trace::event!("quota.window_recorded","pool":pool);
     let windows = known.pools.entry(pool.to_owned()).or_default();
     match windows.iter_mut().find(|held| held.name == window.name) {
+        Some(held) if window.observed_at.is_some() && window.observed_at >= held.observed_at => {
+            *held = window;
+        }
         Some(held) if window.resets_at <= held.resets_at || now < held.resets_at => {
             if window.remaining >= held.remaining {
                 return Ok(());
@@ -207,9 +213,16 @@ struct Weighed {
 }
 
 fn weigh(journal: &impl Durable, pool: &str, task: &str) -> Result<Vec<Weighed>, ReplicaError> {
+    orbist_trace::skip!("Read-only account filtering for quota-aware pool ranking");
     let mut weighed = Vec::new();
     for account in journal::scan::<PoolAccount>(journal, ACCOUNTS)? {
         if !account.pools.contains_key(pool) {
+            continue;
+        }
+        let reading = super::standing(journal, &account.id, super::quota::wall_clock())?;
+        if (reading.read_at.is_some() || account.metrics.contains_key("metered"))
+            && !matches!(reading.allowance, super::Allowance::Fresh(1..))
+        {
             continue;
         }
         let scoped_elsewhere = account.metrics.contains_key("use_on");
@@ -225,6 +238,7 @@ fn weigh(journal: &impl Durable, pool: &str, task: &str) -> Result<Vec<Weighed>,
 }
 
 fn barrier(known: &Weighed) -> Option<Barrier> {
+    orbist_trace::skip!("Pure admission barrier projection");
     let account = &known.account;
     if is(account, "enabled", "false") {
         Some(Barrier::Disabled)
@@ -232,7 +246,9 @@ fn barrier(known: &Weighed) -> Option<Barrier> {
         Some(Barrier::SignedOut)
     } else if !known.in_scope {
         Some(Barrier::OutOfScope)
-    } else if account.metrics.contains_key("cooldown") {
+    } else if account.metrics.contains_key("cooldown")
+        || number(account, "cool_until", 0_u64) > super::quota::wall_clock() / 1000
+    {
         Some(Barrier::CoolingDown)
     } else if is(account, "host", "ineligible") {
         Some(Barrier::HostIneligible)
@@ -260,7 +276,12 @@ fn states<'a>(weighed: &'a [Weighed], pool: &str, reset: Option<u64>) -> Vec<Acc
                         windows
                             .iter()
                             .map(|window| {
-                                if reset.is_some_and(|at| window.resets_at <= at) {
+                                if !fresh(
+                                    window,
+                                    reset.unwrap_or_else(|| super::quota::wall_clock() / 1000),
+                                ) {
+                                    0
+                                } else if reset.is_some_and(|at| window.resets_at <= at) {
                                     UNCAPPED
                                 } else {
                                     window.remaining
@@ -395,6 +416,39 @@ pub fn register_pool(
     Ok(())
 }
 
+pub(crate) fn fast_failure(
+    journal: &mut impl Durable,
+    account: &str,
+    reason: &str,
+    at: u64,
+) -> Result<(), ReplicaError> {
+    orbist_trace::event!("account.fast_failure","at":at);
+    let mut known = pool_account(journal, account)?;
+    let key = format!("failure/{reason}");
+    if known
+        .metrics
+        .get(&key)
+        .and_then(|s| s.parse::<u64>().ok())
+        .is_some_and(|last| at.saturating_sub(last) < 120)
+    {
+        known
+            .metrics
+            .insert("cool_until".into(), at.saturating_add(120).to_string());
+        known.metrics.remove(&key);
+    } else {
+        known.metrics.insert(key, at.to_string());
+    }
+    keep_account(journal, &known)
+}
+
+fn fresh(window: &Window, at: u64) -> bool {
+    orbist_trace::skip!("Pure provider window age check");
+    window.observed_at.is_none_or(|seen| {
+        at < window.resets_at
+            && at.saturating_mul(1000).saturating_sub(seen) <= super::quota_ttl_ms()
+    })
+}
+
 pub fn available(
     journal: &impl Durable,
     account: &str,
@@ -402,14 +456,21 @@ pub fn available(
     now: u64,
 ) -> Result<bool, ReplicaError> {
     orbist_trace::skip!("Read-only account availability check");
-    Ok(pool_account(journal, account)?
-        .pools
-        .get(pool)
-        .is_none_or(|windows| {
-            windows
-                .iter()
-                .all(|w| w.remaining > 0 || w.resets_at <= now)
-        }))
+    let known = pool_account(journal, account)?;
+    if number(&known, "cool_until", 0_u64) > now || known.metrics.contains_key("cooldown") {
+        return Ok(false);
+    }
+    let standing = super::standing(journal, account, now.saturating_mul(1000))?;
+    if (standing.read_at.is_some() || known.metrics.contains_key("metered"))
+        && !matches!(standing.allowance, super::Allowance::Fresh(1..))
+    {
+        return Ok(false);
+    }
+    Ok(known.pools.get(pool).is_none_or(|windows| {
+        windows
+            .iter()
+            .all(|w| fresh(w, now) && (w.remaining > 0 || w.resets_at <= now))
+    }))
 }
 
 pub fn bind_pool(
@@ -469,6 +530,7 @@ pub fn record_cut_off(
     });
     if windows.is_empty() {
         windows.push(Window {
+            observed_at: None,
             name: "cut-off".into(),
             remaining: 0,
             resets_at: reset.unwrap_or(u64::MAX),

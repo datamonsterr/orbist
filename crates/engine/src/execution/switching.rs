@@ -66,8 +66,9 @@ fn usable(journal: &impl Durable, account: &str) -> Result<Option<Login>, Replic
 }
 
 fn least_loaded(journal: &impl Durable) -> Result<Option<Login>, ReplicaError> {
-    orbist_trace::skip!("Read-only automatic login ranking");
+    orbist_trace::skip!("Read-only admission ordering, launch records the choice");
     let launched = agent_launches(journal)?;
+    let now = super::quota::wall_clock() / 1000;
     let mut candidates = Vec::new();
     for known in logins(journal)? {
         if known.owned && usable(journal, &known.account)?.is_some() {
@@ -85,7 +86,10 @@ fn least_loaded(journal: &impl Durable) -> Result<Option<Login>, ReplicaError> {
             {
                 continue;
             }
-            candidates.push((load, known));
+            let available = super::available(journal, &known.account, &known.provider, now)?;
+            let count = journal::read::<u64>(journal, &format!("launch-count/{}", known.account))?
+                .unwrap_or_default();
+            candidates.push(((!available, load, count), known));
         }
     }
     candidates

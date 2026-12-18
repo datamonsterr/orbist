@@ -13,6 +13,7 @@ pub const LOCALES: &[(&str, &str)] = &[
     ("Français", "fr"),
     ("Deutsch", "de"),
     ("Português (Brasil)", "pt-BR"),
+    ("Русский", "ru"),
 ];
 
 static SHOWN: Mutex<Option<HashSet<&'static str>>> = Mutex::new(None);

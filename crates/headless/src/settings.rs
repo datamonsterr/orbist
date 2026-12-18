@@ -315,12 +315,28 @@ fn follow(home: &mut Coordinator, target: NavigationTarget, task: &str, notice: 
         orbist_trace::event!("notice.followed", "task": task, "notice": notice);
         return work::select(home, PRINCIPAL, target).map_err(|refusal| format!("{refusal:?}"));
     }
+    orbist_trace::event!("notice.follow_requested","task":task);
+    let reminder = notice.starts_with("Review ") || notice.starts_with("Parent unavailable · ");
+    if reminder
+        && crate::view::read(home)
+            .map_err(text)?
+            .notices
+            .iter()
+            .any(|n| n.id == notice && n.task == task && n.mate == target.conversation().0)
+    {
+        work::settle_notice(home, notice, work::NoticeState::Open).map_err(|r| format!("{r:?}"))?;
+    }
     let link = work::Link {
         target,
         task,
         notice,
     };
-    work::follow(home, PRINCIPAL, &link).map_err(|refusal| format!("{refusal:?}"))
+    work::follow(home, PRINCIPAL, &link).map_err(|refusal| format!("{refusal:?}"))?;
+    if reminder {
+        work::settle_notice(home, notice, work::NoticeState::Removed)
+            .map_err(|r| format!("{r:?}"))?;
+    }
+    Ok(())
 }
 
 fn check_process(home: &mut Coordinator, scope: &str, pid: u32) -> Result<LocalReply, String> {
@@ -886,6 +902,9 @@ fn apply_service_settings(home: &mut Coordinator, data: &Path, request: LocalReq
         LocalRequest::StoreCredential { name, value } => {
             crate::credentials::store(home, data, name, value.0)
         }
+        LocalRequest::PiKey { provider, key } => {
+            crate::credentials::pi_key(home, data, &provider, key.0)
+        }
         LocalRequest::CustomEndpoint { base, key } => {
             crate::credentials::endpoint(home, data, &base, key.0)
         }
@@ -894,6 +913,16 @@ fn apply_service_settings(home: &mut Coordinator, data: &Path, request: LocalReq
             crate::credentials::metadata(home, name, use_note, true)
         }
         LocalRequest::RemoveSecret { name } => crate::credentials::remove(home, data, &name),
+        LocalRequest::ConfigureAccount {
+            identity,
+            setting,
+            value,
+        } => configure_account(home, &identity, setting, value.trim()),
+        LocalRequest::AdmitSharedRun {
+            identity,
+            workspace,
+            run,
+        } => admit(home, &identity, &workspace, &run),
         LocalRequest::ChangeAccount { identity, change } => {
             let change = match change {
                 AccountAction::Activate => desktop::AccountChange::Activate,
@@ -1207,4 +1236,187 @@ fn apply_advice_request(home: &mut Coordinator, request: LocalRequest) -> Outcom
         } => record_evidence_request(home, task, criterion, check, finish),
         other => Err(format!("{other:?} is not a settings request")),
     }
+}
+
+fn bind_account(
+    journal: &mut Journal<'_>,
+    account: &execution::SignIn,
+    project: &str,
+    role: &str,
+) -> Outcome {
+    orbist_trace::skip!("The settings handler records the role selection without account details");
+    let model = execution::pool_account(journal, &account.identity)
+        .map_err(text)?
+        .metrics
+        .remove("model")
+        .unwrap_or_default();
+    execution::bind_role(
+        journal,
+        &format!("{project}/{role}"),
+        &execution::RoleBinding {
+            driver: format!("{:?}", account.harness).to_ascii_lowercase(),
+            account: account.identity.clone(),
+            model,
+        },
+    )
+    .map_err(text)
+}
+
+fn validate_workspaces(list: &[&str]) -> Outcome {
+    orbist_trace::skip!("Validate private workspace identifiers before sharing");
+    if list.len() < 2
+        || list.iter().any(|s| {
+            s.is_empty()
+                || !s
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+        })
+        || list.iter().all(|s| *s == list[0])
+    {
+        return Err("Enter at least two different workspace IDs".into());
+    }
+    Ok(())
+}
+
+fn validate_model(journal: &Journal<'_>, account: &execution::SignIn, value: &str) -> Outcome {
+    orbist_trace::skip!("Check the configured model against the reviewed endpoint listing");
+    if !value
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b"-_/.:".contains(&b))
+        || value.starts_with('-')
+    {
+        return Err("Enter a model ID".into());
+    }
+    if account.method == execution::Method::CustomEndpoint
+        && execution::account_models(journal, &account.identity)
+            .map_err(text)?
+            .is_some_and(|models| !models.iter().any(|m| m == value))
+    {
+        return Err("Choose a model listed by this endpoint".into());
+    }
+    Ok(())
+}
+
+fn configure_account(
+    home: &mut Coordinator,
+    id: &str,
+    setting: orbist_protocol::local::AccountSetting,
+    value: &str,
+) -> Outcome {
+    use orbist_protocol::local::AccountSetting as Field;
+    orbist_trace::event!("account.configure","setting":setting);
+    let accounts = desktop::accounts(home).map_err(text)?;
+    let account = accounts
+        .iter()
+        .find(|a| a.sign_in.identity == id)
+        .ok_or("Account disconnected")?;
+    if value.is_empty() || value.len() > 160 || value.chars().any(char::is_control) {
+        return Err("Enter a single value up to 160 characters".into());
+    }
+    let mut journal = Journal(home);
+    let positive = || {
+        value
+            .parse::<u64>()
+            .ok()
+            .filter(|n| *n > 0)
+            .ok_or("Enter a positive whole number")
+    };
+    let list: Vec<_> = value.split(',').map(str::trim).collect();
+    let project = |s: &str| {
+        s == "global"
+            || s.parse::<u64>()
+                .is_ok_and(|id| id > 0 && id.to_string() == s)
+    };
+    let (key, stored) = match setting {
+        Field::Rename => {
+            if accounts
+                .iter()
+                .any(|a| a.sign_in.identity != id && a.label == value)
+                || execution::mask_account_label(execution::Method::Subscription, value) != value
+            {
+                return Err("Choose a unique public account label".into());
+            }
+            ("label", value.to_owned())
+        }
+        Field::Model => {
+            validate_model(&journal, &account.sign_in, value)?;
+            ("model", value.into())
+        }
+        Field::Price => {
+            execution::set_price(&mut journal, id, positive()?).map_err(text)?;
+            ("price", value.into())
+        }
+        Field::Budget => ("budget", positive()?.to_string()),
+        Field::UseOn => {
+            if !list.iter().all(|s| project(s)) {
+                return Err("Enter comma-separated project IDs or global".into());
+            }
+            execution::set_use_on(&mut journal, id, &list).map_err(text)?;
+            ("projects", list.join(","))
+        }
+        Field::FirstMate | Field::Crewmate => {
+            if !project(value) {
+                return Err("Enter a project ID or global".into());
+            }
+            let role = if setting == Field::FirstMate {
+                "first-mate"
+            } else {
+                "crewmate"
+            };
+            bind_account(&mut journal, &account.sign_in, value, role)?;
+            (role, value.into())
+        }
+        Field::Share => {
+            validate_workspaces(&list)?;
+            ("workspaces", list.join(","))
+        }
+        Field::Reserve | Field::Cooldown => {
+            if !matches!(value, "on" | "off") {
+                return Err("Enter on or off".into());
+            }
+            if setting == Field::Reserve {
+                (
+                    "reserve",
+                    if value == "on" { "interactive" } else { "off" }.into(),
+                )
+            } else {
+                ("cooldown", value.into())
+            }
+        }
+        Field::Cap => (
+            "cap",
+            u32::try_from(positive()?)
+                .map_err(|_| "Cap too large")?
+                .to_string(),
+        ),
+    };
+    execution::set_account_metric(&mut journal, id, key, &stored).map_err(text)
+}
+
+fn admit(home: &mut Coordinator, id: &str, workspace: &str, run: &str) -> Outcome {
+    orbist_trace::event!("account.shared_admission");
+    if run.len() > 160
+        || run.chars().any(char::is_control)
+        || !desktop::accounts(home)
+            .map_err(text)?
+            .iter()
+            .any(|a| a.sign_in.identity == id && !a.paused)
+    {
+        return Err("No active account for this run".into());
+    }
+    let mut journal = Journal(home);
+    if !execution::pool_account(&journal, id)
+        .map_err(text)?
+        .metrics
+        .get("workspaces")
+        .is_some_and(|s| s.split(',').any(|w| w == workspace))
+    {
+        return Err("Account not shared with this workspace".into());
+    }
+    if !execution::admit_shared_run(&mut journal, id, workspace, run, crate::view::millis())
+        .map_err(text)?
+    {
+        return Err("Shared run already admitted or allowance unavailable".into());
+    }
+    Ok(())
 }

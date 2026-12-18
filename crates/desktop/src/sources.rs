@@ -584,6 +584,10 @@ pub trait SecretSource {
     fn delete_history(&self);
     fn export_history(&self) -> Result<String, String>;
     fn check_secret(&self, name: &str) -> Result<(), String>;
+    fn pi_key(&self, _provider: &str, _key: String) -> Result<(), String> {
+        orbist_trace::skip!("Fixture sources have no vault");
+        Err("Host vault unavailable".into())
+    }
     fn custom_endpoint(&self, base: &str, key: String) -> Result<(), String>;
 }
 
@@ -717,6 +721,15 @@ pub trait IntelligenceSource {
     fn intelligence(&self) -> IntelligenceBoard;
     fn set_provider_mode(&self, provider: &str, one_active: bool);
     fn refresh_accounts(&self);
+    fn configure_account(
+        &self,
+        _id: &str,
+        _setting: orbist_protocol::local::AccountSetting,
+        _value: String,
+    ) -> Result<(), String> {
+        orbist_trace::skip!("Only a connected service persists account settings");
+        Err("Connect to the Orbist service".into())
+    }
     fn change_account(&self, id: &str, change: AccountChange);
 }
 

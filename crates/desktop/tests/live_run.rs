@@ -104,6 +104,12 @@ fn an_ask_launches_the_native_agent_and_shows_what_it_did() {
     let landed = settled(&home);
     assert_eq!(crew(&landed).state, CrewState::Landed);
     assert_eq!(crew(&landed).note, "done from [system]");
+    assert!(
+        landed
+            .deck("global")
+            .iter()
+            .any(|card| card.lead.contains("Awaiting review"))
+    );
     assert_eq!(landed.tool_budget("t1"), Some((9, 9, false)));
     let copy = folder.path().join("home/copies/t1/notes.txt");
     assert_eq!(
@@ -258,6 +264,30 @@ fn a_managed_login_runs_in_its_own_home_and_pinning_the_system_login_does_not() 
         .map(drop)
     })
     .expect("a sign-in");
+    home.seed(|engine| {
+        use orbist_engine::execution::{Reading, apply_reading};
+        let now = u64::try_from(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_millis(),
+        )
+        .expect("timestamp");
+        apply_reading(
+            &mut desktop::Journal(engine),
+            "team",
+            Ok(Some(Reading {
+                window: 1,
+                remaining: 50,
+                limit: Some(100),
+                resets_at: None,
+                window_ms: None,
+                percentage: false,
+            })),
+            now,
+        )
+    })
+    .expect("fresh managed quota");
     let workspace = LiveWorkspace::new(Rc::clone(&home));
     assert_eq!(workspace.login_mode("global"), "Auto");
 

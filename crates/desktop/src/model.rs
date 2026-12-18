@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::rc::Rc;
 
 use crate::card::Card;
@@ -253,6 +254,49 @@ pub struct Resume {
 pub struct Notice {
     pub id: String,
     pub text: String,
+}
+
+pub(crate) fn fresh_notices(latest: Vec<Notice>, announced: &mut HashSet<String>) -> Vec<Notice> {
+    orbist_trace::skip!("Deduplicate private notifications before the shell announces them");
+    let mut fresh: Vec<_> = latest
+        .into_iter()
+        .filter(|notice| announced.insert(notice.id.clone()))
+        .collect();
+    let completed: HashSet<_> = fresh
+        .iter()
+        .filter_map(|notice| notice.id.strip_prefix("done/").map(str::to_owned))
+        .collect();
+    fresh.retain(|notice| {
+        !notice
+            .id
+            .strip_prefix("Review ")
+            .and_then(|id| id.split_once(" · "))
+            .is_some_and(|(task, _)| completed.contains(task))
+    });
+    fresh
+}
+
+#[test]
+fn review_reminders_only_announce_after_a_separate_completion_refresh() {
+    let notice = |id: &str| Notice {
+        id: id.into(),
+        text: String::new(),
+    };
+    let mut seen = HashSet::new();
+    let batch = || {
+        vec![
+            notice("Review t1 · 2"),
+            notice("done/t1"),
+            notice("done/t2"),
+        ]
+    };
+    assert_eq!(
+        fresh_notices(batch(), &mut seen),
+        [notice("done/t1"), notice("done/t2")]
+    );
+    assert_eq!(fresh_notices(batch(), &mut seen), [] as [Notice; 0]);
+    let later = fresh_notices(vec![notice("done/t2"), notice("Review t2 · 3")], &mut seen);
+    assert_eq!(later, [notice("Review t2 · 3")]);
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

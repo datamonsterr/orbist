@@ -205,6 +205,12 @@ fn accept(
             journal::put(SEQUENCE.to_owned(), &number)?,
             journal::put(format!("task/{number:020}"), &task)?,
             journal::put(format!("turn/{conversation}/{number:020}"), &turn)?,
+            super::definition(
+                home,
+                &task.id,
+                text.trim().lines().next().unwrap_or_default(),
+                false,
+            )?,
             journal::put(receipt_key, &accepted)?,
             journal::delete(draft_key(ask.target)),
         ],
@@ -343,6 +349,42 @@ mod tests {
         )
     }
 
+    #[test]
+    fn delegation_requires_definition() {
+        use crate::{
+            desktop::fleet::delegate,
+            work::{criteria, finish_verified, record_check},
+        };
+
+        let (_folder, mut home) = test_home();
+        let mut ask = |name: &str| {
+            submit(
+                &mut home,
+                "captain",
+                &Command::Ask {
+                    request: RequestId(name.into()),
+                    target: NavigationTarget::Global,
+                    capture: Capture::Typed(name.into()),
+                },
+            )
+            .unwrap()
+            .unwrap()
+            .task
+        };
+        let parent = ask("parent");
+        let child = ask("child");
+        let title = ask("No automated check");
+        assert_eq!(criteria(&home, &child).unwrap(), ["child"]);
+        assert!(delegate(&mut home, &parent.0, &child.0, "  ").is_err());
+        delegate(&mut home, &parent.0, &child.0, "No automated check").unwrap();
+        assert_eq!(criteria(&home, &child).unwrap(), ["No automated check"]);
+        let legacy = TaskId("legacy".into());
+        record_check(&mut home, &legacy, "passed").unwrap();
+        assert_eq!(
+            finish_verified(&mut home, &[parent, title, legacy, child.clone()]).unwrap(),
+            [child]
+        );
+    }
     #[test]
     fn turns_for_targets_reads_scoped_turns_and_fails_on_corrupt_matching_turn() {
         let (_folder, mut home) = test_home();

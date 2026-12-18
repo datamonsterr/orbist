@@ -18,6 +18,7 @@ impl Secrets for Credentials {
         self.vault
             .load(name)
             .map_err(|_| Reason::Denied)?
+            .filter(|secret| !secret.expose_secret().trim().is_empty())
             .map(|secret| Zeroizing::new(secret.expose_secret().to_owned()))
             .ok_or(Reason::Denied)
     }
@@ -50,6 +51,7 @@ struct Registration {
 }
 
 fn present(value: Option<&str>) -> Option<&str> {
+    orbist_trace::skip!("Normalize private registration inputs");
     value.map(str::trim).filter(|value| !value.is_empty())
 }
 
@@ -180,7 +182,11 @@ mod tests {
         let client = configured(path, runtime("first"), None)
             .ok_or_else(|| io::Error::other("no client"))?;
         assert_eq!(client.audience(Issuer::GitHub).as_deref(), Some("first"));
-        assert!(client.available(Issuer::GitHub));
+        assert!(!client.available(Issuer::GitHub));
+        assert!(matches!(
+            client.authenticate(Issuer::GitHub, &[0; 32]),
+            Err(Reason::Denied)
+        ));
         assert!(!client.available(Issuer::Google));
         let nonce = [0; 32];
         assert!(matches!(
@@ -194,6 +200,9 @@ mod tests {
     fn built_in_secret_wins_only_for_built_in_pairs() -> io::Result<()> {
         let folder = tempfile::tempdir()?;
         let path = folder.path();
+        let client = configured(path, registration(Some("id"), Some("built"), None), None)
+            .ok_or_else(|| io::Error::other("no client"))?;
+        assert!(client.available(Issuer::GitHub));
         let credentials = Credentials {
             vault: DeviceVault::new(path),
             builtin: vec![("oidc.github", "built")],
@@ -216,8 +225,12 @@ mod tests {
             vault: DeviceVault::new(path),
             builtin: Vec::new(),
         };
+        let client = configured(path, None, registration(Some("id"), Some("built"), Some("override")))
+            .ok_or_else(|| io::Error::other("no client"))?;
+        assert!(!client.available(Issuer::Google));
         assert!(store(path, "google", Some("bad\nvalue".into())).is_err());
         store(path, "google", Some("test-value".into()))?;
+        assert!(client.available(Issuer::Google));
         assert!(
             vault
                 .secret("oidc.google")
@@ -225,6 +238,7 @@ mod tests {
         );
         assert!(vault.secret("oidc.github").is_err());
         store(path, "google", None)?;
+        assert!(!client.available(Issuer::Google));
         assert!(vault.secret("oidc.google").is_err());
         Ok(())
     }

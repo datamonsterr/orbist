@@ -31,6 +31,7 @@ pub trait OidcClient {
         None
     }
     fn available(&self, _: Issuer) -> bool {
+        orbist_trace::skip!("Clients without provider configuration support both issuers");
         true
     }
 }

@@ -304,12 +304,13 @@ impl OidcClient for HttpOidc {
         self.provider(issuer).ok().map(|p| p.client.clone())
     }
     fn available(&self, issuer: Issuer) -> bool {
-        orbist_trace::skip!("Pure registration check");
-        self.provider(issuer).is_ok()
+        orbist_trace::skip!("Check the current client secret without recording it");
+        self.provider(issuer).is_ok_and(|p| self.secrets.secret(&p.secret).is_ok())
     }
     fn authenticate(&self, issuer: Issuer, nonce: &[u8; 32]) -> Result<Claims, Reason> {
         orbist_trace::skip!("OAuth exchanges contain authentication codes and tokens");
         let provider = self.provider(issuer)?;
+        let secret = self.secrets.secret(&provider.secret)?;
         let verifier = URL_SAFE_NO_PAD.encode(random::<32>());
         let challenge = URL_SAFE_NO_PAD.encode(digest(verifier.as_bytes()));
         let state = URL_SAFE_NO_PAD.encode(random::<16>());
@@ -331,7 +332,6 @@ impl OidcClient for HttpOidc {
         if callback.state != state {
             return Err(Reason::Denied);
         }
-        let secret = self.secrets.secret(&provider.secret)?;
         let form = format!(
             "grant_type=authorization_code&code={}&redirect_uri={}&client_id={}&client_secret={}&code_verifier={}",
             encode(&callback.code),

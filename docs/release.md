@@ -151,7 +151,7 @@ After healthy restart, compare the previous successful version with the installe
 
 - [x] M1 · Foundation tooling and site build. Ledger, CLI tests, source release, installer scripts, Pages workflow, mobile readiness checks and in-repository Astro/Starlight build.
 - [x] M1 · Automated nightly, stable promotion, release pins and channel feeds.
-- [x] M1 · Deploy the site from `main` and verify live navigation and installer URLs. First nightly [v0.1.0-nightly.20261217.3](https://github.com/orbister/orbist/releases/tag/v0.1.0-nightly.20261217.3) published with verified checksums, signatures and nightly feed.
+- [x] M1 · Deploy the site from `main` and verify live navigation and installer URLs. First nightly [v0.1.0-nightly.20261217.3](https://github.com/orbister/orbist/releases/tag/v0.1.0-nightly.20261217.3) published with verified checksums, signatures and nightly feed, then promoted to stable [v0.1.0](https://github.com/orbister/orbist/releases/tag/v0.1.0) with a signed stable feed.
 - [ ] M2 · Add GPUI desktop and headless crates, signed archives and clean-machine install tests on every target, including checksum failure and WSL.
 - [ ] M3 · Supply native projects, metadata and credentials. Verify TestFlight and Internal, Closed and production releases, then publish and scan QR links.
 - [ ] M4 · Implement the updater and card. Test opt-in, channel switches, tampering, busy crew, interrupted migration, rollback, offline fleet convergence and notification deduplication.

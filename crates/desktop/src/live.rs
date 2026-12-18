@@ -152,7 +152,6 @@ pub struct Home {
     computer: String,
     upgrade: RefCell<Option<CardView>>,
     requests: RefCell<u64>,
-    custodian: RefCell<Custodian>,
     fleet_ui: RefCell<LiveFleetUi>,
     vault_status: RefCell<Option<(&'static str, bool)>>,
 }
@@ -209,7 +208,6 @@ impl Home {
             computer: "This computer".to_owned(),
             upgrade: RefCell::default(),
             requests: RefCell::new(0),
-            custodian: RefCell::new(Custodian::default()),
             fleet_ui: RefCell::default(),
             vault_status: RefCell::default(),
         }))

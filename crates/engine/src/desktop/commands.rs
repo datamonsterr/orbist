@@ -35,7 +35,6 @@ pub fn allow_task_commands(
     Ok(())
 }
 
-/// The job scope every task command is registered under.
 pub const JOB_SCOPE: &str = "commands";
 const JOBS_FILE: &str = "jobs.redb";
 const SETTINGS_FILE: &str = "settings.redb";
@@ -128,11 +127,6 @@ pub fn run_task_command(
     Ok(ran)
 }
 
-/// Starts a granted task command in the background under the load gate and
-/// the pre and post hooks in `<data>/hooks`, one heavy job at a time. A busy
-/// or memory-starved machine holds the command before it starts; a `pre` hook
-/// that exits non-zero vetoes it. Read progress with [`heavy_status`] and end
-/// it with [`stop_heavy_job`].
 pub fn run_heavy_command(
     home: &mut Coordinator,
     data: &Path,
@@ -190,8 +184,6 @@ pub fn run_heavy_command(
     Ok(report)
 }
 
-/// The heavy gate and job state of this computer: whether a new job would be
-/// held and why, the running job and how the last one ended.
 #[must_use]
 pub fn heavy_status() -> serde_json::Value {
     orbist_trace::skip!("Read-only poll of the heavy gate");
@@ -218,8 +210,8 @@ pub fn heavy_status() -> serde_json::Value {
     })
 }
 
-/// Stops the running heavy job's process group.
 pub fn stop_heavy_job() -> Result<(), String> {
+    orbist_trace::skip!("The heavy worker traces stop outcomes");
     if work::stop_heavy() {
         Ok(())
     } else {
@@ -227,8 +219,6 @@ pub fn stop_heavy_job() -> Result<(), String> {
     }
 }
 
-/// Stops the process groups Orbist registered for `scope` that are still the
-/// recorded process. Task commands register under [`JOB_SCOPE`].
 pub fn cleanup_task_jobs(data: &Path, scope: &str) -> Result<orbist_fleet::Cleanup, String> {
     let mut jobs = Store::open(&data.join(JOBS_FILE)).map_err(|error| error.to_string())?;
     let cleanup = orbist_fleet::cleanup_jobs(&mut jobs, &mut work::SystemProcesses, scope)
@@ -238,11 +228,6 @@ pub fn cleanup_task_jobs(data: &Path, scope: &str) -> Result<orbist_fleet::Clean
     Ok(cleanup)
 }
 
-/// Applies one setting to this computer through [`orbist_fleet::apply_setting`]
-/// with the production [`orbist_fleet::FileInstaller`], and returns the
-/// verified receipt. `revision` must rise for a changed value; a repeat of a
-/// recorded revision returns the recorded receipt. This is the entry point the
-/// per-device settings picker calls.
 pub fn apply_device_setting(
     data: &Path,
     name: &str,
@@ -258,17 +243,16 @@ pub fn apply_device_setting(
     };
     match orbist_fleet::apply_setting(&mut journal, &mut installer, &wanted) {
         Ok(receipt) => {
-            orbist_trace::event!("setting.applied", "name": name, "revision": receipt.revision);
+            orbist_trace::event!("setting.applied", "revision": receipt.revision);
             Ok(receipt)
         }
         Err(error) => {
-            orbist_trace::event!("setting.refused", "name": name);
+            orbist_trace::event!("setting.refused");
             Err(error.to_string())
         }
     }
 }
 
-/// The receipts of every setting applied to this computer.
 pub fn applied_device_settings(data: &Path) -> Result<Vec<Applied>, String> {
     orbist_trace::skip!("Read-only listing");
     let journal = Store::open(&data.join(SETTINGS_FILE)).map_err(|error| error.to_string())?;

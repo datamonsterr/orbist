@@ -4160,7 +4160,8 @@ fn remote_wire_cannot_invoke_developer_diagnostics() {
 }
 
 #[test]
-fn settings_reads_require_work_and_frames_cannot_forward_secrets_or_targets() {
+fn settings_reads_require_work_and_frames_cannot_forward_secrets_or_targets()
+-> serde_json::Result<()> {
     use orbist_protocol::control::{SettingKey, SettingValue};
     orbist_trace::skip!("Gate matrix uses synthetic requests");
     let request = LocalRequest::DeviceConfig { device: None };
@@ -4185,6 +4186,9 @@ fn settings_reads_require_work_and_frames_cannot_forward_secrets_or_targets() {
             );
         }
     }
+    let mut wire = serde_json::to_value(&edit)?;
+    wire["body"]["key"] = serde_json::json!("credential");
+    assert!(serde_json::from_value::<LocalRequest>(wire).is_err());
     assert!(serde_json::from_str::<SettingKey>(r#""credential""#).is_err());
     assert!(serde_json::from_str::<SettingValue>(r#""secret-token""#).is_err());
     assert!(
@@ -4193,4 +4197,5 @@ fn settings_reads_require_work_and_frames_cannot_forward_secrets_or_targets() {
         )
         .is_err()
     );
+    Ok(())
 }

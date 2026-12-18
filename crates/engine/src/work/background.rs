@@ -1,6 +1,3 @@
-//! One heavy job at a time, started in the background so the service stays
-//! free to report its state and stop it.
-
 use std::{
     path::PathBuf,
     process::{Child, Command, Stdio},
@@ -17,7 +14,6 @@ use crate::execution::{Hook, Scrubber};
 
 const OUTPUT_LIMIT: usize = 8192;
 
-/// The heavy job that is running now.
 #[derive(Debug, Clone)]
 pub struct Running {
     pub pid: u32,
@@ -25,7 +21,6 @@ pub struct Running {
     pub started: Instant,
 }
 
-/// How the last heavy job ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Finished {
     pub succeeded: bool,
@@ -51,14 +46,12 @@ fn slot() -> MutexGuard<'static, Slot> {
     SLOT.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Whether a heavy job is running.
 #[must_use]
 pub fn heavy_running() -> bool {
     orbist_trace::skip!("Read-only state");
     slot().running.is_some()
 }
 
-/// The gate and job state the Devices page shows.
 #[derive(Debug, Clone)]
 pub struct HeavyState {
     pub load: Load,
@@ -79,8 +72,6 @@ pub fn heavy_state(load: Load, limits: Limits) -> HeavyState {
     }
 }
 
-/// Stops the running heavy job's process group when the process is still the
-/// one Orbist started. Returns whether a stop signal was sent.
 pub fn stop_heavy() -> bool {
     let mut slot = slot();
     let Some((running, identity)) = slot.running.clone() else {
@@ -98,8 +89,6 @@ pub fn stop_heavy() -> bool {
     sent
 }
 
-/// Runs only the `before` hook; the background watcher runs `after` when the
-/// job ends.
 pub struct BeforeOnly<H>(pub H);
 
 impl<H: Hook> Hook for BeforeOnly<H> {
@@ -114,14 +103,11 @@ impl<H: Hook> Hook for BeforeOnly<H> {
     }
 }
 
-/// A started heavy job waiting to be watched.
 pub struct Started {
     child: Child,
     job: Option<Job>,
 }
 
-/// A [`Shell`] that starts the command as its own process group, journals it
-/// and returns at once. Hand [`Started`] to [`watch_heavy`].
 pub struct DetachedShell<'a, J: Durable> {
     pub directory: &'a std::path::Path,
     pub journal: &'a mut J,
@@ -196,9 +182,6 @@ fn tail(text: &str) -> String {
     text[start..].to_owned()
 }
 
-/// Waits for the job on a thread, drops its job record, runs the `post` hook
-/// and records how it ended. `jobs` is the job journal file and `hooks` the
-/// hooks directory.
 pub fn watch_heavy(started: Started, jobs: PathBuf, hooks: PathBuf, command: String) {
     thread::spawn(move || {
         let Started { child, job } = started;

@@ -305,34 +305,24 @@ pub struct PhoneInvite {
 
 pub type DeviceReply = std::sync::mpsc::Receiver<Result<orbist_protocol::LocalReply, String>>;
 
-/// The heavy-job gate of the computer the desktop runs on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HeavyGate {
     pub computer: String,
-    /// Why a new heavy job would be held; `None` when the machine is idle.
     pub busy: Option<String>,
-    /// The measured load, for example `12% CPU, 8192 MiB free`.
     pub load: String,
-    /// The running job: its command and seconds so far.
     pub running: Option<(String, u64)>,
     pub last: Option<String>,
-    /// The outcome of the last Run or Stop, including refusals.
     pub notice: Option<String>,
 }
 
 pub trait DeviceSource {
-    /// The heavy gate for this computer, or `None` where the desktop cannot
-    /// run heavy jobs (a remote view or a preview).
     fn heavy_gate(&self) -> Option<HeavyGate> {
         orbist_trace::skip!("Fixtures and remote views have no local service");
         None
     }
-    /// Starts a heavy job through the service; the outcome shows in
-    /// [`HeavyGate::notice`].
     fn run_heavy(&self, _command: &str) {
         orbist_trace::skip!("Fixtures and remote views have no local service");
     }
-    /// Stops the running heavy job.
     fn stop_heavy(&self) {
         orbist_trace::skip!("Fixtures and remote views have no local service");
     }
@@ -721,7 +711,6 @@ pub trait SecretSource {
     fn check_keyring(&self);
     fn delete_history(&self);
     fn export_history(&self) -> Result<String, String>;
-    /// Stops commands Orbist started that a crash or restart left running.
     fn stop_leftover_jobs(&self) -> Result<String, String>;
     fn check_secret(&self, name: &str) -> Result<(), String>;
     fn pi_key(&self, _provider: &str, _key: String) -> Result<(), String> {

@@ -21,7 +21,6 @@ pub struct ControlOrder {
 }
 
 pub const SETTINGS: &str = "device-settings-v1";
-/// Separate settings receipt IDs from update, restart and sign-in orders.
 pub const CONFIG_BIT: u64 = 1 << 63;
 pub type Values = std::collections::BTreeMap<SettingKey, SettingValue>;
 

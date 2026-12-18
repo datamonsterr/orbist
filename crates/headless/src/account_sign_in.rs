@@ -714,7 +714,6 @@ fn attach(command: &mut Command) -> io::Result<Attached> {
 
 pub(crate) mod forge;
 
-/// Keep the device prompt and native account store on the worker.
 pub(crate) fn worker_login(data: &Path, programs: &Programs) -> io::Result<mpsc::Receiver<bool>> {
     orbist_trace::event!("account.worker_login_started");
     let (done, result) = mpsc::channel();
@@ -726,7 +725,19 @@ pub(crate) fn worker_login(data: &Path, programs: &Programs) -> io::Result<mpsc:
     let mut launch = execution::native_launch(Harness::Codex, &root)
         .ok_or_else(|| io::Error::from(io::ErrorKind::Unsupported))?;
     launch.arguments = CODEX.device.iter().map(|s| (*s).to_owned()).collect();
-    let mut child = launch.command(programs)?.spawn()?;
+    let terminal = fs::OpenOptions::new().write(true).open(if cfg!(windows) {
+        "CONOUT$"
+    } else {
+        "/dev/tty"
+    })?;
+    let mut child = launch
+        .command(programs)?
+        .env("BROWSER", NO_BROWSER)
+        .env("NO_BROWSER", "1")
+        .stdin(Stdio::null())
+        .stdout(terminal.try_clone()?)
+        .stderr(terminal)
+        .spawn()?;
     thread::spawn(move || {
         let ok = child.wait().is_ok_and(|s| s.success());
         orbist_trace::event!("account.worker_login_finished","ok":ok);

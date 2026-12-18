@@ -1247,7 +1247,6 @@ fn heavy(
     divided(rows).into_any_element()
 }
 
-#[allow(clippy::too_many_lines)]
 pub fn view(
     shell: &Shell,
     state: &PageState,
@@ -1258,37 +1257,7 @@ pub fn view(
     let board = shell.sources().devices();
     shell.desktop_request.set(board.requests.first().cloned());
     let mut body = Vec::new();
-    if !board.requests.is_empty() {
-        let rows = board.requests.iter().enumerate().map(|(index, request)| {
-            let title = tr!(
-                "Desktop requesting {role} access",
-                role = format!("{:?}", request.role)
-            );
-            let action = |label: &str, key: &str, allow, cx: &mut Context<Shell>| {
-                outline(
-                    format!("{label} {}", request.fingerprint),
-                    label.to_owned(),
-                    Intent::DecideDesktop(request.clone(), allow),
-                    cx,
-                )
-                .gap(px(8.0))
-                .when(index == 0, |button| button.child(keycap(keycap_for(key))))
-            };
-            row(format!("{title} · {}", request.fingerprint))
-                .child(
-                    div()
-                        .flex_1()
-                        .child(title)
-                        .child(mono(request.fingerprint.clone(), 12.0).text_color(theme::muted())),
-                )
-                .child(action(tr!("Allow"), ALLOW_DESKTOP_KEY, true, cx))
-                .child(
-                    action(tr!("Refuse"), REFUSE_DESKTOP_KEY, false, cx).text_color(theme::lava()),
-                )
-                .into_any_element()
-        });
-        body.push(section(tr!("Desktops asking to connect"), divided(rows)));
-    }
+    add_requests(&board, &mut body, cx);
     body.extend(banners(&board, cx));
     body.push(super::cloud::summary(shell, cx));
     body.push(section(
@@ -1356,6 +1325,53 @@ pub fn view(
         body.push(limits(machine, window, cx));
     }
     body.push(section(tr!("Settings in effect"), in_effect(&board)));
+    add_configurations(&board, &mut body, cx);
+    (
+        Head::new(
+            tr!("Devices"),
+            tr!("Where your first mates live and which devices reach them."),
+        ),
+        body,
+    )
+}
+
+fn add_requests(board: &DeviceBoard, body: &mut Vec<AnyElement>, cx: &mut Context<Shell>) {
+    orbist_trace::skip!("Render desktop access requests");
+    if !board.requests.is_empty() {
+        let rows = board.requests.iter().enumerate().map(|(index, request)| {
+            let title = tr!(
+                "Desktop requesting {role} access",
+                role = format!("{:?}", request.role)
+            );
+            let action = |label: &str, key: &str, allow, cx: &mut Context<Shell>| {
+                outline(
+                    format!("{label} {}", request.fingerprint),
+                    label.to_owned(),
+                    Intent::DecideDesktop(request.clone(), allow),
+                    cx,
+                )
+                .gap(px(8.0))
+                .when(index == 0, |button| button.child(keycap(keycap_for(key))))
+            };
+            row(format!("{title} · {}", request.fingerprint))
+                .child(
+                    div()
+                        .flex_1()
+                        .child(title)
+                        .child(mono(request.fingerprint.clone(), 12.0).text_color(theme::muted())),
+                )
+                .child(action(tr!("Allow"), ALLOW_DESKTOP_KEY, true, cx))
+                .child(
+                    action(tr!("Refuse"), REFUSE_DESKTOP_KEY, false, cx).text_color(theme::lava()),
+                )
+                .into_any_element()
+        });
+        body.push(section(tr!("Desktops asking to connect"), divided(rows)));
+    }
+}
+
+fn add_configurations(board: &DeviceBoard, body: &mut Vec<AnyElement>, cx: &mut Context<Shell>) {
+    orbist_trace::skip!("Render machine revisions and conflict controls");
     for config in &board.configurations {
         let mut rows = vec![
             row(format!("standalone-homes-{}", config.node.0))
@@ -1425,13 +1441,6 @@ pub fn view(
             divided(rows),
         ));
     }
-    (
-        Head::new(
-            tr!("Devices"),
-            tr!("Where your first mates live and which devices reach them."),
-        ),
-        body,
-    )
 }
 
 #[cfg(test)]

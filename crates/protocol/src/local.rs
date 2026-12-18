@@ -593,27 +593,18 @@ pub enum LocalRequest {
     DeviceSignIn {
         device: crate::NodeKey,
     },
-    /// Applies one setting on this computer and returns the verified receipt.
-    /// Local only: the value is written to the device.
     ApplySetting {
         name: String,
         revision: u64,
         value: String,
     },
-    /// Lists the receipts of the settings applied on this computer.
     AppliedSettings,
-    /// Runs a granted task command under the load gate and the hooks.
     RunDeviceHeavy {
         task: String,
         command: String,
     },
-    /// Reads the heavy gate (busy or idle with the measured load), the running
-    /// heavy job and how the last one ended.
     HeavyStatus,
-    /// Stops the running heavy job.
     StopHeavy,
-    /// Stops the registered processes Orbist started for a task and reports
-    /// what ended and what could not be resolved.
     CleanupJobs {
         scope: String,
     },

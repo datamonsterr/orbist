@@ -61,7 +61,6 @@ pub use runner::{
     pause_runner_rule, rule_paused, rule_runs, run_rules,
 };
 
-/// Install a complete revision. Retries verify already-installed entries too.
 pub fn install_revision(
     data: &std::path::Path,
     revision: u64,

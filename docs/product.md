@@ -68,7 +68,7 @@ Use the design boards for layout and interaction while preserving inherited acti
 <a id="i03"></a>
 ### I03 · Accounts, routing and usage
 
-For another computer, choose “Sign in on <device>” in Intelligence. The worker starts native Codex device authorization. Complete the prompt there. Only progress travels back. Keep credentials, codes and login files on the target.
+For another computer, choose “Sign in on <device>” in Intelligence. The worker starts native Codex device authorization. Complete the prompt in the worker’s terminal. If no terminal is available, sign-in fails without writing the code to service logs. Only progress travels back. Keep credentials, codes and login files on the target.
 
 In Intelligence → Accounts, Claude, Codex and Antigravity start the provider CLI on the host. Codex uses device authorization. Orbist alone opens the verification link on request. A linked desktop watches its own session for a URL, optional user code and completion, and can cancel. Never relay a pasted authorization code, CLI output or tokens. Attach directly to a running local coordinator when its identity matches the saved link. On the host, Antigravity uses `agy login --no-browser` and Pi accepts vault keys for OpenRouter, Grok and Kimi Code. Grok remains a Pi provider. Keep key entry, authorization-code submission and endpoint review local per [ADR 0013](adr/0013-credential-custody.md).
 
@@ -215,7 +215,6 @@ Start the desktop or a headless node with `--debug` to record a private local ti
 ### N01 · Native, quiet desktop
 
 With two or more enrolled computers, the Settings title bar offers Device on Intelligence (including presets and caps), Integrations, Secrets (vault references only), Projects (machine overrides), Observe and Panels. The column starts with “Editing <device>”. Keep the selection across tabs. Hide the picker for Appearance, Keyboard, Devices, recovery and other global pages.
-
 
 Validate new project folders on the computer that owns the workspace. Keep both fields and show the reason inline if registration fails.
 

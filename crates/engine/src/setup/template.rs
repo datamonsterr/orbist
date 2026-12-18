@@ -116,7 +116,6 @@ pub fn resolve_template(
     }
 }
 
-/// Resolve only the scalar settings shared by the device API and desktop.
 #[must_use]
 pub fn device_layers(
     config: &orbist_protocol::control::DeviceSettings,

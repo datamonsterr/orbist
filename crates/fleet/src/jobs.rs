@@ -16,15 +16,9 @@ pub struct Job {
     pub scope: String,
 }
 
-/// The process table cleanup consults. The engine provides the production
-/// implementation; tests supply a fake table.
 pub trait Processes {
-    /// The start time and command of the live process `pid`, or `None` when it
-    /// is gone.
     fn identity(&self, pid: u32) -> Option<Identity>;
 
-    /// Stops the process group Orbist started with leader `pid`. Returns
-    /// `false` when it could not be stopped.
     fn terminate(&mut self, pid: u32) -> bool;
 }
 
@@ -42,12 +36,10 @@ fn key(job: &Job) -> String {
     format!("{}{}", prefix(&job.scope), job.pid)
 }
 
-/// Records a process Orbist started so a later cleanup can find it.
 pub fn register_job(journal: &mut impl Durable, job: &Job) -> Result<(), ReplicaError> {
     journal.record(&[put(Scope::Engine, &key(job), job, 0)?])
 }
 
-/// Drops the record of a job that finished normally.
 pub fn forget_job(journal: &mut impl Durable, job: &Job) -> Result<(), ReplicaError> {
     orbist_trace::skip!("Bookkeeping; the caller records the command outcome");
     journal.record(&[Change::Delete {
@@ -56,9 +48,6 @@ pub fn forget_job(journal: &mut impl Durable, job: &Job) -> Result<(), ReplicaEr
     }])
 }
 
-/// Terminates the registered jobs of `scope` that are still the process Orbist
-/// started. A pid whose identity changed (reused by another program) is never
-/// signalled and is reported in `unresolved` with its record kept.
 pub fn cleanup_jobs(
     journal: &mut impl Durable,
     processes: &mut impl Processes,

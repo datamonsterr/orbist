@@ -4,8 +4,8 @@ use super::{
 };
 use crate::{pages::SettingsTab, theme};
 use gpui::{
-    AnyElement, Context, IntoElement, ParentElement, Role, StatefulInteractiveElement, Styled, div,
-    px,
+    AnyElement, AppContext, Context, IntoElement, ParentElement, Role, StatefulInteractiveElement,
+    Styled, div, px,
 };
 use orbist_protocol::{
     LocalReply, LocalRequest, NodeKey,
@@ -107,7 +107,7 @@ impl Shell {
         self.scope.generation += 1;
         let generation = self.scope.generation;
         let Some(reply) = self.sources().device_request(request) else {
-            self.scope.error = Some(tr!("unsupported").into());
+            self.scope.error = Some("unsupported".into());
             self.scope.config = None;
             return;
         };
@@ -117,10 +117,10 @@ impl Shell {
                 Ok(Ok(LocalReply::Output(view))) => {
                     serde_json::from_value::<DeviceSettings>(view["revision"].clone())
                         .map(|config| (config, view))
-                        .map_err(|_| tr!("unsupported").to_owned())
+                        .map_err(|_| "unsupported".to_owned())
                 }
                 Ok(Err(reason)) => Err(reason),
-                _ => Err(tr!("Device unavailable").into()),
+                _ => Err("Device unavailable".into()),
             }
         });
         cx.spawn(async move |shell, cx| {

@@ -1167,7 +1167,7 @@ impl Home {
         match self.link.request(allow) {
             Ok(LocalReply::Done) => {}
             Ok(LocalReply::Refused { reason }) | Err(reason) => return reason,
-            Ok(_) => return "The heavy job could not be allowed".to_owned(),
+            Ok(_) => return tr!("The heavy job could not be allowed").to_owned(),
         }
         let run = LocalRequest::RunDeviceHeavy {
             task,
@@ -1176,18 +1176,18 @@ impl Home {
         match self.link.request(run) {
             Ok(LocalReply::Output(report)) => {
                 if let Some(failure) = report["hook_failure"].as_str() {
-                    format!("A pre hook held the job: {failure}")
+                    tr!("A pre hook held the job: {failure}", failure = failure)
                 } else if report["succeeded"] == true {
-                    "Started".to_owned()
+                    tr!("Started").to_owned()
                 } else {
                     report["output"]
                         .as_str()
-                        .unwrap_or("Not started")
+                        .unwrap_or(tr!("Not started"))
                         .to_owned()
                 }
             }
             Ok(LocalReply::Refused { reason }) | Err(reason) => reason,
-            Ok(_) => "The heavy job did not start".to_owned(),
+            Ok(_) => tr!("The heavy job did not start").to_owned(),
         }
     }
 }
@@ -1290,17 +1290,18 @@ impl DeviceSource for Home {
         let LocalReply::Output(status) = self.link.request(LocalRequest::HeavyStatus).ok()? else {
             return None;
         };
-        let load = format!(
-            "{}% CPU, {} MiB free",
-            status["cpu_percent"], status["free_mib"]
+        let load = tr!(
+            "{cpu}% CPU, {free} MiB free",
+            cpu = status["cpu_percent"],
+            free = status["free_mib"]
         );
         let last = status["last"].as_object().map(|last| {
             let how = if last["stopped"] == true {
-                "Stopped"
+                tr!("Stopped")
             } else if last["succeeded"] == true {
-                "Finished"
+                tr!("Finished")
             } else {
-                "Failed"
+                tr!("Failed")
             };
             let output = last["output"].as_str().unwrap_or_default().trim();
             let failure = last["hook_failure"].as_str().unwrap_or_default().trim();
@@ -1323,7 +1324,7 @@ impl DeviceSource for Home {
     fn run_heavy(&self, command: &str) {
         orbist_trace::skip!("The service records the heavy request");
         let outcome = if self.link.mirror().remote {
-            "Use the host computer".to_owned()
+            tr!("Use the host computer").to_owned()
         } else {
             self.heavy_outcome(command)
         };
@@ -1332,9 +1333,9 @@ impl DeviceSource for Home {
     fn stop_heavy(&self) {
         orbist_trace::skip!("The service records the heavy stop");
         let outcome = match self.link.request(LocalRequest::StopHeavy) {
-            Ok(LocalReply::Done) => "Stopping".to_owned(),
+            Ok(LocalReply::Done) => tr!("Stopping").to_owned(),
             Ok(LocalReply::Refused { reason }) | Err(reason) => reason,
-            Ok(_) => "The heavy job did not stop".to_owned(),
+            Ok(_) => tr!("The heavy job did not stop").to_owned(),
         };
         HEAVY_NOTICE.with(|notice| *notice.borrow_mut() = Some(outcome));
     }
@@ -2950,20 +2951,20 @@ impl SecretSource for Home {
     fn stop_leftover_jobs(&self) -> Result<String, String> {
         orbist_trace::skip!("The service records the cleanup");
         if self.link.mirror().remote {
-            return Err("Use the host computer".into());
+            return Err(tr!("Use the host computer").into());
         }
         let scope = desktop::JOB_SCOPE.to_owned();
         match self.link.request(LocalRequest::CleanupJobs { scope })? {
             LocalReply::Output(report) => {
                 let count = |key: &str| report[key].as_array().map_or(0, Vec::len);
-                Ok(format!(
-                    "{} stopped, {} could not be resolved",
-                    count("terminated"),
-                    count("unresolved")
+                Ok(tr!(
+                    "{stopped} stopped, {unresolved} could not be resolved",
+                    stopped = count("terminated"),
+                    unresolved = count("unresolved")
                 ))
             }
             LocalReply::Refused { reason } => Err(reason),
-            _ => Err("Cleanup failed".into()),
+            _ => Err(tr!("Cleanup failed").into()),
         }
     }
     fn check_secret(&self, name: &str) -> Result<(), String> {

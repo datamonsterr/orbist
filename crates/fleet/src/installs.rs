@@ -11,16 +11,9 @@ use crate::{
     durable::{find, put},
 };
 
-/// Reads and writes one device's installed setting values.
-///
-/// [`FileInstaller`] is the production implementation. Tests and the
-/// simulation substitute an in-memory table.
 pub trait Installer {
-    /// The value currently installed under `name`, if any.
     fn installed(&self, name: &str) -> Option<String>;
 
-    /// Installs `value` under `name`. A failed write is reported by the
-    /// caller reading the value back, so this does not return an error.
     fn install(&mut self, name: &str, value: &str);
 }
 
@@ -43,14 +36,6 @@ fn key(name: &str) -> String {
     format!("applied/{name}")
 }
 
-/// Applies one setting to a device and records the verified receipt.
-///
-/// This is the single entry point for every caller, including the
-/// per-device settings picker. A `wanted` revision no newer than the recorded
-/// receipt returns the recorded receipt without touching the installer. The
-/// value is installed only when the read-back differs, and the receipt is
-/// journaled only after the read-back matches `wanted.value`, otherwise
-/// [`ApplyError::Unverified`]. Applying the same revision twice installs once.
 pub fn apply_setting(
     journal: &mut impl Durable,
     installer: &mut impl Installer,
@@ -73,7 +58,6 @@ pub fn apply_setting(
     Ok(wanted.clone())
 }
 
-/// Every receipt this journal holds, one per setting name.
 pub fn applied_settings(journal: &impl Durable) -> Result<Vec<Applied>, ReplicaError> {
     journal
         .records(Scope::Engine)?
@@ -83,12 +67,6 @@ pub fn applied_settings(journal: &impl Durable) -> Result<Vec<Applied>, ReplicaE
         .collect()
 }
 
-/// Production [`Installer`]: one file per setting under a private directory.
-///
-/// Names may hold ASCII letters, digits, `-`, `_` and interior dots. Any other
-/// name (path separators, a leading dot, empty) is never read or written, so a
-/// setting name cannot escape the directory. Writes go through a temporary file
-/// and a rename, so a crash leaves the old value or the new one.
 #[derive(Debug, Clone)]
 pub struct FileInstaller {
     root: PathBuf,
@@ -101,7 +79,6 @@ impl FileInstaller {
         Self { root: root.into() }
     }
 
-    /// The directory holding the installed values.
     #[must_use]
     pub fn root(&self) -> &Path {
         orbist_trace::skip!("Accessor");

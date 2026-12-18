@@ -509,6 +509,7 @@ fn bounded_task_commands_stop_on_runaway_limit_and_withdrawal() {
 
 #[test]
 fn heavy_commands_settings_and_job_cleanup_use_production_services() {
+    orbist_trace::skip!("Exercise the service in a temporary folder");
     let dir = scratch("heavy-wiring");
     let bin = agent(&dir, FINISHES);
     let state = dir.join("home");
@@ -532,6 +533,14 @@ fn heavy_commands_settings_and_job_cleanup_use_production_services() {
         client.call(&LocalRequest::AllowCommands {
             task: task.clone(),
             limit: 2,
+        }),
+        LocalReply::Done
+    );
+    assert_eq!(
+        client.call(&LocalRequest::SetHeavyConfig {
+            allowlist: vec!["echo heavy".into()],
+            pre_hook: None,
+            post_hook: None,
         }),
         LocalReply::Done
     );
@@ -586,6 +595,12 @@ fn heavy_commands_settings_and_job_cleanup_use_production_services() {
         LocalReply::Refused { .. }
     ));
 
+    verify_installation(&mut client, &state);
+    drop((client, home));
+}
+
+fn verify_installation(client: &mut Client, state: &std::path::Path) {
+    orbist_trace::skip!("Check installation receipts and scoped cleanup");
     let LocalReply::Output(receipt) = client.call(&LocalRequest::ApplySetting {
         name: "theme".into(),
         revision: 1,
@@ -616,7 +631,6 @@ fn heavy_commands_settings_and_job_cleanup_use_production_services() {
     };
     assert_eq!(cleanup["terminated"], serde_json::json!([]), "{cleanup}");
     assert_eq!(cleanup["unresolved"], serde_json::json!([]), "{cleanup}");
-    drop((client, home));
 }
 
 #[test]

@@ -155,7 +155,7 @@ fn edits() -> [(Field, &'static str, &'static str); 11] {
         (
             Field::Cap,
             tr!("Concurrency cap"),
-            tr!("Maximum simultaneous runs"),
+            tr!("Maximum simultaneous runs or off"),
         ),
         (Field::Cooldown, tr!("Cooldown"), tr!("on or off")),
     ]

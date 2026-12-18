@@ -59,7 +59,7 @@ fn device_health_links_back_to_setup_and_work(cx: &mut TestAppContext) {
         ],
     );
     click(cx, "Open work: Moonrise / Star chart");
-    assert_seen(cx, &["Choose folder"]);
+    assert_seen(cx, &["Save project defaults"]);
     assert!(!seen(cx, "Open session"));
 }
 

@@ -414,7 +414,15 @@ fn allowed(role: Role, request: &LocalRequest) -> bool {
     orbist_trace::skip!("Pure permission check; the remote session records refusals");
     match request {
         request if local_fleet_request(request) => false,
-        LocalRequest::SetNetworkMode(_)
+        LocalRequest::StartHomeMove { .. }
+        | LocalRequest::CancelHomeMove { .. }
+        | LocalRequest::RetryHomeMove { .. }
+        | LocalRequest::ManualTakeover { .. }
+        | LocalRequest::PlannedTakeover { .. }
+        | LocalRequest::AppointStandby { .. }
+        | LocalRequest::AppointWitness { .. }
+        | LocalRequest::SetPhoneApprover { .. }
+        | LocalRequest::SetNetworkMode(_)
         | LocalRequest::RequestKitExport(_)
         | LocalRequest::ExportAccountKit(_)
         | LocalRequest::RetireAccountKit(_)
@@ -473,6 +481,7 @@ fn allowed_workspace_request(role: Role, request: &LocalRequest) -> bool {
         | LocalRequest::SetRunLimits { .. }
         | LocalRequest::ContextUsage
         | LocalRequest::SetRoutingMode { .. }
+        | LocalRequest::ChangeAccount { .. }
         | LocalRequest::SetProviderMode { .. }
         | LocalRequest::DecideRoute { .. }
         | LocalRequest::RefreshQuota
@@ -776,11 +785,8 @@ impl Desktops {
     }
 
     pub(crate) fn forget(&self, home: &mut Coordinator, fingerprint: &str) -> Result<(), String> {
-        let change = Change::Delete {
-            scope: Scope::Engine,
-            key: format!("{DESKTOPS}{fingerprint}"),
-        };
-        phone::commit(home, &[change, remove_request(fingerprint)])?;
+        orbist_trace::skip!("forget_saved records the durable revocation");
+        forget_saved(home, fingerprint)?;
         self.roles
             .write()
             .unwrap_or_else(PoisonError::into_inner)
@@ -798,6 +804,16 @@ pub(crate) fn can_steer(home: &Coordinator, caller: &Caller) -> bool {
         || saved(home).into_iter().any(|(pin, role)| {
             role.access() == Access::Work && Caller::remote(&pin, role) == *caller
         })
+}
+
+pub(crate) fn forget_saved(home: &mut Coordinator, fingerprint: &str) -> Result<(), String> {
+    let change = Change::Delete {
+        scope: Scope::Engine,
+        key: format!("{DESKTOPS}{fingerprint}"),
+    };
+    phone::commit(home, &[change, remove_request(fingerprint)])?;
+    orbist_trace::event!("desktop.grant_revoked");
+    Ok(())
 }
 
 fn saved(home: &Coordinator) -> Vec<(String, Role)> {
@@ -2035,11 +2051,12 @@ pub(crate) async fn proxy(directory: &Path) -> io::Result<()> {
     let remote = Arc::new(RemoteClient::open(directory, RaceConfig::default()).await?);
     let health = remote.health();
     let first = remote.ask(LocalRequest::View).await;
-    let LocalReply::View(view) = first.map_err(|error| {
+    let view = match first.map_err(|error| {
         io::Error::other(format!("the home did not accept this computer: {error}"))
-    })?
-    else {
-        return Err(io::Error::other("the home sent no view"));
+    })? {
+        LocalReply::View(view) => view,
+        LocalReply::Refused { reason } => return Err(io::Error::other(reason)),
+        _ => return Err(io::Error::other("the home sent no view")),
     };
     let (views, latest) = watch::channel(*view);
     let mut calls = local::listen(directory, latest)?.1;
@@ -3917,6 +3934,13 @@ fn remote_roles_cannot_refresh_quota_or_access_local_routing() {
         LocalRequest::SetRoutingMode {
             mode: "Active".into(),
         },
+        LocalRequest::ForgetDesktop {
+            fingerprint: "desk".into(),
+        },
+        LocalRequest::ChangeAccount {
+            identity: "account".into(),
+            change: orbist_protocol::AccountAction::Pause,
+        },
         LocalRequest::SetProviderMode {
             provider: "Claude".into(),
             one_active: true,
@@ -3953,6 +3977,47 @@ fn remote_roles_cannot_refresh_quota_or_access_local_routing() {
         ] {
             assert!(!allowed(role, &request), "{role:?} {request:?}");
             assert!(!allowed(role, &request.clone().keyed("nested".into())));
+        }
+    }
+}
+
+#[test]
+fn remote_roles_cannot_move_home_take_over_or_appoint_voters() {
+    let requests = [
+        LocalRequest::StartHomeMove {
+            target: "standby".into(),
+        },
+        LocalRequest::CancelHomeMove {
+            id: "move-1".into(),
+        },
+        LocalRequest::RetryHomeMove {
+            id: "move-1".into(),
+        },
+        LocalRequest::ManualTakeover { confirmed: true },
+        LocalRequest::PlannedTakeover {
+            target: "standby".into(),
+        },
+        LocalRequest::AppointStandby {
+            node: "standby".into(),
+        },
+        LocalRequest::AppointWitness {
+            node: "witness".into(),
+        },
+        LocalRequest::SetPhoneApprover {
+            pin: "mobile".into(),
+            enabled: true,
+        },
+    ];
+    for role in [
+        Role::Worker,
+        Role::Standby,
+        Role::Phone,
+        Role::Witness,
+        Role::Coordinator,
+    ] {
+        for request in &requests {
+            assert!(!allowed(role, request));
+            assert!(!allowed(role, &request.clone().keyed("wire".into())));
         }
     }
 }

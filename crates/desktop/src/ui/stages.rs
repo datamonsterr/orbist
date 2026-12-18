@@ -286,13 +286,16 @@ fn tag_row(shell: &Shell, members: &[Crewmate], cx: &mut Context<Shell>) -> AnyE
 }
 
 fn view_tabs(shell: &Shell, members: &[Crewmate], cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Render board counts from the active snapshot");
     let backlog = members
         .iter()
         .filter(|crew| shell.workspace.backlogged(&crew.key))
         .count();
     let done = members
         .iter()
-        .filter(|crew| crew.state == CrewState::Landed)
+        .filter(|crew| {
+            crew.state == CrewState::Landed && shell.workspace.recent_completion(&crew.key)
+        })
         .count();
     let views = [
         (tr!("Board"), Some(members.len())),
@@ -466,7 +469,9 @@ fn board_columns(shell: &Shell, members: &[Crewmate], cx: &mut Context<Shell>) -
             tr!("Done"),
             tr!("Done · 7d"),
             CrewState::Landed,
-            inside(CrewState::Landed).collect(),
+            inside(CrewState::Landed)
+                .filter(|crew| shell.workspace.recent_completion(&crew.key))
+                .collect(),
             cx,
         )],
         3 => tags_of(shell, members)
@@ -1576,6 +1581,7 @@ fn spot(index: usize, total: usize) -> (f32, f32) {
 }
 
 fn graph(purpose: &str, members: &[Crewmate]) -> AnyElement {
+    orbist_trace::skip!("Draw only real project membership edges");
     let total = members.len();
     let spots: Vec<_> = (0..total).map(|index| spot(index, total)).collect();
     let lines = spots.clone();
@@ -1584,11 +1590,8 @@ fn graph(purpose: &str, members: &[Crewmate]) -> AnyElement {
         move |bounds, (), window, _| {
             let dim = Brush::solid(bounds.origin, 1.0, theme::hairline_strong());
             let lit = Brush::solid(bounds.origin, 1.2, theme::accent().opacity(0.7));
-            for (index, spot) in lines.iter().enumerate() {
+            for spot in &lines {
                 lit.polyline(&[(300.0, 210.0), *spot], false, window);
-                if let Some(next) = lines.get((index + 1) % lines.len()) {
-                    dim.polyline(&[*spot, *next], false, window);
-                }
                 dim.circle(*spot, 4.0, window);
             }
             Brush::solid(bounds.origin, 1.0, theme::accent()).disc((300.0, 210.0), 7.0, window);

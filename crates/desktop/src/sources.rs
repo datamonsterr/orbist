@@ -137,6 +137,7 @@ pub trait ProjectSource {
     fn set_autonomy(&self, project: usize, autonomy: usize);
     fn change_project(&self, project: usize, change: &ProjectChange);
     fn projects_home(&self) -> String;
+    fn set_projects_home(&self, path: &str) -> Result<(), String>;
     fn task_key(&self) -> String;
     fn set_task_key(&self, key: &str);
 
@@ -233,21 +234,28 @@ pub struct Mate {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DeviceAction {
+    PhoneAuthority(bool),
     Update,
     Restart,
     Rename(String),
     ChangeAddress(String),
+    MoveHome,
+    AppointStandby,
+    AppointWitness,
     Remove,
 }
 
 #[derive(Clone, Debug)]
 pub struct Standby {
+    pub handoff: Option<String>,
+    pub can_take_over: bool,
     pub active: String,
     pub checkpoint: String,
     pub gap: Option<String>,
     pub witness: Option<String>,
     pub election: Option<String>,
     pub remedy: Option<String>,
+    pub successor: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -277,6 +285,7 @@ pub struct DeviceBoard {
     pub enrollment: Option<Enrollment>,
     pub moving: Option<(String, u8)>,
     pub refusals: Vec<(String, String)>,
+    pub home_move: Option<orbist_protocol::fleet::HomeMoveView>,
     pub mates: Vec<Mate>,
     pub update: Option<(String, String)>,
     pub connections: Vec<(String, String)>,
@@ -396,6 +405,15 @@ pub trait DeviceSource {
         Err("Live home import unavailable in fixture mode".to_owned())
     }
     fn retry_move(&self);
+    fn cancel_home_move(&self, _id: &str) {
+        orbist_trace::skip!("Default action for sources without live fleet controls");
+    }
+    fn take_over(&self, _confirmed: bool) {
+        orbist_trace::skip!("Default action for sources without live fleet controls");
+    }
+    fn planned_takeover(&self, _target: &str) {
+        orbist_trace::skip!("Default action for sources without live fleet controls");
+    }
     fn device_action(&self, name: &str, action: DeviceAction);
     fn end_connection(&self, address: &str);
     fn decide_desktop(&self, request: &orbist_protocol::DesktopRequest, allow: bool);

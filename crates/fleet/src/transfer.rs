@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{Coordinator, ReplicaError, durable::put};
 
-const PREFIX: &str = "task-handoff/";
+pub(crate) const PREFIX: &str = "task-handoff/";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Stage {

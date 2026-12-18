@@ -31,6 +31,17 @@ import XCTest
         XCTAssertTrue(session.homeSupportsKeyedAsks, "The welcome lists orbist-keyed-asks-v1")
         XCTAssertFalse((session.orbistPairingId ?? "").isEmpty, "The welcome names this grant")
 
+        let automation = try await session.request(.automations, as: PhoneJSON.self)
+        XCTAssertEqual(automation["rules"], .array([]))
+        let integrations = try await session.request(.integrations, as: PhoneJSON.self)
+        XCTAssertEqual(integrations["integrations"], .array([]))
+        for _ in 1...2 {
+            let reply = try await session.request(.automationPauseAll, args: [["key": "swift-pause-1"]], as: PhoneJSON.self)
+            XCTAssertTrue(reply["ok"].flag)
+        }
+        let paused = try await session.request(.automations, as: PhoneJSON.self)
+        XCTAssertTrue(paused["paused"].flag)
+
         let empty = try await session.request(.board, as: PhoneBoard.self)
         let moonrise = try XCTUnwrap(empty.projects.first { $0.name == "Moonrise" }?.id, "Moonrise is listed")
         let harbor = try XCTUnwrap(empty.projects.first { $0.name == "Harbor" }?.id, "Harbor is listed")

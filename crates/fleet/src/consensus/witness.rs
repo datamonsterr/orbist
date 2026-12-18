@@ -1,5 +1,6 @@
-use super::{Node, Topology};
+use super::{Ballot, Node, Topology, VoteReply};
 use crate::{Follower, ReplicaError, Reply, Request, durable::put};
+use orbist_cloud::{BallotRequest, Witness as CloudWitnessBackend};
 use orbist_domain::recovery::PromotionBlock;
 use orbist_store::{Scope, Store};
 use serde::{Deserialize, Serialize};
@@ -125,5 +126,130 @@ impl Follower for Channel<'_> {
             *node = next;
         }
         Some(result)
+    }
+}
+
+pub struct RemoteWitness {
+    workspace: String,
+    witness_id: String,
+    topology: Topology,
+    key: Vec<u8>,
+    client: std::sync::Arc<dyn CloudWitnessBackend + Send + Sync>,
+}
+
+impl RemoteWitness {
+    #[must_use]
+    pub fn new(
+        workspace: impl Into<String>,
+        witness_id: impl Into<String>,
+        topology: &Topology,
+        client: std::sync::Arc<dyn CloudWitnessBackend + Send + Sync>,
+    ) -> Self {
+        orbist_trace::skip!("Bind provider to the configured workspace and topology");
+        Self {
+            workspace: workspace.into(),
+            witness_id: witness_id.into(),
+            topology: topology.clone(),
+            key: Vec::new(),
+            client,
+        }
+    }
+
+    #[must_use]
+    pub fn with_key(mut self, key: impl Into<Vec<u8>>) -> Self {
+        orbist_trace::skip!("Secret witness key material");
+        self.key = key.into();
+        self
+    }
+}
+
+impl Follower for RemoteWitness {
+    fn id(&self) -> &str {
+        orbist_trace::skip!("Read-only configured witness identity");
+        &self.witness_id
+    }
+    fn call(&self, request: Request) -> Option<Reply> {
+        orbist_trace::skip!("Provider records each independent vote without logging key material");
+        let (topology, candidate, generation, watermark, mark) = match request {
+            Request::Vote(req) => (
+                req.topology?,
+                req.candidate,
+                req.generation,
+                req.position.1,
+                false,
+            ),
+            Request::Watermark(req) => (
+                req.topology,
+                req.leader,
+                req.generation,
+                req.committed.1,
+                true,
+            ),
+            Request::Status => (
+                self.topology.clone(),
+                self.topology.data_voters.first()?.clone(),
+                0,
+                0,
+                false,
+            ),
+            _ => return None,
+        };
+        if self.key.is_empty()
+            || topology != self.topology
+            || topology.witness.as_ref() != Some(&self.witness_id)
+            || !topology.holds_data(&candidate)
+        {
+            return None;
+        }
+        let mut voters = topology.data_voters;
+        voters.push(self.witness_id.clone());
+        let req = BallotRequest {
+            workspace: self.workspace.clone(),
+            topology: voters,
+            candidate,
+            generation,
+            watermark,
+        };
+        let signed = req.into_signed(Some(&self.key)).ok()?;
+        let vote = self
+            .client
+            .vote(&signed)
+            .ok()?
+            .decode(Some(&self.key))
+            .ok()?;
+        if vote.workspace != self.workspace
+            || vote.topology != req.topology
+            || vote.witness != self.witness_id
+            || vote.generation != generation
+        {
+            return None;
+        }
+        if generation == 0 {
+            return Some(Reply::Status {
+                generation: vote.promised,
+            });
+        }
+        if vote.granted
+            && (vote.candidate.as_ref() != Some(&req.candidate)
+                || vote.promised != generation
+                || vote.watermark != watermark)
+        {
+            return None;
+        }
+        if mark {
+            return vote.granted.then_some(Reply::Witnessed);
+        }
+        let ballot = if vote.granted {
+            Ballot::Granted
+        } else if vote.watermark > watermark {
+            Ballot::Behind
+        } else {
+            Ballot::Refused
+        };
+        Some(Reply::Vote(VoteReply {
+            node: self.witness_id.clone(),
+            generation,
+            ballot,
+        }))
     }
 }

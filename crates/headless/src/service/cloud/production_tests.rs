@@ -340,6 +340,74 @@ fn offer(
 }
 
 #[test]
+fn phone_management_requires_opt_in_and_replays_one_revoke() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut runtime = Runtime::open(folder.path()).unwrap();
+    let device = Id::new(7).unwrap();
+    let (challenge, recipient, _) = offer(&mut runtime, device, "phone-1", "reader");
+    let (mut home, mut service) = open_with(folder.path(), runtime);
+    let mut phone = crate::phone::Phone {
+        pin: "pin".into(),
+        grant: "grant".into(),
+        name: "manager".into(),
+        system: orbist_protocol::PhoneSystem::Android,
+        node: None,
+        push: None,
+        approve_identity: false,
+    };
+    let approval = [
+        json!({"key":"approve-once","challenge":challenge.get().to_string(),"device":"7","revision":current(&service).revision}),
+    ];
+    assert!(
+        service
+            .phone_devices(&mut home, &phone, "inf:devices:approve", &approval)
+            .is_err()
+    );
+    phone.approve_identity = true;
+    service
+        .phone_devices(&mut home, &phone, "inf:devices:approve", &approval)
+        .unwrap();
+    assert!(
+        service
+            .cloud
+            .sync
+            .as_ref()
+            .unwrap()
+            .1
+            .lease(recipient, 1)
+            .is_ok()
+    );
+    let revoke = [json!({"key":"lost-once","device":"7","revision":current(&service).revision})];
+    let receipt = service
+        .phone_devices(&mut home, &phone, "inf:devices:revoke", &revoke)
+        .unwrap();
+    let epoch = service.cloud.sync.as_ref().unwrap().1.epoch();
+    assert_eq!(
+        service
+            .phone_devices(&mut home, &phone, "inf:devices:revoke", &revoke)
+            .unwrap(),
+        receipt
+    );
+    assert_eq!(service.cloud.sync.as_ref().unwrap().1.epoch(), epoch);
+    assert!(
+        service
+            .cloud
+            .sync
+            .as_ref()
+            .unwrap()
+            .1
+            .lease(recipient, 1)
+            .is_err()
+    );
+    assert!(
+        service
+            .phone_devices(&mut home, &phone, "inf:devices:approve", &approval)
+            .is_ok()
+    );
+    assert!(!service.cloud.phones.contains_key(&device));
+}
+
+#[test]
 fn stock_service_approves_wraps_keys_and_revokes_devices() {
     let folder = tempfile::tempdir().unwrap();
     let mut runtime = Runtime::open(folder.path()).unwrap();
@@ -354,6 +422,12 @@ fn stock_service_approves_wraps_keys_and_revokes_devices() {
         ))
         .keyed(key.into())
     };
+    assert!(
+        current(&service)
+            .challenges
+            .iter()
+            .any(|c| c.id == challenge && c.target == "phone-1")
+    );
     let wrong = approve(&service, Id::new(9).unwrap(), challenge, "wrong");
     assert!(matches!(
         call(&mut home, &mut service, wrong),
@@ -373,6 +447,13 @@ fn stock_service_approves_wraps_keys_and_revokes_devices() {
     assert_eq!(call(&mut home, &mut service, grant), Reply::Done);
     let keys = &service.cloud.sync.as_ref().unwrap().1;
     assert!(keys.lease(recipient, 1).is_ok());
+    assert!(
+        !current(&service)
+            .challenges
+            .iter()
+            .any(|c| c.id == challenge)
+    );
+    assert!(current(&service).devices.iter().any(|d| d.id == phone));
     let again = approve(&service, phone, challenge, "approve-again");
     assert!(matches!(
         call(&mut home, &mut service, again),
@@ -399,6 +480,16 @@ fn stock_service_approves_wraps_keys_and_revokes_devices() {
     let pin = service.cloud.sync.as_ref().unwrap().1.pin();
     let reloaded = cloud::Custody::from_vault(pin, &saved).unwrap();
     assert!(reloaded.lease(recipient, 1).is_ok());
+    verify_revocation(&folder, home, service, phone, recipient);
+}
+
+fn verify_revocation(
+    folder: &tempfile::TempDir,
+    mut home: orbist_fleet::Coordinator,
+    mut service: crate::service::Service,
+    phone: Id,
+    recipient: cloud::Recipient,
+) {
     service
         .cloud
         .phones
@@ -418,6 +509,7 @@ fn stock_service_approves_wraps_keys_and_revokes_devices() {
         LocalRequest::RevokeDevice(Change::new(&current(&service), phone)).keyed("revoke".into());
     assert_eq!(call(&mut home, &mut service, revoke), Reply::Done);
     let keys = &service.cloud.sync.as_ref().unwrap().1;
+    assert!(!current(&service).devices.iter().any(|d| d.id == phone));
     assert!(keys.epoch() > before);
     assert!(keys.lease(recipient, 1).is_err());
     assert!(!service.cloud.phones.contains_key(&phone));
@@ -428,7 +520,29 @@ fn stock_service_approves_wraps_keys_and_revokes_devices() {
         Reply::Refused { .. }
     ));
     drop((home, service));
-    let reopened = Runtime::open(folder.path()).unwrap();
+    let mut reopened = Runtime::open(folder.path()).unwrap();
+    assert!(
+        reopened
+            .offer_device(
+                Id::new(10).unwrap(),
+                &serde_json::to_string(&recipient).unwrap(),
+                "reader",
+                "renamed",
+                u64::MAX
+            )
+            .is_err()
+    );
+    assert!(
+        reopened
+            .offer_device(
+                phone,
+                &serde_json::to_string(&PrivateKey::generate().public()).unwrap(),
+                "reader",
+                "replacement",
+                u64::MAX
+            )
+            .is_err()
+    );
     assert!(!reopened.phones.contains_key(&phone));
     assert!(reopened.phones.contains_key(&Id::new(8).unwrap()));
     assert!(

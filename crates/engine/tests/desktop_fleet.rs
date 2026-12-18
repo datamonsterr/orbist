@@ -1328,3 +1328,31 @@ async fn place_attributes_specific_worker_constraint_instead_of_vague_message() 
     assert_eq!(desktop::fleet::constraint(&detail), Some("Locality"));
     Ok(())
 }
+
+#[test]
+fn a_home_move_ships_projects_from_every_workspace() -> TestResult {
+    let folder = tempfile::tempdir()?;
+    let store = Store::open(&folder.path().join("home.redb"))?;
+    let mut home = Coordinator::restore(identity("home"), address(1), store)?;
+    let first = folder.path().join("first/app");
+    let second = folder.path().join("second/app");
+    fs::create_dir_all(&first)?;
+    fs::create_dir_all(&second)?;
+    work::register(&mut home, &first, &[])?;
+    let other = work::create_workspace(&mut home, "Other")?;
+    work::switch_workspace(&mut home, &other.id)?;
+    work::register(&mut home, &second, &[])?;
+    let mut shipped: Vec<_> = desktop::fleet::home_move_projects(&home)?
+        .into_iter()
+        .map(|project| (project.root, project.name))
+        .collect();
+    shipped.sort();
+    assert_eq!(
+        shipped,
+        [
+            (first, "project-1".to_owned()),
+            (second, "project-2".to_owned())
+        ]
+    );
+    Ok(())
+}

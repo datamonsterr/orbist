@@ -64,7 +64,11 @@ impl From<Rejection> for ReplicaError {
 
 type MemberHandler = Box<dyn Fn(&Caller, &str) -> Option<String> + Send + Sync>;
 
+type PhoneRoute = (String, Vec<std::net::SocketAddr>);
+
 pub struct Replica {
+    phone_route: Option<PhoneRoute>,
+    phone_routes: std::collections::BTreeMap<String, PhoneRoute>,
     node: Node<Vec<Change>>,
     store: Store,
     persisted: Vec<u64>,
@@ -73,6 +77,7 @@ pub struct Replica {
     confirmed: Option<(u64, Instant)>,
     staging: Option<PathBuf>,
     election: Option<Election>,
+    witness_reachable: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -110,6 +115,9 @@ impl Replica {
             confirmed: None,
             staging: None,
             election: None,
+            witness_reachable: None,
+            phone_route: None,
+            phone_routes: std::collections::BTreeMap::new(),
         };
         replica.step(|_| ())?;
         Ok(replica)
@@ -128,6 +136,24 @@ impl Replica {
     #[must_use]
     pub fn id(&self) -> &str {
         self.node.id()
+    }
+
+    #[must_use]
+    pub(crate) fn standby_fence(&self) -> Option<Request> {
+        orbist_trace::skip!("Read-only standby eligibility and local log position");
+        (self.authority().is_none()
+            && self.leader() != self.id()
+            && self.topology().witness.is_none()
+            && self.topology().data_voters.len() == 2
+            && self.topology().data_voters.iter().any(|n| n == self.id())
+            && self.node.behind() == 0
+            && self.confirmed_ms != 0
+            && !self.contested())
+        .then(|| Request::FenceStandby {
+            generation: self.generation().saturating_add(1),
+            successor: self.id().to_owned(),
+            position: self.node.position(),
+        })
     }
 
     #[must_use]
@@ -222,10 +248,18 @@ impl Replica {
         let request = self.step(|node| node.campaign(floor))??;
         let mut votes = vec![request.candidate.clone()];
         let mut behind = false;
+        if let Some(witness) = self.node.topology().witness.as_deref()
+            && peers.iter().any(|peer| peer.id() == witness)
+        {
+            self.witness_reachable = Some(false);
+        }
         for peer in peers.iter() {
             let Some(Reply::Vote(reply)) = peer.call(Request::Vote(request.clone())) else {
                 continue;
             };
+            if self.node.topology().witness.as_deref() == Some(peer.id()) {
+                self.witness_reachable = Some(true);
+            }
             if !self.node.verified_reply(peer.id(), &reply) {
                 continue;
             }
@@ -312,9 +346,13 @@ impl Replica {
     }
 
     fn send(&mut self, peers: &mut [impl Follower]) -> Result<(), ReplicaError> {
+        orbist_trace::skip!("Frequent replication tick, campaign traces leadership transitions");
         for peer in peers {
             if let Some(mark) = self.node.watermark_for(peer.id()) {
-                let _reply = peer.call(Request::Watermark(mark));
+                let replied = matches!(peer.call(Request::Watermark(mark)), Some(Reply::Witnessed));
+                if self.node.topology().witness.as_deref() == Some(peer.id()) {
+                    self.witness_reachable = Some(replied);
+                }
                 continue;
             }
             let mut mismatches = 0;
@@ -324,6 +362,14 @@ impl Replica {
                     break;
                 };
                 self.step(|node| node.on_append_reply(&reply))??;
+                if let Some((pin, addresses)) = &reply.phone_route
+                    && pin.len() == 43
+                    && !addresses.is_empty()
+                    && addresses.len() <= 9
+                {
+                    self.phone_routes
+                        .insert(peer.id().to_owned(), (pin.clone(), addresses.clone()));
+                }
                 if reply.is_mismatch() {
                     mismatches += 1;
                     if mismatches >= APPEND_ATTEMPTS {
@@ -369,14 +415,24 @@ impl Replica {
         Ok(())
     }
 
+    pub fn phone_endpoint(&mut self, pin: String, addresses: Vec<std::net::SocketAddr>) {
+        orbist_trace::skip!(
+            "Publish the standby TLS pin to the home on authenticated replication only"
+        );
+        self.phone_route = Some((pin, addresses));
+    }
+
     pub fn answer(&mut self, request: Request) -> Result<Reply, ReplicaError> {
+        orbist_trace::skip!("Replication request dispatch, step traces changes of authority");
         Ok(match request {
             Request::Status => Reply::Status {
                 generation: self.generation(),
             },
             Request::Append(append) => {
                 self.heard += 1;
-                Reply::Append(self.step(|node| node.on_append(append))?)
+                let mut reply = self.step(|node| node.on_append(append))?;
+                reply.phone_route.clone_from(&self.phone_route);
+                Reply::Append(reply)
             }
             Request::Watermark(mark) => {
                 if !self.step(|node| node.observe_watermark(&mark))? {
@@ -392,6 +448,13 @@ impl Replica {
             Request::Fence { generation } => {
                 Reply::Fenced(self.step(|node| node.fence(generation))?.ok())
             }
+            Request::FenceStandby {
+                generation,
+                successor,
+                position,
+            } => Reply::Fenced(
+                self.step(|node| node.fence_standby(generation, successor, position))?,
+            ),
             Request::AcceptHandoff(receipt) => {
                 Reply::Accepted(self.step(|node| node.accept_handoff(&receipt))?.is_ok())
             }
@@ -494,12 +557,19 @@ impl Replica {
                 stale: e.stale,
             });
         orbist_protocol::fleet::StandbyView {
+            phone_routes: self
+                .phone_routes
+                .iter()
+                .filter(|(name, _)| topology.data_voters.contains(name))
+                .map(|(name, route)| (name.clone(), route.clone()))
+                .collect(),
             active,
             commit_index: self.node.commit(),
             last_confirmed_ms: (self.confirmed_ms != 0).then_some(self.confirmed_ms),
             standby,
             standby_behind,
             witness: topology.witness.clone(),
+            witness_reachable: topology.witness.as_ref().and(self.witness_reachable),
             election,
             contested: self.node.contested(),
         }

@@ -139,6 +139,30 @@ macro_rules! operation_only {
             | Request::CloseTask { .. }
             | Request::RetainTasks { .. }
             | Request::ExportHistory
+            | Request::CreateWorkspace { .. }
+            | Request::SwitchWorkspace { .. }
+            | Request::AddRepository { .. }
+            | Request::RemoveRepository { .. }
+            | Request::MoveRepository { .. }
+            | Request::SelectRepository { .. }
+            | Request::RunGit { .. }
+            | Request::SaveKnowledge { .. }
+            | Request::RemoveKnowledge { .. }
+            | Request::EnableKnowledgeCollection { .. }
+            | Request::NoteKnowledgeUsed { .. }
+            | Request::ShareArtifact { .. }
+            | Request::OpenArtifact { .. }
+            | Request::SetSpecLocation { .. }
+            | Request::PublishSpec { .. }
+            | Request::SaveInstructions { .. }
+            | Request::CheckDrift { .. }
+            | Request::NoteCorrection { .. }
+            | Request::NoteFailure { .. }
+            | Request::ApproveSuggestion { .. }
+            | Request::DismissSuggestion { .. }
+            | Request::UndoPreference { .. }
+            | Request::PromotePreference { .. }
+            | Request::RecordEvidence { .. }
             | Request::PinNote { .. }
             | Request::UnpinNote { .. }
             | Request::ApproveAlways { .. }
@@ -211,6 +235,7 @@ pub(crate) fn begin(caller: &Caller, mut request: &Request) -> Option<Pending> {
             | Request::Tools { .. }
             | Request::RecallLessons { .. }
             | Request::CommandRecord { .. }
+            | Request::ListKnowledge
             | Request::DiscoverDevices
             | Request::MachineConfiguration { .. } => {
                 orbist_trace::skip!("Repeated read-only queries and watches");

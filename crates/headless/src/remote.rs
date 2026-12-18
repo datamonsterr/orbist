@@ -362,6 +362,37 @@ async fn receive_bytes(
     }
 }
 
+fn local_context_request(request: &LocalRequest) -> bool {
+    orbist_trace::skip!("Pure classification of local workspace and knowledge operations");
+    matches!(
+        request,
+        LocalRequest::CreateWorkspace { .. }
+            | LocalRequest::SwitchWorkspace { .. }
+            | LocalRequest::AddRepository { .. }
+            | LocalRequest::RemoveRepository { .. }
+            | LocalRequest::MoveRepository { .. }
+            | LocalRequest::SelectRepository { .. }
+            | LocalRequest::RunGit { .. }
+            | LocalRequest::SaveKnowledge { .. }
+            | LocalRequest::RemoveKnowledge { .. }
+            | LocalRequest::EnableKnowledgeCollection { .. }
+            | LocalRequest::NoteKnowledgeUsed { .. }
+            | LocalRequest::ShareArtifact { .. }
+            | LocalRequest::OpenArtifact { .. }
+            | LocalRequest::SetSpecLocation { .. }
+            | LocalRequest::PublishSpec { .. }
+            | LocalRequest::SaveInstructions { .. }
+            | LocalRequest::CheckDrift { .. }
+            | LocalRequest::NoteCorrection { .. }
+            | LocalRequest::NoteFailure { .. }
+            | LocalRequest::ApproveSuggestion { .. }
+            | LocalRequest::DismissSuggestion { .. }
+            | LocalRequest::UndoPreference { .. }
+            | LocalRequest::PromotePreference { .. }
+            | LocalRequest::RecordEvidence { .. }
+    )
+}
+
 fn local_fleet_request(request: &LocalRequest) -> bool {
     orbist_trace::skip!("Pure permission check for local fleet settings and home imports");
     matches!(
@@ -508,7 +539,7 @@ fn allowed_workspace_request(role: Role, request: &LocalRequest) -> bool {
         | LocalRequest::StartFreeze { .. }
         | LocalRequest::StopFreeze
         | LocalRequest::ExportCorpus { .. } => false,
-        _ => role.access() == Access::Work,
+        _ => role.access() == Access::Work && !local_context_request(request),
     }
 }
 
@@ -530,6 +561,9 @@ pub(crate) fn for_peer(view: &mut LocalView, caller: &Caller) {
     });
     view.forge_sign_ins.clear();
     view.forge = None;
+    for mate in &mut view.mates {
+        mate.private_instructions.clear();
+    }
 }
 
 #[derive(Clone)]
@@ -2094,6 +2128,13 @@ mod tests {
             sign_ins: Vec::new(),
             forge_sign_ins: Vec::new(),
             forge: None,
+            workspace: String::new(),
+            workspaces: Vec::new(),
+            knowledge: Vec::new(),
+            collections: Vec::new(),
+            artifacts: Vec::new(),
+            suggestions: Vec::new(),
+            preferences: Vec::new(),
             pinned_notes: Vec::new(),
         }
     }

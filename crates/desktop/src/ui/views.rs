@@ -329,6 +329,7 @@ fn crew_pod_dot(state: CrewState) -> AnyElement {
 }
 
 pub fn panel(shell: &Shell, panel: Panel, cx: &mut Context<Shell>) -> gpui::Stateful<gpui::Div> {
+    orbist_trace::skip!("Renders task/activity rail panel from workspace projection");
     let members = crew(shell);
     let (label, title, glyph) = match panel {
         Panel::Activity => (tr!("Activity panel"), tr!("Activity"), "activity"),
@@ -403,26 +404,40 @@ pub fn panel(shell: &Shell, panel: Panel, cx: &mut Context<Shell>) -> gpui::Stat
             }
         }
         Panel::Activity => {
-            let events = shell.workspace.activity(shell.session.active());
-            let turns = shell
-                .workspace
-                .first_mate(shell.session.active())
-                .map_or_else(Vec::new, |mate| mate.history.clone());
-            let turns = if events.is_empty() { turns } else { Vec::new() };
-            if !events.is_empty() {
-                card = card.child(event_rail(events));
-            }
-            card = card.children(turns.into_iter().enumerate().map(|(index, turn)| {
-                control(("activity", index), Role::Label, turn.text.clone())
-                    .flex()
-                    .gap(px(8.0))
-                    .text_size(size_of(12.5))
-                    .child(dot(theme::accent(), 6.0))
-                    .child(div().flex_1().min_w_0().truncate().child(turn.text))
-            }));
+            card = activity_panel(shell, card);
         }
     }
     card
+}
+
+fn activity_panel(shell: &Shell, mut card: gpui::Stateful<gpui::Div>) -> gpui::Stateful<gpui::Div> {
+    orbist_trace::skip!("Renders recalled context, activity events, and recent turns");
+    let events = shell.workspace.activity(shell.session.active());
+    let mate = shell.workspace.first_mate(shell.session.active());
+    let turns = mate.map_or_else(Vec::new, |mate| mate.history.clone());
+    let recalled = mate.map_or_else(Vec::new, |mate| mate.recalled.clone());
+    if !recalled.is_empty() {
+        card = card.child(heading(tr!("Recalled context"))).children(
+            recalled.into_iter().enumerate().map(|(index, line)| {
+                control(("recalled", index), Role::Label, line.clone())
+                    .text_size(size_of(12.0))
+                    .text_color(theme::muted())
+                    .child(line)
+            }),
+        );
+    }
+    let turns = if events.is_empty() { turns } else { Vec::new() };
+    if !events.is_empty() {
+        card = card.child(event_rail(events));
+    }
+    card.children(turns.into_iter().enumerate().map(|(index, turn)| {
+        control(("activity", index), Role::Label, turn.text.clone())
+            .flex()
+            .gap(px(8.0))
+            .text_size(size_of(12.5))
+            .child(dot(theme::accent(), 6.0))
+            .child(div().flex_1().min_w_0().truncate().child(turn.text))
+    }))
 }
 
 fn event_rail(events: Vec<Event>) -> gpui::Div {

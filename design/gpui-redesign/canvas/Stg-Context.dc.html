@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Stage — Live Knowledge &amp; Context</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&amp;family=Space+Grotesk:wght@300;400;500;600&amp;display=swap">
+<style>
+body{margin:0;background:#05070d}*{box-sizing:border-box}
+.ml{font:500 10.5px 'Space Grotesk',sans-serif;letter-spacing:.09em;text-transform:uppercase;color:#7a86a0}
+.box{background:#0a0e18;border:1px solid rgba(150,180,255,.14);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:8px}
+.btn{height:28px;padding:0 10px;border-radius:8px;border:1px solid rgba(150,180,255,.2);background:none;color:#e9eef8;font:500 12px 'Space Grotesk';display:inline-flex;align-items:center}
+</style>
+</helmet>
+<div style="width: 1440px; height: 900px; background: #05070d; color: #e9eef8; font-family: 'Space Grotesk', sans-serif; display: flex; flex-direction: column">
+  <div style="display: flex; align-items: center; gap: 12px; padding: 14px 20px; border-bottom: 1px solid rgba(150,180,255,.12)">
+    <strong style="font-size: 16px">Knowledge &amp; Living Context</strong>
+    <span style="font: 400 12px 'JetBrains Mono',monospace; color: #7a86a0">orbist · 4 entries · 2 collections</span>
+  </div>
+  <div style="flex: 1; display: grid; grid-template-columns: 1fr 380px; min-height: 0">
+    <div style="padding: 24px; display: flex; flex-direction: column; gap: 16px">
+      <div class="box">
+        <span class="ml">Living specification &amp; instructions</span>
+        <div style="display: flex; justify-content: space-between"><span>Specification path</span><span style="font: 400 12px 'JetBrains Mono',monospace">spec/overview.md</span></div>
+        <div style="display: flex; justify-content: space-between"><span>Instructions</span><span style="font: 400 12px 'JetBrains Mono',monospace">AGENTS.md + private</span></div>
+        <div style="display: flex; gap: 8px"><button class="btn">Save path</button><button class="btn">Save instructions</button><button class="btn" style="border-color:#ffa257;color:#ffa257">Check drift</button></div>
+      </div>
+      <div class="box">
+        <span class="ml">Recalled context on restart &amp; suggestions</span>
+        <div>Decision recalled: Keep persistence local-first</div>
+        <div>Preference suggestion: use sentence case · 2 corrections · <button class="btn">This project</button> <button class="btn">All projects</button> <button class="btn">Undo</button> <button class="btn">Promote</button></div>
+        <div>Guard suggestion: add regression check for failing migration · 1 reproducible failure</div>
+      </div>
+    </div>
+    <aside style="border-left: 1px solid rgba(150,180,255,.12); padding: 20px; display: flex; flex-direction: column; gap: 12px">
+      <span class="ml">Inspector — Collections &amp; Sources</span>
+      <div class="box">
+        <div>Decision: Keep tokens short <span style="font-size:11px;color:#7a86a0">core-notes</span></div>
+        <div>Legacy API contract <span style="font-size:11px;color:#ff6b52">archive · missing source</span></div>
+      </div>
+      <div class="box">
+        <div style="display:flex;justify-content:space-between"><span>core-notes</span><span style="color:#7fdcff">On</span></div>
+        <div style="display:flex;justify-content:space-between"><span>archived</span><span style="color:#7a86a0">Off</span></div>
+      </div>
+    </aside>
+  </div>
+</div>
+</x-dc>
+</body>
+</html>

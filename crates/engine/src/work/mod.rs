@@ -33,8 +33,9 @@ pub use advice::{
     Advice, Interaction, Suggestion, correct, dismiss, note_correction, note_failure, suggestions,
 };
 pub use artifacts::{
-    ArtifactError, Installed, Manifest, install_artifact, read_confined, release_artifact,
-    share_artifact, snapshot, stage_chunk,
+    ArtifactError, Installed, ListedArtifact, Manifest, describe_bytes, install_artifact, list_all,
+    open_artifact, read_confined, release_artifact, share_artifact, share_file, snapshot,
+    stage_chunk,
 };
 pub use automation::all_paused;
 pub use automation::{
@@ -64,7 +65,7 @@ pub use delivery::{
     DeliveryError, Waiting, delivery_evidence, head, mergeable, propose_head, record_review,
     record_verification, request_review, verified_head,
 };
-pub use drift::{Drift, Reading, Sources, spec_drift};
+pub use drift::{Drift, Reading, Sources, clear_drift, drifts, spec_drift, store_drift};
 pub(crate) use evidence::definition;
 pub use evidence::{
     Resume, criteria, evidence, finish_task, finish_verified, finished_tasks, intend_edit,
@@ -108,8 +109,8 @@ pub use outside::{
     receive_webhook, set_intake_rule,
 };
 pub use preferences::{
-    Reach, approve_preference, preference_learning, preference_prompt, preferences,
-    set_preference_learning, undo_preference,
+    ActivePreference, Reach, active_preferences, approve_preference, preference_learning,
+    preference_prompt, preferences, promote_preference, set_preference_learning, undo_preference,
 };
 pub use projects::{
     Brief, Dispatch, Dispatched, Hold, allows, assign_placed, brief, create_project, dispatch_task,
@@ -119,17 +120,22 @@ pub use projects::{
 pub use questions::{ReplyError, block, blocked, reply, resumed};
 pub(crate) use registry::owns_folder;
 pub use registry::{
-    RegistryError, RemovalScope, cancel_setup, finish_setup, git_target, local_folder, register,
-    registered, removal_scope, remove_project, repository_identity, run_git, select_repository,
+    RegistryError, RemovalScope, RepositoryInfo, WorkspaceRecord, active_workspace, add_repository,
+    cancel_setup, create_workspace, finish_setup, git_target, local_folder, move_repository,
+    project_workspace, register, registered, removal_scope, remove_project, remove_repository,
+    repository_identity, repository_info, run_git, select_repository, spec_folder,
+    switch_workspace, workspaces,
 };
 pub use resources::{
-    Entry, Kind, ORBIST_CONFIG, Recalled, Skill, Source, enable_collection, home_instructions,
-    recall_entries, resolve_skills, save_entry, skill_bank,
+    Entry, Kind, ORBIST_CONFIG, Recalled, Skill, Source, collections, enable_collection,
+    home_instructions, knowledge_used, note_knowledge_used, recall_entries, remove_entry,
+    resolve_skills, save_entry, skill_bank,
 };
 pub use retention::{close_task, history_export, pin_task, retain_tasks};
 pub use spec::{
-    Layout, Published, SpecError, layout, maintenance, private_instructions, publish_spec,
-    record_outcome, replace_spec, save_instructions, set_maintenance, spec_digest,
+    Layout, Published, SpecError, layout, maintenance, private_instructions, project_layout,
+    publish_project_outcome, publish_spec, record_outcome, replace_spec, save_instructions,
+    set_maintenance, set_spec_location, shared_instructions, spec_digest, spec_location,
 };
 pub use spent::{SpentError, answer_spent, hold_spent, spent_decisions};
 pub use tools::{

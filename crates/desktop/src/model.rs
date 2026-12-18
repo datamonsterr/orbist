@@ -234,6 +234,7 @@ pub struct FirstMate {
     pub purpose: String,
     pub crew: Vec<Crewmate>,
     pub history: Vec<Turn>,
+    pub recalled: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -397,6 +398,48 @@ pub trait Workspace {
 
     fn knowledge_used(&self, _key: &str) -> usize {
         0
+    }
+
+    fn knowledge(&self) -> &[orbist_protocol::KnowledgeNodeView] {
+        orbist_trace::skip!("Fixture workspaces have no persistent knowledge store");
+        &[]
+    }
+
+    fn knowledge_collections(&self) -> &[orbist_protocol::KnowledgeCollectionView] {
+        orbist_trace::skip!("Fixture workspaces have no knowledge collections");
+        &[]
+    }
+
+    fn artifacts(&self) -> &[orbist_protocol::ArtifactView] {
+        orbist_trace::skip!("Fixture workspaces have no persistent artifacts");
+        &[]
+    }
+
+    fn task_trace(&self, _key: &str) -> Option<&orbist_protocol::TaskTraceView> {
+        orbist_trace::skip!("Fixture workspaces have no live task trace");
+        None
+    }
+
+    fn save_knowledge(
+        &self,
+        _id: &str,
+        _collection: &str,
+        _kind: orbist_protocol::KnowledgeKind,
+        _text: &str,
+        _source: &str,
+    ) -> Result<(), String> {
+        orbist_trace::skip!("Fixture workspaces cannot save knowledge");
+        Ok(())
+    }
+
+    fn remove_knowledge(&self, _id: &str) -> Result<(), String> {
+        orbist_trace::skip!("Fixture workspaces cannot remove knowledge");
+        Ok(())
+    }
+
+    fn enable_knowledge_collection(&self, _collection: &str, _enabled: bool) -> Result<(), String> {
+        orbist_trace::skip!("Fixture workspaces cannot change knowledge collections");
+        Ok(())
     }
 
     fn backlogged(&self, _key: &str) -> bool {

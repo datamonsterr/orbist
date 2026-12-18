@@ -1,5 +1,3 @@
-use std::path::PathBuf;
-
 use crate::flows::{Pairing, Profile};
 use execution::{TaskVault, Vault};
 use orbist_domain::projects::NavigationTarget;
@@ -25,15 +23,15 @@ use crate::flows::{
     Build, Configuration, Download, Enrollment, Placement, Project, Voice, Workload,
 };
 use crate::sources::{
-    Account, AccountChange, Action, Amount, Appearance, AppearanceSource, AutomationSource,
-    BackgroundService, Call, CostKind, Day, DecisionTarget, Device, DeviceAction, DeviceBoard,
-    DeviceSource, HeavySummary, Identity, Integration, IntegrationSource, IntelligenceBoard,
-    IntelligenceSource, Level, ModelBoard, ModelSlot, ModelSource, ModelSpend, ObserveSource,
-    PanelEntry, PanelSource, PhoneInvite, Process, ProjectChange, ProjectSettings, ProjectSource,
-    REASONING, Rule, RuleChoice, RuleDraft, Runbook, RunbookSource, Secret, SecretBoard,
-    SecretSource, Server, Shortage, Standby, System1Config, System1Snapshot, System1Usage,
-    TailscaleState, TaskSpend, Tone, Trace, Turn, UsageBoard, UsageSource, WorkShare, cycle_panel,
-    default_panels, move_panel,
+    Account, AccountChange, Action, ActivePreference, Amount, Appearance, AppearanceSource,
+    AutomationSource, BackgroundService, Call, CostKind, Day, DecisionTarget, Device, DeviceAction,
+    DeviceBoard, DeviceSource, HeavySummary, Identity, Integration, IntegrationSource,
+    IntelligenceBoard, IntelligenceSource, Level, LiveSuggestion, ModelBoard, ModelSlot,
+    ModelSource, ModelSpend, ObserveSource, PanelEntry, PanelSource, PhoneInvite, Process,
+    ProjectChange, ProjectSettings, ProjectSource, REASONING, Rule, RuleChoice, RuleDraft, Runbook,
+    RunbookSource, Secret, SecretBoard, SecretSource, Server, Shortage, Standby, System1Config,
+    System1Snapshot, System1Usage, TailscaleState, TaskSpend, Tone, Trace, Turn, UsageBoard,
+    UsageSource, WorkShare, WorkspaceInfo, cycle_panel, default_panels, move_panel,
 };
 
 const MATE_SLOT: &str = "mate";
@@ -83,13 +81,6 @@ impl AppearanceSource for Home {
     }
 }
 
-fn expand(folder: &str) -> PathBuf {
-    match (folder.strip_prefix("~/"), std::env::var_os("HOME")) {
-        (Some(rest), Some(home)) => PathBuf::from(home).join(rest),
-        _ => PathBuf::from(folder),
-    }
-}
-
 impl Home {
     fn shortage(&self, account: &desktop::Account) -> Option<Shortage> {
         orbist_trace::skip!("Derives shortage advice only from a confirmed zero");
@@ -115,6 +106,53 @@ impl Home {
         report(desktop::projects(&self.coordinator()), "list the projects")
     }
 
+    fn project_counts(&self, target: NavigationTarget) -> (usize, usize) {
+        orbist_trace::skip!("Read-only count of waiting and working tasks for a project");
+        let mirror_view = self.link.mirror().view.clone();
+        if let Some(view) = &mirror_view {
+            let mate = view.mates.iter().find(|mate| mate.target == target);
+            let working = mate.map_or(0, |mate| {
+                mate.crew
+                    .iter()
+                    .filter(|crew| crew.status == orbist_protocol::CrewStatus::Working)
+                    .count()
+            });
+            let waiting = mate.map_or(0, |mate| {
+                mate.crew
+                    .iter()
+                    .filter(|crew| {
+                        matches!(
+                            crew.status,
+                            orbist_protocol::CrewStatus::Asking
+                                | orbist_protocol::CrewStatus::Queued
+                        )
+                    })
+                    .count()
+            });
+            (waiting, working)
+        } else {
+            let coordinator = self.coordinator();
+            let waiting = work::tasks(&coordinator, target).map_or(0, |tasks| tasks.len());
+            (waiting, 0)
+        }
+    }
+
+    fn project_batch(&self, project: orbist_domain::projects::ProjectId) -> Vec<String> {
+        orbist_trace::skip!("Read-only list of releases queued for batch delivery");
+        execution::forge::live::releases(&self.coordinator())
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|r| r.project == project && r.mode == 2)
+            .map(|r| {
+                format!(
+                    "{} · {}",
+                    r.task.0,
+                    r.card().lead.lines().next().unwrap_or_default()
+                )
+            })
+            .collect()
+    }
+
     fn settings_of(&self, saved: &desktop::Project) -> ProjectSettings {
         orbist_trace::skip!("Read-only projection of settings for display");
         let folder = saved.folder.to_string_lossy().into_owned();
@@ -125,64 +163,93 @@ impl Home {
                 String::new()
             }
         };
-        let repositories: &[&str] = if saved.folder.join(".git").exists() {
-            &[folder.as_str()]
-        } else {
-            &[]
-        };
+        let repo_paths: Vec<String> = saved
+            .repositories
+            .iter()
+            .map(|repo| {
+                repo.strip_prefix(&saved.folder)
+                    .ok()
+                    .filter(|relative| !relative.as_os_str().is_empty())
+                    .unwrap_or(repo.as_path())
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        let repo_refs: Vec<&str> = repo_paths.iter().map(String::as_str).collect();
         let settings = &saved.settings;
-        let mut project = Project::new(&folder, &settings.goal, repositories);
+        let mut project = Project::new(&folder, &settings.goal, &repo_refs);
         project.rename(&settings.name);
         for tag in &settings.tags {
             project.tag(tag);
         }
-        let target = NavigationTarget::Project(saved.id);
-        let waiting = work::tasks(&self.coordinator(), target).map_or(0, |tasks| tasks.len());
-        let batch = orbist_engine::execution::forge::live::releases(&self.coordinator())
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|r| r.project == saved.id && r.mode == 2)
-            .map(|r| {
-                format!(
-                    "{} · {}",
-                    r.task.0,
-                    r.card().lead.lines().next().unwrap_or_default()
+        let (waiting, working) = self.project_counts(NavigationTarget::Project(saved.id));
+        let coordinator = self.coordinator();
+        let selected_repository = saved.selected_repository.unwrap_or(0);
+        let selected_repo = saved
+            .selected_repository
+            .and_then(|index| saved.repositories.get(index))
+            .or_else(|| saved.repositories.first());
+        let repo_info = selected_repo.map_or_default(|path| work::repository_info(path));
+        let shared_instructions = work::shared_instructions(&saved.folder).unwrap_or_default();
+        let private_instructions = work::private_instructions(&coordinator, saved.id)
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        let has_shared =
+            saved.folder.join("AGENTS.md").is_file() || !shared_instructions.is_empty();
+        let instructions = match (has_shared, !private_instructions.is_empty()) {
+            (true, true) => "AGENTS.md + private".to_owned(),
+            (true, false) => "AGENTS.md".to_owned(),
+            (false, true) => "private".to_owned(),
+            (false, false) => String::new(),
+        };
+        let custom_spec = !settings.spec_path.is_empty()
+            || work::spec_location(&coordinator, saved.id)
+                .ok()
+                .flatten()
+                .is_some();
+        let spec = if custom_spec {
+            work::project_layout(&coordinator, saved.id, &saved.folder)
+                .ok()
+                .map_or_else(
+                    || settings.spec_path.clone(),
+                    |layout| {
+                        layout.spec.strip_prefix(&saved.folder).map_or_else(
+                            |_| layout.spec.to_string_lossy().into_owned(),
+                            |relative| relative.to_string_lossy().into_owned(),
+                        )
+                    },
                 )
-            })
-            .collect();
+        } else {
+            present("docs/product.md")
+        };
+        drop(coordinator);
         ProjectSettings {
             project,
-            instructions: present("AGENTS.md"),
-            spec: present("docs/product.md"),
+            instructions,
+            shared_instructions,
+            private_instructions,
+            spec,
             delivery: settings.delivery,
             autonomy: settings.autonomy,
-            priority: String::new(),
+            priority: settings.priority.clone(),
             waiting: u8::try_from(waiting).unwrap_or(u8::MAX),
-            working: 0,
+            working: u8::try_from(working).unwrap_or(u8::MAX),
             rigor: settings.rigor,
             appearance: settings.appearance.unwrap_or_default(),
             cost_limit: settings.cost_limit,
             cap: settings.cap,
             grants: settings.grants.clone(),
-            batch,
+            batch: self.project_batch(saved.id),
             id: saved.id.0,
             accounts: u8::try_from(self.accounts().len()).unwrap_or(u8::MAX),
-            remote: String::new(),
-            working_branch: String::new(),
-            default_branch: desktop::default_branch(&saved.folder),
+            remote: repo_info.remote,
+            working_branch: repo_info.working_branch,
+            default_branch: repo_info.default_branch,
+            selected_repository,
             tag_notes: Vec::new(),
             ask_before_tools: settings.ask_before_tools,
         }
-    }
-
-    fn register(&self, folder: &str, goal: &str) -> anyhow::Result<()> {
-        let path = expand(folder).canonicalize()?;
-        anyhow::ensure!(path.is_dir(), "{} is not a folder", path.display());
-        self.send(&LocalRequest::AddProject {
-            folder: path.to_string_lossy().into_owned(),
-            goal: goal.to_owned(),
-        })
-        .map_err(anyhow::Error::msg)
     }
 
     fn forget(&self, index: usize) -> Result<(), String> {
@@ -403,8 +470,16 @@ impl ProjectSource for Home {
             .collect()
     }
 
-    fn add_project(&self, folder: &str, goal: &str) {
-        report(self.register(folder, goal), "add the project");
+    fn add_project(&self, folder: &str, goal: &str) -> Result<(), String> {
+        orbist_trace::skip!(
+            "Coordinator validates the private project path and traces registration"
+        );
+        self.link
+            .request(LocalRequest::AddProject {
+                folder: folder.to_owned(),
+                goal: goal.to_owned(),
+            })
+            .map(drop)
     }
 
     fn set_project_appearance(&self, index: usize, pair: [u8; 2]) {
@@ -420,7 +495,7 @@ impl ProjectSource for Home {
     }
 
     fn change_project(&self, project: usize, change: &ProjectChange) {
-        orbist_trace::skip!("The settings service traces the accepted project edit");
+        orbist_trace::event!("desktop.project_changed", "index": project);
         match change {
             ProjectChange::Cap(amount) => self.edit_project(project, ProjectEdit::Cap(*amount)),
             ProjectChange::Grant(action, on) => {
@@ -438,11 +513,148 @@ impl ProjectSource for Home {
             ProjectChange::CostLimit(limit) => {
                 self.edit_project(project, ProjectEdit::CostLimit(*limit));
             }
+            ProjectChange::Priority(priority) => {
+                self.edit_project(project, ProjectEdit::Priority(priority.clone()));
+            }
+            ProjectChange::SpecPath(path) => {
+                if let Some(id) = self.listed_projects().get(project).map(|item| item.id) {
+                    report(
+                        self.send(&LocalRequest::SetSpecLocation {
+                            project: id.0,
+                            path: path.clone(),
+                        }),
+                        "save the spec location",
+                    );
+                }
+            }
             ProjectChange::AskBeforeTools(enabled) => {
                 self.edit_project(project, ProjectEdit::AskBeforeTools(*enabled));
             }
             ProjectChange::Remove => report(self.forget(project), "remove the project"),
         }
+    }
+
+    fn workspaces(&self) -> Vec<WorkspaceInfo> {
+        orbist_trace::skip!("Reads workspaces from coordinator state");
+        let coordinator = self.coordinator();
+        let all = desktop::all_projects(&coordinator).unwrap_or_default();
+        report(work::workspaces(&coordinator), "list the workspaces")
+            .into_iter()
+            .map(|record| {
+                let count = all
+                    .iter()
+                    .filter(|project| project.workspace == record.name)
+                    .count();
+                WorkspaceInfo {
+                    name: record.name,
+                    projects: count,
+                }
+            })
+            .collect()
+    }
+
+    fn active_workspace(&self) -> String {
+        orbist_trace::skip!("Reads the active workspace name");
+        work::active_workspace(&self.coordinator()).unwrap_or_else(|_| "default".to_owned())
+    }
+
+    fn create_workspace(&self, name: &str) -> Result<(), String> {
+        orbist_trace::event!("desktop.workspace_create", "name": name);
+        self.send(&LocalRequest::CreateWorkspace {
+            name: name.to_owned(),
+        })
+    }
+
+    fn switch_workspace(&self, name: &str) -> Result<(), String> {
+        orbist_trace::event!("desktop.workspace_switch", "workspace": name);
+        self.send(&LocalRequest::SwitchWorkspace {
+            workspace: name.to_owned(),
+        })
+    }
+
+    fn add_repository(&self, project: usize, folder: &str) -> Result<(), String> {
+        let Some(id) = self.listed_projects().get(project).map(|item| item.id) else {
+            return Ok(());
+        };
+        orbist_trace::event!("desktop.repo_add", "project": id.0);
+        self.send(&LocalRequest::AddRepository {
+            project: id.0,
+            folder: folder.to_owned(),
+        })
+    }
+
+    fn remove_repository(&self, project: usize, repository: usize) -> Result<(), String> {
+        let Some(id) = self.listed_projects().get(project).map(|item| item.id) else {
+            return Ok(());
+        };
+        orbist_trace::event!("desktop.repo_remove", "project": id.0, "repository": repository);
+        self.send(&LocalRequest::RemoveRepository {
+            project: id.0,
+            repository: u64::try_from(repository).unwrap_or(u64::MAX),
+        })
+    }
+
+    fn move_repository(
+        &self,
+        project: usize,
+        repository: usize,
+        destination: &str,
+    ) -> Result<(), String> {
+        let Some(id) = self.listed_projects().get(project).map(|item| item.id) else {
+            return Ok(());
+        };
+        orbist_trace::event!("desktop.repo_move", "project": id.0, "repository": repository);
+        self.send(&LocalRequest::MoveRepository {
+            project: id.0,
+            repository: u64::try_from(repository).unwrap_or(u64::MAX),
+            destination: destination.to_owned(),
+        })
+    }
+
+    fn select_repository(&self, project: usize, repository: usize) {
+        orbist_trace::event!("desktop.repo_selected", "index": project, "repository": repository);
+        if let Some(id) = self.listed_projects().get(project).map(|item| item.id) {
+            report(
+                self.send(&LocalRequest::SelectRepository {
+                    project: id.0,
+                    repository: u64::try_from(repository).unwrap_or(u64::MAX),
+                }),
+                "select the repository",
+            );
+        }
+    }
+
+    fn save_instructions(&self, project: usize, shared: &str, private: &str) -> Result<(), String> {
+        let Some(id) = self.listed_projects().get(project).map(|item| item.id) else {
+            return Ok(());
+        };
+        orbist_trace::event!("desktop.instructions_save", "project": id.0);
+        self.send(&LocalRequest::SaveInstructions {
+            project: id.0,
+            shared: shared.to_owned(),
+            private: private.to_owned(),
+        })
+    }
+
+    fn check_drift(&self, project: usize) -> Result<(), String> {
+        let Some(saved) = self.listed_projects().into_iter().nth(project) else {
+            return Ok(());
+        };
+        orbist_trace::event!("desktop.drift_check", "project": saved.id.0);
+        let layout = work::project_layout(&self.coordinator(), saved.id, &saved.folder)
+            .map_err(|error| error.to_string())?;
+        let spec = layout.spec.strip_prefix(&saved.folder).map_or_else(
+            |_| layout.spec.to_string_lossy().into_owned(),
+            |relative| relative.to_string_lossy().into_owned(),
+        );
+        self.send(&LocalRequest::CheckDrift {
+            project: saved.id.0,
+            spec,
+            documentation: "README.md".to_owned(),
+            code: String::new(),
+            tests: String::new(),
+            settings: Vec::new(),
+        })
     }
 
     fn projects_home(&self) -> String {
@@ -2888,6 +3100,113 @@ impl RunbookSource for Home {
                 "dismiss the proposal",
             );
         }
+    }
+
+    fn suggestions(&self) -> Vec<LiveSuggestion> {
+        orbist_trace::skip!("Reads pending advice suggestions from the local view");
+        self.link
+            .mirror()
+            .view
+            .as_ref()
+            .map_or_else(Vec::new, |view| {
+                view.suggestions
+                    .iter()
+                    .map(|item| LiveSuggestion {
+                        project: item.project,
+                        kind: item.kind.clone(),
+                        subject: item.subject.clone(),
+                        evidence: item.evidence.join(", "),
+                        scope: format!("project/{}", item.project),
+                        receipt: format!(
+                            "suggestion-{}-{}-{}",
+                            item.project, item.kind, item.subject
+                        ),
+                    })
+                    .collect()
+            })
+    }
+
+    fn approve_suggestion(
+        &self,
+        project: u64,
+        kind: &str,
+        subject: &str,
+        wording: Option<&str>,
+        personal: bool,
+        receipt: &str,
+    ) {
+        orbist_trace::event!(
+            "desktop.suggestion_approve",
+            "project": project,
+            "kind": kind,
+            "personal": personal
+        );
+        report(
+            self.send(&LocalRequest::ApproveSuggestion {
+                project,
+                kind: kind.to_owned(),
+                subject: subject.to_owned(),
+                wording: wording.map(str::to_owned),
+                personal,
+                receipt: receipt.to_owned(),
+            }),
+            "approve the suggestion",
+        );
+    }
+
+    fn dismiss_suggestion(&self, project: u64, kind: &str, subject: &str) {
+        orbist_trace::event!(
+            "desktop.suggestion_dismiss",
+            "project": project,
+            "kind": kind
+        );
+        report(
+            self.send(&LocalRequest::DismissSuggestion {
+                project,
+                kind: kind.to_owned(),
+                subject: subject.to_owned(),
+            }),
+            "dismiss the suggestion",
+        );
+    }
+
+    fn active_preferences(&self) -> Vec<ActivePreference> {
+        orbist_trace::skip!("Reads active preferences from the local view");
+        self.link
+            .mirror()
+            .view
+            .as_ref()
+            .map_or_else(Vec::new, |view| {
+                view.preferences
+                    .iter()
+                    .map(|pref| ActivePreference {
+                        receipt: pref.receipt.clone(),
+                        text: pref.preference.clone(),
+                        personal: pref.personal,
+                        project: pref.project,
+                    })
+                    .collect()
+            })
+    }
+
+    fn undo_preference(&self, receipt: &str) {
+        orbist_trace::event!("desktop.preference_undo");
+        report(
+            self.send(&LocalRequest::UndoPreference {
+                receipt: receipt.to_owned(),
+            }),
+            "undo the preference",
+        );
+    }
+
+    fn promote_preference(&self, receipt: &str) {
+        orbist_trace::event!("desktop.preference_promote");
+        report(
+            self.send(&LocalRequest::PromotePreference {
+                receipt: receipt.to_owned(),
+            }),
+            "promote the preference",
+        );
     }
 }
 

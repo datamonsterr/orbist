@@ -477,6 +477,21 @@ fn invited(reply: &serde_json::Value) -> Option<(String, u64)> {
     ))
 }
 
+fn saved(mirror: &Mutex<Mirror>, result: io::Result<()>) -> Result<(), String> {
+    result.map_err(|error| {
+        orbist_trace::event!("desktop.outbox_failed", "kind": error.kind().to_string());
+        let error = tr!("Cannot save unsent work: {error}", error = error);
+        let mut mirror = held(mirror);
+        mirror.failures.push(Failure {
+            error: error.clone(),
+            draft: None,
+            kept: None,
+        });
+        mirror.version += 1;
+        error
+    })
+}
+
 fn queue(outbox: &Mutex<Outbox>) -> MutexGuard<'_, Outbox> {
     outbox.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -848,10 +863,13 @@ impl Worker {
             };
             self.tries = 0;
             let refused_words = error.is_some() && next.draft.is_some();
-            if given_up || refused_words {
-                queue(&self.outbox).mark(&next.key, true);
+            let result = if given_up || refused_words {
+                queue(&self.outbox).mark(&next.key, true)
             } else {
-                queue(&self.outbox).remove(&next.key);
+                queue(&self.outbox).remove(&next.key)
+            };
+            if saved(&self.mirror, result).is_err() {
+                return Ok(());
             }
             if let Some(error) = error {
                 eprintln!("The Orbist service refused a request: {error}");
@@ -1065,7 +1083,7 @@ pub(super) struct Link {
 impl Link {
     pub(super) fn new(start: Start, unsent: PathBuf) -> anyhow::Result<Self> {
         orbist_trace::skip!("Worker::run records startup after the thread starts");
-        let outbox = Arc::new(Mutex::new(Outbox::load(unsent)));
+        let outbox = Arc::new(Mutex::new(Outbox::load(unsent)?));
         let cards = CardProjection::new()?;
         let mirror = Arc::new(Mutex::new(Mirror {
             local_data: None,
@@ -1177,7 +1195,8 @@ impl Link {
         {
             return Err(tr!("The Orbist service is not connected").to_owned());
         }
-        queue(&self.outbox).push(request, draft);
+        let result = queue(&self.outbox).push(request, draft);
+        saved(&self.mirror, result)?;
         self.jobs
             .send(Job::Changed)
             .map_err(|error| error.to_string())
@@ -1190,12 +1209,17 @@ impl Link {
     }
 
     pub(super) fn resend(&self, key: &str) {
-        queue(&self.outbox).mark(key, false);
-        self.jobs.send(Job::Changed).ok();
+        orbist_trace::skip!("Live workspace traces the resend");
+        let result = queue(&self.outbox).mark(key, false);
+        if saved(&self.mirror, result).is_ok() {
+            self.jobs.send(Job::Changed).ok();
+        }
     }
 
     pub(super) fn discard(&self, key: &str) {
-        queue(&self.outbox).remove(key);
+        orbist_trace::skip!("Live workspace traces the discard");
+        let result = queue(&self.outbox).remove(key);
+        saved(&self.mirror, result).ok();
     }
 
     pub(super) fn rejoin(&self, own: PathBuf) {
@@ -1266,7 +1290,7 @@ mod tests {
             tailscale: TailscaleProbe::default(),
         }));
         let (sender, jobs) = channel();
-        let outbox = Arc::new(Mutex::new(Outbox::load(directory.join("unsent.json"))));
+        let outbox = Arc::new(Mutex::new(Outbox::load(directory.join("unsent.json"))?));
         Ok(Worker::new(mirror, jobs, sender, start, outbox))
     }
 

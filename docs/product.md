@@ -27,6 +27,8 @@ Orbist's repository rules live in [AGENTS.md](../AGENTS.md).
 <a id="i01"></a>
 ### I01 · Ask, delegate and resume
 
+Publish pending writes only after saving them. On failure, preserve the composer and the last saved queue, including retry keys.
+
 User intake defaults to the title and shows “No automated check”. The [MCP task_create and crew_launch tools](../crates/headless/tests/mcp.rs) require a nonempty `criteria` string or an explicit “No automated check” waiver, including backlog creation and plan open, revise and run. Carry criteria verbatim into prompts and checkpoints. Wait for a notice on busy or Held work without retrying or raising limits. Verification requires a criterion and a passing last check or explicit waiver. [Delegation tests](../crates/engine/src/work/intake.rs).
 
 Ask Global how a project is going. Its output card counts done, in-progress and blocked work, lists recent pull requests found in evidence and shows pending decisions.
@@ -146,6 +148,8 @@ Recheck the approving device’s enrollment before sending queued diagnostics, i
 <a id="i07"></a>
 ### I07 · Devices, phones and recovery
 
+Accept up to 20,000 UTF-16 units in phone asks, including offline replay. Both pickers recompress JPEGs to fit 4 MiB each or identify the failed item and keep the remaining draft.
+
 In Settings → Devices, show each computer’s address, accounts, role and update progress. Report remote update and restart outcomes. Allow renaming a computer and editing its recorded address without changing its pinned identity. List approved desktop connections and end access by revoking the corresponding desktop key.
 Exercise the window, headless helper, command entry points, remote views and native iOS and Android client journeys at their documented parity levels.
 On each phone start with the local sample and verify that actions stay isolated from real work. In the installed app, scan a single-use pairing QR code once and confirm the computer. Keep [store links](#n08) separate from pairing.
@@ -191,6 +195,8 @@ Start the desktop or a headless node with `--debug` to record a private local ti
 <a id="n01"></a>
 ### N01 · Native, quiet desktop
 
+Validate new project folders on the computer that owns the workspace. Keep both fields and show the reason inline if registration fails.
+
 Global can open a project, board or project settings by request. Match each tab icon and tint to its center node and glow.
 
 Run the desktop in Rust and GPUI. The tray offers Open, Pause all and Quit. Pause all persists across restart and shares its switch with Settings → Automation. Resuming all preserves individual pauses.
@@ -231,6 +237,8 @@ Show [unavailable workers and their reasons](../crates/desktop/tests/n02_fleet.r
 
 <a id="n03"></a>
 ### N03 · Effective configuration per computer
+
+For a successful driver probe, prefer a complete version line on stdout and accept stderr as a fallback.
 
 Devices installs a revisioned machine policy on the coordinator and verifies the installed value before recording it. Personal follows the host recommendation. Worker defaults to Dedicated within existing project grants. Restricted and revoked profiles hold new work because unrestricted native drivers cannot guarantee isolation. Enrollment never grants credentials or adds project access. [Live installation and restart](../crates/desktop/tests/live.rs).
 

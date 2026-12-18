@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use orbist_domain::{
-    projects::{NavigationTarget, ProjectId},
+    projects::{GitSelection, NavigationTarget, ProjectId},
     tasks::TaskId,
 };
 use orbist_fleet::{Coordinator, ReplicaError};
@@ -12,6 +12,16 @@ use crate::{journal, work};
 
 const EXTRAS: &str = "desktop/project/";
 
+fn default_priority() -> String {
+    orbist_trace::skip!("Pure serde default for legacy project settings");
+    "Normal".to_owned()
+}
+
+fn default_workspace() -> String {
+    orbist_trace::skip!("Pure serde default for legacy project registrations");
+    "default".to_owned()
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Settings {
     pub name: String,
@@ -21,6 +31,10 @@ pub struct Settings {
     pub autonomy: usize,
     pub rigor: usize,
     pub cost_limit: usize,
+    #[serde(default = "default_priority")]
+    pub priority: String,
+    #[serde(default)]
+    pub spec_path: String,
     #[serde(default)]
     pub ask_before_tools: bool,
     #[serde(default)]
@@ -35,6 +49,9 @@ pub struct Settings {
 pub struct Project {
     pub id: ProjectId,
     pub folder: PathBuf,
+    pub repositories: Vec<PathBuf>,
+    pub selected_repository: Option<usize>,
+    pub workspace: String,
     pub summary: String,
     pub settings: Settings,
 }
@@ -43,6 +60,12 @@ pub struct Project {
 struct Registered {
     id: u64,
     folder: PathBuf,
+    #[serde(default)]
+    repositories: Vec<PathBuf>,
+    #[serde(default)]
+    selection: GitSelection,
+    #[serde(default = "default_workspace")]
+    workspace: String,
 }
 
 #[derive(Deserialize)]
@@ -54,8 +77,8 @@ fn extras_key(id: u64) -> String {
     format!("{EXTRAS}{id:020}")
 }
 
-pub fn projects(home: &Coordinator) -> Result<Vec<Project>, ReplicaError> {
-    orbist_trace::skip!("Read-only listing with defaults for older project records");
+pub fn all_projects(home: &Coordinator) -> Result<Vec<Project>, ReplicaError> {
+    orbist_trace::skip!("Read-only listing of all registered projects across workspaces");
     journal::list::<Registered>(home, "registration/")?
         .into_iter()
         .map(|registered| {
@@ -75,6 +98,8 @@ pub fn projects(home: &Coordinator) -> Result<Vec<Project>, ReplicaError> {
                 autonomy: 1,
                 rigor: 1,
                 cost_limit: 0,
+                priority: default_priority(),
+                spec_path: String::new(),
                 ask_before_tools: false,
                 appearance: None,
                 cap: None,
@@ -84,14 +109,31 @@ pub fn projects(home: &Coordinator) -> Result<Vec<Project>, ReplicaError> {
             settings
                 .appearance
                 .get_or_insert([first % 6, (first ^ second) % 6]);
+            let selected_repository = registered
+                .selection
+                .repository()
+                .and_then(|repo| usize::try_from(repo.0).ok())
+                .filter(|index| *index < registered.repositories.len());
             Ok(Project {
                 id: ProjectId(registered.id),
                 folder: registered.folder,
+                repositories: registered.repositories,
+                selected_repository,
+                workspace: registered.workspace,
                 summary,
                 settings,
             })
         })
         .collect()
+}
+
+pub fn projects(home: &Coordinator) -> Result<Vec<Project>, ReplicaError> {
+    orbist_trace::skip!("Read-only listing of projects in the active workspace");
+    let active = work::active_workspace(home)?;
+    Ok(all_projects(home)?
+        .into_iter()
+        .filter(|project| project.workspace == active)
+        .collect())
 }
 
 pub fn save_project(

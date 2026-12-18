@@ -43,7 +43,9 @@ pub(super) fn render(row: &CardView, title: &str, byline: &str) -> Card {
         CardKind::Attention if row.id.starts_with("checkpoint/") => {
             card(Chip::Attention).action(primary("Retry"))
         }
-        CardKind::Attention => card(Chip::Attention).action(primary("Acknowledge")),
+        CardKind::Attention | CardKind::Drift => {
+            card(Chip::Attention).action(primary("Acknowledge"))
+        }
         CardKind::Consent => card(Chip::Secrets).action(primary("Acknowledge")),
         CardKind::Evidence | CardKind::WhatsNew => card(Chip::Note).action(primary("Dismiss")),
         CardKind::Outcome => card(Chip::Note)

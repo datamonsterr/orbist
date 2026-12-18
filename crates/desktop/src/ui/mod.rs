@@ -170,6 +170,8 @@ pub struct Views {
     no_panel_slot: bool,
     board: BoardFilter,
     frame: Frame,
+    pub(crate) knowledge_tab: usize,
+    pub(crate) sandbox: crate::flows::Sandbox,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -188,6 +190,7 @@ struct BoardFilter {
 
 impl Default for Views {
     fn default() -> Self {
+        orbist_trace::skip!("Initializes default UI stage, panel, and preview sandbox state");
         Self {
             record_tab: 0,
             browser_control: false,
@@ -197,6 +200,8 @@ impl Default for Views {
             cards_only: false,
             speed: 2,
             key_row: Command::Search,
+            knowledge_tab: 1,
+            sandbox: crate::flows::Sandbox::new(&["set speed"]),
         }
     }
 }
@@ -229,6 +234,7 @@ pub struct Shell {
     pages: PageState,
     configuration: crate::configuration::State,
     desktop_request: std::cell::Cell<Option<orbist_protocol::DesktopRequest>>,
+    project_error: Option<String>,
     picked_project: Option<(String, Option<String>)>,
     new_folder: Entity<InputState>,
     new_goal: Entity<InputState>,
@@ -375,6 +381,7 @@ impl Shell {
             pages: PageState::default(),
             configuration: crate::configuration::State::default(),
             desktop_request: std::cell::Cell::default(),
+            project_error: None,
             picked_project: None,
             new_folder: hinted("~/work/project", window, cx),
             new_goal: hinted(tr!("What it is for"), window, cx),
@@ -1607,10 +1614,16 @@ impl Shell {
                             let id = mate.id.clone();
                             shell.activate(&id, window, cx);
                         } else {
-                            shell
+                            match shell
                                 .sources()
-                                .add_project(&path, route.name.as_deref().unwrap_or_default());
-                            shell.picked_project = Some((path, route.name));
+                                .add_project(&path, route.name.as_deref().unwrap_or_default())
+                            {
+                                Ok(()) => shell.picked_project = Some((path, route.name)),
+                                Err(error) => shell.set_notice(
+                                    Some(tr!("Cannot add the project: {error}", error = error)),
+                                    cx,
+                                ),
+                            }
                         }
                     }));
                 }
@@ -1684,6 +1697,19 @@ impl Shell {
     ) -> Result<(), Command> {
         orbist_trace::skip!("Reset uses the same private collision check as recording");
         self.record_key(command, command.default_keystroke(), window, cx)
+    }
+
+    #[must_use]
+    pub fn request_preview_capability(
+        &mut self,
+        capability: crate::flows::Capability,
+        action: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        orbist_trace::skip!("Enforces sandbox capability gate for card preview widgets");
+        let allowed = self.views.sandbox.request(capability, action);
+        cx.notify();
+        allowed
     }
 
     fn show_record_tab(&mut self, tab: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -2018,7 +2044,25 @@ impl Shell {
         None
     }
 
-    #[allow(clippy::too_many_lines)]
+    fn submit_project(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        orbist_trace::skip!("The coordinator traces registration without the private form fields");
+        let folder = self.new_folder.read(cx).value().trim().to_owned();
+        let goal = self.new_goal.read(cx).value().trim().to_owned();
+        if folder.is_empty() || goal.is_empty() {
+            return false;
+        }
+        if let Err(error) = self.workspace.sources().add_project(&folder, &goal) {
+            self.project_error = Some(tr!("Cannot add the project: {error}", error = error));
+            cx.notify();
+            return false;
+        }
+        self.project_error = None;
+        for input in [&self.new_folder, &self.new_goal] {
+            input.update(cx, |input, cx| input.set_value("", window, cx));
+        }
+        true
+    }
+
     pub(crate) fn run_setting(
         &mut self,
         intent: &Intent,
@@ -2054,16 +2098,10 @@ impl Shell {
         }
         let prepared = self.prepare_cloud_intent(intent, window, cx);
         let intent = prepared.as_ref().unwrap_or(intent);
-        if *intent == Intent::AddProject {
-            let folder = self.new_folder.read(cx).value().trim().to_owned();
-            let goal = self.new_goal.read(cx).value().trim().to_owned();
-            if !folder.is_empty() && !goal.is_empty() {
-                self.workspace.sources().add_project(&folder, &goal);
-                for input in [&self.new_folder, &self.new_goal] {
-                    input.update(cx, |input, cx| input.set_value("", window, cx));
-                }
-            }
+        if *intent == Intent::AddProject && !self.submit_project(window, cx) {
+            return;
         }
+        self.handle_context_intent(intent, window, cx);
         if let Intent::OpenSignInUrl(url) = intent
             && (orbist_protocol::account::is_vendor_url(url)
                 || url == "https://github.com/orbister/orbist/issues/216")
@@ -2126,6 +2164,92 @@ impl Shell {
         }
         self.refresh(window, cx);
         cx.notify();
+    }
+
+    fn handle_context_intent(
+        &mut self,
+        intent: &Intent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        orbist_trace::skip!("Called from run_setting which records desktop.setting_action");
+        match intent {
+            Intent::WorkspaceCreate => {
+                let name = self.forms.workspace.read(cx).value().trim().to_owned();
+                if !name.is_empty() {
+                    self.pages.settings_error =
+                        self.workspace.sources().create_workspace(&name).err();
+                    self.forms
+                        .workspace
+                        .update(cx, |input, cx| input.set_value("", window, cx));
+                }
+            }
+            Intent::AddRepository(index) => {
+                let folder = self.forms.repo.read(cx).value().trim().to_owned();
+                if !folder.is_empty() {
+                    self.pages.settings_error = self
+                        .workspace
+                        .sources()
+                        .add_repository(*index, &folder)
+                        .err();
+                    self.forms
+                        .repo
+                        .update(cx, |input, cx| input.set_value("", window, cx));
+                }
+            }
+            Intent::MoveRepository(project, repository) => {
+                let dest = self.forms.move_repo.read(cx).value().trim().to_owned();
+                if !dest.is_empty() {
+                    self.pages.settings_error = self
+                        .workspace
+                        .sources()
+                        .move_repository(*project, *repository, &dest)
+                        .err();
+                    self.forms
+                        .move_repo
+                        .update(cx, |input, cx| input.set_value("", window, cx));
+                }
+            }
+            Intent::SaveInstructions(index) => {
+                let shared = self
+                    .forms
+                    .shared_instructions
+                    .read(cx)
+                    .value()
+                    .trim()
+                    .to_owned();
+                let private = self
+                    .forms
+                    .private_instructions
+                    .read(cx)
+                    .value()
+                    .trim()
+                    .to_owned();
+                self.pages.settings_error = self
+                    .workspace
+                    .sources()
+                    .save_instructions(*index, &shared, &private)
+                    .err();
+            }
+            Intent::ApproveSuggestion {
+                project,
+                kind,
+                subject,
+                personal,
+                receipt,
+            } => {
+                let typed = self.wording.read(cx).value().trim().to_owned();
+                let wording = (!typed.is_empty()).then_some(typed.as_str());
+                self.workspace
+                    .sources()
+                    .approve_suggestion(*project, kind, subject, wording, *personal, receipt);
+                if wording.is_some() {
+                    self.wording
+                        .update(cx, |input, cx| input.set_value("", window, cx));
+                }
+            }
+            _ => {}
+        }
     }
 
     fn reworded(

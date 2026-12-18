@@ -42,7 +42,7 @@ pub fn settings(home: &mut Coordinator, data: &Path, request: &LocalRequest) -> 
         return refused();
     }
     if let Scope::Project { project, .. } = scope
-        && !desktop::projects(home).is_ok_and(|ps| {
+        && !desktop::all_projects(home).is_ok_and(|ps| {
             ps.iter()
                 .any(|p| p.id.0.to_string() == *project && p.folder.is_dir())
         })
@@ -199,7 +199,7 @@ fn standalone(
     {
         return None;
     }
-    let mut matches = desktop::projects(home)
+    let mut matches = desktop::all_projects(home)
         .ok()?
         .into_iter()
         .filter(|p| p.folder == directory && p.folder.canonicalize().is_ok_and(|p| p == directory));
@@ -615,7 +615,7 @@ fn read_page(
         if agent.is_some() {
             return None;
         }
-        let directory = desktop::projects(home)
+        let directory = desktop::all_projects(home)
             .ok()?
             .into_iter()
             .find(|p| p.id.0.to_string() == owner.project)?

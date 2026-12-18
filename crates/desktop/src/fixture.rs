@@ -188,7 +188,7 @@ fn turn(speaker: Speaker, text: &str) -> Turn {
 }
 
 fn mates() -> Vec<FirstMate> {
-    orbist_trace::skip!("Build fixed project marks for desktop examples");
+    orbist_trace::skip!("Builds sample fixture first mates without mutating state");
     let crew = |samples: &[Sample]| samples.iter().map(Sample::build).collect();
     vec![
         FirstMate {
@@ -209,6 +209,7 @@ fn mates() -> Vec<FirstMate> {
                     "Orbist is waiting on the pairing scope. Fieldnotes is indexing the field notes while its glossary source is unavailable.",
                 ),
             ],
+            recalled: Vec::new(),
         },
         FirstMate {
             appearance: Some([0, 0]),
@@ -228,6 +229,7 @@ fn mates() -> Vec<FirstMate> {
                     "Antigravity mapped the pairing tradeoff. Codex is replaying checkpoints on the build host. The pairing scope is ready for your decision.",
                 ),
             ],
+            recalled: Vec::new(),
         },
         FirstMate {
             appearance: Some([1, 1]),
@@ -247,6 +249,7 @@ fn mates() -> Vec<FirstMate> {
                     "Claude is indexing 48 local notes. Pi landed a site-visit template. This folder has no Git repository.",
                 ),
             ],
+            recalled: Vec::new(),
         },
     ]
 }

@@ -131,6 +131,10 @@ object PhoneOwnThemes {
  * Sizes are the pictures' bytes before base64, as the home weighs them.
  */
 object PhonePictureBudget {
+    fun fitsJpeg(bytes: Int): Boolean =
+        bytes in 1..(4 * 1024 * 1024) && (bytes + 2) / 3 * 4 <= PhoneLimits.imageBase64
+
+
     /**
      * A set's bytes on Android: less than the home's `PhoneLimits.messagePictures`, because the set goes as base64, a
      * third larger, in one message no longer than `PhoneSocket.MOST_BYTES`, with room left for the words.

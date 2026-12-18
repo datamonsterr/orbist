@@ -579,6 +579,8 @@ _version: 1
 "Remove the app": "Eliminar la aplicación"
 "Missing confirmation pipe": "Falta el canal de confirmación"
 "Already quitting": "Orbist ya se está cerrando"
+"Cannot add the project: {error}": "No se puede añadir el proyecto: {error}"
+"Cannot save unsent work: {error}": "No se puede guardar el trabajo pendiente de envío: {error}"
 "Orbist → Machine setup": "Orbist → Configuración del equipo"
 "Machine setup · {done} of {total} steps": "Configuración del equipo · {done} de {total} pasos"
 "ENV-{id} · Orbist → Machine setup": "ENV-{id} · Orbist → Configuración del equipo"

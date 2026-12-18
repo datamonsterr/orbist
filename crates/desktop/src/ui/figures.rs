@@ -362,7 +362,53 @@ fn falling(shell: &Shell, millis: u16, cx: &Context<Shell>) -> AnyElement {
     }
 }
 
+fn blocked_notices(shell: &Shell) -> Vec<AnyElement> {
+    orbist_trace::skip!("Renders blocked capability notices for the sandboxed preview");
+    shell
+        .views
+        .sandbox
+        .notice()
+        .into_iter()
+        .enumerate()
+        .map(|(index, notice)| {
+            control(("blocked", index), Role::Label, notice.clone())
+                .text_size(size_of(11.5))
+                .text_color(theme::lava())
+                .child(notice)
+                .into_any_element()
+        })
+        .collect()
+}
+
+fn speed_scale(chosen: usize, controls: &[String]) -> AnyElement {
+    orbist_trace::skip!("Renders the speed slider scale labels");
+    let end = |index: usize, text: &String| {
+        control(("speed-end", index), Role::Label, text.clone())
+            .text_size(size_of(11.5))
+            .text_color(theme::quiet())
+            .child(text.clone())
+    };
+    let value = tr!("Speed {a0}", a0 = speed_name(chosen));
+    div()
+        .flex()
+        .child(
+            div()
+                .flex_1()
+                .children(controls.first().map(|text| end(0, text))),
+        )
+        .child(control("speed-value", Role::Label, value).child(mono(speed_name(chosen), 12.0)))
+        .child(
+            div()
+                .flex_1()
+                .flex()
+                .justify_end()
+                .children(controls.get(1).map(|text| end(1, text))),
+        )
+        .into_any_element()
+}
+
 pub fn preview(shell: &Shell, controls: &[String], cx: &mut Context<Shell>) -> Vec<AnyElement> {
+    orbist_trace::skip!("Renders sandboxed card preview and blocked capability notices");
     let chosen = shell.views.speed;
     let millis = SPEEDS.get(chosen).map_or(1800, |speed| speed.0);
     let stage = div()
@@ -410,16 +456,16 @@ pub fn preview(shell: &Shell, controls: &[String], cx: &mut Context<Shell>) -> V
                     ),
             )
             .on_click(cx.listener(move |shell, _, _, cx| {
-                shell.views.speed = index;
+                if shell
+                    .views
+                    .sandbox
+                    .request(crate::flows::Capability::CardAction, "set speed")
+                {
+                    shell.views.speed = index;
+                }
                 cx.notify();
             }))
     });
-    let end = |index: usize, text: &String| {
-        control(("speed-end", index), Role::Label, text.clone())
-            .text_size(size_of(11.5))
-            .text_color(theme::quiet())
-            .child(text.clone())
-    };
     let reached = f32::from(u8::try_from(chosen).unwrap_or(0)) * 0.2;
     let track = |width: f32, color: gpui::Hsla| {
         div()
@@ -437,22 +483,7 @@ pub fn preview(shell: &Shell, controls: &[String], cx: &mut Context<Shell>) -> V
         .child(track(reached, theme::accent()))
         .children(stops)
         .into_any_element();
-    let value = tr!("Speed {a0}", a0 = speed_name(chosen));
-    let scale = div()
-        .flex()
-        .child(
-            div()
-                .flex_1()
-                .children(controls.first().map(|text| end(0, text))),
-        )
-        .child(control("speed-value", Role::Label, value).child(mono(speed_name(chosen), 12.0)))
-        .child(
-            div()
-                .flex_1()
-                .flex()
-                .justify_end()
-                .children(controls.get(1).map(|text| end(1, text))),
-        )
-        .into_any_element();
-    vec![stage, stops, scale]
+    let mut elements = vec![stage, stops, speed_scale(chosen, controls)];
+    elements.extend(blocked_notices(shell));
+    elements
 }

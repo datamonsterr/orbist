@@ -341,6 +341,7 @@ fn project_page_renames_tags_and_sets_rigor(cx: &mut TestAppContext) {
         FixtureWorkspace::every_state(),
         SettingsTab::ProjectPage(1),
     );
+    cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(3200.0)));
     assert_seen(
         cx,
         &[

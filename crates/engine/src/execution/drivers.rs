@@ -183,20 +183,10 @@ fn version_of(program: &Path, programs: &Programs) -> Option<String> {
         .arg("--version")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null());
+        .stderr(Stdio::piped());
     let mut driver = Driver::spawn(command).ok()?;
-    let stdout = driver.0.stdout().take()?;
-    let (tx, rx) = mpsc::channel();
-    let _reader = thread::Builder::new()
-        .spawn(move || {
-            let mut buffer = String::new();
-            if let Ok(size) = stdout.take(PROBE_MAX_BYTES + 1).read_to_string(&mut buffer)
-                && size as u64 <= PROBE_MAX_BYTES
-            {
-                let _sent = tx.send(buffer);
-            }
-        })
-        .ok()?;
+    let stdout = probe_pipe(driver.0.stdout().take()?)?;
+    let stderr = probe_pipe(driver.0.stderr().take()?)?;
     let deadline = Instant::now() + PROBE_TIMEOUT;
     loop {
         match driver.success().ok()? {
@@ -206,9 +196,56 @@ fn version_of(program: &Path, programs: &Programs) -> Option<String> {
         }
     }
     drop(driver);
-    let output = rx.recv_timeout(PROBE_POLL * 10).ok()?;
-    let line = output.split_once('\n')?.0.trim().to_owned();
-    (!line.is_empty()).then_some(line)
+    let deadline = Instant::now() + PROBE_POLL * 10;
+    [stdout, stderr].into_iter().find_map(|pipe| {
+        pipe.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .ok()
+    })
+}
+
+fn probe_pipe(pipe: impl Read + Send + 'static) -> Option<mpsc::Receiver<String>> {
+    orbist_trace::skip!("Bounded probe output may contain sensitive CLI diagnostics");
+    let (tx, rx) = mpsc::channel();
+    thread::Builder::new()
+        .spawn(move || {
+            let mut buffer = String::new();
+            if let Ok(size) = pipe.take(PROBE_MAX_BYTES + 1).read_to_string(&mut buffer)
+                && size as u64 <= PROBE_MAX_BYTES
+                && let Some((complete, _)) = buffer.rsplit_once('\n')
+                && let Some(line) = complete
+                    .lines()
+                    .map(str::trim)
+                    .find(|line| version_line(line))
+            {
+                let _sent = tx.send(line.to_owned());
+            }
+        })
+        .ok()?;
+    Some(rx)
+}
+
+fn version_line(line: &str) -> bool {
+    orbist_trace::skip!("Pure recognition of CLI version banners");
+    if line == "codex" {
+        return true;
+    }
+    let line = line.strip_suffix(" (Claude Code)").unwrap_or(line);
+    let version = match line.split_once(' ') {
+        Some(("codex-cli" | "codex" | "claude" | "agy" | "pi" | "Pi" | "Antigravity", value)) => {
+            value
+        }
+        Some(_) => return false,
+        None => line,
+    };
+    let version = version.strip_prefix('v').unwrap_or(version);
+    let core = version.split(['-', '+']).next().unwrap_or_default();
+    (core.contains('.') || line != version)
+        && core
+            .split('.')
+            .all(|part| !part.is_empty() && part.bytes().all(|c| c.is_ascii_digit()))
+        && version
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b".-+".contains(&c))
 }
 
 const DRIVERS: &str = "drivers/";

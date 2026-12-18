@@ -72,6 +72,8 @@ fn project(
     ProjectSettings {
         project: Project::new(folder, goal, repositories),
         instructions: "AGENTS.md".to_owned(),
+        shared_instructions: String::new(),
+        private_instructions: String::new(),
         spec: "docs/product.md".to_owned(),
         delivery: 0,
         autonomy: 1,
@@ -91,6 +93,7 @@ fn project(
         }),
         working_branch: "orbist/work".to_owned(),
         default_branch: "main".to_owned(),
+        selected_repository: 0,
         tag_notes: Vec::new(),
         ask_before_tools: false,
     }
@@ -585,7 +588,7 @@ impl ProjectSource for FixtureSettings {
     fn projects(&self) -> Vec<ProjectSettings> {
         self.projects.borrow().clone()
     }
-    fn add_project(&self, folder: &str, goal: &str) {
+    fn add_project(&self, folder: &str, goal: &str) -> Result<(), String> {
         orbist_trace::skip!(
             "<FixtureSettings as ProjectSource>::add_project only builds view elements from current state and changes nothing"
         );
@@ -600,6 +603,7 @@ impl ProjectSource for FixtureSettings {
         self.projects
             .borrow_mut()
             .push(project(id, folder, goal, &[], (0, 0)));
+        Ok(())
     }
     fn set_project_appearance(&self, index: usize, pair: [u8; 2]) {
         orbist_trace::skip!("Project settings service records appearance edits");
@@ -654,8 +658,16 @@ impl ProjectSource for FixtureSettings {
             }
             ProjectChange::Rigor(rigor) => settings.rigor = *rigor,
             ProjectChange::CostLimit(limit) => settings.cost_limit = *limit,
+            ProjectChange::Priority(priority) => priority.clone_into(&mut settings.priority),
+            ProjectChange::SpecPath(path) => path.clone_into(&mut settings.spec),
             ProjectChange::AskBeforeTools(enabled) => settings.ask_before_tools = *enabled,
             ProjectChange::Remove => {}
+        }
+    }
+    fn select_repository(&self, project: usize, repository: usize) {
+        orbist_trace::skip!("Selects a fixture repository row");
+        if let Some(settings) = self.projects.borrow_mut().get_mut(project) {
+            settings.selected_repository = repository;
         }
     }
     fn set_autonomy(&self, index: usize, autonomy: usize) {

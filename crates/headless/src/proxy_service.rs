@@ -66,7 +66,7 @@ fn launch(
         execution::system1::active(&Journal(home), &scope, data)?;
         (scope, run.account)
     } else {
-        let project = desktop::projects(home)
+        let project = desktop::all_projects(home)
             .ok()?
             .into_iter()
             .find(|p| p.folder == cwd && p.folder.canonicalize().is_ok_and(|p| p == cwd))?

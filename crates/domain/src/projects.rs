@@ -366,10 +366,26 @@ pub struct GitSelection {
 impl GitSelection {
     #[must_use]
     pub fn select(self, repository: RepositoryId) -> Self {
+        orbist_trace::skip!("Pure selection state transition; registry records the change");
         Self {
             repository: Some(repository.0),
             revision: self.revision + 1,
         }
+    }
+
+    #[must_use]
+    pub fn clear(self) -> Self {
+        orbist_trace::skip!("Pure selection reset; registry records the change");
+        Self {
+            repository: None,
+            revision: self.revision + 1,
+        }
+    }
+
+    #[must_use]
+    pub fn repository(self) -> Option<RepositoryId> {
+        orbist_trace::skip!("Pure read of selected repository");
+        self.repository.map(RepositoryId)
     }
 
     #[must_use]

@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Settings — Workspaces &amp; Multi-repo</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&amp;family=Space+Grotesk:wght@300;400;500;600&amp;display=swap">
+<style>
+body{margin:0;background:#05070d}*{box-sizing:border-box}
+.ml{font:500 10.5px 'Space Grotesk',sans-serif;letter-spacing:.09em;text-transform:uppercase;color:#7a86a0}
+.kc{font:500 10.5px 'JetBrains Mono',monospace;color:#98a4bd;border:1px solid rgba(150,180,255,.2);border-radius:4px;padding:1px 5px}
+.box{background:#0a0e18;border:1px solid rgba(150,180,255,.14);border-radius:16px;display:flex;flex-direction:column}
+.row{display:flex;align-items:center;gap:14px;padding:12px 16px;min-height:52px}.row+.row{border-top:1px solid rgba(150,180,255,.10)}
+.btn{height:30px;padding:0 12px;border-radius:8px;border:1px solid rgba(150,180,255,.2);background:none;color:#e9eef8;font:500 12.5px 'Space Grotesk';display:flex;align-items:center;gap:6px}
+.fld{height:34px;border-radius:10px;border:1px solid rgba(150,180,255,.16);background:#05070d;color:#e9eef8;font:400 13px 'JetBrains Mono',monospace;padding:0 12px;display:flex;align-items:center}
+</style>
+</helmet>
+<div style="width: 1280px; min-height: 1060px; background: #05070d; color: #e9eef8; font-family: 'Space Grotesk', sans-serif; display: flex; flex-direction: column">
+  <div style="height: 40px; display: flex; align-items: center; gap: 10px; padding: 0 16px; border-bottom: 1px solid rgba(150,180,255,.12)">
+    <span style="font-size: 13px; color: #7a86a0">Settings</span>
+    <span class="kc">Esc</span>
+    <span style="padding: 2px 8px; border-radius: 6px; border: 1px solid rgba(127,220,255,.35); color: #7fdcff; font-size: 12px">workspace: client-work</span>
+  </div>
+  <div style="width: 820px; margin: 40px auto; display: flex; flex-direction: column; gap: 28px">
+    <div style="display: flex; flex-direction: column; gap: 6px">
+      <h1 style="margin: 0; font-size: 28px; font-weight: 400">Workspaces &amp; repositories</h1>
+      <span style="font-size: 13px; color: #7a86a0">Switch isolated workspaces for Global briefs and search, and manage repositories per project.</span>
+    </div>
+    <section style="display: flex; flex-direction: column; gap: 10px">
+      <span class="ml">Workspaces</span>
+      <div class="box">
+        <div class="row">
+          <div style="flex: 1"><strong>client-work</strong> <span style="color: #7a86a0; font-size: 12px">· 2 projects</span></div>
+          <span style="font: 500 11.5px 'JetBrains Mono',monospace; color: #7fdcff">Active</span>
+        </div>
+        <div class="row">
+          <div style="flex: 1"><strong>default</strong> <span style="color: #7a86a0; font-size: 12px">· 3 projects</span></div>
+          <button class="btn">Switch</button>
+        </div>
+        <div class="row">
+          <div class="fld" style="flex: 1; color: #7a86a0">Workspace name</div>
+          <button class="btn">Create</button>
+        </div>
+      </div>
+    </section>
+    <section style="display: flex; flex-direction: column; gap: 10px">
+      <span class="ml">Project repositories — apps (GitHub · High)</span>
+      <div class="box">
+        <div class="row">
+          <div style="flex: 1"><div>ios</div><div style="font: 400 12px 'JetBrains Mono',monospace; color: #7a86a0">main · branch orbist/ios · 1 working · 1 waiting</div></div>
+          <span style="font: 500 11.5px 'JetBrains Mono',monospace; color: #7fdcff">Active</span>
+          <button class="btn">Move</button>
+          <button class="btn" style="color: #ff6b52; border-color: rgba(255,107,82,.4)">Remove</button>
+        </div>
+        <div class="row">
+          <div style="flex: 1"><div>web</div><div style="font: 400 12px 'JetBrains Mono',monospace; color: #7a86a0">main · branch feature/web · 0 working · 0 waiting</div></div>
+          <button class="btn">Select</button>
+          <button class="btn">Move</button>
+          <button class="btn" style="color: #ff6b52; border-color: rgba(255,107,82,.4)">Remove</button>
+        </div>
+        <div class="row">
+          <div class="fld" style="flex: 1; color: #7a86a0">Repository folder</div>
+          <button class="btn">Add</button>
+        </div>
+      </div>
+    </section>
+  </div>
+</div>
+</x-dc>
+</body>
+</html>

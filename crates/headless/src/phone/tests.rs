@@ -913,6 +913,41 @@ async fn late_push_cannot_restore_revoked_access() -> Result<(), Box<dyn std::er
 }
 
 #[tokio::test]
+async fn native_composer_counts_utf16_for_strings_and_objects() -> anyhow::Result<()> {
+    let home = Home::start(None);
+    let mut ws = Handset::new().native(&home).await;
+    let mut id = 0;
+    for units in [19_999, 20_000, 20_001] {
+        let text = "漢a😀".repeat(4999) + &"漢".repeat(units - 19_996);
+        for arg in [json!(text), json!({"text":text})] {
+            id += 1;
+            let frame = json!({"t":"invoke","id":id,"channel":"inf:converse","args":[arg]});
+            assert_eq!(exchange(&mut ws, frame).await?["ok"], units <= 20_000);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn oversized_jpeg_rejects_whole_batch_until_replaced() -> anyhow::Result<()> {
+    let root = tempfile::tempdir()?;
+    let photo = |size| {
+        let mut bytes = vec![0xff, 0xd8, 0xff, 0xe0];
+        bytes.resize(size, 0);
+        Photo {
+            data: STANDARD.encode(bytes),
+        }
+    };
+    let limit = 4 << 20;
+    assert!(super::pictures(root.path(), &[photo(16), photo(limit + 1)]).is_err());
+    assert!(!root.path().join("phone/photos").exists());
+    let paths =
+        super::pictures(root.path(), &[photo(16), photo(limit)]).map_err(anyhow::Error::msg)?;
+    assert_eq!(paths.len(), 2);
+    Ok(())
+}
+
+#[tokio::test]
 async fn rejected_photo_batch_leaves_no_private_files() -> Result<(), Box<dyn std::error::Error>> {
     let home = Home::start(None);
     let mut line = Handset::new().native(&home).await;

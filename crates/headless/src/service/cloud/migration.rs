@@ -57,7 +57,11 @@ fn routes(runtime: &Runtime, view: &mut CloudView, next: RouteChange) {
 }
 
 impl Runtime {
-    fn pair(&self, d: Destination) -> Result<&cloud::Store> {
+    fn pair(&self, mode: cloud::NetworkMode, d: Destination) -> Result<&cloud::Store> {
+        if d.kind != cloud::ProviderKind::Local && mode.send(d.kind, || Ok(())).is_err() {
+            orbist_trace::event!("network.blocked", "surface": "provider", "mode": format!("{mode:?}").to_lowercase());
+            return Err(UNAVAILABLE);
+        }
         let (service, store) = self.provider(d).ok_or(UNAVAILABLE)?;
         service.health().map_err(|_| UNAVAILABLE)?;
         Ok(store)
@@ -80,6 +84,23 @@ impl Runtime {
             c.status.is_err() && !(c.inherited && c.status == Err(cloud::Reason::Unsupported))
         }) {
             return Err("Connect the provider and grant the listed scopes first");
+        }
+        if approved.routes.primary.kind != cloud::ProviderKind::Local
+            && view
+                .network
+                .send(approved.routes.primary.kind, || Ok(()))
+                .is_err()
+        {
+            orbist_trace::event!(
+                "network.blocked",
+                "surface": "provider",
+                "mode": format!("{:?}", view.network).to_lowercase()
+            );
+            return Err(if view.network == orbist_cloud::NetworkMode::Offline {
+                "Offline mode blocks network providers"
+            } else {
+                "Privacy mode disables Orbist-operated services"
+            });
         }
         if approved.routes.primary == view.routes.primary {
             routes(self, view, approved.routes.clone());
@@ -108,8 +129,8 @@ impl Runtime {
             return Err("Finish pending sync before moving");
         }
         let plan = self
-            .pair(view.routes.primary)?
-            .plan(self.pair(after.primary)?, id)
+            .pair(view.network, view.routes.primary)?
+            .plan(self.pair(view.network, after.primary)?, id)
             .map_err(|_| UNAVAILABLE)?;
         if plan.workspace != view.workspace {
             return Err(UNAVAILABLE);
@@ -140,7 +161,7 @@ impl Runtime {
         if self.providers.is_empty() {
             return;
         }
-        let Ok(mut view) = self.read(home) else {
+        let Ok(mut view) = self.read_connected(home) else {
             return;
         };
         if !active(&view) {
@@ -206,8 +227,8 @@ impl Runtime {
             .as_mut()
             .filter(|m| m.id == id)
             .ok_or(UNAVAILABLE)?;
-        let source = self.pair(p.from)?;
-        let target = self.pair(p.to)?;
+        let source = self.pair(view.network, p.from)?;
+        let target = self.pair(view.network, p.to)?;
         if matches!(status.phase, Phase::Cleaned | Phase::Aborted) {
             return Err("Migration closed");
         }
@@ -290,6 +311,7 @@ impl Runtime {
         view: &mut CloudView,
         approved: &ApprovedPrune,
     ) -> Result<Reply> {
+        orbist_trace::event!("cloud.cleanup_requested");
         let entry = journal(home, approved.id)?;
         let status = view
             .migration
@@ -301,7 +323,7 @@ impl Runtime {
                     && m.to == view.routes.primary
             })
             .ok_or("Confirm the retained source for the current migration")?;
-        let source = self.pair(approved.source)?;
+        let source = self.pair(view.network, approved.source)?;
         if source.receipt(&entry.plan).map_err(|_| UNAVAILABLE)? != Some(Phase::Cleaned) {
             source.cleanup(&entry.plan, true).map_err(|_| UNAVAILABLE)?;
         }

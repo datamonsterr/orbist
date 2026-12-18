@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Devices — Pressure recommendation and maintenance</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&amp;family=Space+Grotesk:wght@300;400;500;600&amp;display=swap">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#05070d}
+main{width:880px;height:760px;padding:36px 60px;color:#e9eef8;background:#05070d;font:14px 'Space Grotesk',sans-serif}
+h1{font-size:28px;font-weight:400;letter-spacing:-.01em;margin:0 0 6px}
+p{margin:0;color:#98a4bd;font-size:13px;line-height:1.5}
+h2{font:500 10.5px 'Space Grotesk',sans-serif;letter-spacing:.09em;text-transform:uppercase;color:#7a86a0;margin:24px 0 10px 4px}
+section{background:#0a0e18;border:1px solid rgba(150,180,255,.14);border-radius:16px}
+.row{display:flex;align-items:center;gap:14px;padding:12px 16px;min-height:50px}
+.row+.row{border-top:1px solid rgba(150,180,255,.1)}
+.row>div{flex:1}small{display:block;font-size:12px;color:#98a4bd;margin-top:2px}
+button{display:inline-flex;align-items:center;justify-content:center;gap:8px;border:1px solid rgba(150,180,255,.2);border-radius:8px;background:none;color:inherit;height:30px;padding:0 12px;font:500 12.5px 'Space Grotesk',sans-serif}
+.primary{border-color:#7fdcff;background:rgba(127,220,255,.1)}
+code,time{font:400 11.5px 'JetBrains Mono',monospace;color:#98a4bd}
+</style>
+</helmet>
+<main>
+<h1>Recommendation and remote maintenance</h1>
+<p>Remote pressure reduces concurrency cleanly and never exposes host sleep or wake controls.</p>
+<h2>Remote pressure recommendation</h2>
+<section>
+  <div class="row">
+    <div>Available<small>Thermal pressure · concurrency reduced · 18% battery</small></div>
+    <code>0 agent slots · 0 build slots</code>
+  </div>
+  <div class="row">
+    <div>Desired vs applied revisions<small>Last verified 14:31 UTC · Drift detected</small></div>
+    <code>applied rev 3 / desired rev 4</code>
+  </div>
+</section>
+<h2>Confirm maintenance action</h2>
+<section>
+  <div class="row">
+    <div>Confirm before running maintenance on studio-mac<small>Orders Drain (LimitConcurrency 0) over fleet DeviceControl</small></div>
+    <button class="primary">Confirm</button><button>Cancel</button>
+  </div>
+</section>
+<h2>Maintenance history</h2>
+<section>
+  <div class="row">
+    <div>Reclaim · 4096 bytes reclaimed · 0 failed<small>Confirmed via remote worker control outcome</small></div>
+    <time>14:29</time>
+  </div>
+  <div class="row">
+    <div>LimitConcurrency(0) · Applied<small>Drained · new dispatch paused</small></div>
+    <time>14:26</time>
+  </div>
+</section>
+</main>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":880,"height":760}}'>
+class Component extends DCLogic { renderVals() { return {}; } }
+</script>
+</body>
+</html>

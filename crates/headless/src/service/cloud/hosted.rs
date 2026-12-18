@@ -1,4 +1,4 @@
-use super::{CloudView, Runtime};
+use super::{CloudView, NetworkGate, Runtime};
 use orbist_cloud::{
     Binding, Cloudflare, CloudflareApi, CloudflareVault, Compatibility, Destination, DirSecrets,
     Docker, DockerEngine, DockerSpec, Https, Id, OrbistManaged, Plan, Platform, Provider,
@@ -13,6 +13,8 @@ use std::{
 
 struct Guarded {
     transport: Box<dyn Transport>,
+    gate: NetworkGate,
+    kind: ProviderKind,
     offline: PathBuf,
     upgrading: PathBuf,
 }
@@ -25,7 +27,9 @@ impl Transport for Guarded {
         if self.upgrading.try_exists().unwrap_or(true) {
             return Err(Reason::Locked);
         }
-        self.transport.send(request)
+        self.gate
+            .mode()
+            .send(self.kind, || self.transport.send(request))
     }
 }
 
@@ -48,6 +52,7 @@ impl Platform for Provisioned {
 }
 
 fn connect(
+    gate: &NetworkGate,
     base: &Path,
     name: &str,
     kind: ProviderKind,
@@ -67,6 +72,8 @@ fn connect(
     let guard = |transport: Box<dyn Transport>| -> Box<dyn Transport> {
         Box::new(Guarded {
             transport,
+            gate: gate.clone(),
+            kind,
             offline: base.join("strict-offline"),
             upgrading: dir.join("upgrading"),
         })
@@ -213,6 +220,14 @@ impl Runtime {
             ("cloudflare", ProviderKind::Cloudflare),
             ("docker", ProviderKind::Docker),
         ] {
+            if self.network_gate.mode().send(kind, || Ok(())).is_err()
+                || self
+                    .providers
+                    .iter()
+                    .any(|(provider, _)| provider.destination().kind == kind)
+            {
+                continue;
+            }
             let driver = Driver(base.join(name));
             if ProviderKind::SELF_HOSTED.contains(&kind)
                 && driver.0.join("upgrading").exists()
@@ -220,7 +235,7 @@ impl Runtime {
             {
                 continue;
             }
-            if let Ok(pair) = connect(base, name, kind, workspace) {
+            if let Ok(pair) = connect(&self.network_gate, base, name, kind, workspace) {
                 orbist_trace::event!("cloud.provider.connected");
                 if ProviderKind::SELF_HOSTED.contains(&kind) && driver.0.join("upgrade").is_file() {
                     self.drivers.push((pair.0.destination(), driver.0));
@@ -231,7 +246,7 @@ impl Runtime {
     }
     pub(super) fn automatic(&mut self, view: &CloudView) {
         orbist_trace::skip!("Driver traces upgrade stages");
-        if view.pinned || self.upgrade.is_some() {
+        if !view.network.allows_network() || view.pinned || self.upgrade.is_some() {
             return;
         }
         let d = view.routes.primary;
@@ -286,4 +301,45 @@ fn deployment(
         .map_err(|_| Reason::Unavailable)?;
         Ok(url)
     }
+}
+
+#[test]
+fn hosted_transport_checks_live_policy_before_sending() {
+    use orbist_cloud::NetworkMode;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    struct Fake(Arc<AtomicUsize>);
+    impl Transport for Fake {
+        fn send(&self, _: &Req) -> Result<Resp, Reason> {
+            orbist_trace::skip!("Count fake provider requests");
+            self.0.fetch_add(1, Ordering::Relaxed);
+            Ok(Resp {
+                status: 200,
+                body: Vec::new(),
+            })
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let gate = NetworkGate::default();
+    let mut guarded = Guarded {
+        transport: Box::new(Fake(calls.clone())),
+        gate: gate.clone(),
+        kind: ProviderKind::OrbistManaged,
+        offline: dir.path().join("strict-offline"),
+        upgrading: dir.path().join("upgrading"),
+    };
+    let request = Req::new("PUT", "/store");
+    gate.set(NetworkMode::Privacy);
+    assert_eq!(guarded.send(&request), Err(Reason::Denied));
+    gate.set(NetworkMode::Offline);
+    assert_eq!(guarded.send(&request), Err(Reason::Offline));
+    guarded.kind = ProviderKind::Cloudflare;
+    assert_eq!(guarded.send(&request), Err(Reason::Offline));
+    assert_eq!(calls.load(Ordering::Relaxed), 0);
+    gate.set(NetworkMode::Privacy);
+    guarded.send(&request).unwrap();
+    guarded.kind = ProviderKind::OrbistManaged;
+    gate.set(NetworkMode::Online);
+    guarded.send(&request).unwrap();
+    assert_eq!(calls.load(Ordering::Relaxed), 2);
 }

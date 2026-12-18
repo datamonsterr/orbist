@@ -3,6 +3,7 @@ mod restore;
 mod retirement;
 use crate::execution::Scrubber;
 pub use merge::*;
+pub use orbist_cloud::NetworkMode;
 use orbist_cloud::{
     Capability, Category, Custody, Destination, HighWater, Id, PrivateKey, Provider, ProviderKind,
     Reason, Recipient, Resource, Store,
@@ -37,27 +38,6 @@ pub struct SecretConsent {
 pub struct Wrapped {
     consent: SecretConsent,
     bytes: Vec<u8>,
-}
-#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
-pub enum NetworkMode {
-    #[default]
-    Online,
-    Privacy,
-    Offline,
-}
-
-impl NetworkMode {
-    pub fn send<T>(
-        self,
-        endpoint: ProviderKind,
-        send: impl FnOnce() -> Result<T, Reason>,
-    ) -> Result<T, Reason> {
-        match (self, endpoint) {
-            (Self::Offline, _) => Err(Reason::Offline),
-            (Self::Privacy, ProviderKind::OrbistManaged) => Err(Reason::Denied),
-            _ => send(),
-        }
-    }
 }
 
 #[derive(Default, Debug)]

@@ -265,10 +265,35 @@ const route = async (request, env) => {
   return reply(404);
 };
 
+async function github(request, env, name) {
+  const source = JSON.parse(env.ORBIST_GITHUB_HOOKS ?? "[]").find((s) => s.name === name);
+  if (!source?.secret || !env.ORBIST_HOOK_HOME?.startsWith("https://")) return reply(404);
+  const signature = request.headers.get("x-hub-signature-256") ?? "";
+  if (!/^sha256=[a-f0-9]{64}$/.test(signature)) return reply(401);
+  if (Number(request.headers.get("content-length")) > 2097152) return reply(413);
+  const bytes = await request.arrayBuffer();
+  if (bytes.byteLength > 2097152) return reply(413);
+  const key = await crypto.subtle.importKey(
+    "raw", new TextEncoder().encode(source.secret),
+    { name: "HMAC", hash: "SHA-256" }, false, ["verify"],
+  );
+  const tag = Uint8Array.from(signature.slice(7).match(/../g), (v) => parseInt(v, 16));
+  if (!(await crypto.subtle.verify("HMAC", key, tag, bytes))) return reply(401);
+  const headers = new Headers();
+  for (const field of ["x-github-delivery", "x-github-event", "x-hub-signature-256"]) {
+    headers.set(field, request.headers.get(field) ?? "");
+  }
+  return fetch(new URL(`/hooks/github/${name}`, env.ORBIST_HOOK_HOME), {
+    method: "POST", headers, body: bytes, redirect: "error",
+  });
+}
+
 export default {
   async fetch(request, env) {
-    if (!authorized(request, env)) return reply(401);
     try {
+      const hook = /^\/hooks\/github\/([a-zA-Z0-9_-]+)$/.exec(new URL(request.url).pathname);
+      if (hook && request.method === "POST") return await github(request, env, hook[1]);
+      if (!authorized(request, env)) return reply(401);
       return await route(request, env);
     } catch {
       return reply(500);

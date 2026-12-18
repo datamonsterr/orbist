@@ -1,9 +1,9 @@
-use crate::card::Card;
+use crate::card::{Card, StepState};
 use crate::cases::crew_card;
 use crate::fixture_settings::FixtureSettings;
 use crate::model::{
-    CrewState, Crewmate, Event, FirstMate, PodSize, Provider, Quota, ServiceNotice, Speaker,
-    StoreRecovery, Turn, Workspace,
+    CrewState, Crewmate, Event, FirstMate, PlanStep, PodSize, Provider, Quota, ServiceNotice,
+    Speaker, StoreRecovery, Turn, Workspace,
 };
 use crate::settings::{Control, SettingsRow, SettingsSection};
 use crate::sources::SettingsSources;
@@ -36,6 +36,15 @@ struct Sample {
 
 impl Sample {
     fn build(&self) -> Crewmate {
+        orbist_trace::skip!("Builds fixture Crewmate from static sample data");
+        let steps = (0..self.steps.1)
+            .map(|index| PlanStep {
+                id: format!("{}-{}", self.key, index + 1),
+                title: format!("Step {}", index + 1),
+                state: StepState::in_plan(index, self.steps.0, self.state == CrewState::Landed),
+                parents: Vec::new(),
+            })
+            .collect();
         Crewmate {
             key: self.key.to_owned(),
             title: self.title.to_owned(),
@@ -48,6 +57,9 @@ impl Sample {
             files: self.files.to_owned(),
             steps_done: self.steps.0,
             steps_total: self.steps.1,
+            steps,
+            dependencies: Vec::new(),
+            copy_path: None,
         }
     }
 }
@@ -155,6 +167,19 @@ const BOARD_FAILURE: Sample = Sample {
     steps: (3, 7),
 };
 
+const BOARD_BLOCKED: Sample = Sample {
+    key: "ORB-28",
+    title: "Publish release summary",
+    provider: Provider::Grok,
+    state: CrewState::Blocked,
+    size: PodSize::Small,
+    note: "Waiting on ORB-26",
+    machine: "Awaiting placement",
+    elapsed: "—",
+    files: "—",
+    steps: (0, 2),
+};
+
 fn turn(speaker: Speaker, text: &str) -> Turn {
     Turn {
         speaker,
@@ -163,9 +188,11 @@ fn turn(speaker: Speaker, text: &str) -> Turn {
 }
 
 fn mates() -> Vec<FirstMate> {
+    orbist_trace::skip!("Build fixed project marks for desktop examples");
     let crew = |samples: &[Sample]| samples.iter().map(Sample::build).collect();
     vec![
         FirstMate {
+            appearance: None,
             id: "global".to_owned(),
             name: "Global".to_owned(),
             folder: None,
@@ -184,6 +211,7 @@ fn mates() -> Vec<FirstMate> {
             ],
         },
         FirstMate {
+            appearance: Some([0, 0]),
             id: "orbist".to_owned(),
             name: "Orbist".to_owned(),
             folder: Some("~/work/orbist".to_owned()),
@@ -202,6 +230,7 @@ fn mates() -> Vec<FirstMate> {
             ],
         },
         FirstMate {
+            appearance: Some([1, 1]),
             id: "fieldnotes".to_owned(),
             name: "Fieldnotes".to_owned(),
             folder: Some("~/work/fieldnotes".to_owned()),
@@ -403,6 +432,7 @@ impl FixtureWorkspace {
 
     #[must_use]
     pub fn every_state() -> Self {
+        orbist_trace::skip!("Builds fixture workspace covering every crew state");
         let mut workspace = Self::sample();
         if let Some(orbist) = workspace
             .first_mates
@@ -410,6 +440,7 @@ impl FixtureWorkspace {
             .find(|mate| mate.id == "orbist")
         {
             orbist.crew.push(BOARD_FAILURE.build());
+            orbist.crew.push(BOARD_BLOCKED.build());
         }
         workspace
     }
@@ -437,6 +468,20 @@ impl FixtureWorkspace {
             store_recovery: Some(recovery),
             ..self
         }
+    }
+
+    #[must_use]
+    pub fn with_heavy(self, heavy: crate::sources::HeavySummary) -> Self {
+        orbist_trace::skip!("Fixture builder for heavy task summary display");
+        *self.settings_data.heavy.borrow_mut() = Some(heavy);
+        self
+    }
+
+    #[must_use]
+    pub fn with_background_service(self, service: crate::sources::BackgroundService) -> Self {
+        orbist_trace::skip!("Fixture builder for macOS background service reporting");
+        *self.settings_data.background_service.borrow_mut() = Some(service);
+        self
     }
 
     #[must_use]

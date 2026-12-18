@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::rc::Rc;
 
 use crate::card::Card;
@@ -53,6 +54,7 @@ impl Provider {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum RingStyle {
     Dashed,
+    Blocked,
     Comet,
     Beacon,
     Broken,
@@ -62,6 +64,7 @@ pub enum RingStyle {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CrewState {
     Queued,
+    Blocked,
     Working,
     Asking,
     Failed,
@@ -69,8 +72,9 @@ pub enum CrewState {
 }
 
 impl CrewState {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Queued,
+        Self::Blocked,
         Self::Working,
         Self::Asking,
         Self::Failed,
@@ -79,8 +83,10 @@ impl CrewState {
 
     #[must_use]
     pub const fn spoken(self) -> &'static str {
+        orbist_trace::skip!("Pure label lookup for crew state");
         match self {
             Self::Queued => "queued",
+            Self::Blocked => "blocked",
             Self::Working => "working",
             Self::Asking => "asking you",
             Self::Failed => "failed",
@@ -90,8 +96,10 @@ impl CrewState {
 
     #[must_use]
     pub const fn ring(self) -> RingStyle {
+        orbist_trace::skip!("Pure ring style lookup for crew state");
         match self {
             Self::Queued => RingStyle::Dashed,
+            Self::Blocked => RingStyle::Blocked,
             Self::Working => RingStyle::Comet,
             Self::Asking => RingStyle::Beacon,
             Self::Failed => RingStyle::Broken,
@@ -101,8 +109,9 @@ impl CrewState {
 
     #[must_use]
     pub const fn primary_action(self) -> &'static str {
+        orbist_trace::skip!("Pure primary action lookup for crew state");
         match self {
-            Self::Queued | Self::Working => "Open card",
+            Self::Queued | Self::Blocked | Self::Working => "Open card",
             Self::Asking => "Answer",
             Self::Failed => "Retry",
             Self::Landed => "Review",
@@ -151,6 +160,14 @@ impl PodSize {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlanStep {
+    pub id: String,
+    pub title: String,
+    pub state: crate::card::StepState,
+    pub parents: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Crewmate {
     pub key: String,
     pub title: String,
@@ -163,6 +180,9 @@ pub struct Crewmate {
     pub files: String,
     pub steps_done: u8,
     pub steps_total: u8,
+    pub steps: Vec<PlanStep>,
+    pub dependencies: Vec<String>,
+    pub copy_path: Option<String>,
 }
 
 impl Crewmate {
@@ -206,6 +226,7 @@ pub struct Turn {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FirstMate {
+    pub appearance: Option<[u8; 2]>,
     pub id: String,
     pub name: String,
     pub folder: Option<String>,
@@ -232,6 +253,49 @@ pub struct Resume {
 pub struct Notice {
     pub id: String,
     pub text: String,
+}
+
+pub(crate) fn fresh_notices(latest: Vec<Notice>, announced: &mut HashSet<String>) -> Vec<Notice> {
+    orbist_trace::skip!("Deduplicate private notifications before the shell announces them");
+    let mut fresh: Vec<_> = latest
+        .into_iter()
+        .filter(|notice| announced.insert(notice.id.clone()))
+        .collect();
+    let completed: HashSet<_> = fresh
+        .iter()
+        .filter_map(|notice| notice.id.strip_prefix("done/").map(str::to_owned))
+        .collect();
+    fresh.retain(|notice| {
+        !notice
+            .id
+            .strip_prefix("Review ")
+            .and_then(|id| id.split_once(" · "))
+            .is_some_and(|(task, _)| completed.contains(task))
+    });
+    fresh
+}
+
+#[test]
+fn review_reminders_only_announce_after_a_separate_completion_refresh() {
+    let notice = |id: &str| Notice {
+        id: id.into(),
+        text: String::new(),
+    };
+    let mut seen = HashSet::new();
+    let batch = || {
+        vec![
+            notice("Review t1 · 2"),
+            notice("done/t1"),
+            notice("done/t2"),
+        ]
+    };
+    assert_eq!(
+        fresh_notices(batch(), &mut seen),
+        [notice("done/t1"), notice("done/t2")]
+    );
+    assert_eq!(fresh_notices(batch(), &mut seen), [] as [Notice; 0]);
+    let later = fresh_notices(vec![notice("done/t2"), notice("Review t2 · 3")], &mut seen);
+    assert_eq!(later, [notice("Review t2 · 3")]);
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -269,6 +333,10 @@ pub struct Unsent {
 }
 
 pub trait Workspace {
+    fn navigation(&self) -> Option<&orbist_engine::desktop::Navigation> {
+        orbist_trace::skip!("Fixture has no live desktop commands");
+        None
+    }
     fn keymap(&self) -> crate::keys::Keymap {
         orbist_trace::skip!("Fixture workspaces start with default shortcuts");
         crate::keys::Keymap::default()
@@ -373,6 +441,26 @@ pub trait Workspace {
 
     fn follow(&self, _notice: &str) -> Option<(String, String)> {
         None
+    }
+
+    fn notice_mate(&self, _notice: &str) -> Option<String> {
+        orbist_trace::skip!("Fixture workspaces have no live notice routing");
+        None
+    }
+
+    fn pinned_notes(&self, _mate: &str) -> Vec<orbist_protocol::PinnedNoteView> {
+        orbist_trace::skip!("Fixture workspaces have no persisted pinned notes");
+        Vec::new()
+    }
+
+    fn pin_note(&self, _note: orbist_protocol::PinnedNoteView) -> Result<(), String> {
+        orbist_trace::skip!("Fixture workspaces do not persist pinned notes");
+        Ok(())
+    }
+
+    fn unpin_note(&self, _id: &str) -> Result<(), String> {
+        orbist_trace::skip!("Fixture workspaces do not persist pinned notes");
+        Ok(())
     }
 
     fn activity(&self, _mate: &str) -> Vec<Event> {

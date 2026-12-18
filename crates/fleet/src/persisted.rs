@@ -34,6 +34,8 @@ pub(crate) struct Member {
     pub name: String,
     #[serde(default)]
     pub address: String,
+    #[serde(default)]
+    pub route: String,
 }
 
 #[derive(Serialize, Deserialize)]

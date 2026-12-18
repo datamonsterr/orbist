@@ -8,8 +8,8 @@ use orbist_domain::tasks::AttemptRef;
 use orbist_net::{Connection, NetError, Transport};
 use orbist_protocol::{
     Advertisement, AttemptReport, AttemptState, ControlOrder, DeviceKey, DriverReport, Envelope,
-    Heartbeat, HomePin, Message, NodeKey, PairingAccept, PairingOffer, Progress, ProtocolVersion,
-    Refusal, Role, Transcript,
+    HealthReport, Heartbeat, HomePin, Message, NodeKey, PairingAccept, PairingOffer, Progress,
+    ProtocolVersion, Refusal, Role, Transcript,
 };
 
 use orbist_remote::control::{BrainPermit, permit_of};
@@ -68,10 +68,12 @@ pub struct Device {
     sequence: u64,
     watched: Option<AttemptRef>,
     control: Option<ControlOrder>,
-    control_report: Option<(u64, Option<String>)>,
+    control_report: Option<(u64, Option<String>, Option<String>)>,
     progress: Option<Progress>,
     drivers: Vec<DriverReport>,
     drivers_known_by: Option<HomePin>,
+    health: Option<HealthReport>,
+    route: Option<String>,
 }
 
 pub(crate) fn wall_ms() -> Result<u64, SessionError> {
@@ -110,6 +112,8 @@ impl Device {
             control: None,
             control_report: None,
             progress: None,
+            health: None,
+            route: None,
         }
     }
 
@@ -321,37 +325,11 @@ impl Device {
         };
         let greeting = self.greeting(transport, &nonce, poll)?;
         self.send(&mut connection, greeting).await?;
-        let (steps, discovery, execution, busy) = match self.receive(&mut connection).await? {
-            Message::Welcome {
-                advertisement,
-                role,
-                generation,
-                standbys,
-            } => {
-                if !admits_generation(self.generation, generation) {
-                    return Err(SessionError::Refused(Refusal::StaleGeneration));
-                }
-                self.authenticate(
-                    &home.identity.node_key,
-                    &transport.local_identity().node_key,
-                    generation,
-                )?;
-                self.generation = generation;
-                if !standbys.is_empty() {
-                    self.standbys = standbys;
-                }
-                self.remember_homes()?;
-                self.credential = None;
-                self.role = role;
-                (
-                    advertisement.capabilities.contains(PROGRESS_STEPS),
-                    advertisement.capabilities.contains(DRIVER_DISCOVERY),
-                    advertisement.capabilities.contains(EXECUTION),
-                    advertisement.capabilities.contains(BUSY_CHECKOUT),
-                )
-            }
-            other => return Err(SessionError::from_reply(other)),
-        };
+        let (steps, discovery, execution, busy) = self.accept_welcome(
+            self.receive(&mut connection).await?,
+            &home.identity.node_key,
+            &transport.local_identity().node_key,
+        )?;
         let heartbeat = self.heartbeat();
         self.send(&mut connection, heartbeat).await?;
         let mut reported = self.control_report.take();
@@ -361,7 +339,11 @@ impl Device {
         loop {
             let reply = match self.receive(&mut connection).await? {
                 Message::Idle => match reported.take() {
-                    Some((id, failure)) => Message::ControlReport { id, failure },
+                    Some((id, failure, outcome)) => Message::ControlReport {
+                        id,
+                        failure,
+                        outcome,
+                    },
                     None => match found.take() {
                         Some(drivers) => {
                             self.drivers_known_by = Some(home.clone());
@@ -407,6 +389,41 @@ impl Device {
                 .await;
         }
         Ok(None)
+    }
+
+    fn accept_welcome(
+        &mut self,
+        reply: Message,
+        home: &NodeKey,
+        local: &NodeKey,
+    ) -> Result<(bool, bool, bool, bool), SessionError> {
+        orbist_trace::skip!("Applies coordinator welcome state and extracts peer capability flags");
+        let Message::Welcome {
+            advertisement,
+            role,
+            generation,
+            standbys,
+        } = reply
+        else {
+            return Err(SessionError::from_reply(reply));
+        };
+        if !admits_generation(self.generation, generation) {
+            return Err(SessionError::Refused(Refusal::StaleGeneration));
+        }
+        self.authenticate(home, local, generation)?;
+        self.generation = generation;
+        if !standbys.is_empty() {
+            self.standbys = standbys;
+        }
+        self.remember_homes()?;
+        self.credential = None;
+        self.role = role;
+        Ok((
+            advertisement.capabilities.contains(PROGRESS_STEPS),
+            advertisement.capabilities.contains(DRIVER_DISCOVERY),
+            advertisement.capabilities.contains(EXECUTION),
+            advertisement.capabilities.contains(BUSY_CHECKOUT),
+        ))
     }
 
     fn greeting(
@@ -495,7 +512,18 @@ impl Device {
                 .filter(|(_, state)| **state == AttemptState::Running)
                 .map(|(attempt, _)| attempt.clone())
                 .collect(),
+            health: self.health.take(),
         })
+    }
+
+    pub fn set_health(&mut self, health: HealthReport) {
+        orbist_trace::skip!("Stages a local host health report for the next heartbeat");
+        self.health = Some(health);
+    }
+
+    pub fn set_route(&mut self, route: impl Into<String>) {
+        orbist_trace::skip!("Records the active transport route label for the next advertisement");
+        self.route = Some(route.into());
     }
 
     pub fn set_drivers(&mut self, drivers: Vec<DriverReport>) {
@@ -508,11 +536,24 @@ impl Device {
     }
 
     pub fn report_control(&mut self, id: u64, failure: Option<String>) {
-        self.control_report = Some((id, failure));
+        orbist_trace::skip!("Stages a control report for the next coordinator sync");
+        self.control_report = Some((id, failure, None));
+    }
+
+    pub fn report_control_outcome(
+        &mut self,
+        id: u64,
+        failure: Option<String>,
+        outcome: Option<String>,
+    ) {
+        orbist_trace::skip!("Stages a control report with outcome for the next coordinator sync");
+        self.control_report = Some((id, failure, outcome));
     }
 
     fn advertisement(&self) -> Advertisement {
+        orbist_trace::skip!("Constructs a peer capability advertisement for handshake");
         let mut advertisement = Advertisement::new(self.version, CAPABILITIES);
+        advertisement.route.clone_from(&self.route);
         if self.version.major < ProtocolVersion::CURRENT.major {
             advertisement.capabilities.remove(PROGRESS_STEPS);
         }

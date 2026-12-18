@@ -15,6 +15,18 @@ pub struct Confirmed {
 }
 
 impl Confirmed {
+    #[must_use]
+    pub fn revision(&self) -> u64 {
+        orbist_trace::skip!("Pure read of verified copy revision");
+        self.revision
+    }
+
+    #[must_use]
+    pub fn confirmed_at(&self) -> u64 {
+        orbist_trace::skip!("Pure read of verified copy timestamp");
+        self.time
+    }
+
     pub fn verified(
         pin: Pin,
         proof: &PrivateKey,

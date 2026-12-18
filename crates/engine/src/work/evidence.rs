@@ -9,6 +9,8 @@ use crate::journal;
 struct Trail {
     task: String,
     criteria: Vec<String>,
+    #[serde(default)]
+    waived: bool,
     checks: Vec<String>,
     intended: Option<String>,
     spec: Option<String>,
@@ -47,6 +49,29 @@ fn update(
     home.commit_with(None, &[change])
 }
 
+pub(crate) fn definition(
+    home: &Coordinator,
+    task: &TaskId,
+    criterion: &str,
+    delegated: bool,
+) -> Result<orbist_store::Change, ReplicaError> {
+    orbist_trace::skip!("The intake or delegation commit records the definition");
+    let mut current = trail(home, task)?;
+    current.waived = delegated && criterion == "No automated check";
+    current.criteria = vec![criterion.to_owned()];
+    journal::put(key(task), &current)
+}
+
+pub(super) fn checkpoint_criteria(
+    journal: &impl orbist_fleet::Durable,
+    task: &TaskId,
+) -> Result<Vec<String>, ReplicaError> {
+    orbist_trace::skip!("Read-only copy for turn checkpoint");
+    Ok(journal::read::<Trail>(journal, &key(task))?
+        .unwrap_or_default()
+        .criteria)
+}
+
 pub fn require(home: &mut Coordinator, task: &TaskId, criterion: &str) -> Result<(), Refusal> {
     update(home, task, |trail| {
         trail.criteria.push(criterion.to_owned());
@@ -79,10 +104,15 @@ pub fn finish_task(
 pub fn finish_verified(home: &mut Coordinator, tasks: &[TaskId]) -> Result<Vec<TaskId>, Refusal> {
     let mut verified = Vec::new();
     for task in tasks {
-        let checks = trail(home, task)
-            .map_err(|_| Refusal::StorageUnavailable)?
-            .checks;
-        if checks.last().is_some_and(|result| result == "passed") {
+        orbist_trace::event!("task.verification_requested","task":task.0);
+        let current = trail(home, task).map_err(|_| Refusal::StorageUnavailable)?;
+        if current.criteria.iter().any(|c| !c.trim().is_empty())
+            && (current
+                .checks
+                .last()
+                .is_some_and(|result| result == "passed")
+                || current.waived)
+        {
             finish_task(home, task, None)?;
             verified.push(task.clone());
         }

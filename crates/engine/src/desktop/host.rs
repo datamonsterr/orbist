@@ -691,6 +691,11 @@ pub fn prepare_runs(home: &mut Coordinator, setup: Setup<'_>) -> Result<Vec<Orde
             Err(_) => return Err(ReplicaError::Unreplicated),
         }
     }
+    waiting.sort_by_key(|run| {
+        run.task
+            .strip_prefix('t')
+            .and_then(|id| id.parse::<u64>().ok())
+    });
     waiting.extend(retries);
     if waiting.is_empty() {
         return Ok(Vec::new());
@@ -711,11 +716,6 @@ pub fn prepare_runs(home: &mut Coordinator, setup: Setup<'_>) -> Result<Vec<Orde
                     .any(|driver| driver.harness == execution::harness_for(&login.provider))
         });
     let mut orders = Vec::new();
-    waiting.sort_by_key(|run| {
-        run.task
-            .strip_prefix('t')
-            .and_then(|id| id.parse::<u64>().ok())
-    });
     for mut run in waiting {
         if let Some(reason) = super::fleet::parent_hold(home, &run.task)? {
             super::fleet::hold(home, &run, &reason)?;

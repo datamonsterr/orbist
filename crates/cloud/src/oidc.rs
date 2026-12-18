@@ -303,6 +303,10 @@ impl OidcClient for HttpOidc {
     fn audience(&self, issuer: Issuer) -> Option<String> {
         self.provider(issuer).ok().map(|p| p.client.clone())
     }
+    fn available(&self, issuer: Issuer) -> bool {
+        orbist_trace::skip!("Pure registration check");
+        self.provider(issuer).is_ok()
+    }
     fn authenticate(&self, issuer: Issuer, nonce: &[u8; 32]) -> Result<Claims, Reason> {
         orbist_trace::skip!("OAuth exchanges contain authentication codes and tokens");
         let provider = self.provider(issuer)?;

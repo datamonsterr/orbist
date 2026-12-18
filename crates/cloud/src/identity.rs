@@ -30,6 +30,9 @@ pub trait OidcClient {
     fn audience(&self, _: Issuer) -> Option<String> {
         None
     }
+    fn available(&self, _: Issuer) -> bool {
+        true
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]

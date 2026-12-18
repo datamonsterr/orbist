@@ -204,7 +204,7 @@ pub(crate) async fn acknowledge_shutdown(
     if reply.send(LocalReply::Done).is_ok()
         && let Some(written) = completion
     {
-        let _ = tokio::time::timeout(std::time::Duration::from_secs(5), written).await;
+        let _result = tokio::time::timeout(std::time::Duration::from_secs(5), written).await;
     }
 }
 

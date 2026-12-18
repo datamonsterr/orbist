@@ -672,6 +672,7 @@ async fn beat<T: Transport + 'static>(
     witness: Option<Peer>,
     mut announced: bool,
 ) {
+    orbist_trace::skip!("Watchdog ticks trace quorum loss and replica transitions in fleet");
     let mut watch = Watchdog::default();
     loop {
         tokio::time::sleep(HEARTBEAT_INTERVAL).await;

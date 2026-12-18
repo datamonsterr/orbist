@@ -319,6 +319,29 @@ fn first_mates_keep_their_actions_when_the_board_has_them(cx: &mut TestAppContex
 }
 
 #[gpui::test]
+fn every_page_title_equals_the_last_breadcrumb_item(cx: &mut TestAppContext) {
+    let (shell, cx) = open_settings(cx, FixtureWorkspace::sample(), SettingsTab::General);
+    let mut problems = Vec::new();
+    for tab in every_tab() {
+        common::show_settings(&shell, cx, tab);
+        let labels: Vec<String> = laid_out(cx).into_iter().map(|(label, _)| label).collect();
+        let titles: Vec<&str> = labels
+            .iter()
+            .filter_map(|label| label.strip_prefix("title:"))
+            .collect();
+        match titles.as_slice() {
+            [title] => {
+                if !labels.contains(&format!("Current page: {title}")) {
+                    problems.push(format!("{tab:?}: title {title:?} is not the last crumb"));
+                }
+            }
+            other => problems.push(format!("{tab:?}: titles {other:?}")),
+        }
+    }
+    assert!(problems.is_empty(), "{problems:#?}");
+}
+
+#[gpui::test]
 fn every_settings_card_gives_every_setting_its_own_icon(cx: &mut TestAppContext) {
     let (shell, cx) = open_settings(cx, FixtureWorkspace::sample(), SettingsTab::Limits);
     let mut problems = Vec::new();
@@ -332,6 +355,11 @@ fn every_settings_card_gives_every_setting_its_own_icon(cx: &mut TestAppContext)
         if tab == SettingsTab::Limits {
             assert!(glyphs >= 13, "{tab:?}: {glyphs} row icons");
         }
+        problems.extend(
+            orbist_desktop::ui::probe::missing_icons()
+                .into_iter()
+                .map(|name| format!("{tab:?}: no embedded icon {name}")),
+        );
         problems.extend(
             repeated_glyphs(&items)
                 .into_iter()

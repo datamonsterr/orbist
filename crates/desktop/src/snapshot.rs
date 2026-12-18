@@ -126,7 +126,6 @@ fn settings_tab(name: &str) -> Option<SettingsTab> {
 fn as_drawn(tab: SettingsTab) -> Option<Intent> {
     Some(match tab {
         SettingsTab::Intelligence => Intent::Menu("menu Codex · Work".to_owned()),
-        SettingsTab::Devices => Intent::Menu("menu home-server".to_owned()),
         SettingsTab::Integrations => Intent::ShowActions("GitHub".to_owned()),
         _ => return None,
     })
@@ -193,8 +192,8 @@ fn settings_state(name: &str) -> Option<State> {
     }
     if name == "settings-devices-invite" {
         return Some(State {
-            tab: Some(SettingsTab::Devices),
             prepare: Some(|shell, window, cx| {
+                shell.show_settings(SettingsTab::Devices, window, cx);
                 shell.run_setting(&Intent::InvitePhone, window, cx);
             }),
             ..open(Overlay::Settings)

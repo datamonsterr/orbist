@@ -177,6 +177,12 @@ const FONTS: [&[u8]; 5] = [
     )),
 ];
 
+#[must_use]
+pub fn has(path: &str) -> bool {
+    orbist_trace::skip!("Asset lookup reads only embedded bytes");
+    FILES.iter().any(|(name, _)| *name == path)
+}
+
 pub struct Assets;
 
 impl AssetSource for Assets {

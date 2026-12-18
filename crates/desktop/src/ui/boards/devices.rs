@@ -442,7 +442,7 @@ fn device_menu(device: &Device, fleet: &View, cx: &mut Context<Shell>) -> AnyEle
             ("pencil", tr!("Rename"), edit(tr!("Rename"))),
             ("globe", tr!("Change address"), edit(tr!("Change address"))),
             (
-                "arrow-right",
+                "move",
                 tr!("Move home here"),
                 act_on(DeviceAction::MoveHome),
             ),

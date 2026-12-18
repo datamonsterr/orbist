@@ -2,6 +2,7 @@ use std::cell::{Cell, RefCell};
 
 thread_local! {
     static LABELS: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
+    static MISSING: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     static CARDS: Cell<usize> = const { Cell::new(0) };
 }
 
@@ -55,6 +56,30 @@ pub(crate) fn glyph(name: &str) -> Option<String> {
             count.get()
         });
         let name = format!("glyph:{name}#{next}");
+        note(&name);
+        name
+    })
+}
+
+pub(crate) fn icon(name: &str) {
+    orbist_trace::skip!("Test probe that remembers an icon name with no embedded file");
+    if LABELS.with(|labels| labels.borrow().is_some())
+        && !crate::assets::has(&format!("icons/{name}.svg"))
+    {
+        MISSING.with(|missing| missing.borrow_mut().push(name.to_owned()));
+    }
+}
+
+#[must_use]
+pub fn missing_icons() -> Vec<String> {
+    orbist_trace::skip!("Test probe that returns icon names drawn without an embedded file");
+    MISSING.with(|missing| std::mem::take(&mut *missing.borrow_mut()))
+}
+
+pub(crate) fn title(text: &str) -> Option<String> {
+    orbist_trace::skip!("Test probe that names the page title while recording");
+    LABELS.with(|labels| labels.borrow().is_some()).then(|| {
+        let name = format!("title:{text}");
         note(&name);
         name
     })

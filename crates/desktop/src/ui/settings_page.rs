@@ -1042,6 +1042,7 @@ fn breadcrumb(tab: SettingsTab, title: &str, cx: &mut Context<Shell>) -> gpui::D
                     tr!("Current page: {name}", name = name),
                 )
                 .min_w_0()
+                .px(px(2.0))
                 .text_color(theme::text())
                 .child(name),
             )
@@ -1075,7 +1076,13 @@ fn heading_of(head: Head, tab: SettingsTab, cx: &mut Context<Shell>) -> gpui::Di
                     control("settings-title", Role::Heading, tr!("Settings page"))
                         .text_size(size_of(28.0))
                         .min_w_0()
-                        .child(head.title),
+                        .child(
+                            div()
+                                .when_some(super::probe::title(&head.title), |title, selector| {
+                                    title.debug_selector(move || selector)
+                                })
+                                .child(head.title),
+                        ),
                 )
                 .children(head.beside),
         )

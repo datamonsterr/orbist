@@ -105,6 +105,8 @@ pub(super) fn project_mark([color, glyph]: [u8; 2]) -> (&'static str, gpui::Hsla
 }
 
 pub fn icon(name: &str, size: f32, color: gpui::Hsla) -> AnyElement {
+    orbist_trace::skip!("Builds an icon element and notes a missing asset for tests");
+    super::probe::icon(name);
     svg()
         .path(format!("icons/{name}.svg"))
         .size(px(size))

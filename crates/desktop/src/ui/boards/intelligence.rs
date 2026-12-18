@@ -1608,10 +1608,20 @@ pub fn view(
         return accounts_tab(state, shell, window, cx);
     }
     let board = shell.sources().models();
-    let head = Head::new(
-        tr!("Intelligence"),
-        tr!("Which model does what, and when to ask you."),
-    );
+    let head = match state.tab {
+        SettingsTab::Routing => Head::new(
+            tr!("Routing"),
+            tr!("Where each kind of task goes first, and what it falls back to."),
+        ),
+        SettingsTab::Limits => Head::new(
+            tr!("Limits"),
+            tr!("How much the crew may run at once, and when it stops."),
+        ),
+        _ => Head::new(
+            tr!("Models"),
+            tr!("Which model does what, and when to ask you."),
+        ),
+    };
     let mut body = vec![tabs(state.tab, cx)];
     let all = state.tab == SettingsTab::Models;
     if all {

@@ -207,8 +207,12 @@ pub fn containment_problems(cx: &mut VisualTestContext, what: &str) -> Vec<Strin
     let Some(column) = column else {
         return vec![format!("{what}: the settings column was not drawn")];
     };
-    if items.len() <= 10 {
-        return vec![format!("{what}: only {} elements measured", items.len())];
+    let inside = items
+        .iter()
+        .filter(|(_, bounds)| column.contains(&bounds.origin))
+        .count();
+    if inside < 4 {
+        return vec![format!("{what}: only {inside} elements inside the column")];
     }
     escaping(&items, column)
         .into_iter()

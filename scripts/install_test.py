@@ -446,6 +446,37 @@ class CleanHost(Installer):
         self.env["PATH"] += ":" + str(self.prefix / "bin")
         self.assertNotIn("PATH", self.install("--yes").stdout)
 
+    @unittest.skipIf(WINDOWS, "shell installer")
+    def test_path_block_is_per_prefix(self):
+        self.env["ORBIST_MANIFEST_URL"] = self.manifest(self.release())
+        profile = self.root / ".bashrc"
+        first = self.prefix
+        second = self.root / "second prefix"
+        for prefix in (first, second, second, first):
+            self.prefix = prefix
+            self.target = prefix / "bin/orbist"
+            self.installed(self.install("--yes", "--modify-path"))
+        text = profile.read_text()
+        for prefix in (first, second):
+            self.assertEqual(text.count(f"""export PATH='{prefix}/bin':"$PATH"\n"""), 1)
+        self.assertEqual(text.count("# >>> orbist PATH >>>"), 2)
+        result = self.install("--yes", "--modify-path")
+        self.assertIn("already in", result.stdout)
+
+    @unittest.skipUnless(platform.system() == "Linux", "Linux desktop")
+    def test_glibc_failure_is_not_a_library_hint(self):
+        self.env.update(DISPLAY=":1")
+        self.target.parent.mkdir(parents=True)
+        self.target.write_bytes(b"old")
+        body = (b'#!/bin/sh\n[ "$1" = --version ] || exit 0\n'
+                b'echo "orbist: /lib/x86_64-linux-gnu/libc.so.6: version GLIBC_2.39 not found (required by orbist)" >&2\nexit 1\n')
+        result = self.install("--yes", manifest=self.both_builds(body))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("newer glibc", result.stderr)
+        for text in ["libxkbcommon", "apt-get", "dnf", "--headless"]:
+            self.assertNotIn(text, result.stderr)
+        self.assertEqual(self.target.read_bytes(), b"old")
+
     def test_one_line_install(self):
         env = dict(self.env, ORBIST_MANIFEST_URL=self.both_builds())
         if WINDOWS:

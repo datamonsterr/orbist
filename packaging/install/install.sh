@@ -155,7 +155,8 @@ setup_path() {
     marker='# >>> orbist PATH >>>'
     if [ -n "$profile_file" ] && [ ! -L "$profile_file" ] &&
         { [ ! -e "$profile_file" ] || [ -f "$profile_file" ]; }; then
-        if [ -f "$profile_file" ] && grep -Fxq "$marker" "$profile_file"; then
+        if [ -f "$profile_file" ] &&
+            PATH_MARKER=$marker PATH_LINE=$line awk 'prev == ENVIRON["PATH_MARKER"] && $0 == ENVIRON["PATH_LINE"] { found = 1 } { prev = $0 } END { exit !found }' "$profile_file"; then
             echo "Orbist PATH block already in $profile_file"
         elif "$dry"; then
             if [ "$modify_path" = yes ]; then
@@ -418,6 +419,8 @@ if "$desktop"; then
     if ! diagnostic=$(LC_ALL=C "$stage" --version 2>&1); then
         printf 'Orbist desktop failed to start. Existing installation unchanged.\n%s\n' "$diagnostic" >&2
         case $diagnostic in
+            *GLIBC_*"not found"*)
+                fail "Desktop needs a newer glibc than this system provides, so Orbist cannot run here. Upgrade to a newer Linux release." ;;
             *"shared libr"*|*"shared object"*|*.so.*|*"not found"*)
                 packages='libxcb libxkbcommon libxkbcommon-x11'
                 package_hint 'libxcb1 libxkbcommon0 libxkbcommon-x11-0' "$packages" "$packages" "$packages"

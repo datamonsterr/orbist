@@ -1007,10 +1007,7 @@ pub fn view(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> AnyE
     orbist_trace::skip!("Settings render only reads current controls");
     let narrow = window.viewport_size().width < px(900.0);
     let drawn = if shell.remote_scope() {
-        Some((
-            Head::new(super::device_scope::title(shell.pages.tab), ""),
-            Vec::new(),
-        ))
+        Some((Head::new(super::device_scope::title(shell), ""), Vec::new()))
     } else {
         boards::view(shell, &shell.pages, window, cx)
     };

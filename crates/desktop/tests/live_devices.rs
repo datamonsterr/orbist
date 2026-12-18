@@ -608,11 +608,6 @@ fn picker_edits_only_the_selected_worker(cx: &mut TestAppContext) {
         );
     });
     for tab in [
-        SettingsTab::Panels,
-        SettingsTab::Integrations,
-        SettingsTab::Projects,
-        SettingsTab::Secrets,
-        SettingsTab::Observe,
         SettingsTab::Models,
         SettingsTab::Routing,
         SettingsTab::Limits,
@@ -629,6 +624,106 @@ fn picker_edits_only_the_selected_worker(cx: &mut TestAppContext) {
     click(cx, "Device");
     click(cx, "Device: studio");
     assert_seen(cx, &[&format!("Preset: {expected:?}")]);
+}
+
+#[cfg(any(debug_assertions, feature = "alpha"))]
+#[gpui::test]
+fn scoped_pages_install_worker_choices_and_show_its_receipt(cx: &mut TestAppContext) {
+    use orbist_engine::desktop::{install_revision, installed_setting};
+    use orbist_protocol::control::{CONFIG_BIT, SettingKey, SettingValue};
+    orbist_trace::skip!("Follow desktop edits through worker delivery and effective readback");
+    let folder = tempfile::tempdir().unwrap();
+    let served = Served::new(folder.path(), Programs::none());
+    let (shell, cx) = window(cx, &served);
+    press(cx, "enter");
+    let edits = [
+        (
+            SettingsTab::Projects,
+            "Tool permission: Inherit",
+            "Tool permission: Ask before tools",
+            SettingKey::Permission,
+            SettingValue::Ask,
+        ),
+        (
+            SettingsTab::Integrations,
+            "MCP: Configured servers",
+            "MCP: Disabled",
+            SettingKey::Mcp,
+            SettingValue::Disabled,
+        ),
+        (
+            SettingsTab::Observe,
+            "Health readings in trace: Normal",
+            "Health readings in trace: Quiet",
+            SettingKey::Diagnostics,
+            SettingValue::Quiet,
+        ),
+        (
+            SettingsTab::Intelligence,
+            "Routing: Automatic",
+            "Routing: Explicit only",
+            SettingKey::Routing,
+            SettingValue::ExplicitOnly,
+        ),
+    ];
+    for (tab, before, _, key, _) in edits {
+        show_settings(&shell, cx, tab);
+        assert!(!seen(cx, "Device"));
+        assert_eq!(seen(cx, before), key != SettingKey::Routing);
+    }
+    show_settings(&shell, cx, SettingsTab::Secrets);
+    assert!(!seen(cx, "Device"));
+    assert_seen(cx, &["Credential reference: Automatic"]);
+    let (home, peer, mut studio, _) = enroll(&served);
+    show_settings(&shell, cx, SettingsTab::Secrets);
+    click(cx, "Device");
+    click(cx, "Device: studio");
+    assert_seen(cx, &["Editing studio", "Credential reference: Automatic"]);
+    assert!(!seen(cx, "Check again"));
+    for (tab, before, _, _, _) in edits {
+        show_settings(&shell, cx, tab);
+        assert_seen(cx, &["Device", "Editing studio", before]);
+        assert_eq!(
+            seen(cx, "Sign in on studio"),
+            tab == SettingsTab::Intelligence
+        );
+        click(cx, before);
+        served.settle();
+    }
+    let worker = folder.path().join("studio");
+    std::fs::create_dir(&worker).unwrap();
+    served.seed(move |coordinator| {
+        let node = peer.local_identity().node_key.clone();
+        run_exchange(coordinator, &home, &mut studio, &peer, Timestamp(now_ms()));
+        let order = studio.take_control().unwrap();
+        let values = match order.action {
+            DeviceControl::Configure { values } => Some(values),
+            _ => None,
+        }
+        .expect("worker configuration");
+        install_revision(&worker, order.id & !CONFIG_BIT, &values).unwrap();
+        studio.report_control(order.id, None);
+        run_exchange(coordinator, &home, &mut studio, &peer, Timestamp(now_ms()));
+        let config = coordinator.device_settings(&node).unwrap();
+        for (_, _, _, key, value) in edits {
+            assert_eq!(installed_setting(&worker, key).unwrap(), Some(value));
+            assert_eq!(config.installed[&key], value);
+        }
+        assert_eq!(
+            coordinator
+                .device_settings(&coordinator.identity().node_key)
+                .unwrap()
+                .desired,
+            0
+        );
+    });
+    click(cx, "Device");
+    click(cx, "Device: studio");
+    for (tab, _, after, _, _) in edits {
+        show_settings(&shell, cx, tab);
+        assert_seen(cx, &[after]);
+        assert_eq!(seen(cx, "Online · rev 4/4"), tab == SettingsTab::Observe);
+    }
 }
 
 #[gpui::test]

@@ -268,7 +268,7 @@ impl Runtime {
         let workspace = keys.pin().workspace;
         let state = vault.path("sync.state");
         let mut sync = if state.exists() {
-            Sync::resume(&keys, &state, local, SyncPolicy::default()).map_err(custody_error)?
+            Sync::resume_saved(&keys, &state, SyncPolicy::default()).map_err(custody_error)?
         } else {
             Sync::new(local, workspace)
         };
@@ -294,10 +294,19 @@ impl Runtime {
             sync: Some((sync, keys, state)),
             ..Self::default()
         };
+        runtime.register(&vault.base, workspace);
         runtime.inventory = host_inventory();
         runtime.reopen_phones(&vault)?;
         runtime.vault = Some(vault);
-        runtime.unlock_latest().map_err(custody_error)?;
+        if runtime
+            .sync
+            .as_ref()
+            .is_some_and(|(sync, _, _)| sync.status().destination == local)
+        {
+            runtime.unlock_latest().map_err(custody_error)?;
+        } else {
+            let _recovery = runtime.unlock_latest();
+        }
         Ok(runtime)
     }
 
@@ -370,14 +379,15 @@ impl Runtime {
     }
 
     pub(super) fn unlock_latest(&mut self) -> std::result::Result<(), Reason> {
-        let (Some(vault), Some((sync, keys, _)), Some((_, store))) =
-            (&self.vault, &self.sync, self.providers.first())
-        else {
+        orbist_trace::skip!("Recovery follows the authenticated sync destination");
+        let (Some(vault), Some((sync, keys, _))) = (&self.vault, &self.sync) else {
             return Ok(());
         };
         let Some((revision, time)) = sync.last() else {
             return Ok(());
         };
+        let destination = sync.status().destination;
+        let store = &self.provider(destination).ok_or(Reason::Unavailable)?.1;
         let Some((_, bytes)) = store.latest_copy()? else {
             return Ok(());
         };
@@ -388,7 +398,7 @@ impl Runtime {
             pin,
             proof,
             copy,
-            Destination::default().instance,
+            destination.instance,
             vault.restore_path(),
             vault.marks()?,
         )?);
@@ -417,6 +427,10 @@ impl Runtime {
     }
 
     pub(super) fn retry_sync(&mut self, view: &mut CloudView) -> Result<Reply> {
+        orbist_trace::skip!("Sync result recorded after provider settlement");
+        if super::migration::active(view) {
+            return Err("Finish migration before syncing");
+        }
         let production = self.vault.is_some();
         let now = crate::view::millis() / 1000;
         let (sync, keys, path) = self

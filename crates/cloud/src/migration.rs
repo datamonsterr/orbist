@@ -242,8 +242,38 @@ impl State {
         Ok(())
     }
 }
-pub struct Store(Connection);
+pub struct Store(Connection, Option<crate::hosted::Hosted>);
 impl Store {
+    fn empty(destination: Destination, workspace: Id, writable: bool) -> State {
+        orbist_trace::skip!("An empty target cannot serve writes before activation");
+        State {
+            destination,
+            workspace,
+            epoch: u64::from(writable),
+            writable,
+            log: vec![],
+            buffer: vec![],
+            journal: None,
+            staging: None,
+            activated: None,
+            retired: vec![],
+            verified: vec![],
+            pins: vec![],
+            receipts: vec![],
+        }
+    }
+    pub(crate) fn hosted(link: crate::remote::Remote, workspace: Id) -> Result<Self, Reason> {
+        orbist_trace::skip!("Connection holds only the transaction lock, data stays remote");
+        Ok(Self(
+            Connection::open_in_memory()?,
+            Some(crate::hosted::Hosted {
+                link,
+                workspace,
+                version: std::cell::Cell::new(0),
+            }),
+        ))
+    }
+
     pub fn create(path: &Path, destination: Destination, workspace: Id) -> Result<Self, Reason> {
         Self::init(path, destination, workspace, true)
     }
@@ -256,38 +286,23 @@ impl Store {
         workspace: Id,
         writable: bool,
     ) -> Result<Self, Reason> {
+        orbist_trace::skip!("Provider state transitions are traced by the cloud service");
         std::fs::File::create_new(path).map_err(|_| Reason::Conflict)?;
-        let store = Self(Connection::open(path)?);
+        let store = Self(Connection::open(path)?, None);
         let tx = store.lock()?;
         tx.execute_batch(
             "CREATE TABLE state(id INTEGER PRIMARY KEY,body BLOB); PRAGMA user_version=1;",
         )?;
-        Self::save(
-            &tx,
-            &State {
-                destination,
-                workspace,
-                epoch: u64::from(writable),
-                writable,
-                log: vec![],
-                buffer: vec![],
-                journal: None,
-                staging: None,
-                activated: None,
-                retired: vec![],
-                verified: vec![],
-                pins: vec![],
-                receipts: vec![],
-            },
-        )?;
+        store.save(&tx, &Self::empty(destination, workspace, writable))?;
         tx.commit()?;
         Ok(store)
     }
     pub fn open(path: &Path, destination: Destination, workspace: Id) -> Result<Self, Reason> {
-        let store = Self(Connection::open_with_flags(
-            path,
-            OpenFlags::SQLITE_OPEN_READ_WRITE,
-        )?);
+        orbist_trace::skip!("Provider state transitions are traced by the cloud service");
+        let store = Self(
+            Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?,
+            None,
+        );
         let state = store.load()?;
         if state.destination != destination || state.workspace != workspace {
             return Err(Reason::Conflict);
@@ -301,6 +316,21 @@ impl Store {
         )?)
     }
     fn load(&self) -> Result<State, Reason> {
+        orbist_trace::skip!("State includes private migration receipts");
+        if let Some(remote) = &self.1 {
+            let Some(bytes) = remote.read()? else {
+                return Ok(Self::empty(
+                    remote.link.destination,
+                    remote.workspace,
+                    false,
+                ));
+            };
+            let state: State = serde_json::from_slice(&bytes).map_err(|_| Reason::Corrupt)?;
+            if state.workspace != remote.workspace || state.destination != remote.link.destination {
+                return Err(Reason::Conflict);
+            }
+            return Ok(state);
+        }
         if self
             .0
             .query_row("PRAGMA user_version", [], |r| r.get::<_, u32>(0))?
@@ -313,7 +343,11 @@ impl Store {
             .query_row("SELECT body FROM state WHERE id=1", [], |r| r.get(0))?;
         serde_json::from_slice(&body).map_err(|_| Reason::Corrupt)
     }
-    fn save(db: &Connection, state: &State) -> Result<(), Reason> {
+    fn save(&self, db: &Connection, state: &State) -> Result<(), Reason> {
+        orbist_trace::skip!("Atomic state save is traced at the publish boundary");
+        if let Some(remote) = &self.1 {
+            return remote.write(&serde_json::to_vec(state).map_err(|_| Reason::Corrupt)?);
+        }
         db.execute(
             "INSERT OR REPLACE INTO state VALUES(1,?)",
             [serde_json::to_vec(state).map_err(|_| Reason::Corrupt)?],
@@ -321,10 +355,11 @@ impl Store {
         Ok(())
     }
     fn edit(&self, f: impl FnOnce(&mut State) -> Result<(), Reason>) -> Result<(), Reason> {
+        orbist_trace::skip!("Provider state transitions are traced by the cloud service");
         let tx = self.lock()?;
         let mut state = self.load()?;
         f(&mut state)?;
-        Self::save(&tx, &state)?;
+        self.save(&tx, &state)?;
         Ok(tx.commit()?)
     }
     pub fn write(&self, epoch: u64, id: Id, sealed: &[u8]) -> Result<(), Reason> {
@@ -402,6 +437,7 @@ impl Store {
         access: &Access,
         transfer: &mut impl Transfer,
     ) -> Result<Phase, Reason> {
+        orbist_trace::skip!("Provider state transitions are traced by the cloud service");
         if p != consent || !access.allowed {
             return Err(Reason::Denied);
         }
@@ -418,7 +454,7 @@ impl Store {
             s.journal.as_mut().ok_or(Reason::Stale)?.phase = Phase::Active;
             s.epoch = s.epoch.max(p.epoch.checked_add(1).ok_or(Reason::Stale)?);
             s.buffer.clear();
-            Self::save(&source_tx, &s)?;
+            self.save(&source_tx, &s)?;
             source_tx.commit()?;
             return Ok(Phase::Active);
         }
@@ -427,7 +463,7 @@ impl Store {
         let phase = match journal.phase {
             Phase::Preflight => {
                 let proof = head(&s.log);
-                Self::save(&source_tx, &s)?;
+                self.save(&source_tx, &s)?;
                 source_tx.commit()?;
                 let mut copy = s.log;
                 transfer.send(&mut copy)?;
@@ -435,7 +471,7 @@ impl Store {
                     return Err(Reason::Corrupt);
                 }
                 t.staging = Some((*p, copy));
-                Self::save(&target_tx, &t)?;
+                target.save(&target_tx, &t)?;
                 target_tx.commit()?;
                 self.edit(|state| {
                     let j = state.journal.as_mut().ok_or(Reason::Stale)?;
@@ -482,12 +518,12 @@ impl Store {
             _ => return Err(Reason::Stale),
         };
         journal.phase = phase;
-        Self::save(&target_tx, &t)?;
+        target.save(&target_tx, &t)?;
         target_tx.commit()?;
         if phase == Phase::Active {
             transfer.activated()?;
         }
-        Self::save(&source_tx, &s)?;
+        self.save(&source_tx, &s)?;
         source_tx.commit()?;
         Ok(phase)
     }
@@ -520,6 +556,7 @@ impl Store {
         })
     }
     pub fn cleanup(&self, p: &MovePlan, confirmed: bool) -> Result<(), Reason> {
+        orbist_trace::skip!("Provider state transitions are traced by the cloud service");
         self.edit(|s| {
             let j = s.journal.as_mut().ok_or(Reason::Stale)?;
             if !confirmed
@@ -531,6 +568,8 @@ impl Store {
                 return Err(Reason::Denied);
             }
             s.log.clear();
+            s.verified.clear();
+            s.receipts.clear();
             s.buffer.clear();
             j.phase = Phase::Cleaned;
             Ok(())

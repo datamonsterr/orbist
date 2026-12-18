@@ -1003,3 +1003,44 @@ fn account_kit_unlocks_a_recovery_of_the_synced_copy() {
     let sealed = keys.seal(1, 0, b"synced").unwrap();
     assert_eq!(&*keys.pin().open(&account, 1, &sealed).unwrap(), b"synced");
 }
+
+#[cfg(unix)]
+#[test]
+fn operator_upgrade_restores_binary_and_data_after_probe_fails() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path();
+    fs::write(path.join("data"), "original").unwrap();
+    fs::write(path.join("binary"), "v1").unwrap();
+    let script = path.join("upgrade");
+    fs::write(
+        &script,
+        r#"#!/bin/sh
+set -eu
+case "$1" in
+ backup) cp data data.bak; cp binary binary.bak ;;
+ verify) cmp data data.bak; cmp binary binary.bak ;;
+ install) echo broken >data; echo v2 >binary ;;
+ probe) grep -q v1 binary ;;
+ restore) cp data.bak data; cp binary.bak binary ;;
+ reopen) touch serving ;;
+esac
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o700)).unwrap();
+    let service = cloud::Service::new(Destination {
+        kind: ProviderKind::Docker,
+        ..Destination::default()
+    });
+    let mut driver = hosted::Driver(path.to_owned());
+    assert!(
+        service
+            .upgrade(&mut driver, cloud::Compatibility::Compatible)
+            .is_err()
+    );
+    assert_eq!(fs::read_to_string(path.join("data")).unwrap(), "original");
+    assert_eq!(fs::read_to_string(path.join("binary")).unwrap(), "v1");
+    assert!(path.join("serving").exists());
+    assert!(!path.join("upgrading").exists());
+}

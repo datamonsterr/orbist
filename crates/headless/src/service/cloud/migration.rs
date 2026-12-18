@@ -30,7 +30,8 @@ fn journal(home: &Coordinator, id: Id) -> Result<Journal> {
     Ok(entry)
 }
 
-fn active(view: &CloudView) -> bool {
+pub(super) fn active(view: &CloudView) -> bool {
+    orbist_trace::skip!("Read the durable move phase without emitting on idle ticks");
     view.migration
         .as_ref()
         .is_some_and(|m| !matches!(m.phase, Phase::Active | Phase::Aborted | Phase::Cleaned))
@@ -60,11 +61,12 @@ impl Runtime {
         Ok(store)
     }
     pub(super) fn apply(
-        &self,
+        &mut self,
         home: &mut Coordinator,
         view: &mut CloudView,
         approved: &ApprovedPlan,
     ) -> Result<Reply> {
+        orbist_trace::event!("cloud.move.review");
         if active(view) {
             return Err("Finish the current migration first");
         }
@@ -93,12 +95,13 @@ impl Runtime {
         started
     }
     fn begin(
-        &self,
+        &mut self,
         home: &mut Coordinator,
         view: &mut CloudView,
         id: Id,
         after: RouteChange,
     ) -> Result<Reply> {
+        orbist_trace::event!("cloud.move.begin");
         if view.sync.pending > 0 {
             return Err("Finish pending sync before moving");
         }
@@ -116,7 +119,9 @@ impl Runtime {
         };
         home.commit_with(None, &[put(MOVE.into(), view.revision, &entry)?])
             .map_err(|_| UNAVAILABLE)?;
+        self.moving = Some(id);
         view.migration = Some(MoveStatus {
+            digest: None,
             id,
             from: plan.from,
             to: plan.to,
@@ -124,7 +129,8 @@ impl Runtime {
         });
         Ok(Reply::Pending(id))
     }
-    pub(crate) fn advance(&self, home: &mut Coordinator) {
+    pub(crate) fn advance(&mut self, home: &mut Coordinator) {
+        orbist_trace::skip!("Idle ticks do not emit migration events");
         if self.providers.is_empty() {
             return;
         }
@@ -132,12 +138,17 @@ impl Runtime {
             return;
         };
         if !active(&view) {
+            self.automatic(&view);
             return;
         }
         let Some(id) = view.migration.as_ref().map(|m| m.id) else {
             return;
         };
+        if self.moving != Some(id) {
+            return;
+        }
         if self.resume(home, &mut view, id, false).is_err() {
+            self.moving = None;
             return;
         }
         let Some(next) = view.revision.checked_add(1) else {
@@ -152,12 +163,13 @@ impl Runtime {
         }
     }
     pub(super) fn resume(
-        &self,
+        &mut self,
         home: &mut Coordinator,
         view: &mut CloudView,
         id: Id,
         rollback: bool,
     ) -> Result<Reply> {
+        orbist_trace::event!("cloud.move.step","rollback":rollback);
         let entry = journal(home, id)?;
         let p = entry.plan;
         let workspace = view.workspace;
@@ -181,11 +193,19 @@ impl Runtime {
             .ok_or(UNAVAILABLE)?;
         let source = self.pair(p.from)?;
         let target = self.pair(p.to)?;
+        if matches!(status.phase, Phase::Cleaned | Phase::Aborted) {
+            return Err("Migration closed");
+        }
         if rollback && status.phase == Phase::Active {
             let reverse = plan(self, view, &entry.before)?;
             return self.begin(home, view, reverse.id, entry.before);
         }
-        if rollback {
+        if rollback
+            && !matches!(
+                source.receipt(&p).map_err(|_| UNAVAILABLE)?,
+                Some(Phase::Fenced | Phase::Active)
+            )
+        {
             if source
                 .receipt(&p)
                 .map_err(|_| UNAVAILABLE)?
@@ -220,12 +240,32 @@ impl Runtime {
                     },
                     &mut cloud::Direct,
                 )
-                .map_err(|_| "Migration paused. Verify integrity, capacity and access")?;
+                .map_err(|reason| match reason {
+                    cloud::Reason::Conflict => {
+                        "Provider version changed. Review migration before retrying"
+                    }
+                    _ => "Migration paused. Verify integrity, capacity and access",
+                })?;
+            status.digest = Some(source.head().map_err(|_| UNAVAILABLE)?.manifest);
         }
         let reply = Reply::Migration(status.clone());
         if status.phase == Phase::Active {
+            let epoch = target.epoch().map_err(|_| UNAVAILABLE)?;
             routes(self, view, entry.after);
+            if view.sync.destination == p.to
+                && let Some((sync, keys, path)) = &mut self.sync
+            {
+                sync.moved(p.to, epoch).map_err(|_| UNAVAILABLE)?;
+                sync.save(keys, path).map_err(|_| UNAVAILABLE)?;
+                view.sync.last = sync.last();
+            }
+            self.recovery = None;
+            if rollback {
+                let reverse = plan(self, view, &entry.before)?;
+                return self.begin(home, view, reverse.id, entry.before);
+            }
         }
+        self.moving = active(view).then_some(id);
         Ok(reply)
     }
     pub(super) fn cleanup(

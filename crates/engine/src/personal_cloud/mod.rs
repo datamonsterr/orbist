@@ -201,6 +201,17 @@ impl Sync {
             marks: None,
         }
     }
+    pub fn moved(&mut self, destination: Destination, epoch: u64) -> Result<(), Reason> {
+        orbist_trace::event!("sync.destination.changed");
+        if self.pending.is_some() || epoch < self.authority {
+            return Err(Reason::Stale);
+        }
+        self.destination = destination;
+        self.authority = epoch;
+        self.policy.edits = None;
+        self.policy.secret = None;
+        Ok(())
+    }
     pub fn guard(&mut self, marks: HighWater) {
         self.marks = Some(marks);
     }
@@ -548,10 +559,23 @@ impl Sync {
         destination: Destination,
         policy: SyncPolicy,
     ) -> Result<Self, Reason> {
+        orbist_trace::skip!("Explicit sync destination must match saved state");
+        let sync = Self::resume_saved(keys, path, policy)?;
+        if sync.destination != destination {
+            return Err(Reason::Denied);
+        }
+        Ok(sync)
+    }
+    pub fn resume_saved(
+        keys: &Custody,
+        path: &std::path::Path,
+        policy: SyncPolicy,
+    ) -> Result<Self, Reason> {
+        orbist_trace::skip!("Read the authenticated destination after a move");
         let bytes = std::fs::read(path).map_err(|_| Reason::Unavailable)?;
         let (plain, migrated) = keys.open_local(&bytes)?;
         let mut sync: Self = serde_json::from_slice(&plain).map_err(|_| Reason::Corrupt)?;
-        if sync.workspace != keys.pin().workspace || sync.destination != destination {
+        if sync.workspace != keys.pin().workspace {
             return Err(Reason::Denied);
         }
         sync.policy = policy;

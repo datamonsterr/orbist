@@ -33,6 +33,7 @@ mod vault;
 use orbist_engine::inventory::{GitInventory, MachineAdapter, MachineScanner, SanitizedValue};
 use orbist_mobile::outbox::{Authority, Challenge, Outbox};
 use std::collections::BTreeMap;
+mod hosted;
 mod migration;
 pub mod recovery;
 use orbist_engine::personal_cloud::Sync;
@@ -45,6 +46,8 @@ pub struct Runtime {
     >,
     pub setup_grants: BTreeMap<Id, orbist_engine::setup::SetupGrants>,
     pub conflicts: BTreeMap<Id, (u64, BTreeMap<Id, PolicyChange>)>,
+    pub moving: Option<Id>,
+    pub drivers: Vec<(Destination, PathBuf)>,
     pub upgrade: Option<(Destination, Id, Box<dyn cloud::UpgradeHost + Send>)>,
     pub inventory: Option<(MachineScanner, Box<dyn MachineAdapter + Send>)>,
     pub repositories: Vec<(RepoChoice, GitInventory)>,
@@ -311,6 +314,12 @@ impl Runtime {
             .map_err(|_| "Cannot read workspace")?;
         let mut view = load(&records)?;
         view.proof = self.recovery.as_ref().map(recovery::Unlocked::proof);
+        orbist_trace::skip!("Read-only cloud status excludes upgrade command details");
+        view.upgrade_id = self
+            .upgrade
+            .as_ref()
+            .filter(|(d, _, _)| *d == view.routes.primary)
+            .map(|(_, id, _)| *id);
         view.destinations = self
             .providers
             .iter()

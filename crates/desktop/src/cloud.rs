@@ -1,8 +1,9 @@
 use crate::pages::SettingsTab;
 use crate::sources::SettingsSources;
 use orbist_protocol::cloud::{
-    ApprovedPlan, Capability, Change, CloudView, Destination, HistoryPage, HistoryQuery, Id,
-    MovePlan, Preview, Profile, ProviderKind, Resource, RestoreRequest, SetupRequest, SignInChoice,
+    ApprovedPlan, ApprovedPrune, Capability, Change, CloudView, Destination, HistoryPage,
+    HistoryQuery, Id, MovePlan, Preview, Profile, ProviderKind, Resource, RestoreRequest,
+    SetupRequest, SignInChoice, UpgradeChoice,
 };
 use orbist_protocol::{LocalReply, LocalRequest};
 
@@ -24,6 +25,10 @@ pub enum Action {
     Review(String),
     Enable,
     Retry,
+    ResumeMove(Id),
+    RollbackMove(Id),
+    Cleanup(ApprovedPrune),
+    Upgrade(UpgradeChoice),
     Recover,
     Confirm,
     Cancel,
@@ -196,6 +201,14 @@ impl State {
                     },
                 })
             }
+            Action::ResumeMove(id) => LocalRequest::ResumeMove(Change::new(&view, *id)),
+            Action::RollbackMove(id) => LocalRequest::RollbackMove(Change::new(&view, *id)),
+            Action::Cleanup(consent) => {
+                LocalRequest::CleanupSource(Change::new(&view, consent.clone()))
+            }
+            Action::Upgrade(choice) => {
+                LocalRequest::UpgradeService(Change::new(&view, choice.clone()))
+            }
             Action::Retry => LocalRequest::RetrySync(Change::new(&view, view.sync.destination)),
             Action::Recover => {
                 let Some(proof) = view.proof else {
@@ -231,7 +244,11 @@ impl State {
 }
 
 fn saved_instance(view: &CloudView, kind: ProviderKind) -> Option<Id> {
-    if !ProviderKind::SELF_HOSTED.contains(&kind) {
+    orbist_trace::skip!("Resolve a configured destination without exposing credentials");
+    if kind == ProviderKind::Local
+        || (kind == ProviderKind::OrbistManaged
+            && !view.destinations.iter().any(|d| d.kind == kind))
+    {
         return Some(Id::default());
     }
     let mut saved = view.destinations.iter().filter(|d| d.kind == kind);

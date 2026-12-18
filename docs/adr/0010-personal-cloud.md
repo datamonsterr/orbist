@@ -254,3 +254,56 @@ Status and history reads never mutate. Plan before changing destinations, then s
 Run the same assertions after every durable boundary. Real deployment still needs scoped service setup, platform key custody and provider compatibility checks. Keep these outside automated tests. Context7 references checked for [Workers bindings](https://developers.cloudflare.com/workers/wrangler/configuration/), [D1 creation](https://developers.cloudflare.com/api/resources/d1/subresources/database/methods/create/), [R2 bindings](https://developers.cloudflare.com/r2/api/workers/workers-api-usage/), [Docker volumes](https://docs.docker.com/engine/storage/volumes/), [SQLite transactions](https://www.sqlite.org/lang_transaction.html) and [Git alternate index](https://git-scm.com/docs/git).
 
 A single hosted authority would simplify enrollment but break independent operation. Giving the witness an ordinary replica interface risks exposing task bytes. Separate capabilities cost additional receipts, retained storage and blocked writes during an uncertain cutover. They preserve one writer and allow recovery without handing a service decryption keys.
+
+### Production provisioning and sealed Store contract (#137)
+
+Place owner-only files (0600, directory 0700) under the service directory in
+`personal-cloud/{managed,cloudflare,docker}/`. Each configured provider has
+`instance` (stable positive decimal ID), `token` (independent random service bearer,
+or approved Managed session), and `store-key` (32 random bytes as 64 hex digits,
+kept off the server). Restart after changing configuration. Keep the key and
+instance stable across upgrades and recovery. A `personal-cloud/strict-offline`
+file blocks provider requests, including provisioning and upgrade commands.
+No credentials are accepted through desktop requests.
+
+* Managed needs `endpoint`, an HTTPS origin (HTTP only on loopback for tests).
+  Missing configuration leaves Managed unavailable. An operator must issue the
+  session for an approved account and device. The backend must authenticate,
+  authorize workspace membership, enforce quota before committing and isolate
+  workspaces by account.
+* Cloudflare needs `account`, `api-token` scoped to Workers Scripts Edit and D1
+  Edit, and `scopes` containing the JSON array `["Worker","D1"]`. For SQLite
+  Durable Objects add `"SqliteObject"` and create `sqlite-object`. For an already
+  enabled bucket service add R2 Edit, `"R2"` and `r2`. No billing API is called.
+  [Worker upload](https://developers.cloudflare.com/api/resources/workers/subresources/scripts/methods/update/),
+  [script migration tags](https://developers.cloudflare.com/api/resources/workers/subresources/scripts/methods/list/),
+  [SQLite classes](https://developers.cloudflare.com/durable-objects/reference/durable-objects-migrations/)
+  and [D1 creation](https://developers.cloudflare.com/api/resources/d1/subresources/database/methods/create/)
+  define the provisioning requests. Keep the selected storage mode stable.
+* Docker needs `endpoint` (absolute Engine Unix socket path) and `port` (free
+  loopback port). Build with `docker build -t orbist-store:1 crates/cloud/docker`.
+  The service checks ownership of volume orbist-data-ID on recreation.
+
+The migration and sync transaction boundary is one opaque Store record. In
+addition to the per-chunk API above, use `/v1/workspaces/{decimal-id}/store`
+with Bearer auth. GET returns 204 for absent, otherwise 200 with big-endian
+u64 version followed by opaque bytes. PUT sends expected decimal version in
+`x-orbist-version` (zero for create), then a 24-byte random nonce and
+XChaCha20-Poly1305 ciphertext of Store JSON with the next big-endian version as
+associated data. Atomically compare, increment and replace. Return 204 only
+after durable commit, 409 on conflict. Re-read before retrying. Enforce backend
+record size limits and refuse oversized writes without changing prior data.
+CAS assumes a non-equivocating backend. It does not replace an independent
+witness for promotion.
+
+Self-hosters may install a trusted local executable named `upgrade` in their
+private provider directory. A `compatible` file requests automatic installation
+unless pinned. A `breaking` file containing a positive release ID requires
+explicit confirmation. The executable receives only the stage name. Read
+credentials from the working directory. `backup` quiesces writers and durably
+saves the binary and database, `verify` checks both for restorability, `install`
+deploys, `probe` checks schema and read/write health and `reopen` resumes
+service and clears the release file. Return zero only on success. Idempotent
+`restore` restores both artifacts or cancels an unfinished backup. A durable
+`upgrading` marker forces restore, probe and reopen before registration after
+a crash. Leave service closed on recovery failure.

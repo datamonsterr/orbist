@@ -47,6 +47,7 @@ struct Account {
     databases: Vec<(String, String)>,
     buckets: BTreeSet<String>,
     r2_enabled: bool,
+    migrated: bool,
 }
 
 fn cloudflare_api(account: Arc<Mutex<Account>>) -> support::Script {
@@ -66,7 +67,11 @@ fn cloudflare_api(account: Arc<Mutex<Account>>) -> support::Script {
                 state.databases.push((name.clone(), "db-uuid-1".into()));
                 ok(&json!({"name": name, "uuid": "db-uuid-1"}))
             }
+            ("GET", "/accounts/acc123/workers/scripts") => ok(
+                &json!([{"id":"orbist-sync-3","migration_tag":state.migrated.then_some("orbist-sqlite-v1")}]),
+            ),
             ("PUT", "/accounts/acc123/workers/scripts/orbist-sync-3") => {
+                state.migrated |= seen.text().contains("new_sqlite_classes");
                 ok(&json!({"id": "orbist-sync-3"}))
             }
             ("POST", "/accounts/acc123/workers/scripts/orbist-sync-3/subdomain") => {
@@ -215,11 +220,29 @@ fn cloudflare_refusals_stay_visible() -> Test {
         provider.provision(&plan, &mut platform).unwrap_err(),
         Reason::Paid
     );
+    let first = platform.ensure(provider.destination(), Binding::SqliteObject)?;
+    let mut retry = api(&base, cloudflare_vault()?)?;
     assert_eq!(
-        platform
-            .ensure(provider.destination(), Binding::SqliteObject)
-            .unwrap_err(),
-        Reason::Unsupported
+        retry.ensure(provider.destination(), Binding::SqliteObject)?,
+        first
+    );
+    let uploads: Vec<_> = server
+        .requests()
+        .into_iter()
+        .filter(|r| r.method == "PUT")
+        .map(|r| r.text().to_owned())
+        .collect();
+    assert_eq!(
+        uploads
+            .iter()
+            .filter(|body| body.contains("new_sqlite_classes"))
+            .count(),
+        1
+    );
+    assert!(
+        uploads
+            .last()
+            .is_some_and(|body| body.contains("durable_object_namespace"))
     );
     let before = server.requests().len();
     let mut missing = api(&base, vault(&[("cf-account", "acc123")])?)?;

@@ -1,6 +1,7 @@
 #[cfg(not(unix))]
 fn main() {
-    eprintln!("Orbist mobile host requires Unix private file permissions.");
+    orbist_trace::skip!("Simulator entry point without a session");
+    orbist_trace::err!("Orbist mobile host requires Unix private file permissions.");
     std::process::exit(1);
 }
 
@@ -28,6 +29,7 @@ Commands:
   help / quit
 Scan only on your own phone and confirm the address there. All paired phones share
 the conversation and board. Keep invitations, history and terminal output private.";
+    orbist_trace::skip!("Simulator entry point without a session");
     let mut args = env::args().skip(1);
     let mut addr = "127.0.0.1:8443".parse()?;
     let mut dir = None;
@@ -35,7 +37,7 @@ the conversation and board. Keep invitations, history and terminal output privat
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--help" | "-h" => {
-                println!("{HELP}");
+                orbist_trace::out!("{HELP}");
                 return Ok(());
             }
             "--bind" => addr = args.next().context("missing address")?.parse()?,
@@ -52,7 +54,7 @@ the conversation and board. Keep invitations, history and terminal output privat
     if let Some(file) = invitation {
         write_private(&file, host.invite()?.as_bytes())?;
     }
-    println!("listening {}", listener.local_addr()?);
+    orbist_trace::out!("listening {}", listener.local_addr()?);
     let serve = host.clone().serve(listener);
     tokio::pin!(serve);
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
@@ -60,20 +62,21 @@ the conversation and board. Keep invitations, history and terminal output privat
         std::io::stdout().flush()?;
         tokio::select! {
             result = &mut serve => return result,
-            event = events.recv() => match event {
-                Ok(v) => display(&v),
-                Err(_) => eprintln!("Missed updates. Use history and list.")
+            event = events.recv() => if let Ok(v) = event {
+                display(&v);
+            } else {
+                orbist_trace::err!("Missed updates. Use history and list.");
             },
             line = lines.next_line() => {
                 let Some(line) = line? else { break };
                 match line.trim() {
                     "quit" => break,
-                    "help" => println!("{HELP}"),
-                    "pair" => if let Err(e) = show_qr(&host) { eprintln!("{e}") },
+                    "help" => orbist_trace::out!("{HELP}"),
+                    "pair" => if let Err(e) = show_qr(&host) { orbist_trace::err!("{e}") },
                     "" => {},
                     cmd => match host.command(cmd) {
                         Ok(v) => display(&v),
-                        Err(e) => eprintln!("{e}")
+                        Err(e) => orbist_trace::err!("{e}")
                     }
                 }
             }
@@ -85,6 +88,7 @@ the conversation and board. Keep invitations, history and terminal output privat
 #[cfg(unix)]
 fn show_qr(host: &orbist_mobile::Host) -> anyhow::Result<()> {
     use std::io::IsTerminal;
+    orbist_trace::skip!("Pairing codes are private");
     anyhow::ensure!(
         std::io::stdout().is_terminal(),
         "QR requires a terminal, use --link-file"
@@ -100,16 +104,17 @@ fn show_qr(host: &orbist_mobile::Host) -> anyhow::Result<()> {
                 (false, false) => '█',
             });
         }
-        println!("\x1b[97;40m{row}\x1b[0m");
+        orbist_trace::out!("\x1b[97;40m{row}\x1b[0m");
     }
-    println!("Scan and confirm on phone within five minutes.");
+    orbist_trace::out!("Scan and confirm on phone within five minutes.");
     Ok(())
 }
 
 #[cfg(unix)]
 fn display(value: &serde_json::Value) {
+    orbist_trace::skip!("Simulator console output");
     let text = value.to_string();
-    println!(
+    orbist_trace::out!(
         "{}",
         text.chars()
             .filter(

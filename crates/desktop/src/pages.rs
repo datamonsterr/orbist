@@ -136,21 +136,11 @@ pub enum Intent {
         key: String,
         keep_ours: bool,
     },
-    PreviewImportHome {
-        source: String,
-        local: bool,
-    },
-    ImportHome {
-        source: String,
-        destination: String,
-        local: bool,
-        acknowledge: bool,
-        open_pr: bool,
-    },
+    PreviewImportHome,
+    ImportHome,
     ClearImportPreview,
-    ToggleImportLocal,
+    ImportLocal(bool),
     ToggleImportAck,
-    ToggleImportPr,
     RetryMove,
     CancelHomeMove(String),
     PromptTakeover,
@@ -278,9 +268,43 @@ pub enum TakeoverPrompt {
     Confirm,
 }
 
+#[derive(Clone, Debug, serde::Deserialize)]
+pub(crate) struct ImportPreview {
+    pub warning: String,
+    pub files: Vec<String>,
+    pub profiles: Vec<String>,
+    pub tools: std::collections::BTreeMap<String, String>,
+    pub omitted: usize,
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct HomeImport {
+    pub source: String,
+    pub destination: String,
+    pub local: bool,
+    pub preview: Option<ImportPreview>,
+    pub acknowledged: bool,
+    pub result: Option<Result<String, String>>,
+}
+
+impl HomeImport {
+    pub fn clear(&mut self) {
+        orbist_trace::skip!("Discard the review without recording private import data");
+        self.preview = None;
+        self.acknowledged = false;
+        self.result = None;
+    }
+
+    pub fn ready(&self) -> bool {
+        orbist_trace::skip!("Read-only import eligibility check");
+        self.preview.is_some() && (!self.local || self.acknowledged)
+    }
+}
+
 #[derive(Clone, Debug)]
 #[allow(clippy::struct_excessive_bools)]
 pub struct PageState {
+    pub(crate) import: HomeImport,
     pub settings_error: Option<String>,
     pub history_confirmation: Option<bool>,
     pub account_edit: Option<(String, orbist_protocol::local::AccountSetting)>,
@@ -351,6 +375,7 @@ impl PageState {
                 | SettingsTab::Intelligence
                 | SettingsTab::Models
                 | SettingsTab::Usage
+                | SettingsTab::Projects
                 | SettingsTab::ProjectPage(_)
         ) || self.tab.group() == SettingsTab::Devices
     }
@@ -362,6 +387,7 @@ impl Default for PageState {
         );
         Self {
             tab: SettingsTab::General,
+            import: HomeImport::default(),
             settings_error: None,
             history_confirmation: None,
             account_edit: None,
@@ -664,31 +690,54 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
                 .resolve_setting_conflict(node, key, *keep_ours)
                 .err();
         }
-        Intent::PreviewImportHome { source, local } => {
-            match sources.preview_import_home(source, *local) {
-                Ok(preview) => {
-                    state.cloud.message = None;
-                    state.settings_error = Some(
-                        preview
-                            .get("warning")
-                            .and_then(|w| w.as_str())
-                            .unwrap_or_else(|| tr!("Import preview ready"))
-                            .to_owned(),
-                    );
-                }
-                Err(err) => state.settings_error = Some(err),
+        Intent::ClearImportPreview => state.import.clear(),
+        Intent::ImportLocal(local) => {
+            if state.import.local != *local {
+                state.import.clear();
+                state.import.local = *local;
             }
         }
-        Intent::ImportHome {
-            source,
-            destination,
-            local,
-            acknowledge,
-            open_pr,
-        } => {
-            state.settings_error = sources
-                .import_home(source, destination, *local, *acknowledge, *open_pr)
-                .err();
+        Intent::ToggleImportAck => {
+            if state.import.local && state.import.preview.is_some() {
+                state.import.acknowledged = !state.import.acknowledged;
+            }
+        }
+        Intent::PreviewImportHome => {
+            let import = &mut state.import;
+            import.clear();
+            match sources
+                .preview_import_home(&import.source, import.local)
+                .and_then(|value| {
+                    serde_json::from_value(value)
+                        .map_err(|_| tr!("Invalid import reply").to_owned())
+                }) {
+                Ok(preview) => import.preview = Some(preview),
+                Err(error) => import.result = Some(Err(error)),
+            }
+        }
+        Intent::ImportHome => {
+            let import = &mut state.import;
+            if import.ready() {
+                let result = sources
+                    .import_home(
+                        &import.source,
+                        &import.destination,
+                        import.local,
+                        import.acknowledged,
+                        false,
+                    )
+                    .and_then(|value| {
+                        value["destination"]
+                            .as_str()
+                            .filter(|_| value["applied"] == true)
+                            .map(str::to_owned)
+                            .ok_or_else(|| tr!("Invalid import reply").to_owned())
+                    });
+                if result.is_ok() {
+                    import.clear();
+                }
+                import.result = Some(result);
+            }
         }
         Intent::Period(..)
         | Intent::ShowCost(..)
@@ -862,10 +911,6 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         | Intent::SaveSpecPath(_)
         | Intent::SaveInstructions(_)
         | Intent::ApproveSuggestion { .. }
-        | Intent::ClearImportPreview
-        | Intent::ToggleImportLocal
-        | Intent::ToggleImportAck
-        | Intent::ToggleImportPr
         | Intent::Login { .. }
         | Intent::SaveProjectDefaults(_)
         | Intent::AddProject

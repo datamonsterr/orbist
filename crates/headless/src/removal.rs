@@ -158,7 +158,9 @@ impl Plan {
         match Keyring::accounts() {
             Ok(names) => self.accounts = names,
             Err(error) if error.0 == "no secret service" => {
-                eprintln!("Secret Service unavailable. Check the orbist keyring manually.");
+                orbist_trace::err!(
+                    "Secret Service unavailable. Check the orbist keyring manually."
+                );
             }
             Err(error) => return Err(error.into()),
         }
@@ -230,7 +232,7 @@ impl Plan {
         if program.ends_with(layout.linux.binary) || program.ends_with("bin/orbist.exe") {
             self.files.push(program.to_owned());
         } else {
-            eprintln!("Unrecognized installation. Keeping {}", program.display());
+            orbist_trace::err!("Unrecognized installation. Keeping {}", program.display());
         }
         Ok(())
     }
@@ -459,7 +461,7 @@ pub(crate) fn run(uninstall: bool, args: &[OsString]) -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("Cannot {name}: {error:#}");
+            orbist_trace::err!("Cannot {name}: {error:#}");
             ExitCode::FAILURE
         }
     }

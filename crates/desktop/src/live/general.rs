@@ -33,7 +33,7 @@ impl Home {
             return;
         }
         if let Err(error) = self.apply_retention(keep, days) {
-            eprintln!("Cannot apply working-file retention: {error}");
+            orbist_trace::err!("Cannot apply working-file retention: {error}");
         }
     }
 

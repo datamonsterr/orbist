@@ -93,7 +93,7 @@ fn run_window(home: Rc<Home>) {
     gpui_platform::application().with_assets(Assets).run(|cx| {
         if let Err(error) = load_fonts(cx) {
             orbist_trace::event!("desktop.fonts_failed", "error": format!("{error:#}"));
-            eprintln!("Cannot load the embedded fonts: {error}");
+            orbist_trace::err!("Cannot load the embedded fonts: {error}");
         }
         ui::init(cx);
         cx.set_reduce_motion(reduced_motion());
@@ -136,14 +136,14 @@ fn run_window(home: Rc<Home>) {
             }
             Err(error) => {
                 orbist_trace::event!("desktop.tray_failed", "error": format!("{error:#}"));
-                eprintln!("Cannot show the tray icon: {error:#}");
+                orbist_trace::err!("Cannot show the tray icon: {error:#}");
             }
         }
         cx.spawn(async move |cx| match opened.await {
             Ok(_) => orbist_trace::event!("desktop.window_opened"),
             Err(error) => {
                 orbist_trace::event!("desktop.window_failed", "error": error.to_string());
-                eprintln!("Cannot open the window: {error}");
+                orbist_trace::err!("Cannot open the window: {error}");
                 cx.update(|cx| cx.quit());
             }
         })
@@ -194,11 +194,11 @@ fn main() -> ExitCode {
         .as_slice()
     {
         ["--version"] => {
-            println!("orbist {}", env!("CARGO_PKG_VERSION"));
+            orbist_trace::out!("orbist {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
         }
         ["--help" | "-h"] => {
-            println!("{USAGE}");
+            orbist_trace::out!("{USAGE}");
             ExitCode::SUCCESS
         }
         [] | ["--debug"] => {
@@ -207,7 +207,7 @@ fn main() -> ExitCode {
                 match orbist_trace::start("desktop") {
                     Ok(guard) => Some(guard),
                     Err(error) => {
-                        eprintln!("Cannot start debug trace: {error}");
+                        orbist_trace::err!("Cannot start debug trace: {error}");
                         return ExitCode::FAILURE;
                     }
                 }
@@ -223,7 +223,7 @@ fn main() -> ExitCode {
                 }
                 Err(error) => {
                     orbist_trace::event!("desktop.start_failed", "error": format!("{error:#}"));
-                    eprintln!("Cannot open the Orbist home: {error:#}");
+                    orbist_trace::err!("Cannot open the Orbist home: {error:#}");
                     ExitCode::FAILURE
                 }
             }
@@ -231,7 +231,7 @@ fn main() -> ExitCode {
         #[cfg(feature = "snapshot")]
         ["--snapshot", state, output, width, height] => snapshot(state, output, width, height),
         _ => {
-            eprintln!("{USAGE}");
+            orbist_trace::err!("{USAGE}");
             ExitCode::FAILURE
         }
     }
@@ -239,6 +239,7 @@ fn main() -> ExitCode {
 
 #[cfg(feature = "snapshot")]
 fn snapshot(state: &str, output: &str, width: &str, height: &str) -> ExitCode {
+    orbist_trace::skip!("Developer rendering command without a session");
     let captured = || -> anyhow::Result<()> {
         orbist_desktop::snapshot::capture(
             state,
@@ -250,7 +251,7 @@ fn snapshot(state: &str, output: &str, width: &str, height: &str) -> ExitCode {
     match captured() {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("{state}: {error:#}");
+            orbist_trace::err!("{state}: {error:#}");
             ExitCode::FAILURE
         }
     }

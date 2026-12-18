@@ -79,6 +79,7 @@ pub(crate) fn listen(
     directory: &Path,
     views: impl Into<Option<watch::Receiver<LocalView>>>,
 ) -> io::Result<(mpsc::Sender<Call>, mpsc::Receiver<Call>)> {
+    orbist_trace::skip!("Connection handling records each accepted request");
     let views = views.into();
     let listener = platform::Listener::bind(directory)?;
     let (calls, received) = mpsc::channel(QUEUE);
@@ -94,7 +95,7 @@ pub(crate) fn listen(
                     tokio::spawn(serve(stream, calls.clone(), views.clone()));
                 }
                 Err(error) => {
-                    eprintln!("local api: {error}");
+                    orbist_trace::err!("local api: {error}");
                     tokio::time::sleep(std::time::Duration::from_secs(1)).await;
                 }
             }

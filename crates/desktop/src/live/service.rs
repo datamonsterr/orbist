@@ -161,7 +161,7 @@ pub fn launch(
                 if let Err(error) = kept
                     && error.kind() != io::ErrorKind::NotFound
                 {
-                    eprintln!("Cannot note how the service started: {error}");
+                    orbist_trace::err!("Cannot note how the service started: {error}");
                 }
                 return Ok(Launched {
                     started: Some(id),
@@ -174,7 +174,7 @@ pub fn launch(
                     "node": node_label(node),
                     "error": error.downcast_ref::<io::Error>().map(|e| e.kind().to_string())
                 );
-                eprintln!("Cannot start the service: {error:#}");
+                orbist_trace::err!("Cannot start the service: {error:#}");
                 failure.get_or_insert(error);
             }
         }

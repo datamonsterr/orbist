@@ -82,7 +82,7 @@ pub fn headless_command(arguments: &mut Vec<OsString>) -> Option<usize> {
     orbist_trace::skip!("Argument parsing precedes trace startup and may include credentials");
     let (command, implied) = rewrite(arguments)?;
     if implied {
-        eprintln!("{IMPLIED_NOTICE}");
+        orbist_trace::err!("{IMPLIED_NOTICE}");
     }
     Some(command)
 }
@@ -125,7 +125,7 @@ pub fn start_with_cloud(
         match orbist_trace::start(mode) {
             Ok(guard) => Some(guard),
             Err(error) => {
-                eprintln!("Cannot start debug trace: {error}");
+                orbist_trace::err!("Cannot start debug trace: {error}");
                 return ExitCode::FAILURE;
             }
         }
@@ -149,7 +149,7 @@ pub fn start_with_cloud(
         }
         Err((category, error)) => {
             orbist_trace::event!("headless.failed", "command": mode, "error": category);
-            eprintln!("{error}");
+            orbist_trace::err!("{error}");
             ExitCode::FAILURE
         }
     }

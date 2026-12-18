@@ -88,8 +88,10 @@ pub(super) fn follow(
             return result;
         }
         match result {
-            Ok(report) => println!("{report}"),
-            Err(error) => eprintln!("Configuration update failed. Retrying in one minute. {error}"),
+            Ok(report) => orbist_trace::out!("{report}"),
+            Err(error) => {
+                orbist_trace::err!("Configuration update failed. Retrying in one minute. {error}");
+            }
         }
         thread::sleep(Duration::from_secs(60));
     }

@@ -62,6 +62,22 @@ macro_rules! skip {
     }};
 }
 
+#[macro_export]
+macro_rules! out {
+    ($($text:tt)*) => {{
+        use ::std::io::Write as _;
+        drop(::std::writeln!(::std::io::stdout(), $($text)*));
+    }};
+}
+
+#[macro_export]
+macro_rules! err {
+    ($($text:tt)*) => {{
+        use ::std::io::Write as _;
+        drop(::std::writeln!(::std::io::stderr(), $($text)*));
+    }};
+}
+
 static EVENTS: OnceLock<broadcast::Sender<Value>> = OnceLock::new();
 
 pub fn subscribe() -> broadcast::Receiver<Value> {

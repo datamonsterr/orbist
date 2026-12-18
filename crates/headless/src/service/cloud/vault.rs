@@ -924,6 +924,7 @@ impl Runtime {
     }
 
     pub(crate) fn auto_sync(&mut self, home: &mut orbist_fleet::Coordinator) {
+        orbist_trace::skip!("Sync runs record their own outcome");
         let now = crate::view::millis() / 1000;
         let due = self
             .sync
@@ -936,7 +937,7 @@ impl Runtime {
             return;
         };
         if let Err(reason) = self.retry_sync(&mut view) {
-            eprintln!("Sync paused. {reason}");
+            orbist_trace::err!("Sync paused. {reason}");
         }
     }
 }

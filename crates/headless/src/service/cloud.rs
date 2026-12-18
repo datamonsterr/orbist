@@ -66,6 +66,7 @@ pub struct Runtime {
     pub members: Vec<vault::Member>,
     pub kit_requests: std::collections::BTreeSet<Id>,
     pub network_gate: NetworkGate,
+    pub connect_errors: Vec<(ProviderKind, cloud::Reason)>,
     pub registered_mode: Option<cloud::NetworkMode>,
     pub locked_workspaces: BTreeMap<Id, vault::LockedWorkspace>,
     pub unlocked_recoveries: BTreeMap<Id, recovery::Unlocked>,
@@ -281,14 +282,17 @@ fn initial() -> CloudView {
 }
 
 fn load(records: &[Record]) -> Result<CloudView> {
+    orbist_trace::skip!("Stored cloud settings contain private account data");
     let Some(record) = records.iter().find(|r| r.key == STATE) else {
         return Ok(initial());
     };
-    let view: CloudView = serde_json::from_value(record.value.clone())
+    let mut view: CloudView = serde_json::from_value(record.value.clone())
         .map_err(|_| "Cannot read saved cloud settings")?;
     if view.version != VERSION || view.workspace != Id::default() {
         return Err("Update Orbist before changing cloud settings");
     }
+    view.sign_in = None;
+    view.provider_setup.clear();
     Ok(view)
 }
 
@@ -397,6 +401,28 @@ impl Runtime {
     }
 
     pub(crate) fn read(&self, home: &mut Coordinator) -> Result<CloudView> {
+        orbist_trace::skip!("Read-only cloud status includes local setup availability");
+        let mut view = self.read_state(home)?;
+        self.project_setup(&mut view);
+        Ok(view)
+    }
+
+    fn project_setup(&self, view: &mut CloudView) {
+        orbist_trace::skip!("Local credential checks must not expose vault data");
+        view.sign_in = Some(
+            [Issuer::GitHub, Issuer::Google]
+                .into_iter()
+                .filter(|issuer| {
+                    self.login
+                        .as_ref()
+                        .is_some_and(|login| login.available(*issuer))
+                })
+                .collect(),
+        );
+        view.provider_setup = self.provider_setup();
+    }
+
+    fn read_state(&self, home: &mut Coordinator) -> Result<CloudView> {
         orbist_trace::skip!("Reads persisted cloud view without exposing identity or kit secrets");
         let records = home
             .records(Scope::Engine)
@@ -470,7 +496,7 @@ impl Runtime {
 
     fn read_connected(&mut self, home: &mut Coordinator) -> Result<CloudView> {
         orbist_trace::skip!("Load saved network policy before hosted provisioning and recovery");
-        let view = self.read(home)?;
+        let view = self.read_state(home)?;
         let (Some(vault), Some((sync, keys, _))) = (&self.vault, &self.sync) else {
             return Ok(view);
         };
@@ -488,13 +514,13 @@ impl Runtime {
         {
             let _recovery = self.unlock_latest();
         }
-        self.read(home)
+        self.read_state(home)
     }
 
     pub(super) fn sample_health(&self, home: &mut Coordinator, running_agents: usize) {
         if let Err(reason) = machine::ingest(home, self.host().as_ref(), running_agents) {
             orbist_trace::event!("machine.health_error");
-            eprintln!("Cannot record device health. {reason}");
+            orbist_trace::err!("Cannot record device health. {reason}");
         }
     }
 
@@ -502,7 +528,7 @@ impl Runtime {
         orbist_trace::skip!("Ingests remote health reports and settles maintenance controls");
         for (node, report) in home.take_health_reports() {
             if let Err(reason) = machine::ingest_remote(home, &node, &report) {
-                eprintln!("Cannot record remote health for {}: {reason}", node.0);
+                orbist_trace::err!("Cannot record remote health for {}: {reason}", node.0);
             }
         }
         let workers: Vec<_> = home
@@ -512,7 +538,7 @@ impl Runtime {
             .collect();
         for node in workers {
             if let Err(reason) = machine::settle_remote_maintenance(home, &node) {
-                eprintln!("Cannot settle remote maintenance for {}: {reason}", node.0);
+                orbist_trace::err!("Cannot settle remote maintenance for {}: {reason}", node.0);
             }
             if let Some(status) = home.status(&node, home.now())
                 && status.liveness == orbist_fleet::Liveness::Online
@@ -545,15 +571,23 @@ impl Runtime {
         data: &Path,
         caller: &Caller,
     ) -> Reply {
+        orbist_trace::skip!(
+            "Project current setup only after operation receipts are saved or replayed"
+        );
         if !caller.permits(request) {
             return Reply::Refused {
                 reason: REFUSED.into(),
             };
         }
-        self.dispatch(home, request, data, caller)
+        let mut reply = self
+            .dispatch(home, request, data, caller)
             .unwrap_or_else(|reason| Reply::Refused {
                 reason: reason.into(),
-            })
+            });
+        if let Reply::Cloud(view) = &mut reply {
+            self.project_setup(view);
+        }
+        reply
     }
 
     fn dispatch_immediate(
@@ -918,7 +952,8 @@ impl Runtime {
                 let login = self
                     .login
                     .as_deref()
-                    .ok_or("Connect the selected sign-in provider on a trusted screen")?;
+                    .filter(|login| login.available(issuer))
+                    .ok_or("Set up the selected sign-in app on the coordinator. See Setup steps in Personal cloud")?;
                 let audience = login.audience(issuer);
                 let discovered = cloud::Profile::default()
                     .sign_in(

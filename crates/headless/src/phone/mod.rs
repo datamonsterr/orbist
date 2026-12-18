@@ -86,7 +86,7 @@ impl Door {
             if self.announced.is_none() {
                 orbist_trace::event!("phone.discovery", "enabled": true);
                 self.announced = nearby::Announcement::new(self)
-                    .map_err(|error| eprintln!("phone: cannot announce nearby: {error}"))
+                    .map_err(|error| orbist_trace::err!("phone: cannot announce nearby: {error}"))
                     .ok();
             } else {
                 orbist_trace::skip!("Nearby announcement is already active");
@@ -113,8 +113,9 @@ pub(crate) struct Gate {
 const VIRTUAL: [&str; 4] = ["docker", "br-", "veth", "virbr"];
 
 pub(crate) fn interfaces() -> Vec<(String, IpAddr)> {
+    orbist_trace::skip!("Pure network interface listing");
     let found = if_addrs::get_if_addrs().unwrap_or_else(|error| {
-        eprintln!("phone: cannot list this computer's addresses: {error}");
+        orbist_trace::err!("phone: cannot list this computer's addresses: {error}");
         Vec::new()
     });
     found
@@ -176,7 +177,7 @@ impl Gate {
         if self.announce {
             if self.network.allows_network() {
                 door.announced = nearby::Announcement::new(&door)
-                    .map_err(|error| eprintln!("phone: cannot announce nearby: {error}"))
+                    .map_err(|error| orbist_trace::err!("phone: cannot announce nearby: {error}"))
                     .ok();
             } else {
                 orbist_trace::event!(
@@ -186,7 +187,7 @@ impl Gate {
                 );
             }
         }
-        println!("phones {}", door.address);
+        orbist_trace::out!("phones {}", door.address);
         service.open_door(door);
         Ok(started.jobs)
     }
@@ -197,12 +198,13 @@ impl Gate {
         service: &mut Service,
         request: &LocalRequest,
     ) -> Option<mpsc::Receiver<Job>> {
+        orbist_trace::skip!("Pairing state changes are traced by the request handler");
         if *request != LocalRequest::InvitePhone {
             return None;
         }
         let opened = self.open(directory, service).await;
         opened
-            .map_err(|error| eprintln!("phone: cannot listen: {error}"))
+            .map_err(|error| orbist_trace::err!("phone: cannot listen: {error}"))
             .ok()
     }
 }

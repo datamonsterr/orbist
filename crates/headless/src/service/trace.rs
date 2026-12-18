@@ -81,6 +81,16 @@ macro_rules! operation_only {
             | Request::DeviceRestart { .. }
             | Request::RenameDevice { .. }
             | Request::ChangeDeviceAddress { .. }
+            | Request::AuthorizeDevice { .. }
+            | Request::CancelPairing { .. }
+            | Request::RevokePairing { .. }
+            | Request::EditMachineSetting { .. }
+            | Request::ResolveSettingConflict { .. }
+            | Request::SetStandaloneHomes { .. }
+            | Request::PreviewImportHome { .. }
+            | Request::ImportHome { .. }
+            | Request::CorrectInventory { .. }
+            | Request::SetInventoryPush { .. }
             | Request::StoreCredential { .. }
             | Request::PiKey { .. }
             | Request::CustomEndpoint { .. }
@@ -169,11 +179,11 @@ fn desktop_request(value: &str) -> Option<&str> {
     Some(value)
 }
 
-fn hook_name(name: &str) -> &str {
-    orbist_trace::skip!("Filters hook names for service.request");
-    match name {
-        name @ ("UserPromptSubmit" | "execute.after" | "PostToolUse" | "launch" | "close"
-        | "policy" | "delivered" | "result") => name,
+fn hook_name(event: &str) -> &str {
+    orbist_trace::skip!("Only known hook names may appear in service.request");
+    match event {
+        "UserPromptSubmit" | "execute.after" | "PostToolUse" | "launch" | "close" | "policy"
+        | "delivered" | "result" => event,
         _ => "unknown",
     }
 }
@@ -213,10 +223,10 @@ pub(crate) fn begin(caller: &Caller, mut request: &Request) -> Option<Pending> {
             | Request::Tools { .. }
             | Request::RecallLessons { .. }
             | Request::CommandRecord { .. }
-            | Request::ListKnowledge => {
-                orbist_trace::skip!(
-                    "Read-only queries and watches repeat without changing service state"
-                );
+            | Request::ListKnowledge
+            | Request::DiscoverDevices
+            | Request::MachineConfiguration { .. } => {
+                orbist_trace::skip!("Repeated read-only queries and watches");
                 return None;
             }
             operation_only!() => request!(),
@@ -321,7 +331,11 @@ pub(crate) fn finish(op: Option<Pending>, reply: Option<&Reply>) {
         | Reply::Records { .. }
         | Reply::FreezeStopped { .. }
         | Reply::CorpusExported { .. }
-        | Reply::Maintenance(_) => "ok",
+        | Reply::Maintenance(_)
+        | Reply::DiscoveredDevices(_)
+        | Reply::Pairing(_)
+        | Reply::MachineConfiguration(_)
+        | Reply::ImportPreview(_) => "ok",
     });
     orbist_trace::event!("service.reply", "operation": operation, "request_id": id, "outcome": outcome,
         "duration_ms": started.elapsed().as_millis(),

@@ -505,11 +505,15 @@ impl Service {
             self.swept = Instant::now();
             self.probes.start(home, &self.data);
             crate::system1::sweep(&self.data);
+            if orbist_net::system_socket().is_some() {
+                settings::probe_discovery(home);
+            }
         }
         if let Err(reason) = self.cloud.poll_inventory(home, &self.data) {
             orbist_trace::event!("inventory.paused");
             eprintln!("Inventory paused. {reason}");
         }
+        cloud::Runtime::sync_remote_health(home);
         self.probes.finish(home);
         self.cloud.advance(home);
         self.cloud.auto_sync(home);

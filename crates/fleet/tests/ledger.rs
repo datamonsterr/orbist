@@ -266,6 +266,7 @@ fn handoff_fences_duplicate_assignments_and_open_sessions() -> Result<(), Box<dy
         sequence: 1,
         free_slots: 1,
         running: Vec::new(),
+        health: None,
     });
     assert!(matches!(
         old.receive(&mut first, beat.clone(), Timestamp(2))?,

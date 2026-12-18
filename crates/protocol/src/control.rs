@@ -8,6 +8,8 @@ pub const DEVICE_CONTROL: &str = "device-control";
 pub enum DeviceControl {
     Restart,
     Update { version: String },
+    Reclaim { target: u64 },
+    LimitConcurrency { limit: u32 },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

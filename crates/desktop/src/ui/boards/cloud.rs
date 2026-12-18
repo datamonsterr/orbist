@@ -15,7 +15,7 @@ use gpui::{
 use orbist_engine::personal_cloud::DEFAULT_CATEGORIES;
 use orbist_protocol::cloud::{
     Capability, Category, CloudView, HealthView, HistoryPage, Id, Issuer, NetworkMode, Profile,
-    ProviderKind, Reason, Resource, SessionView, Side, SignInChoice, Usage,
+    ProviderKind, Reason, Resource, ScanMode, SessionView, Side, SignInChoice, Usage,
 };
 
 fn network_label(mode: NetworkMode) -> &'static str {
@@ -514,6 +514,7 @@ fn review(state: &State, view: &CloudView) -> Option<Action> {
     }
 }
 pub fn main_action(shell: &Shell) -> Option<Intent> {
+    orbist_trace::skip!("Computes primary action intent for Personal Cloud settings view");
     let state = &shell.pages.cloud;
     match shell.pages.tab {
         SettingsTab::PersonalCloud => review(state, &shell.sources().cloud()?).map(Intent::Cloud),
@@ -524,7 +525,7 @@ pub fn main_action(shell: &Shell) -> Option<Intent> {
                 .as_ref()
                 .filter(|page| page.device == device)?;
             if history.sessions.is_empty() {
-                return (device == Id::default()).then_some(Intent::Cloud(Action::Start(device)));
+                return Some(Intent::Cloud(Action::Start(device)));
             }
             Some(Intent::Open(SettingsTab::MachineSetup(index)))
         }
@@ -899,6 +900,80 @@ fn recovery(shell: &Shell, view: &CloudView, cx: &mut Context<Shell>) -> AnyElem
     }
     section(tr!("Recovery"), divided(rows))
 }
+fn memory_section(view: &CloudView, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Renders Machine memory scan controls and entries");
+    let modes = [
+        (
+            tr!("Off").to_owned(),
+            Intent::Cloud(Action::Scan(ScanMode::Off)),
+        ),
+        (
+            tr!("Once").to_owned(),
+            Intent::Cloud(Action::Scan(ScanMode::Once)),
+        ),
+        (
+            tr!("Continuous").to_owned(),
+            Intent::Cloud(Action::Scan(ScanMode::Continuous)),
+        ),
+    ];
+    let selected = match view.inventory.mode {
+        ScanMode::Off => 0,
+        ScanMode::Once => 1,
+        ScanMode::Continuous => 2,
+    };
+    let mut rows = vec![
+        row(tr!("Collection mode"))
+            .child(titled(
+                tr!("Machine memory"),
+                tr!("Opt in to remember safe machine capabilities"),
+            ))
+            .child(segmented(
+                tr!("Collection mode"),
+                modes.into(),
+                selected,
+                cx,
+            ))
+            .into_any_element(),
+        row(tr!("Repository push"))
+            .child(titled(
+                tr!("Push to repository"),
+                if view.inventory.push_opt_in {
+                    tr!("Opted in to publish non-secret memory")
+                } else {
+                    tr!("Kept local until you opt in to push")
+                },
+            ))
+            .child(outline(
+                if view.inventory.push_opt_in {
+                    tr!("Disable push")
+                } else {
+                    tr!("Opt in to push")
+                },
+                if view.inventory.push_opt_in {
+                    tr!("Disable push")
+                } else {
+                    tr!("Opt in to push")
+                },
+                Intent::Cloud(Action::PushOptIn(!view.inventory.push_opt_in)),
+                cx,
+            ))
+            .into_any_element(),
+    ];
+    for (item_id, label_text) in &view.inventory.items {
+        rows.push(
+            row(label_text.clone())
+                .child(titled(label_text.clone(), ""))
+                .child(outline(
+                    tr!("Forget"),
+                    tr!("Forget"),
+                    Intent::Cloud(Action::ForgetMemory(*item_id)),
+                    cx,
+                ))
+                .into_any_element(),
+        );
+    }
+    section(tr!("Machine memory"), divided(rows))
+}
 
 fn recovery_kit_rows(
     view: &CloudView,
@@ -1066,6 +1141,7 @@ pub fn page(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
         {
             body.push(recovery(shell, &view, cx));
         }
+        body.push(memory_section(&view, cx));
     }
     (head, body)
 }
@@ -1250,13 +1326,14 @@ fn session_row(
     sample: Option<&Sample>,
     cx: &mut Context<Shell>,
 ) -> AnyElement {
+    orbist_trace::skip!("Renders Machine setup session summary row");
     let (title, glyph) = if session.ready {
         (tr!("Machine setup complete"), "check")
     } else {
         (tr!("Machine setup"), "terminal")
     };
     let sub = sample.map_or_else(
-        || tr!("Environment agent").to_owned(),
+        || tr!("Machine setup").to_owned(),
         |_| {
             let done = if session.ready {
                 STEPS
@@ -1264,7 +1341,7 @@ fn session_row(
                 session.steps.len()
             };
             tr!(
-                "Environment agent · {done} of {total} steps",
+                "Machine setup · {done} of {total} steps",
                 done = done,
                 total = STEPS
             )
@@ -1399,6 +1476,7 @@ fn configuration(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> Option
 
 const STEPS: usize = 5;
 
+#[allow(clippy::too_many_lines)]
 pub fn health(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
     orbist_trace::skip!("health only builds view elements from current state and changes nothing");
     let sources = shell.sources();
@@ -1462,6 +1540,55 @@ pub fn health(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> (Head, Ve
         rows.push(text(tr!("No health readings available")));
     }
     body.push(section(tr!("Health"), divided(rows)));
+    if let Some(outcome) = &shell.pages.cloud.last_maintenance {
+        body.push(section(
+            tr!("Maintenance"),
+            divided([text(outcome.clone())]),
+        ));
+    } else if let Some((pending_dev, _)) = &shell.pages.cloud.pending_maintenance
+        && *pending_dev == id
+    {
+        body.push(section(
+            tr!("Maintenance"),
+            divided([row(tr!("Confirm maintenance action"))
+                .child(titled(
+                    tr!("Confirm maintenance action"),
+                    tr!("Confirm before running maintenance on this computer"),
+                ))
+                .child(primary(
+                    tr!("Confirm"),
+                    Intent::Cloud(Action::ConfirmMaintain),
+                    cx,
+                ))
+                .child(action(tr!("Cancel"), Action::CancelMaintain, cx))
+                .into_any_element()]),
+        ));
+    } else {
+        body.push(section(
+            tr!("Maintenance"),
+            divided([row(tr!("Maintenance actions"))
+                .child(titled(tr!("Maintenance"), ""))
+                .child(action(
+                    tr!("Drain"),
+                    Action::PromptMaintain(id, orbist_protocol::cloud::Action::LimitConcurrency(0)),
+                    cx,
+                ))
+                .child(action(
+                    tr!("Resume"),
+                    Action::PromptMaintain(id, orbist_protocol::cloud::Action::LimitConcurrency(4)),
+                    cx,
+                ))
+                .child(action(
+                    tr!("Reclaim cache"),
+                    Action::PromptMaintain(
+                        id,
+                        orbist_protocol::cloud::Action::Reclaim(Id::default()),
+                    ),
+                    cx,
+                ))
+                .into_any_element()]),
+        ));
+    }
     if id == Id::default() {
         body.extend(configuration(shell, index, cx));
     }
@@ -1472,7 +1599,7 @@ pub fn health(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> (Head, Ve
     if let Some(session) = session {
         rows.push(session_row(session, index, sample, cx));
     }
-    if session.is_none() && history.is_some() && id == Id::default() {
+    if session.is_none() {
         rows.push(
             row(tr!("Machine setup"))
                 .child(titled(
@@ -1696,6 +1823,7 @@ fn paragraph(value: String) -> AnyElement {
 }
 
 fn session_header(title: &str, session: &SessionView, login: bool) -> gpui::Stateful<gpui::Div> {
+    orbist_trace::skip!("Renders Machine setup session header");
     let title = title.to_owned();
     let mark = div()
         .flex_none()
@@ -1742,10 +1870,7 @@ fn session_header(title: &str, session: &SessionView, login: bool) -> gpui::Stat
             )
             .child(
                 mono(
-                    tr!(
-                        "ENV-{id} · First Mate → Environment agent",
-                        id = number(session.id)
-                    ),
+                    tr!("ENV-{id} · Orbist → Machine setup", id = number(session.id)),
                     11.5,
                 )
                 .text_color(theme::muted()),
@@ -1764,6 +1889,7 @@ fn session_header(title: &str, session: &SessionView, login: bool) -> gpui::Stat
     }))
 }
 
+#[allow(clippy::too_many_lines)]
 fn session_card(
     shell: &Shell,
     name: &str,
@@ -1772,18 +1898,33 @@ fn session_card(
     index: usize,
     cx: &mut Context<Shell>,
 ) -> AnyElement {
+    orbist_trace::skip!("Renders Machine setup session card");
     let title = tr!("Machine setup · {name}", name = name);
     let login = crate::cloud::needs_login(session, sample);
     let header = session_header(&title, session, login);
     let mut parts = vec![header.into_any_element()];
     let mut next = None;
     if sample.is_none() {
-        parts.extend(
-            session
-                .steps
-                .iter()
-                .map(|value| text(crate::cloud::event(value))),
-        );
+        if session.step_details.is_empty() {
+            parts.extend(
+                session
+                    .steps
+                    .iter()
+                    .map(|value| text(crate::cloud::event(value))),
+            );
+        } else {
+            parts.extend(session.step_details.iter().map(|detail| {
+                let mut line = format!("{} · {}", detail.label, detail.status);
+                if let Some(blocker) = &detail.blocker {
+                    line.push_str(" · ");
+                    line.push_str(blocker);
+                }
+                text(line)
+            }));
+        }
+        if let Some(next_action) = &session.next_action {
+            parts.push(text(next_action.clone()));
+        }
     }
     if session.ready {
         parts.push(paragraph(tr!("Setup complete").to_owned()));
@@ -1842,6 +1983,14 @@ fn session_card(
                 Intent::Open(SettingsTab::DeviceHealth(index)),
                 cx,
             ))
+            .children(session.can_rollback.then(|| {
+                outline(
+                    tr!("Roll back"),
+                    tr!("Roll back"),
+                    Intent::Cloud(Action::Rollback(session.id)),
+                    cx,
+                )
+            }))
             .children(next.map(|(name, intent)| inset(name, intent, cx)))
             .into_any_element(),
     );
@@ -1865,6 +2014,7 @@ fn setup(
     sample: Option<&Sample>,
     cx: &mut Context<Shell>,
 ) -> (Head, Vec<AnyElement>) {
+    orbist_trace::skip!("Renders Machine setup detail page");
     let adding = if session.ready { None } else { sample };
     let head = if adding.is_some() {
         headline(
@@ -1874,7 +2024,7 @@ fn setup(
     } else {
         headline(
             &tr!("Machine setup · {name}", name = name),
-            tr!("First Mate → Environment agent"),
+            tr!("Orbist → Machine setup"),
         )
     };
     let card = session_card(shell, name, session, sample, index, cx);

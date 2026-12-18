@@ -76,6 +76,7 @@ fn project(
         waiting: counts.0,
         working: counts.1,
         rigor: 1,
+        appearance: [0, 0],
         cost_limit: 0,
         cap: None,
         grants: Vec::new(),
@@ -158,6 +159,7 @@ fn devices() -> DeviceBoard {
     configuration.override_in_project("Harness", "codex");
     let pair = |one: &str, two: &str| (one.to_owned(), two.to_owned());
     DeviceBoard {
+        policies: Vec::new(),
         devices: computers(),
         standby: Standby {
             active: "this computer".to_owned(),
@@ -709,6 +711,12 @@ impl ProjectSource for FixtureSettings {
             .borrow_mut()
             .push(project(id, folder, goal, &[], (0, 0)));
     }
+    fn set_project_appearance(&self, index: usize, pair: [u8; 2]) {
+        orbist_trace::skip!("Project settings service records appearance edits");
+        if let Some(p) = self.projects.borrow_mut().get_mut(index) {
+            p.appearance = pair;
+        }
+    }
     fn set_delivery(&self, index: usize, delivery: usize) {
         if let Some(project) = self.projects.borrow_mut().get_mut(index) {
             project.delivery = delivery;
@@ -1031,6 +1039,7 @@ fn models() -> ModelBoard {
     };
     let route = |label: &str, value: &str| (label.to_owned(), value.to_owned());
     ModelBoard {
+        limits: orbist_engine::execution::limits::Limits::default(),
         system1: Some(System1Snapshot {
             machine: "studio-mac".into(),
             project: None,
@@ -1094,6 +1103,11 @@ impl ModelSource for FixtureSettings {
     }
     fn models(&self) -> ModelBoard {
         self.models.borrow().clone()
+    }
+    fn set_limits(&self, limits: &orbist_engine::execution::limits::Limits) -> Result<(), String> {
+        orbist_trace::skip!("Update the interactive preview only");
+        self.models.borrow_mut().limits.clone_from(limits);
+        Ok(())
     }
     fn set_routing_mode(&self, mode: usize) {
         self.models.borrow_mut().routing_mode = mode;
@@ -1254,6 +1268,7 @@ impl UsageSource for FixtureSettings {
         owned(&WORKS)
     }
     fn usage(&self, days: u16, work: usize) -> UsageBoard {
+        orbist_trace::skip!("Read fixture data for the interactive settings preview");
         let share = |name: &str, share| WorkShare {
             name: name.to_owned(),
             share,
@@ -1268,6 +1283,7 @@ impl UsageSource for FixtureSettings {
             work_shares.retain(|entry| entry.name == *chosen);
         }
         UsageBoard {
+            context_days: Vec::new(),
             savings: savings(days),
             days,
             total: amount("18.4M", "$42.10"),

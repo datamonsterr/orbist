@@ -8,6 +8,7 @@ mod decisions;
 pub mod fleet;
 mod host;
 mod journal;
+pub mod machine;
 mod projects;
 mod records;
 mod restore;
@@ -37,11 +38,14 @@ pub use decisions::{Decision, answer, decisions, record_decision};
 pub(crate) use host::working;
 pub use host::{
     Order, Run, RunState, Setup, choose_login, dispatch_recovery, drive, drive_checked, login_mode,
-    note_session, prepare_runs, publish_report, queue_run, recover_runs, resume_pools, runs,
-    scrubbed, settle_run, system_logins, task_of,
+    note_session, observation, prepare_runs, publish_report, queue_run, recover_runs, resume_pools,
+    runs, scrubbed, settle_run, system_logins, task_of,
 };
 pub use journal::Journal;
-pub use projects::{AssignError, Project, Settings, assign, projects, save_project};
+pub use projects::{
+    AssignError, Destination, Navigation, Project, Settings, assign, navigate, navigation,
+    projects, publish_summary, save_project, summaries,
+};
 pub use records::{
     Author, Call, Proposal, Turn, approve_proposal, dismiss_proposal, identity_of,
     pending_proposals, propose_runbook, record_turn, save_identity, turns,

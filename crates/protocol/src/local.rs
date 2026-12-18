@@ -70,6 +70,10 @@ pub enum LocalRequest {
         action: BrowserAction,
     },
     Fleet(crate::fleet::Action),
+    MachinePolicy {
+        node: Option<String>,
+        update: Option<serde_json::Value>,
+    },
     CloudStatus(Id),
     PlanCloud(Change<RouteChange>),
     ApplyCloud(Change<ApprovedPlan>),
@@ -236,6 +240,11 @@ pub enum LocalRequest {
         project: u64,
         edit: ProjectEdit,
     },
+    SetRunLimits {
+        task: Option<String>,
+        limits: Value,
+    },
+    ContextUsage,
     SetRoutingMode {
         mode: String,
     },
@@ -433,6 +442,7 @@ pub enum AccountAction {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "body", rename_all = "snake_case")]
 pub enum ProjectEdit {
+    Appearance([u8; 2]),
     Name(String),
     Tag(String),
     Rigor(usize),

@@ -1505,6 +1505,53 @@ fn live_task_browser_returns_control_to_the_agent(cx: &mut TestAppContext) {
 }
 
 #[test]
+fn devices_pause_blocks_queued_work_after_restart() {
+    use orbist_desktop::flows::{Enrollment, Profile, Workload};
+    let folder = tempfile::tempdir().expect("machine home");
+    {
+        let first = home(folder.path());
+        let mut enrollment = Enrollment::default();
+        enrollment.request(Profile::Worker);
+        enrollment.authorize();
+        first.set_enrollment(Some(enrollment));
+        first
+            .set_limit(None, "RAM (MiB)", "512")
+            .expect("apply RAM");
+        first.set_preset(Workload::Paused);
+        assert_eq!(first.devices().placement.chosen, Some(Workload::Paused));
+    }
+    let again = home(folder.path());
+    let board = again.devices();
+    assert_eq!(board.placement.active(), Workload::Paused);
+    assert_eq!(
+        board.enrollment.and_then(|e| e.chosen),
+        Some(Profile::Worker)
+    );
+    assert_eq!(board.policies[0].2.limits()[1].1.as_deref(), Some("512"));
+    let data = folder.path().to_owned();
+    again.seed(move |coordinator| {
+        desktop::queue_run(coordinator, "paused-launch").expect("queue");
+        let orders = desktop::prepare_runs(
+            coordinator,
+            desktop::Setup {
+                data: &data,
+                programs: &Programs::none(),
+            },
+        )
+        .expect("prepare");
+        assert!(orders.is_empty());
+        assert!(
+            desktop::runs(coordinator)
+                .expect("runs")
+                .iter()
+                .any(|r| r.task == "paused-launch"
+                    && r.state == desktop::RunState::Waiting
+                    && r.detail == "paused")
+        );
+    });
+}
+
+#[test]
 fn custom_api_reuses_a_vault_key_only_for_its_reviewed_base() {
     use std::io::{BufRead, BufReader, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("loopback");
@@ -1980,6 +2027,7 @@ fn live_sharing_previews_declines_approves_and_sends_to_recording_sink(cx: &mut 
     let (shell, cx) = window(cx, &first);
     press(cx, "enter");
     common::show_settings(&shell, cx, SettingsTab::Limits);
+    cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(2400.0)));
 
     click(cx, "Usage reporting, off");
     assert_seen(
@@ -2022,4 +2070,40 @@ fn live_sharing_previews_declines_approves_and_sends_to_recording_sink(cx: &mut 
     assert_seen(cx, &["Usage reporting, off"]);
     assert!(!first.send_usage_report("acct", "orbist", 99, 2));
     assert_eq!(recorded.lock().expect("sink lock").len(), 1);
+}
+
+#[gpui::test]
+fn removal_confirmations_keep_live_home_on_cancel(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().expect("temporary home");
+    let first = home(folder.path());
+    let (shell, cx) = window(cx, &first);
+    press(cx, "enter");
+    cx.simulate_resize(gpui::size(gpui::px(1440.), gpui::px(2400.)));
+    common::show_settings(&shell, cx, SettingsTab::General);
+    for (button, title, confirm) in [
+        (
+            "Reset this computer: Reset Orbist…",
+            "Reset Orbist?",
+            "Confirm reset",
+        ),
+        (
+            "Remove the app: Uninstall Orbist…",
+            "Uninstall Orbist?",
+            "Confirm uninstall",
+        ),
+    ] {
+        click(cx, button);
+        assert_seen(
+            cx,
+            &[
+                title,
+                "Orbist will quit. Projects, checkouts and provider logins are kept.",
+                confirm,
+                "Cancel",
+            ],
+        );
+        click(cx, "Cancel");
+        assert!(!common::seen(cx, confirm));
+        assert!(folder.path().join("home/desktop.redb").exists());
+    }
 }

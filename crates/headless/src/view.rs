@@ -83,7 +83,7 @@ pub(crate) fn read_with(
         cloud: cloud.and_then(|c| c.read(home).ok()).map(Box::new),
         selected: work::selected(home, PRINCIPAL)?.unwrap_or(NavigationTarget::Global),
         mates: Vec::new(),
-        cards: Vec::new(),
+        cards: desktop::summaries(home)?,
         notices: Vec::new(),
         runs: Vec::new(),
         approvals: snapshot

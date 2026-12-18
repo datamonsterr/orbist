@@ -188,9 +188,11 @@ fn turn(speaker: Speaker, text: &str) -> Turn {
 }
 
 fn mates() -> Vec<FirstMate> {
+    orbist_trace::skip!("Build fixed project marks for desktop examples");
     let crew = |samples: &[Sample]| samples.iter().map(Sample::build).collect();
     vec![
         FirstMate {
+            appearance: None,
             id: "global".to_owned(),
             name: "Global".to_owned(),
             folder: None,
@@ -209,6 +211,7 @@ fn mates() -> Vec<FirstMate> {
             ],
         },
         FirstMate {
+            appearance: Some([0, 0]),
             id: "orbist".to_owned(),
             name: "Orbist".to_owned(),
             folder: Some("~/work/orbist".to_owned()),
@@ -227,6 +230,7 @@ fn mates() -> Vec<FirstMate> {
             ],
         },
         FirstMate {
+            appearance: Some([1, 1]),
             id: "fieldnotes".to_owned(),
             name: "Fieldnotes".to_owned(),
             folder: Some("~/work/fieldnotes".to_owned()),

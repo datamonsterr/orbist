@@ -534,6 +534,14 @@
    "title": "Project — grants and deploy hold",
    "page": "v1"
   },
+  "Set-Capacity.dc.html": {
+   "x": 1920,
+   "y": 1680,
+   "w": 880,
+   "h": 760,
+   "title": "Devices — Workload and caps",
+   "page": "v1"
+  },
   "Set-Configuration.dc.html": {
    "x": 0,
    "y": 1680,
@@ -624,6 +632,7 @@
   "Mobile-Conversation.dc.html",
   "Mobile-Offline.dc.html",
   "Mobile-TaskRecord.dc.html",
+  "Set-Capacity.dc.html",
   "Set-Configuration.dc.html",
   "Set-CloudSync.dc.html",
   "Set-CloudConflicts.dc.html",

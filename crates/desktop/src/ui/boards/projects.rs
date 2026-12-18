@@ -309,6 +309,54 @@ fn spoken_detail(
         .into_any_element()
 }
 
+fn appearance_rows(index: usize, appearance: [u8; 2], cx: &mut Context<Shell>) -> [AnyElement; 2] {
+    orbist_trace::skip!("Render color and icon choices for project settings");
+    [
+        row(tr!("Project color"))
+            .child(tr!("Color"))
+            .children((0..6).map(|color| {
+                let pair = [color, appearance[1]];
+                let (_, tint) = crate::ui::common::project_mark(pair);
+                act(
+                    tr!("Project color {number}", number = color + 1),
+                    Intent::Appearance(index, pair),
+                    cx,
+                )
+                .child(icon(
+                    if color == appearance[0] {
+                        "check-circle"
+                    } else {
+                        "folder"
+                    },
+                    18.,
+                    tint,
+                ))
+            }))
+            .into_any_element(),
+        row(tr!("Center icon"))
+            .child(tr!("Center icon"))
+            .children((0..6).map(|glyph| {
+                let pair = [appearance[0], glyph];
+                let (name, tint) = crate::ui::common::project_mark(pair);
+                act(
+                    tr!("Center icon {name}", name = name),
+                    Intent::Appearance(index, pair),
+                    cx,
+                )
+                .child(icon(
+                    name,
+                    18.,
+                    if glyph == appearance[1] {
+                        tint
+                    } else {
+                        theme::quiet()
+                    },
+                ))
+            }))
+            .into_any_element(),
+    ]
+}
+
 fn details(
     shell: &Shell,
     index: usize,
@@ -317,6 +365,7 @@ fn details(
     cx: &mut Context<Shell>,
 ) -> AnyElement {
     let project = &settings.project;
+    orbist_trace::skip!("Render project controls without logging private settings");
     let renaming = state.menu.as_deref() == Some("rename");
     let value = if renaming {
         vec![
@@ -350,8 +399,11 @@ fn details(
         cx,
     )
     .into_any_element();
+    let [color, center_icon] = appearance_rows(index, settings.appearance, cx);
     let mut rows = vec![
         rename,
+        color,
+        center_icon,
         spoken_detail(
             "scope",
             tr!("Goal"),

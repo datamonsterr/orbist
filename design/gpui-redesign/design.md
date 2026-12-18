@@ -79,7 +79,11 @@ When a crewmate waits on a decision, its pod shows a "Needs you" badge, the comp
 When an agent finishes or asks a question, its card pops up automatically over the canvas (non-modal, dismissable) and fires a system notification through the notify setting; clicking the notification focuses that card. An output card can be pinned to the canvas as a persistent note (summary, links, changed files, PR) that survives restart and syncs to the phone; finished crew nodes leave the canvas once their output card is shown while history stays in the board and cards list.
 Clicking a crewmate opens its summary (steps as a track, time, files, tokens, size) with its one main action on ⏎.
 
-Global keeps its own first mate. Antigravity is available for Global, each project’s first mate and crewmates. Ask for an overview, create a project or send a task to a project from here. A project tab restores that project’s conversation, instructions, draft and last view. Closing a tab leaves work running.
+Global keeps its own first mate. Ask Global to create a project from an absolute folder or HTTPS repository. A missing location brings up one folder picker. Creation selects the project tab. Global can also open a named tab, the board or project settings. Progress and device/account usage appear in the existing output card stack.
+
+Keep the cyan tesseract for Global. Projects use a random pair of color and center icon. Repeat the icon in the tab and tint the center halo and accent line. Choose folder, bolt, branch, book, code or CPU in project settings. The dark palette uses #79E5FA, #C5ABFF, #77E4B0, #FFA9DB, #FFD479 and #92C5FF on the void and raised surfaces. Keep text labels and selected-tab backgrounds independent of hue. In the preview, edit these under Project context.
+
+Antigravity is available for Global, each project’s first mate and crewmates. Ask for an overview, create a project or send a task to a project from here. A project tab restores that project’s conversation, instructions, draft and last view. Closing a tab leaves work running.
 In the native app, use Ctrl+Tab for the previous project or Global and cycle by recency. The browser preview uses Ctrl+. (⌘. on Mac) to avoid switching browser tabs. Give this command a remappable binding. Preserve the operating system's app switcher. A notification opens its precise project, task and pending decision. Switching back restores the previous focus. The preview also answers the app's card, board, composer and put-aside keys and lists them under Settings. Its Settings pages mirror the live app’s page list, titles and main rows with static sample values; the boards in `canvas` show the full layouts.
 For a folder without a repository, hide branch, worktree and merge controls. If a project contains several repositories, name the target before a repository action.
 
@@ -107,7 +111,7 @@ Rare and risky rows sit last ("Start over"), and what an organization sets folds
 
 | Tab | What the redesign decides |
 | --- | --- |
-| General | Rows grouped into Everyday, Crew, Working files, Claude Code policy (read-only values), Sharing, Version and Start over. End with **Delete all local data** and a **Delete** button. |
+| General | Rows grouped into Everyday, Crew, Working files, Claude Code policy (read-only values), Sharing, Version and Start over. Keep **Delete all local data** for saved records. End with **Reset Orbist…** and **Uninstall Orbist…** using the same danger styling and inline scope, confirmation and Cancel controls. |
 | Appearance | Size as the real steps (80–150%), the theme as preview tiles, window wash and volume as stepped bars. |
 | Keyboard | The [21 desktop commands](../../crates/desktop/src/keys.rs) appear under Talking, Cards, Tasks and Windows. The chosen row opens Record, Remove, Reset and a read-only Where it works label. Show that cross-app overlays are unavailable. Up and Down recall sent messages and return to the draft. |
 | Panels | A live miniature of the window above the two rail lists; a panel's state pill cycles Shown, Collapsed, Hidden. |

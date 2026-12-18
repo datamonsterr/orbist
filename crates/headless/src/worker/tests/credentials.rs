@@ -214,6 +214,7 @@ impl Member {
             profile,
             prompt: "use the signed-in provider".to_owned(),
             instructions: Vec::new(),
+            limits: None,
             handoff: None,
         }
     }

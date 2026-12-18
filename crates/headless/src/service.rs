@@ -48,6 +48,7 @@ type QuotaResult = (
 pub(crate) enum Report {
     Authorize(String, Sender<Result<(), orbist_protocol::Refusal>>),
     Session(String, String),
+    Observation(String, execution::limits::Observation),
     Ask(String, Ask, Sender<bool>),
     Done(
         String,
@@ -68,10 +69,18 @@ impl Report {
             Self::Authorize(task, _) | Self::Ask(task, ..) | Self::Done(task, ..) => {
                 home.check_caller(task)
             }
-            Self::Session(..) | Self::SignIn | Self::Quota(..) => Ok(()),
+            Self::Observation(..) | Self::Session(..) | Self::SignIn | Self::Quota(..) => Ok(()),
             #[cfg(target_os = "linux")]
             Self::BeforeSleep(_) => Ok(()),
         }
+    }
+}
+
+fn authorize_launch(home: &mut Coordinator, task: &str) -> Result<(), Refusal> {
+    orbist_trace::skip!("Recheck current limits at the driver spawn boundary");
+    match desktop::machine::blocked(home, task) {
+        Ok(None) => Ok(()),
+        _ => Err(Refusal::Revoked),
     }
 }
 
@@ -81,6 +90,12 @@ struct Reporter {
 }
 
 impl Client for Reporter {
+    fn observer(&self) -> Box<dyn Fn(execution::limits::Observation) + Send> {
+        orbist_trace::skip!("Forward live driver telemetry to the coordinator");
+        let reports = self.reports.clone();
+        let task = self.task.clone();
+        Box::new(move |event| drop(reports.send(Report::Observation(task.clone(), event))))
+    }
     fn started(&self, session: &str) {
         drop(
             self.reports
@@ -597,6 +612,23 @@ impl Service {
         }
     }
 
+    fn take_quota(&mut self, home: &mut Coordinator, started: Instant, results: Vec<QuotaResult>) {
+        orbist_trace::skip!("Applies a finished quota poll recorded by its own events");
+        self.quota_refreshing = false;
+        if self.quota_polled == Some(started) {
+            let connected = quota_targets(home);
+            let current = results
+                .into_iter()
+                .filter(|(harness, id, _)| {
+                    connected
+                        .iter()
+                        .any(|(known, name)| known == harness && id == name)
+                })
+                .collect();
+            apply_quota_results(home, current, view::millis());
+        }
+    }
+
     fn defer_fenced_report(&mut self, report: Report) {
         orbist_trace::event!("service.report_fenced");
         match report {
@@ -621,8 +653,9 @@ impl Service {
             return;
         }
         let recorded = match report {
-            Report::Authorize(_, answer) => {
-                answer.send(authority).ok();
+            Report::Authorize(task, answer) => {
+                let result = authority.and_then(|()| authorize_launch(home, &task));
+                answer.send(result).ok();
                 return;
             }
             #[cfg(target_os = "linux")]
@@ -634,21 +667,10 @@ impl Service {
             }
             Report::SignIn => return,
             Report::Quota(started, results) => {
-                self.quota_refreshing = false;
-                if self.quota_polled == Some(started) {
-                    let connected = quota_targets(home);
-                    let current = results
-                        .into_iter()
-                        .filter(|(harness, id, _)| {
-                            connected
-                                .iter()
-                                .any(|(known, name)| known == harness && id == name)
-                        })
-                        .collect();
-                    apply_quota_results(home, current, view::millis());
-                }
+                self.take_quota(home, started, results);
                 Ok(())
             }
+            Report::Observation(task, event) => desktop::observation(home, &task, &event),
             Report::Session(task, session) => {
                 self.recovery.invalidate_active();
                 desktop::note_session(home, &task, &session)

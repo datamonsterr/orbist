@@ -27,6 +27,10 @@ Orbist's repository rules live in [AGENTS.md](../AGENTS.md).
 <a id="i01"></a>
 ### I01 · Ask, delegate and resume
 
+Ask Global how a project is going. Its output card counts done, in-progress and blocked work, lists recent pull requests found in evidence and shows pending decisions.
+
+Grant commands a timeout in seconds and resident memory ceiling in bytes (defaults 30 minutes and 8 GiB). Clamp larger agent requests and show the clamp on the card. Monitor command descendants, stop only the launched process group at timeout or excess RSS, and report the observed memory peak. Journal one failure, replay it without execution and count distinct failures toward the repeated-command stop.
+
 In desktop Settings → General → Dictation, enter an OpenAI-compatible base URL, model and optional API key. Verify checks the transcription route and saves them together in this computer’s vault. Allow HTTPS and loopback HTTP. Record to cloud then Stop appends text to the editable composer without sending. Report rejected keys, unavailable endpoints and missing microphones without exposing credentials in logs, traces, errors, cards or sync.
 
 On a fresh desktop, complete onboarding without importing legacy state, then submit a typed ask and a recorded ask. Verify onboarding neither reads a legacy installation nor requires a Git repository.
@@ -57,6 +61,9 @@ Use the design boards for layout and interaction while preserving inherited acti
 ### I03 · Accounts, routing and usage
 
 Run Claude and Codex cloud work only through the user’s signed-in CLI. Keep subscription tokens out of storage and relay. Codex 0.173 lacks exec --cloud, 0.177.4 uses --env. Claude 2.1.337 reserves --environment for self-hosted pools, so configure the hosted environment in Claude before launching. Follow [one-task provisioning, bootstrap and rotation](provider-cloud.md). Scoped MCP and hooks connect outbound. Gated PreToolUse fails closed on relay failure.
+
+Ask Global for usage by project. Group recorded tokens, runs and seconds by device and AI account. Prefer task quota charges over recorded turn tokens and label missing measurements.
+
 In Intelligence, Custom API checks an HTTPS or loopback base URL with GET `/models`. Enter a key to save after success or leave it blank to reuse the credential for that exact base. No First Mate is needed. See the [live restart journey](../crates/desktop/tests/live.rs).
 
 Keep Infinitary UX parity except for Orbist's native drivers and account switching under [N03](#n03), smart distribution under [N07](#n07) and runtime ownership under [R01](#r01).
@@ -167,6 +174,8 @@ Start the desktop or a headless node with `--debug` to record a private local ti
 <a id="n01"></a>
 ### N01 · Native, quiet desktop
 
+Global can open a project, board or project settings by request. Match each tab icon and tint to its center node and glow.
+
 Run the desktop in Rust and GPUI.
 From first run, choose Another computer or One already running. Run the copied `orbist --headless request-desktop KEY` command on the home computer. In Settings → Devices there, compare the fingerprint and requested role, then allow or refuse that request. The printed link works only after approval. Paste it on the joining computer to use the views and commands the role permits. Forgetting the key ends its access.
 At rest show the active first mate, its crew and one composer, with collapsed rails, the pinned global first-mate tab and the chrome defined in the design.
@@ -205,6 +214,8 @@ Show [unavailable workers and their reasons](../crates/desktop/tests/n02_fleet.r
 
 <a id="n03"></a>
 ### N03 · Effective configuration per computer
+
+Devices installs a revisioned machine policy on the coordinator and verifies the installed value before recording it. Personal follows the host recommendation. Worker defaults to Dedicated within existing project grants. Restricted and revoked profiles hold new work because unrestricted native drivers cannot guarantee isolation. Enrollment never grants credentials or adds project access. [Live installation and restart](../crates/desktop/tests/live.rs).
 
 Configure once and override only differences. [Git-backed Orbist home](adr/0016-orbist-home.md) uses one versioned `.orbist/config.toml` entrypoint with optional relative modules. Migrate older schemas automatically while preserving the original. Reject unknown future versions. Resolve shared defaults, platform, profile, device, account and project in that order. Later layers override individual keys. Explain the winning source, execution target, policy limits and desired and applied revisions. Desktop, CLI and First Mate use the same engine.
 
@@ -262,6 +273,8 @@ Unavailability, denial, timeout, policy change or stale approval must leave the 
 <a id="n04"></a>
 ### N04 · Projects, context and autonomy
 
+Ask Global to create a project from a folder or HTTPS repo and land in its tab. For a name alone, ask once with a folder picker and never search the disk. Save a random color and icon, editable in project settings. Derive missing pairs from the saved project ID.
+
 Create several projects in one workspace and repeat a project name in another. Verify Global briefs, searches, dispatch and memory stay inside the selected workspace and respect project grants.
 A project defines a problem and a folder with zero or more repos. Add projects with zero, one and multiple repos. Pin a folder-only project to one folder on one machine. Disable Git actions and cross-machine moves, and verify Git actions in a multi-repo project target the selected repo.
 Let users toggle living specification maintenance per project. When enabled, honor the existing layout and keep the living spec and acceptance criteria in the designated repository or directly in a non-Git project folder. Trace a change from its intended outcome to acceptance criteria, verification evidence and an updated spec. Verify a spec edit lands at the configured location. Project instructions are shared in project files and private instructions stay private. When the spec and implementation disagree, inspect code and tests for current behavior and report the discrepancy.
@@ -282,6 +295,8 @@ Partition the fleet, test a stale standby, and return the old coordinator. A ret
 ### N06 · Checkpoints and effect recovery
 
 Orbist restarts automatically after a crash or system reboot and automatically resumes interrupted tasks from their latest safe checkpoints. Allow up to three consecutive automatic recoveries of the same run. On the next interruption, show the last confirmed checkpoint or explain that none exists, and offer Retry. The [desktop journeys](../crates/desktop/tests/live_run.rs) cover checkpoint review, effect reconciliation, checkout contention and pre-sleep capture. Reset the count when a turn completes normally. Answering a question or approval does not spend an automatic recovery. Never automatically continue a stopped, settled or waiting-on-user run. Hold uncertain effects until reconciled. Active work continues when the desktop window closes.
+Warn on the task card at 80% of a run limit. Stop the owned group after 600 seconds of silence, 1800 seconds without a tool result, file change or checkpoint, or two hours of work (no default wall limit for interactive tasks). Heartbeats only reset silence. Record Stalled or TimedOut and release capacity together. Schedule queued tasks before retries. Spend one recovery per automatic retry and hold the fourth interruption for review.
+
 Move only Git work. Review destination, size and changed paths. Recheck repository identity and destination readiness before activation. Negotiate missing objects, preserve unpushed history, staged, unstaged and untracked edits. Resume verified chunks after interruption and check the complete pack. Reject sensitive paths, escaping links, filters and corrupt data. Restore separately without running hooks. Protect existing edits and roll back failed writes.
 Bind the import receipt to the move and successor attempt. Retry lost replies against that import. Verify the restored HEAD, index and files before changing ownership. Leave the source assigned on refusal or pause. Fence the old attempt and commit one successor under the same task. [Replay both orders after reconnect](../crates/headless/src/worker/tests/moves.rs) and verify one provider launch per attempt, with the successor running in the verified checkout.
 
@@ -292,6 +307,10 @@ Persist intent before an external effect and its confirmed result afterward. Ack
 ### N07 · Capacity, quotas and routing
 
 Offer independent work to provider cloud and recommend devices for local tools, caches, heavy dependencies or decisions. Honor manual placement. Cloud has shared plan quota and cold provider hardware, no enrollment or vote. Show provider sandbox guarantees and verify returned branches on a device. See [cloud setup](provider-cloud.md).
+
+Participation controls eligibility for fleet placement. Explicit-only requires a pin. Workload controls resource admission, including pinned work. Either pause blocks new fleet placements. Automatic workload follows measured CPU pressure. A manual override persists until reset. [Devices](../design/gpui-redesign/canvas/Set-Capacity.dc.html) accepts positive limits in millicores, MiB, kbps and thousandths of a GPU, minimum battery percent, maximum °C and half-open UTC hours including overnight windows. [Admission and recovery](../crates/engine/src/desktop/machine.rs) run at placement and again before local driver launch.
+
+Apply machine agent slots to desktop dispatch. Allow local settings and task overrides for run and command limits. Agents may only tighten ceilings. Prefer an eligible confirmed resume account while its last turn is younger than the provider cache TTL (default 300 seconds). Explain cold resumes with last input size as estimated extra tokens. Track daily cold resumes, large turns (default 200,000 input tokens) and compactions in usage. At the optional context ceiling stop and hold for review with a card reason.
 
 Exercise the Dedicated, Balanced, Background and Paused machine presets. Verify Orbist recommends and tunes settings as conditions change, honors user overrides and caps for RAM, CPU, disk, network, GPU, battery, thermals and allowed hours, and accounts for agents and builds separately. Measure pressure from live host readings with the agents and builds actually running. Paused machines receive no new work. Explicit-only machines require an eligible pin. Recheck observation age at selection and dispatch, including old drafts on reachable hosts. Reserve slots atomically and recover reservations after restart without double counting. For long work, optional availability weighting uses sufficient worker heartbeat history after quality and before load. Viewer disconnections do not count as worker downtime.
 Replay identical placement inputs and verify eligibility and ranking are deterministic, use zero model tokens and prioritize each project's quality preferences among eligible options. When enabled, use the small System 1 decision model only for remaining placement ambiguity outside account selection. Reuse an applicable previous judgment and invalidate it when the task or policy changes. Exercise that path and verify it respects eligibility and project policy. Show which availability, locality, capability, quota, policy or capacity constraint blocked a route. Verify [fleet holds](../crates/engine/tests/desktop_fleet.rs) in Devices and the route explanation. Select [Spread or One at a time](../crates/sim/tests/n03_accounts.rs) per provider.
@@ -322,6 +341,8 @@ Scan a mobile QR code and reach the correct verified store listing, or a readabl
 [Linux desktop and headless releases](../.github/workflows/release.yml) support x86_64 and arm64 with glibc 2.31 or newer. Run `orbist --version` without a display to check the installed binary.
 Desktop and headless check the [release feeds](adr/0017-release-channels.md) at startup and every six hours. Stable is the default. Nightly takes the highest eligible stable or nightly version, including a stable promotion of the installed nightly. Saved alpha selections map to nightly. Headless accepts `--update-channel` and an explicit `--update-manifest` URL.
 In Settings → General, select a channel, check now or opt into automatic installation on this computer. Otherwise show a non-blocking notice with highlights, Update now and Later. Later hides that version and older releases. Package-managed copies and clients without a verification key only notify and link to the release. Direct installs require signed metadata, a matching archive digest and a valid archive signature. Offer restart after installation. Reject downgrades across channels, drain crew safely, preserve in-flight work and verify coordinator and worker versions match before resuming placement. Keep interrupted workers excluded until they report a fresh matching version and channel after recovery.
+On this computer only, `orbist clean` lists local state, traces, checkout leases, Orbist keyring entries and autostart registrations. After confirmation, stop the local service and remove those items while keeping the application. `orbist uninstall` also lists and removes the installed application, launcher and icons, invokes the registered Windows uninstaller or prints the package manager command. Both accept `--dry-run` for listing only and `--yes` to skip confirmation. Settings → General → Start over offers **Reset Orbist…** and **Uninstall Orbist…** with scope, cancellation and quit before removal. Preserve project folders, Git checkouts and provider CLI homes. Neither operation is a remote request.
+
 Exercise failed verification, interrupted restart and rollback. After a successful update, show one dismissible What's New notification with highlights and a link to the full notes.
 See the [release plan](release.md) for publication gates and outstanding journeys.
 

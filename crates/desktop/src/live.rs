@@ -49,26 +49,7 @@ pub fn answers(directory: &Path) -> bool {
     link::answers(directory)
 }
 
-pub fn data_dir() -> anyhow::Result<PathBuf> {
-    if let Some(chosen) = std::env::var_os("ORBIST_DATA_DIR") {
-        return Ok(chosen.into());
-    }
-    let home = || {
-        std::env::var_os("HOME")
-            .map(PathBuf::from)
-            .context("HOME is not set")
-    };
-    Ok(if cfg!(target_os = "macos") {
-        home()?.join("Library/Application Support/Orbist")
-    } else if cfg!(windows) {
-        PathBuf::from(std::env::var_os("APPDATA").context("APPDATA is not set")?).join("Orbist")
-    } else {
-        match std::env::var_os("XDG_DATA_HOME") {
-            Some(data) => PathBuf::from(data).join("orbist"),
-            None => home()?.join(".local/share/orbist"),
-        }
-    })
-}
+pub use orbist_headless::removal::data_dir;
 
 fn downloads() -> anyhow::Result<PathBuf> {
     if let Some(chosen) = std::env::var_os("XDG_DOWNLOAD_DIR") {
@@ -604,6 +585,7 @@ fn project_steps(steps: &[orbist_protocol::PlanStepView]) -> (Vec<crate::model::
 }
 
 pub struct LiveWorkspace {
+    navigation: Option<desktop::Navigation>,
     home: Rc<Home>,
     first_mates: Vec<FirstMate>,
     cards: HashMap<String, Vec<Card>>,
@@ -666,7 +648,9 @@ impl LiveWorkspace {
                 service,
             )
         };
+        let navigation = desktop::navigation(&home.coordinator()).ok().flatten();
         let mut workspace = Self {
+            navigation,
             home,
             first_mates: Vec::new(),
             cards: HashMap::new(),
@@ -876,6 +860,7 @@ impl LiveWorkspace {
         self.add_notices(&id);
         self.cards.insert(id.clone(), cards);
         self.first_mates.push(FirstMate {
+            appearance: project.and_then(|p| p.settings.appearance),
             id,
             name: project.map_or_else(
                 || "Global".to_owned(),
@@ -894,6 +879,10 @@ impl LiveWorkspace {
 }
 
 impl Workspace for LiveWorkspace {
+    fn navigation(&self) -> Option<&desktop::Navigation> {
+        orbist_trace::skip!("Read already projected route");
+        self.navigation.as_ref()
+    }
     fn keymap(&self) -> crate::keys::Keymap {
         orbist_trace::skip!("Reading private keyboard preferences");
         self.home.prefs.borrow().keymap.clone()

@@ -382,6 +382,9 @@ fn allowed(role: Role, request: &LocalRequest) -> bool {
         | LocalRequest::DecideDesktop { .. }
         | LocalRequest::AllowDesktop { .. }
         | LocalRequest::ForgetDesktop { .. }
+        | LocalRequest::MachinePolicy { .. }
+        | LocalRequest::SetRunLimits { .. }
+        | LocalRequest::ContextUsage
         | LocalRequest::SetRoutingMode { .. }
         | LocalRequest::SetProviderMode { .. }
         | LocalRequest::DecideRoute { .. }
@@ -3344,6 +3347,7 @@ fn remote_roles_cannot_use_local_task_controls_or_read_lessons_and_command_recor
             confirmed: true,
         },
         LocalRequest::ExportHistory,
+        LocalRequest::Shutdown,
     ];
     for role in [
         Role::Worker,
@@ -3554,6 +3558,20 @@ fn remote_roles_cannot_inherit_local_cloud_authority() {
 #[test]
 fn remote_roles_cannot_refresh_quota_or_access_local_routing() {
     for request in [
+        LocalRequest::MachinePolicy {
+            node: None,
+            update: Some(serde_json::json!({})),
+        },
+        LocalRequest::Tool {
+            agent: "global".into(),
+            name: "project".into(),
+            arguments: serde_json::json!({"action":"create"}),
+        },
+        LocalRequest::SetRunLimits {
+            task: None,
+            limits: serde_json::json!({}),
+        },
+        LocalRequest::ContextUsage,
         LocalRequest::SetRoutingMode {
             mode: "Active".into(),
         },

@@ -20,7 +20,18 @@ pub struct Profile {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct RunLimits {
+    pub silence: u64,
+    pub no_progress: u64,
+    pub wall_clock: Option<u64>,
+    pub context: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Order {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limits: Option<RunLimits>,
     pub attempt: AttemptRef,
     pub origin: String,
     pub worker: NodeKey,

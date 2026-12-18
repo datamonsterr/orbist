@@ -379,7 +379,7 @@ fn command_operation(
 }
 
 impl work::Shell for Broken {
-    fn run(&mut self, _command: &str) -> work::Ran {
+    fn run(&mut self, _command: &str, _: work::CommandLimits) -> work::Ran {
         self.0 += 1;
         work::Ran {
             succeeded: false,

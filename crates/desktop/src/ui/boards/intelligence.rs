@@ -1171,6 +1171,107 @@ fn route(board: &ModelBoard) -> AnyElement {
     .into_any_element()
 }
 
+fn run_limits(board: &ModelBoard, cx: &mut Context<Shell>) -> [AnyElement; 9] {
+    orbist_trace::skip!("Render limit choices without recording the settings payload");
+    let policy = &board.limits;
+    let mut setting =
+        |title: &str,
+         current: u64,
+         values: [u64; 3],
+         change: fn(&mut orbist_engine::execution::limits::Limits, u64)| {
+            let mut choices = values.to_vec();
+            if !choices.contains(&current) {
+                choices.push(current);
+            }
+            let picked = choices
+                .iter()
+                .position(|n| *n == current)
+                .unwrap_or_default();
+            let options = choices
+                .into_iter()
+                .map(|n| {
+                    let mut next = policy.clone();
+                    change(&mut next, n);
+                    (
+                        if n == 0 {
+                            tr!("Off").to_owned()
+                        } else {
+                            n.to_string()
+                        },
+                        Intent::RunLimits(Box::new(next)),
+                    )
+                })
+                .collect();
+            lined(
+                "pulse",
+                title,
+                "",
+                title.to_owned(),
+                vec![segmented(title, options, picked, cx)],
+            )
+        };
+    [
+        setting(
+            tr!("Silence (seconds)"),
+            policy.silence,
+            [300, 600, 1800],
+            |p, n| p.silence = n,
+        ),
+        setting(
+            tr!("No progress (seconds)"),
+            policy.no_progress,
+            [600, 1800, 3600],
+            |p, n| p.no_progress = n,
+        ),
+        setting(
+            tr!("Work duration (seconds)"),
+            policy.wall_clock.unwrap_or_default(),
+            [0, 3600, 7200],
+            |p, n| p.wall_clock = (n > 0).then_some(n),
+        ),
+        setting(
+            tr!("Command timeout (seconds)"),
+            policy.commands.timeout,
+            [600, 1800, 3600],
+            |p, n| p.commands.timeout = n,
+        ),
+        setting(
+            tr!("Command memory (GiB)"),
+            policy.commands.max_rss >> 30,
+            [4, 8, 16],
+            |p, n| p.commands.max_rss = n << 30,
+        ),
+        setting(
+            tr!("Context ceiling (tokens)"),
+            policy.context.unwrap_or_default(),
+            [0, 100_000, 200_000],
+            |p, n| p.context = (n > 0).then_some(n),
+        ),
+        setting(
+            tr!("Large turn (tokens)"),
+            policy.large_input,
+            [50_000, 100_000, 200_000],
+            |p, n| p.large_input = n,
+        ),
+        setting(
+            tr!("Claude cache (seconds)"),
+            policy.cache_ttl.get("claude").copied().unwrap_or(300),
+            [0, 300, 3600],
+            |p, n| {
+                p.cache_ttl.insert("claude".into(), n);
+            },
+        ),
+        setting(
+            tr!("Codex cache (seconds)"),
+            policy.cache_ttl.get("codex").copied().unwrap_or(300),
+            [0, 300, 3600],
+            |p, n| {
+                p.cache_ttl.insert("codex".into(), n);
+            },
+        ),
+    ]
+}
+
 fn limits(board: &ModelBoard, cx: &mut Context<Shell>) -> AnyElement {
     let amount = act(
         tr!("Ask before spending more than ${a0}", a0 = board.ask_above),
@@ -1217,39 +1318,44 @@ fn limits(board: &ModelBoard, cx: &mut Context<Shell>) -> AnyElement {
         )
         .into_any_element(),
     ];
-    divided([
-        lined(
-            "coin",
-            tr!("Ask before a task spends more than"),
-            "",
-            tr!("Setting Spending").to_owned(),
-            vec![amount],
-        ),
-        lined(
-            "layers",
-            tr!("Summarize long conversations at"),
-            "",
-            tr!(
-                "Summarize at {a0}",
-                a0 = SUMMARIZE.get(board.summarize).copied().unwrap_or("")
+    orbist_trace::skip!("Render model and run limits for the current settings");
+    divided(
+        [
+            lined(
+                "coin",
+                tr!("Ask before a task spends more than"),
+                "",
+                tr!("Setting Spending").to_owned(),
+                vec![amount],
             ),
-            vec![summarize],
-        ),
-        lined(
-            "pulse",
-            tr!("Usage reporting"),
-            "",
-            tr!("Setting Usage reporting").to_owned(),
-            vec![reporting],
-        ),
-        lined(
-            "book",
-            tr!("Global instructions and skills"),
-            "",
-            tr!("Global instructions and skills: {a0}", a0 = board.skills),
-            skills,
-        ),
-    ])
+            lined(
+                "layers",
+                tr!("Summarize long conversations at"),
+                "",
+                tr!(
+                    "Summarize at {a0}",
+                    a0 = SUMMARIZE.get(board.summarize).copied().unwrap_or("")
+                ),
+                vec![summarize],
+            ),
+            lined(
+                "pulse",
+                tr!("Usage reporting"),
+                "",
+                tr!("Setting Usage reporting").to_owned(),
+                vec![reporting],
+            ),
+            lined(
+                "book",
+                tr!("Global instructions and skills"),
+                "",
+                tr!("Global instructions and skills: {a0}", a0 = board.skills),
+                skills,
+            ),
+        ]
+        .into_iter()
+        .chain(run_limits(board, cx)),
+    )
     .into_any_element()
 }
 

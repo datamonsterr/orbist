@@ -2027,6 +2027,7 @@ fn live_sharing_previews_declines_approves_and_sends_to_recording_sink(cx: &mut 
     let (shell, cx) = window(cx, &first);
     press(cx, "enter");
     common::show_settings(&shell, cx, SettingsTab::Limits);
+    cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(2400.0)));
 
     click(cx, "Usage reporting, off");
     assert_seen(

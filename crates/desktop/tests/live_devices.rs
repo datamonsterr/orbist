@@ -756,3 +756,476 @@ fn live_standby_panel_shows_witness_reachable_and_unreachable(cx: &mut TestAppCo
     show_settings(&shell, cx, SettingsTab::Devices);
     assert_seen(cx, &["Witness: cloud-witness, voting only (reachable)"]);
 }
+
+#[gpui::test]
+fn live_n02_discovery_pairing_route_and_revocation(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().expect("tempdir");
+    let served = Served::new(folder.path(), Programs::none());
+    let (_shell, visual_cx) = window(cx, &served);
+    press(visual_cx, "enter");
+
+    let candidate_node = NodeKey("node-builder-linux".to_owned());
+    served.seed({
+        let node = candidate_node.clone();
+        move |coordinator| {
+            coordinator.report_discovered(orbist_protocol::fleet::DiscoveredDevice {
+                id: node.0.clone(),
+                name: "builder-linux".to_owned(),
+                address: "100.64.5.9".to_owned(),
+                transport: "Tailscale".to_owned(),
+                fingerprint: node.0,
+            });
+        }
+    });
+
+    let discovered: Vec<_> = served
+        .discover_devices()
+        .expect("discover devices")
+        .into_iter()
+        .filter(|device| device.id == candidate_node.0)
+        .collect();
+    assert_eq!(discovered.len(), 1);
+    assert_eq!(discovered[0].name, "builder-linux");
+    let initial_count = served.devices().devices.iter().filter(|d| !d.phone).count();
+    assert_eq!(
+        initial_count, 1,
+        "discovery alone must not enroll any computer"
+    );
+
+    let now = now_ms();
+    let pairing = served
+        .authorize_pairing(
+            "builder-linux",
+            orbist_protocol::cloud::Profile::Worker,
+            Some("100.64.5.9"),
+            None,
+        )
+        .expect("authorize pairing");
+    assert!(
+        pairing.expires_at_ms > now,
+        "pairing must carry a real future expiry"
+    );
+    assert!(
+        pairing.join_command.contains("--join-file"),
+        "join command must reference token file cleanly: {}",
+        pairing.join_command
+    );
+    assert!(
+        !pairing.join_command.contains("secret="),
+        "join command must never place secrets in argv"
+    );
+
+    let token_path = pairing
+        .join_command
+        .split("--join-file ")
+        .nth(1)
+        .expect("join file path")
+        .trim()
+        .to_owned();
+    let token_text = std::fs::read_to_string(&token_path).expect("token file readable");
+    let offer: orbist_protocol::PairingOffer = token_text.trim().parse().expect("valid offer");
+
+    served.seed(move |coordinator| {
+        let network = MemoryNetwork::new();
+        let home_transport = network.bind(coordinator.identity().clone(), coordinator.address());
+        let worker_transport = bind(&network, "builder-linux", 9);
+        let mut worker = Device::new(DeviceKey::generate().unwrap(), Role::Worker);
+        worker.set_route("Relay");
+        worker.accept_offer(offer);
+        run_exchange(
+            coordinator,
+            &home_transport,
+            &mut worker,
+            &worker_transport,
+            Timestamp(now_ms()),
+        );
+    });
+
+    let board = served.devices();
+    let row = board
+        .devices
+        .iter()
+        .find(|d| d.name == "builder-linux")
+        .expect("builder-linux enrolled");
+    assert_eq!(row.route.as_deref(), Some("Relay"));
+    assert!(row.last_contact_ms.is_some());
+
+    served
+        .revoke_pairing("builder-linux")
+        .expect("revoke pairing");
+    served.settle();
+    let status = served.seed(|coordinator| {
+        coordinator.status(&NodeKey("node-builder-linux".to_owned()), coordinator.now())
+    });
+    assert!(status.is_none_or(|s| s.liveness == orbist_fleet::Liveness::Revoked));
+}
+
+#[gpui::test]
+fn live_n03_per_machine_effective_configuration_conflicts_and_revision_gating(
+    _cx: &mut TestAppContext,
+) {
+    let folder = tempfile::tempdir().expect("tempdir");
+    let served = Served::new(folder.path(), Programs::none());
+    let _ = enroll(&served);
+
+    let board = served.devices();
+    assert!(
+        !board.configurations.is_empty(),
+        "live fleet must project real per-machine configurations"
+    );
+
+    served.settle();
+    served.seed(|home| {
+        let studio = NodeKey("node-studio".to_owned());
+        let status = home.status(&studio, home.now()).expect("studio status");
+        let config = home
+            .lookup(
+                orbist_store::Scope::Engine,
+                "desktop/machine_config/node-studio",
+            )
+            .expect("read studio configuration")
+            .expect("studio configuration");
+        assert_eq!(config.value["last_verified_ms"], status.last_seen.0);
+    });
+
+    let clamped = served
+        .edit_machine_setting("studio", "Permission", "danger-full-access")
+        .expect("edit permission setting");
+    let perm = clamped
+        .settings
+        .iter()
+        .find(|s| s.key == "Permission")
+        .expect("permission row");
+    assert_ne!(perm.value, "danger-full-access");
+    assert!(
+        perm.policy_limit.is_some(),
+        "policy limit clamp must explain why value changed"
+    );
+
+    let offline_node = NodeKey("node-offline-worker".to_owned());
+    served.seed({
+        let node = offline_node.clone();
+        move |coordinator| {
+            let network = MemoryNetwork::new();
+            let home_transport =
+                network.bind(coordinator.identity().clone(), coordinator.address());
+            let offline_transport = bind(&network, "offline-worker", 12);
+            let mut dev = Device::new(DeviceKey::generate().unwrap(), Role::Worker);
+            let offer = coordinator
+                .issue_offer(
+                    "offline-worker",
+                    Role::Worker,
+                    Timestamp(now_ms() + 1_000_000),
+                )
+                .expect("offer");
+            dev.accept_offer(offer);
+            run_exchange(
+                coordinator,
+                &home_transport,
+                &mut dev,
+                &offline_transport,
+                Timestamp(1_000),
+            );
+            assert_eq!(
+                coordinator
+                    .status(&node, coordinator.now())
+                    .map(|s| s.liveness),
+                Some(orbist_fleet::Liveness::Offline)
+            );
+        }
+    });
+
+    let pending_cfg = served
+        .edit_machine_setting("offline-worker", "Harness", "codex")
+        .expect("offline edit queues pending revision");
+    assert!(pending_cfg.pending_settings.contains(&"Harness".to_owned()));
+
+    let conflict_cfg = served
+        .edit_machine_setting("offline-worker", "Harness", "claude")
+        .expect("competing edit records conflict");
+    let harness_row = conflict_cfg
+        .settings
+        .iter()
+        .find(|s| s.key == "Harness")
+        .expect("harness setting");
+    assert!(harness_row.conflict.is_some());
+
+    let resolved = served
+        .resolve_setting_conflict("offline-worker", "Harness", true)
+        .expect("resolve conflict");
+    assert!(
+        resolved
+            .settings
+            .iter()
+            .find(|s| s.key == "Harness")
+            .is_some_and(|s| s.conflict.is_none() && s.value.contains("codex"))
+    );
+
+    let toggled = served
+        .set_standalone_homes("This computer", true)
+        .expect("toggle standalone homes opt-in");
+    assert!(toggled.standalone_homes);
+}
+
+fn studio_index(served: &Served) -> usize {
+    served
+        .devices()
+        .devices
+        .iter()
+        .position(|device| {
+            device
+                .node
+                .as_ref()
+                .is_some_and(|node| node.0 == "node-studio")
+        })
+        .expect("studio device row")
+}
+
+fn maintain(
+    served: &Served,
+    device: orbist_protocol::cloud::Id,
+    action: orbist_protocol::cloud::Action,
+) -> orbist_protocol::cloud::Decision {
+    served.settle();
+    let reply = served
+        .cloud_request(orbist_protocol::LocalRequest::Maintain(
+            orbist_protocol::cloud::Change::new(
+                &served.cloud().expect("cloud view"),
+                orbist_protocol::cloud::MaintenanceRequest { device, action },
+            ),
+        ))
+        .expect("maintain reply");
+    let orbist_protocol::LocalReply::Maintenance(decision) = reply else {
+        unreachable!("expected Maintenance decision");
+    };
+    decision
+}
+
+#[gpui::test]
+fn live_n12_remote_pressure_maintenance_and_reclaim(cx: &mut TestAppContext) {
+    use orbist_protocol::cloud::{Action, Id};
+
+    let folder = tempfile::tempdir().expect("tempdir");
+    let served = Served::new(folder.path(), Programs::none());
+    let (home_transport, studio_transport, mut studio, legacy_node) = enroll(&served);
+
+    let pressure = orbist_protocol::HealthReport {
+        boot: 1,
+        sequence: 1,
+        observed: now_ms() / 1000,
+        revision: 2,
+        free_mib: 512,
+        battery_percent: Some(15),
+        external_power: false,
+        celsius: 92,
+        cores: 4,
+        agents: 0,
+        builds: 0,
+        applied_revision: Some("2".to_owned()),
+        last_verified_ms: Some(now_ms()),
+    };
+    studio.set_health(pressure.clone());
+    let (home_transport, studio_transport, mut studio) = served.seed(move |coordinator| {
+        run_exchange(
+            coordinator,
+            &home_transport,
+            &mut studio,
+            &studio_transport,
+            Timestamp(now_ms()),
+        );
+        (home_transport, studio_transport, studio)
+    });
+
+    let cloud_view = served.cloud().expect("cloud view");
+    let studio_id = *cloud_view
+        .device_names
+        .iter()
+        .find_map(|(id, name)| (name == "node-studio").then_some(id))
+        .expect("studio cloud id");
+    let health_reply = served
+        .cloud_request(orbist_protocol::LocalRequest::DeviceHealth(studio_id))
+        .expect("health reply");
+    let orbist_protocol::LocalReply::Health(health) = health_reply else {
+        panic!("expected Health reply");
+    };
+    assert_eq!(health.agent_slots, 0);
+    assert!(
+        health.recommendation.contains("pressure")
+            || health.recommendation.contains("Thermal")
+            || health.recommendation.contains("battery"),
+        "unexpected pressure recommendation: {}",
+        health.recommendation
+    );
+
+    let (shell, visual_cx) = window(cx, &served);
+    press(visual_cx, "enter");
+    show_settings(
+        &shell,
+        visual_cx,
+        SettingsTab::DeviceHealth(studio_index(&served)),
+    );
+    assert!(!seen(visual_cx, "Smart wake"));
+    assert!(!seen(visual_cx, "Smart sleep"));
+
+    let legacy_id = *cloud_view
+        .device_names
+        .iter()
+        .find_map(|(id, name)| (name == &legacy_node.0).then_some(id))
+        .expect("legacy cloud id");
+    let decision = maintain(&served, legacy_id, Action::Reclaim(Id::default()));
+    assert!(!decision.applied);
+    assert!(decision.reason.contains("Unsupported"));
+
+    let drain = maintain(&served, studio_id, Action::LimitConcurrency(0));
+    assert!(drain.applied);
+    let reclaim = Action::Reclaim(Id::new(7).expect("cache id"));
+    let deferred = maintain(&served, studio_id, reclaim);
+    assert!(!deferred.applied);
+    assert!(deferred.reason.contains("Pressure"));
+
+    studio.set_health(orbist_protocol::HealthReport {
+        sequence: 2,
+        observed: now_ms() / 1000,
+        free_mib: 8192,
+        battery_percent: Some(95),
+        external_power: true,
+        celsius: 40,
+        ..pressure
+    });
+    served.seed(move |coordinator| {
+        run_exchange(
+            coordinator,
+            &home_transport,
+            &mut studio,
+            &studio_transport,
+            Timestamp(now_ms()),
+        );
+    });
+    let pending = maintain(&served, studio_id, reclaim);
+    assert!(pending.reason.contains("Pending"));
+}
+
+#[gpui::test]
+fn live_n11_remote_setup_import_and_machine_memory(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().expect("tempdir");
+    let served = Served::new(folder.path(), Programs::none());
+    let _ = enroll(&served);
+
+    let cloud_view = served.cloud().expect("cloud view");
+    let studio_id = *cloud_view
+        .device_names
+        .iter()
+        .find_map(|(id, name)| (name == "node-studio").then_some(id))
+        .expect("studio cloud id");
+
+    let (shell, visual_cx) = window(cx, &served);
+    press(visual_cx, "enter");
+    show_settings(
+        &shell,
+        visual_cx,
+        SettingsTab::DeviceHealth(studio_index(&served)),
+    );
+    assert_seen(visual_cx, &["Start setup"]);
+    assert!(!seen(visual_cx, "Environment agent"));
+
+    let started = served
+        .cloud_request(orbist_protocol::LocalRequest::StartSetup(
+            orbist_protocol::cloud::Change::new(
+                &served.cloud().expect("cloud view"),
+                orbist_protocol::cloud::SetupRequest {
+                    device: studio_id,
+                    template: orbist_protocol::cloud::Id::default(),
+                    profile: orbist_protocol::cloud::Profile::Worker,
+                },
+            ),
+        ))
+        .expect("start remote setup");
+    let orbist_protocol::LocalReply::Setup(session) = started else {
+        panic!("expected Setup reply");
+    };
+    assert!(!session.ready);
+    assert!(session.can_rollback);
+
+    served.settle();
+    let view2 = served.cloud().expect("cloud view after start");
+    let resumed = served
+        .cloud_request(orbist_protocol::LocalRequest::ResumeSetup(
+            orbist_protocol::cloud::Change::new(&view2, session.id),
+        ))
+        .expect("resume setup");
+    let orbist_protocol::LocalReply::Setup(session2) = resumed else {
+        panic!("expected Setup reply after resume");
+    };
+    assert_ne!(
+        session2.step_details,
+        [] as [orbist_protocol::cloud::SetupStepView; 0]
+    );
+
+    served.settle();
+    let view3 = served.cloud().expect("cloud view after resume");
+    let rolled = served
+        .cloud_request(orbist_protocol::LocalRequest::RollbackSetup(
+            orbist_protocol::cloud::Change::new(&view3, session.id),
+        ))
+        .expect("rollback setup");
+    let orbist_protocol::LocalReply::Setup(rolled_session) = rolled else {
+        panic!("expected rolled back Setup reply");
+    };
+    assert_eq!(rolled_session.state, "Rolled back");
+
+    verify_home_import(&served, folder.path());
+
+    let push_off = served
+        .cloud_request(orbist_protocol::LocalRequest::SetInventoryPush {
+            device: orbist_protocol::cloud::Id::default(),
+            opt_in: false,
+        })
+        .expect("push opt out");
+    let orbist_protocol::LocalReply::Inventory(inv) = push_off else {
+        panic!("expected Inventory reply");
+    };
+    assert!(!inv.push_opt_in);
+}
+
+fn verify_home_import(served: &Served, folder: &std::path::Path) {
+    orbist_trace::skip!("Test assertions for preview and confirmed import");
+    let import_src = folder.join("legacy-agent-home");
+    std::fs::create_dir_all(import_src.join(".codex")).expect("codex dir");
+    std::fs::write(import_src.join(".codex/config.toml"), "model = \"gpt-5\"\n")
+        .expect("write config");
+    std::fs::write(import_src.join("AGENTS.md"), "Keep edits small.\n").expect("write agents md");
+    std::fs::write(
+        import_src.join("secret.env"),
+        "OPENAI_API_KEY=sk-test-secret\n",
+    )
+    .expect("write secret");
+    let import_dest = folder.join("imported-home-dest");
+    let preview = served
+        .preview_import_home(import_src.to_str().unwrap(), true)
+        .expect("preview import");
+    assert!(
+        preview
+            .get("warning")
+            .and_then(serde_json::Value::as_str)
+            .is_some()
+    );
+    assert!(
+        !import_dest.exists(),
+        "preview must write nothing before explicit confirmation"
+    );
+
+    let applied = served
+        .import_home(
+            import_src.to_str().unwrap(),
+            import_dest.to_str().unwrap(),
+            true,
+            true,
+            false,
+        )
+        .expect("apply import after acknowledgement");
+    assert_eq!(
+        applied.get("applied").and_then(serde_json::Value::as_bool),
+        Some(true)
+    );
+    assert!(import_dest.exists());
+}

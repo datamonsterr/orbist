@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Devices — Discovery and pairing</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&amp;family=Space+Grotesk:wght@300;400;500;600&amp;display=swap">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#05070d}
+main{width:880px;height:760px;padding:36px 60px;color:#e9eef8;background:#05070d;font:14px 'Space Grotesk',sans-serif}
+h1{font-size:28px;font-weight:400;letter-spacing:-.01em;margin:0 0 6px}
+p{margin:0;color:#98a4bd;font-size:13px;line-height:1.5}
+h2{font:500 10.5px 'Space Grotesk',sans-serif;letter-spacing:.09em;text-transform:uppercase;color:#7a86a0;margin:24px 0 10px 4px}
+section{background:#0a0e18;border:1px solid rgba(150,180,255,.14);border-radius:16px}
+.row{display:flex;align-items:center;gap:14px;padding:12px 16px;min-height:50px}
+.row+.row{border-top:1px solid rgba(150,180,255,.1)}
+.row>div{flex:1}small{display:block;font-size:12px;color:#98a4bd;margin-top:2px}
+button{display:inline-flex;align-items:center;justify-content:center;gap:8px;border:1px solid rgba(150,180,255,.2);border-radius:8px;background:none;color:inherit;height:30px;padding:0 12px;font:500 12.5px 'Space Grotesk',sans-serif}
+.primary{border-color:#7fdcff;background:rgba(127,220,255,.1)}
+code,time{font:400 11.5px 'JetBrains Mono',monospace;color:#98a4bd}
+</style>
+</helmet>
+<main>
+<h1>Discover and authorize computers</h1>
+<p>Discovered peers stay untrusted until you pick a profile and authorize them once.</p>
+<h2>Discovered peers</h2>
+<section>
+  <div class="row">
+    <div>build-host<small>100.64.0.18 · Tailscale · Untrusted until authorized</small></div>
+    <button>Personal</button><button class="primary">Worker</button><button>Restricted</button>
+  </div>
+</section>
+<h2>Pending authorization</h2>
+<section>
+  <div class="row">
+    <div>Waiting for build-host<small>Compare phrase: misty comet · Expires in 4m 12s</small></div>
+    <button class="primary">Authorize</button><button>Cancel</button>
+  </div>
+  <div class="row">
+    <div>Join command<small><code>orbist --headless worker --name build-host --join-file ~/.orbist/offers/a1b2c3.token</code></small></div>
+    <button>Copy command</button>
+  </div>
+</section>
+<h2>Active routes</h2>
+<section>
+  <div class="row">
+    <div>studio-mac<small>Direct · 14:31 UTC</small></div>
+    <button>Retire</button>
+  </div>
+  <div class="row">
+    <div>home-server<small>Relay (kept while direct upgrade stalls) · 14:29 UTC</small></div>
+    <button>Revoke</button>
+  </div>
+</section>
+</main>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":880,"height":760}}'>
+class Component extends DCLogic { renderVals() { return {}; } }
+</script>
+</body>
+</html>

@@ -465,6 +465,37 @@ impl Runtime {
         }
     }
 
+    pub(in crate::service) fn sync_remote_health(home: &mut Coordinator) {
+        orbist_trace::skip!("Ingests remote health reports and settles maintenance controls");
+        for (node, report) in home.take_health_reports() {
+            if let Err(reason) = machine::ingest_remote(home, &node, &report) {
+                eprintln!("Cannot record remote health for {}: {reason}", node.0);
+            }
+        }
+        let workers: Vec<_> = home
+            .member_nodes()
+            .filter(|node| *node != &home.identity().node_key)
+            .cloned()
+            .collect();
+        for node in workers {
+            if let Err(reason) = machine::settle_remote_maintenance(home, &node) {
+                eprintln!("Cannot settle remote maintenance for {}: {reason}", node.0);
+            }
+            if let Some(status) = home.status(&node, home.now())
+                && status.liveness == orbist_fleet::Liveness::Online
+            {
+                drop(
+                    orbist_engine::desktop::fleet::config::record_worker_revision(
+                        home,
+                        &node,
+                        None,
+                        Some(status.last_seen.0),
+                    ),
+                );
+            }
+        }
+    }
+
     pub(super) fn host(
         &self,
     ) -> std::sync::Arc<dyn orbist_engine::inventory::host::HostSource + Send + std::marker::Sync>
@@ -668,7 +699,9 @@ impl Runtime {
             | Request::Maintain(_) => machine::change(self, home, view, request, data),
             Request::ScanMachine(_)
             | Request::ConfigureInventory(_)
-            | Request::EditInventory(_) => {
+            | Request::EditInventory(_)
+            | Request::CorrectInventory { .. }
+            | Request::SetInventoryPush { .. } => {
                 if let Request::ConfigureInventory(change) = request
                     && !view.network.allows_network()
                     && matches!(change.value, RepoChoice::PrivateGitHub(_))

@@ -2,9 +2,10 @@ use crate::pages::SettingsTab;
 use crate::sources::SettingsSources;
 use orbist_protocol::cloud::{
     ApprovedPlan, Capability, Category, Change, CloudView, ConflictChoice, ConflictResolution,
-    Destination, HistoryPage, HistoryQuery, Id, KitExport, MovePlan, NetworkMode, Preview, Profile,
-    ProviderKind, Reason, Resource, RestoreRequest, SetupRequest, Side, SignInChoice,
-    SyncConflicts, UnlockMethod, UnlockRequest,
+    Destination, HistoryPage, HistoryQuery, Id, InventoryEdit, KitExport, MaintenanceRequest,
+    MovePlan, NetworkMode, Preview, Profile, ProviderKind, Reason, RepoChoice, Resource,
+    RestoreRequest, ScanMode, ScanRequest, SetupRequest, Side, SignInChoice, SyncConflicts,
+    UnlockMethod, UnlockRequest,
 };
 use orbist_protocol::{LocalReply, LocalRequest};
 use std::collections::BTreeMap;
@@ -62,7 +63,17 @@ pub enum Action {
     List(Resource),
     Steps,
     Resume(Id),
+    Rollback(Id),
     Start(Id),
+    Maintain(Id, orbist_protocol::cloud::Action),
+    PromptMaintain(Id, orbist_protocol::cloud::Action),
+    ConfirmMaintain,
+    CancelMaintain,
+    Scan(ScanMode),
+    ForgetMemory(Id),
+    CorrectMemory(Id, String),
+    ChooseRepo(RepoChoice),
+    PushOptIn(bool),
 }
 
 #[derive(Clone, Debug, Default)]
@@ -82,6 +93,8 @@ pub struct State {
     pub exported_kit: Option<String>,
     pub unlock_target: Option<Id>,
     pub message: Option<&'static str>,
+    pub pending_maintenance: Option<(Id, orbist_protocol::cloud::Action)>,
+    pub last_maintenance: Option<String>,
 }
 
 impl State {
@@ -131,6 +144,23 @@ impl State {
                     history.sessions.insert(0, session);
                 }
             }
+            Ok(LocalReply::Maintenance(decision)) => {
+                self.pending_maintenance = None;
+                self.last_maintenance = Some(decision.reason);
+                if let Some(history) = &self.history
+                    && let Ok(LocalReply::History(page)) =
+                        sources.cloud_request(LocalRequest::DeviceHistory(HistoryQuery {
+                            device: history.device,
+                            offset: 0,
+                            limit: 20,
+                        }))
+                {
+                    self.history = Some(page);
+                }
+            }
+            Ok(LocalReply::Inventory(_)) => {
+                self.message = None;
+            }
             Ok(LocalReply::Restored(_)) => self.message = Some(tr!("Workspace restored")),
             Ok(LocalReply::Pending(_)) => {
                 self.selected = None;
@@ -171,7 +201,7 @@ impl State {
     }
 
     fn navigate(&mut self, action: &Action) -> bool {
-        orbist_trace::skip!("Pure local UI navigation state transition");
+        orbist_trace::skip!("Updates local UI navigation state before any service request");
         match action {
             Action::ReviewRevoke(id) => {
                 self.revoking = Some(*id);
@@ -190,6 +220,12 @@ impl State {
             }
             Action::Steps => {
                 self.steps = true;
+            }
+            Action::PromptMaintain(device, act) => {
+                self.pending_maintenance = Some((*device, *act));
+            }
+            Action::CancelMaintain => {
+                self.pending_maintenance = None;
             }
             Action::ChooseSide(category, field, side) => {
                 self.choices.insert((*category, field.clone()), *side);
@@ -211,9 +247,67 @@ impl State {
         }
         true
     }
+    fn machine_request(action: &Action, view: &CloudView) -> Option<LocalRequest> {
+        orbist_trace::skip!("Builds machine requests without logging private inventory");
+        Some(match action {
+            Action::Start(device) => LocalRequest::StartSetup(Change::new(
+                view,
+                SetupRequest {
+                    device: *device,
+                    template: Id::default(),
+                    profile: Profile::Restricted,
+                },
+            )),
+
+            Action::Resume(id) => LocalRequest::ResumeSetup(Change::new(view, *id)),
+            Action::Rollback(id) => LocalRequest::RollbackSetup(Change::new(view, *id)),
+            Action::Maintain(device, act) => LocalRequest::Maintain(Change::new(
+                view,
+                MaintenanceRequest {
+                    device: *device,
+                    action: *act,
+                },
+            )),
+            Action::Scan(mode) => LocalRequest::ScanMachine(Change::new(
+                view,
+                ScanRequest {
+                    device: view.inventory.device,
+                    mode: *mode,
+                },
+            )),
+            Action::ForgetMemory(item) => LocalRequest::EditInventory(Change::new(
+                view,
+                InventoryEdit {
+                    device: view.inventory.device,
+                    item: *item,
+                    correction: None,
+                },
+            )),
+            Action::CorrectMemory(item, value) => LocalRequest::CorrectInventory {
+                device: view.inventory.device,
+                item: *item,
+                value: value.clone(),
+            },
+            Action::ChooseRepo(repo) => {
+                LocalRequest::ConfigureInventory(Change::new(view, repo.clone()))
+            }
+            Action::PushOptIn(opt_in) => LocalRequest::SetInventoryPush {
+                device: view.inventory.device,
+                opt_in: *opt_in,
+            },
+            _ => return None,
+        })
+    }
+
     pub fn apply(&mut self, action: &Action, sources: &dyn SettingsSources) {
         orbist_trace::skip!("Cloud actions contain private inputs. The service traces requests.");
         self.message = None;
+        if let Action::ConfirmMaintain = action {
+            if let Some((device, act)) = self.pending_maintenance.take() {
+                self.apply(&Action::Maintain(device, act), sources);
+            }
+            return;
+        }
         if self.navigate(action) {
             return;
         }
@@ -226,18 +320,6 @@ impl State {
             Action::Revoke(id) if self.revoking.take() == Some(*id) => {
                 LocalRequest::RevokeDevice(Change::new(&view, *id))
             }
-            Action::Start(device) if *device == Id::default() => {
-                LocalRequest::StartSetup(Change::new(
-                    &view,
-                    SetupRequest {
-                        device: *device,
-                        template: Id::default(),
-                        profile: Profile::Restricted,
-                    },
-                ))
-            }
-
-            Action::Resume(id) => LocalRequest::ResumeSetup(Change::new(&view, *id)),
             Action::SignIn(choice) => LocalRequest::SignIn(Change::new(&view, choice.clone())),
             Action::SetNetwork(mode) => LocalRequest::SetNetworkMode(Change::new(&view, *mode)),
             Action::Select(kind) => {
@@ -310,7 +392,12 @@ impl State {
                 };
                 req
             }
-            _ => return,
+            _ => {
+                let Some(request) = Self::machine_request(action, &view) else {
+                    return;
+                };
+                request
+            }
         };
         self.receive(request, &view, sources);
     }
@@ -499,16 +586,18 @@ fn plan(view: &CloudView, kind: ProviderKind, instance: Id) -> LocalRequest {
 }
 
 pub(crate) fn device_id(sources: &dyn SettingsSources, index: usize) -> Option<Id> {
+    orbist_trace::skip!("Maps a device row to its cloud ID without performing an action");
     let details = sources.cloud_details();
     if details.devices.is_empty() {
         return (index == 0).then(Id::default);
     }
     let board = sources.devices();
     let device = board.devices.get(index)?;
+    let key = device.node.as_ref().map_or(&device.name, |node| &node.0);
     details
         .devices
         .into_iter()
-        .find_map(|(name, id)| (name == device.name).then_some(id))
+        .find_map(|(name, id)| (&name == key).then_some(id))
 }
 
 pub struct Sample {

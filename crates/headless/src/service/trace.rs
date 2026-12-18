@@ -81,6 +81,16 @@ macro_rules! operation_only {
             | Request::DeviceRestart { .. }
             | Request::RenameDevice { .. }
             | Request::ChangeDeviceAddress { .. }
+            | Request::AuthorizeDevice { .. }
+            | Request::CancelPairing { .. }
+            | Request::RevokePairing { .. }
+            | Request::EditMachineSetting { .. }
+            | Request::ResolveSettingConflict { .. }
+            | Request::SetStandaloneHomes { .. }
+            | Request::PreviewImportHome { .. }
+            | Request::ImportHome { .. }
+            | Request::CorrectInventory { .. }
+            | Request::SetInventoryPush { .. }
             | Request::StoreCredential { .. }
             | Request::PiKey { .. }
             | Request::CustomEndpoint { .. }
@@ -153,6 +163,15 @@ fn desktop_request(value: &str) -> Option<&str> {
     Some(value)
 }
 
+fn hook_name(event: &str) -> &str {
+    orbist_trace::skip!("Only known hook names may appear in service.request");
+    match event {
+        "UserPromptSubmit" | "execute.after" | "PostToolUse" | "launch" | "close" | "policy"
+        | "delivered" | "result" => event,
+        _ => "unknown",
+    }
+}
+
 pub(crate) fn begin(caller: &Caller, mut request: &Request) -> Option<Pending> {
     if !orbist_trace::enabled() {
         return None;
@@ -187,7 +206,9 @@ pub(crate) fn begin(caller: &Caller, mut request: &Request) -> Option<Pending> {
             | Request::ServiceReport
             | Request::Tools { .. }
             | Request::RecallLessons { .. }
-            | Request::CommandRecord { .. } => {
+            | Request::CommandRecord { .. }
+            | Request::DiscoverDevices
+            | Request::MachineConfiguration { .. } => {
                 orbist_trace::skip!("Repeated read-only queries and watches");
                 return None;
             }
@@ -231,12 +252,7 @@ pub(crate) fn begin(caller: &Caller, mut request: &Request) -> Option<Pending> {
                 request!("tool": tool);
             }
             Request::System1Hook { event } => {
-                let hook = match event.event.as_str() {
-                    name @ ("UserPromptSubmit" | "execute.after" | "PostToolUse" | "launch"
-                    | "close" | "policy" | "delivered" | "result") => name,
-                    _ => "unknown",
-                };
-                request!("hook": hook);
+                request!("hook": hook_name(&event.event));
             }
             Request::SetPower(change) => {
                 let power = &change.value;
@@ -298,7 +314,11 @@ pub(crate) fn finish(op: Option<Pending>, reply: Option<&Reply>) {
         | Reply::Records { .. }
         | Reply::FreezeStopped { .. }
         | Reply::CorpusExported { .. }
-        | Reply::Maintenance(_) => "ok",
+        | Reply::Maintenance(_)
+        | Reply::DiscoveredDevices(_)
+        | Reply::Pairing(_)
+        | Reply::MachineConfiguration(_)
+        | Reply::ImportPreview(_) => "ok",
     });
     orbist_trace::event!("service.reply", "operation": operation, "request_id": id, "outcome": outcome,
         "duration_ms": started.elapsed().as_millis(),

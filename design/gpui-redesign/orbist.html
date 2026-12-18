@@ -1762,7 +1762,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       <div class="panel">
         ${id !== "cedar" ? setting("history", item.offline ? "Last contact" : "Connected", item.name, '<time class="mono">14:31</time>') : ""}
         ${work ? setting("task", escape(task(work).name), "14:29 · " + work, `<button class="button" data-task="${work}">Open task</button>`) : ""}
-        ${id === "cedar" ? setting("check", "Machine setup complete", escape(state.setup.completed || "14:25") + " · Environment agent",
+        ${id === "cedar" ? setting("check", "Machine setup complete", escape(state.setup.completed || "14:25") + " · Machine setup",
           '<button class="button" data-action="setup">Open session</button>') : ""}
       </div>
       <details><summary>Personal cloud · ${escape(cloud.primary)}</summary>
@@ -1912,7 +1912,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   const steps = ["Verify identity", "Apply template", "Verify tools", "Ready"];
   const setupStatus = () => state.setup.blocked ? "Permission needed" : steps[state.setup.step];
   const setupRow = () => state.setup ? `<button class="list-row" data-action="setup">${icon("agent-codex")}
-    <span class="grow"><strong>Machine setup · Cedar</strong><br><span class="quiet small">Environment agent</span></span>
+    <span class="grow"><strong>Machine setup · Cedar</strong><br><span class="quiet small">Machine setup</span></span>
     <span class="badge">${setupStatus()}</span></button>` : "";
   function renderSession() {
     $("add-computer").hidden = !!state.setup;
@@ -1966,13 +1966,13 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   function openSetup() {
     const session = state.setup;
     modal("Machine setup · Cedar", `<div class="stack">
-      <div class="row spread wrap">${icon("agent-codex")}<span class="grow">Environment agent</span><span class="badge" role="status" id="progress"></span></div>
+      <div class="row spread wrap">${icon("agent-codex")}<span class="grow">Machine setup</span><span class="badge" role="status" id="progress"></span></div>
       <p class="mono quiet">${escape(session.template)} · ${escape(session.role)} · Linux</p>
       <div class="panel" id="setup-track"></div>
       <p class="muted small" id="setup-note"></p>
       <div class="row spread wrap"><button class="plain" data-action="close">Close <kbd>Esc</kbd></button>
         <button class="button primary" id="allow-install" hidden>Allow once <kbd>Enter</kbd></button></div>
-    </div>`, { label: "First Mate → Environment agent", kind: "setup" });
+    </div>`, { label: "Orbist → Machine setup", kind: "setup" });
     $("allow-install").onclick = () => {
       session.blocked = false;
       session.step++;

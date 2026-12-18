@@ -232,13 +232,47 @@ fn edit_project(home: &mut Coordinator, id: u64, edit: ProjectEdit) -> Outcome {
 }
 
 fn edit_rule(home: &mut Coordinator, id: u64, edit: RuleEdit) -> Outcome {
+    orbist_trace::event!("rule.edit", "rule": id);
+    match &edit {
+        RuleEdit::PauseAll(paused) => return work::pause_all(home, *paused).map_err(text),
+        RuleEdit::Pause(paused) => {
+            return desktop::pause_runner_rule(home, id, *paused).map_err(text);
+        }
+        RuleEdit::Create => {
+            return desktop::save_rule(
+                home,
+                &desktop::Rule {
+                    id: 0,
+                    name: "New automation".into(),
+                    project: None,
+                    when: "every day at 09:00".into(),
+                    what: String::new(),
+                    only_if: String::new(),
+                    minutes: 30,
+                    zone: "UTC".into(),
+                    approved: None,
+                },
+            )
+            .map(drop)
+            .map_err(text);
+        }
+        _ => {}
+    }
     let mut rule = desktop::rules(home)
         .map_err(text)?
         .into_iter()
         .find(|rule| rule.id == id)
         .ok_or("no such rule")?;
     match edit {
-        RuleEdit::Approve(declared) => rule.approved = Some(declared),
+        RuleEdit::Create | RuleEdit::Pause(_) | RuleEdit::PauseAll(_) => {
+            return Err("invalid edit".into());
+        }
+        RuleEdit::Approve(declared) => {
+            rule.approved = Some(declared);
+            if !desktop::declaration_matches(home, &rule) {
+                return Err("Check the exact text and default branch declaration".into());
+            }
+        }
         RuleEdit::What(what) => rule.what = what,
         RuleEdit::Draft {
             when,
@@ -252,15 +286,23 @@ fn edit_rule(home: &mut Coordinator, id: u64, edit: RuleEdit) -> Outcome {
             rule.minutes = minutes;
         }
         RuleEdit::Frequency(frequency) => {
-            rule.when = match rule.when.split_once(" at ") {
-                Some((_, time)) => format!("{frequency} at {time}"),
-                None => frequency,
-            };
+            if matches!(frequency.as_str(), "issue" | "pull_request") {
+                rule.when = frequency;
+                rule.what = "Send to inbox".into();
+                rule.only_if.clear();
+            } else {
+                rule.when = match rule.when.split_once(" at ") {
+                    Some((_, time)) => format!("{frequency} at {time}"),
+                    None => format!("{frequency} at 09:00"),
+                };
+            }
         }
         RuleEdit::Zone(zone) => rule.zone = zone,
         RuleEdit::Project(project) => rule.project = project,
     }
-    desktop::save_rule(home, &rule).map(drop).map_err(text)
+    desktop::save_rule_at(home, &rule, Some(crate::view::millis()))
+        .map(drop)
+        .map_err(text)
 }
 
 fn follow(home: &mut Coordinator, target: NavigationTarget, task: &str, notice: &str) -> Outcome {
@@ -274,6 +316,75 @@ fn follow(home: &mut Coordinator, target: NavigationTarget, task: &str, notice: 
         notice,
     };
     work::follow(home, PRINCIPAL, &link).map_err(|refusal| format!("{refusal:?}"))
+}
+
+fn check_process(home: &mut Coordinator, scope: &str, pid: u32) -> Result<LocalReply, String> {
+    orbist_trace::skip!("Delegates to desktop::check_jobs which records cleanup outcomes");
+    let cleanup =
+        desktop::check_jobs(home, scope, pid, &mut desktop::HostProcesses).map_err(text)?;
+    Ok(LocalReply::Output(
+        serde_json::to_value(cleanup).map_err(text)?,
+    ))
+}
+
+fn run_heavy(
+    home: &mut Coordinator,
+    data: &Path,
+    task: &str,
+    command: &str,
+    effect: Option<String>,
+) -> Result<LocalReply, String> {
+    orbist_trace::skip!("Delegates to work::run_heavy_command which records outcomes and refusals");
+    let mut journal = orbist_store::Store::open(&data.join("heavy-journal.redb")).map_err(text)?;
+    let effect = effect.unwrap_or_else(|| format!("heavy-{task}-{}", crate::view::millis()));
+    let report =
+        work::run_heavy_command(home, &mut journal, data, task, command, &effect).map_err(text)?;
+    Ok(LocalReply::Output(
+        serde_json::to_value(report).map_err(text)?,
+    ))
+}
+
+fn service_report_reply(home: &Coordinator) -> Result<LocalReply, String> {
+    orbist_trace::skip!("Read-only host load, heavy config, and background service report");
+    let platform = work::Platform::current();
+    let authorized = platform == work::Platform::MacOs;
+    let service = work::service_report(home, platform, authorized).map_err(text)?;
+    let config = work::heavy_config(home).map_err(text)?;
+    let last = work::last_heavy_status(home).map_err(text)?;
+    let mut probe = work::HostLoadProbe;
+    let load = work::LoadProbe::sample(&mut probe);
+    Ok(LocalReply::Output(json!({
+        "service": service,
+        "config": config,
+        "last": last,
+        "load": load,
+    })))
+}
+
+fn run_service_action_reply(
+    home: &mut Coordinator,
+    action: &str,
+    confirmed: bool,
+) -> Result<LocalReply, String> {
+    orbist_trace::skip!(
+        "Delegates to work::run_service_action which records outcomes and refusals"
+    );
+    let action = match action {
+        "restart_fsevents" => work::ServiceAction::RestartFsevents,
+        _ => return Err(format!("unsupported service action: {action}")),
+    };
+    let platform = work::Platform::current();
+    let authorized = platform == work::Platform::MacOs;
+    let outcome = work::run_service_action(
+        home,
+        platform,
+        authorized,
+        action,
+        confirmed,
+        work::execute_host_service_action,
+    )
+    .map_err(text)?;
+    Ok(LocalReply::Output(json!({ "outcome": outcome })))
 }
 
 fn data_reply(result: Result<LocalReply, String>) -> LocalReply {
@@ -291,7 +402,7 @@ fn settings_reply(result: Result<(), orbist_fleet::ReplicaError>) -> LocalReply 
     )
 }
 
-fn data_request(home: &mut Coordinator, request: &LocalRequest) -> Option<LocalReply> {
+fn data_request(home: &mut Coordinator, data: &Path, request: &LocalRequest) -> Option<LocalReply> {
     orbist_trace::skip!("Dispatches local data requests to traced handlers");
     match request {
         LocalRequest::SetRunLimits { task, limits } => Some(match decode(limits.clone()) {
@@ -371,6 +482,24 @@ fn data_request(home: &mut Coordinator, request: &LocalRequest) -> Option<LocalR
                 |()| LocalReply::Done,
             ),
         ),
+        LocalRequest::CheckProcess { scope, pid } => {
+            Some(data_reply(check_process(home, scope, *pid)))
+        }
+        LocalRequest::RunHeavy {
+            task,
+            command,
+            effect,
+        } => Some(data_reply(run_heavy(
+            home,
+            data,
+            task,
+            command,
+            effect.clone(),
+        ))),
+        LocalRequest::ServiceReport => Some(data_reply(service_report_reply(home))),
+        LocalRequest::RunServiceAction { action, confirmed } => Some(data_reply(
+            run_service_action_reply(home, action, *confirmed),
+        )),
         _ => None,
     }
 }
@@ -504,18 +633,31 @@ fn work_request(home: &mut Coordinator, data: &Path, request: LocalRequest) -> L
     )
 }
 
+#[allow(clippy::too_many_lines)]
 pub(crate) fn answer(
     home: &mut Coordinator,
     data: &std::path::Path,
     request: LocalRequest,
 ) -> LocalReply {
     orbist_trace::skip!("Carries the user's settings answer, which must stay out of the trace");
-    if let Some(reply) = data_request(home, &request) {
+    if let Some(reply) = data_request(home, data, &request) {
         return reply;
     }
     let done = match request {
         LocalRequest::ReadSystem1 { .. } | LocalRequest::EditSystem1 { .. } => {
             return crate::system1::settings(home, data, &request);
+        }
+        LocalRequest::InvokeMediaProvider {
+            kind,
+            effect,
+            prompt,
+        } => {
+            return work::invoke_media_provider(home, data, kind, &effect, &prompt).map_or_else(
+                |error| LocalReply::Refused {
+                    reason: error.to_string(),
+                },
+                |output| LocalReply::Output(json!({ "output": output })),
+            );
         }
         LocalRequest::AddProject { folder, goal } => {
             add_project(home, &folder, &goal, None).map(|_| ())
@@ -533,6 +675,9 @@ pub(crate) fn answer(
         }),
         LocalRequest::EditRule { rule, edit } => edit_rule(home, rule, edit),
         LocalRequest::RemoveRule { rule } => desktop::remove_rule(home, rule).map_err(text),
+        LocalRequest::CopyRunbook { name, project } => {
+            work::copy_runbook(home, ProjectId(0), &name, ProjectId(project)).map_err(text)
+        }
         LocalRequest::EnableRunbook {
             project,
             name,
@@ -549,6 +694,19 @@ pub(crate) fn answer(
         LocalRequest::RemoveJob { scope, pid } => {
             desktop::remove_job(home, &scope, pid).map_err(text)
         }
+        LocalRequest::SetHeavyConfig {
+            allowlist,
+            pre_hook,
+            post_hook,
+        } => work::set_heavy_config(
+            home,
+            &work::HeavyConfig {
+                allowlist,
+                pre_hook,
+                post_hook,
+            },
+        )
+        .map_err(text),
         LocalRequest::Follow {
             target,
             task,
@@ -587,6 +745,29 @@ pub(crate) fn answer(
             };
             desktop::change_account(home, &identity, change).map_err(text)
         }
+        LocalRequest::ConfigureIntegration { name, endpoint } => {
+            crate::integrations::configure(home, data, name, endpoint).map_err(text)
+        }
+        LocalRequest::CheckIntegration { name } => {
+            crate::integrations::check(home, data, &name).map_err(text)
+        }
+        LocalRequest::SetIntegrationPolicy { name, action, ask } => {
+            work::set_integration_policy(home, &name, &action, ask).map_err(text)
+        }
+        LocalRequest::InvokeIntegration {
+            name,
+            action,
+            arguments,
+            confirmed,
+        } => {
+            return crate::integrations::invoke(home, data, &name, &action, &arguments, confirmed)
+                .map_or_else(
+                    |error| LocalReply::Refused {
+                        reason: text(error),
+                    },
+                    LocalReply::Output,
+                );
+        }
         LocalRequest::EnableIntegration { name, enabled } => {
             work::enable_integration(home, &name, enabled).map_err(text)
         }
@@ -597,6 +778,26 @@ pub(crate) fn answer(
         } => work::enable_action(home, &name, &action, enabled).map_err(text),
         LocalRequest::RemoveIntegration { name } => {
             desktop::remove_integration(home, &name).map_err(text)
+        }
+        LocalRequest::ConfigureMediaProvider {
+            kind,
+            name,
+            model,
+            endpoint,
+            api_key,
+        } => work::configure_media_provider(
+            home,
+            data,
+            kind,
+            &name,
+            &model,
+            &endpoint,
+            api_key.as_deref(),
+        )
+        .map(drop)
+        .map_err(text),
+        LocalRequest::WithdrawMediaProvider { kind } => {
+            work::withdraw_media_provider(home, data, kind).map_err(text)
         }
         LocalRequest::Fleet(action) => desktop::fleet::apply(home, &action, crate::view::millis()),
         other => return work_request(home, data, other),

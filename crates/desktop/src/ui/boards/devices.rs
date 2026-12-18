@@ -79,7 +79,8 @@ fn banners(board: &DeviceBoard, cx: &mut Context<Shell>) -> Vec<AnyElement> {
     update.into_iter().chain(moving).collect()
 }
 
-fn mates(mates: &[Mate], cx: &mut Context<Shell>) -> AnyElement {
+fn mates(shell: &Shell, mates: &[Mate], cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("First mate controls reflect the available accounts");
     divided(mates.iter().map(|mate| {
         row(format!("{}: {}", mate.name, mate.computer))
             .child(icon(
@@ -98,7 +99,7 @@ fn mates(mates: &[Mate], cx: &mut Context<Shell>) -> AnyElement {
             .child(outline(
                 format!("{}: {}", mate.name, mate.action),
                 mate.action.clone(),
-                Intent::Ask(format!("{} {}", mate.action, mate.name)),
+                shell.ask_setting(format!("{} {}", mate.action, mate.name)),
                 cx,
             ))
             .into_any_element()
@@ -937,7 +938,10 @@ pub fn view(
     }
     body.extend(banners(&board, cx));
     body.push(super::cloud::summary(shell, cx));
-    body.push(section(tr!("Your first mates"), mates(&board.mates, cx)));
+    body.push(section(
+        tr!("Your first mates"),
+        mates(shell, &board.mates, cx),
+    ));
     let fleet = shell.sources().fleet();
     body.push(section(
         tr!("Your devices"),

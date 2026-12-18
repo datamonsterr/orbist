@@ -373,7 +373,9 @@ fn allowed(role: Role, request: &LocalRequest) -> bool {
         request if request.is_cloud() => crate::service::cloud::permits(role, request),
         LocalRequest::Keyed { request, .. } => allowed(role, request),
         LocalRequest::View | LocalRequest::Watch | LocalRequest::Records { .. } => true,
-        LocalRequest::Shutdown
+        LocalRequest::EditRule { .. }
+        | LocalRequest::RemoveRule { .. }
+        | LocalRequest::Shutdown
         | LocalRequest::ReadPermissions
         | LocalRequest::RevokeAlways { .. }
         | LocalRequest::Approve {
@@ -404,6 +406,13 @@ fn allowed(role: Role, request: &LocalRequest) -> bool {
         | LocalRequest::Browser { .. }
         | LocalRequest::AccountSignInCode { .. }
         | LocalRequest::CancelAccountSignIn { .. }
+        | LocalRequest::ConfigureIntegration { .. }
+        | LocalRequest::CheckIntegration { .. }
+        | LocalRequest::SetIntegrationPolicy { .. }
+        | LocalRequest::InvokeIntegration { .. }
+        | LocalRequest::EnableIntegration { .. }
+        | LocalRequest::EnableAction { .. }
+        | LocalRequest::RemoveIntegration { .. }
         | LocalRequest::StartForgeSignIn { .. }
         | LocalRequest::CancelForgeSignIn { .. }
         | LocalRequest::Deliver { .. }
@@ -419,6 +428,9 @@ fn allowed(role: Role, request: &LocalRequest) -> bool {
             ..
         }
         | LocalRequest::DisconnectForge { .. }
+        | LocalRequest::ConfigureMediaProvider { .. }
+        | LocalRequest::WithdrawMediaProvider { .. }
+        | LocalRequest::InvokeMediaProvider { .. }
         | LocalRequest::ExpireSession { .. }
         | LocalRequest::TeachLesson { .. }
         | LocalRequest::RecallLessons { .. }
@@ -435,6 +447,11 @@ fn allowed(role: Role, request: &LocalRequest) -> bool {
         | LocalRequest::PreviewRetain { .. }
         | LocalRequest::ConfirmRetain { .. }
         | LocalRequest::ResetData { .. }
+        | LocalRequest::CheckProcess { .. }
+        | LocalRequest::SetHeavyConfig { .. }
+        | LocalRequest::RunHeavy { .. }
+        | LocalRequest::ServiceReport
+        | LocalRequest::RunServiceAction { .. }
         | LocalRequest::PinNote { .. }
         | LocalRequest::UnpinNote { .. }
         | LocalRequest::ApproveAlways { .. }
@@ -1071,6 +1088,7 @@ fn needs_idempotency_key(request: &LocalRequest) -> bool {
             | LocalRequest::View
             | LocalRequest::Watch
             | LocalRequest::Records { .. }
+            | LocalRequest::ServiceReport
             | LocalRequest::Shutdown
     )
 }
@@ -3323,6 +3341,15 @@ mod tests {
 #[test]
 fn remote_roles_cannot_use_local_task_controls_or_read_lessons_and_command_records() {
     let requests = [
+        LocalRequest::EditRule {
+            rule: 0,
+            edit: orbist_protocol::RuleEdit::Create,
+        },
+        LocalRequest::EditRule {
+            rule: 0,
+            edit: orbist_protocol::RuleEdit::PauseAll(false),
+        },
+        LocalRequest::RemoveRule { rule: 1 },
         LocalRequest::ExpireSession { task: "1".into() },
         LocalRequest::TeachLesson {
             project: 1,
@@ -3465,6 +3492,24 @@ fn remote_roles_cannot_run_or_see_account_sign_in() {
 #[test]
 fn remote_roles_cannot_run_or_see_forge_sign_in() {
     let requests = [
+        LocalRequest::ConfigureIntegration {
+            name: "demo".into(),
+            endpoint: "/tmp/program".into(),
+        },
+        LocalRequest::CheckIntegration {
+            name: "demo".into(),
+        },
+        LocalRequest::SetIntegrationPolicy {
+            name: "demo".into(),
+            action: "run".into(),
+            ask: false,
+        },
+        LocalRequest::InvokeIntegration {
+            name: "demo".into(),
+            action: "run".into(),
+            arguments: serde_json::json!({}),
+            confirmed: true,
+        },
         LocalRequest::StartForgeSignIn {
             forge: "github".into(),
             existing: true,
@@ -3586,6 +3631,88 @@ fn remote_roles_cannot_inherit_local_cloud_authority() {
             role,
             &LocalRequest::DeviceHealth(orbist_protocol::cloud::Id::default())
         ));
+    }
+}
+
+#[test]
+fn remote_roles_cannot_manage_media_providers() {
+    let requests = [
+        LocalRequest::ConfigureMediaProvider {
+            kind: orbist_protocol::MediaKind::Search,
+            name: "brave".into(),
+            model: String::new(),
+            endpoint: "https://search.example/v1".into(),
+            api_key: Some("sk-remote-blocked".into()),
+        },
+        LocalRequest::WithdrawMediaProvider {
+            kind: orbist_protocol::MediaKind::Search,
+        },
+        LocalRequest::InvokeMediaProvider {
+            kind: orbist_protocol::MediaKind::Search,
+            effect: "q1".into(),
+            prompt: "hello".into(),
+        },
+    ];
+    for role in [
+        Role::Worker,
+        Role::Standby,
+        Role::Phone,
+        Role::Witness,
+        Role::Coordinator,
+    ] {
+        for request in &requests {
+            assert!(!allowed(role, request), "{role:?} {request:?}");
+            assert!(!allowed(role, &request.clone().keyed("nested".into())));
+        }
+    }
+}
+
+#[test]
+fn remote_roles_cannot_manage_integrations_heavy_or_service() {
+    let requests = [
+        LocalRequest::EnableIntegration {
+            name: "demo".into(),
+            enabled: true,
+        },
+        LocalRequest::EnableAction {
+            name: "demo".into(),
+            action: "run".into(),
+            enabled: true,
+        },
+        LocalRequest::RemoveIntegration {
+            name: "demo".into(),
+        },
+        LocalRequest::CheckProcess {
+            pid: 1,
+            scope: "demo".into(),
+        },
+        LocalRequest::SetHeavyConfig {
+            allowlist: vec!["cargo".into()],
+            pre_hook: None,
+            post_hook: None,
+        },
+        LocalRequest::RunHeavy {
+            task: "t".into(),
+            command: "cargo test".into(),
+            effect: None,
+        },
+        LocalRequest::ServiceReport,
+        LocalRequest::RunServiceAction {
+            action: "restart".into(),
+            confirmed: true,
+        },
+    ];
+    for role in [
+        Role::Worker,
+        Role::Standby,
+        Role::Phone,
+        Role::Witness,
+        Role::Coordinator,
+    ] {
+        for request in &requests {
+            assert!(!allowed(role, request), "{role:?} {request:?}");
+            assert!(!allowed(role, &request.clone().keyed("nested".into())));
+        }
     }
 }
 

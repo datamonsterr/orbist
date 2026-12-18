@@ -124,6 +124,7 @@ pub struct Home {
     computer: String,
     upgrade: RefCell<Option<CardView>>,
     requests: RefCell<u64>,
+    process_checks: RefCell<HashMap<String, String>>,
     vault_status: RefCell<Option<(&'static str, bool)>>,
     diagnostics: RefCell<diagnostics::State>,
 }
@@ -183,6 +184,7 @@ impl Home {
             computer: "This computer".to_owned(),
             upgrade: RefCell::default(),
             requests: RefCell::new(0),
+            process_checks: RefCell::default(),
             vault_status: RefCell::default(),
             diagnostics: RefCell::new(diagnostics),
         }))
@@ -436,6 +438,81 @@ impl Home {
         })? {
             orbist_protocol::LocalReply::Done => Ok(()),
             other => Err(format!("unexpected reset reply: {other:?}")),
+        }
+    }
+
+    pub fn check_process_scope(
+        &self,
+        scope: &str,
+        pid: u32,
+    ) -> Result<orbist_fleet::Cleanup, String> {
+        orbist_trace::event!("desktop.check_process");
+        match self.link.request(LocalRequest::CheckProcess {
+            pid,
+            scope: scope.to_owned(),
+        })? {
+            orbist_protocol::LocalReply::Output(value) => {
+                serde_json::from_value(value).map_err(|error| error.to_string())
+            }
+            other => Err(format!("unexpected process check reply: {other:?}")),
+        }
+    }
+
+    pub fn set_heavy_config(
+        &self,
+        allowlist: Vec<String>,
+        pre_hook: Option<String>,
+        post_hook: Option<String>,
+    ) -> Result<(), String> {
+        orbist_trace::event!("desktop.set_heavy_config", "allowlist_len": allowlist.len());
+        match self.link.request(LocalRequest::SetHeavyConfig {
+            allowlist,
+            pre_hook,
+            post_hook,
+        })? {
+            orbist_protocol::LocalReply::Done => Ok(()),
+            other => Err(format!("unexpected heavy config reply: {other:?}")),
+        }
+    }
+
+    pub fn run_heavy(
+        &self,
+        task: &str,
+        command: &str,
+        effect: Option<String>,
+    ) -> Result<orbist_engine::work::HeavyReport, String> {
+        orbist_trace::event!("desktop.run_heavy");
+        match self.link.request(LocalRequest::RunHeavy {
+            task: task.to_owned(),
+            command: command.to_owned(),
+            effect,
+        })? {
+            orbist_protocol::LocalReply::Output(value) => {
+                serde_json::from_value(value).map_err(|error| error.to_string())
+            }
+            other => Err(format!("unexpected heavy run reply: {other:?}")),
+        }
+    }
+
+    pub fn service_report(&self) -> Result<serde_json::Value, String> {
+        orbist_trace::skip!("Read-only background service and load report query");
+        match self.link.request(LocalRequest::ServiceReport)? {
+            orbist_protocol::LocalReply::Output(value) => Ok(value),
+            other => Err(format!("unexpected service report reply: {other:?}")),
+        }
+    }
+
+    pub fn run_service_action(&self, action: &str, confirmed: bool) -> Result<String, String> {
+        orbist_trace::event!("desktop.run_service_action", "confirmed": confirmed);
+        match self.link.request(LocalRequest::RunServiceAction {
+            action: action.to_owned(),
+            confirmed,
+        })? {
+            orbist_protocol::LocalReply::Output(value) => value["outcome"]
+                .as_str()
+                .map(str::to_owned)
+                .ok_or_else(|| "missing service action outcome".to_owned()),
+            other => Err(format!("unexpected service action reply: {other:?}")),
         }
     }
 

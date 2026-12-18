@@ -13,6 +13,7 @@ const WIDTH: f32 = 244.0;
 const HEIGHT: f32 = 148.0;
 
 fn tile(runbook: &Runbook, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Renders available runbook controls");
     let on = runbook.on;
     let glyph = div()
         .size(px(30.0))
@@ -84,6 +85,14 @@ fn tile(runbook: &Runbook, cx: &mut Context<Shell>) -> AnyElement {
                 .justify_between()
                 .items_center()
                 .child(view)
+                .children((!runbook.yours).then(|| {
+                    link(
+                        format!("{}: {}", runbook.name, tr!("Make your own")),
+                        tr!("Make your own"),
+                        Intent::CopyRunbook(runbook.name.clone()),
+                        cx,
+                    )
+                }))
                 .children(badge),
         )
         .into_any_element()

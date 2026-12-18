@@ -4,6 +4,7 @@ mod args;
 mod config;
 mod credentials;
 mod enroll;
+mod integrations;
 mod local;
 mod loopback;
 mod mcp;

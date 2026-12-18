@@ -76,6 +76,15 @@ pub(crate) const COPY_INVITE_KEY: &str = "alt-c";
 pub(crate) const NEW_INVITE_KEY: &str = "alt-n";
 pub(crate) const REVOKE_INVITE_KEY: &str = "alt-x";
 
+pub(super) fn open_url(url: impl Into<String>, cx: &App) {
+    orbist_trace::skip!("Offloads URL opening to a detached background task");
+    let url = url.into();
+    cx.background_spawn(async move {
+        orbist_engine::execution::open_browser(&url);
+    })
+    .detach();
+}
+
 fn spelled(keystroke: &Keystroke) -> String {
     let modifiers = keystroke.modifiers;
     [
@@ -1859,6 +1868,106 @@ impl Shell {
         }
     }
 
+    fn ask_setting(&self, text: String) -> Intent {
+        orbist_trace::skip!("Rendering settings must not log draft prompts");
+        if self.sources().intelligence().accounts.is_empty() {
+            Intent::NeedsAccount
+        } else {
+            Intent::Ask(text)
+        }
+    }
+
+    fn mcp_setting(
+        &mut self,
+        intent: &Intent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        use orbist_protocol::LocalRequest;
+        orbist_trace::skip!("Desktop settings dispatch records only the action name");
+        let pending = self.pages.pending_mcp.take();
+        let request = match intent {
+            Intent::EditMcp(name) => {
+                let endpoint = self
+                    .sources()
+                    .integrations()
+                    .into_iter()
+                    .find(|row| row.name == *name)
+                    .map_or_default(|row| match row.server {
+                        crate::sources::Server::Addressed { url } => url,
+                        crate::sources::Server::Coordinator { command, .. } => command,
+                        _ => String::new(),
+                    });
+                self.forms
+                    .mcp_name
+                    .update(cx, |input, cx| input.set_value(name.clone(), window, cx));
+                self.forms
+                    .endpoint
+                    .update(cx, |input, cx| input.set_value(endpoint, window, cx));
+                self.pages.menu = Some("mcp".into());
+                self.pages.settings_error = None;
+                self.pages.mcp_result = None;
+                return true;
+            }
+            Intent::SaveMcp => LocalRequest::ConfigureIntegration {
+                name: self.forms.mcp_name.read(cx).value().trim().into(),
+                endpoint: self.forms.endpoint.read(cx).value().trim().into(),
+            },
+            Intent::Policy(name, action, ask) => LocalRequest::SetIntegrationPolicy {
+                name: name.clone(),
+                action: action.clone(),
+                ask: *ask,
+            },
+            Intent::RunMcp(name, action, ask) => {
+                let raw = self.forms.arguments.read(cx).value();
+                let Ok(arguments) =
+                    serde_json::from_str::<serde_json::Value>(if raw.trim().is_empty() {
+                        "{}"
+                    } else {
+                        raw.as_ref()
+                    })
+                else {
+                    self.pages.settings_error = Some(tr!("Invalid JSON").to_owned());
+                    return true;
+                };
+                if *ask {
+                    self.pages.pending_mcp = Some((name.clone(), action.clone(), arguments));
+                    self.pages.settings_error = None;
+                    return true;
+                }
+                LocalRequest::InvokeIntegration {
+                    name: name.clone(),
+                    action: action.clone(),
+                    arguments,
+                    confirmed: false,
+                }
+            }
+            Intent::ConfirmMcp => {
+                let Some((name, action, arguments)) = pending else {
+                    return true;
+                };
+                LocalRequest::InvokeIntegration {
+                    name,
+                    action,
+                    arguments,
+                    confirmed: true,
+                }
+            }
+            _ => return false,
+        };
+        self.pages.settings_error = None;
+        self.pages.mcp_result = None;
+        match self.sources().integration_request(request) {
+            Ok(output) => {
+                self.pages.mcp_result = output;
+                self.pages.menu = None;
+            }
+            Err(error) => self.pages.settings_error = Some(error),
+        }
+        self.refresh(window, cx);
+        true
+    }
+
     fn prepare_cloud_intent(
         &mut self,
         intent: &Intent,
@@ -1912,6 +2021,7 @@ impl Shell {
         None
     }
 
+    #[allow(clippy::too_many_lines)]
     pub(crate) fn run_setting(
         &mut self,
         intent: &Intent,
@@ -1919,6 +2029,25 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         orbist_trace::event!("desktop.setting_action", "action": intent.as_ref());
+        if matches!(intent, Intent::MediaForm(_) | Intent::Open(_)) {
+            for field in [
+                &self.forms.search_api_key,
+                &self.forms.search_endpoint,
+                &self.forms.search_provider,
+            ] {
+                field.update(cx, |input, cx| input.set_value("", window, cx));
+            }
+        }
+        if self.mcp_setting(intent, window, cx) {
+            cx.notify();
+            return;
+        }
+        if matches!(intent, Intent::NeedsAccount)
+            || (matches!(intent, Intent::Ask(_))
+                && self.sources().intelligence().accounts.is_empty())
+        {
+            return;
+        }
         if let Intent::Update(action) = intent {
             self.update_action(*action, cx);
             return;
@@ -1941,7 +2070,7 @@ impl Shell {
         if let Intent::OpenSignInUrl(url) = intent
             && orbist_protocol::account::is_vendor_url(url)
         {
-            cx.open_url(url);
+            open_url(url, cx);
         }
         if let Intent::CopyInvite(link) | Intent::CopySignIn(link) = intent {
             cx.write_to_clipboard(gpui::ClipboardItem::new_string(link.clone()));

@@ -103,6 +103,8 @@ Boards: `Pan-Rails`, `Pan-Anatomy`, `Pan-Details`.
 
 ## Settings
 
+General shows the managed policy source and setting count only when policy applies. List Always grants with task and destination. Revoke changes the row to Ended. On a live execution prompt, Enter allows once. Deny is separate. Hide Always for this project for secrets and network requests. A changed MCP command requires fresh review.
+
 General → Dictation offers Base URL, Model, masked API key and Verify. The composer toggles Record to cloud and Stop, shows progress and leaves the transcript editable. The interactive preview uses a sample transcript and never records or contacts a provider.
 
 The tab column groups its tabs (You, Work, Connections, Records, and Developer in development builds), each tab with an icon; the chosen tab is the page's one accent.

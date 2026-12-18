@@ -429,6 +429,12 @@ fn allowed_workspace_request(role: Role, request: &LocalRequest) -> bool {
         LocalRequest::EditRule { .. }
         | LocalRequest::RemoveRule { .. }
         | LocalRequest::Shutdown
+        | LocalRequest::ReadPermissions
+        | LocalRequest::RevokeAlways { .. }
+        | LocalRequest::Approve {
+            lifetime: orbist_protocol::local::ApprovalLifetime::AlwaysV1,
+            ..
+        }
         | LocalRequest::RequerySystem1 { .. }
         | LocalRequest::System1Hook { .. }
         | LocalRequest::Tool { .. }
@@ -3384,6 +3390,7 @@ mod tests {
                 task: "ORB-52".to_owned(),
             },
             LocalRequest::Approve {
+                lifetime: orbist_protocol::local::ApprovalLifetime::Once,
                 approval: "approval-1".to_owned(),
                 allow: true,
             },
@@ -3466,6 +3473,33 @@ fn remote_roles_cannot_use_local_task_controls_or_read_lessons_and_command_recor
         for request in &requests {
             assert!(!allowed(role, request), "{role:?} {request:?}");
             assert!(!allowed(role, &request.clone().keyed("nested".into())));
+        }
+    }
+}
+
+#[test]
+fn remote_roles_cannot_manage_grants() {
+    for role in [
+        Role::Worker,
+        Role::Standby,
+        Role::Phone,
+        Role::Witness,
+        Role::Coordinator,
+    ] {
+        for request in [
+            LocalRequest::ReadPermissions,
+            LocalRequest::RevokeAlways { id: "test".into() },
+            LocalRequest::ApproveAlways {
+                approval: "test".into(),
+            },
+            LocalRequest::Approve {
+                approval: "test".into(),
+                allow: true,
+                lifetime: orbist_protocol::local::ApprovalLifetime::AlwaysV1,
+            },
+        ] {
+            assert!(!allowed(role, &request));
+            assert!(!allowed(role, &request.keyed("nested".into())));
         }
     }
 }

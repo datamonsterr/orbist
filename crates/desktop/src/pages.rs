@@ -167,6 +167,7 @@ pub enum Intent {
     SortByCost(bool),
     UsageModel(usize),
     MoreTasks,
+    RevokeAlways(String),
     EndAccess(String),
     SetAction(String, String, bool),
     EditMcp(String),
@@ -429,6 +430,7 @@ fn command(intent: &Intent, sources: &dyn SettingsSources) {
         Intent::Reasoning(slot, reasoning) => sources.set_reasoning(*slot, *reasoning),
         Intent::Summarize(choice) => sources.set_summarize(*choice),
         Intent::Reporting(on) => sources.set_reporting(*on),
+        Intent::RevokeAlways(id) => sources.revoke_always(id),
         Intent::ApproveReporting => sources.approve_reporting(),
         Intent::DeclineReporting => sources.decline_reporting(),
         Intent::StartFreeze => sources.start_freeze(),
@@ -724,6 +726,7 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         | Intent::Reasoning(..)
         | Intent::Summarize(..)
         | Intent::Reporting(..)
+        | Intent::RevokeAlways(..)
         | Intent::ApproveReporting
         | Intent::DeclineReporting
         | Intent::StartFreeze

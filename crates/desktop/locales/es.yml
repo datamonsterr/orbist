@@ -536,6 +536,8 @@ _version: 1
 "{machine} · {driver} {version} · Model · {model} · Options · {options} · Account · {account} · Permissions · {permission} · Revision · {revision} · {workspace} · {time}": "{machine} · {driver} {version} · Modelo · {model} · Opciones · {options} · Cuenta · {account} · Permisos · {permission} · Revisión · {revision} · {workspace} · {time}"
 "{ms} ms": "{ms} ms"
 "{name}: Check secret": "{name}: Comprobar secreto"
+"Ended": "Finalizado"
+"Set by your organization · {source} · {count} settings": "Definido por tu organización · {source} · {count} ajustes"
 "{name}: Health and history": "{name}: Estado e historial"
 "{n} GB free": "{n} GB libres"
 "{n} available": "{n} disponibles"

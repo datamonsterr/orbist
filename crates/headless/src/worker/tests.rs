@@ -1778,3 +1778,26 @@ async fn transient_authority_errors_hold_a_successful_report_until_recovery() ->
     assert_eq!(desktop::turns(&home, &task)?.len(), 1);
     Ok(())
 }
+
+#[test]
+fn vault_value_is_removed_from_worker_output_and_report() -> TestResult {
+    use execution::{DeviceVault, Vault};
+    let dir = tempfile::tempdir()?;
+    let vault = DeviceVault::new(dir.path());
+    let canary = "peach-iris-84036";
+    vault.store("worker-canary", &canary.into())?;
+    vault.protect_output()?;
+    let (state, status, report, _) = super::classify_outcome(
+        false,
+        Ok(execution::Turn {
+            session: "test".into(),
+            reply: format!("stdout {canary}"),
+            tokens: 1,
+        }),
+    );
+    assert_eq!(status, Status::Completed);
+    assert_eq!(report, "stdout [masked]");
+    assert_eq!(state, AttemptState::Completed { output: report });
+    vault.remove("worker-canary")?;
+    Ok(())
+}

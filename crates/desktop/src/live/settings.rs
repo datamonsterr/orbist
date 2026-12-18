@@ -2454,6 +2454,18 @@ impl Home {
 }
 
 impl SecretSource for Home {
+    fn permissions(&self) -> orbist_protocol::local::PermissionView {
+        orbist_trace::skip!("Reads the last permission snapshot for Settings");
+        self.link.mirror().permissions.clone()
+    }
+    fn revoke_always(&self, id: &str) {
+        orbist_trace::skip!("Service records the revocation outcome");
+        report(
+            self.send(&LocalRequest::RevokeAlways { id: id.to_owned() }),
+            "revoke grant",
+        );
+    }
+
     fn secrets(&self) -> SecretBoard {
         orbist_trace::skip!("Displays local access metadata only");
         let secrets = report(desktop::secrets(&self.coordinator()), "list the secrets");
@@ -2517,8 +2529,10 @@ impl SecretSource for Home {
             "remove the secret",
         );
     }
+
     fn add_secret(&self, name: &str, value: &str) -> Result<(), String> {
         orbist_trace::skip!("Direct credential submission bypasses the outbox");
+        orbist_engine::execution::Scrubber::protect(&secrecy::SecretString::from(value.to_owned()));
         let result = self.credential(LocalRequest::StoreCredential {
             name: name.into(),
             value: orbist_protocol::Credential(value.into()),

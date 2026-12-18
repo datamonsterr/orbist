@@ -1672,6 +1672,8 @@ _version: 1
 "Home moved to {name}": "Home moved to {name}"
 "Home moved": "Home moved"
 "Reconnect": "Reconnect"
+"Ended": "Ended"
+"Set by your organization · {source} · {count} settings": "Set by your organization · {source} · {count} settings"
 "Orbist → Machine setup": "Orbist → Machine setup"
 "Machine setup · {done} of {total} steps": "Machine setup · {done} of {total} steps"
 "ENV-{id} · Orbist → Machine setup": "ENV-{id} · Orbist → Machine setup"

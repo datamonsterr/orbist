@@ -171,6 +171,8 @@ impl Home {
         orbist_trace::skip!("Reads the supervision flag and records nothing");
         fs::create_dir_all(folder)
             .with_context(|| format!("cannot create {}", folder.display()))?;
+        orbist_trace::skip!("Initializes the local vault matcher before connecting");
+        orbist_engine::execution::DeviceVault::new(folder).protect_output()?;
         let desktop = Store::open(&folder.join("desktop.redb"))?;
         let prefs: Prefs = desktop
             .records(Scope::Engine)?
@@ -929,11 +931,24 @@ impl LiveWorkspace {
             (
                 if allow { "approve" } else { "deny" },
                 LocalRequest::Approve {
+                    lifetime: orbist_protocol::local::ApprovalLifetime::Once,
                     approval: id,
                     allow,
                 },
             )
         }
+    }
+
+    fn mcp_cards(&self, target: &NavigationTarget) -> Vec<Card> {
+        orbist_trace::skip!("Projects pending MCP approvals into the global deck");
+        if *target != NavigationTarget::Global {
+            return Vec::new();
+        }
+        self.projected_cards
+            .iter()
+            .filter(|(_, row)| row.task == "mcp-proxy" && row.kind == CardKind::Approval)
+            .map(|(_, row)| cards::render(row, "MCP", &self.home.computer))
+            .collect()
     }
 
     fn add_mate(&mut self, target: NavigationTarget, project: Option<&desktop::Project>) {
@@ -943,7 +958,7 @@ impl LiveWorkspace {
         let seen: Option<&MateView> =
             view.and_then(|view| view.mates.iter().find(|mate| mate.id == id));
         let mut crew = Vec::new();
-        let mut cards = Vec::new();
+        let mut cards = self.mcp_cards(&target);
         for task in seen.map_or(&[][..], |mate| &mate.crew) {
             let key = task.task.clone();
             let run = view.and_then(|view| view.runs.iter().find(|run| run.task == key));

@@ -72,6 +72,7 @@ macro_rules! operation_only {
             | Request::ApproveProposal { .. }
             | Request::DismissProposal { .. }
             | Request::RemoveJob { .. }
+            | Request::RevokeAlways { .. }
             | Request::CheckProcess { .. }
             | Request::SetHeavyConfig { .. }
             | Request::RunHeavy { .. }
@@ -172,6 +173,16 @@ fn hook_name(event: &str) -> &str {
     }
 }
 
+fn maintain_action(action: &Action) -> &'static str {
+    orbist_trace::skip!("Maps maintenance action enum to a static trace label");
+    match action {
+        Action::Sleep => "sleep",
+        Action::Wake => "wake",
+        Action::LimitConcurrency(_) => "limit_concurrency",
+        Action::Reclaim(_) => "reclaim",
+    }
+}
+
 pub(crate) fn begin(caller: &Caller, mut request: &Request) -> Option<Pending> {
     if !orbist_trace::enabled() {
         return None;
@@ -197,6 +208,7 @@ pub(crate) fn begin(caller: &Caller, mut request: &Request) -> Option<Pending> {
             | Request::SyncConflicts(..)
             | Request::DeviceHealth(..)
             | Request::DeviceHistory(..)
+            | Request::ReadPermissions
             | Request::ReadSystem1 { .. }
             | Request::View
             | Request::Status
@@ -238,7 +250,9 @@ pub(crate) fn begin(caller: &Caller, mut request: &Request) -> Option<Pending> {
             Request::Decide { card, answer, .. } => {
                 request!("card": card, "text": answer);
             }
-            Request::Approve { approval, allow } => {
+            Request::Approve {
+                approval, allow, ..
+            } => {
                 request!("approval": approval, "allow": allow);
             }
             Request::DecideDesktop { allow, .. } => {
@@ -260,13 +274,10 @@ pub(crate) fn begin(caller: &Caller, mut request: &Request) -> Option<Pending> {
                     "wake": power.wake, "sleep": power.sleep, "start_hour": power.start_hour, "end_hour": power.end_hour);
             }
             Request::Maintain(change) => {
-                let action = match change.value.action {
-                    Action::Sleep => "sleep",
-                    Action::Wake => "wake",
-                    Action::LimitConcurrency(_) => "limit_concurrency",
-                    Action::Reclaim(_) => "reclaim",
-                };
-                request!("action": action, "device": change.value.device.get());
+                request!(
+                    "action": maintain_action(&change.value.action),
+                    "device": change.value.device.get()
+                );
             }
         }
     }

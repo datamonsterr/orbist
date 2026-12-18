@@ -1,3 +1,4 @@
+pub use privacy::register_secret_check;
 mod privacy;
 
 use std::{

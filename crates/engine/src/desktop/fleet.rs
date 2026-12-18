@@ -1337,7 +1337,6 @@ fn turn_key(task: &str, id: &AttemptRef) -> String {
 }
 
 pub(super) fn reconcile(home: &mut Coordinator, now_ms: u64) -> Result<(), ReplicaError> {
-    orbist_trace::event!("fleet.reconciled", "now_ms": now_ms);
     moves::activate(home, now_ms)?;
     let ended: Vec<_> = home
         .assignments()
@@ -1346,6 +1345,7 @@ pub(super) fn reconcile(home: &mut Coordinator, now_ms: u64) -> Result<(), Repli
         })
         .map(|(a, _)| a.clone())
         .collect();
+    let mut changed = false;
     for id in ended {
         let Some(execution) = home.assignment(&id).and_then(|a| a.execution.as_deref()) else {
             continue;
@@ -1369,6 +1369,7 @@ pub(super) fn reconcile(home: &mut Coordinator, now_ms: u64) -> Result<(), Repli
                 ];
                 home.settle_revoked(&id, &local)
                     .map_err(|_| ReplicaError::Unreplicated)?;
+                changed = true;
                 continue;
             }
             Err(_) => return Err(ReplicaError::Unreplicated),
@@ -1407,12 +1408,17 @@ pub(super) fn reconcile(home: &mut Coordinator, now_ms: u64) -> Result<(), Repli
         }
         home.notify_parent(&id, &updates)
             .map_err(|_| ReplicaError::Unreplicated)?;
+        changed = true;
     }
     for run in super::runs(home)? {
         if run.state == RunState::Done && !journal::keys(home, &wake_prefix(&run.task))?.is_empty()
         {
             super::queue_run(home, &run.task)?;
+            changed = true;
         }
+    }
+    if changed {
+        orbist_trace::event!("fleet.reconciled", "now_ms": now_ms);
     }
     Ok(())
 }

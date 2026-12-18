@@ -16,7 +16,7 @@ fn local_signed_feed_installs_then_shows_one_notice_and_keeps_history() -> anyho
     fs::write(&program, script(VERSION, 0))?;
     fs::set_permissions(&program, fs::Permissions::from_mode(0o755))?;
     let new = script("0.2.0", 0);
-    let feed = publish(&new, false, false);
+    let feed = publish(&new, false, false)?;
     let (banner, offer) = check_with(
         &Preferences::default(),
         &program,
@@ -59,7 +59,7 @@ fn rejects_forgery_and_rolls_back_unhealthy_release_without_blocking_work() -> a
         fs::write(&program, &original)?;
         fs::set_permissions(&program, fs::Permissions::from_mode(0o755))?;
         let mut store = Store::open(&temp.path().join("journal.redb"))?;
-        let feed = publish(&script("0.2.0", 1), false, forged);
+        let feed = publish(&script("0.2.0", 1), false, forged)?;
         let prefs = Preferences {
             automatic: true,
             ..Preferences::default()

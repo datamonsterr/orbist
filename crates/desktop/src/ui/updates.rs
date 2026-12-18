@@ -174,11 +174,11 @@ impl Shell {
                         if updates::verification_failed(&error)
                             && !matches!(state.banner, Some(Banner::Changed(_))) =>
                     {
-                        state.fail(Failure::Verification)
+                        state.fail(Failure::Verification);
                     }
                     Err(_) => {
                         state.status =
-                            Some(tr!("Could not check for updates. Try again later.").to_owned())
+                            Some(tr!("Could not check for updates. Try again later.").to_owned());
                     }
                     Ok(result) => {
                         state.status = Some(
@@ -394,17 +394,15 @@ impl Shell {
             Banner::Failed(failure) => (failure_status(*failure), None),
             Banner::Installed(_) => (tr!("Restart to finish updating").to_owned(), None),
         };
-        let highlights = upgrade
-            .map(|release| {
-                release
-                    .highlights
-                    .iter()
-                    .take(3)
-                    .map(|change| change.title.as_str())
-                    .collect::<Vec<_>>()
-                    .join(" · ")
-            })
-            .unwrap_or_default();
+        let highlights = upgrade.map_or_default(|release| {
+            release
+                .highlights
+                .iter()
+                .take(3)
+                .map(|change| change.title.as_str())
+                .collect::<Vec<_>>()
+                .join(" · ")
+        });
         let mut row = control(
             "update-banner",
             Role::Status,

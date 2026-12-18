@@ -291,11 +291,13 @@ fn isolated_standby(folder: &tempfile::TempDir) -> (Link, Link) {
 #[gpui::test]
 fn live_devices_worker_rollout(cx: &mut TestAppContext) {
     orbist_trace::skip!("Exercises coordinator rollout orders over in-memory transport");
-    let folder = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().expect("temporary home");
     let served = Served::new(folder.path(), Programs::none());
     let (home, remote, mut studio, _) = enroll(&served);
     let (home, remote, mut studio) = served.seed(move |coordinator| {
-        coordinator.require_worker_version("2.0.0").unwrap();
+        coordinator
+            .require_worker_version("2.0.0")
+            .expect("require worker version");
         run_exchange(
             coordinator,
             &home,
@@ -313,7 +315,7 @@ fn live_devices_worker_rollout(cx: &mut TestAppContext) {
         "Waiting for workers · studio needs to confirm 2.0.0"
     ));
     served.seed(move |coordinator| {
-        let order = studio.take_control().unwrap();
+        let order = studio.take_control().expect("worker update order");
         studio.report_control(order.id, Some("private failure detail".into()));
         run_exchange(
             coordinator,
@@ -326,7 +328,11 @@ fn live_devices_worker_rollout(cx: &mut TestAppContext) {
     served.settle();
     cx.run_until_parked();
     let board = served.devices();
-    let worker = board.devices.iter().find(|d| d.name == "studio").unwrap();
+    let worker = board
+        .devices
+        .iter()
+        .find(|d| d.name == "studio")
+        .expect("studio row");
     assert_eq!(worker.status, "Version mismatch");
     assert!(seen(
         cx,

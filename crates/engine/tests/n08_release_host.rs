@@ -43,7 +43,7 @@ fn scratch() -> tempfile::TempDir {
 #[test]
 fn a_signed_release_is_swapped_in_and_health_checked() {
     let new = script("0.2.0", 0);
-    let release = publish(&new, false, false);
+    let release = publish(&new, false, false).expect("publish test feed");
 
     let (phase, _, installed) = run(&release, scratch().path());
 
@@ -57,7 +57,7 @@ fn forged_metadata_or_artifacts_never_replace_the_program() {
         (true, false, "unsigned metadata"),
         (false, true, "invalid platform signature"),
     ] {
-        let release = publish(&script("0.2.0", 0), metadata, artifact);
+        let release = publish(&script("0.2.0", 0), metadata, artifact).expect("publish test feed");
 
         let (phase, status, installed) = run(&release, scratch().path());
 
@@ -69,7 +69,7 @@ fn forged_metadata_or_artifacts_never_replace_the_program() {
 
 #[test]
 fn a_release_that_fails_its_health_check_is_rolled_back() {
-    let release = publish(&script("0.2.0", 1), false, false);
+    let release = publish(&script("0.2.0", 1), false, false).expect("publish test feed");
 
     let (_, _, installed) = run(&release, scratch().path());
 
@@ -78,7 +78,7 @@ fn a_release_that_fails_its_health_check_is_rolled_back() {
 
 #[test]
 fn the_swap_check_reads_the_free_space_of_the_install_volume() {
-    let release = publish(&script("0.2.0", 0), false, false);
+    let release = publish(&script("0.2.0", 0), false, false).expect("publish test feed");
     let directory = scratch();
     let host = ReleaseHost::new(&directory.path().join("orbist"), &release.key).unwrap();
 
@@ -89,7 +89,7 @@ fn the_swap_check_reads_the_free_space_of_the_install_volume() {
 
 #[test]
 fn keyed_polling_verifies_before_notification_and_keeps_the_install_signature() {
-    let release = publish(&script("0.2.0", 0), false, false);
+    let release = publish(&script("0.2.0", 0), false, false).expect("publish test feed");
     let directory = scratch();
     let program = directory.path().join("orbist");
     let mut host = ReleaseHost::for_updates(&program, Some(&release.key)).unwrap();
@@ -98,7 +98,7 @@ fn keyed_polling_verifies_before_notification_and_keeps_the_install_signature() 
         .unwrap();
     assert!(host.metadata_signed(&raw));
 
-    let forged = publish(&script("0.2.0", 0), true, false);
+    let forged = publish(&script("0.2.0", 0), true, false).expect("publish test feed");
     let mut host = ReleaseHost::for_updates(&program, Some(&forged.key)).unwrap();
     assert!(
         host.channel_latest(ReleaseChannel::Stable, Some(&forged.url))
@@ -118,7 +118,7 @@ fn health_probe_accepts_a_tag_for_an_unprefixed_binary_version() {
     let program = directory.path().join("orbist");
     fs::write(&program, script("0.2.0", 0)).unwrap();
     fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
-    let release = publish(&script("0.2.0", 0), false, false);
+    let release = publish(&script("0.2.0", 0), false, false).expect("publish test feed");
     let mut host = ReleaseHost::new(&program, &release.key).unwrap();
     host.apply("v0.2.0", InstallStep::Health).unwrap();
     assert!(host.apply("v0.2.1", InstallStep::Health).is_err());
@@ -213,7 +213,7 @@ fn fetch_channel_reports_specific_errors_and_accepts_signed_v0_1_1_manifest() {
     .to_string()
     .into_bytes();
     let unsigned = serve_feed(vec![("/update-manifest.json", "200 OK", manifest.clone())]);
-    let release = publish(&script("0.1.1", 0), false, false);
+    let release = publish(&script("0.1.1", 0), false, false).expect("publish test feed");
     let mut keyed = ReleaseHost::for_updates(&program, Some(&release.key)).unwrap();
     let err = keyed
         .fetch_channel(
@@ -274,13 +274,13 @@ fn fetch_channel_reports_specific_errors_and_accepts_signed_v0_1_1_manifest() {
 #[test]
 fn a_previous_slot_that_is_not_a_file_is_never_restored_over_the_program() {
     orbist_trace::skip!("Checks backup validation in a disposable directory");
-    let release = publish(&script("0.2.0", 1), false, false);
+    let release = publish(&script("0.2.0", 1), false, false).expect("publish test feed");
     let directory = scratch();
     let slot = directory.path().join("orbist.previous");
-    fs::create_dir(&slot).unwrap();
+    fs::create_dir(&slot).expect("create occupied slot");
     let program = directory.path().join("orbist");
-    fs::write(&program, script("0.1.0", 0)).unwrap();
-    let mut host = ReleaseHost::new(&program, &release.key).unwrap();
+    fs::write(&program, script("0.1.0", 0)).expect("write original program");
+    let mut host = ReleaseHost::new(&program, &release.key).expect("create release host");
 
     assert!(!UpdateHost::restore(&mut host, "0.1.0"));
     assert!(program.is_file() && slot.is_dir());

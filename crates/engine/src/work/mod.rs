@@ -65,6 +65,7 @@ pub use delivery::{
     record_verification, request_review, verified_head,
 };
 pub use drift::{Drift, Reading, Sources, spec_drift};
+pub(crate) use evidence::definition;
 pub use evidence::{
     Resume, criteria, evidence, finish_task, finish_verified, finished_tasks, intend_edit,
     record_check, require, resume_point,

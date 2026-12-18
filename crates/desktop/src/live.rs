@@ -160,6 +160,7 @@ impl Home {
     }
 
     pub fn connect(folder: &Path, served: &Path) -> anyhow::Result<Rc<Self>> {
+        orbist_trace::skip!("The link worker records the connection outcome");
         let directory = served.to_owned();
         let home = Self::supervised(
             folder,

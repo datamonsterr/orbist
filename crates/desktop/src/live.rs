@@ -1463,6 +1463,34 @@ mod tests {
         );
     }
 
+    fn crew_row(task: &str, title: &str, status: CrewStatus) -> CrewView {
+        CrewView {
+            review: None,
+            task: task.to_owned(),
+            title: title.to_owned(),
+            status,
+            note: String::new(),
+            dependencies: Vec::new(),
+            ready: false,
+            tags: Vec::new(),
+            backlogged: false,
+            steps: Vec::new(),
+            copy_path: None,
+        }
+    }
+
+    fn card_view(id: &str, task: &str, kind: CardKind, lead: &str, update: &str) -> CardView {
+        CardView {
+            id: id.to_owned(),
+            task: task.to_owned(),
+            kind,
+            lead: lead.to_owned(),
+            update: update.to_owned(),
+            risk: None,
+            command: None,
+        }
+    }
+
     #[test]
     fn order_cards_prioritizes_urgent_approvals_and_excludes_unauthorized_tasks() {
         let mate = MateView {
@@ -1473,95 +1501,33 @@ mod tests {
             draft: None,
             history: Vec::new(),
             crew: vec![
-                CrewView {
-                    review: None,
-                    task: "t1".to_owned(),
-                    title: "Question one".to_owned(),
-                    status: CrewStatus::Asking,
-                    note: String::new(),
-                    dependencies: Vec::new(),
-                    ready: false,
-                    tags: Vec::new(),
-                    backlogged: false,
-                    steps: Vec::new(),
-                    copy_path: None,
-                },
-                CrewView {
-                    review: None,
-                    task: "t2".to_owned(),
-                    title: "Outcome two".to_owned(),
-                    status: CrewStatus::Landed,
-                    note: String::new(),
-                    dependencies: Vec::new(),
-                    ready: false,
-                    tags: Vec::new(),
-                    backlogged: false,
-                    steps: Vec::new(),
-                    copy_path: None,
-                },
-                CrewView {
-                    review: None,
-                    task: "t3".to_owned(),
-                    title: "Approval three".to_owned(),
-                    status: CrewStatus::Working,
-                    note: String::new(),
-                    dependencies: Vec::new(),
-                    ready: false,
-                    tags: Vec::new(),
-                    backlogged: false,
-                    steps: Vec::new(),
-                    copy_path: None,
-                },
+                crew_row("t1", "Question one", CrewStatus::Asking),
+                crew_row("t2", "Outcome two", CrewStatus::Landed),
+                crew_row("t3", "Approval three", CrewStatus::Working),
             ],
         };
         let projected = vec![
             (
                 1,
-                CardView {
-                    id: "t1".to_owned(),
-                    task: "t1".to_owned(),
-                    kind: CardKind::Question,
-                    lead: "Need answer".to_owned(),
-                    update: "u1".to_owned(),
-                    risk: None,
-                    command: None,
-                },
+                card_view("t1", "t1", CardKind::Question, "Need answer", "u1"),
             ),
             (
                 2,
-                CardView {
-                    id: "t2".to_owned(),
-                    task: "t2".to_owned(),
-                    kind: CardKind::Outcome,
-                    lead: "Finished".to_owned(),
-                    update: "u2".to_owned(),
-                    risk: None,
-                    command: None,
-                },
+                card_view("t2", "t2", CardKind::Outcome, "Finished", "u2"),
             ),
             (
                 3,
-                CardView {
-                    id: "a3".to_owned(),
-                    task: "t3".to_owned(),
-                    kind: CardKind::Approval,
-                    lead: "Approve".to_owned(),
-                    update: "a3".to_owned(),
-                    risk: None,
-                    command: None,
-                },
+                card_view("a3", "t3", CardKind::Approval, "Approve", "a3"),
             ),
             (
                 0,
-                CardView {
-                    id: "hidden".to_owned(),
-                    task: "other-project-task".to_owned(),
-                    kind: CardKind::Approval,
-                    lead: "Hidden".to_owned(),
-                    update: "hidden".to_owned(),
-                    risk: None,
-                    command: None,
-                },
+                card_view(
+                    "hidden",
+                    "other-project-task",
+                    CardKind::Approval,
+                    "Hidden",
+                    "hidden",
+                ),
             ),
         ];
         let mut cards = vec![

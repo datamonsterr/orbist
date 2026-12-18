@@ -1414,6 +1414,32 @@ fn advance_task_plans(home: &mut Coordinator, task: &str) -> Result<(), ReplicaE
     }
 }
 
+fn settle_failed(
+    home: &mut Coordinator,
+    run: Run,
+    task: &str,
+    reason: &DriveError,
+) -> Result<(), ReplicaError> {
+    orbist_trace::skip!(
+        "The caller's run outcome is recorded by refuse, save and forget_approvals"
+    );
+    work::expire_session(&mut Journal(home), &TaskId(task.to_owned()))?;
+    if matches!(reason, DriveError::Suspended) {
+        save(
+            home,
+            &Run {
+                state: RunState::WaitingOnUser,
+                detail: reason.to_string(),
+                ..run
+            },
+        )?;
+    } else {
+        forget_session(home, task)?;
+        refuse(home, run, &reason.to_string())?;
+    }
+    super::approvals::forget_approvals(home, task)
+}
+
 pub fn settle_run(
     home: &mut Coordinator,
     setup: Setup<'_>,
@@ -1454,24 +1480,7 @@ pub fn settle_run(
     release(home, setup, task)?;
     let turn = match outcome {
         Ok(turn) => turn,
-        Err(reason @ DriveError::Suspended) => {
-            work::expire_session(&mut Journal(home), &TaskId(task.to_owned()))?;
-            save(
-                home,
-                &Run {
-                    state: RunState::WaitingOnUser,
-                    detail: reason.to_string(),
-                    ..run
-                },
-            )?;
-            return super::approvals::forget_approvals(home, task);
-        }
-        Err(reason) => {
-            forget_session(home, task)?;
-            work::expire_session(&mut Journal(home), &TaskId(task.to_owned()))?;
-            refuse(home, run, &reason.to_string())?;
-            return super::approvals::forget_approvals(home, task);
-        }
+        Err(reason) => return settle_failed(home, run, task, &reason),
     };
     super::approvals::forget_approvals(home, task)?;
     note_session(home, task, &turn.session)?;

@@ -322,20 +322,7 @@ fn mate(
                 command: None,
             });
         } else if let Some(approval) = approval {
-            view.notices.push(NoticeView {
-                id: approval.id.clone(),
-                task: key.clone(),
-                mate: id.clone(),
-            });
-            view.cards.push(CardView {
-                id: approval.id.clone(),
-                task: key.clone(),
-                kind: CardKind::Approval,
-                lead: approval.summary.clone(),
-                update: approval.id.clone(),
-                risk: (!approval.risk.is_empty()).then(|| approval.risk.clone()),
-                command: (!approval.command.is_empty()).then(|| approval.command.clone()),
-            });
+            push_approval_card(view, &id, &key, approval);
         } else if matches!(status, CrewStatus::Landed | CrewStatus::Failed)
             && !cards
                 .iter()
@@ -371,6 +358,24 @@ fn mate(
         crew,
     });
     Ok(())
+}
+
+fn push_approval_card(view: &mut LocalView, mate: &str, key: &str, approval: &Approval) {
+    orbist_trace::skip!("Read-only approval card projection during service refresh");
+    view.notices.push(NoticeView {
+        id: approval.id.clone(),
+        task: key.to_owned(),
+        mate: mate.to_owned(),
+    });
+    view.cards.push(CardView {
+        id: approval.id.clone(),
+        task: key.to_owned(),
+        kind: CardKind::Approval,
+        lead: approval.summary.clone(),
+        update: approval.id.clone(),
+        risk: (!approval.risk.is_empty()).then(|| approval.risk.clone()),
+        command: (!approval.command.is_empty()).then(|| approval.command.clone()),
+    });
 }
 
 fn push_outcome_card(view: &mut LocalView, mate: &str, key: &str, status: CrewStatus, note: &str) {

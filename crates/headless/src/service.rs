@@ -715,6 +715,31 @@ impl Service {
         self.handle_as(home, request, reply, &cloud::Caller::owner());
     }
 
+    fn handle_cloud(
+        &mut self,
+        home: &mut Coordinator,
+        request: &LocalRequest,
+        caller: &cloud::Caller,
+    ) -> LocalReply {
+        orbist_trace::skip!("Cloud requests are traced by the cloud runtime that answers them");
+        self.batch.begin();
+        let mut answered = self.cloud.handle(home, request, &self.data, caller);
+        let writes = self.batch.take();
+        if !matches!(answered, LocalReply::Refused { .. })
+            && !writes.is_empty()
+            && home.commit_with(None, &writes).is_err()
+        {
+            answered = refused(&"Cannot save cloud settings. Retry this operation");
+        }
+        if !matches!(answered, LocalReply::Refused { .. })
+            && matches!(request, LocalRequest::Keyed { .. })
+        {
+            self.sync_network_door();
+            self.refresh(home);
+        }
+        answered
+    }
+
     pub(crate) fn handle_as(
         &mut self,
         home: &mut Coordinator,
@@ -744,21 +769,7 @@ impl Service {
         if request.is_cloud()
             || matches!(&request,LocalRequest::Keyed{request,..} if request.is_cloud())
         {
-            self.batch.begin();
-            let mut answered = self.cloud.handle(home, &request, &self.data, caller);
-            let writes = self.batch.take();
-            if !matches!(answered, LocalReply::Refused { .. })
-                && !writes.is_empty()
-                && home.commit_with(None, &writes).is_err()
-            {
-                answered = refused(&"Cannot save cloud settings. Retry this operation");
-            }
-            if !matches!(answered, LocalReply::Refused { .. })
-                && matches!(&request, LocalRequest::Keyed { .. })
-            {
-                self.sync_network_door();
-                self.refresh(home);
-            }
+            let answered = self.handle_cloud(home, &request, caller);
             self.publish_reply(home, reply, answered);
             return;
         }

@@ -184,8 +184,7 @@ fn automation_shows_heavy_load_hooks_and_macos_service_confirmation(cx: &mut Tes
         })
         .with_background_service(BackgroundService {
             supported: true,
-            authorized: true,
-            note: "fseventsd background indexing can be restarted on macOS".to_owned(),
+            authorized: None,
             last_action: None,
         });
     let (_, cx) = open_settings(cx, workspace, SettingsTab::Automation);
@@ -195,7 +194,7 @@ fn automation_shows_heavy_load_hooks_and_macos_service_confirmation(cx: &mut Tes
             "Host load: CPU 72% · 4096 MiB",
             "Allowed commands: cargo test, echo",
             "cargo test: Hook: post-hook failed",
-            "macOS fseventsd: fseventsd background indexing can be restarted on macOS",
+            "macOS fseventsd: macOS has not confirmed permission yet",
             "Restart fseventsd",
         ],
     );
@@ -225,26 +224,25 @@ fn automation_shows_heavy_load_hooks_and_macos_service_confirmation(cx: &mut Tes
 }
 
 #[gpui::test]
-fn automation_hides_fseventsd_restart_when_unauthorized_or_unsupported(cx: &mut TestAppContext) {
+fn automation_allows_fseventsd_retry_only_on_supported_hosts(cx: &mut TestAppContext) {
     use orbist_desktop::sources::BackgroundService;
 
     let unauthorized = FixtureWorkspace::every_state().with_background_service(BackgroundService {
         supported: true,
-        authorized: false,
-        note: "fseventsd restart requires authorization on macOS".to_owned(),
+        authorized: Some(false),
         last_action: None,
     });
     let (_, cx_unauth) = open_settings(cx, unauthorized, SettingsTab::Automation);
     assert_seen(
         cx_unauth,
-        &["macOS fseventsd: fseventsd restart requires authorization on macOS"],
+        &["macOS fseventsd: macOS denied permission to restart fseventsd"],
     );
-    assert!(!seen(cx_unauth, "Restart fseventsd"));
+    click(cx_unauth, "Restart fseventsd");
+    assert!(seen(cx_unauth, "Confirm restart"));
 
     let unsupported = FixtureWorkspace::every_state().with_background_service(BackgroundService {
         supported: false,
-        authorized: false,
-        note: String::new(),
+        authorized: None,
         last_action: None,
     });
     let (_, cx_linux) = open_settings(cx, unsupported, SettingsTab::Automation);

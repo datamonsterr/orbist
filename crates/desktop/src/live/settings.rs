@@ -3802,7 +3802,7 @@ impl AutomationSource for Home {
         if platform != work::Platform::MacOs {
             return None;
         }
-        let service = match work::service_report(&self.coordinator(), platform, true) {
+        let service = match work::service_report(&self.coordinator(), platform) {
             Ok(service) => service,
             Err(error) => {
                 eprintln!("Cannot read background service report: {error}");
@@ -3810,18 +3810,19 @@ impl AutomationSource for Home {
             }
         };
         Some(BackgroundService {
-            supported: true,
+            supported: service
+                .actions
+                .contains(&work::ServiceAction::RestartFsevents),
             authorized: service.authorized,
-            note: service.fseventsd_note,
             last_action: service.last_action,
         })
     }
 
     fn restart_fsevents(&self, confirmed: bool) -> Result<String, String> {
         orbist_trace::skip!("Delegates confirmed fseventsd restart to Home::run_service_action");
-        let outcome = self.run_service_action("restart_fsevents", confirmed)?;
-        self.reload();
-        Ok(outcome)
+        let outcome = self.run_service_action("restart_fsevents", confirmed);
+        self.settle();
+        outcome
     }
 }
 

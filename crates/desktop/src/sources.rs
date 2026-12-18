@@ -1062,8 +1062,7 @@ pub struct HeavySummary {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BackgroundService {
     pub supported: bool,
-    pub authorized: bool,
-    pub note: String,
+    pub authorized: Option<bool>,
     pub last_action: Option<String>,
 }
 

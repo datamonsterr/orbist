@@ -215,35 +215,67 @@ fn report_heavy_tasks() {
     assert_eq!(vetoed.ran, None);
     assert_eq!(vetoed.hook_failure.as_deref(), Some("busy [masked]"));
     assert_eq!(hooks.after, 1);
+}
 
-    for platform in [Platform::MacOs, Platform::Linux, Platform::Windows] {
-        for authorized in [false, true] {
-            let offered = work::service_actions(platform, authorized);
-            let expected = platform == Platform::MacOs && authorized;
-            assert_eq!(!offered.is_empty(), expected, "{platform:?} {authorized}");
-            let unconfirmed = work::run_service_action(
-                &mut home,
-                platform,
-                authorized,
-                work::ServiceAction::RestartFsevents,
-                false,
-                |_| Ok("restarted".to_owned()),
-            );
-            assert!(unconfirmed.is_err());
-            let confirmed = work::run_service_action(
-                &mut home,
-                platform,
-                authorized,
-                work::ServiceAction::RestartFsevents,
-                true,
-                |_| Ok("fseventsd restarted".to_owned()),
-            );
-            assert_eq!(confirmed.is_ok(), expected, "{platform:?} {authorized}");
-        }
+#[test]
+fn service_permission_tracks_only_confirmed_macos_attempts() {
+    use orbist_store::{Change, Record, Scope};
+
+    let path = scratch("service-home");
+    let mut home = home(&path);
+    home.commit_with(
+        None,
+        &[Change::Put(Record {
+            scope: Scope::Engine,
+            key: "heavy/service_last".into(),
+            updated_at: 0,
+            value: "legacy action".into(),
+        })],
+    )
+    .unwrap();
+    let action = work::ServiceAction::RestartFsevents;
+    for platform in [Platform::Linux, Platform::Windows] {
+        assert!(
+            work::service_report(&home, platform)
+                .unwrap()
+                .actions
+                .is_empty()
+        );
+        assert!(
+            work::run_service_action(&mut home, platform, action, true, |_| unreachable!())
+                .is_err()
+        );
     }
-    let service = work::service_report(&home, Platform::MacOs, true).unwrap();
-    assert_eq!(service.last_action.as_deref(), Some("fseventsd restarted"));
-    assert_eq!(service.actions, [work::ServiceAction::RestartFsevents]);
+    let mac = Platform::MacOs;
+    assert!(work::run_service_action(&mut home, mac, action, false, |_| unreachable!()).is_err());
+    let initial = work::service_report(&home, mac).unwrap();
+    assert_eq!(initial.authorized, None);
+    assert_eq!(initial.last_action.as_deref(), Some("legacy action"));
+    assert_eq!(
+        initial.fseventsd_note,
+        "macOS has not confirmed permission yet"
+    );
+    assert_eq!(initial.actions, [action]);
+    for (outcome, expected) in [
+        (Err("launchctl: Operation not permitted"), Some(false)),
+        (Ok("fseventsd restarted"), Some(true)),
+        (Err("service missing"), None),
+        (Err("Permission denied"), Some(false)),
+    ] {
+        let result = work::run_service_action(&mut home, mac, action, true, |_| {
+            outcome.map(str::to_owned).map_err(str::to_owned)
+        });
+        assert_eq!(result.is_ok(), outcome.is_ok());
+        drop(home);
+        home = support::home(&path);
+        let report = work::service_report(&home, mac).unwrap();
+        assert_eq!(report.authorized, expected);
+        assert_eq!(report.actions, [action]);
+        assert_eq!(
+            report.last_action,
+            Some(outcome.map_or_else(|e| format!("failed: {e}"), str::to_owned))
+        );
+    }
 }
 
 fn skill(name: &str, source: Source) -> Skill {

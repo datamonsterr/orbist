@@ -1024,7 +1024,6 @@ fn device_control(
     orbist_trace::skip!("Pure conversion of stored control state for display");
     let controlled = controlled?;
     Some(match (controlled.order.action, controlled.state) {
-        (DeviceControl::Configure { .. } | DeviceControl::SignInCodex, _) => return None,
         (DeviceControl::Update { version }, ControlState::Waiting) => {
             fleet::DeviceControlView::UpdateWaiting { version }
         }
@@ -1043,7 +1042,13 @@ fn device_control(
         (DeviceControl::Restart, ControlState::Failed(reason)) => {
             fleet::DeviceControlView::RestartFailed { reason }
         }
-        (DeviceControl::Reclaim { .. } | DeviceControl::LimitConcurrency { .. }, _) => return None,
+        (
+            DeviceControl::Configure { .. }
+            | DeviceControl::SignInCodex
+            | DeviceControl::Reclaim { .. }
+            | DeviceControl::LimitConcurrency { .. },
+            _,
+        ) => return None,
     })
 }
 

@@ -77,6 +77,23 @@ impl Runtime {
         }) {
             return Err("Connect the provider and grant the listed scopes first");
         }
+        if approved.routes.primary.kind != cloud::ProviderKind::Local
+            && view
+                .network
+                .send(approved.routes.primary.kind, || Ok(()))
+                .is_err()
+        {
+            orbist_trace::event!(
+                "network.blocked",
+                "surface": "provider",
+                "mode": format!("{:?}", view.network).to_lowercase()
+            );
+            return Err(if view.network == orbist_cloud::NetworkMode::Offline {
+                "Offline mode blocks network providers"
+            } else {
+                "Privacy mode disables Orbist-operated services"
+            });
+        }
         if approved.routes.primary == view.routes.primary {
             routes(self, view, approved.routes.clone());
             return Ok(Reply::Done);
@@ -160,6 +177,18 @@ impl Runtime {
     ) -> Result<Reply> {
         let entry = journal(home, id)?;
         let p = entry.plan;
+        if (p.from.kind != cloud::ProviderKind::Local
+            && view.network.send(p.from.kind, || Ok(())).is_err())
+            || (p.to.kind != cloud::ProviderKind::Local
+                && view.network.send(p.to.kind, || Ok(())).is_err())
+        {
+            orbist_trace::event!(
+                "network.blocked",
+                "surface": "provider",
+                "mode": format!("{:?}", view.network).to_lowercase()
+            );
+            return Err(UNAVAILABLE);
+        }
         let workspace = view.workspace;
         let held: Vec<(Resource, Id)> = if rollback
             && p.to.kind == cloud::ProviderKind::OrbistManaged
@@ -235,6 +264,16 @@ impl Runtime {
         approved: &ApprovedPrune,
     ) -> Result<Reply> {
         let entry = journal(home, approved.id)?;
+        if approved.source.kind != cloud::ProviderKind::Local
+            && view.network.send(approved.source.kind, || Ok(())).is_err()
+        {
+            orbist_trace::event!(
+                "network.blocked",
+                "surface": "provider",
+                "mode": format!("{:?}", view.network).to_lowercase()
+            );
+            return Err(UNAVAILABLE);
+        }
         let status = view
             .migration
             .as_mut()

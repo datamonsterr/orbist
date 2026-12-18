@@ -1,7 +1,7 @@
 use orbist_domain::projects::NavigationTarget;
 use serde::{Deserialize, Serialize};
 
-use crate::{CardView, CrewStatus, TurnView};
+use crate::{CardView, CrewStatus, PinnedNoteView, TurnView};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -119,6 +119,8 @@ pub struct PhoneView {
     pub tasks: Vec<PhoneTask>,
     pub activity: Vec<TurnView>,
     pub moves: Vec<PhoneMove>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pinned_notes: Vec<PinnedNoteView>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

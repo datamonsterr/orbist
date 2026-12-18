@@ -1,9 +1,10 @@
 use crate::cloud::{
     ApprovedPlan, ApprovedPrune, Change, CloudView, ConflictResolution, Decision, Destination,
     DeviceApproval, HealthView, HistoryPage, HistoryQuery, Id, IdentityView, InventoryEdit,
-    InventoryView, MaintenanceRequest, MovePlan, MoveStatus, PolicyChange, PowerChange, Preview,
-    RepoChoice, Resolution, RestoreRequest, RouteChange, ScanRequest, SessionView, SetupRequest,
-    SignInChoice, SyncConflicts, SyncState, UpgradeChoice,
+    InventoryView, KitExport, MaintenanceRequest, MovePlan, MoveStatus, NetworkMode, PolicyChange,
+    PowerChange, Preview, RepoChoice, Resolution, RestoreRequest, RouteChange, ScanRequest,
+    SessionView, SetupRequest, SignInChoice, SyncConflicts, SyncState, UnlockRequest,
+    UpgradeChoice,
 };
 use orbist_domain::projects::NavigationTarget;
 pub use orbist_system1::{Handle, HookEvent, HookResult, Overrides, Page, Scope, Snapshot};
@@ -11,6 +12,37 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{Command, Role};
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BrowserAction {
+    Frame,
+    Grant(String),
+    Open(String),
+    Revoke(String),
+    Take,
+    Return,
+    Click(usize),
+    Input(String),
+    SignIn(String),
+    AgentInput(String),
+}
+
+impl std::fmt::Debug for BrowserAction {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        orbist_trace::skip!("Never format private page input or addresses");
+        f.write_str("BrowserAction")
+    }
+}
+
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BrowserFrame {
+    pub address: String,
+    pub text: String,
+    pub controls: Vec<String>,
+    pub grants: Vec<String>,
+    pub held: bool,
+    pub password: bool,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DesktopRequest {
@@ -33,6 +65,10 @@ impl std::fmt::Debug for Credential {
 #[serde(tag = "type", content = "body", rename_all = "snake_case")]
 #[strum(serialize_all = "snake_case")]
 pub enum LocalRequest {
+    Browser {
+        task: String,
+        action: BrowserAction,
+    },
     Fleet(crate::fleet::Action),
     CloudStatus(Id),
     PlanCloud(Change<RouteChange>),
@@ -49,6 +85,11 @@ pub enum LocalRequest {
     ResolveSync(Change<Resolution>),
     SyncConflicts(Id),
     ResolveConflicts(Change<ConflictResolution>),
+    SetNetworkMode(Change<NetworkMode>),
+    RequestKitExport(Id),
+    ExportAccountKit(Change<KitExport>),
+    RetireAccountKit(Change<bool>),
+    UnlockWorkspace(Change<UnlockRequest>),
     PreviewRestore(Change<RestoreRequest>),
     ConfirmRestore(Change<Id>),
     ScanMachine(Change<ScanRequest>),
@@ -361,6 +402,15 @@ pub enum LocalRequest {
         confirmed: bool,
     },
     ExportHistory,
+    PinNote {
+        note: PinnedNoteView,
+    },
+    UnpinNote {
+        id: String,
+    },
+    ApproveAlways {
+        approval: String,
+    },
     StartFreeze {
         threshold_ms: u64,
         limit: usize,
@@ -391,6 +441,7 @@ pub enum ProjectEdit {
     Grant(String, bool),
     Delivery(usize),
     Autonomy(usize),
+    AskBeforeTools(bool),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -418,6 +469,8 @@ pub enum LocalReply {
     Identity(IdentityView),
     Sync(SyncState),
     SyncConflicts(SyncConflicts),
+    KitRequest(Id),
+    AccountKit(String),
     RecoveryPreview(Preview),
     Restored(u64),
     Inventory(InventoryView),
@@ -464,6 +517,23 @@ pub struct LocalView {
     pub forge_sign_ins: Vec<AccountSignInView>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub forge: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pinned_notes: Vec<PinnedNoteView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PinnedNoteView {
+    pub id: String,
+    pub task: String,
+    pub mate: String,
+    pub title: String,
+    pub summary: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pr: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -542,10 +612,33 @@ pub struct MateView {
 #[serde(rename_all = "snake_case")]
 pub enum CrewStatus {
     Queued,
+    Blocked,
     Asking,
     Working,
     Landed,
     Failed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlanStepState {
+    Waiting,
+    Ready,
+    Working,
+    Succeeded,
+    Failed,
+    Blocked,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlanStepView {
+    pub id: String,
+    pub title: String,
+    pub state: PlanStepState,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parents: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -573,6 +666,18 @@ pub struct CrewView {
     pub title: String,
     pub status: CrewStatus,
     pub note: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dependencies: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ready: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub backlogged: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<PlanStepView>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copy_path: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -645,6 +750,10 @@ pub struct CardView {
     pub kind: CardKind,
     pub lead: String,
     pub update: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub risk: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -672,6 +781,8 @@ pub struct RunView {
     pub tools_held: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recovery: Option<RecoveryView>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub directory: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -688,6 +799,10 @@ pub struct ApprovalView {
     pub id: String,
     pub task: String,
     pub summary: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub risk: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -722,6 +837,7 @@ impl LocalRequest {
     }
     #[must_use]
     pub fn is_cloud(&self) -> bool {
+        orbist_trace::skip!("Pure request classifier used for routing cloud operations");
         matches!(
             self,
             Self::CloudStatus(_)
@@ -739,6 +855,11 @@ impl LocalRequest {
                 | Self::ResolveSync(_)
                 | Self::SyncConflicts(_)
                 | Self::ResolveConflicts(_)
+                | Self::SetNetworkMode(_)
+                | Self::RequestKitExport(_)
+                | Self::ExportAccountKit(_)
+                | Self::RetireAccountKit(_)
+                | Self::UnlockWorkspace(_)
                 | Self::PreviewRestore(_)
                 | Self::ConfirmRestore(_)
                 | Self::ScanMachine(_)

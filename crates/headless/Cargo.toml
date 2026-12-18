@@ -34,7 +34,6 @@ orbist-policy = { path = "../policy" }
 orbist-engine = { path = "../engine" }
 orbist-fleet = { path = "../fleet" }
 orbist-net = { path = "../net" }
-orbist-policy = { path = "../policy" }
 orbist-protocol = { path = "../protocol" }
 orbist-store = { path = "../store" }
 rmcp = { version = "3.14", default-features = false, features = ["server", "transport-io"] }

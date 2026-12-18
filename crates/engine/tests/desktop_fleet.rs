@@ -1359,10 +1359,20 @@ fn a_home_move_ships_projects_from_every_workspace() -> TestResult {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn this_process_is_identified_and_a_missing_process_is_not() {
+    use orbist_engine::desktop::HostProcesses;
+    use orbist_fleet::Processes;
+    let found = HostProcesses.identity(std::process::id());
+    assert!(found.is_some_and(|found| found.command.contains("desktop_fleet")));
+    assert_eq!(HostProcesses.identity(u32::MAX), None);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn a_new_process_is_identified_by_its_full_command_line() -> TestResult {
     use orbist_engine::desktop::HostProcesses;
     use orbist_fleet::Processes;
-    for _ in 0..50 {
+    for _ in 0..500 {
         let mut child = Command::new("sleep").arg("60").spawn()?;
         let identity = HostProcesses.identity(child.id());
         child.kill()?;

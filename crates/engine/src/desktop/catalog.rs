@@ -383,14 +383,48 @@ pub fn rules(home: &Coordinator) -> Result<Vec<Rule>, ReplicaError> {
 }
 
 pub fn save_rule(home: &mut Coordinator, rule: &Rule) -> Result<u64, ReplicaError> {
+    orbist_trace::skip!("Called by import and deterministic replay");
+    save_rule_at(home, rule, None)
+}
+
+pub fn save_rule_at(
+    home: &mut Coordinator,
+    rule: &Rule,
+    now: Option<u64>,
+) -> Result<u64, ReplicaError> {
+    orbist_trace::event!("rule.saved", "rule": rule.id);
     let id = if rule.id == 0 {
-        rules(home)?.iter().map(|known| known.id).max().unwrap_or(0) + 1
+        journal::get::<u64>(home, "desktop/last-rule")?
+            .unwrap_or_default()
+            .max(rules(home)?.iter().map(|known| known.id).max().unwrap_or(0))
+            + 1
     } else {
         rule.id
     };
-    let saved = Rule { id, ..rule.clone() };
-    let change = journal::put(format!("{RULES}{id:020}"), &saved)?;
-    commit(home, &[change])?;
+    let mut saved = Rule { id, ..rule.clone() };
+    let key = format!("{RULES}{id:020}");
+    let old = journal::get::<Rule>(home, &key)?;
+    if saved.approved.is_some()
+        && (!super::declaration_matches(home, &saved)
+            || old.as_ref().is_some_and(|old| {
+                Rule {
+                    approved: saved.approved.clone(),
+                    ..old.clone()
+                } != saved
+            }))
+    {
+        saved.approved = None;
+    }
+    let cursor = format!("desktop/rule-cursor/{id}");
+    let timing = match now.filter(|_| saved.approved.is_some()) {
+        Some(at) => journal::put(cursor, &at)?,
+        None => journal::delete(cursor),
+    };
+    let mut changes = vec![journal::put(key, &saved)?, timing];
+    if rule.id == 0 {
+        changes.push(journal::put("desktop/last-rule".into(), &id)?);
+    }
+    commit(home, &changes)?;
     Ok(id)
 }
 

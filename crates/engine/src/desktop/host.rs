@@ -270,7 +270,7 @@ pub fn dispatch_recovery(journal: &mut impl Durable, task: &str) -> Result<(), R
     Ok(())
 }
 
-fn queue_changes(
+pub(super) fn queue_changes(
     task: &str,
     source: Option<checkpoints::Restart>,
 ) -> Result<Vec<orbist_store::Change>, ReplicaError> {

@@ -547,6 +547,24 @@ fn candidates(
     Ok(workers)
 }
 
+fn worker_policy_blocker(
+    home: &Coordinator,
+    worker: &fleet::Worker,
+    actions: &[&str],
+    pinned: bool,
+) -> Option<&'static str> {
+    orbist_trace::skip!("Read-only worker eligibility check before place records the decision");
+    if !actions.is_empty() {
+        let capabilities = home.capabilities(&worker.id);
+        if !actions.iter().all(|action| capabilities.contains(*action)) {
+            return Some("This automation requires an unavailable action.");
+        }
+    }
+    (!pinned && worker.mode == Participation::ExplicitOnly).then_some(
+        "Explicit-only participation. Pin this project or allow automatic placement in Devices.",
+    )
+}
+
 pub(super) fn place(
     home: &mut Coordinator,
     run: &Run,
@@ -567,6 +585,13 @@ pub(super) fn place(
         return Ok(false);
     };
     let choice = placement(home, project)?;
+    let required =
+        journal::get::<Vec<String>>(home, &format!("desktop/rule-actions/{}", run.task))?
+            .unwrap_or_default();
+    let actions = required.iter().map(String::as_str).collect::<Vec<_>>();
+    if !super::runner::supported(home, Some(project.0), &actions)? {
+        return hold(home, run, "This automation requires an unavailable action.");
+    }
     if matches!(choice, Placement::Here) || work::local_folder(home, project)? {
         return Ok(false);
     }
@@ -596,12 +621,8 @@ pub(super) fn place(
         if pin.is_some_and(|id| *id != worker.id) {
             continue;
         }
-        if pin.is_none() && worker.mode == Participation::ExplicitOnly {
-            record_blocker(
-                &mut best_blocker,
-                Blocker::Policy,
-                "Explicit-only participation. Pin this project or allow automatic placement in Devices.",
-            );
+        if let Some(reason) = worker_policy_blocker(home, worker, &actions, pin.is_some()) {
+            record_blocker(&mut best_blocker, Blocker::Policy, reason);
             continue;
         }
         if let Some(reason) = &worker.reason {

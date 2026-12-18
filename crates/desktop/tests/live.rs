@@ -211,6 +211,27 @@ fn every_settings_page_opens_on_an_empty_home(cx: &mut TestAppContext) {
     }
 }
 
+fn commit_standup(repo: &Path, text: &str) {
+    let declaration = repo.join(".orbist/rules/1.txt");
+    fs::create_dir_all(repo.join(".orbist/rules")).expect("rule directory");
+    fs::write(&declaration, text).expect("project declaration");
+    for args in [
+        &["init", "-b", "main"][..],
+        &["add", ".orbist/rules/1.txt"],
+        &["commit", "-m", "Declare standup"],
+    ] {
+        assert!(
+            std::process::Command::new("git")
+                .current_dir(repo)
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.org"])
+                .args(args)
+                .status()
+                .expect("git")
+                .success()
+        );
+    }
+}
+
 #[gpui::test]
 fn settings_pages_show_what_the_engine_holds(cx: &mut TestAppContext) {
     let folder = tempfile::tempdir().expect("a temporary folder");
@@ -276,6 +297,7 @@ fn settings_pages_show_what_the_engine_holds(cx: &mut TestAppContext) {
 
     let rule = first.rules().remove(0);
     assert_eq!((rule.project.as_str(), rule.state()), ("notes", "Draft"));
+    commit_standup(&folder.path().join("notes"), &rule.declared());
     assert!(first.approve(0, &rule.declared()));
     first.settle();
     assert_eq!(first.rules()[0].state(), "On");

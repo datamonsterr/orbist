@@ -120,7 +120,8 @@ fn kept(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
 
 pub fn list(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
     let rules = shell.sources().rules();
-    let all_paused = !rules.is_empty() && rules.iter().all(|rule| rule.paused);
+    orbist_trace::skip!("Render automation and inbox rows");
+    let all_paused = shell.sources().all_paused();
     let mut head = Head::new(
         tr!("Automation"),
         tr!("Work your first mate starts on its own."),
@@ -144,21 +145,17 @@ pub fn list(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
         .flex()
         .items_center()
         .gap(px(8.0));
-    let new = act(
-        tr!("New automation"),
-        Intent::Ask(tr!("Create an automation that ").to_owned()),
-        cx,
-    )
-    .h(px(34.0))
-    .px(px(16.0))
-    .rounded(px(10.0))
-    .border_1()
-    .border_color(theme::accent())
-    .bg(theme::accent_fill())
-    .text_size(size_of(13.0))
-    .child(icon("plus", 13.0, theme::text()))
-    .child(tr!("New automation"))
-    .child(keycap("N"));
+    let new = act(tr!("New automation"), Intent::CreateRule, cx)
+        .h(px(34.0))
+        .px(px(16.0))
+        .rounded(px(10.0))
+        .border_1()
+        .border_color(theme::accent())
+        .bg(theme::accent_fill())
+        .text_size(size_of(13.0))
+        .child(icon("plus", 13.0, theme::text()))
+        .child(tr!("New automation"))
+        .child(keycap("N"));
     let rows: Vec<_> = rules
         .iter()
         .enumerate()
@@ -174,6 +171,17 @@ pub fn list(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
             .into_any_element(),
         section(tr!("Automations"), divided(rows)),
     ];
+    let inbox = shell.sources().inbox();
+    if !inbox.is_empty() {
+        body.push(section(
+            tr!("Inbox"),
+            divided(inbox.into_iter().map(|text| {
+                row(text.clone())
+                    .child(div().child(text))
+                    .into_any_element()
+            })),
+        ));
+    }
     body.extend(kept(shell, cx));
     (head, body)
 }
@@ -238,6 +246,7 @@ fn form(
     state: &PageState,
     cx: &mut Context<Shell>,
 ) -> AnyElement {
+    orbist_trace::skip!("Render automation editor");
     let (frequency, _) = rule.schedule();
     let choose = |names: &[&str], make: fn(String) -> crate::sources::RuleChoice| {
         names
@@ -293,6 +302,11 @@ fn form(
         .items_center()
         .gap(px(12.0))
         .child(project)
+        .child(
+            div()
+                .child(tr!("Default branch"))
+                .child(shell.sources().branch(index)),
+        )
         .child(div().flex_1())
         .child(heading(tr!("Minutes between runs")))
         .child(field(tr!("Minutes between runs"), &shell.forms.minutes).w(px(80.0)))
@@ -433,7 +447,13 @@ fn exact(rule: &Rule, state: &PageState) -> AnyElement {
 }
 
 fn actions(index: usize, rule: &Rule, cx: &mut Context<Shell>) -> AnyElement {
-    let turn_on = (rule.state() != "On").then(|| {
+    orbist_trace::skip!("Render rule pause and approval controls");
+    let pause = if rule.paused {
+        tr!("Resume")
+    } else {
+        tr!("Pause")
+    };
+    let turn_on = (rule.state() != "On" && !rule.paused).then(|| {
         act(tr!("Turn on"), Intent::TurnOn(index), cx)
             .h(px(34.0))
             .px(px(16.0))
@@ -465,6 +485,12 @@ fn actions(index: usize, rule: &Rule, cx: &mut Context<Shell>) -> AnyElement {
             cx,
         ))
         .children(turn_on)
+        .child(outline(
+            pause,
+            pause,
+            Intent::PauseRule(index, !rule.paused),
+            cx,
+        ))
         .child(div().flex_1())
         .child(
             outline(tr!("Delete"), tr!("Delete"), Intent::DeleteRule(index), cx)

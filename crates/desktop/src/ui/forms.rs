@@ -254,15 +254,12 @@ impl Shell {
     }
 
     pub(super) fn settings_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        orbist_trace::skip!("Settings keyboard shortcut dispatch");
         if self.pages.tab != SettingsTab::Automation || !self.root_focus.is_focused(window) {
             return;
         }
         match key {
-            "n" => self.run_setting(
-                &Intent::Ask(tr!("Create an automation that ").to_owned()),
-                window,
-                cx,
-            ),
+            "n" => self.run_setting(&Intent::CreateRule, window, cx),
             "/" => {
                 self.forms
                     .search

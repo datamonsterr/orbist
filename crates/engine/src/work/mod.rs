@@ -35,7 +35,7 @@ pub use artifacts::{
     ArtifactError, Installed, Manifest, install_artifact, read_confined, release_artifact,
     share_artifact, snapshot, stage_chunk,
 };
-pub(crate) use automation::all_paused;
+pub use automation::all_paused;
 pub use automation::{
     DeclaredRule, RuleError, approve_rule, effective_rule, pause_all, pause_rule, preview,
     run_history, schedule, tick,
@@ -91,7 +91,10 @@ pub use notifications::{
     Link, NoticeState, PublishError, back, choose, compose, follow, notice, notice_state, path,
     publish, settle_notice,
 };
-pub use outside::{OutsideError, OutsideEvent, admit_rule, receive_event, set_intake_rule};
+pub use outside::{
+    InboxEntry, OutsideError, OutsideEvent, admit_rule, outside_inbox, receive_event,
+    receive_webhook, set_intake_rule,
+};
 pub use preferences::{
     Reach, approve_preference, preference_learning, preference_prompt, preferences,
     set_preference_learning, undo_preference,
@@ -121,6 +124,7 @@ pub use tools::{
     CommandLimits, CommandRecord, LocalShell, Ran, Shell, Stop, ToolError, allow_commands,
     allow_limited_commands, command_record, run_command, withdraw_commands,
 };
+pub(crate) use turns::git;
 pub use turns::{
     Attached, Binding, FollowError, attach, bind_worktree, checkpoint_turn, expire_session,
     finish_turn, follow_worktree, turn_completed,

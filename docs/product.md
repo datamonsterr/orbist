@@ -93,6 +93,8 @@ Set standing grants separately for opening a PR, checking, reviewing, merging an
 
 After merge, keep the release waiting across restart until deployment is authorized. Opt in with a GitHub `workflow_dispatch` workflow at `.github/workflows/orbist-deploy.yml`. Dispatch it on a new tag pinned to the merged revision. Without a configured workflow the local merge stays held for deployment. The receipt confirms dispatch only.
 
+Create a draft in Settings → Automation. Save changes and approve the exact displayed sentence. Project rules require that same UTF-8 text, with no added newline, in `.orbist/rules/<id>.txt` on both the local default branch (origin/HEAD branch name, falling back to main) and the working copy. Any edit clears approval. The home checks daily and weekly schedules in the chosen time zone, skips paused occurrences and shows next run, history and notes. A line starting with `Requires:` lists comma-separated actions. Admit all together against the pinned worker’s advertised capabilities or the home’s built-in ask action. Recheck before placement.
+
 Replay schedule- and event-triggered automation, pause/resume, default-branch project rules and approval of the exact declared rule text, plus outside issue and PR intake. Settle each source, project and event ID once, even when the sender retries before the first delivery finishes. Return the original outcome on replay, including refusals when a rule was off. An interrupted delivery remains retryable after restart.
 Deduplicate issue and PR events by authenticated source, project and event ID across restarts. A retried event or delivery operation preserves its prior durable outcome or reports that it needs reconciliation.
 
@@ -176,7 +178,7 @@ Start the desktop or a headless node with `--debug` to record a private local ti
 
 Global can open a project, board or project settings by request. Match each tab icon and tint to its center node and glow.
 
-Run the desktop in Rust and GPUI.
+Run the desktop in Rust and GPUI. The tray offers Open, Pause all and Quit. Pause all persists across restart and shares its switch with Settings → Automation. Resuming all preserves individual pauses.
 From first run, choose Another computer or One already running. Run the copied `orbist --headless request-desktop KEY` command on the home computer. In Settings → Devices there, compare the fingerprint and requested role, then allow or refuse that request. The printed link works only after approval. Paste it on the joining computer to use the views and commands the role permits. Forgetting the key ends its access.
 At rest show the active first mate, its crew and one composer, with collapsed rails, the pinned global first-mate tab and the chrome defined in the design.
 Open and dismiss the card stack, search, Settings and task detail by keyboard and restore focus on return.
@@ -348,6 +350,10 @@ See the [release plan](release.md) for publication gates and outstanding journey
 
 <a id="n09"></a>
 ### N09 · Cloud providers and migration
+
+For GitHub-compatible intake, configure the home with a private `ORBIST_GITHUB_HOOKS` JSON array such as `[{"name":"east","repository":"org/repo","project":1,"secret":"replace-with-random-secret"}]`. Give each forge its own stable name and unique secret. Expose only `POST /hooks/github/east` through HTTPS to `ORBIST_HOOK_BIND` (default `127.0.0.1:9714`). For the optional Cloudflare Worker route, set the same hooks secret and `ORBIST_HOOK_HOME` to the HTTPS origin of the home. Both verify GitHub’s HMAC-SHA256 over the original body. Use JSON issue and pull request events up to 2 MiB. The home checks repository identity and commits before acknowledging. Redeliver after an interrupted response.
+
+Choose the project and the `issue` or `pull_request` trigger with the action `Send to inbox` and no condition. Each source, project and delivery ID settles once. Settings → Automation → Inbox shows accepted items and refusals. Outside titles and bodies remain display data. Intake creates only a fixed triage task and never launches an agent.
 
 Choose one primary per workspace in Settings → Devices → Personal cloud. Show the destination and categories before enabling encrypted sync. Link full Managed resources to their lists. Advanced settings can override individual capabilities. Show the effective provider, permissions, limits and status for each. Show the signed-in Orbist provider and identity in both the Devices summary and Personal cloud, with [Sign out](../crates/desktop/tests/live_cloud.rs). Changing the relay alone must leave storage and voting unchanged. No web dashboard. Keep execution on existing computers, including SSH/VPS hosts. Defer all paid compute to v2, including AWS, GCP and Cloudflare.
 

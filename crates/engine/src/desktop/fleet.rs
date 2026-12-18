@@ -16,6 +16,7 @@ use orbist_fleet::{
 };
 use orbist_protocol::{
     AttemptState, DeviceControl, NodeKey, Refusal, Timestamp,
+    control::{DeviceSettings, SettingKey, SettingValue},
     fleet::{self, Participation, Placement},
     workload::{Order, Profile},
 };
@@ -238,6 +239,17 @@ fn text<E: std::fmt::Display>(error: E) -> String {
     message
 }
 
+fn routing_mode(mode: Participation, settings: &DeviceSettings) -> Participation {
+    orbist_trace::skip!("Installed routing can only restrict participation");
+    if mode == Participation::Automatic
+        && settings.installed.get(&SettingKey::Routing) == Some(&SettingValue::ExplicitOnly)
+    {
+        Participation::ExplicitOnly
+    } else {
+        mode
+    }
+}
+
 fn workers(home: &Coordinator, now: u64) -> Result<Vec<fleet::Worker>, ReplicaError> {
     orbist_trace::skip!("Read-only assembly of worker view rows from the coordinator");
     let mut workers = Vec::new();
@@ -245,7 +257,8 @@ fn workers(home: &Coordinator, now: u64) -> Result<Vec<fleet::Worker>, ReplicaEr
         let Some(status) = home.status(node, Timestamp(now)) else {
             continue;
         };
-        let mode = participation(home, node)?;
+        let settings = home.device_settings(node)?;
+        let mode = routing_mode(participation(home, node)?, &settings);
         let held = home.pending_executions(node);
         let limit = super::machine::device_capacity(home, node)?
             .agent_slots(0)
@@ -270,9 +283,7 @@ fn workers(home: &Coordinator, now: u64) -> Result<Vec<fleet::Worker>, ReplicaEr
             Liveness::Online if profiles.is_empty() => {
                 Some("Approve a Git project and provider on the worker.")
             }
-            Liveness::Online if home.device_settings(node)?.pending() => {
-                Some("Pending device settings")
-            }
+            Liveness::Online if settings.pending() => Some("Pending device settings"),
             Liveness::Online if free_slots == 0 => Some("All worker slots are reserved."),
             Liveness::Online => None,
         };
@@ -477,23 +488,42 @@ pub(super) fn parent_hold(
     Ok(None)
 }
 
-fn candidate<'a>(
+fn worker_candidate<'a>(
     home: &'a Coordinator,
     worker: &fleet::Worker,
     project: ProjectId,
     repo: &str,
     mode: &str,
+) -> Result<Option<&'a Profile>, ReplicaError> {
+    orbist_trace::skip!("Read the worker's acknowledged account preference");
+    let settings = home.device_settings(&worker.id)?;
+    Ok(home
+        .worker_profiles()
+        .find(|(node, _, _, _)| *node == &worker.id)
+        .and_then(|(_, profiles, _, _)| candidate(profiles, &settings, project, repo, mode)))
+}
+
+fn candidate<'a>(
+    profiles: &'a [Profile],
+    settings: &DeviceSettings,
+    project: ProjectId,
+    repo: &str,
+    mode: &str,
 ) -> Option<&'a Profile> {
     orbist_trace::skip!("Pure profile match for a worker; place records the chosen worker");
-    let (_, profiles, _, _) = home
-        .worker_profiles()
-        .find(|(n, _, _, _)| *n == &worker.id)?;
     let pin = mode.strip_prefix("Pinned:");
-    profiles.iter().find(|p| {
-        p.project == project.0
-            && p.repository == repo
-            && pin.is_none_or(|account| p.account == account)
-    })
+    let preferred = settings
+        .installed
+        .get(&SettingKey::Reference)
+        .and_then(|value| value.reference());
+    profiles
+        .iter()
+        .filter(|p| {
+            p.project == project.0
+                && p.repository == repo
+                && pin.is_none_or(|account| p.account == account)
+        })
+        .min_by_key(|p| mode == "Auto" && preferred.is_some_and(|account| p.account != account))
 }
 
 fn rank_worker<'a>(
@@ -642,6 +672,17 @@ fn no_worker_message(best: Option<(Blocker, &str)>, pinned: bool) -> String {
     }
 }
 
+fn leased_elsewhere(
+    holders: &BTreeMap<String, String>,
+    profile: &Profile,
+    worker: &fleet::Worker,
+) -> bool {
+    orbist_trace::skip!("Read-only account lease check during placement");
+    holders
+        .get(&profile.account)
+        .is_some_and(|holder| *holder != worker.id.0 && *holder != worker.name)
+}
+
 pub(super) fn place(
     home: &mut Coordinator,
     run: &Run,
@@ -649,10 +690,7 @@ pub(super) fn place(
     now: u64,
 ) -> Result<bool, ReplicaError> {
     orbist_trace::event!("run.placed", "task": run.task, "local_ready": local_ready);
-    if home
-        .assignments()
-        .any(|(a, b)| a.task_id.0 == run.task && b.execution.is_some() && !b.state.is_final())
-    {
+    if live(home).any(|(attempt, _)| attempt.task_id.0 == run.task) {
         return Ok(true);
     }
     let Some(task) = super::task_of(home, &run.task)? else {
@@ -717,11 +755,8 @@ pub(super) fn place(
             ));
             continue;
         }
-        if let Some(profile) = candidate(home, worker, project, &repository, &mode) {
-            if holders
-                .get(&profile.account)
-                .is_some_and(|holder| *holder != worker.id.0 && *holder != worker.name)
-            {
+        if let Some(profile) = worker_candidate(home, worker, project, &repository, &mode)? {
+            if leased_elsewhere(&holders, profile, worker) {
                 if pin.is_some() {
                     return hold(home, run, LEASE_HELD_ELSEWHERE);
                 }
@@ -1582,4 +1617,87 @@ fn parent_hold_drains_then_releases_in_order() -> Result<(), Box<dyn std::error:
     commit(&mut home, journal::delete(key))?;
     assert_eq!(parent_hold(&mut home, "t3")?, None);
     Ok(())
+}
+
+#[test]
+fn installed_reference_prefers_only_approved_auto_profiles()
+-> Result<(), Box<dyn std::error::Error>> {
+    use orbist_protocol::{PeerIdentity, TailnetId};
+    orbist_trace::skip!("Exercise device edits through acknowledged profile selection");
+    let folder = tempfile::tempdir()?;
+    let store = orbist_store::Store::open(&folder.path().join("reference.redb"))?;
+    let node = NodeKey("worker".into());
+    let identity = PeerIdentity {
+        node_key: node.clone(),
+        tailnet_id: TailnetId("team".into()),
+        device_name: "worker".into(),
+    };
+    let mut home = Coordinator::restore(identity, ([100, 64, 0, 1], 4100).into(), store)?;
+    let profile = Profile {
+        project: 7,
+        repository: "repo".into(),
+        revision: 1,
+        driver: "claude".into(),
+        account: "system-claude".into(),
+        grants: vec!["read".into()],
+    };
+    let preferred = Profile {
+        account: "system-codex".into(),
+        driver: "codex".into(),
+        ..profile.clone()
+    };
+    let profiles = [
+        profile,
+        Profile {
+            project: 8,
+            ..preferred.clone()
+        },
+        Profile {
+            repository: "other".into(),
+            ..preferred.clone()
+        },
+        preferred,
+    ];
+    let choose = |settings: &DeviceSettings, mode| {
+        candidate(&profiles, settings, ProjectId(7), "repo", mode)
+    };
+    let pending = home.edit_device(&node, SettingKey::Reference, SettingValue::SystemCodex, 0)?;
+    assert_eq!(choose(&pending, "Auto"), Some(&profiles[0]));
+    home.settle_local_settings(pending.desired, None)?;
+    let installed = home.device_settings(&node)?;
+    assert_eq!(choose(&installed, "Auto"), Some(&profiles[3]));
+    assert_eq!(
+        choose(&installed, "Pinned:system-claude"),
+        Some(&profiles[0])
+    );
+    assert_eq!(choose(&installed, "Pinned:missing"), None);
+    let reset = home.edit_device(
+        &node,
+        SettingKey::Reference,
+        SettingValue::Automatic,
+        pending.desired,
+    )?;
+    home.settle_local_settings(reset.desired, None)?;
+    assert_eq!(
+        choose(&home.device_settings(&node)?, "Auto"),
+        Some(&profiles[0])
+    );
+    Ok(())
+}
+
+#[test]
+fn routing_cannot_relax_participation() {
+    use Participation::{Automatic, ExplicitOnly, Paused};
+    orbist_trace::skip!("Check worker routing policy precedence");
+    let mut settings = DeviceSettings::default();
+    for value in [SettingValue::Automatic, SettingValue::ExplicitOnly] {
+        settings.installed.insert(SettingKey::Routing, value);
+        assert_eq!(routing_mode(Paused, &settings), Paused);
+        assert_eq!(routing_mode(ExplicitOnly, &settings), ExplicitOnly);
+    }
+    assert_eq!(routing_mode(Automatic, &settings), ExplicitOnly);
+    settings
+        .installed
+        .insert(SettingKey::Routing, SettingValue::Automatic);
+    assert_eq!(routing_mode(Automatic, &settings), Automatic);
 }

@@ -116,11 +116,7 @@ fn save_record(
     super::commit(home, journal::put(config_key(node), record)?)
 }
 
-fn enforce_policy_limit(
-    key: &str,
-    raw_value: &str,
-    profile: Profile,
-) -> Result<(String, Option<String>), String> {
+fn enforce_policy_limit(key: &str, raw_value: &str) -> Result<(String, Option<String>), String> {
     orbist_trace::skip!("Pure managed policy and harness limit check");
     let value = raw_value.trim();
     if value.is_empty() {
@@ -136,31 +132,7 @@ fn enforce_policy_limit(
         ));
     }
     let lower = value.to_ascii_lowercase();
-    if key.eq_ignore_ascii_case("Permission") {
-        match profile {
-            Profile::Restricted if lower != "deny" => {
-                return Ok((
-                    "Deny".to_owned(),
-                    Some("Clamped to Deny by Restricted profile ceiling".to_owned()),
-                ));
-            }
-            Profile::Worker
-                if matches!(
-                    lower.as_str(),
-                    "allow" | "unrestricted" | "danger-full-access"
-                ) =>
-            {
-                return Ok((
-                    "Ask".to_owned(),
-                    Some("Clamped to Ask by Worker managed policy limit".to_owned()),
-                ));
-            }
-            _ => {}
-        }
-    }
-    if (key.eq_ignore_ascii_case("Environment") || key.eq_ignore_ascii_case("Routing"))
-        && lower.contains("danger-full-access")
-    {
+    if key.eq_ignore_ascii_case("Environment") && lower.contains("danger-full-access") {
         return Ok((
             "workspace-write".to_owned(),
             Some("Clamped to workspace-write by harness sandbox limit".to_owned()),
@@ -238,6 +210,21 @@ pub fn record_worker_revision(
     Ok(())
 }
 
+fn device_key(key: &str) -> bool {
+    orbist_trace::skip!("Typed settings must use the device revision protocol");
+    [
+        "Cap",
+        "Preset",
+        "Routing",
+        "Permission",
+        "MCP",
+        "Diagnostics",
+        "Reference",
+    ]
+    .iter()
+    .any(|name| key.trim().eq_ignore_ascii_case(name))
+}
+
 pub fn edit_machine_setting(
     home: &mut Coordinator,
     target: &str,
@@ -246,8 +233,8 @@ pub fn edit_machine_setting(
     now_ms: u64,
 ) -> Result<MachineConfigurationView, String> {
     let key = key.trim();
-    if matches!(key, "Cap" | "Preset") {
-        return Err("Use device settings for machine capacity".into());
+    if device_key(key) {
+        return Err("Use device settings for this key".into());
     }
     if key.is_empty() {
         return Err("Setting key cannot be empty.".to_owned());
@@ -259,8 +246,7 @@ pub fn edit_machine_setting(
             NodeKey(target.to_owned())
         }
     });
-    let profile = member_profile(home, &node).map_err(super::text)?;
-    let (value, policy_limit) = enforce_policy_limit(key, raw_value, profile)?;
+    let (value, policy_limit) = enforce_policy_limit(key, raw_value)?;
     let mut record = load_record(home, &node).map_err(super::text)?;
     let machine = machine_label(home, &node);
     let remote = node != home.identity().node_key;
@@ -581,8 +567,15 @@ pub fn machine_configuration(
     let mut pending_settings = Vec::new();
     let mut conflicts = Vec::new();
 
+    let supported = node == home.identity().node_key
+        || home
+            .capabilities(&node)
+            .contains(orbist_protocol::control::SETTINGS);
     for key in SETTING_KEYS {
-        if let Some(entry) = record.overrides.get(key) {
+        if supported && device_key(key) {
+            continue;
+        }
+        if let Some(entry) = record.overrides.get(key).filter(|_| !device_key(key)) {
             push_override_view(
                 key,
                 entry,
@@ -617,7 +610,7 @@ pub fn machine_configuration(
     }
 
     for (key, entry) in &record.overrides {
-        if !SETTING_KEYS.contains(&key.as_str()) && !matches!(key.as_str(), "Preset" | "Cap") {
+        if !SETTING_KEYS.contains(&key.as_str()) && !device_key(key) {
             push_override_view(
                 key,
                 entry,
@@ -629,11 +622,7 @@ pub fn machine_configuration(
         }
     }
 
-    if node == home.identity().node_key
-        || home
-            .capabilities(&node)
-            .contains(orbist_protocol::control::SETTINGS)
-    {
+    if supported {
         for row in super::super::machine::device_layers(home, &node)?.into_values() {
             if row.pending {
                 pending_settings.push(row.key.clone());

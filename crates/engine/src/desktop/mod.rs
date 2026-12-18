@@ -24,7 +24,7 @@ pub use approvals::{
     Approval, Ruled, approve_proxy, decide, decide_approval, decide_approval_always,
     decide_waiting, load_policy, pending_approvals, permissions, request_approval, revoke_grant,
 };
-pub use cards::{pin_note, pinned_notes, task_cards, unpin_note, upgrade_card};
+pub use cards::{pin_note, pinned_notes, project_cards, task_cards, unpin_note, upgrade_card};
 pub use catalog::{
     Account, AccountChange, Listed, Rule, Runbook, Secret, Slot, accounts, change_account,
     integrations, refresh_account_versions, remove_integration, remove_rule, remove_secret, rules,
@@ -44,8 +44,8 @@ pub use host::{
 };
 pub use journal::Journal;
 pub use projects::{
-    AssignError, Destination, Navigation, Project, Settings, assign, navigate, navigation,
-    projects, publish_summary, save_project, summaries,
+    AssignError, Destination, Navigation, Project, Settings, all_projects, assign, navigate,
+    navigation, projects, publish_summary, save_project, summaries,
 };
 pub use records::{
     Author, Call, Proposal, Turn, approve_proposal, dismiss_proposal, identity_of,

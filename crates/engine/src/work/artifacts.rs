@@ -460,3 +460,152 @@ pub fn sweep_proofs(
     orbist_trace::event!("artifact.swept", "removed": removed);
     Ok(removed)
 }
+
+#[must_use]
+pub fn format_size(size: u64) -> String {
+    orbist_trace::skip!("Pure byte-size formatter");
+    if size >= 1024 {
+        format!("{} KB", (size + 512) / 1024)
+    } else {
+        format!("{size} B")
+    }
+}
+
+#[must_use]
+pub fn image_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    orbist_trace::skip!("Pure header inspection for image dimensions");
+    if bytes.len() >= 24 && bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        let width = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
+        let height = u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]);
+        return (width > 0 && height > 0).then_some((width, height));
+    }
+    if bytes.len() >= 10 && (bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a")) {
+        let width = u32::from(u16::from_le_bytes([bytes[6], bytes[7]]));
+        let height = u32::from(u16::from_le_bytes([bytes[8], bytes[9]]));
+        return (width > 0 && height > 0).then_some((width, height));
+    }
+    None
+}
+
+#[must_use]
+pub fn describe_bytes(bytes: &[u8], digest: &str) -> String {
+    orbist_trace::skip!("Pure file detail description from verified bytes");
+    let size_label = format_size(bytes.len() as u64);
+    if let Some((width, height)) = image_dimensions(bytes) {
+        format!("{width} × {height} · {size_label}")
+    } else if digest.is_empty() {
+        size_label
+    } else {
+        let short = &digest[..digest.len().min(8)];
+        format!("{size_label} · {short}")
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct ListedArtifact {
+    pub task: String,
+    pub id: String,
+    pub shared: Shared,
+    pub missing: bool,
+    pub details: String,
+}
+
+fn parse_artifact_key(key: &str) -> Option<(String, String)> {
+    orbist_trace::skip!("Pure artifact journal key parser");
+    let rest = key.strip_prefix("artifact/")?;
+    if let Some((task, tail)) = rest.split_once("/file/") {
+        Some((task.to_owned(), tail.to_owned()))
+    } else if let Some((task, tail)) = rest.split_once("/proof/") {
+        Some((task.to_owned(), tail.to_owned()))
+    } else {
+        Some((rest.to_owned(), String::new()))
+    }
+}
+
+pub fn list_all(home: &Coordinator) -> Result<Vec<ListedArtifact>, ReplicaError> {
+    orbist_trace::skip!("Read-only listing of shared artifacts");
+    let mut items = Vec::new();
+    for (key, shared) in journal::entries::<Shared>(home, "artifact/")? {
+        let Some((task, id)) = parse_artifact_key(&key) else {
+            continue;
+        };
+        let path = match shared.kind {
+            Kind::File => shared.root.join(&shared.name),
+            Kind::Proof => shared.root.join(content_digest(key.as_bytes())),
+        };
+        let bytes = fs::read(&path).ok();
+        let missing = bytes.is_none();
+        let details = bytes.as_deref().map_or_else(
+            || {
+                let size_label = format_size(shared.size);
+                let short = &shared.digest[..shared.digest.len().min(8)];
+                if short.is_empty() {
+                    size_label
+                } else {
+                    format!("{size_label} · {short}")
+                }
+            },
+            |raw| describe_bytes(raw, &shared.digest),
+        );
+        items.push(ListedArtifact {
+            task,
+            id,
+            shared,
+            missing,
+            details,
+        });
+    }
+    Ok(items)
+}
+
+pub fn open_artifact(
+    home: &Coordinator,
+    viewer: &PeerIdentity,
+    task: &TaskId,
+    name: &str,
+) -> Result<(ListedArtifact, Vec<u8>), ArtifactError> {
+    orbist_trace::event!("artifact.opened", "task": task.0);
+    let entries = journal::entries::<Shared>(home, &format!("artifact/{}", task.0))?;
+    let mut found = None;
+    for (key, shared) in entries {
+        let Some((entry_task, id)) = parse_artifact_key(&key) else {
+            continue;
+        };
+        if entry_task == task.0 && shared.name == name {
+            let artifact = if id.is_empty() {
+                Artifact::Legacy
+            } else if shared.kind == Kind::Proof {
+                Artifact::Proof(&id)
+            } else {
+                Artifact::File(&id)
+            };
+            let mut file = release(home, viewer, task, artifact)?;
+            let mut content = Vec::new();
+            io::copy(&mut file, &mut content)?;
+            let details = describe_bytes(&content, &shared.digest);
+            found = Some((
+                ListedArtifact {
+                    task: entry_task,
+                    id,
+                    shared,
+                    missing: false,
+                    details,
+                },
+                content,
+            ));
+            break;
+        }
+    }
+    found.ok_or(ArtifactError::Missing)
+}
+
+pub fn share_file(
+    home: &mut Coordinator,
+    task: &TaskId,
+    root: &Path,
+    name: &str,
+) -> Result<(), ArtifactError> {
+    orbist_trace::skip!("Delegates to share, which commits and traces publication");
+    let id = name.replace('/', "_");
+    share(home, task, Artifact::File(&id), root, name, None, false)
+}

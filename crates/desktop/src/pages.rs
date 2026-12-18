@@ -86,6 +86,29 @@ pub enum Intent {
     SetCap(usize),
     RenameProject(usize),
     TagProject(usize),
+    WorkspaceCreate,
+    WorkspaceSwitch(String),
+    AddRepository(usize),
+    RemoveRepository(usize, usize),
+    MoveRepository(usize, usize),
+    SelectRepository(usize, usize),
+    SaveSpecPath(usize),
+    SaveInstructions(usize),
+    CheckDrift(usize),
+    ApproveSuggestion {
+        project: u64,
+        kind: String,
+        subject: String,
+        personal: bool,
+        receipt: String,
+    },
+    DismissSuggestion {
+        project: u64,
+        kind: String,
+        subject: String,
+    },
+    UndoPreference(String),
+    PromotePreference(String),
     Appearance(usize, [u8; 2]),
     Delivery(usize, usize),
     Autonomy(usize, usize),
@@ -736,6 +759,28 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
             sources.delete_rule(*rule);
             state.tab = SettingsTab::Automation;
         }
+        Intent::WorkspaceSwitch(workspace) => {
+            state.settings_error = sources.switch_workspace(workspace).err();
+            state.tab = SettingsTab::Projects;
+        }
+        Intent::RemoveRepository(project, repository) => {
+            state.settings_error = sources.remove_repository(*project, *repository).err();
+        }
+        Intent::SelectRepository(project, repository) => {
+            sources.select_repository(*project, *repository);
+        }
+        Intent::CheckDrift(project) => {
+            state.settings_error = sources.check_drift(*project).err();
+        }
+        Intent::DismissSuggestion {
+            project,
+            kind,
+            subject,
+        } => {
+            sources.dismiss_suggestion(*project, kind, subject);
+        }
+        Intent::UndoPreference(receipt) => sources.undo_preference(receipt),
+        Intent::PromotePreference(receipt) => sources.promote_preference(receipt),
         Intent::CheckProcess(name) => sources.check_process(name),
         Intent::RemoveProcess(name) => sources.remove_process(name),
         Intent::PromptFsevents => state.confirming_fsevents = true,
@@ -778,6 +823,12 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
             state.settings_error = sources.withdraw_media_provider(*kind).err();
         }
         Intent::Menu(_)
+        | Intent::WorkspaceCreate
+        | Intent::AddRepository(_)
+        | Intent::MoveRepository(..)
+        | Intent::SaveSpecPath(_)
+        | Intent::SaveInstructions(_)
+        | Intent::ApproveSuggestion { .. }
         | Intent::ClearImportPreview
         | Intent::ToggleImportLocal
         | Intent::ToggleImportAck

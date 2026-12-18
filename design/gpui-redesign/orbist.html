@@ -1411,6 +1411,10 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         <select id="placement">${workerOptions(mate)}</select>
         <p class="small muted" id="placement-note" role="status"></p>
       </div>
+      <div class="field"><label for="spec-path">Specification path</label><input id="spec-path" value="${escape(mate.spec || "docs/product.md")}"></div>
+      <div class="field"><label for="project-priority">Priority</label><select id="project-priority"><option${mate.priority === "Low" ? " selected" : ""}>Low</option><option${!mate.priority || mate.priority === "Normal" ? " selected" : ""}>Normal</option><option${mate.priority === "High" ? " selected" : ""}>High</option></select></div>
+      <div class="field"><label for="shared-instructions">Shared instructions (AGENTS.md)</label><input id="shared-instructions" value="${escape(mate.sharedInstructions || "")}"></div>
+      <div class="field"><label for="private-instructions">Private instructions</label><input id="private-instructions" value="${escape(mate.privateInstructions || "")}"></div>
       ${mate.repos.length > 1 ? `<div class="field"><label for="active-repo">Repository for Git actions</label><select id="active-repo">${mate.repos.map(repo => `<option${repo === mate.repo ? " selected" : ""}>${escape(repo)}</option>`).join("")}</select></div>` : ""}
     </div>`, { label: mate.name });
     mate.policy ??= {};
@@ -1432,6 +1436,22 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     };
     $("living-spec").onchange = event => {
       mate.livingSpec = event.target.checked;
+      save();
+    };
+    $("spec-path").onchange = event => {
+      mate.spec = event.target.value.trim() || "docs/product.md";
+      save();
+    };
+    $("project-priority").onchange = event => {
+      mate.priority = event.target.value;
+      save();
+    };
+    $("shared-instructions").onchange = event => {
+      mate.sharedInstructions = event.target.value;
+      save();
+    };
+    $("private-instructions").onchange = event => {
+      mate.privateInstructions = event.target.value;
       save();
     };
     $("placement").onchange = event => {

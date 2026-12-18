@@ -240,12 +240,16 @@ fn search_project_scope(cx: &mut TestAppContext) {
         shell.deliver_task_search(&request, vec!["Restore tab history".to_owned()])
     });
     assert!(!late, "a late match from another project is dropped");
+    press(cx, &primary_key("k"));
+    assert_seen(cx, &["Index field notes"]);
+    assert!(!seen(cx, "Restore tab history"));
+    press(cx, "escape");
     cx.update(|window, cx| {
         shell.update(cx, |shell, cx| shell.activate("global", window, cx));
     });
     press(cx, &primary_key("k"));
     assert_seen(cx, &["Stop all crewmates, Nothing is running"]);
-    assert!(!seen(cx, "Restore tab history"));
+    assert_seen(cx, &["Restore tab history"]);
 }
 
 #[gpui::test]

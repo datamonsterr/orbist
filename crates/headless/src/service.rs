@@ -1143,7 +1143,7 @@ impl Service {
                 card,
                 update,
                 answer,
-            } => done(desktop::record_decision(home, &card, &update, &answer)),
+            } => decide_card(home, &card, &update, &answer),
             LocalRequest::Approve {
                 approval,
                 allow,
@@ -1490,11 +1490,33 @@ fn submit(home: &mut Coordinator, command: &Command) -> LocalReply {
     queued.map_or_else(|error| refused(&error), |()| LocalReply::Accepted { task })
 }
 
+fn decide_card(home: &mut Coordinator, card: &str, update: &str, answer: &str) -> LocalReply {
+    orbist_trace::skip!("Carries the user's card answer, which must stay out of the trace");
+    if let Some((project, setting)) = card
+        .strip_prefix("drift/")
+        .and_then(|rest| rest.split_once('/'))
+        && let Ok(id) = project.parse::<u64>()
+    {
+        work::clear_drift(home, orbist_domain::projects::ProjectId(id), setting).ok();
+    }
+    done(desktop::record_decision(home, card, update, answer))
+}
+
 fn steer(home: &mut Coordinator, task: &str, message: &str) -> LocalReply {
+    orbist_trace::event!("service.steer", "task": task);
     let captain = home.identity().clone();
-    let task = TaskId(task.to_owned());
-    match work::generation(home, &task) {
-        Ok(generation) => done(work::steer(home, &captain, &task, generation, message)),
+    let task_id = TaskId(task.to_owned());
+    match work::generation(home, &task_id) {
+        Ok(generation) => {
+            let res = work::steer(home, &captain, &task_id, generation, message);
+            if res.is_ok()
+                && let Ok(Some(found)) = desktop::task_of(home, task)
+                && let orbist_domain::projects::NavigationTarget::Project(project) = found.target
+            {
+                work::note_correction(home, project, message, task).ok();
+            }
+            done(res)
+        }
         Err(error) => refused(&error),
     }
 }

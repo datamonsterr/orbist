@@ -227,6 +227,7 @@ fn card(row: &CardView) -> Value {
         CardKind::Attention => "Attention",
         CardKind::Consent => "Consent",
         CardKind::WhatsNew => "What’s New",
+        CardKind::Drift => "Drift",
         CardKind::Unknown => "Note",
     };
     json!({"id":card_id(row),"taskId":row.task,"author":"firstmate","title":title,"body":format!("<p>{body}</p>"),"createdAt":0,"actions":[]})

@@ -558,6 +558,22 @@
    "title": "Devices — Configuration",
    "page": "v1"
   },
+  "Set-Workspaces.dc.html": {
+   "x": 1360,
+   "y": 4240,
+   "w": 1280,
+   "h": 1060,
+   "title": "Settings — Workspaces & Multi-repo",
+   "page": "settings"
+  },
+  "Stg-Context.dc.html": {
+   "x": 1520,
+   "y": 6200,
+   "w": 1440,
+   "h": 900,
+   "title": "Stage — Live Knowledge & Context",
+   "page": "stage"
+  },
   "Set-CloudSync.dc.html": {
    "x": 960,
    "y": 1680,
@@ -667,6 +683,8 @@
   "Mobile-TaskRecord.dc.html",
   "Set-Capacity.dc.html",
   "Set-Configuration.dc.html",
+  "Set-Workspaces.dc.html",
+  "Stg-Context.dc.html",
   "Set-CloudSync.dc.html",
   "Set-CloudConflicts.dc.html",
   "Set-CloudRecovery.dc.html",

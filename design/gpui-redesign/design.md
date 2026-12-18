@@ -113,7 +113,7 @@ Rare and risky rows sit last ("Start over"), and what an organization sets folds
 
 | Tab | What the redesign decides |
 | --- | --- |
-| General | Rows grouped into Everyday, Crew, Working files, Claude Code policy (read-only values), Sharing, Version and Start over. Keep **Delete all local data** for saved records. End with **Reset Orbist…** and **Uninstall Orbist…** using the same danger styling and inline scope, confirmation and Cancel controls. |
+| General | Everyday (login, notifications and dock availability), Working files (Forever by default), Claude Code policy (read-only), Dictation, Updates and Start over. Keep **Delete all local data** for saved records. End with **Reset Orbist…** and **Uninstall Orbist…** using the same danger styling and inline scope, confirmation and Cancel controls. |
 | Appearance | Size as the real steps (80–150%), the theme as preview tiles, window wash and volume as stepped bars. |
 | Keyboard | The [21 desktop commands](../../crates/desktop/src/keys.rs) appear under Talking, Cards, Tasks and Windows. The chosen row opens Record, Remove, Reset and a read-only Where it works label. Show that cross-app overlays are unavailable. Up and Down recall sent messages and return to the draft. |
 | Panels | A live miniature of the window above the two rail lists; a panel's state pill cycles Shown, Collapsed, Hidden. |

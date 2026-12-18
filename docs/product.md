@@ -220,7 +220,9 @@ Run the desktop in Rust and GPUI. The tray offers Open, Pause all and Quit. Paus
 
 Opening restores the window. Pausing leaves running tasks alone. Quit exits the desktop.
 
-[General](https://github.com/orbister/orbist/issues/116) controls Start at login, Notify, Dictation, Show in dock, Keep working files and How long, and Claude Code policy. Preserve saved choices when a platform lacks a control. Update channel and Release notes follow [ADR 0017](adr/0017-release-channels.md) and [N08](#n08).
+Settings → [General](https://github.com/orbister/orbist/issues/116) opens Everyday, Working files, Claude Code policy, Dictation, Updates and Start over. Everyday saves notification choices and registers Start at login on Linux and macOS. Explain unavailable controls (Windows login and Show in dock) in place. Preserve saved choices. Show read-only Claude approval behavior, managed source and count when present, and any Always grants. Keep actions accessible with Tab and Enter and show state without motion or color.
+
+Working files defaults to Forever. Choose 1, 7 or 30 days, or switch keeping off for the next sweep after task closure. Sweep on change and service startup. Only remove clean, unpinned, fully merged task copies with recorded completion times. Keep active, blocked or uncertain copies and never force removal. Updates follow [ADR 0017](adr/0017-release-channels.md) and [N08](#n08). Start over distinguishes Purge task data and Delete all local data from Reset Orbist… and Uninstall Orbist….
 
 From first run, choose Another computer or One already running. Run the copied `orbist --headless request-desktop KEY` command on the home computer. In Settings → Devices there, compare the fingerprint and requested role, then allow or refuse that request. The printed link works only after approval. Paste it on the joining computer to use the views and commands the role permits. Forgetting the key ends its access.
 At rest show the active first mate, its crew and one composer, with collapsed rails, the pinned global first-mate tab and the chrome defined in the design.

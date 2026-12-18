@@ -2,7 +2,7 @@ use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, div, px};
 
 use super::Shell;
 use super::boards;
-use super::common::{heading, icon, mono, size_of};
+use super::common::{icon, mono, size_of};
 use crate::pages::Intent;
 use crate::sources::{GeneralChoice, GeneralToggle, GeneralView, KEEP_DAYS};
 use crate::theme;
@@ -51,20 +51,7 @@ fn line(
 
 fn card(name: &str, rows: Vec<AnyElement>) -> AnyElement {
     orbist_trace::skip!("Wraps General rows in a titled card");
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(10.0))
-        .child(div().pl(px(4.0)).child(heading(name)))
-        .child(
-            div()
-                .rounded(px(12.0))
-                .border_1()
-                .border_color(theme::hairline())
-                .bg(theme::surface())
-                .children(rows),
-        )
-        .into_any_element()
+    boards::section(name, boards::card().children(rows))
 }
 
 fn toggle(
@@ -76,8 +63,8 @@ fn toggle(
     orbist_trace::skip!("Draws a switch or the reason the control is unavailable");
     let (name, label, first) = row;
     let control = match &state.unsupported {
-        Some(reason) => mono(reason.clone(), 12.0)
-            .text_color(theme::muted())
+        Some(reason) => boards::label(format!("{label}: {reason}"))
+            .child(mono(reason.clone(), 12.0).text_color(theme::muted()))
             .into_any_element(),
         None => boards::switch(label, state.on, Intent::General(choice(!state.on)), cx),
     };
@@ -117,7 +104,7 @@ fn working_files(view: &GeneralView, cx: &mut Context<Shell>) -> AnyElement {
             line(
                 "projects",
                 keep,
-                Some(tr!("Off removes them once the task is closed").to_owned()),
+                Some(tr!("Off removes eligible copies at the next sweep after closure").to_owned()),
                 true,
                 vec![boards::switch(
                     keep,
@@ -134,7 +121,12 @@ fn working_files(view: &GeneralView, cx: &mut Context<Shell>) -> AnyElement {
                         .to_owned(),
                 ),
                 false,
-                vec![boards::segmented(how, options, picked, cx)],
+                vec![
+                    boards::label(format!("{how}, {}", days_label(view.keep_days)))
+                        .child(mono(days_label(view.keep_days), 12.0))
+                        .into_any_element(),
+                    boards::segmented(how, options, picked, cx),
+                ],
             ),
         ],
     )
@@ -148,8 +140,8 @@ fn policy(shell: &Shell) -> AnyElement {
     );
     let value = |text: String| {
         vec![
-            mono(text, 12.0)
-                .text_color(theme::muted())
+            boards::label(text.clone())
+                .child(mono(text, 12.0).text_color(theme::muted()))
                 .into_any_element(),
         ]
     };

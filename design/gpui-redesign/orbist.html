@@ -893,13 +893,10 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   }
   const settingsPages = [
     ["You", "general", "General", "settings", "How Orbist starts, talks and keeps its files.", [
-      ["Set by your organization", [["managed-policy.json", "", "2 settings"]]],
-      ["Always", [["Bash · cargo build", "Current task", "Revoke"], ["MCP · notes", "Previous task", "Ended"]]],
-      ["Everyday", [["Start at login", "", "On"], ["Notify me when my first mate needs me", "", "On"], ["Show in dock", "Mac only", "Off"]]],
-      ["Crew", [["Crew actions", "", "Edit"], ["Hooks", "", "Edit"], ["Stop command", "", "none"], ["Your panels", "", "Panels"]]],
-      ["Working files", [["Keep a closed task’s working files", "", "On"], ["How long to keep working files", "", "7 days"]]],
-      ["Claude Code policy", [["Claude crewmates", "Claude Code’s reviewer checks each action", "Auto mode"], ["Claude first mate", "Its tools are refused; choose a model that is not Claude", "Stopped"]]],
-      ["Sharing", [["Diagnostics", "Crash and error reports, never your work", "On"], ["Contribution", "", "Off"], ["What would leave this computer", "", "3 sent"], ["Website sign-ins", "Kept in Secrets", "Secrets"]]],
+      ["Everyday", [["Start at login", "", "login"], ["Notify me when my first mate needs me", "", "notify"], ["Show in dock", "", "Mac only"]]],
+      ["Working files", [["Keep a closed task's working files", "Off removes eligible copies at the next sweep after closure", "keep"], ["How long to keep working files", "Only clean copies whose changes are saved elsewhere are removed", "days"]]],
+      ["Claude Code policy", [["Claude crewmates", "Claude Code runs without its own prompts. Orbist asks before publish, deploy, secrets and spend.", "Orbist approves"], ["Set by your organization", "", "None"]]],
+      ["Dictation", []],
       ["Updates", []],
       ["Start over", [["Purge task data", "", "Purge"], ["Delete all local data", "", "Delete"], ["Reset this computer", "", '<button class="button" id="reset-app">Reset Orbist…</button>'], ["Remove the app", "", '<button class="button" id="remove-app">Uninstall Orbist…</button>']]]]],
     ["You", "appearance", "Appearance", "orbit", "Size, color, fonts and sound.", [
@@ -995,12 +992,23 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     }
     const panel = (heading, rows) => `<section class="settings-section"><header class="section-head"><h2>${heading}</h2></header><div class="panel list">${rows}</div></section>`;
     const row = ([label, hint, value]) => `<div class="list-row"><span class="grow">${label}${hint ? `<br><span class="small quiet">${hint}</span>` : ""}</span><span class="mono quiet">${value}</span></div>`;
-    let html = (sections || []).map(([heading, rows]) => panel(heading, heading === "Updates" ? updateRows() : rows.map(row).join(""))).join("");
-    if (id === "general") html = panel("Dictation", `
+    const dictation = `
       <label class="list-row">Base URL <input value="https://api.openai.com/v1"></label>
       <label class="list-row">Model <input value="whisper-1"></label>
       <label class="list-row">API key <input type="password" id="speech-key" autocomplete="off" placeholder="Sample only"></label>
-      <div class="list-row"><button class="button" id="speech-check" type="button">Verify</button><span role="status" id="speech-status">Simulation only</span></div>`) + html;
+      <div class="list-row"><button class="button" id="speech-check" type="button">Verify</button><span role="status" id="speech-status">Simulation only</span></div>`;
+    const generalRow = ([label, hint, value]) => {
+      if (["login", "notify", "keep"].includes(value)) {
+        const checked = state[value] ?? (value !== "login");
+        value = `<input type="checkbox" role="switch" aria-label="${label}" data-choice="${value}"${checked ? " checked" : ""}>`;
+      } else if (value === "days") {
+        value = `<select class="select" data-choice="days" aria-label="${label}">${options(["1 day", "7 days", "30 days", "Forever"], state.days || "Forever")}</select>`;
+      } else if (["Purge", "Delete"].includes(value)) {
+        value = `<button class="button" data-clear="${label}">${value}</button>`;
+      }
+      return row([label, hint, value]);
+    };
+    let html = (sections || []).map(([heading, rows]) => panel(heading, heading === "Updates" ? updateRows() : heading === "Dictation" ? dictation : rows.map(id === "general" ? generalRow : row).join(""))).join("");
     if (id === "appearance") html += panel("Motion", `<label class="list-row"><input id="motion-control" type="checkbox"${state.motion ? " checked" : ""}><span class="grow">Reduce motion<br><span class="small quiet">Keep orbit state cues still</span></span></label>`);
     if (id === "keyboard") html = shortcuts.map(([group, rows]) => panel(group, rows.map(([name, keys]) => {
       const cap = keys.replace("⌘", keyPrefix).replace("⇧", "Shift+").replace("⌥", "Alt+");
@@ -1054,6 +1062,17 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       $("speech-status").textContent = "Verified (simulation)";
     };
     if (id === "general") {
+      document.querySelectorAll("[data-choice]").forEach(input => {
+        input.onchange = () => {
+          state[input.dataset.choice] = input.type === "checkbox" ? input.checked : input.value;
+          save();
+        };
+      });
+      document.querySelectorAll("[data-clear]").forEach(button => {
+        button.onclick = () => {
+          if (window.confirm(button.dataset.clear + "? Preview only.")) announce("Simulation only. Nothing removed.", true);
+        };
+      });
       for (const [id, action] of [["reset-app", "Reset"], ["remove-app", "Uninstall"]]) {
         $(id).onclick = () => {
           const extra = action === "Uninstall" ? ", app, launcher and icons" : "";

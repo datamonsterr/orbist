@@ -330,10 +330,11 @@ fn heavy_allowlist_hooks_service_report_and_scoped_process_check() {
 
 #[test]
 fn copy_retention_removes_only_finished_clean_copies() {
+    orbist_trace::skip!("Service restart journey over temporary copies");
     let dir = scratch("copy-retention");
     let bin = agent(&dir, "exit 0");
     let state = dir.join("home");
-    let (_home, _) = coordinator(&state, &bin, &[]);
+    let (running, _) = coordinator(&state, &bin, &[]);
     let repository = dir.join("repository");
     std::fs::create_dir_all(&repository).unwrap();
     let git = |args: &[&str], at: &std::path::Path| {
@@ -381,6 +382,18 @@ fn copy_retention_removes_only_finished_clean_copies() {
     assert!(!copies.join("done").exists());
     assert!(copies.join("open").exists());
     assert!(state.join("copy-retention.json").exists());
+    assert_eq!(
+        client.call(&LocalRequest::CloseTask {
+            task: "open".into(),
+            at: 1
+        }),
+        LocalReply::Done
+    );
+    drop(client);
+    drop(running);
+    let (_restarted, _) = coordinator(&state, &bin, &[]);
+    let mut client = Client::connect(&state);
+    assert!(!copies.join("open").exists());
     assert!(matches!(
         client.call(&LocalRequest::SetCopyRetention { days: None }),
         LocalReply::Output(_)

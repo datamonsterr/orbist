@@ -49,6 +49,9 @@ fn git(directory: &Path, args: &[&str]) -> Option<String> {
 
 fn inside(copies: &Path, copy: &Path) -> io::Result<PathBuf> {
     orbist_trace::skip!("Pure path confinement check");
+    if copies.is_symlink() || copy.is_symlink() {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
     let root = fs::canonicalize(copies)?;
     let found = fs::canonicalize(copy)?;
     if found.parent() == Some(root.as_path()) {
@@ -65,8 +68,24 @@ pub fn release_copy(copies: &Path, task: &str) -> Result<(), Kept> {
         return Err(Kept::NoCopy);
     }
     let copy = inside(copies, &candidate).map_err(|_| Kept::Outside)?;
-    let status =
-        git(&copy, &["status", "--porcelain", "--untracked-files=all"]).ok_or(Kept::Unchecked)?;
+    if git(&copy, &["rev-parse", "--abbrev-ref", "HEAD"])
+        .as_deref()
+        .map(str::trim)
+        != Some("HEAD")
+    {
+        return Err(Kept::Unmerged);
+    }
+    let status = git(
+        &copy,
+        &[
+            "status",
+            "--porcelain",
+            "--untracked-files=all",
+            "--ignored",
+            "--ignore-submodules=none",
+        ],
+    )
+    .ok_or(Kept::Unchecked)?;
     if !status.trim().is_empty() {
         return Err(Kept::Dirty);
     }
@@ -168,66 +187,87 @@ pub fn sweep_copies(
 mod tests {
     use super::*;
 
-    fn run(directory: &Path, args: &[&str]) {
+    fn run(directory: &Path, args: &[&str]) -> io::Result<()> {
+        orbist_trace::skip!("Temporary Git test repository");
         let status = Command::new("git")
             .current_dir(directory)
             .args(["-c", "user.name=t", "-c", "user.email=t@t"])
             .args(args)
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .status()
-            .unwrap();
+            .status()?;
         assert!(status.success(), "{args:?}");
+        Ok(())
     }
 
-    fn fixture() -> (tempfile::TempDir, PathBuf, PathBuf) {
-        let temp = tempfile::tempdir().unwrap();
+    fn fixture() -> io::Result<(tempfile::TempDir, PathBuf, PathBuf)> {
+        orbist_trace::skip!("Detached worktree test setup");
+        let temp = tempfile::tempdir()?;
         let repository = temp.path().join("repo");
         let copies = temp.path().join("copies");
-        fs::create_dir_all(&repository).unwrap();
-        fs::create_dir_all(&copies).unwrap();
-        run(&repository, &["init", "-q", "-b", "main"]);
+        fs::create_dir_all(&repository)?;
+        fs::create_dir_all(&copies)?;
+        run(&repository, &["init", "-q", "-b", "main"])?;
         run(
             &repository,
             &["commit", "-q", "--allow-empty", "-m", "base"],
-        );
+        )?;
         let copy = copies.join("t1");
         run(
             &repository,
-            &["worktree", "add", "-q", "--detach", copy.to_str().unwrap()],
-        );
-        (temp, copies, copy)
+            &["worktree", "add", "-q", "--detach", &copy.to_string_lossy()],
+        )?;
+        Ok((temp, copies, copy))
     }
 
     #[test]
-    fn a_clean_merged_copy_is_removed() {
-        let (_temp, copies, copy) = fixture();
+    fn a_clean_merged_copy_is_removed() -> io::Result<()> {
+        orbist_trace::skip!("Temporary copy safety test");
+        let (_temp, copies, copy) = fixture()?;
         assert_eq!(release_copy(&copies, "t1"), Ok(()));
         assert!(!copy.exists());
+        Ok(())
     }
 
     #[test]
-    fn untracked_files_keep_the_copy() {
-        let (_temp, copies, copy) = fixture();
-        fs::write(copy.join("note.txt"), "keep").unwrap();
+    fn untracked_files_keep_the_copy() -> io::Result<()> {
+        orbist_trace::skip!("Temporary copy safety test");
+        let (_temp, copies, copy) = fixture()?;
+        fs::write(copy.join("note.txt"), "keep")?;
         assert_eq!(release_copy(&copies, "t1"), Err(Kept::Dirty));
         assert!(copy.exists());
+        Ok(())
     }
 
     #[test]
-    fn unmerged_commits_keep_the_copy() {
-        let (_temp, copies, copy) = fixture();
-        run(&copy, &["commit", "-q", "--allow-empty", "-m", "work"]);
+    fn attached_task_branch_is_not_proof_of_merge() -> io::Result<()> {
+        orbist_trace::skip!("Temporary copy safety test");
+        let (_temp, copies, copy) = fixture()?;
+        run(&copy, &["checkout", "-qb", "task"])?;
+        run(&copy, &["commit", "-q", "--allow-empty", "-m", "work"])?;
         assert_eq!(release_copy(&copies, "t1"), Err(Kept::Unmerged));
         assert!(copy.exists());
+        Ok(())
     }
 
     #[test]
-    fn a_missing_or_escaping_copy_is_never_touched() {
-        let (temp, copies, _copy) = fixture();
+    fn unmerged_commits_keep_the_copy() -> io::Result<()> {
+        orbist_trace::skip!("Temporary copy safety test");
+        let (_temp, copies, copy) = fixture()?;
+        run(&copy, &["commit", "-q", "--allow-empty", "-m", "work"])?;
+        assert_eq!(release_copy(&copies, "t1"), Err(Kept::Unmerged));
+        assert!(copy.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn a_missing_or_escaping_copy_is_never_touched() -> io::Result<()> {
+        orbist_trace::skip!("Temporary copy safety test");
+        let (temp, copies, _copy) = fixture()?;
         assert_eq!(release_copy(&copies, "none"), Err(Kept::NoCopy));
         let outside = temp.path().join("repo");
-        fs::write(outside.join(".git-marker"), "x").unwrap();
+        fs::write(outside.join(".git-marker"), "x")?;
         assert_eq!(release_copy(&copies, "../repo"), Err(Kept::NoCopy));
         assert!(outside.exists());
+        Ok(())
     }
 }

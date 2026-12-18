@@ -1164,15 +1164,16 @@ pub enum GeneralChoice {
 pub const KEEP_DAYS: [u32; 4] = [1, 7, 30, 0];
 
 pub trait GeneralSource {
-    fn general(&self) -> Option<GeneralView> {
-        orbist_trace::skip!("Fixture sources have no live General preferences");
+    fn installed_desktop(&self) -> bool {
+        orbist_trace::skip!("A preview cannot remove the installed desktop");
+        false
+    }
+    fn dictation_folder(&self) -> Option<std::path::PathBuf> {
+        orbist_trace::skip!("Fixture has no device vault");
         None
     }
-
-    fn set_general(&self, _choice: GeneralChoice) -> Result<(), String> {
-        orbist_trace::skip!("Fixture sources keep General preferences in the page");
-        Err("General settings are not live".to_owned())
-    }
+    fn general(&self) -> GeneralView;
+    fn set_general(&self, choice: GeneralChoice) -> Result<(), String>;
 }
 
 pub trait SettingsSources:
@@ -1194,6 +1195,7 @@ pub trait SettingsSources:
 
 impl<T> SettingsSources for T where
     T: AppearanceSource
+        + GeneralSource
         + ProjectSource
         + DeviceSource
         + ModelSource

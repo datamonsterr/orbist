@@ -24,6 +24,7 @@ fn closed_key(task: &TaskId) -> String {
 }
 
 fn delivered_key(task: &TaskId) -> String {
+    orbist_trace::skip!("Pure key for the delivery timestamp");
     format!("delivered/{}", task.0)
 }
 

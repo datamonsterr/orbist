@@ -5,13 +5,11 @@ use crate::model::{
     CrewState, Crewmate, Event, FirstMate, PlanStep, PodSize, Provider, Quota, ServiceNotice,
     Speaker, StoreRecovery, Turn, Workspace,
 };
-use crate::settings::{Control, SettingsRow, SettingsSection};
 use crate::sources::SettingsSources;
 
 pub struct FixtureWorkspace {
     first_mates: Vec<FirstMate>,
     quotas: Vec<Quota>,
-    settings: Vec<SettingsSection>,
     needs_first_run: bool,
     pub(crate) desktop_key: Option<String>,
     service: Option<ServiceNotice>,
@@ -254,159 +252,6 @@ fn mates() -> Vec<FirstMate> {
     ]
 }
 
-fn row(icon: &'static str, label: &str, control: Control) -> SettingsRow {
-    SettingsRow {
-        icon,
-        label: label.to_owned(),
-        hint: None,
-        keycap: None,
-        control,
-    }
-}
-
-fn hinted(icon: &'static str, label: &str, hint: &str, control: Control) -> SettingsRow {
-    SettingsRow {
-        hint: Some(hint.to_owned()),
-        ..row(icon, label, control)
-    }
-}
-
-fn link(action: &str, value: Option<&str>) -> Control {
-    Control::Link {
-        action: action.to_owned(),
-        value: value.map(str::to_owned),
-    }
-}
-
-fn segmented(options: &[&str], picked: usize) -> Control {
-    Control::Segmented {
-        options: options.iter().map(|option| (*option).to_owned()).collect(),
-        picked,
-    }
-}
-
-fn section(name: &str, rows: Vec<SettingsRow>) -> SettingsSection {
-    SettingsSection {
-        name: name.to_owned(),
-        rows,
-    }
-}
-
-fn everyday() -> SettingsSection {
-    orbist_trace::skip!("Fixture excludes live dictation controls");
-    section(
-        "Everyday",
-        vec![
-            row("power", "Start at login", Control::Switch(true)),
-            row(
-                "bell",
-                "Notify me when my first mate needs me",
-                Control::Switch(true),
-            ),
-            hinted(
-                "monitor",
-                "Show in dock",
-                "Mac only",
-                Control::Switch(false),
-            ),
-        ],
-    )
-}
-
-fn general() -> Vec<SettingsSection> {
-    orbist_trace::skip!("Static General settings fixture for visual tests");
-    let value = |text: &str| Control::Value(text.to_owned());
-    let button = |action: &str| Control::Button {
-        action: action.to_owned(),
-        danger: true,
-    };
-    vec![
-        everyday(),
-        section(
-            "Crew",
-            vec![
-                row("zap", "Crew actions", link("Edit", None)),
-                row("hook", "Hooks", link("Edit", None)),
-                row("terminal", "Stop command", link("Set", Some("none"))),
-                row("panels", "Your panels", link("Panels", None)),
-            ],
-        ),
-        section(
-            "Working files",
-            vec![
-                row(
-                    "projects",
-                    "Keep a closed task's working files",
-                    Control::Switch(true),
-                ),
-                row(
-                    "clock",
-                    "How long to keep working files",
-                    segmented(&["1 day", "7 days", "30 days"], 1),
-                ),
-            ],
-        ),
-        section(
-            "Claude Code policy",
-            vec![
-                hinted(
-                    "claude",
-                    "Claude crewmates",
-                    "Claude Code's reviewer checks each action",
-                    value("Auto mode"),
-                ),
-                hinted(
-                    "claude",
-                    "Claude first mate",
-                    "Its tools are refused; choose a model that is not Claude",
-                    value("Stopped"),
-                ),
-            ],
-        ),
-        section(
-            "Sharing",
-            vec![
-                hinted(
-                    "pulse",
-                    "Diagnostics",
-                    "Crash and error reports, never your work",
-                    Control::Switch(true),
-                ),
-                row("heart", "Contribution", Control::Switch(false)),
-                row(
-                    "doc",
-                    "What would leave this computer",
-                    link("Show", Some("3 sent")),
-                ),
-                hinted(
-                    "globe",
-                    "Website sign-ins",
-                    "Kept in Secrets",
-                    link("Secrets", None),
-                ),
-            ],
-        ),
-        section(
-            "Version",
-            vec![
-                row("tag", "Orbist", link("Release notes", Some("0.8.19"))),
-                row(
-                    "automation",
-                    "Update channel",
-                    segmented(&["Stable", "Nightly"], 0),
-                ),
-            ],
-        ),
-        section(
-            "Start over",
-            vec![
-                row("trash", "Purge task data", button("Purge")),
-                row("trash", "Delete all local data", button("Delete")),
-            ],
-        ),
-    ]
-}
-
 impl FixtureWorkspace {
     #[must_use]
     pub fn sample() -> Self {
@@ -422,7 +267,6 @@ impl FixtureWorkspace {
                 quota(Provider::Codex, 35),
                 quota(Provider::Antigravity, 88),
             ],
-            settings: general(),
             needs_first_run: false,
             desktop_key: None,
             service: None,
@@ -619,10 +463,6 @@ impl Workspace for FixtureWorkspace {
 
     fn needs_first_run(&self) -> bool {
         self.needs_first_run
-    }
-
-    fn general_settings(&self) -> &[SettingsSection] {
-        &self.settings
     }
 
     fn sources(&self) -> &dyn SettingsSources {

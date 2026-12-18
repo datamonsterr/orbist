@@ -24,7 +24,6 @@ use crate::model::{
     Crewmate, Event, Failure, FirstMate, Notice, PodSize, Provider, Quota, Resume, ServiceNotice,
     Speaker, StoreRecovery, StoreRecoveryKind, Turn, Unsent, Workspace,
 };
-use crate::settings::SettingsSection;
 use crate::sources::SettingsSources;
 
 mod cards;
@@ -131,6 +130,8 @@ pub struct Home {
     key: OnceCell<Option<String>>,
     coordinator: RefCell<Coordinator>,
     desktop: Store,
+    login_entry: Option<PathBuf>,
+    installed_desktop: bool,
     prefs: RefCell<Prefs>,
     computer: String,
     upgrade: RefCell<Option<CardView>>,
@@ -149,7 +150,11 @@ impl Home {
 
     pub fn open(folder: &Path) -> anyhow::Result<Rc<Self>> {
         let data = folder.to_owned();
-        Self::supervised(folder, Box::new(move || service::find_or_start(&data)))
+        let mut home = Self::supervised(folder, Box::new(move || service::find_or_start(&data)))?;
+        let desktop = Rc::get_mut(&mut home).context("shared desktop during startup")?;
+        desktop.installed_desktop = true;
+        desktop.login_entry = general::login_entry();
+        Ok(home)
     }
 
     pub fn connect(folder: &Path, served: &Path) -> anyhow::Result<Rc<Self>> {
@@ -192,6 +197,8 @@ impl Home {
             key: OnceCell::new(),
             coordinator: RefCell::new(coordinator),
             desktop,
+            installed_desktop: false,
+            login_entry: crate::autostart::entry(crate::autostart::current(), folder, None),
             prefs: RefCell::new(prefs),
             computer: "This computer".to_owned(),
             upgrade: RefCell::default(),
@@ -1094,10 +1101,6 @@ impl Workspace for LiveWorkspace {
 
     fn needs_first_run(&self) -> bool {
         !self.home.prefs.borrow().first_run_done
-    }
-
-    fn general_settings(&self) -> &[SettingsSection] {
-        &[]
     }
 
     fn sources(&self) -> &dyn SettingsSources {

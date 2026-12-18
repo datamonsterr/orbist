@@ -79,6 +79,7 @@ X-GNOME-Autostart-enabled=true\n",
     }
 }
 
+#[must_use]
 pub fn registered(path: &Path) -> bool {
     orbist_trace::skip!("Read-only check for the login entry file");
     path.is_file()
@@ -104,8 +105,10 @@ mod tests {
 
     #[test]
     fn registering_and_removing_only_touch_the_given_directory() -> io::Result<()> {
+        orbist_trace::skip!("Temporary login entry test");
         let temp = tempfile::tempdir()?;
-        let path = entry(Platform::Linux, temp.path(), None).unwrap();
+        let path = entry(Platform::Linux, temp.path(), None)
+            .ok_or_else(|| io::Error::other("missing Linux entry"))?;
         let exe = Path::new("/opt/or bist/orbist");
         set(&path, Platform::Linux, exe, true)?;
         assert!(registered(&path));
@@ -119,6 +122,7 @@ mod tests {
 
     #[test]
     fn each_platform_has_its_own_entry() {
+        orbist_trace::skip!("Platform path test");
         let home = Path::new("/h");
         assert_eq!(
             entry(Platform::Linux, home, Some(Path::new("/c"))),
@@ -126,8 +130,7 @@ mod tests {
         );
         assert!(
             entry(Platform::MacOs, home, None)
-                .unwrap()
-                .ends_with("dev.orbist.login.plist")
+                .is_some_and(|path| path.ends_with("dev.orbist.login.plist"))
         );
         assert!(entry(Platform::Windows, home, None).is_none());
         assert!(contents(Platform::MacOs, Path::new("/a&b")).contains("/a&amp;b"));

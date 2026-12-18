@@ -6,7 +6,7 @@ use super::Home;
 use crate::autostart::{self, Platform};
 use crate::sources::{GeneralChoice, GeneralSource, GeneralToggle, GeneralView};
 
-fn login_entry() -> Option<PathBuf> {
+pub(super) fn login_entry() -> Option<PathBuf> {
     orbist_trace::skip!("Pure lookup of this account's login entry path");
     let home = std::env::home_dir()?;
     let config = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from);
@@ -44,7 +44,7 @@ impl Home {
         })? {
             LocalReply::Output(_) | LocalReply::Done => Ok(()),
             LocalReply::Refused { reason } => Err(reason),
-            other => Err(format!("unexpected retention reply: {other:?}")),
+            _ => Err(tr!("The Orbist service sent an unexpected reply").to_owned()),
         }
     }
 
@@ -54,21 +54,36 @@ impl Home {
         if !autostart::supported(platform) {
             return Err(tr!("Not available on Windows yet").to_owned());
         }
-        let path = login_entry().ok_or_else(|| "No home folder".to_owned())?;
+        let path = self
+            .login_entry
+            .as_deref()
+            .ok_or_else(|| tr!("No home folder").to_owned())?;
         let executable = std::env::current_exe().map_err(|error| error.to_string())?;
-        autostart::set(&path, platform, &executable, on).map_err(|error| error.to_string())?;
+        autostart::set(path, platform, &executable, on).map_err(|error| error.to_string())?;
         self.change(|prefs| prefs.start_at_login = on);
         Ok(())
     }
 }
 
 impl GeneralSource for Home {
-    fn general(&self) -> Option<GeneralView> {
+    fn installed_desktop(&self) -> bool {
+        orbist_trace::skip!("Only the installed desktop may request removal");
+        self.installed_desktop
+    }
+
+    fn dictation_folder(&self) -> Option<PathBuf> {
+        orbist_trace::skip!("Resolve the vault within the active desktop data directory");
+        Some(self.folder.join("dictation"))
+    }
+    fn general(&self) -> GeneralView {
         orbist_trace::skip!("Pure read of saved choices and the login entry");
         let platform = autostart::current();
-        let registered = login_entry().is_some_and(|path| autostart::registered(&path));
+        let registered = self
+            .login_entry
+            .as_deref()
+            .is_some_and(autostart::registered);
         let prefs = self.prefs.borrow();
-        Some(GeneralView {
+        GeneralView {
             start_at_login: GeneralToggle {
                 on: registered,
                 unsupported: (!autostart::supported(platform))
@@ -88,7 +103,7 @@ impl GeneralSource for Home {
             },
             keep_files: prefs.keep_files,
             keep_days: prefs.keep_days,
-        })
+        }
     }
 
     fn set_general(&self, choice: GeneralChoice) -> Result<(), String> {

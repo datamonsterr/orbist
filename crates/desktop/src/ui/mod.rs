@@ -812,15 +812,7 @@ impl Shell {
     #[must_use]
     pub fn notify_enabled(&self) -> bool {
         orbist_trace::skip!("Read-only check of the user's notification preference");
-        if let Some(view) = self.sources().general() {
-            return view.notify.on;
-        }
-        self.workspace
-            .general_settings()
-            .iter()
-            .flat_map(|section| &section.rows)
-            .find(|row| row.label == "Notify me when my first mate needs me")
-            .is_none_or(|row| matches!(row.control, crate::settings::Control::Switch(true)))
+        self.sources().general().notify.on
     }
 
     #[must_use]
@@ -1882,6 +1874,11 @@ impl Shell {
                 if self.pages.destructive
                     == Some(crate::pages::DestructivePrompt::Removal(*uninstall))
                 {
+                    if !self.sources().installed_desktop() {
+                        self.pages.destructive = None;
+                        cx.notify();
+                        return true;
+                    }
                     match settings_page::remove_after_exit(*uninstall) {
                         Ok(()) => cx.quit(),
                         Err(error) => self.set_notice(Some(error.to_string()), cx),

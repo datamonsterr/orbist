@@ -3,7 +3,6 @@ use std::rc::Rc;
 
 use crate::card::Card;
 use crate::cases::crew_card;
-use crate::settings::SettingsSection;
 use crate::sources::SettingsSources;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -352,7 +351,6 @@ pub trait Workspace {
     fn quotas(&self) -> &[Quota];
     fn computer(&self) -> &str;
     fn needs_first_run(&self) -> bool;
-    fn general_settings(&self) -> &[SettingsSection];
     fn sources(&self) -> &dyn SettingsSources;
 
     fn resume(&self) -> Option<Resume> {

@@ -137,6 +137,14 @@ pub fn act(
             | Intent::OpenSignInUrl(_)
             | Intent::CopySignIn(_)
             | Intent::System1(_)
+            | Intent::General(_)
+            | Intent::PromptPurge
+            | Intent::PromptReset
+            | Intent::PromptRemoval(_)
+            | Intent::ConfirmPurge
+            | Intent::ConfirmReset
+            | Intent::ConfirmRemoval(_)
+            | Intent::CancelDestructive
             | Intent::Update(_)
             | Intent::Fleet(_)
             | Intent::SavingsSource(_)

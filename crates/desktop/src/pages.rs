@@ -342,7 +342,8 @@ impl PageState {
         );
         matches!(
             self.tab,
-            SettingsTab::Intelligence
+            SettingsTab::General
+                | SettingsTab::Intelligence
                 | SettingsTab::Models
                 | SettingsTab::Usage
                 | SettingsTab::ProjectPage(_)

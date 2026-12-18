@@ -101,7 +101,7 @@ pub(super) fn answer(
     r.hold.clear();
     r.save(home)?;
     if r.step == Step::Cancelled {
-        let _ = work::mark_delivered(home, &r.task, crate::copies::now_ms());
+        work::mark_delivered(home, &r.task, crate::copies::now_ms())?;
     }
     Ok(())
 }
@@ -348,7 +348,7 @@ fn settle(home: &mut Coordinator, mut r: Release, result: ResultOfStep) -> anyho
     }
     r.save(home)?;
     if r.step == Step::Complete {
-        let _ = work::mark_delivered(home, &r.task, crate::copies::now_ms());
+        work::mark_delivered(home, &r.task, crate::copies::now_ms())?;
     }
     Ok(())
 }

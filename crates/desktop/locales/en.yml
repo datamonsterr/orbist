@@ -181,7 +181,7 @@ _version: 1
 "Model ID": "Model ID"
 "Model slot": "Model slot"
 "Not available on Windows yet": "Not available on Windows yet"
-"Off removes them once the task is closed": "Off removes them once the task is closed"
+"Off removes eligible copies at the next sweep after closure": "Off removes eligible copies at the next sweep after closure"
 "Only clean copies whose changes are saved elsewhere are removed": "Only clean copies whose changes are saved elsewhere are removed"
 "No usage in this period": "No usage in this period"
 "Only device sign-in is available over this connection.": "Only device sign-in is available over this connection."
@@ -1802,3 +1802,4 @@ _version: 1
 "Automatic upgrades": "Automatic upgrades"
 "Pin service version": "Pin service version"
 "Confirm breaking upgrade": "Confirm breaking upgrade"
+"No home folder": "No home folder"

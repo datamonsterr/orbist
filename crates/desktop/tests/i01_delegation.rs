@@ -9,7 +9,6 @@ use orbist_desktop::card::{Card, Chip, fact, primary};
 use orbist_desktop::fixture::FixtureWorkspace;
 use orbist_desktop::flows::Capture;
 use orbist_desktop::model::{FirstMate, Quota, Workspace};
-use orbist_desktop::settings::SettingsSection;
 
 struct LegacyProbe {
     inner: FixtureWorkspace,
@@ -28,9 +27,6 @@ impl Workspace for LegacyProbe {
     }
     fn needs_first_run(&self) -> bool {
         true
-    }
-    fn general_settings(&self) -> &[SettingsSection] {
-        self.inner.general_settings()
     }
     fn sources(&self) -> &dyn orbist_desktop::sources::SettingsSources {
         self.inner.sources()

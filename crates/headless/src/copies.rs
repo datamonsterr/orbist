@@ -36,6 +36,26 @@ pub(crate) fn set_retention(
     };
     std::fs::write(&file, json!({ "days": days }).to_string())
         .map_err(|error| error.to_string())?;
+    sweep(home, data, days)
+}
+
+pub(crate) fn sweep_saved(home: &Coordinator, data: &Path) {
+    orbist_trace::skip!("Each sweep records its cutoff and per-copy outcomes");
+    let Ok(bytes) = std::fs::read(data.join(FILE)) else {
+        return;
+    };
+    let Ok(setting) = serde_json::from_slice::<Value>(&bytes) else {
+        return;
+    };
+    if let Some(days) = setting["days"].as_u64().and_then(|n| u32::try_from(n).ok())
+        && let Err(error) = sweep(home, data, days)
+    {
+        eprintln!("Cannot apply working-file retention: {error}");
+    }
+}
+
+fn sweep(home: &Coordinator, data: &Path, days: u32) -> Result<Value, String> {
+    orbist_trace::skip!("The engine records each copy outcome");
     let cutoff = now_ms().saturating_sub(u64::from(days) * DAY_MS);
     let swept = work::sweep_copies(home, &data.join("copies"), cutoff)
         .map_err(|error| error.to_string())?;

@@ -983,14 +983,7 @@ impl LiveWorkspace {
         if let Some(mate) = seen {
             order_cards(&mut cards, &self.projected_cards, mate, view);
         }
-        let branch = project.and_then(|project| {
-            let repo = project
-                .selected_repository
-                .and_then(|index| project.repositories.get(index))
-                .or_else(|| project.repositories.first())?;
-            let working = orbist_engine::work::repository_info(repo).working_branch;
-            (!working.is_empty()).then_some(working)
-        });
+        let branch = project.and_then(working_branch);
         let recalled = seen.map_or_else(Vec::new, |mate| mate.recalled.clone());
         self.add_notices(&id);
         self.cards.insert(id.clone(), cards);
@@ -1012,6 +1005,16 @@ impl LiveWorkspace {
             recalled,
         });
     }
+}
+
+fn working_branch(project: &desktop::Project) -> Option<String> {
+    orbist_trace::skip!("Reads the selected repository branch for display");
+    let repo = project
+        .selected_repository
+        .and_then(|index| project.repositories.get(index))
+        .or_else(|| project.repositories.first())?;
+    let working = orbist_engine::work::repository_info(repo).working_branch;
+    (!working.is_empty()).then_some(working)
 }
 
 impl Workspace for LiveWorkspace {

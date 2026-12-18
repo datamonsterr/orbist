@@ -107,13 +107,7 @@ pub(crate) fn read_with(
         forge_sign_ins: Vec::new(),
         forge: None,
         workspace: work::active_workspace(home)?,
-        workspaces: work::workspaces(home)?
-            .into_iter()
-            .map(|ws| WorkspaceView {
-                id: ws.id,
-                name: ws.name,
-            })
-            .collect(),
+        workspaces: workspace_views(home)?,
         knowledge: knowledge_nodes(home)?,
         collections: work::collections(home)?
             .into_iter()
@@ -173,6 +167,17 @@ pub(crate) fn read_with(
         }
     });
     Ok(view)
+}
+
+fn workspace_views(home: &Coordinator) -> Result<Vec<WorkspaceView>, ReplicaError> {
+    orbist_trace::skip!("Read-only workspace projection during service refresh");
+    Ok(work::workspaces(home)?
+        .into_iter()
+        .map(|ws| WorkspaceView {
+            id: ws.id,
+            name: ws.name,
+        })
+        .collect())
 }
 
 fn decision_views(home: &Coordinator) -> Result<Vec<DecisionView>, ReplicaError> {

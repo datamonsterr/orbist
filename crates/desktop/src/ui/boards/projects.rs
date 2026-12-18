@@ -742,6 +742,28 @@ fn rigor(index: usize, settings: &ProjectSettings, cx: &mut Context<Shell>) -> A
     divided([setting("shield", tr!("Rigor"), spoken, rigor)]).into_any_element()
 }
 
+fn priority_control(
+    index: usize,
+    settings: &ProjectSettings,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
+    orbist_trace::skip!("Renders the project priority selector");
+    let priorities = ["Low", "Normal", "High"];
+    let selected_priority = priorities
+        .iter()
+        .position(|name| *name == settings.priority)
+        .unwrap_or(1);
+    segmented(
+        tr!("Priority"),
+        choices(priorities, |chosen| {
+            let value = priorities.get(chosen).copied().unwrap_or("Normal");
+            Intent::Project(index, ProjectChange::Priority(value.to_owned()))
+        }),
+        selected_priority,
+        cx,
+    )
+}
+
 fn crew(
     shell: &Shell,
     index: usize,
@@ -753,20 +775,6 @@ fn crew(
         tr!("Autonomy"),
         choices(AUTONOMY, |value| Intent::Autonomy(index, value)),
         settings.autonomy,
-        cx,
-    );
-    let priorities = ["Low", "Normal", "High"];
-    let selected_priority = priorities
-        .iter()
-        .position(|name| *name == settings.priority)
-        .unwrap_or(1);
-    let priority_control = segmented(
-        tr!("Priority"),
-        choices(priorities, |chosen| {
-            let value = priorities.get(chosen).copied().unwrap_or("Normal");
-            Intent::Project(index, ProjectChange::Priority(value.to_owned()))
-        }),
-        selected_priority,
         cx,
     );
     let ask_before_tools = segmented(
@@ -855,7 +863,7 @@ fn crew(
             "usage",
             tr!("Priority"),
             &settings.priority,
-            vec![priority_control],
+            vec![priority_control(index, settings, cx)],
         ),
     ])
     .into_any_element()

@@ -432,6 +432,21 @@ mod tests {
 
     #[tokio::test]
     async fn transient_notes_do_not_emit_firstmate_reply_and_coalesced_landed_emit_all() {
+        let crew = |task: &str, title: &str, status, note: &str| CrewView {
+            review: None,
+            task: task.to_owned(),
+            title: title.to_owned(),
+            status,
+            note: note.to_owned(),
+            knowledge_used: 0,
+            trace: None,
+            dependencies: Vec::new(),
+            ready: false,
+            tags: Vec::new(),
+            backlogged: false,
+            steps: Vec::new(),
+            copy_path: None,
+        };
         let mut view = empty_view();
         view.mates.push(MateView {
             id: "global".to_owned(),
@@ -445,51 +460,9 @@ mod tests {
             private_instructions: String::new(),
             spec_path: String::new(),
             crew: vec![
-                CrewView {
-                    review: None,
-                    task: "t-work".to_owned(),
-                    title: "work".to_owned(),
-                    status: CrewStatus::Working,
-                    note: "running tool...".to_owned(),
-                    knowledge_used: 0,
-                    trace: None,
-                    dependencies: Vec::new(),
-                    ready: false,
-                    tags: Vec::new(),
-                    backlogged: false,
-                    steps: Vec::new(),
-                    copy_path: None,
-                },
-                CrewView {
-                    review: None,
-                    task: "t-ask".to_owned(),
-                    title: "ask".to_owned(),
-                    status: CrewStatus::Asking,
-                    note: "Approve?".to_owned(),
-                    knowledge_used: 0,
-                    trace: None,
-                    dependencies: Vec::new(),
-                    ready: false,
-                    tags: Vec::new(),
-                    backlogged: false,
-                    steps: Vec::new(),
-                    copy_path: None,
-                },
-                CrewView {
-                    review: None,
-                    task: "t-fail".to_owned(),
-                    title: "fail".to_owned(),
-                    status: CrewStatus::Failed,
-                    note: "crashed".to_owned(),
-                    knowledge_used: 0,
-                    trace: None,
-                    dependencies: Vec::new(),
-                    ready: false,
-                    tags: Vec::new(),
-                    backlogged: false,
-                    steps: Vec::new(),
-                    copy_path: None,
-                },
+                crew("t-work", "work", CrewStatus::Working, "running tool..."),
+                crew("t-ask", "ask", CrewStatus::Asking, "Approve?"),
+                crew("t-fail", "fail", CrewStatus::Failed, "crashed"),
             ],
         });
         assert!(
@@ -498,36 +471,18 @@ mod tests {
         );
         assert_eq!(changed_replies(&view, &HashMap::new()), Vec::new());
 
-        view.mates[0].crew.push(CrewView {
-            review: None,
-            task: "t-done-1".to_owned(),
-            title: "done 1".to_owned(),
-            status: CrewStatus::Landed,
-            note: "First landed".to_owned(),
-            knowledge_used: 0,
-            trace: None,
-            dependencies: Vec::new(),
-            ready: false,
-            tags: Vec::new(),
-            backlogged: false,
-            steps: Vec::new(),
-            copy_path: None,
-        });
-        view.mates[0].crew.push(CrewView {
-            review: None,
-            task: "t-done-2".to_owned(),
-            title: "done 2".to_owned(),
-            status: CrewStatus::Landed,
-            note: "Second landed".to_owned(),
-            knowledge_used: 0,
-            trace: None,
-            dependencies: Vec::new(),
-            ready: false,
-            tags: Vec::new(),
-            backlogged: false,
-            steps: Vec::new(),
-            copy_path: None,
-        });
+        view.mates[0].crew.push(crew(
+            "t-done-1",
+            "done 1",
+            CrewStatus::Landed,
+            "First landed",
+        ));
+        view.mates[0].crew.push(crew(
+            "t-done-2",
+            "done 2",
+            CrewStatus::Landed,
+            "Second landed",
+        ));
         assert_eq!(
             changed_replies(&view, &HashMap::new()),
             vec![

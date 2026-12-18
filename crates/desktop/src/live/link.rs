@@ -1114,7 +1114,7 @@ impl Worker {
             orbist_trace::event!("desktop.service_exit_timeout");
             let text =
                 tr!("The Orbist service did not finish stopping. Quit Orbist and open it again.");
-            eprintln!("{text}");
+            orbist_trace::err!("{text}");
             let mut mirror = held(&self.mirror);
             mirror.refused = Some(text.to_owned());
             mirror.version += 1;
@@ -1185,7 +1185,7 @@ impl Worker {
             )
         };
         orbist_trace::event!("desktop.trace_unavailable", "owned": owned);
-        eprintln!("{text}");
+        orbist_trace::err!("{text}");
         let mut mirror = held(&self.mirror);
         mirror.trace_notice = Some((text.to_owned(), owned));
         mirror.version += 1;

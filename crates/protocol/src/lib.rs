@@ -32,9 +32,9 @@ pub use message::{
 pub use order::{PROJECT_GRANTS, TaskOrder};
 pub use pairing::{HomePin, PairingOffer};
 pub use phone::{
-    PhoneMove, PhoneProject, PhoneRefusal, PhoneReply, PhoneRequest, PhoneSystem, PhoneTask,
-    PhoneView, Photo, PushEnvironment, PushKind, PushPayload, PushRegistration, PushService,
-    RelayPost, WithdrawnCard,
+    PhoneDiagnostic, PhoneMove, PhoneProject, PhoneRefusal, PhoneReply, PhoneRequest, PhoneSystem,
+    PhoneTask, PhoneView, Photo, PushEnvironment, PushKind, PushPayload, PushRegistration,
+    PushService, RelayPost, WithdrawnCard,
 };
 pub use steering::{QUOTA_READER, STEERING, Steering};
 pub use version::{

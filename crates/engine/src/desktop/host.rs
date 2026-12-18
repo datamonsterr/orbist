@@ -1385,6 +1385,7 @@ pub fn publish_report(home: &mut Coordinator, task: &str, body: &str) -> Result<
     let observed = Observed {
         message: scrubbed(body),
         tokens: 0,
+        duration_ms: 0,
         calls: Vec::new(),
     };
     record_turn(home, task, &observed)?;
@@ -1486,16 +1487,19 @@ pub fn settle_run(
         let charge = format!("{task}/{}", run.started);
         execution::spend(&mut Journal(home), &run.account, &charge, turn.tokens)?;
     }
+    let ended = now();
+    let duration_ms = ended.saturating_sub(run.started).saturating_mul(1000);
     let reply = scrubbed(&turn.reply);
     let observed = Observed {
         message: reply.clone(),
         tokens: turn.tokens,
+        duration_ms,
         calls: Vec::new(),
     };
     let done = Run {
         state: RunState::Done,
         detail: reply,
-        ended: now(),
+        ended,
         ..run
     };
     let mut changes = vec![

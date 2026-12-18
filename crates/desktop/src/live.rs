@@ -28,6 +28,7 @@ use crate::settings::SettingsSection;
 use crate::sources::SettingsSources;
 
 mod cards;
+mod diagnostics;
 mod link;
 mod outbox;
 mod prefs;
@@ -144,6 +145,7 @@ pub struct Home {
     requests: RefCell<u64>,
     process_checks: RefCell<HashMap<String, String>>,
     vault_status: RefCell<Option<(&'static str, bool)>>,
+    diagnostics: RefCell<diagnostics::State>,
 }
 
 impl Home {
@@ -178,7 +180,7 @@ impl Home {
         fs::create_dir_all(folder)
             .with_context(|| format!("cannot create {}", folder.display()))?;
         let desktop = Store::open(&folder.join("desktop.redb"))?;
-        let prefs = desktop
+        let prefs: Prefs = desktop
             .records(Scope::Engine)?
             .into_iter()
             .find(|record| record.key == PREFS)
@@ -188,6 +190,7 @@ impl Home {
             .unwrap_or_default();
         let link = Link::new(start, folder.join("outbox.json"))?;
         let coordinator = restore(&link)?;
+        let diagnostics = diagnostics::State::new(prefs.reporting, folder);
         Ok(Rc::new(Self {
             link,
             folder: folder.to_owned(),
@@ -200,11 +203,131 @@ impl Home {
             requests: RefCell::new(0),
             process_checks: RefCell::default(),
             vault_status: RefCell::default(),
+            diagnostics: RefCell::new(diagnostics),
         }))
     }
 
     pub fn set_system1_scope(&self, scope: orbist_system1::Scope) {
         self.link.set_system1_scope(scope);
+    }
+
+    pub fn set_diagnostic_sink(
+        &self,
+        sink: Box<dyn orbist_engine::execution::disclosure::Outbound>,
+    ) {
+        orbist_trace::skip!("Configures the diagnostic outbound sink on Home");
+        self.diagnostics.borrow_mut().set_sink(sink);
+    }
+
+    pub fn register_diagnostic_secret(&self, secret: secrecy::SecretString) {
+        orbist_trace::skip!("Registers a secret canary with Home's diagnostic scrubber");
+        self.diagnostics.borrow_mut().register_secret(secret);
+    }
+
+    pub fn send_usage_report(&self, account: &str, provider: &str, tokens: u64, time: u64) -> bool {
+        orbist_trace::skip!("Delegates to diagnostics::State::send_usage which traces delivery");
+        self.diagnostics
+            .borrow_mut()
+            .send_usage(account, provider, tokens, time)
+    }
+
+    fn persist_reporting(&self, active: bool) {
+        orbist_trace::skip!("UsageLog records the destination-specific consent change");
+        let directory = self.link.mirror().local_data.clone();
+        let directory = directory.as_deref().unwrap_or(&self.folder);
+        if let Err(error) =
+            orbist_engine::execution::disclosure::UsageLog::set_reporting(directory, active)
+        {
+            eprintln!("Cannot save phone diagnostic consent: {error}");
+        }
+        self.change(|prefs| prefs.reporting = active);
+    }
+
+    pub(super) fn request_reporting(&self, on: bool) {
+        orbist_trace::skip!(
+            "Delegates to diagnostics::State::request_reporting which traces preview/disable"
+        );
+        let spends = desktop::spends(&self.coordinator()).unwrap_or_default();
+        let (account, tokens) = spends.last().map_or_else(
+            || ("local".to_owned(), 0),
+            |spend| (spend.account.clone(), spend.cost),
+        );
+        let time = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_secs());
+        let active = self
+            .diagnostics
+            .borrow_mut()
+            .request_reporting(on, &account, "orbist", tokens, time);
+        self.persist_reporting(active);
+    }
+
+    pub(super) fn approve_diagnostic_reporting(&self) {
+        orbist_trace::skip!("Delegates to diagnostics::State::approve which traces approval");
+        let active = self.diagnostics.borrow_mut().approve();
+        self.persist_reporting(active);
+    }
+
+    pub(super) fn decline_diagnostic_reporting(&self) {
+        orbist_trace::skip!("Delegates to diagnostics::State::decline which traces refusal");
+        let active = self.diagnostics.borrow_mut().decline();
+        self.persist_reporting(active);
+    }
+
+    pub(super) fn start_freeze_recording(&self) {
+        match self.link.request(LocalRequest::StartFreeze {
+            threshold_ms: 250,
+            limit: 64,
+        }) {
+            Ok(orbist_protocol::LocalReply::Done) => {
+                let mut state = self.diagnostics.borrow_mut();
+                state.freeze_running = true;
+                "Recording stalls".clone_into(&mut state.freeze_status);
+                orbist_trace::event!("desktop.freeze_started");
+            }
+            Ok(orbist_protocol::LocalReply::Refused { reason }) | Err(reason) => {
+                let mut state = self.diagnostics.borrow_mut();
+                state.freeze_running = false;
+                state.freeze_status = reason;
+                orbist_trace::event!("desktop.freeze_refused");
+            }
+            Ok(_) => {}
+        }
+    }
+
+    pub(super) fn stop_freeze_recording(&self) {
+        match self.link.request(LocalRequest::StopFreeze) {
+            Ok(orbist_protocol::LocalReply::FreezeStopped { stalls, dropped }) => {
+                let mut state = self.diagnostics.borrow_mut();
+                state.freeze_running = false;
+                state.freeze_status = format!("{} stalls, {} dropped", stalls.len(), dropped);
+                orbist_trace::event!("desktop.freeze_stopped", "stalls": stalls.len(), "dropped": dropped);
+            }
+            Ok(orbist_protocol::LocalReply::Refused { reason }) | Err(reason) => {
+                let mut state = self.diagnostics.borrow_mut();
+                state.freeze_running = false;
+                state.freeze_status = reason;
+                orbist_trace::event!("desktop.freeze_refused");
+            }
+            Ok(_) => {}
+        }
+    }
+
+    pub(super) fn export_diagnostic_corpus(&self) {
+        let path = self.folder.join("corpus.json");
+        match self.link.request(LocalRequest::ExportCorpus {
+            path: path.to_string_lossy().into_owned(),
+        }) {
+            Ok(orbist_protocol::LocalReply::CorpusExported { events, .. }) => {
+                self.diagnostics.borrow_mut().corpus_status = format!("Exported {events} events");
+                orbist_trace::event!("desktop.corpus_exported", "events": events);
+            }
+            Ok(orbist_protocol::LocalReply::Refused { reason }) | Err(reason) => {
+                self.diagnostics.borrow_mut().corpus_status = reason;
+                orbist_trace::event!("desktop.corpus_export_refused");
+            }
+            Ok(_) => {}
+        }
     }
 
     pub fn settle(&self) {

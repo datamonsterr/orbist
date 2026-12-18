@@ -541,20 +541,27 @@ fn a_trace_lists_the_turns_the_engine_observed() {
     .0;
     first.seed(move |engine| {
         spend(&mut desktop::Journal(engine), "work account", &task, 400).expect("a charge");
-        for (message, tokens) in [("reading the notes", 100), ("writing the index", 300)] {
+        for (message, tokens, duration_ms, call_tokens, call_ms) in [
+            ("reading the notes", 100, 1_500, 60, 400),
+            ("writing the index", 300, 2_500, 220, 900),
+        ] {
             let turn = desktop::Turn {
                 message: message.into(),
                 tokens,
+                duration_ms,
                 calls: vec![desktop::Call {
                     tool: "read".into(),
                     arguments: "notes.md".into(),
                     failed: tokens == 300,
+                    duration_ms: call_ms,
+                    tokens: call_tokens,
                 }],
             };
             desktop::record_turn(engine, &task, &turn).expect("a turn");
         }
     });
     let trace = first.traces().remove(0);
+    assert_eq!(trace.duration, "4s");
     let turns: Vec<_> = trace
         .turns
         .iter()
@@ -569,8 +576,13 @@ fn a_trace_lists_the_turns_the_engine_observed() {
     );
     let call = &trace.turns[1].calls[0];
     assert_eq!(
-        (call.tool.as_str(), call.args.as_str(), call.failed),
-        ("read", "notes.md", true)
+        (
+            call.tool.as_str(),
+            call.args.as_str(),
+            call.cost.as_str(),
+            call.failed
+        ),
+        ("read", "notes.md", "220 tok · 900ms", true)
     );
 }
 
@@ -1833,4 +1845,159 @@ fn recorded_ask_survives_restart(cx: &mut TestAppContext) {
         asks(&home(folder.path()), NavigationTarget::Global),
         ["check the notes"]
     );
+}
+
+#[gpui::test]
+fn live_observe_shows_duration_calls_freeze_and_corpus(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let first = home(folder.path());
+    let notes = project(folder.path(), &first, "notes");
+    assert!(LiveWorkspace::new(Rc::clone(&first)).ask(&notes, "index the field notes"));
+    first.settle();
+    let task = work::tasks(
+        &first.coordinator(),
+        NavigationTarget::Project(ProjectId(1)),
+    )
+    .expect("readable tasks")
+    .remove(0)
+    .id
+    .0;
+    first.seed(move |engine| {
+        spend(&mut desktop::Journal(engine), "work account", &task, 400).expect("a charge");
+        desktop::record_turn(
+            engine,
+            &task,
+            &desktop::Turn {
+                message: "Read and index notes".into(),
+                tokens: 400,
+                duration_ms: 4_000,
+                calls: vec![
+                    desktop::Call {
+                        tool: "read".into(),
+                        arguments: "notes.md".into(),
+                        failed: false,
+                        duration_ms: 400,
+                        tokens: 60,
+                    },
+                    desktop::Call {
+                        tool: "edit".into(),
+                        arguments: "index.md".into(),
+                        failed: false,
+                        duration_ms: 900,
+                        tokens: 220,
+                    },
+                ],
+            },
+        )
+        .expect("a turn");
+    });
+
+    let (shell, cx) = window(cx, &first);
+    press(cx, "enter");
+    common::show_settings(&shell, cx, SettingsTab::Observe);
+    assert_seen(
+        cx,
+        &[
+            "Duration: 4s",
+            "read notes.md",
+            "60 tok · 400ms",
+            "edit index.md",
+            "220 tok · 900ms",
+            "Start freeze recording",
+            "Export corpus",
+        ],
+    );
+    click(cx, "Start freeze recording");
+    assert_seen(cx, &["Stop freeze recording"]);
+    click(cx, "Stop freeze recording");
+    assert_seen(cx, &["Start freeze recording"]);
+    assert!(first.freeze_status().contains("stalls"));
+    click(cx, "Export corpus");
+    assert_seen(cx, &["Export corpus: Exported 1 events"]);
+    assert!(folder.path().join("home").join("corpus.json").is_file());
+}
+
+#[gpui::test]
+fn live_sharing_previews_declines_approves_and_sends_to_recording_sink(cx: &mut TestAppContext) {
+    use orbist_engine::execution::{
+        Scrubbed,
+        disclosure::{Channel, Outbound},
+    };
+    use std::sync::{Arc, Mutex};
+
+    struct RecordingSink(Arc<Mutex<Vec<(Channel, String, String)>>>);
+    impl Outbound for RecordingSink {
+        fn send(&mut self, channel: Channel, destination: &str, body: Scrubbed) {
+            self.0.lock().expect("sink lock").push((
+                channel,
+                destination.to_owned(),
+                body.value().to_string(),
+            ));
+        }
+    }
+
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let first = home(folder.path());
+    let consent = folder.path().join("home/usage-consent");
+    let recorded = Arc::new(Mutex::new(Vec::new()));
+    first.set_diagnostic_sink(Box::new(RecordingSink(Arc::clone(&recorded))));
+    first.register_diagnostic_secret(SecretString::from("sk-canary-live-secret-999"));
+    first.seed(|engine| {
+        spend(
+            &mut desktop::Journal(engine),
+            "acct-sk-canary-live-secret-999",
+            "t1",
+            420,
+        )
+        .expect("a charge");
+    });
+
+    assert!(!first.send_usage_report("acct", "orbist", 10, 1));
+    assert_eq!(recorded.lock().expect("sink lock").len(), 0);
+
+    let (shell, cx) = window(cx, &first);
+    press(cx, "enter");
+    common::show_settings(&shell, cx, SettingsTab::Limits);
+
+    click(cx, "Usage reporting, off");
+    assert_seen(
+        cx,
+        &[
+            "Destination: This computer · diagnostics.jsonl",
+            "Never included: your work, paths or keys",
+            "Audit: off · no destination",
+            "Feedback: off · requires preview",
+            "Share",
+            "Not now",
+        ],
+    );
+    assert_eq!(recorded.lock().expect("sink lock").len(), 0);
+
+    click(cx, "Not now");
+    assert!(!consent.exists());
+    assert_seen(cx, &["Usage reporting, off"]);
+    assert_eq!(recorded.lock().expect("sink lock").len(), 0);
+
+    click(cx, "Usage reporting, off");
+    click(cx, "Share");
+    assert_eq!(
+        fs::read_to_string(&consent).expect("consent"),
+        "This computer · diagnostics.jsonl"
+    );
+    assert_seen(cx, &["Usage reporting, on"]);
+    {
+        let sent = recorded.lock().expect("sink lock");
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].0, Channel::Usage);
+        assert_eq!(sent[0].1, "This computer · diagnostics.jsonl");
+        assert!(!sent[0].2.contains("sk-canary-live-secret-999"));
+        assert!(sent[0].2.contains("\"provider\":\"orbist\""));
+        assert!(sent[0].2.contains("[masked]"));
+    }
+
+    click(cx, "Usage reporting, on");
+    assert!(!consent.exists());
+    assert_seen(cx, &["Usage reporting, off"]);
+    assert!(!first.send_usage_report("acct", "orbist", 99, 2));
+    assert_eq!(recorded.lock().expect("sink lock").len(), 1);
 }

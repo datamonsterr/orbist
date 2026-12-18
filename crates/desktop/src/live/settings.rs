@@ -304,6 +304,7 @@ impl Home {
     }
 
     fn turns(&self, task: &str) -> Vec<Turn> {
+        orbist_trace::skip!("Read-only conversion of observed turns for the Observe view");
         let observed = report(
             desktop::turns(&self.coordinator(), task),
             "read the observed turns",
@@ -321,7 +322,7 @@ impl Home {
                     .map(|call| Call {
                         tool: call.tool,
                         args: call.arguments,
-                        cost: String::new(),
+                        cost: super::diagnostics::format_call_cost(call.tokens, call.duration_ms),
                         failed: call.failed,
                     })
                     .collect(),
@@ -1375,7 +1376,25 @@ impl ModelSource for Home {
     }
 
     fn set_reporting(&self, on: bool) {
-        self.change(|prefs| prefs.reporting = on);
+        orbist_trace::skip!(
+            "Delegates to Home::request_reporting which traces preview and disable"
+        );
+        self.request_reporting(on);
+    }
+
+    fn sharing_preview(&self) -> Option<crate::sources::SharingPreview> {
+        orbist_trace::skip!("Pure read of the current diagnostic sharing preview");
+        self.diagnostics.borrow().preview()
+    }
+
+    fn approve_reporting(&self) {
+        orbist_trace::skip!("Delegates to Home::approve_diagnostic_reporting");
+        self.approve_diagnostic_reporting();
+    }
+
+    fn decline_reporting(&self) {
+        orbist_trace::skip!("Delegates to Home::decline_diagnostic_reporting");
+        self.decline_diagnostic_reporting();
     }
 
     fn configure_media_provider(
@@ -2533,15 +2552,13 @@ impl AutomationSource for Home {
 
 impl ObserveSource for Home {
     fn build(&self) -> Build {
-        if cfg!(debug_assertions) {
-            Build::Development
-        } else {
-            Build::Normal
-        }
+        orbist_trace::skip!("Pure build channel classification");
+        crate::flows::current_build()
     }
 
     fn observe_preference(&self) -> bool {
-        false
+        orbist_trace::skip!("Pure read of saved Observe preference");
+        self.prefs.borrow().observe
     }
 
     fn traces(&self) -> Vec<Trace> {
@@ -2575,7 +2592,7 @@ impl ObserveSource for Home {
                                 .map(|model| model.name)
                         })
                         .unwrap_or_default(),
-                    duration: String::new(),
+                    duration: super::diagnostics::format_duration(trace.duration_ms),
                     input: trace.task.input,
                     output: trace.evidence.join("\n"),
                     turns,
@@ -2583,6 +2600,36 @@ impl ObserveSource for Home {
                 }
             })
             .collect()
+    }
+
+    fn freeze_running(&self) -> bool {
+        orbist_trace::skip!("Pure read of freeze recorder UI state");
+        self.diagnostics.borrow().freeze_running
+    }
+
+    fn freeze_status(&self) -> String {
+        orbist_trace::skip!("Pure read of freeze recorder status text");
+        self.diagnostics.borrow().freeze_status.clone()
+    }
+
+    fn start_freeze(&self) {
+        orbist_trace::skip!("Delegates to Home::start_freeze_recording");
+        self.start_freeze_recording();
+    }
+
+    fn stop_freeze(&self) {
+        orbist_trace::skip!("Delegates to Home::stop_freeze_recording");
+        self.stop_freeze_recording();
+    }
+
+    fn corpus_status(&self) -> String {
+        orbist_trace::skip!("Pure read of corpus export status text");
+        self.diagnostics.borrow().corpus_status.clone()
+    }
+
+    fn export_corpus(&self) {
+        orbist_trace::skip!("Delegates to Home::export_diagnostic_corpus");
+        self.export_diagnostic_corpus();
     }
 }
 

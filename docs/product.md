@@ -116,7 +116,7 @@ Spend one-time approval once and require a fresh decision for changed scope, inp
 A mismatched MCP command revision cannot create an Always allow grant.
 Reject disallowed actions before execution and redact credentials from logs, diagnostics, timelines, parity fixtures and cards.
 Inspect [vault injection](#n03), [sync exclusions](#n10) and [inventory commits](#n11) with a planted secret. Verify it reaches only the authorized subprocess.
-Recheck the approving device’s enrollment before sending queued diagnostics, including after restart. Verify diagnostics preview and sharing controls, disclosure for audit/usage/feedback destinations, and data sent to phone push and third-party providers against the baseline.
+Recheck the approving device’s enrollment before sending queued diagnostics, including after restart. Usage reporting records scrubbed desktop and enrolled phone reports in `diagnostics.jsonl` on this computer only after preview and approval. Hold queued reports when consent is off, the pairing grant no longer matches or the log is unavailable. Verify diagnostics preview and sharing controls, disclosure for audit/usage/feedback destinations, and data sent to phone push and third-party providers against the baseline.
 
 <a id="i07"></a>
 ### I07 · Devices, phones and recovery
@@ -155,7 +155,7 @@ When upgraded data cannot be opened or restored, hold local and remote starts un
 <a id="i09"></a>
 ### I09 · Diagnostic and evaluation tools
 
-Retain documented diagnostics, opt-in sharing, developer/alpha Observe, freeze recording, provenance capture, corpus export, replay and extraction/evaluation tools under their documented availability and release boundaries.
+Retain documented diagnostics, opt-in sharing, developer/alpha Observe, freeze recording, provenance capture, corpus export, replay and extraction/evaluation tools under their documented availability and release boundaries. An alpha build is a nightly/prerelease build (`-nightly` or `-alpha` package version) or a build compiled with the `alpha` feature; normal release builds exclude Observe and refuse developer diagnostic requests.
 Compare representative output from scrubbed fixtures and verify normal runs keep development-only controls hidden.
 Use developer tooling to verify behavior with reproducible inputs.
 

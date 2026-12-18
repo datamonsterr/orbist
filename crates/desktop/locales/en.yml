@@ -1561,3 +1561,8 @@ _version: 1
 "Never included": "Never included"
 "Share": "Share"
 "Not now": "Not now"
+"Color": "Color"
+"Project color": "Project color"
+"Project color {number}": "Project color {number}"
+"Center icon": "Center icon"
+"Center icon {name}": "Center icon {name}"

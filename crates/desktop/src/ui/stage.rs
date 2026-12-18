@@ -24,6 +24,7 @@ const GLOW_RADIUS: f32 = 110.0;
 
 #[derive(Clone)]
 struct Scene {
+    appearance: Option<[u8; 2]>,
     crew: Vec<Crewmate>,
     selected: Option<String>,
     shell: WeakEntity<Shell>,
@@ -425,14 +426,12 @@ fn scenery(scene: &Scene, elapsed: f32) -> Vec<AnyElement> {
             window,
         );
     });
-    let halo = layer(|origin, window| {
+    orbist_trace::skip!("Paint the selected mate on each animation frame");
+    let mark = scene.appearance.map(super::common::project_mark);
+    let tint = mark.map_or_else(theme::accent, |(_, color)| color);
+    let halo = layer(move |origin, window| {
         for band in 1..=GLOW_BANDS {
-            Brush::solid(
-                origin,
-                1.0,
-                theme::accent().opacity(0.14 / f32::from(GLOW_BANDS)),
-            )
-            .disc(
+            Brush::solid(origin, 1.0, tint.opacity(0.14 / f32::from(GLOW_BANDS))).disc(
                 (RING.center_x, RING.center_y),
                 GLOW_RADIUS * f32::from(band) / f32::from(GLOW_BANDS),
                 window,
@@ -444,9 +443,15 @@ fn scenery(scene: &Scene, elapsed: f32) -> Vec<AnyElement> {
         .left(px(290.0))
         .top(px(160.0))
         .size(px(180.0))
-        .child(layer(move |origin, window| {
-            tesseract(origin, 180.0, elapsed, window);
-        }))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(match mark {
+            Some((glyph, color)) => icon(glyph, 92.0, color),
+            None => layer(move |origin, window| {
+                tesseract(origin, 180.0, elapsed, window);
+            }),
+        })
         .into_any_element();
     let front = layer(move |origin, window| {
         let center = (RING.center_x, RING.center_y);
@@ -455,7 +460,7 @@ fn scenery(scene: &Scene, elapsed: f32) -> Vec<AnyElement> {
         if let Some((x, y)) = asking {
             Brush {
                 dashes: &[3.0, 5.0],
-                ..Brush::solid(origin, 1.2, theme::accent().opacity(0.8))
+                ..Brush::solid(origin, 1.2, tint.opacity(0.8))
             }
             .curve((x, y), (x, 515.0), (128.0, 500.0), (128.0, 562.0), window);
         }
@@ -778,6 +783,7 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     let waiting = shell.waiting_count();
     let pinned_notes = shell.workspace.pinned_notes(shell.session.active());
     let scene = Scene {
+        appearance: mate.and_then(|m| m.appearance),
         crew,
         selected,
         shell: cx.entity().downgrade(),

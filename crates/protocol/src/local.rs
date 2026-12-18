@@ -437,6 +437,7 @@ pub enum AccountAction {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "body", rename_all = "snake_case")]
 pub enum ProjectEdit {
+    Appearance([u8; 2]),
     Name(String),
     Tag(String),
     Rigor(usize),

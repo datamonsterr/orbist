@@ -21,6 +21,7 @@ use crate::sources::Visibility;
 use crate::theme;
 
 fn tabs(shell: &Shell, cx: &mut Context<Shell>) -> Vec<AnyElement> {
+    orbist_trace::skip!("Render tab appearance from the current project snapshot");
     let switch = Command::SwitchFirstMate;
     shell
         .workspace
@@ -29,10 +30,10 @@ fn tabs(shell: &Shell, cx: &mut Context<Shell>) -> Vec<AnyElement> {
         .map(|mate| {
             let id = mate.id.clone();
             let active = shell.session.active() == mate.id;
-            let glyph = if mate.folder.is_none() {
-                "pin"
-            } else {
-                "folder"
+            let (glyph, tint) = match mate.appearance {
+                Some(pair) => super::common::project_mark(pair),
+                None if active => ("pin", theme::accent()),
+                None => ("pin", theme::quiet()),
             };
             button(
                 gpui::SharedString::from(format!("tab-{}", mate.id)),
@@ -44,7 +45,9 @@ fn tabs(shell: &Shell, cx: &mut Context<Shell>) -> Vec<AnyElement> {
             .px(px(10.0))
             .text_size(size_of(12.5))
             .font_weight(FontWeight::MEDIUM)
-            .text_color(if active {
+            .text_color(if mate.appearance.is_some() {
+                tint
+            } else if active {
                 theme::text()
             } else {
                 theme::quiet()
@@ -54,15 +57,7 @@ fn tabs(shell: &Shell, cx: &mut Context<Shell>) -> Vec<AnyElement> {
             } else {
                 theme::clear()
             })
-            .child(icon(
-                glyph,
-                14.0,
-                if active {
-                    theme::accent()
-                } else {
-                    theme::quiet()
-                },
-            ))
+            .child(icon(glyph, 14.0, tint))
             .child(mate.name.clone())
             .on_click(cx.listener(move |shell, _, window, cx| shell.activate(&id, window, cx)))
             .into_any_element()
@@ -636,4 +631,38 @@ pub fn main_view(shell: &Shell, _: &mut Window, cx: &mut Context<Shell>) -> AnyE
         )
         .child(status_bar(shell, cx))
         .into_any_element()
+}
+
+#[cfg(test)]
+mod project_tests {
+    use super::*;
+    #[gpui::test]
+    fn project_tab_and_center_share_the_selected_mark(cx: &mut gpui::TestAppContext) {
+        use crate::{
+            fixture::FixtureWorkspace,
+            ui::{self, Motion},
+        };
+        cx.update(ui::init);
+        let (shell, cx) = cx.add_window_view(|window, cx| {
+            Shell::new(
+                std::rc::Rc::new(FixtureWorkspace::managed()),
+                Motion::Frozen(0.),
+                window,
+                cx,
+            )
+        });
+        cx.update(|window, cx| {
+            shell.update(cx, |shell, cx| {
+                for (id, glyph) in [("orbist", "folder"), ("fieldnotes", "bolt")] {
+                    shell.activate(id, window, cx);
+                    let mate = shell.workspace.first_mate(shell.session.active()).unwrap();
+                    let (icon, tint) = ui::common::project_mark(mate.appearance.unwrap());
+                    assert_eq!(icon, glyph);
+                    assert_ne!(tint, theme::quiet());
+                    assert_eq!(tabs(shell, cx).len(), shell.workspace.first_mates().len());
+                    drop(stage::view(shell, cx));
+                }
+            });
+        });
+    }
 }

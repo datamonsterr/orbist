@@ -85,6 +85,7 @@ pub enum Intent {
     SetCap(usize),
     RenameProject(usize),
     TagProject(usize),
+    Appearance(usize, [u8; 2]),
     Delivery(usize, usize),
     Autonomy(usize, usize),
     Preset(Workload),
@@ -491,6 +492,7 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         | Intent::Wash(..)
         | Intent::Volume(..) => return look(intent, sources),
         Intent::Project(project, change) => change_project(sources, state, *project, change),
+        Intent::Appearance(index, pair) => sources.set_project_appearance(*index, *pair),
         Intent::Delivery(project, delivery) => sources.set_delivery(*project, *delivery),
         Intent::Autonomy(project, autonomy) => sources.set_autonomy(*project, *autonomy),
         Intent::Limit(node, key, value) => {

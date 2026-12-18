@@ -157,6 +157,7 @@ impl Home {
             waiting: u8::try_from(waiting).unwrap_or(u8::MAX),
             working: 0,
             rigor: settings.rigor,
+            appearance: settings.appearance.unwrap_or_default(),
             cost_limit: settings.cost_limit,
             cap: settings.cap,
             grants: settings.grants.clone(),
@@ -368,6 +369,10 @@ impl ProjectSource for Home {
         report(self.register(folder, goal), "add the project");
     }
 
+    fn set_project_appearance(&self, index: usize, pair: [u8; 2]) {
+        orbist_trace::skip!("Project settings service records appearance edits");
+        self.edit_project(index, ProjectEdit::Appearance(pair));
+    }
     fn set_delivery(&self, project: usize, delivery: usize) {
         self.edit_project(project, ProjectEdit::Delivery(delivery));
     }

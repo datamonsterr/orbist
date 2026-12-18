@@ -3559,6 +3559,11 @@ fn remote_roles_cannot_refresh_quota_or_access_local_routing() {
             node: None,
             update: Some(serde_json::json!({})),
         },
+        LocalRequest::Tool {
+            agent: "global".into(),
+            name: "project".into(),
+            arguments: serde_json::json!({"action":"create"}),
+        },
         LocalRequest::SetRoutingMode {
             mode: "Active".into(),
         },

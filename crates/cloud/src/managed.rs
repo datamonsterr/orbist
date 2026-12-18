@@ -64,6 +64,10 @@ impl OrbistManaged {
         self.service.limits = limits;
         Ok(())
     }
+    pub fn into_store(self, workspace: Id) -> Result<crate::Store, Reason> {
+        orbist_trace::skip!("Transfer authenticated connection without logging its credentials");
+        crate::Store::hosted(self.link.ok_or(Reason::Unavailable)?, workspace)
+    }
     fn link(&self) -> Result<&Remote, Reason> {
         self.link.as_ref().ok_or(Reason::Unavailable)
     }

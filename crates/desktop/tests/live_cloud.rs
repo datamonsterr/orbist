@@ -261,6 +261,166 @@ fn keyboard_opens_the_setup_session_for_the_local_computer(cx: &mut gpui::TestAp
     assert_eq!(home.cloud().expect("view").sessions.len(), 1);
 }
 
+fn managed_server(base: &std::path::Path) -> anyhow::Result<tiny_http::Server> {
+    use std::{fs, os::unix::fs::PermissionsExt};
+    use tiny_http::Server;
+
+    let vault = base.join("managed");
+    fs::create_dir_all(&vault)?;
+    let server = Server::http("127.0.0.1:0").expect("mock managed");
+    let endpoint = format!("http://{}", server.server_addr());
+    let key = "ab".repeat(32);
+    for (name, value) in [
+        ("instance", "1"),
+        ("endpoint", &endpoint),
+        ("token", "session"),
+        ("store-key", &key),
+    ] {
+        let path = vault.join(name);
+        fs::write(&path, value)?;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(server)
+}
+
+#[test]
+fn hosted_move_survives_interruption_before_and_after_activation() -> anyhow::Result<()> {
+    use orbist_protocol::cloud::{ApprovedPlan, ApprovedPrune, Destination, Phase, ProviderKind};
+    use std::{
+        fs,
+        sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        },
+    };
+    let folder = tempfile::tempdir()?;
+    let base = folder.path().join("home/personal-cloud");
+    let server = managed_server(&base)?;
+    let managed = Destination {
+        kind: ProviderKind::OrbistManaged,
+        ..Destination::default()
+    };
+    let offline = base.join("strict-offline");
+    fs::write(&offline, b"")?;
+    let home = Served::new(folder.path(), Programs::none());
+    let view = home.cloud().expect("status");
+    let mut routes = view.routes.clone();
+    routes.primary = managed;
+    let Ok(LocalReply::CloudPlan(plan)) =
+        home.cloud_request(LocalRequest::PlanCloud(Change::new(&view, routes.clone())))
+    else {
+        anyhow::bail!("missing plan")
+    };
+    let apply = LocalRequest::ApplyCloud(Change::new(
+        &view,
+        ApprovedPlan {
+            id: plan.id,
+            routes,
+        },
+    ));
+    assert!(home.cloud_request(apply.clone()).is_err());
+    assert!(server.try_recv()?.is_none());
+    fs::remove_file(offline)?;
+    let paused = Arc::new(AtomicBool::new(true));
+    let _server = mock_store(server, paused.clone());
+    assert!(matches!(
+        home.cloud_request(apply),
+        Ok(LocalReply::Pending(_))
+    ));
+    home.seed(|_| ());
+    drop(home);
+    paused.store(false, Ordering::SeqCst);
+    let home = Served::new(folder.path(), Programs::none());
+    let view = home.cloud().expect("reopened");
+    assert_eq!(
+        view.migration.as_ref().expect("journal").phase,
+        Phase::Preflight
+    );
+    assert!(
+        home.cloud_request(LocalRequest::ResumeMove(Change::new(&view, plan.id)))
+            .is_ok()
+    );
+    for _ in 0..6 {
+        home.seed(|_| ());
+    }
+    assert_eq!(home.cloud().expect("active").routes.primary, managed);
+    drop(home);
+    let home = Served::new(folder.path(), Programs::none());
+    let view = home.cloud().expect("reopened");
+    assert_eq!(
+        view.migration.as_ref().expect("journal").phase,
+        Phase::Active
+    );
+    assert!(
+        home.cloud_request(LocalRequest::CleanupSource(Change::new(
+            &view,
+            ApprovedPrune {
+                id: plan.id,
+                source: managed
+            }
+        )))
+        .is_err()
+    );
+    assert!(
+        home.cloud_request(LocalRequest::RollbackMove(Change::new(&view, plan.id)))
+            .is_ok()
+    );
+    for _ in 0..6 {
+        home.seed(|_| ());
+    }
+    assert_eq!(
+        home.cloud().expect("returned").routes.primary,
+        Destination::default()
+    );
+    Ok(())
+}
+
+fn mock_store(
+    server: tiny_http::Server,
+    block: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> std::thread::JoinHandle<()> {
+    use std::{sync::atomic::Ordering, time::Duration};
+    use tiny_http::{Method, Response};
+
+    std::thread::spawn(move || {
+        let mut version = 0u64;
+        let mut bytes = vec![];
+        while let Ok(Some(mut req)) = server.recv_timeout(Duration::from_secs(10)) {
+            assert_eq!(req.url(), "/v1/workspaces/1/store");
+            assert!(req.headers().iter().any(|h|h.field.equiv("Authorization") && h.value.as_str()=="Bearer session"));
+            let (code, body) = if req.method() == &Method::Get {
+                if version == 0 {
+                    (204, vec![])
+                } else {
+                    (200, bytes.clone())
+                }
+            } else if block.load(Ordering::SeqCst) {
+                (409, vec![])
+            } else {
+                let old = req
+                    .headers()
+                    .iter()
+                    .find(|h| h.field.equiv("x-orbist-version"))
+                    .expect("CAS")
+                    .value
+                    .as_str()
+                    .parse::<u64>()
+                    .expect("version");
+                assert_eq!(version, old);
+                version += 1;
+                bytes = version.to_be_bytes().to_vec();
+                req.as_reader()
+                    .read_to_end(&mut bytes)
+                    .expect("sealed body");
+                assert!(!String::from_utf8_lossy(&bytes).contains("workspace"));
+                (204, vec![])
+            };
+            req.respond(Response::from_data(body).with_status_code(code))
+                .expect("response");
+        }
+    })
+}
+
 fn device_proof(path: &std::path::Path) -> orbist_cloud::PrivateKey {
     let bytes = std::fs::read(path.join("personal-cloud/device.key")).expect("device key");
     orbist_cloud::PrivateKey::from_vault(&bytes).expect("valid device key")
@@ -347,79 +507,82 @@ fn live_sync_policy_excludes_categories_and_persists_across_restart(cx: &mut gpu
     );
 }
 
-#[gpui::test]
-#[allow(clippy::too_many_lines)]
-fn live_conflict_resolution_holds_dependents_and_lands_chosen_side(cx: &mut gpui::TestAppContext) {
+fn seed_conflict(runtime: &mut orbist_headless::CloudRuntime) -> orbist_cloud::Pin {
     use orbist_cloud::{Category, Custody, Destination, Id, PrivateKey};
+    use orbist_engine::{execution::Scrubber, personal_cloud::Sync};
+    use serde_json::json;
+    orbist_trace::skip!("Seeds conflicting cloud copies");
+    let (sync, keys, _) = runtime.sync.as_mut().expect("sync");
+    let (provider, store) = &runtime.providers[0];
+    let scrub = Scrubber::new([]).expect("scrubber");
+    sync.stage(
+        keys,
+        Id::new(1).expect("id"),
+        &[
+            (
+                Category::Preferences,
+                json!({"name": "personal-cloud", "enabled": true}),
+            ),
+            (
+                Category::Policies,
+                json!({"name": "sync-retention", "scope": "10", "enabled": true}),
+            ),
+        ],
+        &scrub,
+    )
+    .expect("stage");
+    sync.retry(keys, provider, store, 10).expect("seed rev 1");
+
+    let peer_device = PrivateKey::generate();
+    keys.authorize_writer(peer_device.public()).expect("auth");
+    let mut peer_keys =
+        Custody::from_vault(keys.pin(), &keys.reader_record().expect("rec")).expect("peer custody");
+    peer_keys
+        .accept_signer(
+            &peer_device,
+            &keys.signer_grant(peer_device.public()).expect("grant"),
+        )
+        .expect("accept");
+    let mut peer_sync = Sync::new(Destination::default(), keys.pin().workspace);
+    let (cid, bytes) = store.latest_copy().expect("latest").expect("bytes");
+    peer_sync
+        .observe(&peer_keys, (cid, &bytes), 11)
+        .expect("observe");
+    peer_sync
+        .stage(
+            &peer_keys,
+            Id::new(2).expect("id2"),
+            &[
+                (
+                    Category::Preferences,
+                    json!({"name": "personal-cloud", "enabled": true, "theme": "dark"}),
+                ),
+                (
+                    Category::Policies,
+                    json!({"name": "sync-retention", "scope": "25", "enabled": true}),
+                ),
+            ],
+            &scrub,
+        )
+        .expect("peer stage");
+    peer_sync
+        .retry(&peer_keys, provider, store, 12)
+        .expect("peer publish rev 2");
+    keys.pin()
+}
+
+#[gpui::test]
+fn live_conflict_resolution_holds_dependents_and_lands_chosen_side(cx: &mut gpui::TestAppContext) {
+    use orbist_cloud::Category;
     use orbist_desktop::live::{Home, LiveWorkspace};
     use orbist_desktop::pages::SettingsTab;
-    use orbist_engine::{execution::Scrubber, personal_cloud::Sync};
     use orbist_headless::{CloudRuntime, testing::Embedded};
-    use serde_json::json;
     use std::rc::Rc;
 
     let folder = tempfile::tempdir().expect("profile");
     let path = folder.path();
     let mut runtime = CloudRuntime::open(path).expect("runtime");
-    let pin = {
-        let (sync, keys, _) = runtime.sync.as_mut().expect("sync");
-        let (provider, store) = &runtime.providers[0];
-        let scrub = Scrubber::new([]).expect("scrubber");
-        sync.stage(
-            keys,
-            Id::new(1).expect("id"),
-            &[
-                (
-                    Category::Preferences,
-                    json!({"name": "personal-cloud", "enabled": true}),
-                ),
-                (
-                    Category::Policies,
-                    json!({"name": "sync-retention", "scope": "10", "enabled": true}),
-                ),
-            ],
-            &scrub,
-        )
-        .expect("stage");
-        sync.retry(keys, provider, store, 10).expect("seed rev 1");
-
-        let peer_device = PrivateKey::generate();
-        keys.authorize_writer(peer_device.public()).expect("auth");
-        let mut peer_keys = Custody::from_vault(keys.pin(), &keys.reader_record().expect("rec"))
-            .expect("peer custody");
-        peer_keys
-            .accept_signer(
-                &peer_device,
-                &keys.signer_grant(peer_device.public()).expect("grant"),
-            )
-            .expect("accept");
-        let mut peer_sync = Sync::new(Destination::default(), keys.pin().workspace);
-        let (cid, bytes) = store.latest_copy().expect("latest").expect("bytes");
-        peer_sync
-            .observe(&peer_keys, (cid, &bytes), 11)
-            .expect("observe");
-        peer_sync
-            .stage(
-                &peer_keys,
-                Id::new(2).expect("id2"),
-                &[
-                    (
-                        Category::Preferences,
-                        json!({"name": "personal-cloud", "enabled": true, "theme": "dark"}),
-                    ),
-                    (
-                        Category::Policies,
-                        json!({"name": "sync-retention", "scope": "25", "enabled": true}),
-                    ),
-                ],
-                &scrub,
-            )
-            .expect("peer stage");
-        peer_sync
-            .retry(&peer_keys, provider, store, 12)
-            .expect("peer publish rev 2");
-        keys.pin()
-    };
+    let pin = seed_conflict(&mut runtime);
 
     let _service = Embedded::start_with_cloud(path, Programs::none(), runtime).expect("service");
     let home = Home::connect(path, path).expect("home");
@@ -466,8 +629,34 @@ fn live_conflict_resolution_holds_dependents_and_lands_chosen_side(cx: &mut gpui
     assert_eq!(pols["scope"], "5");
 }
 
+fn assert_offline_restart(cx: &mut gpui::TestAppContext, path: &std::path::Path) {
+    use orbist_cloud::NetworkMode;
+    use orbist_desktop::live::{Home, LiveWorkspace};
+    use orbist_desktop::pages::SettingsTab;
+    use orbist_headless::{CloudRuntime, testing::Embedded};
+    use std::rc::Rc;
+    orbist_trace::skip!("Checks persisted network mode");
+    let _service2 = Embedded::start_with_cloud(
+        path,
+        Programs::none(),
+        CloudRuntime::open(path).expect("reopen"),
+    )
+    .expect("restarted");
+    let home2 = Home::connect(path, path).expect("home2");
+    home2.settle();
+    let (shell2, cx2) = common::open_with(cx, Rc::new(LiveWorkspace::new(Rc::clone(&home2))));
+    common::press(cx2, "escape");
+    common::show_settings(&shell2, cx2, SettingsTab::PersonalCloud);
+    cx2.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(3600.0)));
+    cx2.run_until_parked();
+    common::assert_seen(cx2, &["Network mode · Offline"]);
+    assert_eq!(
+        home2.cloud().expect("persisted").network,
+        NetworkMode::Offline
+    );
+}
+
 #[gpui::test]
-#[allow(clippy::too_many_lines)]
 fn live_privacy_and_offline_modes_block_network_and_survive_restart(cx: &mut gpui::TestAppContext) {
     use orbist_cloud::NetworkMode;
     use orbist_desktop::live::{Home, LiveWorkspace};
@@ -475,7 +664,6 @@ fn live_privacy_and_offline_modes_block_network_and_survive_restart(cx: &mut gpu
     use orbist_headless::{CloudRuntime, testing::Embedded};
     use std::rc::Rc;
 
-    let mut trace = orbist_trace::subscribe();
     let folder = tempfile::tempdir().expect("profile");
     let path = folder.path();
     let runtime = CloudRuntime {
@@ -508,7 +696,12 @@ fn live_privacy_and_offline_modes_block_network_and_survive_restart(cx: &mut gpu
             .is_err()
         );
 
+        let mut trace = orbist_trace::subscribe();
         common::click(cx, "Network mode: Offline");
+        assert!(
+            std::iter::from_fn(|| trace.try_recv().ok())
+                .any(|e| e["event"] == "cloud.network_mode" && e["fields"]["mode"] == "offline")
+        );
         common::assert_seen(
             cx,
             &[
@@ -523,6 +716,7 @@ fn live_privacy_and_offline_modes_block_network_and_survive_restart(cx: &mut gpu
             )
             .is_err()
         );
+        let mut trace = orbist_trace::subscribe();
         orbist_desktop::sources::IntelligenceSource::account_sign_in(
             home.as_ref(),
             orbist_desktop::sources::SignIn::Start {
@@ -534,15 +728,8 @@ fn live_privacy_and_offline_modes_block_network_and_survive_restart(cx: &mut gpu
         .expect("queued");
         home.settle();
 
-        let events: Vec<_> = std::iter::from_fn(|| trace.try_recv().ok()).collect();
         assert!(
-            events
-                .iter()
-                .any(|e| e["event"] == "cloud.network_mode" && e["fields"]["mode"] == "offline")
-        );
-        assert!(
-            events
-                .iter()
+            std::iter::from_fn(|| trace.try_recv().ok())
                 .any(|e| e["event"] == "network.blocked" && e["fields"]["surface"] == "sign_in")
         );
 
@@ -554,35 +741,60 @@ fn live_privacy_and_offline_modes_block_network_and_survive_restart(cx: &mut gpu
     drop(service);
     cx.run_until_parked();
 
-    let _service2 = Embedded::start_with_cloud(
-        path,
-        Programs::none(),
-        CloudRuntime::open(path).expect("reopen"),
+    assert_offline_restart(cx, path);
+}
+
+fn locked_workspace(
+    path: &std::path::Path,
+    ws: orbist_cloud::Id,
+    key: &orbist_cloud::PrivateKey,
+    name: &str,
+    isolated: bool,
+) -> orbist_headless::LockedWorkspace {
+    use orbist_cloud::{Category, Custody, Destination, Id};
+    use orbist_engine::{execution::Scrubber, personal_cloud::Sync};
+    use orbist_headless::LockedWorkspace;
+    orbist_trace::skip!("Builds sealed workspace fixtures");
+    let custody = Custody::new(ws, key.public());
+    let mut sync = Sync::new(Destination::default(), ws);
+    sync.stage(
+        &custody,
+        Id::new(10).expect("op"),
+        &[(
+            Category::Preferences,
+            serde_json::json!({"workspace": name}),
+        )],
+        &Scrubber::new([]).expect("scrubber"),
     )
-    .expect("restarted");
-    let home2 = Home::connect(path, path).expect("home2");
-    home2.settle();
-    let (shell2, cx2) = common::open_with(cx, Rc::new(LiveWorkspace::new(Rc::clone(&home2))));
-    common::press(cx2, "escape");
-    common::show_settings(&shell2, cx2, SettingsTab::PersonalCloud);
-    cx2.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(3600.0)));
-    cx2.run_until_parked();
-    common::assert_seen(cx2, &["Network mode · Offline"]);
-    assert_eq!(
-        home2.cloud().expect("persisted").network,
-        NetworkMode::Offline
-    );
+    .expect("stage");
+    LockedWorkspace {
+        pin: custody.pin(),
+        revision: 1,
+        confirmed_at: 42,
+        sealed: sync.pending_bytes().expect("bytes").to_vec(),
+        destination: Destination::default().instance,
+        restore_path: path.join(format!("restore-{name}")),
+        isolated,
+    }
+}
+
+fn account_key_from_kit(exported: &str) -> orbist_cloud::PrivateKey {
+    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+    orbist_trace::skip!("Decodes private test kit");
+    let acct_bytes = {
+        let encoded = exported.strip_prefix("orbist-kit-v1:").expect("prefix");
+        URL_SAFE_NO_PAD.decode(encoded).expect("decode")
+    };
+    orbist_cloud::PrivateKey::from_vault(&acct_bytes).expect("acct key")
 }
 
 #[gpui::test]
-#[allow(clippy::too_many_lines)]
 fn live_kit_export_and_unlock_keeps_isolated_workspaces_locked(cx: &mut gpui::TestAppContext) {
     use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-    use orbist_cloud::{Category, Custody, Destination, Id, Issuer, PrivateKey};
+    use orbist_cloud::{Id, Issuer, PrivateKey};
     use orbist_desktop::live::{Home, LiveWorkspace};
     use orbist_desktop::pages::SettingsTab;
-    use orbist_engine::{execution::Scrubber, personal_cloud::Sync};
-    use orbist_headless::{CloudRuntime, LockedWorkspace, testing::Embedded};
+    use orbist_headless::{CloudRuntime, testing::Embedded};
     use std::rc::Rc;
 
     let folder = tempfile::tempdir().expect("profile");
@@ -597,30 +809,6 @@ fn live_kit_export_and_unlock_keeps_isolated_workspaces_locked(cx: &mut gpui::Te
         "orbist-kit-v1:{}",
         URL_SAFE_NO_PAD.encode(iso_key.offline_kit())
     );
-
-    let make_locked = |ws: Id, key: &PrivateKey, name: &str, isolated: bool| {
-        let custody = Custody::new(ws, key.public());
-        let mut sync = Sync::new(Destination::default(), ws);
-        sync.stage(
-            &custody,
-            Id::new(10).expect("op"),
-            &[(
-                Category::Preferences,
-                serde_json::json!({"workspace": name}),
-            )],
-            &Scrubber::new([]).expect("scrubber"),
-        )
-        .expect("stage");
-        LockedWorkspace {
-            pin: custody.pin(),
-            revision: 1,
-            confirmed_at: 42,
-            sealed: sync.pending_bytes().expect("bytes").to_vec(),
-            destination: Destination::default().instance,
-            restore_path: path.join(format!("restore-{name}")),
-            isolated,
-        }
-    };
 
     let sealed_acct =
         std::fs::read(path.join("personal-cloud/account-kit.sealed")).expect("sealed");
@@ -667,13 +855,9 @@ fn live_kit_export_and_unlock_keeps_isolated_workspaces_locked(cx: &mut gpui::Te
         exported
     };
 
-    let acct_bytes = {
-        let encoded = exported.strip_prefix("orbist-kit-v1:").expect("prefix");
-        URL_SAFE_NO_PAD.decode(encoded).expect("decode")
-    };
-    let account_key = PrivateKey::from_vault(&acct_bytes).expect("acct key");
-    let locked_default = make_locked(default_ws, &account_key, "acct", false);
-    let locked_isolated = make_locked(isolated_ws, &iso_key, "iso", true);
+    let account_key = account_key_from_kit(&exported);
+    let locked_default = locked_workspace(path, default_ws, &account_key, "acct", false);
+    let locked_isolated = locked_workspace(path, isolated_ws, &iso_key, "iso", true);
     drop(home);
     drop(service);
     cx.run_until_parked();

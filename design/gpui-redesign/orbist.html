@@ -1854,17 +1854,22 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       if (provider === "Orbist Managed" && !cloud.account) return openWelcome(true);
       const destination = { "Orbist Managed": "Orbist Managed", Cloudflare: "Cloudflare · studio.example", Docker: "Docker · vault.example" }[provider];
       modal("Use " + provider + "?", `<div class="stack">
+        <p>${provider === "Cloudflare" ? "Grant Workers Scripts Edit and D1 Edit. SQLite Durable Objects require separate selection." : provider === "Docker" ? "Use the configured Docker socket and persistent SQLite volume." : ""}</p>
         <p>${destination ? "Sync encrypted project settings, conversations and checkpoints from Studio to " + destination + ". Credentials, build artifacts and caches stay local." : "Stop cloud sync for Studio. Previous backups stay with their provider."}</p>
         <p class="muted small">${provider === "Orbist Managed" ? "Per account · 3 workspaces, 10 computers, 2 phones, 100 MB encrypted storage and 1,000 monthly webhooks. " : ""}Overrides reset to the new primary.</p>
         <div class="row spread wrap">${closeButton}<button class="button primary" id="apply-cloud">${destination ? "Enable encrypted sync" : "Use Local"} <kbd>Enter</kbd></button></div>
       </div>`, { label: "Personal cloud · Simulation", focus: "apply-cloud" });
       $("apply-cloud").onclick = () => {
+        modal("Workspace move", `<div class="stack"><p>Verified · digest 3ea5…d714</p><p>Keep the source until cleanup. Automatic upgrades verify a backup before installing.</p><div class="row"><button id="rollback-move" class="button">Roll back move</button><button class="button primary" id="resume-move">Resume move</button></div></div>`, {label:"Personal cloud · Simulation"});
+        $("rollback-move").onclick = () => finishCloud("Source retained", "primary");
+        $("resume-move").onclick = () => {
         cloud.primary = provider;
         cloud.stalled = false;
         cloud.copy = destination ? eventTime() : null;
         cloud.destination = destination;
         delete cloud.historyProvider;
         finishCloud("Primary changed to " + provider, "primary");
+        };
       };
     };
     $("health").onclick = openHealth;

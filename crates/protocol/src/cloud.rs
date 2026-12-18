@@ -97,6 +97,10 @@ pub struct MoveStatus {
     pub from: Destination,
     pub to: Destination,
     pub phase: Phase,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub digest: Option<[u8; 32]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paused: Option<String>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -410,6 +414,8 @@ pub struct CloudView {
     pub routes: RouteChange,
     pub effective: Vec<Effective>,
     pub migration: Option<MoveStatus>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upgrade_id: Option<Id>,
     pub pinned: bool,
     pub identity: IdentityView,
     pub sync: SyncState,

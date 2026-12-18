@@ -1,11 +1,11 @@
 use crate::pages::SettingsTab;
 use crate::sources::SettingsSources;
 use orbist_protocol::cloud::{
-    ApprovedPlan, Capability, Category, Change, CloudView, ConflictChoice, ConflictResolution,
-    Destination, HistoryPage, HistoryQuery, Id, InventoryEdit, KitExport, MaintenanceRequest,
-    MovePlan, NetworkMode, Preview, Profile, ProviderKind, Reason, RepoChoice, Resource,
-    RestoreRequest, ScanMode, ScanRequest, SetupRequest, Side, SignInChoice, SyncConflicts,
-    UnlockMethod, UnlockRequest,
+    ApprovedPlan, ApprovedPrune, Capability, Category, Change, CloudView, ConflictChoice,
+    ConflictResolution, Destination, HistoryPage, HistoryQuery, Id, InventoryEdit, KitExport,
+    MaintenanceRequest, MovePlan, NetworkMode, Preview, Profile, ProviderKind, Reason, RepoChoice,
+    Resource, RestoreRequest, ScanMode, ScanRequest, SetupRequest, Side, SignInChoice,
+    SyncConflicts, UnlockMethod, UnlockRequest, UpgradeChoice,
 };
 use orbist_protocol::{LocalReply, LocalRequest};
 use std::collections::BTreeMap;
@@ -29,6 +29,10 @@ pub enum Action {
     Review(String),
     Enable,
     Retry,
+    ResumeMove(Id),
+    RollbackMove(Id),
+    Cleanup(ApprovedPrune),
+    Upgrade(UpgradeChoice),
     ToggleCategory(Category),
     SetRetention(u32),
     ToggleSecret(Option<Id>),
@@ -240,9 +244,27 @@ impl State {
         }
         true
     }
-    fn machine_request(action: &Action, view: &CloudView) -> Option<LocalRequest> {
+    fn review_destination(&mut self, view: &CloudView, value: &str) -> Option<LocalRequest> {
+        orbist_trace::skip!("Destination input remains private");
+        let kind = self.selected?;
+        let Some(instance) = value.trim().parse().ok().and_then(|n| Id::new(n).ok()) else {
+            self.message = Some(tr!("Enter a valid destination ID."));
+            return None;
+        };
+        Some(plan(view, kind, instance))
+    }
+
+    fn maintenance_request(action: &Action, view: &CloudView) -> Option<LocalRequest> {
         orbist_trace::skip!("Builds machine requests without logging private inventory");
         Some(match action {
+            Action::ResumeMove(id) => LocalRequest::ResumeMove(Change::new(view, *id)),
+            Action::RollbackMove(id) => LocalRequest::RollbackMove(Change::new(view, *id)),
+            Action::Cleanup(consent) => {
+                LocalRequest::CleanupSource(Change::new(view, consent.clone()))
+            }
+            Action::Upgrade(choice) => {
+                LocalRequest::UpgradeService(Change::new(view, choice.clone()))
+            }
             Action::Start(device) => LocalRequest::StartSetup(Change::new(
                 view,
                 SetupRequest {
@@ -327,12 +349,10 @@ impl State {
                 plan(&view, *kind, instance)
             }
             Action::Review(value) => {
-                let Some(kind) = self.selected else { return };
-                let Some(instance) = value.trim().parse().ok().and_then(|n| Id::new(n).ok()) else {
-                    self.message = Some(tr!("Enter a valid destination ID."));
+                let Some(request) = self.review_destination(&view, value) else {
                     return;
                 };
-                plan(&view, kind, instance)
+                request
             }
             Action::Reset(capability) => {
                 let mut routes = view.routes.clone();
@@ -382,7 +402,7 @@ impl State {
                 req
             }
             _ => {
-                let Some(request) = Self::machine_request(action, &view) else {
+                let Some(request) = Self::maintenance_request(action, &view) else {
                     return;
                 };
                 request
@@ -552,7 +572,11 @@ impl State {
 }
 
 fn saved_instance(view: &CloudView, kind: ProviderKind) -> Option<Id> {
-    if !ProviderKind::SELF_HOSTED.contains(&kind) {
+    orbist_trace::skip!("Resolve a configured destination without exposing credentials");
+    if kind == ProviderKind::Local
+        || (kind == ProviderKind::OrbistManaged
+            && !view.destinations.iter().any(|d| d.kind == kind))
+    {
         return Some(Id::default());
     }
     let mut saved = view.destinations.iter().filter(|d| d.kind == kind);

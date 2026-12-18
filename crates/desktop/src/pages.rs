@@ -111,6 +111,11 @@ pub enum Intent {
     System1(System1Config),
     Fleet(orbist_protocol::fleet::Action),
     Reporting(bool),
+    ApproveReporting,
+    DeclineReporting,
+    StartFreeze,
+    StopFreeze,
+    ExportCorpus,
     Refresh,
     Account(String, AccountChange),
     Login {
@@ -338,6 +343,11 @@ fn command(intent: &Intent, sources: &dyn SettingsSources) {
         Intent::Reasoning(slot, reasoning) => sources.set_reasoning(*slot, *reasoning),
         Intent::Summarize(choice) => sources.set_summarize(*choice),
         Intent::Reporting(on) => sources.set_reporting(*on),
+        Intent::ApproveReporting => sources.approve_reporting(),
+        Intent::DeclineReporting => sources.decline_reporting(),
+        Intent::StartFreeze => sources.start_freeze(),
+        Intent::StopFreeze => sources.stop_freeze(),
+        Intent::ExportCorpus => sources.export_corpus(),
         Intent::EndAccess(name) => sources.end_access(name),
         Intent::SetAction(name, action, on) => sources.set_action(name, action, *on),
         Intent::CheckIntegration(name) => sources.check_integration(name),
@@ -528,6 +538,11 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         | Intent::Reasoning(..)
         | Intent::Summarize(..)
         | Intent::Reporting(..)
+        | Intent::ApproveReporting
+        | Intent::DeclineReporting
+        | Intent::StartFreeze
+        | Intent::StopFreeze
+        | Intent::ExportCorpus
         | Intent::EndAccess(..)
         | Intent::SetAction(..)
         | Intent::CheckIntegration(..)

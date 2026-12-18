@@ -151,12 +151,15 @@ pub struct Trace {
     pub routed: Option<Routed>,
     pub evidence: Vec<String>,
     pub tokens: u64,
+    pub duration_ms: u64,
     pub finished: bool,
 }
 
 pub fn traces(home: &mut Coordinator) -> Result<Vec<Trace>, ReplicaError> {
+    orbist_trace::skip!("Read-only aggregation of task traces for the Observe view");
     let spent = spends(home)?;
     let finished = work::finished_tasks(home)?;
+    let runs = super::runs(home)?;
     let mut targets = vec![NavigationTarget::Global];
     targets.extend(
         projects(home)?
@@ -174,7 +177,33 @@ pub fn traces(home: &mut Coordinator) -> Result<Vec<Trace>, ReplicaError> {
                 .map(|spend| spend.cost)
                 .sum();
             let finished = finished.contains(&task.id.0);
-            if routed.is_none() && evidence.is_empty() && tokens == 0 && !finished {
+            let turns = super::turns(home, &task.id.0)?;
+            let turn_ms: u64 = turns
+                .iter()
+                .map(|turn| {
+                    if turn.duration_ms > 0 {
+                        turn.duration_ms
+                    } else {
+                        turn.calls
+                            .iter()
+                            .map(|call| call.duration_ms)
+                            .fold(0_u64, u64::saturating_add)
+                    }
+                })
+                .fold(0_u64, u64::saturating_add);
+            let run_ms = runs
+                .iter()
+                .find(|run| run.task == task.id.0 && run.ended > run.started)
+                .map_or(0, |run| {
+                    run.ended.saturating_sub(run.started).saturating_mul(1000)
+                });
+            let duration_ms = if turn_ms > 0 { turn_ms } else { run_ms };
+            if routed.is_none()
+                && evidence.is_empty()
+                && tokens == 0
+                && !finished
+                && turns.is_empty()
+            {
                 continue;
             }
             traces.push(Trace {
@@ -182,6 +211,7 @@ pub fn traces(home: &mut Coordinator) -> Result<Vec<Trace>, ReplicaError> {
                 routed,
                 evidence,
                 tokens,
+                duration_ms,
                 finished,
             });
         }

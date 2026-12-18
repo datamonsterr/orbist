@@ -440,8 +440,11 @@ echo '{{"type":"result","session_id":"session-recorded","result":"done"}}'
                             tool: "build".into(),
                             arguments: "private".into(),
                             failed: true,
+                            duration_ms: 0,
+                            tokens: 0,
                         }],
                         tokens: 0,
+                        duration_ms: 0,
                     },
                 )
                 .unwrap();

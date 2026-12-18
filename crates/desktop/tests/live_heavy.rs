@@ -45,7 +45,6 @@ fn devices_run_and_stop_a_heavy_job_through_the_real_service(cx: &mut TestAppCon
     show_settings(&shell, cx, SettingsTab::Devices);
     let gate = served.heavy_gate().expect("a local heavy gate");
     if let Some(reason) = gate.busy.as_deref().filter(|_| gate.running.is_none()) {
-        // A loaded host holds the job; the refusal must be spelled out.
         let notice = gate.notice.expect("a refusal notice");
         assert!(notice.contains("machine is busy"), "{notice} / {reason}");
         return;

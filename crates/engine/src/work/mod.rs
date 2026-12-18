@@ -43,6 +43,10 @@ pub use automation::{
     DeclaredRule, RuleError, approve_rule, effective_rule, pause_all, pause_rule, preview,
     run_history, schedule, tick,
 };
+pub use background::{
+    BeforeOnly, DetachedShell, Finished, HeavyState, Running, heavy_running, heavy_state,
+    stop_heavy,
+};
 pub use browsers::{
     Browser, BrowserError, BrowserState, Page, browse, browser_holder, browser_state,
     complete_sign_in, deliver_input, grant_site, queue_input, return_control, revoke_site,
@@ -67,19 +71,17 @@ pub use delivery::{
     record_verification, request_review, verified_head,
 };
 pub use drift::{Drift, Reading, Sources, spec_drift};
+pub(crate) use evidence::definition;
 pub use evidence::{
     Resume, criteria, evidence, finish_task, finish_verified, finished_tasks, intend_edit,
     record_check, require, resume_point,
 };
-pub use background::{
-    BeforeOnly, DetachedShell, Finished, HeavyState, Running, heavy_running, heavy_state, stop_heavy,
-};
-pub use system::{Busy, Limits, admit};
 pub use heavy::{
-    HeavyConfig, HeavyJob, HeavyReport, HeavyStatus, HostLoadProbe, Load, LoadProbe, Platform, ServiceAction,
-    ServiceActionError, ServiceReport, ShellHooks, allowlist_matches, execute_host_service_action,
-    heavy_allowlist, heavy_config, last_heavy_status, run_heavy, run_heavy_command, run_heavy_command_with,
-    run_service_action, service_actions, service_report, set_heavy_allowlist, set_heavy_config,
+    HeavyConfig, HeavyJob, HeavyReport, HeavyStatus, HostLoadProbe, Load, LoadProbe, Platform,
+    ServiceAction, ServiceActionError, ServiceReport, ShellHooks, allowlist_matches,
+    execute_host_service_action, heavy_allowlist, heavy_config, last_heavy_status, run_heavy,
+    run_heavy_command, run_heavy_command_with, run_service_action, service_actions, service_report,
+    set_heavy_allowlist, set_heavy_config,
 };
 pub use inbox::{
     SteerError, acknowledge, authorize, generation, inbox, pending, receive, steer, switch_model,
@@ -137,9 +139,11 @@ pub use spec::{
     record_outcome, replace_spec, save_instructions, set_maintenance, spec_digest,
 };
 pub use spent::{SpentError, answer_spent, hold_spent, spent_decisions};
+pub use system::{Busy, Limits, admit};
 pub use tools::{
-    CommandLimits, CommandRecord, LocalShell, Observer, Ran, Shell, Stop, ToolError, allow_commands,
-    allow_limited_commands, command_record, run_command, run_observed, withdraw_commands,
+    CommandLimits, CommandRecord, LocalShell, Observer, Ran, Shell, Stop, ToolError,
+    allow_commands, allow_limited_commands, command_record, run_command, run_observed,
+    withdraw_commands,
 };
 pub(crate) use turns::git;
 pub use turns::{

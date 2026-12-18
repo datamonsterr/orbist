@@ -107,14 +107,14 @@ pub use native::{
 };
 pub use opener::{open_browser, open_url};
 pub use orbist_routing::{Priority, Resources, WorkKind, presets::Preset};
-pub use pi::{pi_launch, prepare_pi_home};
+pub use pi::{pi_launch, pi_reference, prepare_pi_home};
 pub use placement::{Machine, Need, Placed, Unplaced, place};
 pub use pools::{
     Assignment, PoolAccount, Window, assignment, available, bind_pool, cut_off, held_assignments,
     next_turn, pool_account, record_cut_off, record_pushed_limit, record_window, register_pool,
     release_pool, resume_pools, select_account, set_account_metric,
 };
-pub(crate) use pools::{disarm_switched_pool, resume_pool};
+pub(crate) use pools::{disarm_switched_pool, fast_failure, resume_pool};
 pub use profile::{Profile, payload};
 pub use programs::Programs;
 pub use provision::{Dependency, ProvisionError, provision, provisioned};
@@ -122,9 +122,9 @@ pub(crate) use quota::Stamp;
 pub use quota::{
     Allowance, CommandReader, QuotaError, QuotaReader, Reading, Sample, Standing,
     account_token_totals, admit_shared_run, allowance, apply_reading, charges, mark_stale,
-    quota_as_of, record_system1, record_token_usage, record_usage, refresh_quota, report_quota,
-    reset_allowance, set_price, spend, spend_at, spend_reported_at, standing, take_reading,
-    token_breakdown, unresolved_usage,
+    quota_as_of, quota_ttl_ms, record_system1, record_token_usage, record_usage, refresh_quota,
+    report_quota, reset_allowance, set_price, spend, spend_at, spend_reported_at, standing,
+    take_reading, token_breakdown, unresolved_usage,
 };
 pub use quota_readers::{HarnessQuotaReader, HarnessSnapshot};
 pub use recovery::{

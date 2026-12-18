@@ -93,11 +93,8 @@ fn tree_rss<T: Copy + Eq>(
         .fold(0, u64::saturating_add)
 }
 
-/// Lets a caller learn a monitored command's process id and end it early.
 pub struct Observer {
-    /// Called once with the process id after the command starts.
     pub started: Box<dyn Fn(u32) + Send>,
-    /// Set to end the command and its process group.
     pub stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
@@ -166,8 +163,6 @@ fn monitor(
     }
 }
 
-/// Runs `command` under `limits`, reporting its process id to `observer` and
-/// ending it when the observer's stop flag is set.
 #[must_use]
 pub fn run_observed(
     directory: &Path,

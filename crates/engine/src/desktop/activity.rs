@@ -143,8 +143,6 @@ impl Processes for HostProcesses {
         orbist_trace::skip!("Sends termination signal to a verified registered process");
         #[cfg(unix)]
         {
-            // A job Orbist started leads its own process group: end the whole
-            // group, and fall back to the process when it is no leader.
             let signal = |target: String| {
                 std::process::Command::new("kill")
                     .args(["-TERM", "--", &target])

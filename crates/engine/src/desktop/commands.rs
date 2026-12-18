@@ -99,12 +99,10 @@ pub fn export_history(home: &Coordinator) -> Result<Export, String> {
     Ok(exported)
 }
 
-/// The job scope heavy jobs are registered under for cleanup.
 pub const HEAVY_SCOPE: &str = "heavy";
 const SETTINGS_FILE: &str = "settings.redb";
 const SETTINGS_DIR: &str = "settings";
 
-/// Drops the registered heavy jobs whose process has ended.
 fn reap_heavy_jobs(home: &mut Coordinator) -> Result<(), String> {
     orbist_trace::skip!("Bookkeeping; start and status requests record outcomes");
     let ended: Vec<u32> = super::jobs(home)
@@ -119,12 +117,6 @@ fn reap_heavy_jobs(home: &mut Coordinator) -> Result<(), String> {
     Ok(())
 }
 
-/// Starts an allowlisted heavy command in the background, one at a time,
-/// through the same allowlist, hooks, load report and command limits as
-/// [`work::run_heavy_command`]. A machine over the load limit holds the job
-/// first (`the machine is busy`). The running process is registered under
-/// [`HEAVY_SCOPE`] so `CheckProcess` can find it after a crash. Read progress
-/// with [`heavy_status`] and end it with [`stop_heavy_job`].
 pub fn start_heavy_command(
     home: &mut Coordinator,
     data: &Path,
@@ -174,8 +166,6 @@ pub fn start_heavy_command(
     Ok(report)
 }
 
-/// The heavy gate and job state of this computer: whether a new job would be
-/// held and why, the running job and how the last one ended.
 pub fn heavy_status(home: &mut Coordinator) -> Result<serde_json::Value, String> {
     orbist_trace::skip!("Read-only poll of the heavy gate");
     if !work::heavy_running() {
@@ -202,8 +192,8 @@ pub fn heavy_status(home: &mut Coordinator) -> Result<serde_json::Value, String>
     }))
 }
 
-/// Stops the running heavy job and its process group.
 pub fn stop_heavy_job() -> Result<(), String> {
+    orbist_trace::skip!("work::stop_heavy records the stop");
     if work::stop_heavy() {
         Ok(())
     } else {
@@ -211,15 +201,6 @@ pub fn stop_heavy_job() -> Result<(), String> {
     }
 }
 
-/// Applies one named setting to this computer through
-/// [`orbist_fleet::apply_setting`] with the production
-/// [`orbist_fleet::FileInstaller`] and returns the verified receipt.
-///
-/// `revision` must rise for a changed value; repeating a recorded revision
-/// returns the recorded receipt without writing. Names may hold ASCII letters,
-/// digits, `-`, `_` and interior dots; any other name is refused. Receipts
-/// live in `settings.redb` and values in the `settings` folder of `data`. The
-/// per-device settings picker calls this.
 pub fn apply_device_setting(
     data: &Path,
     name: &str,
@@ -245,7 +226,6 @@ pub fn apply_device_setting(
     }
 }
 
-/// The receipts of every setting applied to this computer.
 pub fn applied_device_settings(data: &Path) -> Result<Vec<Applied>, String> {
     orbist_trace::skip!("Read-only listing");
     let journal = Store::open(&data.join(SETTINGS_FILE)).map_err(|error| error.to_string())?;

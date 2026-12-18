@@ -1003,7 +1003,45 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       const hint = keys === "Ctrl+Tab" ? ` · ${keyPrefix}. in preview` : "";
       return `<div class="list-row"><span class="grow">${name}</span><kbd>${cap}${hint}</kbd></div>`;
     }).join(""))).join("");
+    if (id === "intelligence") html = panel("Add account", `
+      <div class="list-row"><select id="login-method" aria-label="Account method"><option>Claude</option><option>Codex</option><option>Antigravity</option><option>Pi · OpenRouter</option><option>Pi · Grok</option><option>Pi · Kimi Code</option><option>Custom API</option></select>
+      <button id="login-start">Add account</button><a href="https://github.com/orbister/orbist/issues/216">Cursor · No Orbist driver</a></div>
+      <div id="login-review" hidden><span id="login-prompt"></span><input id="login-base" aria-label="Base URL" placeholder="https://example.com/v1">
+      <button id="login-confirm">Connect</button><button id="login-cancel">Cancel</button></div>
+      <div class="list-row"><span class="grow" id="login-account">Claude · Personal</span><button id="account-menu" aria-label="Account menu">⋯</button></div>
+      <div id="account-edit" hidden><select aria-label="Account setting" id="account-setting">${["Rename","Use on","Bind first mate","Bind crewmate","Share account","Model slot","Token price","Spending budget","Reserve for interactive","Concurrency cap","Cooldown","Pause","Resume","Disconnect"].map(name => `<option>${name}</option>`).join("")}</select>
+      <input id="account-value" aria-label="Setting value"><button id="account-save">Save</button><button id="account-cancel">Cancel</button></div>
+      <div role="status" id="account-status">Preview only · Never enter a real key</div>`) + html;
     $("settings-page").innerHTML = html;
+    if (id === "intelligence") {
+      $("login-start").onclick = () => {
+        const method = $("login-method").value;
+        $("login-method").disabled = true;
+        $("login-review").hidden = false;
+        $("login-base").hidden = method !== "Custom API";
+        $("login-prompt").textContent = method.startsWith("Pi") || method === "Custom API" ? "Review destination · Sample vault key ••••" : "Host sign-in · Open in browser · DEMO-1234";
+      };
+      $("login-cancel").onclick = () => {
+        $("login-review").hidden = true;
+        $("login-base").value = "";
+        $("login-method").disabled = false;
+      };
+      $("login-confirm").onclick = () => {
+        $("login-account").textContent = $("login-method").value;
+        $("login-cancel").click();
+        $("account-status").textContent = "Connected · Preview only";
+      };
+      $("account-menu").onclick = () => { $("account-edit").hidden = false; };
+      $("account-cancel").onclick = () => { $("account-edit").hidden = true; $("account-value").value = ""; };
+      $("account-save").onclick = () => {
+        const setting = $("account-setting").value;
+        const value = $("account-value").value;
+        if (setting === "Rename") $("login-account").textContent = value;
+        if (setting === "Disconnect") $("login-account").textContent = "Disconnected";
+        $("account-status").textContent = setting + " · " + value;
+        $("account-cancel").click();
+      };
+    }
     if (id === "intelligence") $("quota-refresh").onclick = () => {
       $("quota-time").textContent = "As of " + new Date().toLocaleTimeString();
     };
@@ -1724,7 +1762,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       <div class="panel">
         ${id !== "cedar" ? setting("history", item.offline ? "Last contact" : "Connected", item.name, '<time class="mono">14:31</time>') : ""}
         ${work ? setting("task", escape(task(work).name), "14:29 · " + work, `<button class="button" data-task="${work}">Open task</button>`) : ""}
-        ${id === "cedar" ? setting("check", "Machine setup complete", escape(state.setup.completed || "14:25") + " · Environment agent",
+        ${id === "cedar" ? setting("check", "Machine setup complete", escape(state.setup.completed || "14:25") + " · Machine setup",
           '<button class="button" data-action="setup">Open session</button>') : ""}
       </div>
       <details><summary>Personal cloud · ${escape(cloud.primary)}</summary>
@@ -1874,7 +1912,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   const steps = ["Verify identity", "Apply template", "Verify tools", "Ready"];
   const setupStatus = () => state.setup.blocked ? "Permission needed" : steps[state.setup.step];
   const setupRow = () => state.setup ? `<button class="list-row" data-action="setup">${icon("agent-codex")}
-    <span class="grow"><strong>Machine setup · Cedar</strong><br><span class="quiet small">Environment agent</span></span>
+    <span class="grow"><strong>Machine setup · Cedar</strong><br><span class="quiet small">Machine setup</span></span>
     <span class="badge">${setupStatus()}</span></button>` : "";
   function renderSession() {
     $("add-computer").hidden = !!state.setup;
@@ -1928,13 +1966,13 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   function openSetup() {
     const session = state.setup;
     modal("Machine setup · Cedar", `<div class="stack">
-      <div class="row spread wrap">${icon("agent-codex")}<span class="grow">Environment agent</span><span class="badge" role="status" id="progress"></span></div>
+      <div class="row spread wrap">${icon("agent-codex")}<span class="grow">Machine setup</span><span class="badge" role="status" id="progress"></span></div>
       <p class="mono quiet">${escape(session.template)} · ${escape(session.role)} · Linux</p>
       <div class="panel" id="setup-track"></div>
       <p class="muted small" id="setup-note"></p>
       <div class="row spread wrap"><button class="plain" data-action="close">Close <kbd>Esc</kbd></button>
         <button class="button primary" id="allow-install" hidden>Allow once <kbd>Enter</kbd></button></div>
-    </div>`, { label: "First Mate → Environment agent", kind: "setup" });
+    </div>`, { label: "Orbist → Machine setup", kind: "setup" });
     $("allow-install").onclick = () => {
       session.blocked = false;
       session.step++;

@@ -147,6 +147,19 @@ pub(crate) fn read_with(
             });
         }
     }
+    let ready: HashMap<_, _> = snapshot
+        .runs
+        .iter()
+        .filter(|r| r.state == RunState::Done && r.ended > 0)
+        .map(|r| (r.task.as_str(), r.ended))
+        .collect();
+    view.cards.sort_by_key(|card| {
+        if card.kind == CardKind::Outcome {
+            ready.get(card.task.as_str()).copied().unwrap_or(0)
+        } else {
+            0
+        }
+    });
     Ok(view)
 }
 
@@ -262,6 +275,83 @@ fn plan_fields(
     }
 }
 
+fn review_age(ended: u64, now: u64) -> (String, bool) {
+    orbist_trace::skip!("Pure review clock formatting for both clients");
+    let age = now.saturating_sub(ended);
+    let threshold = std::env::var("ORBIST_REVIEW_REMINDER_SECONDS")
+        .ok()
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(14400);
+    (
+        format!("Awaiting review · {}h {}m", age / 3600, age % 3600 / 60),
+        age >= threshold,
+    )
+}
+
+fn project_reminder(
+    home: &Coordinator,
+    view: &mut LocalView,
+    run: Option<&Run>,
+    finished: bool,
+    key: &str,
+    id: &str,
+    note: &mut String,
+) -> Result<(), ReplicaError> {
+    orbist_trace::skip!("Read-only projection of unresolved reminders");
+    let mut reminder = None;
+    if let Some(run) = run {
+        if run.state == RunState::Done && run.ended > 0 && !finished {
+            let (age, due) = review_age(run.ended, millis() / 1000);
+            *note = format!("{age} · {note}");
+            if due {
+                reminder = Some(format!("Review {key} · {}", run.ended));
+            }
+        } else if run.state == RunState::Waiting && run.detail.starts_with("Parent unavailable · ")
+        {
+            reminder = Some(
+                run.detail
+                    .split(" · ")
+                    .take(2)
+                    .collect::<Vec<_>>()
+                    .join(" · "),
+            );
+        }
+    }
+    if let Some(notice) = reminder
+        && !view.notices.iter().any(|n| n.id == notice)
+        && matches!(
+            work::notice_state(home, &notice)?,
+            None | Some(NoticeState::Open)
+        )
+    {
+        view.notices.push(NoticeView {
+            id: notice,
+            task: key.to_owned(),
+            mate: id.to_owned(),
+        });
+    }
+    Ok(())
+}
+
+fn criteria_note(
+    home: &Coordinator,
+    task: &work::Task,
+    note: String,
+) -> Result<String, ReplicaError> {
+    orbist_trace::skip!("Read-only private criteria for the task owner");
+    let criteria = work::criteria(home, &task.id)?;
+    if criteria.is_empty() {
+        return Ok(note);
+    }
+    let label =
+        if criteria.len() == 1 && task.input.trim().lines().next() == Some(criteria[0].as_str()) {
+            "No automated check"
+        } else {
+            "Acceptance criteria"
+        };
+    Ok(format!("{note} · {label} · {}", criteria.join(" · ")))
+}
+
 fn mate(
     home: &mut Coordinator,
     snapshot: &Snapshot,
@@ -297,6 +387,15 @@ fn mate(
             .or_else(|| approval.map(|approval| approval.summary.clone()))
             .or_else(|| run.map(|run| run.detail.clone()))
             .unwrap_or_default();
+        project_reminder(
+            home,
+            view,
+            run,
+            snapshot.finished.contains(&key),
+            &key,
+            &id,
+            &mut note,
+        )?;
         if status == CrewStatus::Blocked && note.is_empty() && !dependencies.is_empty() {
             note = format!("Waiting on {}", dependencies.join(", "));
         }
@@ -305,22 +404,7 @@ fn mate(
             .map(|run| run.directory.to_string_lossy().into_owned());
         let cards = desktop::task_cards(home, &task.id, run)?;
         if let Some(question) = question {
-            if work::notice_state(home, &question)? == Some(NoticeState::Open) {
-                view.notices.push(NoticeView {
-                    id: question.clone(),
-                    task: key.clone(),
-                    mate: id.clone(),
-                });
-            }
-            view.cards.push(CardView {
-                id: key.clone(),
-                task: key.clone(),
-                kind: CardKind::Question,
-                lead: question.clone(),
-                update: question,
-                risk: None,
-                command: None,
-            });
+            push_question_card(home, view, &id, &key, question)?;
         } else if let Some(approval) = approval {
             push_approval_card(view, &id, &key, approval);
         } else if matches!(status, CrewStatus::Landed | CrewStatus::Failed)
@@ -330,6 +414,7 @@ fn mate(
         {
             push_outcome_card(view, &id, &key, status, &note);
         }
+        let note = criteria_note(home, &task, note)?;
         view.cards.extend(cards);
         crew.push(CrewView {
             review: work::review_view(home, &task.id)?,
@@ -356,6 +441,33 @@ fn mate(
         target,
         name: name.to_owned(),
         crew,
+    });
+    Ok(())
+}
+
+fn push_question_card(
+    home: &Coordinator,
+    view: &mut LocalView,
+    id: &str,
+    key: &str,
+    question: String,
+) -> Result<(), ReplicaError> {
+    orbist_trace::skip!("Read-only question and notice projection");
+    if work::notice_state(home, &question)? == Some(NoticeState::Open) {
+        view.notices.push(NoticeView {
+            id: question.clone(),
+            task: key.to_owned(),
+            mate: id.to_owned(),
+        });
+    }
+    view.cards.push(CardView {
+        id: key.to_owned(),
+        task: key.to_owned(),
+        kind: CardKind::Question,
+        lead: question.clone(),
+        update: question,
+        risk: None,
+        command: None,
     });
     Ok(())
 }
@@ -441,4 +553,88 @@ pub(crate) fn millis() -> u64 {
         .map_or(0, |since| {
             u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
         })
+}
+
+#[test]
+fn review_age_reaches_threshold() {
+    assert_eq!(
+        review_age(1, 14400),
+        ("Awaiting review · 3h 59m".into(), false)
+    );
+    assert_eq!(
+        review_age(1, 14401),
+        ("Awaiting review · 4h 0m".into(), true)
+    );
+}
+
+#[test]
+fn reminders_are_deduplicated_and_bound_to_evidence() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut home, _service) = crate::service::tests::open(dir.path());
+    let mut view = read(&mut home).unwrap();
+    let mut run = Run {
+        task: "t1".into(),
+        state: RunState::Done,
+        detail: String::new(),
+        provider: String::new(),
+        account: String::new(),
+        directory: dir.path().to_path_buf(),
+        started: 1,
+        ended: 2,
+    };
+    let mut note = String::new();
+    for _ in 0..2 {
+        project_reminder(
+            &home,
+            &mut view,
+            Some(&run),
+            false,
+            "t1",
+            "global",
+            &mut note,
+        )
+        .unwrap();
+    }
+    assert_eq!(view.notices.len(), 1);
+    let reminder = view.notices.pop().unwrap();
+    work::settle_notice(&mut home, &reminder.id, NoticeState::Removed).unwrap();
+    project_reminder(
+        &home,
+        &mut view,
+        Some(&run),
+        false,
+        "t1",
+        "global",
+        &mut note,
+    )
+    .unwrap();
+    assert_eq!(view.notices, [] as [NoticeView; 0]);
+    run.ended = 3;
+    project_reminder(
+        &home,
+        &mut view,
+        Some(&run),
+        false,
+        "t1",
+        "global",
+        &mut note,
+    )
+    .unwrap();
+    assert_eq!(view.notices.len(), 1);
+    view.notices.clear();
+    run.state = RunState::Waiting;
+    run.detail = "Parent unavailable · parent".into();
+    for key in ["t1", "t2", "t3"] {
+        project_reminder(
+            &home,
+            &mut view,
+            Some(&run),
+            false,
+            key,
+            "global",
+            &mut note,
+        )
+        .unwrap();
+    }
+    assert_eq!(view.notices.len(), 1);
 }

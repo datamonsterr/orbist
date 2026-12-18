@@ -1,8 +1,5 @@
-//! The heavy-job load gate.
-
 use super::Load;
 
-/// Heaviest processor load a heavy job may start under.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
     pub max_cpu_percent: u8,
@@ -17,14 +14,12 @@ impl Default for Limits {
     }
 }
 
-/// Why the gate held a heavy job.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Busy {
     #[error("the machine is busy: {0}% CPU")]
     Cpu(u8),
 }
 
-/// Holds a heavy job while the machine is over `limits`.
 pub fn admit(load: Load, limits: Limits) -> Result<(), Busy> {
     orbist_trace::skip!("Pure decision; the start request records the held outcome");
     if load.cpu_percent > limits.max_cpu_percent {

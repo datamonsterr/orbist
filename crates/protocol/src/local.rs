@@ -334,9 +334,66 @@ pub enum LocalRequest {
         node: String,
         address: String,
     },
+    DiscoverDevices,
+    AuthorizeDevice {
+        name: String,
+        profile: crate::cloud::Profile,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        address: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fingerprint: Option<String>,
+    },
+    CancelPairing {
+        offer_id: String,
+    },
+    RevokePairing {
+        target: String,
+    },
+    MachineConfiguration {
+        node: String,
+    },
+    EditMachineSetting {
+        node: String,
+        key: String,
+        value: String,
+    },
+    ResolveSettingConflict {
+        node: String,
+        key: String,
+        keep_ours: bool,
+    },
+    SetStandaloneHomes {
+        node: String,
+        enabled: bool,
+    },
+    PreviewImportHome {
+        source: String,
+        local: bool,
+    },
+    ImportHome {
+        source: String,
+        destination: String,
+        local: bool,
+        acknowledge: bool,
+        #[serde(default)]
+        open_pr: bool,
+    },
+    CorrectInventory {
+        device: Id,
+        item: Id,
+        value: String,
+    },
+    SetInventoryPush {
+        device: Id,
+        opt_in: bool,
+    },
     StoreCredential {
         name: String,
         value: Credential,
+    },
+    PiKey {
+        provider: String,
+        key: Credential,
     },
     CustomEndpoint {
         base: String,
@@ -351,6 +408,16 @@ pub enum LocalRequest {
     },
     RemoveSecret {
         name: String,
+    },
+    ConfigureAccount {
+        identity: String,
+        setting: AccountSetting,
+        value: String,
+    },
+    AdmitSharedRun {
+        identity: String,
+        workspace: String,
+        run: String,
     },
     ChangeAccount {
         identity: String,
@@ -462,25 +529,17 @@ pub enum LocalRequest {
     CommandRecord {
         task: String,
     },
-    /// Applies one setting on this computer and returns the verified receipt.
-    /// Local only: the value is written to the device.
     ApplySetting {
         name: String,
         revision: u64,
         value: String,
     },
-    /// Lists the receipts of the settings applied on this computer.
     AppliedSettings,
-    /// Starts an allowlisted heavy command in the background, held while the
-    /// machine is busy. Unlike `RunHeavy` it returns at once.
     StartHeavy {
         task: String,
         command: String,
     },
-    /// Reads the heavy gate (busy or idle with the measured load), the running
-    /// heavy job and how the last one ended.
     HeavyStatus,
-    /// Stops the running heavy job.
     StopHeavy,
     PinTask {
         task: String,
@@ -518,6 +577,22 @@ pub enum LocalRequest {
 pub enum MediaKind {
     Search,
     Image,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AccountSetting {
+    Rename,
+    Model,
+    Price,
+    Budget,
+    UseOn,
+    FirstMate,
+    Crewmate,
+    Share,
+    Reserve,
+    Cap,
+    Cooldown,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -594,6 +669,10 @@ pub enum LocalReply {
     Output(Value),
     Refused { reason: String },
     Records { records: Vec<Value> },
+    DiscoveredDevices(Vec<crate::fleet::DiscoveredDevice>),
+    Pairing(Box<crate::fleet::PairingView>),
+    MachineConfiguration(Box<crate::fleet::MachineConfigurationView>),
+    ImportPreview(Value),
     FreezeStopped { stalls: Vec<u64>, dropped: usize },
     CorpusExported { path: String, events: usize },
 }
@@ -940,7 +1019,7 @@ impl LocalRequest {
     }
     #[must_use]
     pub fn is_cloud(&self) -> bool {
-        orbist_trace::skip!("Pure request classifier used for routing cloud operations");
+        orbist_trace::skip!("Pure classifier for cloud-scoped LocalRequest variants");
         matches!(
             self,
             Self::CloudStatus(_)
@@ -976,6 +1055,8 @@ impl LocalRequest {
                 | Self::SetPower(_)
                 | Self::Maintain(_)
                 | Self::QueueMobile(_)
+                | Self::CorrectInventory { .. }
+                | Self::SetInventoryPush { .. }
         )
     }
 }

@@ -114,6 +114,7 @@ pub trait ProjectSource {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Device {
+    pub node: Option<orbist_protocol::NodeKey>,
     pub name: String,
     pub role: String,
     pub address: String,
@@ -123,6 +124,12 @@ pub struct Device {
     pub restricted: bool,
     pub progress: Option<u8>,
     pub control_unavailable: Option<String>,
+    pub route: Option<String>,
+    pub last_contact_ms: Option<u64>,
+    pub desired_revision: Option<String>,
+    pub applied_revision: Option<String>,
+    pub drift: bool,
+    pub last_verified_ms: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -185,6 +192,9 @@ pub struct DeviceBoard {
     pub tailscale: TailscaleState,
     pub requests: Vec<orbist_protocol::DesktopRequest>,
     pub invite: Option<PhoneInvite>,
+    pub discovered: Vec<orbist_protocol::fleet::DiscoveredDevice>,
+    pub pairing: Option<orbist_protocol::fleet::PairingView>,
+    pub configurations: Vec<orbist_protocol::fleet::MachineConfigurationView>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -193,34 +203,24 @@ pub struct PhoneInvite {
     pub minutes_left: Option<u64>,
 }
 
-/// The heavy-job gate of the computer the desktop runs on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HeavyGate {
     pub computer: String,
-    /// Why a new heavy job would be held; `None` when the machine is idle.
     pub busy: Option<String>,
-    /// The measured load, for example `12% CPU`.
     pub load: String,
-    /// The running job: its command and seconds so far.
     pub running: Option<(String, u64)>,
     pub last: Option<String>,
-    /// The outcome of the last Run or Stop, including refusals.
     pub notice: Option<String>,
 }
 
 pub trait DeviceSource {
-    /// The heavy gate for this computer, or `None` where the desktop cannot
-    /// run heavy jobs (a remote view or a preview).
     fn heavy_gate(&self) -> Option<HeavyGate> {
         orbist_trace::skip!("Fixtures and remote views have no local service");
         None
     }
-    /// Starts a heavy job through the service; the outcome shows in
-    /// [`HeavyGate::notice`].
     fn run_heavy(&self, _command: &str) {
         orbist_trace::skip!("Fixtures and remote views have no local service");
     }
-    /// Stops the running heavy job.
     fn stop_heavy(&self) {
         orbist_trace::skip!("Fixtures and remote views have no local service");
     }
@@ -257,6 +257,73 @@ pub trait DeviceSource {
     fn devices(&self) -> DeviceBoard;
     fn set_preset(&self, preset: Workload);
     fn set_enrollment(&self, enrollment: Option<Enrollment>);
+    fn discover_devices(&self) -> Result<Vec<orbist_protocol::fleet::DiscoveredDevice>, String> {
+        orbist_trace::skip!("Fixtures have no live discovery daemon");
+        Ok(Vec::new())
+    }
+    fn authorize_pairing(
+        &self,
+        _name: &str,
+        _profile: orbist_protocol::cloud::Profile,
+        _address: Option<&str>,
+        _fingerprint: Option<&str>,
+    ) -> Result<orbist_protocol::fleet::PairingView, String> {
+        orbist_trace::skip!("Fixtures use in-memory pairing state only");
+        Err("Live pairing unavailable in fixture mode".to_owned())
+    }
+    fn cancel_pairing(&self, _offer_id: &str) -> Result<(), String> {
+        orbist_trace::skip!("Fixtures cancel pairing in memory");
+        Ok(())
+    }
+    fn revoke_pairing(&self, _target: &str) -> Result<(), String> {
+        orbist_trace::skip!("Fixtures revoke pairing in memory");
+        Ok(())
+    }
+    fn edit_machine_setting(
+        &self,
+        _node: &str,
+        _key: &str,
+        _value: &str,
+    ) -> Result<orbist_protocol::fleet::MachineConfigurationView, String> {
+        orbist_trace::skip!("Fixtures do not mutate backend machine config");
+        Err("Live machine configuration unavailable in fixture mode".to_owned())
+    }
+    fn resolve_setting_conflict(
+        &self,
+        _node: &str,
+        _key: &str,
+        _keep_ours: bool,
+    ) -> Result<orbist_protocol::fleet::MachineConfigurationView, String> {
+        orbist_trace::skip!("Fixtures do not mutate backend machine config");
+        Err("Live conflict resolution unavailable in fixture mode".to_owned())
+    }
+    fn set_standalone_homes(
+        &self,
+        _node: &str,
+        _enabled: bool,
+    ) -> Result<orbist_protocol::fleet::MachineConfigurationView, String> {
+        orbist_trace::skip!("Fixtures do not persist standalone home toggle");
+        Err("Live standalone home management unavailable in fixture mode".to_owned())
+    }
+    fn preview_import_home(
+        &self,
+        _source: &str,
+        _local: bool,
+    ) -> Result<serde_json::Value, String> {
+        orbist_trace::skip!("Fixtures have no filesystem import scanner");
+        Err("Live home import unavailable in fixture mode".to_owned())
+    }
+    fn import_home(
+        &self,
+        _source: &str,
+        _destination: &str,
+        _local: bool,
+        _acknowledge: bool,
+        _open_pr: bool,
+    ) -> Result<serde_json::Value, String> {
+        orbist_trace::skip!("Fixtures cannot write imported home files");
+        Err("Live home import unavailable in fixture mode".to_owned())
+    }
     fn retry_move(&self);
     fn device_action(&self, name: &str, action: DeviceAction);
     fn end_connection(&self, address: &str);
@@ -523,6 +590,10 @@ pub trait SecretSource {
     fn delete_history(&self);
     fn export_history(&self) -> Result<String, String>;
     fn check_secret(&self, name: &str) -> Result<(), String>;
+    fn pi_key(&self, _provider: &str, _key: String) -> Result<(), String> {
+        orbist_trace::skip!("Fixture sources have no vault");
+        Err("Host vault unavailable".into())
+    }
     fn custom_endpoint(&self, base: &str, key: String) -> Result<(), String>;
 }
 
@@ -656,6 +727,15 @@ pub trait IntelligenceSource {
     fn intelligence(&self) -> IntelligenceBoard;
     fn set_provider_mode(&self, provider: &str, one_active: bool);
     fn refresh_accounts(&self);
+    fn configure_account(
+        &self,
+        _id: &str,
+        _setting: orbist_protocol::local::AccountSetting,
+        _value: String,
+    ) -> Result<(), String> {
+        orbist_trace::skip!("Only a connected service persists account settings");
+        Err("Connect to the Orbist service".into())
+    }
     fn change_account(&self, id: &str, change: AccountChange);
 }
 

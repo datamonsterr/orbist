@@ -5,6 +5,17 @@ use serde_json::json;
 
 use super::NativeLaunch;
 
+#[must_use]
+pub fn pi_reference(provider: &str) -> String {
+    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+    use sha2::{Digest, Sha256};
+    orbist_trace::skip!("Bind vault access to the exact reviewed destination");
+    format!(
+        "api-{}",
+        URL_SAFE_NO_PAD.encode(Sha256::digest(provider.as_bytes()))
+    )
+}
+
 const CUSTOM: &str = "custom";
 const CUSTOM_KEY: &str = "ORBIST_PI_API_KEY";
 

@@ -1019,6 +1019,7 @@ fn live_cards_follow_delivery_holds_and_installed_release() {
             "a",
             "pool",
             execution::Window {
+                observed_at: None,
                 name: "daily".into(),
                 remaining: 80,
                 resets_at: 60,
@@ -1876,6 +1877,9 @@ fn custom_api_reuses_a_vault_key_only_for_its_reviewed_base() {
     );
     second.custom_endpoint(&base, String::new()).expect("reuse");
     server.join().expect("models requests");
+    second.settle();
+    assert_eq!(second.intelligence().accounts.len(), 1);
+    assert_eq!(second.intelligence().accounts[0].method, "Custom endpoint");
     assert!(!format!("{:?}", second.secrets()).contains("planted-api-key"));
 }
 
@@ -1966,6 +1970,112 @@ fn recorded_ask_survives_restart(cx: &mut TestAppContext) {
         asks(&home(folder.path()), NavigationTarget::Global),
         ["check the notes"]
     );
+}
+
+#[gpui::test]
+fn host_device_login_and_account_menu_persist(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt;
+    let folder = tempfile::tempdir().expect("home");
+    let bin = folder.path().join("bin");
+    fs::create_dir_all(&bin).expect("bin");
+    for name in ["claude", "codex"] {
+        let path = bin.join(name);
+        fs::write(
+            &path,
+            r#"#!/bin/sh
+case "$*" in
+    --version) echo 1.2.3 ;;
+    "auth login --claudeai"|"login --device-auth")
+        [ "$BROWSER" = true ] || exit 1
+        echo "https://auth.openai.com/codex/device"
+        echo "Enter this one-time code: ABCD-1234"
+        echo "access_token=planted-login-token" >&2
+        echo planted-login-token > "$HOME/login"
+        ;;
+    "auth status --json") [ -f "$HOME/login" ] && echo '{"loggedIn":true}' ;;
+    "login status") [ -f "$HOME/login" ] ;;
+    *) exit 1 ;;
+esac
+"#,
+        )
+        .expect("fake login");
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).expect("executable");
+    }
+    let live = Served::new(folder.path(), Programs::confined(&bin, folder.path()));
+    let (shell, cx) = window(cx, &live);
+    press(cx, "enter");
+    cx.simulate_resize(gpui::size(gpui::px(1440.), gpui::px(2400.)));
+    for name in ["Claude", "Codex"] {
+        common::show_settings(&shell, cx, SettingsTab::Intelligence);
+        click(cx, &format!("Add account: {name}"));
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            live.settle();
+            let board = live.intelligence();
+            assert!(!format!("{board:?}").contains("planted-login-token"));
+            if board.accounts.iter().any(|a| a.provider == name) {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "login timed out");
+            std::thread::yield_now();
+        }
+        common::show_settings(&shell, cx, SettingsTab::Intelligence);
+        click(cx, "Done");
+        live.settle();
+    }
+    for (id, field, value) in [
+        ("claude-1", "Rename", "Primary"),
+        ("Primary", "Share account", "alpha,beta"),
+    ] {
+        common::show_settings(&shell, cx, SettingsTab::Intelligence);
+        click(cx, &format!("Claude · {id}: More"));
+        click(cx, &format!("Claude · {id}: {field}"));
+        click(cx, field);
+        type_into(cx, value);
+        click(cx, "Save");
+        live.settle();
+    }
+    let board = live.intelligence();
+    assert!(
+        board
+            .accounts
+            .iter()
+            .any(|a| a.name == "Primary" && a.method.contains("workspaces alpha,beta"))
+    );
+    assert_eq!(shell.read_with(cx, Shell::composer_text), "");
+    live.seed(|home| {
+        orbist_engine::execution::reset_allowance(&mut desktop::Journal(home), "claude-1", 2)
+            .expect("fresh allowance");
+    });
+    live.admit_shared_run("claude-1", "alpha", "run-1")
+        .expect("first workspace");
+    live.admit_shared_run("claude-1", "beta", "run-1")
+        .expect("second workspace");
+    assert!(live.admit_shared_run("claude-1", "beta", "run-2").is_err());
+}
+
+#[gpui::test]
+fn pi_cancel_keeps_vault_empty_and_grok_connects_as_pi(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().expect("home");
+    let live = home(folder.path());
+    let (shell, cx) = window(cx, &live);
+    press(cx, "enter");
+    cx.simulate_resize(gpui::size(gpui::px(1440.), gpui::px(2400.)));
+    common::show_settings(&shell, cx, SettingsTab::Intelligence);
+    click(cx, "Add account: Pi");
+    click(cx, "API key");
+    type_into(cx, "planted-key");
+    click(cx, "Cancel");
+    assert_eq!(live.intelligence().accounts.len(), 0);
+    click(cx, "Add account: Pi");
+    click(cx, "Grok");
+    click(cx, "API key");
+    type_into(cx, "planted-grok-key");
+    click(cx, "Connect");
+    live.settle();
+    let board = live.intelligence();
+    assert_eq!(board.accounts[0].provider, "Pi");
+    assert!(!format!("{board:?}").contains("planted"));
 }
 
 #[gpui::test]

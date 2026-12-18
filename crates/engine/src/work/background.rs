@@ -1,6 +1,3 @@
-//! One heavy job at a time, started in the background so the service stays
-//! free to report its state and stop it.
-
 use std::{
     path::{Path, PathBuf},
     sync::{
@@ -19,7 +16,6 @@ use crate::execution::{Hook, Scrubber};
 
 const OUTPUT_LIMIT: usize = 8192;
 
-/// The heavy job that is running now.
 #[derive(Debug, Clone)]
 pub struct Running {
     pub pid: Option<u32>,
@@ -27,7 +23,6 @@ pub struct Running {
     pub started: Instant,
 }
 
-/// How the last heavy job ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Finished {
     pub succeeded: bool,
@@ -53,14 +48,12 @@ fn slot() -> MutexGuard<'static, Slot> {
     SLOT.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Whether a heavy job is running.
 #[must_use]
 pub fn heavy_running() -> bool {
     orbist_trace::skip!("Read-only state");
     slot().running.is_some()
 }
 
-/// The gate and job state the Devices page shows.
 #[derive(Debug, Clone)]
 pub struct HeavyState {
     pub load: Load,
@@ -81,8 +74,6 @@ pub fn heavy_state(load: Load, limits: Limits) -> HeavyState {
     }
 }
 
-/// Ends the running heavy job and its process group. Returns whether a job
-/// was running.
 #[must_use]
 pub fn stop_heavy() -> bool {
     let slot = slot();
@@ -94,7 +85,6 @@ pub fn stop_heavy() -> bool {
     running
 }
 
-/// Runs only the `before` hook; the background job runs `after` when it ends.
 pub struct BeforeOnly<H>(pub H);
 
 impl<H: Hook> Hook for BeforeOnly<H> {
@@ -109,9 +99,6 @@ impl<H: Hook> Hook for BeforeOnly<H> {
     }
 }
 
-/// A [`Shell`] that starts the command on a thread under the usual command
-/// limits and returns at once. The thread runs the `post` hook and records how
-/// the job ended. Read [`DetachedShell::pid`] afterwards to register the job.
 pub struct DetachedShell<'a> {
     pub directory: &'a Path,
     pub post: Option<String>,
@@ -129,7 +116,6 @@ impl<'a> DetachedShell<'a> {
         }
     }
 
-    /// The started job's process id, once the command has launched.
     pub fn pid(&mut self) -> Option<u32> {
         orbist_trace::skip!("Waits briefly for the launch; the heavy request records the start");
         self.started

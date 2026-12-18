@@ -1,4 +1,6 @@
+pub mod config;
 mod moves;
+pub mod pairing;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -290,17 +292,33 @@ struct Origin {
     grants: Vec<String>,
 }
 
-pub fn delegate(home: &mut Coordinator, parent: &str, task: &str) -> Result<(), ReplicaError> {
+pub fn delegate(
+    home: &mut Coordinator,
+    parent: &str,
+    task: &str,
+    criterion: &str,
+) -> Result<(), ReplicaError> {
+    if criterion.trim().is_empty() {
+        return Err(ReplicaError::MissingCriteria);
+    }
     orbist_trace::event!("task.delegated", "parent": parent, "task": task);
     let Some(source) = super::task_of(home, parent)? else {
         return Err(ReplicaError::NotLeader);
     };
+    if children(home, task)?.contains(parent)
+        || origin(home, task)?.is_some_and(|o| o.parent != parent)
+    {
+        return Err(ReplicaError::Contested);
+    }
     let approved = effective_grants(home, &source)?;
     let origin = Origin {
         parent: parent.to_owned(),
         grants: approved,
     };
-    let mut changes = vec![journal::put(format!("{ORIGIN}{task}"), &origin)?];
+    let mut changes = vec![
+        work::definition(home, &TaskId(task.to_owned()), criterion, true)?,
+        journal::put(format!("{ORIGIN}{task}"), &origin)?,
+    ];
     if let Some(caller) = journal::get::<serde_json::Value>(home, &Coordinator::caller_key(parent))?
     {
         changes.push(journal::put(Coordinator::caller_key(task), &caller)?);
@@ -376,7 +394,12 @@ fn task_order(
         worker: node.clone(),
         origin,
         profile: applied,
-        prompt: work::preference_prompt(home, ProjectId(profile.project), &task.input)?,
+        prompt: host::with_definition(
+            home,
+            task,
+            &work::preference_prompt(home, ProjectId(profile.project), &task.input)?,
+            false,
+        )?,
         instructions: work::instructions(home, task.target)?,
         handoff: None,
     })
@@ -409,6 +432,40 @@ pub(super) fn hold(home: &mut Coordinator, run: &Run, message: &str) -> Result<b
         )?;
     }
     Ok(true)
+}
+
+pub(super) fn parent_hold(
+    home: &mut Coordinator,
+    task: &str,
+) -> Result<Option<String>, ReplicaError> {
+    orbist_trace::skip!("Read-only admission check before either local or fleet placement");
+    let Some(origin) = origin(home, task)? else {
+        return Ok(None);
+    };
+    let parent = origin.parent;
+    let pending: Vec<String> = journal::get(home, &pending_prompt(&parent))?.unwrap_or_default();
+    if journal::keys(home, &wake_prefix(&parent))?.len() + pending.len() >= 5 {
+        return Ok(Some(format!(
+            "Parent unavailable · {parent} · 5 unconsumed reports"
+        )));
+    }
+    if let Some(run) = host::run_of(home, &parent)? {
+        let blocked = matches!(run.state, RunState::WaitingOnUser | RunState::Failed)
+            || run.detail.starts_with("Allowance ")
+            || run.detail.starts_with("Parent unavailable");
+        let unavailable = !run.account.is_empty()
+            && (execution::resolve_mode(&super::Journal(home), &run.account).is_err()
+                || !execution::available(
+                    &super::Journal(home),
+                    &run.account,
+                    &run.provider,
+                    host::now(),
+                )?);
+        if blocked || unavailable {
+            return Ok(Some(format!("Parent unavailable · {parent}")));
+        }
+    }
+    Ok(None)
 }
 
 fn candidate<'a>(
@@ -628,6 +685,7 @@ pub(super) fn place(
     let policy = execution::limits::policy(&Journal(home), &task.id.0)?;
     let mut choices = BTreeMap::new();
     let mut best_blocker: Option<(Blocker, &str)> = None;
+    let mut pending_hold: Option<String> = None;
     for worker in &workers {
         if pin.is_some_and(|id| *id != worker.id) {
             continue;
@@ -641,6 +699,13 @@ pub(super) fn place(
                 return hold(home, run, reason);
             }
             record_blocker(&mut best_blocker, blocker_rank(reason), reason.as_str());
+            continue;
+        }
+        if let Some(pending_key) = config::pending_revision_for_task(home, &worker.id, &task)? {
+            pending_hold = Some(format!(
+                "Waiting for pending revision ({pending_key}) on {}.",
+                worker.name
+            ));
             continue;
         }
         if let Some(profile) = candidate(home, worker, project, &repository, &mode) {
@@ -662,11 +727,19 @@ pub(super) fn place(
         }
     }
     let Some(node) = rank_worker(&workers, &choices) else {
+        if let Some(reason) = pending_hold.as_deref() {
+            return hold(home, run, reason);
+        }
         return hold(home, run, &no_worker_message(best_blocker, pin.is_some()));
     };
     let attempt = next_attempt(home, &task.id).ok_or(ReplicaError::Contested)?;
     let profile = choices[node.0.as_str()];
     let order = task_order(home, &policy, &task, node, profile, attempt)?;
+    dispatch(home, run, order)
+}
+
+fn dispatch(home: &mut Coordinator, run: &Run, order: Order) -> Result<bool, ReplicaError> {
+    orbist_trace::skip!("Placement and dispatch_order record the assignment");
     let assigned = Run {
         detail: "Assigned. Waiting for the provider to start.".into(),
         ..run.clone()
@@ -967,6 +1040,7 @@ fn device_control(
         (DeviceControl::Restart, ControlState::Failed(reason)) => {
             fleet::DeviceControlView::RestartFailed { reason }
         }
+        (DeviceControl::Reclaim { .. } | DeviceControl::LimitConcurrency { .. }, _) => return None,
     })
 }
 
@@ -1019,6 +1093,21 @@ fn device_views(home: &Coordinator, now: u64) -> Result<Vec<fleet::DeviceView>, 
         let capabilities = home.capabilities(node);
         let control_supported = capabilities.contains(orbist_protocol::DEVICE_CONTROL);
         let control = device_control(home.control(node)?);
+        let route = home.member_route(node).map(str::to_owned).or_else(|| {
+            if address.starts_with("100.") {
+                Some("Tailscale".to_owned())
+            } else if !address.is_empty() && address != node.0 {
+                Some("Direct".to_owned())
+            } else {
+                None
+            }
+        });
+        let cfg = config::machine_configuration(home, &node.0)?;
+        let health_history = crate::health::read_history(home, node, now / 1000).ok();
+        let last_verified_ms = health_history
+            .as_ref()
+            .and_then(crate::health::History::last_contact)
+            .map(|secs| secs * 1000);
         views.push(fleet::DeviceView {
             node: node.clone(),
             name,
@@ -1030,6 +1119,12 @@ fn device_views(home: &Coordinator, now: u64) -> Result<Vec<fleet::DeviceView>, 
             restart_supported: control_supported
                 && capabilities.contains(orbist_protocol::DEVICE_RESTART),
             control,
+            route,
+            last_contact_ms: (status.last_seen.0 > 0).then_some(status.last_seen.0),
+            desired_revision: Some(cfg.desired_revision.clone()),
+            applied_revision: Some(cfg.applied_revision.clone()),
+            drift: cfg.desired_revision != cfg.applied_revision || !cfg.conflicts.is_empty(),
+            last_verified_ms,
         });
     }
     Ok(views)
@@ -1053,6 +1148,9 @@ pub fn view(home: &Coordinator, now: u64) -> Result<fleet::View, ReplicaError> {
         )),
         devices: device_views(home, now)?,
         standby: home.standby_status(),
+        discovered: home.discovered().to_vec(),
+        pairing: pairing::view(home, now)?,
+        configurations: config::machine_configurations(home)?,
         ..fleet::View::default()
     };
     for project in projects(home)? {
@@ -1262,6 +1360,35 @@ pub(super) fn reconcile(home: &mut Coordinator, now_ms: u64) -> Result<(), Repli
     Ok(())
 }
 
+pub(super) fn local_result(home: &Coordinator, run: &Run) -> Result<Vec<Change>, ReplicaError> {
+    orbist_trace::skip!("Assemble parent wake and inbox entries for atomic local completion");
+    let Some(link) = origin(home, &run.task)? else {
+        return Ok(vec![]);
+    };
+    if home.check_caller(&run.task).is_err() {
+        return Ok(vec![]);
+    }
+    let parent = link.parent;
+    let position = super::turns(home, &run.task)?.len();
+    let id = format!("local-{}-{position}", run.task);
+    let body = orbist_remote::control::Report {
+        scope: orbist_remote::control::RunScope {
+            origin: parent.clone(),
+            task: run.task.clone(),
+            run: id.clone(),
+            worker: home.identity().device_name.clone(),
+        },
+        sequence: 1,
+        status: Status::Completed,
+        summary: run.detail.clone(),
+    }
+    .framed();
+    Ok(vec![
+        journal::put(format!("inbox/{parent}/{id}"), &body)?,
+        journal::put(format!("{}{id}", wake_prefix(&parent)), &body)?,
+    ])
+}
+
 pub(super) fn follow_ups(
     home: &Coordinator,
     task: &str,
@@ -1293,4 +1420,90 @@ pub(super) fn begin(
     }
     changes.push(journal::put(key, &pending)?);
     records::commit(home, &changes)
+}
+
+#[test]
+fn parent_hold_drains_then_releases_in_order() -> Result<(), Box<dyn std::error::Error>> {
+    use orbist_protocol::{PeerIdentity, TailnetId};
+    let folder = tempfile::tempdir()?;
+    let store = orbist_store::Store::open(&folder.path().join("parent.redb"))?;
+    let identity = PeerIdentity {
+        node_key: NodeKey("node-1".into()),
+        tailnet_id: TailnetId("tailnet-1".into()),
+        device_name: "host".into(),
+    };
+    let mut home = Coordinator::restore(identity, ([100, 64, 0, 1], 4100).into(), store)?;
+    let mut parent = Run::waiting("root");
+    parent.state = RunState::Working;
+    parent.account = "a".into();
+    parent.provider = "claude".into();
+    host::save(&mut home, &parent)?;
+    execution::record_login(&mut super::Journal(&mut home), "a", "claude")?;
+    execution::set_account_metric(&mut super::Journal(&mut home), "a", "metered", "true")?;
+    let sample = execution::Reading {
+        window: 1,
+        remaining: 0,
+        limit: None,
+        resets_at: None,
+        window_ms: None,
+        percentage: false,
+    };
+    execution::apply_reading(
+        &mut super::Journal(&mut home),
+        "a",
+        Ok(Some(sample)),
+        host::now() * 1000,
+    )?;
+    for i in 1..=5 {
+        let mut run = Run::waiting(&format!("t{i}"));
+        if i <= 2 {
+            run.state = RunState::Working;
+        }
+        host::save(&mut home, &run)?;
+        commit(
+            &mut home,
+            journal::put(
+                format!("{ORIGIN}{}", run.task),
+                &Origin {
+                    parent: "root".into(),
+                    grants: vec![],
+                },
+            )?,
+        )?;
+    }
+    let programs = execution::Programs::none();
+    let setup = host::Setup {
+        data: folder.path(),
+        programs: &programs,
+    };
+    assert!(host::prepare_runs(&mut home, setup)?.is_empty());
+    for i in 1..=5 {
+        let run = host::run_of(&home, &format!("t{i}"))?.unwrap();
+        if i <= 2 {
+            assert_eq!(run.state, RunState::Working);
+        } else {
+            assert_eq!(run.detail, "Parent unavailable · root");
+        }
+    }
+    execution::apply_reading(
+        &mut super::Journal(&mut home),
+        "a",
+        Ok(Some(execution::Reading {
+            window: 2,
+            remaining: 1,
+            ..sample
+        })),
+        host::now() * 1000,
+    )?;
+    assert_eq!(parent_hold(&mut home, "t3")?, None);
+    let key = pending_prompt("root");
+    commit(&mut home, journal::put(key.clone(), &vec!["result"; 5])?)?;
+    assert!(
+        parent_hold(&mut home, "t3")?
+            .unwrap()
+            .contains("5 unconsumed reports")
+    );
+    commit(&mut home, journal::delete(key))?;
+    assert_eq!(parent_hold(&mut home, "t3")?, None);
+    Ok(())
 }

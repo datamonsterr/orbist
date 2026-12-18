@@ -14,7 +14,7 @@ use super::super::{
     Shell,
 };
 use super::{Head, act, card, divided, floating, item, outline, row, section, segmented, titled};
-use crate::flows::{Enrollment, Pairing, Profile};
+use crate::flows::{Pairing, Profile};
 use crate::keys::keycap_for;
 use crate::pages::{Intent, PageState};
 use crate::sources::{
@@ -326,6 +326,7 @@ fn device_menu(device: &Device, fleet: &View, cx: &mut Context<Shell>) -> AnyEle
     )
 }
 
+#[allow(clippy::too_many_lines)]
 fn device_row(
     index: usize,
     device: &Device,
@@ -347,9 +348,38 @@ fn device_row(
     if !device.address.is_empty() {
         parts.push(device.address.clone());
     }
+    if let Some(route) = &device.route
+        && !route.is_empty()
+    {
+        parts.push(route.clone());
+    }
     if !device.status.is_empty() {
         parts.push(device.status.clone());
     }
+    let contact = device.last_contact_ms.and_then(|ms| {
+        i64::try_from(ms)
+            .ok()
+            .and_then(|s| jiff::Timestamp::from_millisecond(s).ok())
+            .map(|ts| ts.strftime(tr!("%R UTC")).to_string())
+    });
+    let revision_summary = match (&device.desired_revision, &device.applied_revision) {
+        (Some(desired), Some(applied)) if device.drift => Some(tr!(
+            "Pending {applied} -> {desired}",
+            applied = applied,
+            desired = desired
+        )),
+        (_, Some(applied)) => Some(applied.clone()),
+        _ => None,
+    };
+    let meta = [
+        device.route.as_deref(),
+        contact.as_deref(),
+        revision_summary.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(" · ");
     let accounts = (!device.phone).then(|| {
         if device.accounts.is_empty() {
             tr!("no accounts").to_owned()
@@ -392,6 +422,7 @@ fn device_row(
                 .flex()
                 .flex_col()
                 .child(mono(device.address.clone(), 12.0).text_color(theme::quiet()))
+                .children((!meta.is_empty()).then(|| mono(meta, 11.5).text_color(theme::quiet())))
                 .children(accounts.map(|labels| mono(labels, 12.0).text_color(theme::quiet()))),
         )
         .child(
@@ -586,14 +617,46 @@ fn adders(shell: &Shell, invite: Option<&PhoneInvite>, cx: &mut Context<Shell>) 
         .into_any_element()
 }
 
-fn pairing(current: Option<Enrollment>, cx: &mut Context<Shell>) -> Option<AnyElement> {
-    let enrollment = current?;
+fn pairing_countdown(expires_at_ms: u64) -> String {
+    orbist_trace::skip!("Formats remaining pairing countdown from wall clock");
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+    if now_ms >= expires_at_ms {
+        return tr!("Expired").to_owned();
+    }
+    let remaining_secs = (expires_at_ms - now_ms) / 1000;
+    let minutes = remaining_secs / 60;
+    let seconds = remaining_secs % 60;
+    tr!("In {m}m {s}s", m = minutes, s = seconds)
+}
+
+#[allow(clippy::too_many_lines)]
+fn pairing(board: &DeviceBoard, cx: &mut Context<Shell>) -> Option<AnyElement> {
+    orbist_trace::skip!("Renders device discovery and pairing section");
+    let enrollment = board.enrollment?;
     let chosen = enrollment.chosen.map(|profile| profile.explain().0);
     let line = |spoken: String, title: String, text: String| row(spoken).child(titled(title, text));
-    let rows: Vec<AnyElement> = match enrollment.state {
-        Pairing::Discovered => Profile::ALL
-            .into_iter()
-            .map(|profile| {
+    let mut rows: Vec<AnyElement> = Vec::new();
+    for candidate in &board.discovered {
+        let subtitle = format!(
+            "{} · {} · {}",
+            candidate.address,
+            candidate.transport,
+            tr!("Untrusted until authorized")
+        );
+        rows.push(
+            line(
+                format!("{}: {subtitle}", candidate.name),
+                candidate.name.clone(),
+                subtitle,
+            )
+            .into_any_element(),
+        );
+    }
+    match enrollment.state {
+        Pairing::Discovered => {
+            rows.extend(Profile::ALL.into_iter().map(|profile| {
                 let (name, text) = profile.explain();
                 line(format!("{name}: {text}"), name.to_owned(), text.to_owned())
                     .child(outline(
@@ -603,37 +666,78 @@ fn pairing(current: Option<Enrollment>, cx: &mut Context<Shell>) -> Option<AnyEl
                         cx,
                     ))
                     .into_any_element()
-            })
-            .collect(),
-        Pairing::Waiting => vec![
-            line(
+            }));
+        }
+        Pairing::Waiting => {
+            let mut waiting = line(
                 tr!("Pairing: waiting for the other computer").to_owned(),
                 tr!("Pairing").to_owned(),
-                tr!("Waiting for the other computer").to_owned(),
-            )
-            .child(outline(
-                tr!("Pairing: Authorize"),
-                tr!("Authorize"),
-                Intent::Authorize,
-                cx,
-            ))
-            .child(outline(
-                tr!("Pairing: Cancel"),
-                tr!("Cancel"),
-                Intent::CancelPairing,
-                cx,
-            ))
-            .into_any_element(),
-            line(
-                tr!("Code expires: in 4m 30s").to_owned(),
-                tr!("Code expires").to_owned(),
-                tr!("In 4m 30s").to_owned(),
-            )
-            .into_any_element(),
-        ],
+                board.pairing.as_ref().map_or_else(
+                    || tr!("Waiting for the other computer").to_owned(),
+                    |pair| pair.progress.clone(),
+                ),
+            );
+            if board.pairing.is_none() {
+                waiting = waiting.child(outline(
+                    tr!("Pairing: Authorize"),
+                    tr!("Authorize"),
+                    Intent::Authorize,
+                    cx,
+                ));
+            }
+            rows.push(
+                waiting
+                    .child(outline(
+                        tr!("Pairing: Cancel"),
+                        tr!("Cancel"),
+                        Intent::CancelPairing,
+                        cx,
+                    ))
+                    .into_any_element(),
+            );
+            if let Some(pair) = &board.pairing {
+                let countdown = pairing_countdown(pair.expires_at_ms);
+                rows.push(
+                    line(
+                        tr!("Code expires: {countdown}", countdown = countdown),
+                        tr!("Code expires").to_owned(),
+                        countdown,
+                    )
+                    .into_any_element(),
+                );
+                if !pair.compare_phrase.is_empty() {
+                    rows.push(fact(tr!("Compare phrase"), &pair.compare_phrase));
+                }
+                if !pair.join_command.is_empty() {
+                    rows.push(
+                        line(
+                            pair.join_command.clone(),
+                            tr!("Join command").to_owned(),
+                            pair.join_command.clone(),
+                        )
+                        .child(outline(
+                            tr!("Copy command"),
+                            tr!("Copy command"),
+                            Intent::CopyInvite(pair.join_command.clone()),
+                            cx,
+                        ))
+                        .into_any_element(),
+                    );
+                }
+            } else {
+                rows.push(
+                    line(
+                        tr!("Code expires: in 4m 30s").to_owned(),
+                        tr!("Code expires").to_owned(),
+                        tr!("In 4m 30s").to_owned(),
+                    )
+                    .into_any_element(),
+                );
+            }
+        }
         Pairing::Paired => {
             let text = tr!("paired as {a0}", a0 = chosen.unwrap_or(tr!("Worker")));
-            vec![
+            rows.push(
                 line(
                     tr!("Pairing: {text}", text = text),
                     tr!("Pairing").to_owned(),
@@ -646,23 +750,25 @@ fn pairing(current: Option<Enrollment>, cx: &mut Context<Shell>) -> Option<AnyEl
                     cx,
                 ))
                 .into_any_element(),
-            ]
+            );
         }
-        Pairing::Revoked => vec![
-            line(
-                tr!("Pairing: access revoked").to_owned(),
-                tr!("Pairing").to_owned(),
-                tr!("Access revoked").to_owned(),
-            )
-            .child(outline(
-                tr!("Pairing: Discover again"),
-                tr!("Discover again"),
-                Intent::Discover,
-                cx,
-            ))
-            .into_any_element(),
-        ],
-    };
+        Pairing::Revoked => {
+            rows.push(
+                line(
+                    tr!("Pairing: access revoked").to_owned(),
+                    tr!("Pairing").to_owned(),
+                    tr!("Access revoked").to_owned(),
+                )
+                .child(outline(
+                    tr!("Pairing: Discover again"),
+                    tr!("Discover again"),
+                    Intent::Discover,
+                    cx,
+                ))
+                .into_any_element(),
+            );
+        }
+    }
     Some(divided(rows).into_any_element())
 }
 
@@ -962,6 +1068,7 @@ fn heavy_section(
     ))
 }
 
+#[allow(clippy::too_many_lines)]
 pub fn view(
     shell: &Shell,
     state: &PageState,
@@ -1040,7 +1147,7 @@ pub fn view(
     }
     body.extend(super::fleet::devices(&fleet, cx));
     body.push(adders(shell, board.invite.as_ref(), cx));
-    body.extend(pairing(board.enrollment, cx));
+    body.extend(pairing(&board, cx));
     if !board.connections.is_empty() {
         body.push(section(
             tr!("Connections from other devices"),
@@ -1061,6 +1168,75 @@ pub fn view(
         body.push(limits(machine, window, cx));
     }
     body.push(section(tr!("Settings in effect"), in_effect(&board)));
+    for config in &board.configurations {
+        let mut rows = vec![
+            row(format!("standalone-homes-{}", config.node.0))
+                .child(titled(
+                    tr!("Manage standalone harness homes"),
+                    tr!("Opt in to manage isolated logins and standalone harness homes"),
+                ))
+                .child(outline(
+                    format!("standalone-homes-toggle-{}", config.node.0),
+                    if config.standalone_homes {
+                        tr!("Enabled")
+                    } else {
+                        tr!("Off")
+                    },
+                    Intent::SetStandaloneHomes(config.node.0.clone(), !config.standalone_homes),
+                    cx,
+                ))
+                .into_any_element(),
+        ];
+        for item in &config.settings {
+            let mut detail = format!(
+                "{} · {} · {} / {}",
+                item.source, item.target, item.applied_revision, item.desired_revision
+            );
+            if let Some(limit) = &item.policy_limit {
+                detail.push_str(" · ");
+                detail.push_str(limit);
+            }
+            if item.pending {
+                detail.push_str(" · ");
+                detail.push_str(tr!("Pending"));
+            }
+            let mut line = row(format!("{}: {}: {}", config.node.0, item.key, item.value))
+                .child(titled(format!("{} · {}", item.key, item.value), detail));
+            if item.conflict.is_some() {
+                line = line
+                    .child(outline(
+                        format!("keep-desired-{}-{}", config.node.0, item.key),
+                        tr!("Keep desired"),
+                        Intent::ResolveSettingConflict {
+                            node: config.node.0.clone(),
+                            key: item.key.clone(),
+                            keep_ours: true,
+                        },
+                        cx,
+                    ))
+                    .child(outline(
+                        format!("keep-local-{}-{}", config.node.0, item.key),
+                        tr!("Keep local"),
+                        Intent::ResolveSettingConflict {
+                            node: config.node.0.clone(),
+                            key: item.key.clone(),
+                            keep_ours: false,
+                        },
+                        cx,
+                    ));
+            }
+            rows.push(line.into_any_element());
+        }
+        body.push(section(
+            &tr!(
+                "{machine} configuration · {applied} / {desired}",
+                machine = config.machine,
+                applied = config.applied_revision,
+                desired = config.desired_revision
+            ),
+            divided(rows),
+        ));
+    }
     (
         Head::new(
             tr!("Devices"),

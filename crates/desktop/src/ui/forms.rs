@@ -17,6 +17,7 @@ pub struct Forms {
     pub time: Entity<InputState>,
     pub minutes: Entity<InputState>,
     pub base: Entity<InputState>,
+    pub account_value: Entity<InputState>,
     pub api_key: Entity<InputState>,
     pub secret_name: Entity<InputState>,
     pub secret_value: Entity<InputState>,
@@ -47,6 +48,7 @@ impl Forms {
             time: input("08:30", false),
             minutes: input("30", false),
             base: input("https://example.com/v1", false),
+            account_value: input("", false),
             api_key: input(tr!("API key"), true),
             secret_name: input(tr!("NAME"), false),
             secret_value: input(tr!("Value"), true),
@@ -215,6 +217,17 @@ impl Shell {
         }
     }
 
+    fn save_account(&mut self, cx: &Context<Self>) -> Option<Intent> {
+        orbist_trace::skip!("Account settings and labels stay out of traces");
+        let (id, setting) = self.pages.account_edit.clone()?;
+        let value = self.forms.account_value.read(cx).value().to_string();
+        self.pages.settings_error = self.sources().configure_account(&id, setting, value).err();
+        self.pages
+            .settings_error
+            .is_none()
+            .then_some(Intent::CancelAccount)
+    }
+
     pub(super) fn secret_entry(
         &mut self,
         intent: &Intent,
@@ -234,6 +247,19 @@ impl Shell {
                     code,
                 )))
             }
+            Intent::EditAccount(..) | Intent::CancelAccount => {
+                self.forms
+                    .account_value
+                    .update(cx, |input, cx| input.set_value("", window, cx));
+                None
+            }
+            Intent::SaveAccount => self.save_account(cx),
+            Intent::CustomEndpoint(_) => {
+                self.forms
+                    .api_key
+                    .update(cx, |input, cx| input.set_value("", window, cx));
+                None
+            }
             Intent::ConnectEndpoint => {
                 let base = self.forms.base.read(cx).value().trim().to_owned();
                 let key = self.forms.api_key.read(cx).value().to_string();
@@ -241,9 +267,11 @@ impl Shell {
                     .api_key
                     .update(cx, |input, cx| input.set_value("", window, cx));
                 self.pages.vault_notice = Some(
-                    self.sources()
-                        .custom_endpoint(&base, key)
-                        .map_or_else(|error| error, |()| tr!("Connected · key saved").into()),
+                    match self.pages.pi_provider {
+                        Some(provider) => self.sources().pi_key(provider, key),
+                        None => self.sources().custom_endpoint(&base, key),
+                    }
+                    .map_or_else(|error| error, |()| tr!("Connected · key saved").into()),
                 );
                 None
             }

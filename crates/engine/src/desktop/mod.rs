@@ -31,11 +31,12 @@ pub use catalog::{
     runbooks, save_rule, save_rule_at, save_secret, secrets, slots,
 };
 pub use checkpoints::{
-    CaptureError, RecoveryView, capture_run, capture_runs, recovery_summary, recovery_view,
+    CaptureError, RecoveryView, capture_run, capture_runs, checkpoint_result, recovery_summary,
+    recovery_view,
 };
 pub use commands::{
-    HEAVY_SCOPE, allow_task_commands, applied_device_settings, apply_device_setting, export_history,
-    heavy_status, run_task_command, start_heavy_command, stop_heavy_job,
+    HEAVY_SCOPE, allow_task_commands, applied_device_settings, apply_device_setting,
+    export_history, heavy_status, run_task_command, start_heavy_command, stop_heavy_job,
 };
 pub use decisions::{Decision, answer, decisions, record_decision};
 pub(crate) use host::working;

@@ -492,7 +492,6 @@ pub fn run_heavy_command(
     run_heavy_command_with(home, journal, &job, &mut hooks, &mut shell)
 }
 
-/// One heavy command to run: for which task, and its effect id.
 #[derive(Debug, Clone, Copy)]
 pub struct HeavyJob<'a> {
     pub task: &'a str,
@@ -500,8 +499,6 @@ pub struct HeavyJob<'a> {
     pub effect: &'a str,
 }
 
-/// Runs an allowlisted heavy command through `hooks` and `shell`. The caller
-/// chooses the shell, so a service can start the job in the background.
 pub fn run_heavy_command_with(
     home: &mut Coordinator,
     journal: &mut impl Durable,

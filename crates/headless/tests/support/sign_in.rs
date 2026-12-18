@@ -38,6 +38,7 @@ fn main() {
             }
         }
         "login --device-auth" => {
+            eprintln!("access_token=planted-private-token");
             if !no_browser {
                 fs::write(home.join("cli-opened-browser"), "opened\n").unwrap();
             }

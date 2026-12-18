@@ -24,6 +24,7 @@ impl Sim {
         match action {
             Action::PoolWindow(account, pool, name, remaining, resets_at) => {
                 let window = Window {
+                    observed_at: None,
                     name: name.to_owned(),
                     remaining: u32::try_from(remaining).map_err(|_| FAILED)?,
                     resets_at,

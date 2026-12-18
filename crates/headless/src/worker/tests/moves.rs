@@ -343,7 +343,12 @@ async fn transfer_waits_for_children_even_after_a_stop_request() -> TestResult {
     let mut child = j.order.clone();
     child.attempt = attempt("dependent", "1");
     child.origin.clone_from(&j.order.attempt.task_id.0);
-    desktop::fleet::delegate(&mut j.fleet.coordinator, &child.origin, "dependent")?;
+    desktop::fleet::delegate(
+        &mut j.fleet.coordinator,
+        &child.origin,
+        "dependent",
+        "Deliver requested change",
+    )?;
     j.fleet.coordinator.dispatch_order(child.clone(), &[])?;
     assert!(j.preview().is_err());
     j.fleet.coordinator.stop_order(&child.attempt)?;

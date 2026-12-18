@@ -27,7 +27,8 @@ pub(super) const RUNS: &str = "desktop/run/";
 use execution::limits::{self, Observation};
 const CONTINUE: &str =
     "Continue the task where you stopped. Do not repeat work that is already done.";
-const NATIVE: [(Harness, &str); 3] = [
+const NATIVE: [(Harness, &str); 4] = [
+    (Harness::Pi, "pi"),
     (Harness::Claude, "claude"),
     (Harness::Codex, "codex"),
     (Harness::Antigravity, "antigravity"),
@@ -99,6 +100,34 @@ impl Setup<'_> {
         installed: bool,
     ) -> Result<NativeLaunch, String> {
         orbist_trace::skip!("Preparation is recorded with the launch; account paths are private");
+        if harness == Harness::Pi && installed {
+            use execution::Vault;
+            let provider = super::secrets(home)
+                .map_err(|e| e.to_string())?
+                .into_iter()
+                .find(|entry| {
+                    entry.protected
+                        && entry.name == run.account
+                        && execution::pi_reference(&entry.use_note) == run.account
+                })
+                .ok_or("Review the Pi destination on this host")?
+                .use_note;
+            let key = execution::TaskVault::new(self.data, "Pi launch")
+                .load(&run.account)
+                .map_err(|_| "Unlock the host vault")?
+                .ok_or("Enter the provider key on this host")?;
+            let root = self.logins().join(&run.account);
+            let model = journal::get::<execution::PoolAccount>(
+                home,
+                &format!("pool-account/{}", run.account),
+            )
+            .map_err(|e| e.to_string())?
+            .and_then(|mut pool| pool.metrics.remove("model"))
+            .unwrap_or_else(|| "default".to_owned());
+            execution::prepare_pi_home(&provider, &model, &root)
+                .map_err(|_| "Cannot prepare the Pi login")?;
+            return Ok(execution::pi_launch(&provider, &root, Some(key)));
+        }
         let ask_before_tools = match task.target {
             NavigationTarget::Project(id) => projects::projects(home)
                 .ok()
@@ -486,6 +515,7 @@ fn finish_agent(home: &mut Coordinator, setup: Setup<'_>, task: &str) -> Result<
 }
 
 fn register_logins(home: &mut Coordinator, installed: &[Harness]) -> Result<(), ReplicaError> {
+    orbist_trace::skip!("Account registration and quota changes are recorded separately");
     let held = accounts(home)?;
     for (harness, provider) in NATIVE {
         let managed: Vec<_> = held
@@ -494,8 +524,15 @@ fn register_logins(home: &mut Coordinator, installed: &[Harness]) -> Result<(), 
             .collect();
         for account in &managed {
             remember(home, &account.sign_in.identity, provider)?;
+            let id = &account.sign_in.identity;
+            if !execution::pool_account(&Journal(home), id)?
+                .metrics
+                .contains_key("metered")
+            {
+                execution::set_account_metric(&mut Journal(home), id, "metered", "true")?;
+            }
         }
-        if harness == Harness::Antigravity || !installed.contains(&harness) {
+        if matches!(harness, Harness::Antigravity | Harness::Pi) || !installed.contains(&harness) {
             continue;
         }
         let system = format!("system-{provider}");
@@ -683,6 +720,11 @@ pub fn prepare_runs(home: &mut Coordinator, setup: Setup<'_>) -> Result<Vec<Orde
             Err(_) => return Err(ReplicaError::Unreplicated),
         }
     }
+    waiting.sort_by_key(|run| {
+        run.task
+            .strip_prefix('t')
+            .and_then(|id| id.parse::<u64>().ok())
+    });
     waiting.extend(retries);
     if waiting.is_empty() {
         return Ok(Vec::new());
@@ -703,7 +745,14 @@ pub fn prepare_runs(home: &mut Coordinator, setup: Setup<'_>) -> Result<Vec<Orde
                     .any(|driver| driver.harness == execution::harness_for(&login.provider))
         });
     let mut orders = Vec::new();
-    for run in waiting {
+    for mut run in waiting {
+        if let Some(reason) = super::fleet::parent_hold(home, &run.task)? {
+            super::fleet::hold(home, &run, &reason)?;
+            continue;
+        }
+        if run.detail.starts_with("Parent unavailable") || run.detail.starts_with("Allowance ") {
+            run.detail.clear();
+        }
         if work::is_task_blocked(home, &TaskId(run.task.clone()))? {
             continue;
         }
@@ -978,6 +1027,27 @@ fn turn_binding(
     })
 }
 
+pub(super) fn with_definition(
+    home: &Coordinator,
+    task: &work::Task,
+    prompt: &str,
+    resumed: bool,
+) -> Result<String, ReplicaError> {
+    orbist_trace::skip!("Pure prompt formatting, criteria may contain private text");
+    let criteria = work::criteria(home, &task.id)?;
+    let criteria = if resumed
+        && criteria.len() == 1
+        && task.input.trim().lines().next() == Some(criteria[0].as_str())
+    {
+        "Use the original task objective".to_owned()
+    } else {
+        criteria.join("\n")
+    };
+    Ok(format!(
+        "Acceptance criteria\n{criteria}\n\nIf the machine is busy or the task is Held, wait for the notice; do not retry or raise limits.\n\n{prompt}"
+    ))
+}
+
 fn task_prompt(home: &Coordinator, task: &work::Task) -> Result<String, ReplicaError> {
     orbist_trace::skip!("Pure prompt selection; prompt text is not traced");
     match task.target {
@@ -1141,6 +1211,25 @@ fn route_launch(
 ) -> Result<Option<(execution::AgentLaunch, Option<execution::Decision>)>, ReplicaError> {
     orbist_trace::skip!("The agent and refusal paths record the selected login or hold");
     let Some(chosen) = launch_login(home, &run.task, mode)? else {
+        if let Ok(login) = execution::resolve_mode(&Journal(home), mode) {
+            let reading =
+                execution::standing(&Journal(home), &login.account, now().saturating_mul(1000))?;
+            if matches!(
+                reading.allowance,
+                execution::Allowance::Stale(_) | execution::Allowance::Unknown
+            ) && (reading.read_at.is_some()
+                || execution::pool_account(&Journal(home), &login.account)?
+                    .metrics
+                    .contains_key("metered"))
+            {
+                return super::fleet::hold(
+                    home,
+                    run,
+                    "Allowance unknown or stale. Waiting for refresh.",
+                )
+                .map(|_| None);
+            }
+        }
         return refuse(home, run.clone(), "Account exhausted. No eligible sibling.").map(|()| None);
     };
     let decision = if mode == "Auto" && chosen == "Auto" {
@@ -1162,6 +1251,14 @@ fn route_launch(
                     execution::Allowance::Fresh(0)
                 ))
         {
+            if route.waiting_for_quota && route.certainty != "exhausted" {
+                return super::fleet::hold(
+                    home,
+                    run,
+                    "Allowance unknown or stale. Waiting for refresh.",
+                )
+                .map(|_| None);
+            }
             return refuse(home, run.clone(), "Account exhausted. No eligible sibling.")
                 .map(|()| None);
         }
@@ -1169,6 +1266,36 @@ fn route_launch(
     } else {
         chosen
     };
+    if let Ok(login) = execution::resolve_mode(&Journal(home), &chosen) {
+        let account = &login.account;
+        if !execution::in_scope(&Journal(home), account, &run.task)? {
+            return refuse(home, run.clone(), "Account not allowed for this project")
+                .map(|()| None);
+        }
+        let metrics = execution::pool_account(&Journal(home), account)?.metrics;
+        let local_count = local_busy(home)?
+            .iter()
+            .filter(|held| held.account == *account)
+            .count();
+        if metrics.contains_key("cooldown")
+            || metrics
+                .get("cap")
+                .and_then(|v| v.parse::<usize>().ok())
+                .is_some_and(|cap| local_count >= cap)
+        {
+            return Ok(None);
+        }
+        if let Some(limit) = metrics.get("budget").and_then(|v| v.parse::<u64>().ok()) {
+            let spent = super::spends(home)?
+                .into_iter()
+                .filter(|s| s.account == *account)
+                .filter_map(|s| s.money)
+                .fold(0u64, u64::saturating_add);
+            if spent >= limit {
+                return refuse(home, run.clone(), "Account spending budget reached").map(|()| None);
+            }
+        }
+    }
     let launched = execution::launch_agent(&mut Journal(home), &setup.logins(), &run.task, &chosen);
     let launch = match launched {
         Ok(launch) => launch,
@@ -1194,7 +1321,10 @@ fn apply_route_model(
             .unwrap_or("Active")
             == "Active" =>
         {
-            super::routes::local_model(home, run)?
+            execution::pool_account(&Journal(home), &run.account)?
+                .metrics
+                .remove("model")
+                .or(super::routes::local_model(home, run)?)
         }
         None => None,
     };
@@ -1202,7 +1332,7 @@ fn apply_route_model(
         return Ok(String::new());
     };
     match harness {
-        Harness::Claude => native
+        Harness::Claude | Harness::Pi => native
             .arguments
             .extend(["--model".to_owned(), model.clone()]),
         Harness::Codex => native.arguments.extend([
@@ -1212,6 +1342,29 @@ fn apply_route_model(
         _ => return Ok(String::new()),
     }
     Ok(model)
+}
+
+fn task_login(home: &mut Coordinator, task: &work::Task) -> Result<String, ReplicaError> {
+    orbist_trace::skip!("The launch records the selected login without tracing project bindings");
+    let project = match task.target {
+        NavigationTarget::Global => "global".to_owned(),
+        NavigationTarget::Project(id) => id.0.to_string(),
+    };
+    execution::set_task_project(&mut Journal(home), &task.id.0, &project)?;
+    let mut mode = login_mode(home, &task.target.conversation().0)?;
+    if mode == "Auto" {
+        if let Some(binding) =
+            execution::role_binding(&Journal(home), &format!("{project}/first-mate"))?
+        {
+            mode = format!("Pinned:{}", binding.account);
+        } else if let Some(default) = accounts(home)?
+            .into_iter()
+            .find(|a| a.first_mate && !a.paused)
+        {
+            mode = format!("Pinned:{}", default.sign_in.identity);
+        }
+    }
+    Ok(mode)
 }
 
 fn local_slot(home: &mut Coordinator, busy: usize) -> Result<bool, ReplicaError> {
@@ -1269,7 +1422,7 @@ fn prepare(
         return Ok(None);
     }
     let prompt = task_prompt(home, &task)?;
-    let mode = login_mode(home, &task.target.conversation().0)?;
+    let mode = task_login(home, &task)?;
     let Some((launch, decision)) = route_launch(home, setup, &run, &mode)? else {
         return Ok(None);
     };
@@ -1319,6 +1472,7 @@ fn prepare(
     } else {
         compose_prompt(prompt, resume.is_some(), &messages)
     };
+    let prompt = with_definition(home, &task, &prompt, resume.is_some())?;
     let started = now();
     record_local_attempt(
         home,
@@ -1509,6 +1663,26 @@ fn finish_checkpoint(
     work::finish_turn(&mut Journal(home), &task_id)
 }
 
+fn note_fast_failure(
+    home: &mut Coordinator,
+    run: &Run,
+    outcome: &Result<Turn, DriveError>,
+) -> Result<(), ReplicaError> {
+    orbist_trace::skip!("The account failure tracker records qualifying deaths");
+    if run.state == RunState::Working
+        && now().saturating_sub(run.started) < 15
+        && let Err(
+            error @ (DriveError::CutOff(_)
+            | DriveError::SignedOut
+            | DriveError::RateLimited
+            | DriveError::Suspended),
+        ) = outcome
+    {
+        execution::fast_failure(&mut Journal(home), &run.account, &error.to_string(), now())?;
+    }
+    Ok(())
+}
+
 fn advance_task_plans(home: &mut Coordinator, task: &str) -> Result<(), ReplicaError> {
     orbist_trace::skip!("plan.step_resolved and run.queued record each plan transition");
     match work::advance_plans_for_task(home, &TaskId(task.to_owned()), work::Outcome::Succeeded) {
@@ -1625,6 +1799,7 @@ pub fn settle_run(
     let Some(run) = run_of(home, task)? else {
         return Ok(());
     };
+    note_fast_failure(home, &run, &outcome)?;
     if let Err(DriveError::Io(error)) = &outcome {
         let timeout = error.kind() == std::io::ErrorKind::TimedOut;
         if timeout || error.to_string().starts_with("Context ceiling reached") {
@@ -1691,6 +1866,7 @@ pub fn settle_run(
         journal::delete(format!("limit-notice/{task}")),
         journal::put(format!("{RUNS}{task}"), &done)?,
     ];
+    changes.extend(super::fleet::local_result(home, &done)?);
     changes.extend(execution::finish_change(&Journal(home), task)?);
     commit(home, &changes)?;
     finish_checkpoint(home, &done, &turn.session)?;

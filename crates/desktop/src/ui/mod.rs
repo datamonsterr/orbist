@@ -1806,6 +1806,22 @@ impl Shell {
                 cx.notify();
                 true
             }
+            Intent::PromptRemoval(uninstall) => {
+                self.pages.destructive = Some(crate::pages::DestructivePrompt::Removal(*uninstall));
+                cx.notify();
+                true
+            }
+            Intent::ConfirmRemoval(uninstall) => {
+                if self.pages.destructive
+                    == Some(crate::pages::DestructivePrompt::Removal(*uninstall))
+                {
+                    match settings_page::remove_after_exit(*uninstall) {
+                        Ok(()) => cx.quit(),
+                        Err(error) => self.set_notice(Some(error.to_string()), cx),
+                    }
+                }
+                true
+            }
             Intent::PromptReset => {
                 self.pages.destructive = Some(crate::pages::DestructivePrompt::Reset);
                 cx.notify();

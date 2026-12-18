@@ -897,7 +897,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       ["Claude Code policy", [["Claude crewmates", "Claude Code’s reviewer checks each action", "Auto mode"], ["Claude first mate", "Its tools are refused; choose a model that is not Claude", "Stopped"]]],
       ["Sharing", [["Diagnostics", "Crash and error reports, never your work", "On"], ["Contribution", "", "Off"], ["What would leave this computer", "", "3 sent"], ["Website sign-ins", "Kept in Secrets", "Secrets"]]],
       ["Updates", []],
-      ["Start over", [["Purge task data", "", "Purge"], ["Delete all local data", "", "Delete"]]]]],
+      ["Start over", [["Purge task data", "", "Purge"], ["Delete all local data", "", "Delete"], ["Reset this computer", "", '<button class="button" id="reset-app">Reset Orbist…</button>'], ["Remove the app", "", '<button class="button" id="remove-app">Uninstall Orbist…</button>']]]]],
     ["You", "appearance", "Appearance", "orbit", "Size, color, fonts and sound.", [
       ["Appearance", [["Interface size", "", "100%"], ["Window wash", "", "40%"]]],
       ["Theme", [["Theme", "Dark, Light, Tokyo Night, Dracula, Catppuccin or your own", "Dark"], ["Follow the system theme", "", "Off"]]],
@@ -1010,6 +1010,12 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       $("speech-status").textContent = "Verified (simulation)";
     };
     if (id === "general") {
+      for (const [id, action] of [["reset-app", "Reset"], ["remove-app", "Uninstall"]]) {
+        $(id).onclick = () => {
+          const extra = action === "Uninstall" ? ", app, launcher and icons" : "";
+          if (window.confirm(`${action} Orbist? Orbist will quit and remove local data, settings, traces, leases, Orbist credentials and autostart${extra}. Projects, checkouts and provider logins are kept. Preview only.`)) announce(`${action} simulated. Nothing removed.`, true);
+        };
+      }
       $("release-channel").onchange = event => { state.releaseChannel = event.target.value; save(); };
       $("auto-update").onchange = event => { state.autoUpdate = event.target.checked; save(); };
       $("check-updates").onclick = () => {

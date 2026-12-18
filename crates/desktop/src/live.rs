@@ -49,26 +49,7 @@ pub fn answers(directory: &Path) -> bool {
     link::answers(directory)
 }
 
-pub fn data_dir() -> anyhow::Result<PathBuf> {
-    if let Some(chosen) = std::env::var_os("ORBIST_DATA_DIR") {
-        return Ok(chosen.into());
-    }
-    let home = || {
-        std::env::var_os("HOME")
-            .map(PathBuf::from)
-            .context("HOME is not set")
-    };
-    Ok(if cfg!(target_os = "macos") {
-        home()?.join("Library/Application Support/Orbist")
-    } else if cfg!(windows) {
-        PathBuf::from(std::env::var_os("APPDATA").context("APPDATA is not set")?).join("Orbist")
-    } else {
-        match std::env::var_os("XDG_DATA_HOME") {
-            Some(data) => PathBuf::from(data).join("orbist"),
-            None => home()?.join(".local/share/orbist"),
-        }
-    })
-}
+pub use orbist_headless::removal::data_dir;
 
 fn downloads() -> anyhow::Result<PathBuf> {
     if let Some(chosen) = std::env::var_os("XDG_DOWNLOAD_DIR") {

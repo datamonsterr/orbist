@@ -3347,6 +3347,7 @@ fn remote_roles_cannot_use_local_task_controls_or_read_lessons_and_command_recor
             confirmed: true,
         },
         LocalRequest::ExportHistory,
+        LocalRequest::Shutdown,
     ];
     for role in [
         Role::Worker,

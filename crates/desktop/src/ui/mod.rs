@@ -333,28 +333,7 @@ impl Shell {
                 }
             }),
             cx.observe_window_appearance(window, Shell::apply_theme),
-            cx.subscribe_in(
-                &reply,
-                window,
-                |shell, state, event, window, cx| match event {
-                    InputEvent::Change => {
-                        if let Some(card) = shell.current_card() {
-                            let draft = state.read(cx).value().to_string();
-                            shell.deck.set_draft(&card.id, draft);
-                        }
-                    }
-                    InputEvent::PressEnter { .. } => {
-                        if let Some(card) = shell.current_card()
-                            && shell.deck.reply(&card)
-                        {
-                            shell.record(&card);
-                            shell.root_focus.focus(window, cx);
-                        }
-                        cx.notify();
-                    }
-                    InputEvent::Focus | InputEvent::Blur => {}
-                },
-            ),
+            cx.subscribe_in(&reply, window, Self::reply_event),
             cx.subscribe_in(&composer, window, Self::composer_event),
             cx.subscribe_in(&query, window, Self::query_event),
         ]);
@@ -412,6 +391,34 @@ impl Shell {
         };
         shell.apply_appearance(window, cx);
         shell
+    }
+
+    fn reply_event(
+        &mut self,
+        state: &Entity<InputState>,
+        event: &InputEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        orbist_trace::skip!("Card replies trace when the deck records them");
+        match event {
+            InputEvent::Change => {
+                if let Some(card) = self.current_card() {
+                    let draft = state.read(cx).value().to_string();
+                    self.deck.set_draft(&card.id, draft);
+                }
+            }
+            InputEvent::PressEnter { .. } => {
+                if let Some(card) = self.current_card()
+                    && self.deck.reply(&card)
+                {
+                    self.record(&card);
+                    self.root_focus.focus(window, cx);
+                }
+                cx.notify();
+            }
+            InputEvent::Focus | InputEvent::Blur => {}
+        }
     }
 
     fn apply_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2240,6 +2247,16 @@ impl Shell {
             self.composer
                 .update(cx, |input, cx| input.set_value(text, window, cx));
         }
+        self.restyle(intent, window, cx);
+        if matches!(intent, Intent::Open(_) | Intent::SetRule(..)) {
+            self.fill_forms(window, cx);
+        }
+        self.refresh(window, cx);
+        cx.notify();
+    }
+
+    fn restyle(&mut self, intent: &Intent, window: &mut Window, cx: &mut Context<Self>) {
+        orbist_trace::skip!("Applies an appearance choice run_setting already traced");
         if matches!(
             intent,
             Intent::Theme(_) | Intent::NextFont(_) | Intent::NextStyle
@@ -2249,11 +2266,6 @@ impl Shell {
         if matches!(intent, Intent::CardSize(_)) {
             self.apply_card_size();
         }
-        if matches!(intent, Intent::Open(_) | Intent::SetRule(..)) {
-            self.fill_forms(window, cx);
-        }
-        self.refresh(window, cx);
-        cx.notify();
     }
 
     fn handle_context_intent(

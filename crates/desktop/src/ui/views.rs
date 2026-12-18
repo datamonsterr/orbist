@@ -410,15 +410,7 @@ pub fn panel(shell: &Shell, panel: Panel, cx: &mut Context<Shell>) -> gpui::Stat
         .child(header);
     match panel {
         Panel::Batches => {
-            if batches.is_empty() {
-                card = card.child(heading(tr!("Nothing to show right now")));
-            }
-            card = card.children(
-                batches
-                    .iter()
-                    .enumerate()
-                    .map(|(index, member)| batch_row(index, member, cx)),
-            );
+            card = batches_panel(card, &batches, cx);
         }
         Panel::Tasks => {
             for (name, shown, states) in TASK_GROUPS {
@@ -430,6 +422,23 @@ pub fn panel(shell: &Shell, panel: Panel, cx: &mut Context<Shell>) -> gpui::Stat
         }
     }
     card
+}
+
+fn batches_panel(
+    mut card: gpui::Stateful<gpui::Div>,
+    batches: &[crate::sources::BatchMember],
+    cx: &mut Context<Shell>,
+) -> gpui::Stateful<gpui::Div> {
+    orbist_trace::skip!("Read-only rendering of delivery batches");
+    if batches.is_empty() {
+        card = card.child(heading(tr!("Nothing to show right now")));
+    }
+    card.children(
+        batches
+            .iter()
+            .enumerate()
+            .map(|(index, member)| batch_row(index, member, cx)),
+    )
 }
 
 fn batch_row(

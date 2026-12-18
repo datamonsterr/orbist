@@ -396,7 +396,7 @@ fn rows(
                                 device: node.clone(),
                             },
                             cx,
-                        )
+                        );
                     })),
             );
             if let Some(status) = view["sign_in"].as_str() {
@@ -433,7 +433,6 @@ fn label_for(value: &str) -> &'static str {
         "Offline" => tr!("Offline"),
         "Failed" => tr!("Failed"),
         "unsupported" => tr!("unsupported"),
-        "Device unavailable" => tr!("Device unavailable"),
         "Device unavailable · no longer available" => {
             tr!("Device unavailable · no longer available")
         }

@@ -19,7 +19,7 @@
   <a href="./docs/development.md">Develop</a>
 </p>
 
-> **Early access.** Nightly desktop and headless builds for macOS, Linux and Windows are on [GitHub Releases](https://github.com/orbister/orbist/releases) and [the site](https://orbister.github.io/orbist/). Builds are unsigned for now; the first stable release and App Store / Google Play listings are pending.
+> **Early access.** Nightly desktop and headless builds for macOS, Linux and Windows are on [GitHub Releases](https://github.com/orbister/orbist/releases) and [the site](https://orbister.github.io/orbist/). Builds are unsigned for now; App Store / Google Play listings are pending.
 
 ## Table of Contents
 
@@ -72,7 +72,7 @@ Desktop dictation needs FFmpeg on PATH with PulseAudio (Linux), AVFoundation (ma
 ### Running agents & optional tools
 
 - **Agent harnesses** installed and authenticated as needed: Antigravity (`agy`), Codex, Claude Code, or Pi
-- **Installer runtime**: `curl`, `tar`, `awk`, and `sha256sum` or `shasum` on macOS/Linux/WSL; PowerShell 5.1+ on Windows
+- **Installer runtime**: Homebrew on macOS, `curl`, `tar`, `awk`, and `sha256sum` or `shasum` on Linux/WSL; PowerShell 5.1+ on Windows
 - **Optional**:
   - **Chromium** for [`design/gpui-redesign/orbist.html`](./design/gpui-redesign/orbist.html) and `cargo xtask snapshot`
   - **Node 24** for mobile CSP checks
@@ -92,12 +92,13 @@ Built binaries live in `target/debug/orbist` (desktop + `--headless`) and `targe
 
 ### Install a release
 
-The installer asks for a channel, stable or nightly. Only nightly builds exist until the first stable release, so choose nightly for now. Pass `--channel nightly` (`-Channel nightly` on Windows) to skip the question. The installers verify SHA-256 checksums and minisign signatures; review [`install.sh`](./packaging/install/install.sh) or [`install.ps1`](./packaging/install/install.ps1) first if you prefer.
+The Linux, WSL and Windows installers ask for a channel, stable or nightly. Pass `--channel nightly` (`-Channel nightly` on Windows) to skip the question. They verify SHA-256 checksums and minisign signatures; review [`install.sh`](./packaging/install/install.sh) or [`install.ps1`](./packaging/install/install.ps1) first if you prefer.
 
 | Target | Command |
 | --- | --- |
-| macOS / Linux / WSL (desktop) | `curl -fsSL https://orbister.github.io/orbist/install.sh \| sh` |
-| macOS / Linux / WSL (headless) | `curl -fsSL https://orbister.github.io/orbist/install.sh \| sh -s -- --channel nightly --headless --yes` |
+| macOS (desktop) | `brew install --cask orbister/tap/orbist` |
+| Linux / WSL (desktop) | `curl -fsSL https://orbister.github.io/orbist/install.sh \| sh` |
+| Linux / WSL (headless) | `curl -fsSL https://orbister.github.io/orbist/install.sh \| sh -s -- --channel nightly --headless --yes` |
 | Windows (PowerShell 5.1+) | `irm https://orbister.github.io/orbist/install.ps1 \| iex` |
 
 Packages are on [GitHub Releases](https://github.com/orbister/orbist/releases): `.deb` (`sudo apt install ./orbist-*.deb`), `.dmg` for macOS and a per-user `.exe` installer for Windows. Builds are unsigned for now: on macOS right-click Orbist and choose Open; Windows SmartScreen may warn. The desktop checks for updates every six hours and offers them from a banner; pick Stable or Nightly in Settings.

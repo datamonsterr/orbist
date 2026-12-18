@@ -1904,3 +1904,6 @@ _version: 1
 "Credential reference": "Tham chiếu thông tin xác thực"
 "Last contact · {seconds}s ago": "Liên hệ lần cuối · {seconds} giây trước"
 "Participation": "Tham gia"
+"Checkout busy. In use by {runs}. Rewind the conversation only? Files will stay unchanged.": "Bản sao làm việc đang bận. {runs} đang sử dụng. Chỉ tua lại cuộc trò chuyện? Các tệp sẽ không thay đổi."
+"Checkpoint restored separately to {path}": "Đã khôi phục riêng điểm kiểm tra tại {path}"
+"Uncertain outcome for {action}. Work is held. Reconcile to check the result without repeating the action.": "Chưa rõ kết quả của {action}. Công việc đã tạm dừng. Chọn Đối soát để kiểm tra kết quả mà không lặp lại thao tác."

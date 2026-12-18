@@ -1904,3 +1904,6 @@ _version: 1
 "Credential reference": "Ссылка на учётные данные"
 "Last contact · {seconds}s ago": "Последний контакт · {seconds} с назад"
 "Participation": "Участие"
+"Checkout busy. In use by {runs}. Rewind the conversation only? Files will stay unchanged.": "Рабочую копию используют {runs}. Откатить только диалог? Файлы останутся без изменений."
+"Checkpoint restored separately to {path}": "Контрольная точка восстановлена отдельно в {path}"
+"Uncertain outcome for {action}. Work is held. Reconcile to check the result without repeating the action.": "Результат действия «{action}» неизвестен. Работа приостановлена. Нажмите «Согласовать», чтобы проверить результат без повторного выполнения действия."

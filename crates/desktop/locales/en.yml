@@ -1904,3 +1904,6 @@ _version: 1
 "Credential reference": "Credential reference"
 "Last contact · {seconds}s ago": "Last contact · {seconds}s ago"
 "Participation": "Participation"
+"Checkout busy. In use by {runs}. Rewind the conversation only? Files will stay unchanged.": "Checkout busy. In use by {runs}. Rewind the conversation only? Files will stay unchanged."
+"Checkpoint restored separately to {path}": "Checkpoint restored separately to {path}"
+"Uncertain outcome for {action}. Work is held. Reconcile to check the result without repeating the action.": "Uncertain outcome for {action}. Work is held. Reconcile to check the result without repeating the action."

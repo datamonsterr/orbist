@@ -1904,3 +1904,6 @@ _version: 1
 "Credential reference": "凭据引用"
 "Last contact · {seconds}s ago": "上次联系 · {seconds} 秒前"
 "Participation": "参与"
+"Checkout busy. In use by {runs}. Rewind the conversation only? Files will stay unchanged.": "工作副本正由 {runs} 使用。仅回退会话？文件将保持不变。"
+"Checkpoint restored separately to {path}": "检查点已单独恢复至 {path}"
+"Uncertain outcome for {action}. Work is held. Reconcile to check the result without repeating the action.": "{action} 的结果不确定。工作已暂停。选择“协调”即可检查结果，无需重复操作。"

@@ -1904,3 +1904,6 @@ _version: 1
 "Credential reference": "Référence aux identifiants"
 "Last contact · {seconds}s ago": "Dernier contact · il y a {seconds} s"
 "Participation": "Participation"
+"Checkout busy. In use by {runs}. Rewind the conversation only? Files will stay unchanged.": "Copie de travail utilisée par {runs}. Revenir en arrière dans la conversation uniquement ? Les fichiers resteront inchangés."
+"Checkpoint restored separately to {path}": "Point de contrôle restauré séparément dans {path}"
+"Uncertain outcome for {action}. Work is held. Reconcile to check the result without repeating the action.": "Résultat incertain pour {action}. Le travail est suspendu. Choisissez « Réconcilier » pour vérifier le résultat sans répéter l’action."

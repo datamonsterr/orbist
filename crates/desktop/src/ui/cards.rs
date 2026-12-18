@@ -517,10 +517,11 @@ fn action_button(
     inert: bool,
     cx: &mut Context<Shell>,
 ) -> AnyElement {
+    orbist_trace::skip!("Renders card decisions without submitting an answer");
     let name = if action.primary && matches!(card.figure, Figure::Prototype { .. }) {
         tr!("Keep {a0}", a0 = figures::speed_name(shell.views.speed))
     } else {
-        action.label.clone()
+        card.action_label(action).to_owned()
     };
     let cap = hotkey_cap(action.hotkey);
     let label = cap
@@ -752,6 +753,7 @@ fn body(
     height: f32,
     cx: &mut Context<Shell>,
 ) -> gpui::Stateful<gpui::Div> {
+    orbist_trace::skip!("Renders card decisions without submitting an answer");
     let chosen = shell.deck.answer(&card.id);
     let inert = shell.deck.inert(card);
     let merge = card.chip == Chip::Merge;
@@ -764,7 +766,7 @@ fn body(
         Some(Answer::Action(index)) => card
             .actions
             .get(index)
-            .map(|action| tr!("Chosen: {a0}", a0 = action.label)),
+            .map(|action| tr!("Chosen: {a0}", a0 = card.action_label(action))),
         Some(Answer::Free) => Some(tr!("Answered: {a0}", a0 = shell.deck.draft(&card.id))),
         None => None,
     };
@@ -1043,14 +1045,14 @@ fn list(shell: &Shell, cards: &[Card], cx: &mut Context<Shell>) -> gpui::Statefu
 }
 
 fn replied(shell: &Shell, card: &Card) -> String {
+    orbist_trace::skip!("Renders card decisions without submitting an answer");
     match shell.deck.answer(&card.id) {
         Some(Answer::Choice(index)) => card.choices.get(index).map_or_else(String::new, |choice| {
             tr!("Chose ‘{choice}’", choice = choice)
         }),
-        Some(Answer::Action(index)) => card
-            .actions
-            .get(index)
-            .map_or_else(String::new, |action| tr!("Chose ‘{a0}’", a0 = action.label)),
+        Some(Answer::Action(index)) => card.actions.get(index).map_or_else(String::new, |action| {
+            tr!("Chose ‘{a0}’", a0 = card.action_label(action))
+        }),
         Some(Answer::Free) => tr!("You replied ‘{a0}’", a0 = shell.deck.draft(&card.id)),
         None => tr!("Waiting on you").to_owned(),
     }
@@ -1307,7 +1309,7 @@ fn inline_decision(shell: &Shell, card: &Card, cx: &mut Context<Shell>) -> AnyEl
                 }))
         });
     let actions = card.actions.iter().enumerate().map(|(index, action)| {
-        let label = action.label.clone();
+        let label = card.action_label(action).to_owned();
         let cap = hotkey_cap(action.hotkey);
         let id = SharedString::from(format!("inline-action-{index}"));
         let accessible = cap

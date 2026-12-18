@@ -1904,3 +1904,6 @@ _version: 1
 "Credential reference": "인증 정보 참조"
 "Last contact · {seconds}s ago": "마지막 연결 · {seconds}초 전"
 "Participation": "참여"
+"Checkout busy. In use by {runs}. Rewind the conversation only? Files will stay unchanged.": "{runs}에서 작업 복사본을 사용 중입니다. 대화만 되돌릴까요? 파일은 변경되지 않습니다."
+"Checkpoint restored separately to {path}": "체크포인트를 {path}에 별도로 복원했습니다"
+"Uncertain outcome for {action}. Work is held. Reconcile to check the result without repeating the action.": "{action}의 결과가 불확실합니다. 작업이 보류되었습니다. 조정을 선택하면 동작을 반복하지 않고 결과를 확인할 수 있습니다."

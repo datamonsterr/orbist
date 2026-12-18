@@ -1019,6 +1019,7 @@ fn live_cards_follow_delivery_holds_and_installed_release() {
             "a",
             "pool",
             execution::Window {
+                observed_at: None,
                 name: "daily".into(),
                 remaining: 80,
                 resets_at: 60,

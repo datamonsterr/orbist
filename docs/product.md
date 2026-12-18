@@ -27,6 +27,8 @@ Orbist's repository rules live in [AGENTS.md](../AGENTS.md).
 <a id="i01"></a>
 ### I01 · Ask, delegate and resume
 
+User intake defaults to the title and shows “No automated check”. The [MCP task_create and crew_launch tools](../crates/headless/tests/mcp.rs) require a nonempty `criteria` string or an explicit “No automated check” waiver, including backlog creation and plan open, revise and run. Carry criteria verbatim into prompts and checkpoints. Wait for a notice on busy or Held work without retrying or raising limits. Verification requires a criterion and a passing last check or explicit waiver. [Delegation tests](../crates/engine/src/work/intake.rs).
+
 Ask Global how a project is going. Its output card counts done, in-progress and blocked work, lists recent pull requests found in evidence and shows pending decisions.
 
 Grant commands a timeout in seconds and resident memory ceiling in bytes (defaults 30 minutes and 8 GiB). Clamp larger agent requests and show the clamp on the card. Monitor command descendants, stop only the launched process group at timeout or excess RSS, and report the observed memory peak. Journal one failure, replay it without execution and count distinct failures toward the repeated-command stop.
@@ -48,6 +50,8 @@ Preserve teach/learn workflows, task commands, runbooks and task retention/expor
 
 <a id="i02"></a>
 ### I02 · Cards, stage and keyboard
+
+Use the durable completion time for [review age](../crates/headless/src/view.rs). Show oldest pending outcomes first on desktop and mobile. Remind once per result after four hours (ORBIST_REVIEW_REMINDER_SECONDS). Never auto-accept or merge. Repeat Stop against the same checkpoint to confirm after seeing the affected work.
 
 Reach cards, task board, task detail, browser, file and image viewer, knowledge, project focus, search, Settings and panels from their normal entry points.
 Exercise stack/list/conversation views, card threads, evidence, questions, plans, results, risk and merge, attention, ended and past cards, and required actions.
@@ -303,6 +307,8 @@ Partition the fleet, test a stale standby, and return the old coordinator. A ret
 <a id="n06"></a>
 ### N06 · Checkpoints and effect recovery
 
+When the parent is held, signed out or exhausted, let running children finish their turn. Hold queued and subsequent turns with the parent name, show one notice and release in order on recovery. Five unconsumed reports also hold launches. [Fleet coverage](../crates/engine/tests/desktop_fleet.rs).
+
 Orbist restarts automatically after a crash or system reboot and automatically resumes interrupted tasks from their latest safe checkpoints. Allow up to three consecutive automatic recoveries of the same run. On the next interruption, show the last confirmed checkpoint or explain that none exists, and offer Retry. The [desktop journeys](../crates/desktop/tests/live_run.rs) cover checkpoint review, effect reconciliation, checkout contention and pre-sleep capture. Reset the count when a turn completes normally. Answering a question or approval does not spend an automatic recovery. Never automatically continue a stopped, settled or waiting-on-user run. Hold uncertain effects until reconciled. Active work continues when the desktop window closes.
 Warn on the task card at 80% of a run limit. Stop the owned group after 600 seconds of silence, 1800 seconds without a tool result, file change or checkpoint, or two hours of work (no default wall limit for interactive tasks). Heartbeats only reset silence. Record Stalled or TimedOut and release capacity together. Schedule queued tasks before retries. Spend one recovery per automatic retry and hold the fourth interruption for review.
 
@@ -314,6 +320,8 @@ Persist intent before an external effect and its confirmed result afterward. Ack
 
 <a id="n07"></a>
 ### N07 · Capacity, quotas and routing
+
+[Quota admission](../crates/engine/src/execution/pools/tests.rs) requires a fresh positive reading on managed accounts and system logins after their first reading. Refresh before expiry (ORBIST_QUOTA_TTL_SECONDS defaults to 120). Hold stale or unknown readings through refresh failure. Two matching auth or quota deaths under 15 seconds within two minutes cool that account for two minutes. Spread equal accounts by active count then stable ID.
 
 Offer independent work to provider cloud and recommend devices for local tools, caches, heavy dependencies or decisions. Honor manual placement. Cloud has shared plan quota and cold provider hardware, no enrollment or vote. Show provider sandbox guarantees and verify returned branches on a device. See [cloud setup](provider-cloud.md).
 

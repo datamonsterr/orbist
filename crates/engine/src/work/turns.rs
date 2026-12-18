@@ -21,6 +21,8 @@ pub struct Binding {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct TurnState {
+    #[serde(default)]
+    criteria: Vec<String>,
     binding: Binding,
     history: Vec<String>,
     expired: bool,
@@ -66,6 +68,7 @@ pub fn checkpoint_turn(
     let mut history = state(journal, task)?.map_or_else(Vec::new, |current| current.history);
     history.push(text.to_owned());
     let current = TurnState {
+        criteria: super::evidence::checkpoint_criteria(journal, task)?,
         binding: binding.clone(),
         history,
         expired: false,

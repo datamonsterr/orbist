@@ -89,6 +89,47 @@ pub fn unpin_note(home: &mut Coordinator, id: &str) -> Result<(), ReplicaError> 
     super::records::commit(home, &[change])
 }
 
+fn hold_cards(
+    journal: &Journal<'_>,
+    task: &TaskId,
+    run: Option<&Run>,
+    add: &mut impl FnMut(CardKind, &str, String),
+) -> Result<(), ReplicaError> {
+    orbist_trace::skip!("Project current consent, quota and delegation holds on refresh");
+    let reason = execution::held_reason(journal, &task.0)?;
+    if reason.as_deref() == Some("spent") {
+        add(
+            CardKind::Attention,
+            "allowance",
+            "Allowance spent. Review account usage.".into(),
+        );
+    } else if let Some(reason) = reason
+        && [
+            Consent::Withheld,
+            Consent::Denied,
+            Consent::Timeout,
+            Consent::Unavailable,
+        ]
+        .iter()
+        .any(|c| c.to_string() == reason)
+    {
+        add(
+            CardKind::Consent,
+            "consent",
+            format!("Operation held. Consent {reason}."),
+        );
+    }
+    if execution::assignment(journal, &task.0)?.is_some_and(|assignment| assignment.held) {
+        add(CardKind::Attention, "pool", "Account pool on hold.".into());
+    }
+    if let Some(run) = run.filter(|r| {
+        r.detail.starts_with("Parent unavailable") || r.detail.starts_with("Allowance ")
+    }) {
+        add(CardKind::Attention, "held", run.detail.clone());
+    }
+    Ok(())
+}
+
 pub fn task_cards(
     home: &mut Coordinator,
     task: &TaskId,
@@ -112,32 +153,7 @@ pub fn task_cards(
 
     recovery_cards(home, task, run, &mut add)?;
     let journal = Journal(home);
-    let reason = execution::held_reason(&journal, &task.0)?;
-    if reason.as_deref() == Some("spent") {
-        add(
-            CardKind::Attention,
-            "allowance",
-            "Allowance spent. Review account usage.".into(),
-        );
-    } else if let Some(reason) = reason
-        && [
-            Consent::Withheld,
-            Consent::Denied,
-            Consent::Timeout,
-            Consent::Unavailable,
-        ]
-        .iter()
-        .any(|c| c.to_string() == reason)
-    {
-        add(
-            CardKind::Consent,
-            "consent",
-            format!("Operation held. Consent {reason}."),
-        );
-    }
-    if execution::assignment(&journal, &task.0)?.is_some_and(|assignment| assignment.held) {
-        add(CardKind::Attention, "pool", "Account pool on hold.".into());
-    }
+    hold_cards(&journal, task, run, &mut add)?;
     if let Some(run) = run.filter(|run| run.state == RunState::Failed) {
         if let Some(attempt) = execution::tracked_attempt(&journal, &task.0)?
             && !attempt.finished
@@ -188,7 +204,7 @@ pub fn task_cards(
         );
     }
     let checks = work::evidence(home, task)?;
-    if !checks.is_empty() {
+    if checks.len() > work::criteria(home, task)?.len() {
         add(CardKind::Evidence, "evidence", checks.join("\n"));
     }
     if let Some(delivery) = execution::forge::live::release(home, task)? {

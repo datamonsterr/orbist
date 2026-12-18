@@ -77,6 +77,10 @@ impl Shell {
     pub(super) fn fill_forms(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         orbist_trace::skip!("Populate local inputs from the settings snapshot");
         if self.pages.tab == SettingsTab::Projects {
+            let path = self.sources().projects_home();
+            self.forms
+                .destination
+                .update(cx, |input, cx| input.set_value(path, window, cx));
             let key = self.sources().task_key();
             self.forms
                 .task_key

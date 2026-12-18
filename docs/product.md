@@ -27,6 +27,8 @@ Orbist's repository rules live in [AGENTS.md](../AGENTS.md).
 <a id="i01"></a>
 ### I01 · Ask, delegate and resume
 
+Board → Backlog shows explicitly held queued tasks until released ([#197](https://github.com/orbister/orbist/pull/197)). Done · 7d counts landed tasks whose last recorded run ended less than seven days ago. Exclude missing and future times. Older tasks remain in history.
+
 In desktop Settings → General → Dictation, enter an OpenAI-compatible base URL, model and optional API key. Verify checks the transcription route and saves them together in this computer’s vault. Allow HTTPS and loopback HTTP. Record to cloud then Stop appends text to the editable composer without sending. Report rejected keys, unavailable endpoints and missing microphones without exposing credentials in logs, traces, errors, cards or sync.
 
 On a fresh desktop, complete onboarding without importing legacy state, then submit a typed ask and a recorded ask. Verify onboarding neither reads a legacy installation nor requires a Git repository.
@@ -53,6 +55,10 @@ Use the design boards for layout and interaction while preserving inherited acti
 <a id="i03"></a>
 ### I03 · Accounts, routing and usage
 
+Usage → Work scopes totals, daily bars, models, recent charges and savings to Global or one project. All includes unattributed charges. Wrapped shows the leading work share and total tokens in that period and scope, or an empty state, without sending a prompt.
+
+In Intelligence, add Grok through the Pi key flow ([#233](https://github.com/orbister/orbist/pull/233)). The local account menu sets or clears Reserve for interactive, a concurrency cap of one and manual cooldown independently. Apply [N07](#n07) on subsequent assignments. Keep existing runs and other account settings intact.
+
 In Intelligence, Custom API checks an HTTPS or loopback base URL with GET `/models`. Enter a key to save after success or leave it blank to reuse the credential for that exact base. No First Mate is needed. See the [live restart journey](../crates/desktop/tests/live.rs).
 
 Keep Infinitary UX parity except for Orbist's native drivers and account switching under [N03](#n03), smart distribution under [N07](#n07) and runtime ownership under [R01](#r01).
@@ -66,6 +72,10 @@ In [live Intelligence and Usage](../crates/desktop/tests/live.rs), show sign-in 
 
 <a id="i04"></a>
 ### I04 · Projects, delivery and automation
+
+Rigor controls merge review. The strict level requires manual merge. Cost limit can hold new work at the configured cap. Task key sets a local card prefix of 1–16 ASCII letters or digits. Keep durable task IDs unchanged. New projects go in selects an existing folder for relative project paths. Reset restores the home folder. Absolute paths still work.
+
+Migrate a Firstmate setup registers each selected project folder in place with a new goal. Leave legacy history, settings and credentials untouched. Move repository changes project membership while preserving the checkout and pending Git targets ([#203](https://github.com/orbister/orbist/pull/203)).
 
 Add and focus each supported project type.
 Show [independent reviewer evidence](../crates/headless/tests/mcp.rs) with the reviewer and revision on a merge card. Acknowledging it grants no merge authority.
@@ -88,6 +98,8 @@ Deduplicate issue and PR events by authenticated source, project and event ID ac
 <a id="i05"></a>
 ### I05 · Tools, knowledge and integrations
 
+Knowledge graph connects the selected purpose to its live tasks. Draw only membership edges, including an empty center when no tasks exist. See [knowledge and repository work](https://github.com/orbister/orbist/pull/203).
+
 Maintain a single skill bank. Harness adapters expose eligible skills, MCP definitions and hooks to each account. Integrate OtherSkill into System 1. One toggle enables routing after any required credential setup. Disabling it or losing the router restores native discovery automatically. First Mate always has the built-in `orbist-config` skill, including during offline recovery.
 
 Exercise shell and task commands, per-task browsers with human take/return and sign-in rules, file reads and copies, artifacts, web search, image generation, integration actions, personal instructions and skills, saved knowledge/references and user and built-in panels.
@@ -99,6 +111,8 @@ Verify supported hooks and reporting for heavy tasks and macOS background servic
 
 <a id="i06"></a>
 ### I06 · Permission, consent and privacy
+
+Signed-in sites groups active provider logins and verified API bases. Reads in 14 days counts credential disclosures by day including today. Move from another tool lets the user copy one named secret at a time into the masked keyring form. Never send the value to chat or delete the source. Preserve history on export failure or cancelled deletion.
 
 Settings → Secrets shows the local service keyring status, active provider logins and verified API bases. Check again probes the keyring. Read history lists each stored credential disclosure by name, time and scope, including clipboard, granted child and API reads. Confirm export to write only those fields or confirm deletion to clear history. See the [live vault journey](../crates/desktop/tests/live.rs).
 
@@ -114,6 +128,8 @@ Recheck the approving device’s enrollment before sending queued diagnostics, i
 
 <a id="i07"></a>
 ### I07 · Devices, phones and recovery
+
+Connections from other devices shows approved desktop fingerprints and roles even when disconnected. End removes the selected grant and pending request locally, including while the listener is off. Reconnection requires fresh authorization. Phone Take over follows the [coordinator transfer journey](https://github.com/orbister/orbist/pull/207) and [N05](#n05).
 
 In Settings → Devices, show each computer’s address, accounts, role and update progress. Report remote update and restart outcomes. Allow renaming a computer and editing its recorded address without changing its pinned identity. List approved desktop connections and end access by revoking the corresponding desktop key.
 Exercise the window, headless helper, command entry points, remote views and native iOS and Android client journeys at their documented parity levels.
@@ -159,6 +175,10 @@ Start the desktop or a headless node with `--debug` to record a private local ti
 
 <a id="n01"></a>
 ### N01 · Native, quiet desktop
+
+The tray offers Open, Pause all automation rules and Quit. Opening restores the window. Pausing leaves running tasks alone. Quit exits the desktop.
+
+[General](https://github.com/orbister/orbist/issues/116) controls Start at login, Notify, Dictation, Show in dock, Keep working files and How long, and Claude Code policy. Preserve saved choices when a platform lacks a control. Update channel and Release notes follow [ADR 0017](adr/0017-release-channels.md) and [N08](#n08).
 
 Run the desktop in Rust and GPUI.
 From first run, choose Another computer or One already running. Run the copied `orbist --headless request-desktop KEY` command on the home computer. In Settings → Devices there, compare the fingerprint and requested role, then allow or refuse that request. The printed link works only after approval. Paste it on the joining computer to use the views and commands the role permits. Forgetting the key ends its access.

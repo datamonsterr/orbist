@@ -97,12 +97,18 @@ pub struct Account {
     pub holder: Option<String>,
     pub machines: Vec<String>,
     pub paused: bool,
+    pub reserved: bool,
+    pub cooling: bool,
+    pub cap: Option<std::num::NonZeroU8>,
     pub first_mate: bool,
     pub allowance: Allowance,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AccountChange {
+    Reserve(bool),
+    Cooldown(bool),
+    Cap(Option<std::num::NonZeroU8>),
     Activate,
     Pause,
     Disconnect,
@@ -248,7 +254,16 @@ pub fn accounts(home: &Coordinator) -> Result<Vec<Account>, ReplicaError> {
                 )
             });
             let label = mask_account_label(sign_in.method, &sign_in.identity);
+            let pool: execution::PoolAccount =
+                journal::get(home, &format!("pool-account/{}", sign_in.identity))?
+                    .unwrap_or_default();
             Ok(Account {
+                reserved: pool
+                    .metrics
+                    .get("reserve")
+                    .is_some_and(|v| v == "interactive"),
+                cooling: pool.metrics.contains_key("cooldown"),
+                cap: pool.metrics.get("cap").and_then(|v| v.parse().ok()),
                 sign_in,
                 label,
                 cli_version,
@@ -289,14 +304,50 @@ pub fn refresh_account_versions(
     Ok(true)
 }
 
+fn set_pool_metric(
+    home: &mut Coordinator,
+    identity: &str,
+    metric: &str,
+    value: Option<String>,
+) -> Result<(), ReplicaError> {
+    let mut pool = execution::pool_account(&Journal(home), identity)?;
+    let enabled = value.is_some();
+    if let Some(value) = value {
+        pool.metrics.insert(metric.into(), value);
+    } else {
+        pool.metrics.remove(metric);
+    }
+    commit(
+        home,
+        &[journal::put(format!("pool-account/{identity}"), &pool)?],
+    )?;
+    orbist_trace::event!("account.pool_changed", "metric": metric, "enabled": enabled);
+    Ok(())
+}
+
 pub fn change_account(
     home: &mut Coordinator,
     identity: &str,
     change: AccountChange,
 ) -> Result<(), ReplicaError> {
+    orbist_trace::event!("account.change_requested");
     let key = format!("{ACCOUNTS}{identity}");
     let mut held: Held = journal::get(home, &key)?.unwrap_or_default();
     match change {
+        AccountChange::Reserve(on) => {
+            return set_pool_metric(
+                home,
+                identity,
+                "reserve",
+                on.then(|| "interactive".to_owned()),
+            );
+        }
+        AccountChange::Cooldown(on) => {
+            return set_pool_metric(home, identity, "cooldown", on.then(|| "manual".to_owned()));
+        }
+        AccountChange::Cap(cap) => {
+            return set_pool_metric(home, identity, "cap", cap.map(|n| n.to_string()));
+        }
         AccountChange::Activate => {
             held.paused = false;
             commit(home, &[journal::delete(format!("withdrawn/{identity}"))])?;

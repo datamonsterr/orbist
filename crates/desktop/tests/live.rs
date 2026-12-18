@@ -103,6 +103,13 @@ fn a_typed_ask_is_a_durable_task_in_its_project(cx: &mut TestAppContext) {
             ["index the field notes"]
         );
         assert_eq!(asks(&first, NavigationTarget::Global), Vec::<String>::new());
+        tick(&shell, cx, &first);
+        cx.update(|window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.show_stage(orbist_desktop::session::Stage::Knowledge, window, cx);
+            });
+        });
+        assert_seen(cx, &["Knowledge graph"]);
         drop(shell);
         cx.update(|window, _| window.remove_window());
         cx.run_until_parked();
@@ -288,6 +295,16 @@ fn settings_pages_show_what_the_engine_holds(cx: &mut TestAppContext) {
 
     let (shell, cx) = window(cx, &reopened);
     press(cx, "enter");
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.tray(orbist_desktop::tray::TrayAction::PauseAll, window, cx)
+        });
+    });
+    reopened.settle();
+    assert!(work::all_paused(&reopened.coordinator()).expect("scheduler state"));
+    reopened.resume_all();
+    reopened.settle();
+    assert!(!work::all_paused(&reopened.coordinator()).expect("scheduler state"));
     for (tab, shown) in [
         (SettingsTab::Integrations, "github"),
         (SettingsTab::Runbooks, "release: View"),
@@ -513,6 +530,7 @@ fn usage_is_dated_priced_and_limited_to_the_period() {
             spend_at(journal, "work account", charge, amount, at).expect("a charge");
         }
     });
+    assert!(first.usage(7, 1).recent.is_empty());
     let board = first.usage(7, 0);
     assert_eq!(
         (board.total.tokens.as_str(), board.total.cost.as_str()),
@@ -984,12 +1002,16 @@ fn installed_notice(engine: &mut orbist_fleet::Coordinator) -> orbist_engine::ex
 }
 
 fn active_steering_run(engine: &mut orbist_fleet::Coordinator) {
+    seed_run(engine, desktop::RunState::Working, 0);
+}
+
+fn seed_run(engine: &mut orbist_fleet::Coordinator, state: desktop::RunState, ended: u64) {
     use orbist_store::{Change, Record, Scope};
     let run = desktop::Run {
         task: "t1".into(),
-        state: desktop::RunState::Working,
+        state,
         started: 42,
-        ended: 0,
+        ended,
         provider: "claude".into(),
         account: String::new(),
         detail: String::new(),
@@ -1564,4 +1586,142 @@ fn recorded_ask_survives_restart(cx: &mut TestAppContext) {
         asks(&home(folder.path()), NavigationTarget::Global),
         ["check the notes"]
     );
+}
+
+#[gpui::test]
+fn end_saved_desktop_grant_with_listener_off(cx: &mut TestAppContext) {
+    use orbist_store::{Change, Record, Scope};
+    let folder = tempfile::tempdir().expect("temporary home");
+    let first = home(folder.path());
+    first.seed(|engine| {
+        engine
+            .commit_with(
+                None,
+                &[Change::Put(Record {
+                    scope: Scope::Engine,
+                    key: "remote/desktop/desk".into(),
+                    value: serde_json::json!({"role": orbist_protocol::Role::Worker}),
+                    updated_at: 0,
+                })],
+            )
+            .expect("grant");
+    });
+    let (shell, cx) = window(cx, &first);
+    press(cx, "enter");
+    common::show_settings(&shell, cx, SettingsTab::Devices);
+    assert_seen(cx, &["desk: Worker"]);
+    click(cx, "desk: End");
+    first.settle();
+    assert!(first.devices().connections.is_empty());
+    drop(shell);
+    cx.update(|window, _| window.remove_window());
+    cx.run_until_parked();
+    drop(first);
+    assert!(home(folder.path()).devices().connections.is_empty());
+}
+
+#[test]
+fn account_pool_controls_survive_refresh_and_clear() {
+    use orbist_desktop::sources::AccountChange;
+    let folder = tempfile::tempdir().expect("temporary home");
+    let first = home(folder.path());
+    signed_in(&first, &[Harness::Claude, Harness::Codex]);
+    let id = first.intelligence().accounts[0].id();
+    for enabled in [true, false] {
+        let cap = enabled.then_some(std::num::NonZeroU8::MIN);
+        for action in [
+            AccountChange::Reserve(enabled),
+            AccountChange::Cap(cap),
+            AccountChange::Cooldown(enabled),
+        ] {
+            first.change_account(&id, action);
+            first.settle();
+        }
+        let board = first.intelligence();
+        assert_eq!(board.accounts[0].reserved, enabled);
+        assert_eq!(board.accounts[0].cooling, enabled);
+        assert_eq!(board.accounts[0].cap, cap);
+        assert!(!board.accounts[1].reserved);
+    }
+}
+
+#[test]
+fn register_firstmate_folder_with_local_defaults() {
+    use orbist_desktop::sources::ProjectChange;
+    let folder = tempfile::tempdir().expect("temporary home");
+    let first = home(folder.path());
+    let source = folder.path().join("legacy");
+    fs::create_dir(&source).expect("existing folder");
+    fs::write(source.join("notes"), "original").expect("legacy file");
+    assert!(first.set_projects_home("relative").is_err());
+    first
+        .set_projects_home(&folder.path().to_string_lossy())
+        .expect("root");
+    first.set_task_key("OLD");
+    first.add_project("legacy", "Continue");
+    first.settle();
+    first.change_project(0, &ProjectChange::Rigor(2));
+    first.settle();
+    first.change_project(0, &ProjectChange::CostLimit(1));
+    first.settle();
+    drop(first);
+    let reopened = home(folder.path());
+    assert_eq!(reopened.task_key(), "OLD");
+    assert_eq!(reopened.projects()[0].rigor, 2);
+    assert_eq!(reopened.projects()[0].cost_limit, 1);
+    assert_eq!(
+        fs::read_to_string(source.join("notes")).expect("notes"),
+        "original"
+    );
+}
+
+#[gpui::test]
+fn wrapped_uses_live_period_without_an_ask(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().expect("temporary home");
+    let first = home(folder.path());
+    let (shell, cx) = window(cx, &first);
+    press(cx, "enter");
+    common::show_settings(&shell, cx, SettingsTab::Usage);
+    click(cx, "Wrapped");
+    assert_seen(cx, &["No usage in this period"]);
+    assert!(asks(&first, NavigationTarget::Global).is_empty());
+}
+
+#[test]
+fn board_uses_recorded_completion_times() {
+    let folder = tempfile::tempdir().expect("temporary home");
+    let first = home(folder.path());
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_secs();
+    for (ended, recent) in [(now, true), (now - 7 * 86_400, false), (0, false)] {
+        first.seed(move |engine| seed_run(engine, desktop::RunState::Done, ended));
+        assert_eq!(
+            LiveWorkspace::new(Rc::clone(&first)).recent_completion("t1"),
+            recent
+        );
+    }
+}
+
+#[gpui::test]
+fn move_secret_uses_the_masked_vault_form(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().expect("temporary home");
+    let first = home(folder.path());
+    let (shell, cx) = window(cx, &first);
+    press(cx, "enter");
+    common::show_settings(&shell, cx, SettingsTab::Secrets);
+    click(cx, "Move");
+    assert_seen(
+        cx,
+        &["Copy one secret into the keyring. The source stays unchanged."],
+    );
+    click(cx, "Secret name");
+    type_into(cx, "DEPLOY_KEY");
+    click(cx, "Secret value");
+    type_into(cx, "private-fixture");
+    click(cx, "Save secret");
+    first.settle();
+    assert_eq!(first.secrets().secrets[0].name, "DEPLOY_KEY");
+    assert!(asks(&first, NavigationTarget::Global).is_empty());
 }

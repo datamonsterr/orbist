@@ -351,7 +351,7 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
             .child(outline(
                 tr!("Move"),
                 tr!("Move"),
-                Intent::Ask(tr!("Bring my secrets over from ").to_owned()),
+                Intent::Menu("move secret".into()),
                 cx,
             )),
     );
@@ -363,7 +363,14 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
         vec![
             keyring(&board, cx),
             super::quiet(shell.pages.vault_notice.clone().unwrap_or_default()).into_any_element(),
-            section(tr!("Add secret"), add(shell, cx)),
+            if shell.pages.menu.as_deref() == Some("move secret") {
+                section(
+                    tr!("Copy one secret into the keyring. The source stays unchanged."),
+                    add(shell, cx),
+                )
+            } else {
+                section(tr!("Add secret"), add(shell, cx))
+            },
             section(tr!("Secrets"), divided(open)),
             pair,
             section(tr!("Move from another tool"), bring),

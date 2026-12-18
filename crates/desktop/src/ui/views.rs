@@ -324,7 +324,13 @@ fn crew_pod_dot(state: CrewState) -> AnyElement {
 }
 
 pub fn panel(shell: &Shell, panel: Panel, cx: &mut Context<Shell>) -> gpui::Stateful<gpui::Div> {
-    let members = crew(shell);
+    orbist_trace::skip!("Render the seven-day completion group");
+    let mut members = crew(shell);
+    if matches!(panel, Panel::Tasks) {
+        members.retain(|member| {
+            member.state != CrewState::Landed || shell.workspace.recent_completion(&member.key)
+        });
+    }
     let (label, title, glyph) = match panel {
         Panel::Activity => (tr!("Activity panel"), tr!("Activity"), "activity"),
         Panel::Tasks => (tr!("Tasks panel"), tr!("Tasks"), "list"),

@@ -210,6 +210,9 @@ pub enum LocalRequest {
         harness: Value,
         model: Value,
     },
+    PauseAutomation {
+        paused: bool,
+    },
     EditRule {
         rule: u64,
         edit: RuleEdit,
@@ -366,6 +369,9 @@ pub enum LocalRequest {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AccountAction {
+    Reserve(bool),
+    Cooldown(bool),
+    Cap(Option<std::num::NonZeroU8>),
     Activate,
     Pause,
     Disconnect,

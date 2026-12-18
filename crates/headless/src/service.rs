@@ -944,7 +944,7 @@ impl Service {
             },
             LocalRequest::ForgetDesktop { fingerprint } => match &self.desktops {
                 Some(desktops) => done(desktops.forget(home, &fingerprint)),
-                None => refused(&"no other computer is allowed"),
+                None => done(crate::remote::forget_saved(home, &fingerprint)),
             },
             LocalRequest::InvitePhone => match &self.door {
                 Some(door) => phone::invite(home, door).map_or_else(

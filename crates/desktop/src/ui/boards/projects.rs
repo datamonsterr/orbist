@@ -146,6 +146,7 @@ fn choice(
 const FOLDER_FORM: &str = "add folder";
 
 fn add(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Render local project registration choices");
     let ask = |text: &str| Intent::Ask(text.to_owned());
     let tiles = [
         (
@@ -176,7 +177,7 @@ fn add(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> AnyElement 
             "move",
             tr!("Migrate a kunchenguid/firstmate setup"),
             tr!("Bring your projects over"),
-            ask(tr!("Migrate my kunchenguid/firstmate setup")),
+            Intent::Menu("firstmate folder".into()),
         ),
     ]
     .into_iter()
@@ -202,7 +203,9 @@ fn add(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> AnyElement 
         )
         .into_any_element();
     let open = state.menu.as_deref() == Some(FOLDER_FORM);
+    let migrate = state.menu.as_deref() == Some("firstmate folder");
     let form = card()
+        .children(migrate.then(|| div().child(tr!("Add one Firstmate folder at a time. Settings and secrets stay in the original tool."))))
         .flex_row()
         .flex_wrap()
         .items_center()
@@ -228,11 +231,12 @@ fn add(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> AnyElement 
                 .children(tiles)
                 .child(key),
         )
-        .children(open.then_some(form))
+        .children((open || migrate).then_some(form))
         .into_any_element()
 }
 
 pub fn list(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
+    orbist_trace::skip!("Render private project settings");
     let rows: Vec<_> = shell
         .sources()
         .projects()
@@ -245,17 +249,17 @@ pub fn list(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head,
         row(tr!("New projects go in {home}", home = home))
             .child(icon("folder", 16.0, theme::quiet()))
             .child(titled(tr!("New projects go in"), ""))
-            .child(mono(home.clone(), 12.0).text_color(theme::quiet()))
+            .child(field(tr!("New projects go in"), &shell.forms.destination).flex_1())
             .child(outline(
-                tr!("Choose folder"),
-                tr!("Choose folder"),
-                Intent::Ask(tr!("Keep new projects in ").to_owned()),
+                tr!("Save project defaults"),
+                tr!("Save"),
+                Intent::SaveProjectDefaults(false),
                 cx,
             ))
             .child(link(
                 tr!("Use default"),
                 tr!("Use default"),
-                Intent::Ask(tr!("Keep new projects in the default folder").to_owned()),
+                Intent::SaveProjectDefaults(true),
                 cx,
             )),
     );

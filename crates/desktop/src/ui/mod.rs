@@ -1603,6 +1603,28 @@ impl Shell {
             ))
         });
         let intent = review.as_ref().unwrap_or(intent);
+        if let Intent::SaveProjectDefaults(reset) = intent {
+            let key = self.forms.task_key.read(cx).value().trim().to_owned();
+            let path = self.forms.destination.read(cx).value().trim().to_owned();
+            self.pages.settings_error = if *reset {
+                self.sources().set_projects_home("~").err()
+            } else if key.is_empty()
+                || key.len() > 16
+                || !key.bytes().all(|b| b.is_ascii_alphanumeric())
+            {
+                Some(tr!("Use 1 to 16 letters or digits").into())
+            } else {
+                self.sources()
+                    .set_projects_home(&path)
+                    .map(|()| self.sources().set_task_key(&key))
+                    .err()
+            };
+            if self.pages.settings_error.is_none() {
+                self.fill_forms(window, cx);
+            }
+            cx.notify();
+            return;
+        }
         if *intent == Intent::AddProject {
             let folder = self.new_folder.read(cx).value().trim().to_owned();
             let goal = self.new_goal.read(cx).value().trim().to_owned();

@@ -79,6 +79,8 @@ impl AppearanceSource for Home {
 }
 
 fn expand(folder: &str) -> PathBuf {
+    orbist_trace::skip!("Local path expansion contains private paths");
+    let folder = if folder == "~" { "~/" } else { folder };
     match (folder.strip_prefix("~/"), std::env::var_os("HOME")) {
         (Some(rest), Some(home)) => PathBuf::from(home).join(rest),
         _ => PathBuf::from(folder),
@@ -169,7 +171,10 @@ impl Home {
     }
 
     fn register(&self, folder: &str, goal: &str) -> anyhow::Result<()> {
-        let path = expand(folder).canonicalize()?;
+        orbist_trace::skip!("Service records registration without the folder");
+        let path = expand(&self.projects_home())
+            .join(expand(folder))
+            .canonicalize()?;
         anyhow::ensure!(path.is_dir(), "{} is not a folder", path.display());
         self.send(&LocalRequest::AddProject {
             folder: path.to_string_lossy().into_owned(),
@@ -291,13 +296,17 @@ impl Home {
         targets
     }
 
-    fn tasks(&self, targets: &[(String, NavigationTarget)]) -> Vec<(String, String, String)> {
+    fn tasks(
+        &self,
+        targets: &[(String, NavigationTarget)],
+    ) -> Vec<(String, String, String, NavigationTarget)> {
+        orbist_trace::skip!("Group charges by stable target even for duplicate project names");
         targets
             .iter()
             .flat_map(|(name, target)| {
                 report(work::tasks(&self.coordinator(), *target), "list the tasks")
                     .into_iter()
-                    .map(|task| (task.id.0, name.clone(), task.input))
+                    .map(move |task| (task.id.0, name.clone(), task.input, *target))
             })
             .collect()
     }
@@ -396,7 +405,17 @@ impl ProjectSource for Home {
     }
 
     fn projects_home(&self) -> String {
-        "~".to_owned()
+        orbist_trace::skip!("Private folder preference");
+        self.prefs.borrow().projects_home.clone()
+    }
+
+    fn set_projects_home(&self, path: &str) -> Result<(), String> {
+        orbist_trace::skip!("Never trace private folder names");
+        if path != "~" && !(expand(path).is_absolute() && expand(path).is_dir()) {
+            return Err(tr!("Choose an existing absolute folder").into());
+        }
+        self.change(|prefs| path.clone_into(&mut prefs.projects_home));
+        Ok(())
     }
 
     fn task_key(&self) -> String {
@@ -912,6 +931,7 @@ impl DeviceSource for Home {
         };
         let connections = records
             .iter()
+            .filter(|_| !remote)
             .filter_map(|record| {
                 let fingerprint = record.key.strip_prefix("remote/desktop/")?;
                 let desktop =
@@ -1571,7 +1591,7 @@ impl UsageSource for Home {
         let tasks = self.tasks(&targets);
         let task = |charge: &str| tasks.iter().find(|(id, ..)| id == charge);
         let chosen_entry = work.checked_sub(1).and_then(|index| targets.get(index));
-        let chosen = chosen_entry.map(|(name, _)| name);
+
         let since = today().saturating_sub(u64::from(days.max(1)) - 1);
         let savings = self.system1_savings(
             since,
@@ -1582,7 +1602,10 @@ impl UsageSource for Home {
             .into_iter()
             .filter(|spend| spend.at.is_none_or(|at| at / DAY >= since))
             .filter(|spend| {
-                chosen.is_none_or(|name| task(&spend.charge).is_some_and(|task| task.1 == *name))
+                work == 0
+                    || chosen_entry.is_some_and(|(_, target)| {
+                        task(&spend.charge).is_some_and(|task| task.3 == *target)
+                    })
             })
             .collect();
         let used = Used::of(&spends);
@@ -1958,6 +1981,9 @@ impl IntelligenceSource for Home {
                         .to_owned(),
                         version: account.cli_version.unwrap_or_default(),
                         holder: account.holder,
+                        reserved: account.reserved,
+                        cooling: account.cooling,
+                        cap: account.cap,
                         first_mate: account.first_mate,
                         plan: match standing.map_or(Allowance::Unknown, |value| value.allowance) {
                             Allowance::Unknown => tr!("allowance unknown").to_owned(),
@@ -2022,6 +2048,9 @@ impl IntelligenceSource for Home {
         };
         let identity = account.sign_in.identity;
         let change = match change {
+            AccountChange::Reserve(value) => AccountAction::Reserve(value),
+            AccountChange::Cap(value) => AccountAction::Cap(value),
+            AccountChange::Cooldown(value) => AccountAction::Cooldown(value),
             AccountChange::Activate => AccountAction::Activate,
             AccountChange::Pause => AccountAction::Pause,
             AccountChange::Disconnect => AccountAction::Disconnect,
@@ -2105,7 +2134,9 @@ impl RunbookSource for Home {
 impl AutomationSource for Home {
     fn rules(&self) -> Vec<Rule> {
         let projects = self.listed_projects();
-        let paused = self.prefs.borrow().paused;
+        orbist_trace::skip!("Project the persisted scheduler pause into every rule");
+        let paused =
+            work::all_paused(&self.coordinator()).unwrap_or(true) || self.prefs.borrow().paused;
         self.kept_rules()
             .into_iter()
             .map(|rule| Rule {
@@ -2128,10 +2159,19 @@ impl AutomationSource for Home {
     }
 
     fn pause_all(&self) {
-        self.change(|prefs| prefs.paused = true);
+        orbist_trace::skip!("The scheduler traces committed pause changes");
+        report(
+            self.send(&LocalRequest::PauseAutomation { paused: true }),
+            "pause all rules",
+        );
     }
 
     fn resume_all(&self) {
+        orbist_trace::skip!("The scheduler traces committed pause changes");
+        report(
+            self.send(&LocalRequest::PauseAutomation { paused: false }),
+            "resume all rules",
+        );
         self.change(|prefs| prefs.paused = false);
     }
 

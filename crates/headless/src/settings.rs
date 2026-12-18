@@ -458,6 +458,7 @@ pub(crate) fn answer(
                 .map(drop)
                 .map_err(text)
         }),
+        LocalRequest::PauseAutomation { paused } => work::pause_all(home, paused).map_err(text),
         LocalRequest::EditRule { rule, edit } => edit_rule(home, rule, edit),
         LocalRequest::RemoveRule { rule } => desktop::remove_rule(home, rule).map_err(text),
         LocalRequest::EnableRunbook {
@@ -507,6 +508,9 @@ pub(crate) fn answer(
         LocalRequest::RemoveSecret { name } => crate::credentials::remove(home, data, &name),
         LocalRequest::ChangeAccount { identity, change } => {
             let change = match change {
+                AccountAction::Reserve(value) => desktop::AccountChange::Reserve(value),
+                AccountAction::Cap(value) => desktop::AccountChange::Cap(value),
+                AccountAction::Cooldown(value) => desktop::AccountChange::Cooldown(value),
                 AccountAction::Activate => desktop::AccountChange::Activate,
                 AccountAction::Pause => desktop::AccountChange::Pause,
                 AccountAction::Disconnect => desktop::AccountChange::Disconnect,

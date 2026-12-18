@@ -112,10 +112,40 @@ fn pace(account: &Account) -> AnyElement {
 }
 
 fn row_menu(account: &Account, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Menu labels reflect current pool metrics");
     let id = account.id();
     let change = |what| Intent::Account(id.clone(), what);
     let ask = |text: &str| Intent::Ask(format!("{text} {id}"));
     let entries = [
+        (
+            "star",
+            if account.reserved {
+                tr!("Release interactive reserve")
+            } else {
+                tr!("Reserve for interactive")
+            },
+            change(AccountChange::Reserve(!account.reserved)),
+        ),
+        (
+            "pause",
+            if account.cooling {
+                tr!("End cooldown")
+            } else {
+                tr!("Start cooldown")
+            },
+            change(AccountChange::Cooldown(!account.cooling)),
+        ),
+        (
+            "gauge",
+            if account.cap.is_some() {
+                tr!("Remove concurrency cap")
+            } else {
+                tr!("Concurrency cap: 1")
+            },
+            change(AccountChange::Cap(
+                account.cap.is_none().then_some(std::num::NonZeroU8::MIN),
+            )),
+        ),
         ("check", tr!("Make active"), change(AccountChange::Activate)),
         (
             "star",

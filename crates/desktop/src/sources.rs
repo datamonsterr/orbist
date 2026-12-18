@@ -104,6 +104,7 @@ pub trait ProjectSource {
     fn set_autonomy(&self, project: usize, autonomy: usize);
     fn change_project(&self, project: usize, change: &ProjectChange);
     fn projects_home(&self) -> String;
+    fn set_projects_home(&self, path: &str) -> Result<(), String>;
     fn task_key(&self) -> String;
     fn set_task_key(&self, key: &str);
 }
@@ -487,6 +488,9 @@ pub struct Account {
     pub method: String,
     pub version: String,
     pub holder: Option<String>,
+    pub reserved: bool,
+    pub cooling: bool,
+    pub cap: Option<std::num::NonZeroU8>,
     pub first_mate: bool,
     pub used: Option<u8>,
     pub expected: Option<u8>,
@@ -523,6 +527,9 @@ pub struct IntelligenceBoard {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AccountChange {
+    Reserve(bool),
+    Cooldown(bool),
+    Cap(Option<std::num::NonZeroU8>),
     Activate,
     Pause,
     Disconnect,

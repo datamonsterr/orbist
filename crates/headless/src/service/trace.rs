@@ -60,6 +60,7 @@ macro_rules! operation_only {
             | Request::RemoveProject { .. }
             | Request::EditProject { .. }
             | Request::SelectModel { .. }
+            | Request::PauseAutomation { .. }
             | Request::EditRule { .. }
             | Request::RemoveRule { .. }
             | Request::EnableRunbook { .. }

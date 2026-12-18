@@ -621,7 +621,11 @@ impl LiveWorkspace {
                 steps_done: 0,
                 steps_total: 0,
             };
-            let byline = format!("{key} · {}", mate.machine);
+            let byline = format!(
+                "{}-{key} · {}",
+                self.home.prefs.borrow().task_key,
+                mate.machine
+            );
             let mut route = None;
             for (_, row) in self
                 .projected_cards
@@ -789,6 +793,16 @@ impl Workspace for LiveWorkspace {
             eprintln!("Cannot take the ask: {error}");
         }
         result.is_ok()
+    }
+
+    fn recent_completion(&self, key: &str) -> bool {
+        orbist_trace::skip!("Board reads completion times from the current snapshot");
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        self.run(key)
+            .is_some_and(|run| run.ended > 0 && run.ended <= now && now - run.ended < 7 * 86400)
     }
 
     fn steer_target(&self, task: &str) -> Option<&str> {

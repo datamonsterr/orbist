@@ -76,6 +76,16 @@ fn least_loaded(journal: &impl Durable) -> Result<Option<Login>, ReplicaError> {
                 .iter()
                 .filter(|launch| launch.account == known.account)
                 .count();
+            let metrics = super::pool_account(journal, &known.account)?.metrics;
+            if metrics.contains_key("cooldown")
+                || metrics.get("reserve").is_some_and(|v| v == "interactive")
+                || metrics
+                    .get("cap")
+                    .and_then(|v| v.parse::<usize>().ok())
+                    .is_some_and(|cap| load >= cap)
+            {
+                continue;
+            }
             let available = super::available(journal, &known.account, &known.provider, now)?;
             let count = journal::read::<u64>(journal, &format!("launch-count/{}", known.account))?
                 .unwrap_or_default();

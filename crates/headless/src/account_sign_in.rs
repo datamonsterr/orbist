@@ -49,6 +49,16 @@ const CLAUDE: Vendor = Vendor {
     install: "curl -fsSL https://claude.ai/install.sh | bash",
 };
 
+const AGY: Vendor = Vendor {
+    provider: "antigravity",
+    program: "agy",
+    home_variable: "HOME",
+    login: &["login", "--no-browser"],
+    device: &["login", "--no-browser"],
+    status: &["login", "--status"],
+    install: "https://antigravity.google/",
+};
+
 const CODEX: Vendor = Vendor {
     provider: "codex",
     program: "codex",
@@ -62,6 +72,7 @@ const CODEX: Vendor = Vendor {
 fn vendor(provider: &str) -> Result<(Harness, &'static Vendor), String> {
     orbist_trace::skip!("Pure provider lookup; the caller records the start");
     match provider {
+        "antigravity" => Ok((Harness::Antigravity, &AGY)),
         "claude" => Ok((Harness::Claude, &CLAUDE)),
         "codex" => Ok((Harness::Codex, &CODEX)),
         other => Err(format!(
@@ -185,7 +196,7 @@ impl SignIns {
         data: &Path,
         programs: &Programs,
         provider: &str,
-        device: bool,
+        (device, owner): (bool, &str),
         wake: Wake,
     ) -> Result<String, String> {
         let (harness, vendor) = vendor(provider)?;
@@ -196,7 +207,11 @@ impl SignIns {
             execution::probe_harness_version(programs, harness).unwrap_or_else(|| "unknown".into())
         });
         self.next += 1;
-        let id = format!("sign-in-{}", self.next);
+        let id = if owner == "owner" {
+            format!("sign-in-{}", self.next)
+        } else {
+            format!("{owner}:sign-in-{}", self.next)
+        };
         let mut session = Session {
             harness,
             vendor,
@@ -212,7 +227,9 @@ impl SignIns {
         orbist_trace::event!("account.sign_in_started", "session": id, "provider": vendor.provider,
             "installed": installed, "device": device);
         if installed {
-            session.input = launch(&session, programs, wake)?;
+            session.input = launch(&session, programs, wake).inspect_err(|_| {
+                fs::remove_dir_all(&session.root).ok();
+            })?;
         } else {
             settle(home, &id, &mut session);
         }
@@ -246,7 +263,8 @@ impl SignIns {
             .ok_or("No such sign-in is open")?;
         let signed_in = matches!(held.settled, Some((AccountSignInState::SignedIn, _)));
         orbist_trace::event!("account.sign_in_closed", "session": session, "signed_in": signed_in);
-        if !signed_in && held.finished_or_missing() {
+        held.cancel.store(true, Ordering::SeqCst);
+        if !signed_in && (held.finished_or_missing() || held.finished()) {
             fs::remove_dir_all(&held.root).ok();
         }
         Ok(())
@@ -382,6 +400,7 @@ fn launch(
         session.vendor.login
     };
     let mut command = vendor_command(session, programs, arguments).map_err(|e| e.to_string())?;
+    command.env("NO_BROWSER", "1");
     let status = vendor_command(session, programs, session.vendor.status)
         .map_err(|error| error.to_string())?;
     let (output, input) = attach(&mut command).map_err(|error| error.to_string())?;
@@ -408,11 +427,12 @@ fn launch(
     let claude = session.harness == Harness::Claude;
     thread::spawn(move || {
         let outcome = watch(child, &cancel, status, claude, &read, &progress, account);
-        if matches!(outcome, Authentication::Cancelled) {
-            fs::remove_dir_all(&root).ok();
-        }
         if let Ok(mut held) = progress.lock() {
-            held.outcome = Some(outcome);
+            if cancel.load(Ordering::SeqCst) {
+                fs::remove_dir_all(&root).ok();
+            } else {
+                held.outcome = Some(outcome);
+            }
         }
         wake();
     });
@@ -477,19 +497,18 @@ fn stop(child: &mut std::process::Child) {
 fn logged_in(stdout: &[u8]) -> bool {
     orbist_trace::skip!("Pure status parse; the status output is not traced");
     serde_json::from_slice::<serde_json::Value>(stdout)
-        .is_ok_and(|status| status["loggedIn"] != serde_json::Value::Bool(false))
+        .is_ok_and(|status| status["loggedIn"] == serde_json::Value::Bool(true))
 }
 
 fn summary(tail: &str, fallback: &str) -> String {
     orbist_trace::skip!("Pure failure text assembly");
-    let lines: Vec<&str> = tail
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .collect();
-    let kept = lines[lines.len().saturating_sub(3)..].join(" ");
-    let text = if kept.is_empty() { fallback } else { &kept };
-    text.chars().take(300).collect()
+    if tail.contains("OAuth error: Invalid code") {
+        return "Invalid code".into();
+    }
+    if tail.contains("access_denied") {
+        return "access_denied".into();
+    }
+    fallback.to_owned()
 }
 
 fn relay(mut output: impl Read, progress: &Mutex<Progress>, wake: &(dyn Fn() + Send + Sync)) {
@@ -510,8 +529,45 @@ fn relay(mut output: impl Read, progress: &Mutex<Progress>, wake: &(dyn Fn() + S
         }
         let text = plain(&held.raw);
         let before = (held.url.clone(), held.device_code.clone(), held.needs_code);
-        held.url = held.url.take().or_else(|| vendor_url(&text));
-        held.device_code = device_code(&text);
+        held.url = held.url.take().or_else(|| {
+            let url = vendor_url(&text)?;
+            let complete = text.split_once(&url)?.1.starts_with(char::is_whitespace);
+            let (path, query) = url.split_once('?').unwrap_or((&url, ""));
+            let safe = !url.contains(['#', '@', '\\'])
+                && (path.ends_with("/device")
+                    || path.ends_with("/authorize")
+                    || path.starts_with("https://accounts.google.com/")
+                    || path.starts_with("https://antigravity.google/"))
+                && query.split('&').all(|pair| {
+                    matches!(
+                        pair.split('=').next().unwrap_or_default(),
+                        "" | "client_id"
+                            | "response_type"
+                            | "redirect_uri"
+                            | "scope"
+                            | "state"
+                            | "code_challenge"
+                            | "code_challenge_method"
+                            | "organization_uuid"
+                            | "login_hint"
+                            | "prompt"
+                            | "access_type"
+                            | "include_granted_scopes"
+                            | "nonce"
+                            | "audience"
+                            | "authuser"
+                            | "select_account"
+                            | "originator"
+                            | "codex_cli_simplified_flow"
+                            | "id_token_add_organizations"
+                    )
+                });
+            (complete && safe).then_some(url)
+        });
+        held.device_code = text
+            .lines()
+            .filter(|line| !line.contains("://") && !line.contains('='))
+            .find_map(device_code);
         held.needs_code = asks_for_code(&text);
         held.tail = text;
         let changed = before != (held.url.clone(), held.device_code.clone(), held.needs_code);

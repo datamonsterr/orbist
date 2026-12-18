@@ -107,7 +107,7 @@ pub use native::{
 };
 pub use opener::{open_browser, open_url};
 pub use orbist_routing::{Priority, Resources, WorkKind, presets::Preset};
-pub use pi::{pi_launch, prepare_pi_home};
+pub use pi::{pi_launch, pi_reference, prepare_pi_home};
 pub use placement::{Machine, Need, Placed, Unplaced, place};
 pub use pools::{
     Assignment, PoolAccount, Window, assignment, available, bind_pool, cut_off, held_assignments,

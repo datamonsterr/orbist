@@ -3,8 +3,8 @@
 Use a fresh, trusted systemd host under your control, with Bash, GNU coreutils,
 jq, getent, useradd and curl. Use a trusted console. If the CLI is missing,
 the helper downloads and runs the [official installer](https://tailscale.com/install.sh)
-as root. Tailscale stores device identity locally. No Orbist pairing or public
-SSH configuration changes are performed.
+as root. Tailscale stores device identity locally and no public
+SSH configuration changes are performed. Under [N02.6](product.md#n02), Tailscale membership alone conveys no Orbist trust: the home must still authorize the computer under an explicit profile (`Personal`, `Worker`, or `Restricted`) before it receives work or data.
 
 **Anyone with root access, including the seller, can read your code and
 credentials.** If the seller retains access, use only non-sensitive workloads

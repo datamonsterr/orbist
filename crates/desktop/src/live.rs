@@ -114,6 +114,16 @@ fn restore(link: &Link) -> Result<Coordinator, ReplicaError> {
     Coordinator::restore(identity, address, link.records())
 }
 
+#[derive(Default)]
+pub(crate) struct LiveFleetUi {
+    pub(crate) discovery_open: bool,
+    pub(crate) chosen_profile: Option<orbist_protocol::cloud::Profile>,
+    pub(crate) discovered: Vec<orbist_protocol::fleet::DiscoveredDevice>,
+    pub(crate) pairing: Option<orbist_protocol::fleet::PairingView>,
+    pub(crate) configurations: Vec<orbist_protocol::fleet::MachineConfigurationView>,
+    pub(crate) enrollment: Option<crate::flows::Enrollment>,
+}
+
 pub struct Home {
     link: Link,
     folder: PathBuf,
@@ -124,6 +134,7 @@ pub struct Home {
     computer: String,
     upgrade: RefCell<Option<CardView>>,
     requests: RefCell<u64>,
+    fleet_ui: RefCell<LiveFleetUi>,
     process_checks: RefCell<HashMap<String, String>>,
     vault_status: RefCell<Option<(&'static str, bool)>>,
     diagnostics: RefCell<diagnostics::State>,
@@ -182,6 +193,7 @@ impl Home {
             computer: "This computer".to_owned(),
             upgrade: RefCell::default(),
             requests: RefCell::new(0),
+            fleet_ui: RefCell::default(),
             process_checks: RefCell::default(),
             vault_status: RefCell::default(),
             diagnostics: RefCell::new(diagnostics),
@@ -380,6 +392,26 @@ impl Home {
 
     fn send(&self, request: &LocalRequest) -> Result<(), String> {
         self.link.send(request.clone(), None)
+    }
+
+    pub fn admit_shared_run(
+        &self,
+        identity: &str,
+        workspace: &str,
+        run: &str,
+    ) -> Result<(), String> {
+        orbist_trace::skip!("The host records admission without account or workspace labels");
+        match self.link.request(LocalRequest::AdmitSharedRun {
+            identity: identity.into(),
+            workspace: workspace.into(),
+            run: run.into(),
+        })? {
+            orbist_protocol::LocalReply::Done => {
+                self.settle();
+                Ok(())
+            }
+            _ => Err("Shared run not admitted".into()),
+        }
     }
 
     pub fn export_data(&self, scopes: &[String]) -> Result<serde_json::Value, String> {

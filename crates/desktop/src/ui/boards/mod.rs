@@ -120,6 +120,12 @@ pub fn act(
             | Intent::ShowCommand(..)
             | Intent::ShowActions(..)
             | Intent::SignIn(_)
+            | Intent::EditAccount(..)
+            | Intent::Account(..)
+            | Intent::SaveAccount
+            | Intent::CancelAccount
+            | Intent::CustomEndpoint(_)
+            | Intent::ConnectEndpoint
             | Intent::ReadCode(..)
             | Intent::Limit(..)
             | Intent::EditLimit(..)

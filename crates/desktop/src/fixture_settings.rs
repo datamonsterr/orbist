@@ -99,6 +99,7 @@ fn project(
 fn device(name: &str, role: &str, address: &str, status: &str, accounts: &[&str]) -> Device {
     orbist_trace::skip!("Fixture device constructor for preview data");
     Device {
+        node: None,
         name: name.to_owned(),
         role: role.to_owned(),
         address: address.to_owned(),
@@ -108,6 +109,12 @@ fn device(name: &str, role: &str, address: &str, status: &str, accounts: &[&str]
         restricted: false,
         progress: None,
         control_unavailable: None,
+        route: None,
+        last_contact_ms: None,
+        desired_revision: None,
+        applied_revision: None,
+        drift: false,
+        last_verified_ms: None,
     }
 }
 
@@ -193,6 +200,9 @@ fn devices() -> DeviceBoard {
         tailscale: TailscaleState::Joined("100.64.0.3".to_owned()),
         requests: Vec::new(),
         invite: None,
+        discovered: Vec::new(),
+        pairing: None,
+        configurations: Vec::new(),
     }
 }
 

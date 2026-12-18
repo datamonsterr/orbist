@@ -6,7 +6,7 @@ use gpui::{
 use super::super::Shell;
 use super::super::common::{control, heading, icon, keycap, mono, size_of};
 use super::{
-    Head, act, divided, dropdown, field, item, label, link, outline, popup, quiet, row, section,
+    Head, act, divided, dropdown, field, item, label, link, outline, quiet, row, section,
     segmented, switch, titled,
 };
 use crate::model::Provider;
@@ -16,6 +16,7 @@ use crate::sources::{
     ModelSlot, REASONING, ROUTING_MODES, SUMMARIZE, SignIn, System1Config, System1Snapshot,
 };
 use crate::theme;
+use orbist_protocol::local::AccountSetting as Field;
 use orbist_protocol::{AccountSignInState, AccountSignInView, MediaKind};
 
 const TABS: [(&str, SettingsTab); 4] = [
@@ -111,67 +112,96 @@ fn pace(account: &Account) -> AnyElement {
         .into_any_element()
 }
 
+fn edits() -> [(Field, &'static str, &'static str); 11] {
+    orbist_trace::skip!("Translate account controls without reading account data");
+    [
+        (Field::Rename, tr!("Rename"), tr!("Public account label")),
+        (
+            Field::UseOn,
+            tr!("Use on"),
+            tr!("Project IDs separated by commas, or global"),
+        ),
+        (
+            Field::FirstMate,
+            tr!("Bind first mate"),
+            tr!("Project ID or global"),
+        ),
+        (
+            Field::Crewmate,
+            tr!("Bind crewmate"),
+            tr!("Project ID or global"),
+        ),
+        (
+            Field::Share,
+            tr!("Share account"),
+            tr!("Workspace IDs separated by commas"),
+        ),
+        (Field::Model, tr!("Model slot"), tr!("Model ID")),
+        (
+            Field::Price,
+            tr!("Token price"),
+            tr!("Microdollars per million tokens"),
+        ),
+        (
+            Field::Budget,
+            tr!("Spending budget"),
+            tr!("Total microdollars"),
+        ),
+        (
+            Field::Reserve,
+            tr!("Reserve for interactive"),
+            tr!("on or off"),
+        ),
+        (
+            Field::Cap,
+            tr!("Concurrency cap"),
+            tr!("Maximum simultaneous runs"),
+        ),
+        (Field::Cooldown, tr!("Cooldown"), tr!("on or off")),
+    ]
+}
+
 fn row_menu(account: &Account, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Render account actions without recording labels");
     let id = account.id();
     let change = |what| Intent::Account(id.clone(), what);
-    let ask = |text: &str| Intent::Ask(format!("{text} {id}"));
     let entries = [
         ("check", tr!("Make active"), change(AccountChange::Activate)),
-        (
-            "star",
-            tr!("Prefer for crew work"),
-            ask(tr!("Prefer for crew work:")),
-        ),
         (
             "pause",
             if account.paused {
                 tr!("Resume")
             } else {
-                tr!("Paused")
+                tr!("Pause")
             },
-            change(AccountChange::Pause),
+            change(if account.paused {
+                AccountChange::Activate
+            } else {
+                AccountChange::Pause
+            }),
         ),
-        ("pencil", tr!("Rename"), ask(tr!("Rename the account"))),
-        (
-            "refresh",
-            tr!("Check for new models"),
-            ask(tr!("Check for new models on")),
-        ),
-        (
-            "grid",
-            tr!("Model slots"),
-            ask(tr!("Show the model slots of")),
-        ),
-        (
-            "coin",
-            tr!("Spending budget"),
-            ask(tr!("Set a spending budget for")),
-        ),
-        (
-            "gauge",
-            tr!("Allowance reader"),
-            ask(tr!("Change the allowance reader of")),
-        ),
-        (
-            "monitor",
-            tr!("Use on"),
-            ask(tr!("Choose the computers that use")),
-        ),
-        (
-            "integrations",
-            tr!("Disconnect"),
-            change(AccountChange::Disconnect),
-        ),
-    ];
-    popup(entries.map(|(glyph, name, intent)| {
-        item(format!("{id}: {name}"), glyph, name, intent, cx)
-            .when(name == tr!("Disconnect"), |line| {
-                line.text_color(theme::lava())
-                    .border_t_1()
-                    .border_color(theme::hairline())
-            })
-            .into_any_element()
-    }))
+    ]
+    .into_iter()
+    .chain(edits().map(|(field, name, _)| ("pencil", name, Intent::EditAccount(id.clone(), field))))
+    .chain([(
+        "integrations",
+        tr!("Disconnect"),
+        change(AccountChange::Disconnect),
+    )]);
+    div()
+        .flex()
+        .flex_wrap()
+        .gap(px(4.))
+        .children(entries.map(|(glyph, name, intent)| {
+            item(format!("{id}: {name}"), glyph, name, intent, cx)
+                .when(name == tr!("Disconnect"), |line| {
+                    line.text_color(theme::lava())
+                        .border_t_1()
+                        .border_color(theme::hairline())
+                })
+                .into_any_element()
+        }))
+        .into_any_element()
 }
 
 fn account_details(account: &Account, others: &str) -> String {
@@ -297,15 +327,11 @@ fn account_row(account: &Account, state: &PageState, cx: &mut Context<Shell>) ->
                         })),
                 )
                 .child(
-                    div()
-                        .relative()
-                        .flex_none()
-                        .child(
-                            act(tr!("{id}: More", id = id), Intent::Menu(menu.clone()), cx)
-                                .size(px(28.0))
-                                .child(icon("dots", 16.0, theme::muted())),
-                        )
-                        .children(open.then(|| row_menu(account, cx))),
+                    div().relative().flex_none().child(
+                        act(tr!("{id}: More", id = id), Intent::Menu(menu.clone()), cx)
+                            .size(px(28.0))
+                            .child(icon("dots", 16.0, theme::muted())),
+                    ),
                 ),
         )
         .child(
@@ -314,6 +340,7 @@ fn account_row(account: &Account, state: &PageState, cx: &mut Context<Shell>) ->
                 .text_color(theme::quiet())
                 .child(details),
         )
+        .children(open.then(|| row_menu(account, cx)))
         .children(account.first_mate.then(|| quiet(tr!("First mate"))))
         .into_any_element()
 }
@@ -399,6 +426,8 @@ fn add_accounts(remote: bool, cx: &mut Context<Shell>) -> AnyElement {
         (tr!("Pi"), Some(Provider::Pi)),
         (tr!("Custom API"), None),
     ]
+    .into_iter()
+    .filter(|(_, provider)| !remote || !matches!(provider, None | Some(Provider::Pi)))
     .map(|(name, provider)| {
         let glyph = provider.map_or_else(
             || icon("code", 14.0, theme::muted()),
@@ -411,37 +440,34 @@ fn add_accounts(remote: bool, cx: &mut Context<Shell>) -> AnyElement {
             },
         );
         let spoken = tr!("Add account: {name}", name = name);
-        let reason = match provider {
-            Some(Provider::Claude | Provider::Codex) | None if remote => {
-                Some(tr!("Sign in on the host computer"))
-            }
-            Some(Provider::Claude | Provider::Codex) | None => None,
-            Some(Provider::Antigravity | Provider::Pi) => Some(tr!("No CLI login command")),
-            _ => Some(tr!("No Orbist driver")),
-        };
-        let chip = if let Some(reason) = reason {
-            label(spoken)
-                .flex()
-                .items_center()
-                .gap(px(8.0))
-                .text_color(theme::muted())
-                .child(glyph)
-                .child(name)
-                .child(quiet(reason))
+        let chip = if provider == Some(Provider::Cursor) {
+            act(
+                spoken,
+                Intent::OpenSignInUrl("https://github.com/orbister/orbist/issues/216".into()),
+                cx,
+            )
+            .child(glyph)
+            .child(name)
+            .child(quiet(tr!("No Orbist driver")))
+            .child(" #216")
         } else {
             act(
                 spoken,
                 if provider.is_none() {
-                    Intent::CustomEndpoint
+                    Intent::CustomEndpoint(None)
+                } else if provider == Some(Provider::Pi) {
+                    Intent::CustomEndpoint(Some("OpenRouter"))
                 } else {
                     Intent::SignIn(SignIn::Start {
-                        provider: if provider == Some(Provider::Claude) {
+                        provider: if provider == Some(Provider::Antigravity) {
+                            "antigravity"
+                        } else if provider == Some(Provider::Claude) {
                             "claude"
                         } else {
                             "codex"
                         }
                         .to_owned(),
-                        device: false,
+                        device: true,
                         replace: None,
                     })
                 },
@@ -472,6 +498,7 @@ pub(super) fn provider_name(provider: &str) -> &str {
     match provider {
         "claude" => tr!("Claude"),
         "codex" => tr!("Codex"),
+        "antigravity" => tr!("Antigravity"),
         "github" => tr!("GitHub"),
         _ => provider,
     }
@@ -580,28 +607,20 @@ fn sign_in(
     if login.needs_code {
         rows.push(code_entry(login, window, cx));
     }
-    let retry = login.state == AccountSignInState::Failed;
-    let device = login.provider == "codex" && login.device_code.is_none();
-    if retry || (device && login.state == AccountSignInState::Waiting) {
-        let mut actions = row(tr!("Sign-in options"));
-        for (show, label, device) in [
-            (retry, tr!("Try again"), false),
-            (device, tr!("Use a device code instead"), true),
-        ] {
-            if show {
-                actions = actions.child(outline(
-                    label,
-                    label,
-                    Intent::SignIn(SignIn::Start {
-                        provider: login.provider.clone(),
-                        device,
-                        replace: Some(login.session.clone()),
-                    }),
-                    cx,
-                ));
-            }
-        }
-        rows.push(actions.into_any_element());
+    if login.state == AccountSignInState::Failed {
+        rows.push(
+            outline(
+                tr!("Try again"),
+                tr!("Try again"),
+                Intent::SignIn(SignIn::Start {
+                    provider: login.provider.clone(),
+                    device: true,
+                    replace: Some(login.session.clone()),
+                }),
+                cx,
+            )
+            .into_any_element(),
+        );
     }
     section(&title, divided(rows))
 }
@@ -680,6 +699,43 @@ fn mate(board: &IntelligenceBoard, state: &PageState, cx: &mut Context<Shell>) -
     .into_any_element()
 }
 
+fn connection_form(state: &PageState, shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Rendering endpoint and key entry must not expose field contents");
+    section(
+        state
+            .pi_provider
+            .map_or(tr!("Custom API"), crate::locale::shown),
+        super::card()
+            .when(state.pi_provider.is_none(), |card| {
+                card.child(super::field(tr!("Base URL"), &shell.forms.base))
+            })
+            .when(state.pi_provider.is_some(), |mut card| {
+                for (provider, name) in [
+                    ("OpenRouter", tr!("OpenRouter")),
+                    ("Grok", tr!("Grok")),
+                    ("Kimi Code", tr!("Kimi Code")),
+                ] {
+                    if state.pi_provider != Some(provider) {
+                        card = card.child(
+                            act(name, Intent::CustomEndpoint(Some(provider)), cx).child(name),
+                        );
+                    }
+                }
+                card
+            })
+            .child(super::field(tr!("API key"), &shell.forms.api_key))
+            .when(state.pi_provider.is_none(), |card| {
+                card.child(quiet(tr!("Leave key blank to reuse the key for this URL.")))
+            })
+            .child(
+                act(tr!("Cancel"), Intent::CustomEndpoint(state.pi_provider), cx)
+                    .child(tr!("Cancel")),
+            )
+            .child(act(tr!("Connect"), Intent::ConnectEndpoint, cx).child(tr!("Connect")))
+            .child(quiet(state.vault_notice.clone().unwrap_or_default())),
+    )
+}
+
 fn accounts_tab(
     state: &PageState,
     shell: &Shell,
@@ -712,17 +768,9 @@ fn accounts_tab(
     } else {
         body.push(section(tr!("Add account"), add_accounts(board.remote, cx)));
     }
-    if !board.remote && board.starting.is_none() {
-        if state.custom_endpoint {
-            body.push(section(
-                tr!("Custom API"),
-                super::card()
-                    .child(super::field(tr!("Base URL"), &shell.forms.base))
-                    .child(super::field(tr!("API key"), &shell.forms.api_key))
-                    .child(quiet(tr!("Leave key blank to reuse the key for this URL.")))
-                    .child(act(tr!("Connect"), Intent::ConnectEndpoint, cx).child(tr!("Connect")))
-                    .child(quiet(state.vault_notice.clone().unwrap_or_default())),
-            ));
+    if board.starting.is_none() {
+        if state.custom_endpoint && !board.remote {
+            body.push(connection_form(state, shell, cx));
         }
         body.extend(
             board
@@ -730,6 +778,23 @@ fn accounts_tab(
                 .iter()
                 .map(|login| sign_in(login, window, cx)),
         );
+    }
+    if let Some((id, setting)) = &state.account_edit
+        && let Some((_, label, hint)) = edits().iter().find(|(field, _, _)| field == setting)
+    {
+        body.push(section(
+            &format!("{id} · {label}"),
+            super::card()
+                .child(quiet(*hint))
+                .child(super::field(label, &shell.forms.account_value))
+                .child(outline(tr!("Save"), tr!("Save"), Intent::SaveAccount, cx))
+                .child(outline(
+                    tr!("Cancel"),
+                    tr!("Cancel"),
+                    Intent::CancelAccount,
+                    cx,
+                )),
+        ));
     }
     if !board.accounts.is_empty() {
         body.push(legend());

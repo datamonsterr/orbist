@@ -653,6 +653,226 @@ fn work_request(home: &mut Coordinator, data: &Path, request: LocalRequest) -> L
     )
 }
 
+pub(crate) fn probe_discovery(home: &mut Coordinator) {
+    orbist_trace::skip!("Best-effort Tailscale and LAN peer discovery without auto-trust");
+    let local_node = home.identity().node_key.clone();
+    let now = home.now();
+    if orbist_net::system_socket().is_some()
+        && let Some(peers) = std::thread::spawn(|| {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .ok()
+                .and_then(|rt| {
+                    rt.block_on(async {
+                        tokio::time::timeout(
+                            std::time::Duration::from_millis(350),
+                            orbist_net::LocalApi::system().peers(),
+                        )
+                        .await
+                        .ok()
+                        .and_then(Result::ok)
+                    })
+                })
+        })
+        .join()
+        .ok()
+        .flatten()
+    {
+        for peer in peers {
+            if peer.identity.node_key == local_node {
+                continue;
+            }
+            if home
+                .status(&peer.identity.node_key, now)
+                .is_some_and(|status| status.liveness != orbist_fleet::Liveness::Revoked)
+            {
+                continue;
+            }
+            home.report_discovered(orbist_protocol::fleet::DiscoveredDevice {
+                id: peer.identity.node_key.0.clone(),
+                name: peer.identity.device_name,
+                address: peer.address.to_string(),
+                transport: "Tailscale".to_owned(),
+                fingerprint: peer.identity.node_key.0,
+            });
+        }
+    }
+    if let Ok(daemon) = mdns_sd::ServiceDaemon::new()
+        && let Ok(receiver) = daemon.browse("_orbist._tcp.local.")
+    {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(120);
+        while let Some(wait) = deadline.checked_duration_since(std::time::Instant::now()) {
+            let Ok(event) = receiver.recv_timeout(wait) else {
+                break;
+            };
+            if let mdns_sd::ServiceEvent::ServiceResolved(info) = event {
+                let fullname = info.get_fullname().to_owned();
+                let address = info
+                    .get_addresses_v4()
+                    .into_iter()
+                    .next()
+                    .map_or_else(String::new, |ip| {
+                        std::net::SocketAddr::from((ip, info.get_port())).to_string()
+                    });
+                if address.is_empty() {
+                    continue;
+                }
+                let name = info.get_hostname().trim_end_matches('.').to_owned();
+                let node = NodeKey(fullname.clone());
+                if node == local_node {
+                    continue;
+                }
+                if home
+                    .status(&node, now)
+                    .is_some_and(|status| status.liveness != orbist_fleet::Liveness::Revoked)
+                {
+                    continue;
+                }
+                home.report_discovered(orbist_protocol::fleet::DiscoveredDevice {
+                    id: fullname.clone(),
+                    name,
+                    address,
+                    transport: "LAN".to_owned(),
+                    fingerprint: fullname,
+                });
+            }
+        }
+        drop(daemon.stop_browse("_orbist._tcp.local."));
+        drop(daemon.shutdown());
+    }
+}
+
+fn fleet_reply(home: &mut Coordinator, data: &Path, request: &LocalRequest) -> Option<LocalReply> {
+    orbist_trace::skip!("Dispatches fleet discovery, pairing, configuration and import requests");
+    let now_ms = crate::view::millis();
+    match request {
+        LocalRequest::DiscoverDevices => {
+            probe_discovery(home);
+            orbist_trace::event!("device.discovered_listed");
+            Some(LocalReply::DiscoveredDevices(home.discovered().to_vec()))
+        }
+        LocalRequest::AuthorizeDevice {
+            name,
+            profile,
+            address: _,
+            fingerprint,
+        } => Some(data_reply(
+            desktop::fleet::pairing::authorize(
+                home,
+                data,
+                name,
+                *profile,
+                fingerprint.as_deref(),
+                now_ms,
+            )
+            .map(|view| {
+                if let Some(fp) = fingerprint.as_deref()
+                    && !fp.trim().is_empty()
+                {
+                    drop(desktop::fleet::config::set_member_profile(
+                        home,
+                        &NodeKey(fp.trim().to_owned()),
+                        *profile,
+                    ));
+                }
+                LocalReply::Pairing(Box::new(view))
+            }),
+        )),
+        LocalRequest::CancelPairing { offer_id } => Some(data_reply(
+            desktop::fleet::pairing::cancel(home, offer_id).map(|()| LocalReply::Done),
+        )),
+        LocalRequest::RevokePairing { target } => Some(data_reply(
+            desktop::fleet::pairing::revoke(home, target).map(|()| LocalReply::Done),
+        )),
+        LocalRequest::MachineConfiguration { node } => Some(data_reply(
+            desktop::fleet::config::machine_configuration(home, node)
+                .map_err(text)
+                .map(|cfg| LocalReply::MachineConfiguration(Box::new(cfg))),
+        )),
+        LocalRequest::EditMachineSetting { node, key, value } => Some(data_reply(
+            desktop::fleet::config::edit_machine_setting(home, node, key, value, now_ms)
+                .map(|cfg| LocalReply::MachineConfiguration(Box::new(cfg))),
+        )),
+        LocalRequest::ResolveSettingConflict {
+            node,
+            key,
+            keep_ours,
+        } => Some(data_reply(
+            desktop::fleet::config::resolve_setting_conflict(home, node, key, *keep_ours, now_ms)
+                .map(|cfg| LocalReply::MachineConfiguration(Box::new(cfg))),
+        )),
+        LocalRequest::SetStandaloneHomes { node, enabled } => Some(data_reply(
+            desktop::fleet::config::set_standalone_homes(home, node, *enabled)
+                .map(|cfg| LocalReply::MachineConfiguration(Box::new(cfg))),
+        )),
+        _ => import_reply(data, request, now_ms),
+    }
+}
+
+fn import_reply(data: &Path, request: &LocalRequest, now_ms: u64) -> Option<LocalReply> {
+    orbist_trace::skip!("Preview and apply branches trace import decisions");
+    match request {
+        LocalRequest::PreviewImportHome { source, local } => {
+            orbist_trace::event!("home.import_preview", "local": *local);
+            let unused = data.join(format!("import-preview-{now_ms}"));
+            let preview = orbist_engine::setup::import::migrate(
+                Path::new(source),
+                &unused,
+                *local,
+                false,
+                false,
+            )
+            .map(|mut value| {
+                if let Some(map) = value.as_object_mut()
+                    && map.get("warning").is_none_or(Value::is_null)
+                {
+                    map.insert(
+                        "warning".to_owned(),
+                        json!("Review selection carefully; credentials and runtime secrets are excluded."),
+                    );
+                }
+                LocalReply::ImportPreview(value)
+            });
+            Some(data_reply(preview))
+        }
+        LocalRequest::ImportHome {
+            source,
+            destination,
+            local,
+            acknowledge,
+            open_pr,
+        } => {
+            orbist_trace::event!("home.import_apply", "local": *local, "open_pr": *open_pr);
+            let target = if destination.trim().is_empty() {
+                data.join(format!("imported-home-{now_ms}"))
+            } else {
+                let candidate = PathBuf::from(destination.trim());
+                if candidate.is_absolute() {
+                    candidate
+                } else {
+                    data.join(candidate)
+                }
+            };
+            let result = orbist_engine::setup::import::migrate(
+                Path::new(source),
+                &target,
+                *local,
+                true,
+                *acknowledge,
+            )
+            .map(|mut value| {
+                if *open_pr && let Some(map) = value.as_object_mut() {
+                    map.insert("pr_requested".to_owned(), json!(true));
+                }
+                LocalReply::Output(value)
+            });
+            Some(data_reply(result))
+        }
+        _ => None,
+    }
+}
+
 #[allow(clippy::too_many_lines)]
 pub(crate) fn answer(
     home: &mut Coordinator,
@@ -661,6 +881,9 @@ pub(crate) fn answer(
 ) -> LocalReply {
     orbist_trace::skip!("Carries the user's settings answer, which must stay out of the trace");
     if let Some(reply) = data_request(home, data, &request) {
+        return reply;
+    }
+    if let Some(reply) = fleet_reply(home, data, &request) {
         return reply;
     }
     let done = match request {
@@ -745,26 +968,6 @@ pub(crate) fn answer(
         LocalRequest::ChangeDeviceAddress { node, address } => {
             change_device_address(home, &node, &address)
         }
-        LocalRequest::StoreCredential { name, value } => {
-            crate::credentials::store(home, data, name, value.0)
-        }
-        LocalRequest::CustomEndpoint { base, key } => {
-            crate::credentials::endpoint(home, data, &base, key.0)
-        }
-        LocalRequest::CheckSecret { name } => crate::credentials::check(data, &name),
-        LocalRequest::SaveSecret { name, use_note } => {
-            crate::credentials::metadata(home, name, use_note, true)
-        }
-        LocalRequest::RemoveSecret { name } => crate::credentials::remove(home, data, &name),
-        LocalRequest::ChangeAccount { identity, change } => {
-            let change = match change {
-                AccountAction::Activate => desktop::AccountChange::Activate,
-                AccountAction::Pause => desktop::AccountChange::Pause,
-                AccountAction::Disconnect => desktop::AccountChange::Disconnect,
-                AccountAction::FirstMate => desktop::AccountChange::FirstMate,
-            };
-            desktop::change_account(home, &identity, change).map_err(text)
-        }
         LocalRequest::ConfigureIntegration { name, endpoint } => {
             crate::integrations::configure(home, data, name, endpoint).map_err(text)
         }
@@ -820,10 +1023,237 @@ pub(crate) fn answer(
             work::withdraw_media_provider(home, data, kind).map_err(text)
         }
         LocalRequest::Fleet(action) => desktop::fleet::apply(home, &action, crate::view::millis()),
+        other => return account_request(home, data, other),
+    };
+    done.map_or_else(
+        |reason| LocalReply::Refused { reason },
+        |()| LocalReply::Done,
+    )
+}
+
+fn account_request(home: &mut Coordinator, data: &Path, request: LocalRequest) -> LocalReply {
+    orbist_trace::skip!("Credential and account request payloads stay out of the trace");
+    let done = match request {
+        LocalRequest::StoreCredential { name, value } => {
+            crate::credentials::store(home, data, name, value.0)
+        }
+        LocalRequest::PiKey { provider, key } => {
+            crate::credentials::pi_key(home, data, &provider, key.0)
+        }
+        LocalRequest::CustomEndpoint { base, key } => {
+            crate::credentials::endpoint(home, data, &base, key.0)
+        }
+        LocalRequest::CheckSecret { name } => crate::credentials::check(data, &name),
+        LocalRequest::SaveSecret { name, use_note } => {
+            crate::credentials::metadata(home, name, use_note, true)
+        }
+        LocalRequest::RemoveSecret { name } => crate::credentials::remove(home, data, &name),
+        LocalRequest::ConfigureAccount {
+            identity,
+            setting,
+            value,
+        } => configure_account(home, &identity, setting, value.trim()),
+        LocalRequest::AdmitSharedRun {
+            identity,
+            workspace,
+            run,
+        } => admit(home, &identity, &workspace, &run),
+        LocalRequest::ChangeAccount { identity, change } => {
+            let change = match change {
+                AccountAction::Activate => desktop::AccountChange::Activate,
+                AccountAction::Pause => desktop::AccountChange::Pause,
+                AccountAction::Disconnect => desktop::AccountChange::Disconnect,
+                AccountAction::FirstMate => desktop::AccountChange::FirstMate,
+            };
+            desktop::change_account(home, &identity, change).map_err(text)
+        }
         other => return work_request(home, data, other),
     };
     done.map_or_else(
         |reason| LocalReply::Refused { reason },
         |()| LocalReply::Done,
     )
+}
+
+fn bind_account(
+    journal: &mut Journal<'_>,
+    account: &execution::SignIn,
+    project: &str,
+    role: &str,
+) -> Outcome {
+    orbist_trace::skip!("The settings handler records the role selection without account details");
+    let model = execution::pool_account(journal, &account.identity)
+        .map_err(text)?
+        .metrics
+        .remove("model")
+        .unwrap_or_default();
+    execution::bind_role(
+        journal,
+        &format!("{project}/{role}"),
+        &execution::RoleBinding {
+            driver: format!("{:?}", account.harness).to_ascii_lowercase(),
+            account: account.identity.clone(),
+            model,
+        },
+    )
+    .map_err(text)
+}
+
+fn validate_workspaces(list: &[&str]) -> Outcome {
+    orbist_trace::skip!("Validate private workspace identifiers before sharing");
+    if list.len() < 2
+        || list.iter().any(|s| {
+            s.is_empty()
+                || !s
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+        })
+        || list.iter().all(|s| *s == list[0])
+    {
+        return Err("Enter at least two different workspace IDs".into());
+    }
+    Ok(())
+}
+
+fn validate_model(journal: &Journal<'_>, account: &execution::SignIn, value: &str) -> Outcome {
+    orbist_trace::skip!("Check the configured model against the reviewed endpoint listing");
+    if !value
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b"-_/.:".contains(&b))
+        || value.starts_with('-')
+    {
+        return Err("Enter a model ID".into());
+    }
+    if account.method == execution::Method::CustomEndpoint
+        && execution::account_models(journal, &account.identity)
+            .map_err(text)?
+            .is_some_and(|models| !models.iter().any(|m| m == value))
+    {
+        return Err("Choose a model listed by this endpoint".into());
+    }
+    Ok(())
+}
+
+fn configure_account(
+    home: &mut Coordinator,
+    id: &str,
+    setting: orbist_protocol::local::AccountSetting,
+    value: &str,
+) -> Outcome {
+    use orbist_protocol::local::AccountSetting as Field;
+    orbist_trace::event!("account.configure","setting":setting);
+    let accounts = desktop::accounts(home).map_err(text)?;
+    let account = accounts
+        .iter()
+        .find(|a| a.sign_in.identity == id)
+        .ok_or("Account disconnected")?;
+    if value.is_empty() || value.len() > 160 || value.chars().any(char::is_control) {
+        return Err("Enter a single value up to 160 characters".into());
+    }
+    let mut journal = Journal(home);
+    let positive = || {
+        value
+            .parse::<u64>()
+            .ok()
+            .filter(|n| *n > 0)
+            .ok_or("Enter a positive whole number")
+    };
+    let list: Vec<_> = value.split(',').map(str::trim).collect();
+    let project = |s: &str| {
+        s == "global"
+            || s.parse::<u64>()
+                .is_ok_and(|id| id > 0 && id.to_string() == s)
+    };
+    let (key, stored) = match setting {
+        Field::Rename => {
+            if accounts
+                .iter()
+                .any(|a| a.sign_in.identity != id && a.label == value)
+                || execution::mask_account_label(execution::Method::Subscription, value) != value
+            {
+                return Err("Choose a unique public account label".into());
+            }
+            ("label", value.to_owned())
+        }
+        Field::Model => {
+            validate_model(&journal, &account.sign_in, value)?;
+            ("model", value.into())
+        }
+        Field::Price => {
+            execution::set_price(&mut journal, id, positive()?).map_err(text)?;
+            ("price", value.into())
+        }
+        Field::Budget => ("budget", positive()?.to_string()),
+        Field::UseOn => {
+            if !list.iter().all(|s| project(s)) {
+                return Err("Enter comma-separated project IDs or global".into());
+            }
+            execution::set_use_on(&mut journal, id, &list).map_err(text)?;
+            ("projects", list.join(","))
+        }
+        Field::FirstMate | Field::Crewmate => {
+            if !project(value) {
+                return Err("Enter a project ID or global".into());
+            }
+            let role = if setting == Field::FirstMate {
+                "first-mate"
+            } else {
+                "crewmate"
+            };
+            bind_account(&mut journal, &account.sign_in, value, role)?;
+            (role, value.into())
+        }
+        Field::Share => {
+            validate_workspaces(&list)?;
+            ("workspaces", list.join(","))
+        }
+        Field::Reserve | Field::Cooldown => {
+            if !matches!(value, "on" | "off") {
+                return Err("Enter on or off".into());
+            }
+            if setting == Field::Reserve {
+                (
+                    "reserve",
+                    if value == "on" { "interactive" } else { "off" }.into(),
+                )
+            } else {
+                ("cooldown", value.into())
+            }
+        }
+        Field::Cap => (
+            "cap",
+            u32::try_from(positive()?)
+                .map_err(|_| "Cap too large")?
+                .to_string(),
+        ),
+    };
+    execution::set_account_metric(&mut journal, id, key, &stored).map_err(text)
+}
+
+fn admit(home: &mut Coordinator, id: &str, workspace: &str, run: &str) -> Outcome {
+    orbist_trace::event!("account.shared_admission");
+    if run.len() > 160
+        || run.chars().any(char::is_control)
+        || !desktop::accounts(home)
+            .map_err(text)?
+            .iter()
+            .any(|a| a.sign_in.identity == id && !a.paused)
+    {
+        return Err("No active account for this run".into());
+    }
+    let mut journal = Journal(home);
+    if !execution::pool_account(&journal, id)
+        .map_err(text)?
+        .metrics
+        .get("workspaces")
+        .is_some_and(|s| s.split(',').any(|w| w == workspace))
+    {
+        return Err("Account not shared with this workspace".into());
+    }
+    if !execution::admit_shared_run(&mut journal, id, workspace, run, crate::view::millis())
+        .map_err(text)?
+    {
+        return Err("Shared run already admitted or allowance unavailable".into());
+    }
+    Ok(())
 }

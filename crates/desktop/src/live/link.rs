@@ -757,8 +757,13 @@ impl Worker {
 
     fn sign_in(&mut self, action: SignIn) -> Result<LocalReply, String> {
         orbist_trace::skip!("Sign-in dispatch carries private one-time codes");
-        if held(&self.mirror).remote {
-            return Err(tr!("Sign in on the host computer").to_owned());
+        if held(&self.mirror).remote
+            && !matches!(
+                &action,
+                SignIn::Start { device: true, .. } | SignIn::Cancel(_)
+            )
+        {
+            return Err(tr!("Only device sign-in is available over this connection.").to_owned());
         }
         let request = match action {
             SignIn::Start {
@@ -809,6 +814,8 @@ impl Worker {
                         | LocalRequest::SetIntegrationPolicy { .. }
                         | LocalRequest::CheckIntegration { .. }
                         | LocalRequest::StoreCredential { .. }
+                        | LocalRequest::ConfigureAccount { .. }
+                        | LocalRequest::PiKey { .. }
                         | LocalRequest::CustomEndpoint { .. }
                         | LocalRequest::RemoveSecret { .. }
                 ) {
@@ -1129,8 +1136,13 @@ impl Link {
     pub(super) fn send_sign_in_without_replay(&self, request: SignIn) -> Result<(), String> {
         orbist_trace::event!("desktop.sign_in_requested");
         let mut mirror = self.mirror();
-        if mirror.remote {
-            return Err(tr!("Sign in on the host computer").to_owned());
+        if mirror.remote
+            && !matches!(
+                &request,
+                SignIn::Start { device: true, .. } | SignIn::Cancel(_)
+            )
+        {
+            return Err(tr!("Only device sign-in is available over this connection.").to_owned());
         }
         if mirror.state != State::Connected {
             return Err(tr!("The Orbist service is not connected").to_owned());

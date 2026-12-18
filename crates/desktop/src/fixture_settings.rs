@@ -1619,6 +1619,7 @@ impl FixtureSettings {
                     recovery: String::new(),
                     install: String::new(),
                     existing: !signed,
+                    reason: String::new(),
                 }];
                 if signed {
                     board.connected = Some("octo-example".to_owned());
@@ -1655,18 +1656,25 @@ impl IntelligenceSource for FixtureSettings {
                     .retain(|login| Some(&login.session) != replace.as_ref());
                 board.starting = Some(provider.clone());
                 let account = format!("{provider}-{}", board.sign_ins.len() + 1);
+                let claude = provider == "claude";
                 board.sign_ins.push(orbist_protocol::AccountSignInView {
                     session: account.clone(),
                     account,
-                    needs_code: provider == "claude",
+                    needs_code: claude,
                     provider,
-                    url: None,
+                    url: (device && !claude)
+                        .then(|| "https://auth.openai.com/codex/device".to_owned()),
                     device_code: device.then(|| "DEMO-1234".to_owned()),
                     state: orbist_protocol::AccountSignInState::Waiting,
                     detail: String::new(),
-                    recovery: String::new(),
+                    recovery: "claude auth login --claudeai".to_owned(),
                     install: String::new(),
                     existing: false,
+                    reason: if claude {
+                        "link_missing".to_owned()
+                    } else {
+                        String::new()
+                    },
                 });
             }
             SignIn::Cancel(session) => board.sign_ins.retain(|login| login.session != session),

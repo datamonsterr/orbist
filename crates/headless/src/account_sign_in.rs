@@ -24,6 +24,7 @@ use orbist_protocol::{AccountSignInState, AccountSignInView};
 
 const KEPT_OUTPUT: usize = 64 * 1024;
 const PATIENCE: Duration = Duration::from_mins(15);
+const SILENCE: Duration = Duration::from_secs(15);
 const STEP: Duration = Duration::from_millis(100);
 pub(crate) const NO_BROWSER: &str = if cfg!(unix) { "true" } else { "false" };
 
@@ -87,6 +88,7 @@ struct Progress {
     url: Option<String>,
     device_code: Option<String>,
     needs_code: bool,
+    declined: bool,
     tail: String,
     outcome: Option<Authentication>,
 }
@@ -102,6 +104,7 @@ struct Session {
     input: Option<Box<dyn Write + Send>>,
     device: bool,
     settled: Option<(AccountSignInState, String)>,
+    started: Instant,
 }
 
 impl Host for Session {
@@ -156,6 +159,18 @@ impl Session {
             .clone()
             .unwrap_or((AccountSignInState::Waiting, String::new()));
         let waiting = state == AccountSignInState::Waiting;
+        let linkless = waiting && progress.as_deref().is_some_and(|p| p.url.is_none());
+        let reason = if !linkless {
+            ""
+        } else if progress.as_deref().is_some_and(|p| p.declined) {
+            "link_refused"
+        } else if self.started.elapsed() >= SILENCE
+            || progress.as_deref().is_some_and(|p| p.needs_code)
+        {
+            "link_missing"
+        } else {
+            ""
+        };
         AccountSignInView {
             session: id.to_owned(),
             provider: self.vendor.provider.to_owned(),
@@ -164,6 +179,7 @@ impl Session {
             url: shown(|progress| progress.url.clone()).filter(|_| waiting),
             device_code: shown(|progress| progress.device_code.clone()).filter(|_| waiting),
             needs_code: waiting && progress.as_deref().is_some_and(|p| p.needs_code),
+            reason: reason.to_owned(),
             detail,
             recovery: self.recovery(),
             install: if state == AccountSignInState::Missing {
@@ -223,6 +239,7 @@ impl SignIns {
             input: None,
             device,
             settled: None,
+            started: Instant::now(),
         };
         orbist_trace::event!("account.sign_in_started", "session": id, "provider": vendor.provider,
             "installed": installed, "device": device);
@@ -528,54 +545,133 @@ fn relay(mut output: impl Read, progress: &Mutex<Progress>, wake: &(dyn Fn() + S
             held.raw.drain(..excess);
         }
         let text = plain(&held.raw);
-        let before = (held.url.clone(), held.device_code.clone(), held.needs_code);
+        let before = (
+            held.url.clone(),
+            held.device_code.clone(),
+            held.needs_code,
+            held.declined,
+        );
+        let mut declined = held.declined;
         held.url = held.url.take().or_else(|| {
-            let url = vendor_url(&text)?;
-            let complete = text.split_once(&url)?.1.starts_with(char::is_whitespace);
-            let (path, query) = url.split_once('?').unwrap_or((&url, ""));
-            let safe = !url.contains(['#', '@', '\\'])
-                && (path.ends_with("/device")
-                    || path.ends_with("/authorize")
-                    || path.starts_with("https://accounts.google.com/")
-                    || path.starts_with("https://antigravity.google/"))
-                && query.split('&').all(|pair| {
-                    matches!(
-                        pair.split('=').next().unwrap_or_default(),
-                        "" | "client_id"
-                            | "response_type"
-                            | "redirect_uri"
-                            | "scope"
-                            | "state"
-                            | "code_challenge"
-                            | "code_challenge_method"
-                            | "organization_uuid"
-                            | "login_hint"
-                            | "prompt"
-                            | "access_type"
-                            | "include_granted_scopes"
-                            | "nonce"
-                            | "audience"
-                            | "authuser"
-                            | "select_account"
-                            | "originator"
-                            | "codex_cli_simplified_flow"
-                            | "id_token_add_organizations"
-                    )
-                });
-            (complete && safe).then_some(url)
+            let joined = unwrapped(&text);
+            let url = vendor_url(&joined)?;
+            let complete = joined.split_once(&url)?.1.starts_with(char::is_whitespace);
+            if !complete {
+                return None;
+            }
+            match refusal(&url) {
+                None => Some(url),
+                Some(reason) => {
+                    if !declined {
+                        orbist_trace::event!("account.sign_in_link_refused", "reason": reason);
+                    }
+                    declined = true;
+                    None
+                }
+            }
         });
+        held.declined = declined;
         held.device_code = text
             .lines()
             .filter(|line| !line.contains("://") && !line.contains('='))
             .find_map(device_code);
         held.needs_code = asks_for_code(&text);
+        if held.needs_code && !before.2 && held.url.is_none() {
+            orbist_trace::event!("account.sign_in_link_missing", "reason": "code_prompt_without_link");
+        }
         held.tail = text;
-        let changed = before != (held.url.clone(), held.device_code.clone(), held.needs_code);
+        let changed = before
+            != (
+                held.url.clone(),
+                held.device_code.clone(),
+                held.needs_code,
+                held.declined,
+            );
         drop(held);
         if changed {
             wake();
         }
     }
+}
+
+const SECRET_KEYS: [&str; 10] = [
+    "access_token",
+    "refresh_token",
+    "id_token",
+    "client_secret",
+    "token",
+    "secret",
+    "password",
+    "api_key",
+    "authorization_code",
+    "bearer",
+];
+
+fn refusal(url: &str) -> Option<&'static str> {
+    orbist_trace::skip!("Pure link policy; the caller records a fixed reason code");
+    if url
+        .chars()
+        .any(|c| c.is_control() || matches!(c, '#' | '@' | '\\'))
+    {
+        return Some("forbidden_character");
+    }
+    let (path, query) = url.split_once('?').unwrap_or((url, ""));
+    let allowed = path.ends_with("/device")
+        || path.ends_with("/authorize")
+        || path.starts_with("https://accounts.google.com/")
+        || path.starts_with("https://antigravity.google/");
+    if !allowed {
+        return Some("path");
+    }
+    let query = query
+        .to_ascii_lowercase()
+        .replace("%3d", "=")
+        .replace("%26", "&")
+        .replace("%3f", "?");
+    let issued = query.split(['&', '?']).any(|pair| {
+        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+        SECRET_KEYS.contains(&key) || (key == "code" && value != "true")
+    });
+    issued.then_some("issued_secret")
+}
+
+fn unwrapped(text: &str) -> String {
+    orbist_trace::skip!("Pure terminal text cleanup");
+    let lines: Vec<&str> = text.lines().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut next = 0;
+    while next < lines.len() {
+        let mut line = lines[next].trim_end().to_owned();
+        let width = line.chars().count();
+        next += 1;
+        let wrapped = (40..=200).contains(&width)
+            && line
+                .split_whitespace()
+                .next_back()
+                .is_some_and(|last| last.contains("https://"));
+        while wrapped && let Some(more) = lines.get(next).map(|more| more.trim_end()) {
+            let size = more.chars().count();
+            let linked = size > 0
+                && size <= width
+                && more
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "-._~%&=+/:?!$*,;".contains(c));
+            let tail = more.chars().any(|c| !c.is_ascii_alphabetic());
+            if !linked || (size < width && !tail) {
+                break;
+            }
+            line.push_str(more);
+            next += 1;
+            if size < width {
+                break;
+            }
+        }
+        out.push_str(&line);
+        if next < lines.len() || text.ends_with('\n') {
+            out.push('\n');
+        }
+    }
+    out
 }
 
 pub(crate) fn plain(raw: &[u8]) -> String {

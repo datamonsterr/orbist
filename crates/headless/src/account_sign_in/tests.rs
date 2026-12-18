@@ -121,7 +121,7 @@ fn claude_sign_in_relays_the_pasted_code_and_registers_the_account() {
     assert_eq!(waiting.account, "claude-1");
     assert_eq!(
         waiting.url.as_deref(),
-        Some("https://claude.ai/oauth/authorize?state=1"),
+        Some(OPAQUE),
         "only a vendor link is offered"
     );
     assert_eq!(
@@ -534,4 +534,172 @@ fn login_cli_disables_browser_opening_when_launched_by_orbist() {
         env.lines()
             .any(|line| line == format!("BROWSER={}", super::NO_BROWSER))
     );
+}
+
+const OPAQUE: &str = "https://claude.ai/oauth/authorize?eyJyZXNwb25zZV90eXBlIjoiY29kZSIsImNsaWVudF9pZCI6IjllMWYtMDAwMCIsInNjb3BlIjoib3JnOmNyZWF0ZV9hcGlfa2V5IHVzZXI6cHJvZmlsZSIsInN0YXRlIjoiYWJjZGVmIn0";
+
+struct Chunks(std::collections::VecDeque<Vec<u8>>);
+
+impl std::io::Read for Chunks {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        let Some(chunk) = self.0.pop_front() else {
+            return Ok(0);
+        };
+        buffer[..chunk.len()].copy_from_slice(&chunk);
+        Ok(chunk.len())
+    }
+}
+
+fn relayed(chunks: &[&[u8]]) -> (Option<String>, bool, bool) {
+    let progress = std::sync::Mutex::new(super::Progress::default());
+    let reads = Chunks(chunks.iter().map(|chunk| chunk.to_vec()).collect());
+    super::relay(reads, &progress, &|| {});
+    let held = progress.lock().unwrap();
+    (held.url.clone(), held.declined, held.needs_code)
+}
+
+fn offered(output: &str) -> Option<String> {
+    relayed(&[output.as_bytes()]).0
+}
+
+#[test]
+fn claude_links_without_known_query_names_are_offered() {
+    let wrapped = format!("Open this link:\n{OPAQUE}\nPaste code here if prompted > ");
+    assert_eq!(offered(&wrapped).as_deref(), Some(OPAQUE));
+    for link in [
+        "https://claude.ai/oauth/authorize?code=true&client_id=9d1c&response_type=code&redirect_uri=https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback&scope=user%3Aprofile&code_challenge=abc&code_challenge_method=S256&state=xyz",
+        "https://claude.ai/oauth/authorize",
+        "https://auth.openai.com/codex/device",
+        "https://accounts.google.com/o/oauth2/v2/auth?client_id=1&redirect_uri=x&response_type=code",
+        "https://claude.ai/oauth/authorize?code=true",
+        "https://claude.ai/oauth/authorize?new_param=1&another=two",
+    ] {
+        assert_eq!(
+            offered(&format!("{link}\n")).as_deref(),
+            Some(link),
+            "{link}"
+        );
+    }
+}
+
+#[test]
+fn antigravity_and_codex_links_are_offered() {
+    assert_eq!(
+        offered("Visit https://antigravity.google/auth?abc123 to sign in\n").as_deref(),
+        Some("https://antigravity.google/auth?abc123")
+    );
+    assert_eq!(
+        offered("Open https://auth.openai.com/codex/device\nEnter WXYZ-7K2Q\n").as_deref(),
+        Some("https://auth.openai.com/codex/device")
+    );
+}
+
+#[test]
+fn a_link_still_being_printed_is_not_offered_until_it_ends() {
+    let (url, declined, _) = relayed(&[b"Open https://claude.ai/oauth/auth", b"orize?abc"]);
+    assert_eq!(url, None);
+    assert!(!declined);
+    let (url, ..) = relayed(&[b"Open https://claude.ai/oauth/auth", b"orize?abc", b"def\n"]);
+    assert_eq!(
+        url.as_deref(),
+        Some("https://claude.ai/oauth/authorize?abcdef")
+    );
+}
+
+#[test]
+fn wrapped_links_are_joined_without_absorbing_following_text() {
+    let link = OPAQUE;
+    let width = 80;
+    let wrapped = link
+        .as_bytes()
+        .chunks(width)
+        .map(|chunk| std::str::from_utf8(chunk).unwrap())
+        .collect::<Vec<_>>()
+        .join("\r\n");
+    assert_eq!(
+        offered(&format!("{wrapped}\r\nPaste code here if prompted > ")).as_deref(),
+        Some(link)
+    );
+    assert_eq!(
+        offered(&format!("{wrapped}\r\nWaiting\r\n")).as_deref(),
+        Some(link)
+    );
+    assert_eq!(
+        offered(
+            "https://claude.ai/oauth/authorize?abcdefghijklmnopqrstuvwxyz0123456789\nWaiting\n"
+        )
+        .as_deref(),
+        Some("https://claude.ai/oauth/authorize?abcdefghijklmnopqrstuvwxyz0123456789")
+    );
+}
+
+#[test]
+fn osc_and_ansi_styled_links_are_offered() {
+    let styled = format!("\x1b[1;34m\x1b]8;;{OPAQUE}\x07{OPAQUE}\x1b]8;;\x07\x1b[0m\r\n");
+    assert_eq!(offered(&styled).as_deref(), Some(OPAQUE));
+    let split = styled.len() / 2;
+    let (url, ..) = relayed(&[&styled.as_bytes()[..split], &styled.as_bytes()[split..]]);
+    assert_eq!(url.as_deref(), Some(OPAQUE));
+}
+
+#[test]
+fn foreign_secret_and_malformed_links_are_refused() {
+    for output in [
+        "https://claude.ai.evil.com/oauth/authorize?abc\n",
+        "https://evilclaude.ai/oauth/authorize?abc\n",
+        "https://user:pass@claude.ai/oauth/authorize?abc\n",
+        "https://claude.ai@evil.com/oauth/authorize?abc\n",
+        "http://claude.ai/oauth/authorize?abc\n",
+        "http://localhost:1455/callback?code=abc\n",
+    ] {
+        let (url, declined, _) = relayed(&[output.as_bytes()]);
+        assert_eq!((url, declined), (None, false), "{output}");
+    }
+    for output in [
+        "https://claude.ai/oauth/authorize?access_token=abc\n",
+        "https://claude.ai/oauth/authorize?state=1&refresh_token=abc\n",
+        "https://claude.ai/oauth/authorize?id_token=abc\n",
+        "https://claude.ai/oauth/authorize?client_secret=abc\n",
+        "https://claude.ai/oauth/authorize?token=abc\n",
+        "https://claude.ai/oauth/authorize?code=issued-abc&state=1\n",
+        "https://claude.ai/oauth/authorize?redirect_uri=http://localhost:1/cb%3Fcode%3Dissued\n",
+        "https://claude.ai/oauth/authorize?abc#access_token=abc\n",
+        "https://claude.ai/oauth/callback?abc\n",
+        "https://claude.ai/oauth/authorize?a\\b\n",
+    ] {
+        let (url, declined, _) = relayed(&[output.as_bytes()]);
+        assert_eq!((url, declined), (None, true), "{output}");
+    }
+}
+
+#[test]
+fn a_code_prompt_without_a_link_is_flagged() {
+    let (url, declined, needs_code) = relayed(&[b"Paste code here if prompted > "]);
+    assert_eq!((url, declined, needs_code), (None, false, true));
+}
+
+#[test]
+fn a_claude_prompt_without_a_link_explains_itself_and_offers_recovery() {
+    let mut bench = Bench::new(Some("claude"));
+    fs::write(bench.folder.path().join("bin/claude.nolink"), "").unwrap();
+    bench.start("claude", false);
+    let waiting = bench.until(|view| view.needs_code);
+    assert_eq!(waiting.state, AccountSignInState::Waiting);
+    assert_eq!(waiting.url, None);
+    assert_eq!(waiting.reason, "link_missing");
+    assert!(
+        waiting.recovery.contains("claude auth login --claudeai"),
+        "{waiting:?}"
+    );
+}
+
+#[test]
+fn an_old_client_view_without_a_reason_still_reads() {
+    let view: AccountSignInView = serde_json::from_value(serde_json::json!({
+        "session": "s", "provider": "claude", "account": "a", "state": "waiting"
+    }))
+    .unwrap();
+    assert_eq!(view.reason, "");
+    let text = serde_json::to_string(&view).unwrap();
+    assert!(!text.contains("reason"));
 }

@@ -153,6 +153,7 @@ impl Session {
             existing: !self.existing
                 && state != AccountSignInState::SignedIn
                 && self.host.load(Ordering::SeqCst),
+            reason: String::new(),
         }
     }
 }

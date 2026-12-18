@@ -983,9 +983,9 @@ async fn elected(
         tokio::select! {
             ()=tokio::time::sleep(ELECTION_POLL)=>{}
             Some(job)=phone::next(phones)=>job(home,service),
-            Some((request,reply,caller))=calls.recv()=> {
+            Some((request,reply,caller,completion))=calls.recv()=> {
                 if request == LocalRequest::Shutdown && caller.origin() == "local" {
-                    reply.send(LocalReply::Done).ok();
+                    local::acknowledge_shutdown(reply, completion).await;
                     return None;
                 }
                 if returning_home {
@@ -1305,9 +1305,9 @@ async fn coordinate<T: Transport>(
             Some((request, reply)) = next_enrollment(&mut enroll_calls) => {
                 reply.send(enroll::handle_wire_request(&mut coordinator, request, now())).ok();
             }
-            Some((request, reply, caller)) = calls.recv() => {
+            Some((request, reply, caller, completion)) = calls.recv() => {
                 if request == LocalRequest::Shutdown {
-                    reply.send(LocalReply::Done).ok();
+                    local::acknowledge_shutdown(reply, completion).await;
                     return Ok(());
                 }
                 if request == LocalRequest::Status {

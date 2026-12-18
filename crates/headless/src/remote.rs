@@ -1137,7 +1137,7 @@ async fn serve(
             }
         }
         let (reply, answered) = oneshot::channel();
-        let call = (request, reply, caller);
+        let call = (request, reply, caller, None);
         let Some(mut reply) = local::dispatch(&calls, call, answered).await else {
             return;
         };
@@ -2062,10 +2062,9 @@ pub(crate) async fn proxy(directory: &Path) -> io::Result<()> {
     let mut calls = local::listen(directory, latest)?.1;
     spawn_watch_loop(Arc::clone(&remote), directory.to_path_buf(), views);
     println!("listening {}", directory.display());
-    while let Some((request, reply, _)) = calls.recv().await {
+    while let Some((request, reply, _, completion)) = calls.recv().await {
         if request == LocalRequest::Shutdown {
-            reply.send(LocalReply::Done).ok();
-            tokio::time::sleep(Duration::from_millis(100)).await;
+            local::acknowledge_shutdown(reply, completion).await;
             break;
         }
         if !allowed(Role::Worker, &request) {
@@ -2226,7 +2225,7 @@ mod tests {
         executed_count: Arc<AtomicU64>,
     ) -> JoinHandle<()> {
         tokio::spawn(async move {
-            while let Some((request, reply, _caller)) = calls_rx.recv().await {
+            while let Some((request, reply, _caller, _)) = calls_rx.recv().await {
                 match request {
                     LocalRequest::View => {
                         reply

@@ -489,6 +489,10 @@ impl Shell {
             }
         }
         self.recording = None;
+        self.pages.cloud.exported_kit = None;
+        self.forms
+            .recovery_kit
+            .update(cx, |input, cx| input.set_value("", window, cx));
         if self.pages.menu.take().is_some() {
             cx.notify();
             return;
@@ -1719,6 +1723,59 @@ impl Shell {
         }
     }
 
+    fn prepare_cloud_intent(
+        &mut self,
+        intent: &Intent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Intent> {
+        orbist_trace::skip!("Reads and clears cloud form inputs without tracing recovery secrets");
+        if matches!(
+            intent,
+            Intent::Cloud(CloudAction::Select(_) | CloudAction::Cancel | CloudAction::ClearKit)
+                | Intent::Open(SettingsTab::PersonalCloud)
+                | Intent::Close
+        ) {
+            self.forms
+                .destination
+                .update(cx, |input, cx| input.set_value("", window, cx));
+            self.forms
+                .recovery_kit
+                .update(cx, |input, cx| input.set_value("", window, cx));
+        }
+        if matches!(intent, Intent::Cloud(CloudAction::Review(_))) {
+            return Some(Intent::Cloud(CloudAction::Review(
+                self.forms.destination.read(cx).value().to_string(),
+            )));
+        }
+        if let Intent::Cloud(CloudAction::UnlockWithKit {
+            workspace,
+            kit,
+            isolated,
+        }) = intent
+        {
+            let value = if kit.is_empty() {
+                self.forms.recovery_kit.read(cx).value().to_string()
+            } else {
+                kit.clone()
+            };
+            self.forms
+                .recovery_kit
+                .update(cx, |input, cx| input.set_value("", window, cx));
+            return Some(Intent::Cloud(CloudAction::UnlockWithKit {
+                workspace: *workspace,
+                kit: value,
+                isolated: *isolated,
+            }));
+        }
+        if *intent == Intent::Cloud(CloudAction::CopyKit)
+            && let Some(kit) = &self.pages.cloud.exported_kit
+        {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(kit.clone()));
+        }
+        None
+    }
+
     pub(crate) fn run_setting(
         &mut self,
         intent: &Intent,
@@ -1733,21 +1790,8 @@ impl Shell {
         if self.handle_data_intent(intent, window, cx) {
             return;
         }
-        if matches!(
-            intent,
-            Intent::Cloud(CloudAction::Select(_) | CloudAction::Cancel)
-                | Intent::Open(SettingsTab::PersonalCloud)
-        ) {
-            self.forms
-                .destination
-                .update(cx, |input, cx| input.set_value("", window, cx));
-        }
-        let review = matches!(intent, Intent::Cloud(CloudAction::Review(_))).then(|| {
-            Intent::Cloud(CloudAction::Review(
-                self.forms.destination.read(cx).value().to_string(),
-            ))
-        });
-        let intent = review.as_ref().unwrap_or(intent);
+        let prepared = self.prepare_cloud_intent(intent, window, cx);
+        let intent = prepared.as_ref().unwrap_or(intent);
         if *intent == Intent::AddProject {
             let folder = self.new_folder.read(cx).value().trim().to_owned();
             let goal = self.new_goal.read(cx).value().trim().to_owned();

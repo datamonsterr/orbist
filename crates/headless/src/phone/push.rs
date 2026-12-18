@@ -317,6 +317,15 @@ pub(crate) async fn notify(
                     if !service.may_publish(home) {
                         return Err(orbist_protocol::Refusal::StaleGeneration);
                     }
+                    let mode = service.network_mode();
+                    if !mode.allows_orbist_service() {
+                        orbist_trace::event!(
+                            "network.blocked",
+                            "surface": "push",
+                            "mode": format!("{mode:?}").to_lowercase()
+                        );
+                        return Err(orbist_protocol::Refusal::Revoked);
+                    }
                     listen::authorized(home, &recipient, node.as_deref(), Some(&grant))
                         .filter(|phone| phone.push.as_ref() == Some(&expected))
                         .ok_or(orbist_protocol::Refusal::Revoked)

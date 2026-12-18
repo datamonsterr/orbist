@@ -365,6 +365,11 @@ async fn receive_bytes(
 fn allowed(role: Role, request: &LocalRequest) -> bool {
     orbist_trace::skip!("Pure permission check; the remote session records refusals");
     match request {
+        LocalRequest::SetNetworkMode(_)
+        | LocalRequest::RequestKitExport(_)
+        | LocalRequest::ExportAccountKit(_)
+        | LocalRequest::RetireAccountKit(_)
+        | LocalRequest::UnlockWorkspace(_) => false,
         request if request.is_cloud() => crate::service::cloud::permits(role, request),
         LocalRequest::Keyed { request, .. } => allowed(role, request),
         LocalRequest::View | LocalRequest::Watch | LocalRequest::Records { .. } => true,
@@ -449,6 +454,7 @@ pub(crate) struct Desktops {
     calls: mpsc::Sender<Call>,
     views: watch::Receiver<LocalView>,
     dedup: DedupCache,
+    network: crate::service::cloud::NetworkGate,
 }
 
 fn pending(fingerprint: &str) -> String {
@@ -500,10 +506,32 @@ impl Desktops {
         let calls = self.calls.clone();
         let views = self.views.clone();
         let dedup = Arc::clone(&self.dedup);
+        let mut network = self.network.subscribe();
+        let mut watch_network = true;
         let listener = RelayListener::new(endpoint, self.pin.clone());
         tokio::spawn(async move {
             loop {
-                match listener.accept_stream().await {
+                if !network.borrow().allows_network() {
+                    orbist_trace::event!("network.blocked", "surface": "relay", "mode": "offline");
+                    if network.changed().await.is_err() {
+                        return;
+                    }
+                    continue;
+                }
+                let accepted = if watch_network {
+                    tokio::select! {
+                        changed = network.changed() => {
+                            if changed.is_err() {
+                                watch_network = false;
+                            }
+                            continue;
+                        }
+                        result = listener.accept_stream() => result,
+                    }
+                } else {
+                    listener.accept_stream().await
+                };
+                match accepted {
                     Ok((stream, address)) => {
                         let directory = Arc::clone(&directory);
                         let transport = Arc::clone(&transport);
@@ -668,6 +696,7 @@ pub(crate) struct Gate {
     pub listen: Option<SocketAddr>,
     pub tailnet: IpAddr,
     pub relays: Vec<RelayEndpoint>,
+    pub network: crate::service::cloud::NetworkGate,
 }
 
 impl Gate {
@@ -741,6 +770,7 @@ impl Gate {
             calls: calls.clone(),
             views: views.clone(),
             dedup: Arc::clone(&dedup),
+            network: self.network.clone(),
         };
         for (fingerprint, role) in saved(home) {
             desktops.trust(&fingerprint, role);
@@ -2161,6 +2191,7 @@ mod tests {
             calls: calls_tx.clone(),
             views: views_rx.clone(),
             dedup: Arc::clone(&dedup),
+            network: crate::service::cloud::NetworkGate::default(),
         };
         let connections = Arc::new(AtomicUsize::new(0));
         let accepted = Arc::clone(&connections);
@@ -3465,6 +3496,27 @@ fn remote_roles_cannot_inherit_local_cloud_authority() {
         &view,
         orbist_protocol::cloud::Id::default(),
     ));
+    let set_network = LocalRequest::SetNetworkMode(orbist_protocol::cloud::Change::new(
+        &view,
+        orbist_protocol::cloud::NetworkMode::Offline,
+    ));
+    let request_kit = LocalRequest::RequestKitExport(orbist_protocol::cloud::Id::default());
+    let export_kit = LocalRequest::ExportAccountKit(orbist_protocol::cloud::Change::new(
+        &view,
+        orbist_protocol::cloud::KitExport {
+            request: orbist_protocol::cloud::Id::default(),
+            kept_offline: true,
+        },
+    ));
+    let retire_kit =
+        LocalRequest::RetireAccountKit(orbist_protocol::cloud::Change::new(&view, true));
+    let unlock = LocalRequest::UnlockWorkspace(orbist_protocol::cloud::Change::new(
+        &view,
+        orbist_protocol::cloud::UnlockRequest {
+            workspace: orbist_protocol::cloud::Id::default(),
+            method: orbist_protocol::cloud::UnlockMethod::AccountKit(String::new()),
+        },
+    ));
     for role in [
         Role::Worker,
         Role::Standby,
@@ -3472,7 +3524,15 @@ fn remote_roles_cannot_inherit_local_cloud_authority() {
         Role::Witness,
         Role::Coordinator,
     ] {
-        for request in [&restore, &migrate] {
+        for request in [
+            &restore,
+            &migrate,
+            &set_network,
+            &request_kit,
+            &export_kit,
+            &retire_kit,
+            &unlock,
+        ] {
             assert!(!allowed(role, request));
             assert!(!allowed(role, &request.clone().keyed("nested".into())));
         }

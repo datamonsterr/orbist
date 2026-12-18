@@ -494,6 +494,7 @@ mod tests {
             address: "127.0.0.1:0".parse().unwrap(),
             advertised: Vec::new(),
             pin: "host-pin".to_owned(),
+            announce: false,
             announced: None,
         });
         super::super::save(

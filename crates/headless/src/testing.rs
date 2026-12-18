@@ -24,6 +24,7 @@ struct Phones {
 
 impl Default for Phones {
     fn default() -> Self {
+        orbist_trace::skip!("Test harness default configuration for loopback phone gate");
         Self {
             eager: false,
             gate: Gate {
@@ -32,6 +33,7 @@ impl Default for Phones {
                 whois: Arc::new(|_| Box::pin(async { None })),
                 relay: None,
                 announce: false,
+                network: crate::service::cloud::NetworkGate::default(),
             },
         }
     }
@@ -249,9 +251,10 @@ pub fn prompt_hook(
     harness: &str,
     input: &[u8],
 ) -> Option<serde_json::Value> {
+    orbist_trace::skip!("Test hook helper that invokes system1 deliveries");
     let event = crate::standalone::decode(harness, "UserPromptSubmit", input)?;
     let orbist_protocol::LocalReply::System1Hook(result) =
-        crate::system1::Deliveries::default().hook(home, data, &event)
+        crate::system1::Deliveries::default().hook_with(home, data, &event, true)
     else {
         return None;
     };

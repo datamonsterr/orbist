@@ -70,7 +70,31 @@ pub(crate) struct Door {
     pub address: SocketAddr,
     pub advertised: Vec<SocketAddr>,
     pub pin: String,
+    pub announce: bool,
     pub announced: Option<nearby::Announcement>,
+}
+
+impl Door {
+    pub(crate) fn sync_network(&mut self, allows_network: bool) {
+        if !self.announce {
+            orbist_trace::skip!("Nearby discovery announcement is disabled on this gate");
+            return;
+        }
+        if allows_network {
+            if self.announced.is_none() {
+                orbist_trace::event!("phone.discovery", "enabled": true);
+                self.announced = nearby::Announcement::new(self)
+                    .map_err(|error| eprintln!("phone: cannot announce nearby: {error}"))
+                    .ok();
+            } else {
+                orbist_trace::skip!("Nearby announcement is already active");
+            }
+        } else if self.announced.take().is_some() {
+            orbist_trace::event!("network.blocked", "surface": "discovery", "mode": "offline");
+        } else {
+            orbist_trace::skip!("Nearby announcement is already stopped");
+        }
+    }
 }
 
 const PORT: u16 = 47_624;
@@ -81,6 +105,7 @@ pub(crate) struct Gate {
     pub whois: Whois,
     pub relay: Option<Posting>,
     pub announce: bool,
+    pub network: crate::service::cloud::NetworkGate,
 }
 
 const VIRTUAL: [&str; 4] = ["docker", "br-", "veth", "virbr"];
@@ -143,12 +168,21 @@ impl Gate {
             advertised: advertised(started.address, self.tailnet, interfaces()),
             address: started.address,
             pin: started.pin,
+            announce: self.announce,
             announced: None,
         };
         if self.announce {
-            door.announced = nearby::Announcement::new(&door)
-                .map_err(|error| eprintln!("phone: cannot announce nearby: {error}"))
-                .ok();
+            if self.network.allows_network() {
+                door.announced = nearby::Announcement::new(&door)
+                    .map_err(|error| eprintln!("phone: cannot announce nearby: {error}"))
+                    .ok();
+            } else {
+                orbist_trace::event!(
+                    "network.blocked",
+                    "surface": "discovery",
+                    "mode": "offline"
+                );
+            }
         }
         println!("phones {}", door.address);
         service.open_door(door);

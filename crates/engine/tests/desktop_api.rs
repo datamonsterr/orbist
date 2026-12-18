@@ -679,10 +679,13 @@ fn identity_proposals_and_turns_are_recorded_for_the_views() {
     let turn = Turn {
         message: "Read the failing test".into(),
         tokens: 900,
+        duration_ms: 1200,
         calls: vec![Call {
             tool: "read".into(),
             arguments: "tests/a.rs".into(),
             failed: false,
+            duration_ms: 450,
+            tokens: 300,
         }],
     };
     record_turn(&mut engine, "t1", &turn).unwrap();

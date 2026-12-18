@@ -217,6 +217,9 @@ impl Backend for Session {
         "phone-push",
         "phone-push-withdraw",
         "phone-push-fcm",
+        "phone-diagnostics",
+        "android-system",
+        "phone-scene-level",
         "orbist-workspace-v1",
         "orbist-keyed-asks-v1",
     ];

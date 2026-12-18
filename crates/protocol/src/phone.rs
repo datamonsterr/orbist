@@ -42,6 +42,16 @@ pub struct PushRegistration {
     pub withdrawals: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PhoneDiagnostic {
+    pub name: String,
+    pub device: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<String>,
+    pub version: String,
+    pub at: u64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PhoneRequest {
     View {
@@ -80,6 +90,9 @@ pub enum PhoneRequest {
     },
     Push {
         registration: Option<PushRegistration>,
+    },
+    Diagnostic {
+        event: PhoneDiagnostic,
     },
     Leave,
 }

@@ -1253,6 +1253,59 @@ fn limits(board: &ModelBoard, cx: &mut Context<Shell>) -> AnyElement {
     .into_any_element()
 }
 
+fn sharing_preview(
+    preview: &crate::sources::SharingPreview,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
+    orbist_trace::skip!("Pure render of the diagnostic sharing consent preview");
+    let mut rows = vec![
+        row(format!("{}: {}", tr!("Payload"), preview.payload))
+            .child(titled(tr!("Payload").to_owned(), preview.payload.clone()))
+            .into_any_element(),
+        row(format!(
+            "{}: {}",
+            tr!("Never included"),
+            preview.never_included
+        ))
+        .child(titled(
+            tr!("Never included").to_owned(),
+            preview.never_included.clone(),
+        ))
+        .into_any_element(),
+        row(format!("{}: {}", tr!("Destination"), preview.destination))
+            .child(titled(
+                tr!("Destination").to_owned(),
+                preview.destination.clone(),
+            ))
+            .into_any_element(),
+    ];
+    for (channel, status) in &preview.disclosures {
+        rows.push(
+            row(format!("{channel}: {status}"))
+                .child(titled(channel.clone(), status.clone()))
+                .into_any_element(),
+        );
+    }
+    rows.push(
+        row(tr!("Share"))
+            .child(div().flex_1())
+            .child(outline(
+                tr!("Not now"),
+                tr!("Not now"),
+                Intent::DeclineReporting,
+                cx,
+            ))
+            .child(outline(
+                tr!("Share"),
+                tr!("Share"),
+                Intent::ApproveReporting,
+                cx,
+            ))
+            .into_any_element(),
+    );
+    divided(rows).into_any_element()
+}
+
 pub fn view(
     shell: &Shell,
     state: &PageState,
@@ -1308,6 +1361,12 @@ pub fn view(
     }
     if all || state.tab == SettingsTab::Limits {
         body.push(section(tr!("Limits"), limits(&board, cx)));
+        if let Some(preview) = shell.sources().sharing_preview() {
+            body.push(section(
+                tr!("What would leave this computer"),
+                sharing_preview(&preview, cx),
+            ));
+        }
     }
     (head, body)
 }

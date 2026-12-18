@@ -347,7 +347,7 @@ fn long_content_stays_inside_its_card_and_the_column(cx: &mut TestAppContext) {
     let mut problems = Vec::new();
     for tab in every_tab() {
         common::show_settings(&shell, cx, tab);
-        for (width, height) in [(1440.0, 900.0), MINIMUM_WINDOW] {
+        for (width, height) in [(1440.0, 6000.0), (MINIMUM_WINDOW.0, 9000.0)] {
             cx.simulate_resize(size(px(width), px(height)));
             problems.extend(common::containment_problems(
                 cx,

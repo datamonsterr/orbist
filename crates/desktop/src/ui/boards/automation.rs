@@ -404,6 +404,7 @@ fn form(
     let time = field(tr!("Time"), &shell.forms.time).w(px(110.0));
     let when = div()
         .flex()
+        .flex_wrap()
         .items_center()
         .gap(px(10.0))
         .child(every)
@@ -413,6 +414,7 @@ fn form(
         .into_any_element();
     let minutes = div()
         .flex()
+        .flex_wrap()
         .items_center()
         .gap(px(12.0))
         .child(project)

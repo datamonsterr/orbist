@@ -1008,6 +1008,9 @@ async fn welcome_advertises_workspace_capabilities_and_rotates_pairing_id() -> a
     let changes = welcome["changes"]
         .as_array()
         .ok_or_else(|| anyhow::anyhow!("missing changes"))?;
+    let channels = welcome["channels"].as_array().unwrap();
+    assert!(channels.iter().any(|c| c == "inf:automation:list"));
+    assert!(!channels.iter().any(|c| c == "inf:knowledge:list"));
     assert!(changes.iter().any(|c| c == "orbist-workspace-v1"));
     assert!(changes.iter().any(|c| c == "orbist-keyed-asks-v1"));
     let first_id = welcome["orbistPairingId"]
@@ -2165,6 +2168,7 @@ fn paired(home: &mut Coordinator) {
             system: PhoneSystem::Android,
             node: None,
             push: None,
+            approve_identity: false,
         },
     )
     .unwrap();
@@ -2290,7 +2294,7 @@ async fn suspended_home_fences_replies_streams_push_approvals_and_actions() {
     let (calls, mut queue) = tokio::sync::mpsc::channel(1);
     let queued = crate::local::confirm_output(&calls, term, crate::service::cloud::Caller::owner());
     let (confirmation, ()) = tokio::join!(queued, async {
-        let (request, answer, caller) = queue.recv().await.unwrap();
+        let (request, answer, caller, _) = queue.recv().await.unwrap();
         service.handle_as(&mut home, request, answer, &caller);
     });
     assert!(confirmation.is_err());
@@ -2345,6 +2349,331 @@ fn re_elected_home_publishes_only_through_a_service_started_for_its_new_term() {
         view(&mut next, &mut rebuilt),
         LocalReply::Refused { .. }
     ));
+}
+
+async fn ask_phone(ws: &mut Socket, id: u64, channel: &str, args: Value) -> Value {
+    use futures_util::{SinkExt as _, StreamExt as _};
+    use tokio_tungstenite::tungstenite::Message;
+
+    ws.send(Message::text(
+        json!({"t": "ask", "id": id, "channel": channel, "args": args}).to_string(),
+    ))
+    .await
+    .unwrap();
+    let reply = tokio::time::timeout(Duration::from_secs(10), ws.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    serde_json::from_str(reply.to_text().unwrap()).unwrap()
+}
+
+#[tokio::test]
+async fn active_home_checks_phone_auth_and_refuses_takeover() {
+    let home = Home::start(None);
+    let (pin, code) = home.link().await;
+    let rogue = Handset::new();
+    let rogue_err = tokio_tungstenite::client_async(
+        format!("wss://{}/phone", home.address),
+        rogue.dial(home.address, &pin).await.unwrap(),
+    )
+    .await
+    .expect_err("unpaired phone must be rejected on /phone");
+    assert!(
+        rogue_err.to_string().contains("403"),
+        "expected HTTP 403 on unpaired /phone upgrade: {rogue_err}"
+    );
+
+    let paired_handset = Handset::new();
+    let paired_reply = paired_handset
+        .pair(home.address, &pin, &code)
+        .await
+        .unwrap();
+    assert!(paired_reply.starts_with("HTTP/1.1 201"));
+    let (mut phone_ws, _) = tokio_tungstenite::client_async(
+        format!("wss://{}/phone", home.address),
+        paired_handset.dial(home.address, &pin).await.unwrap(),
+    )
+    .await
+    .expect("paired phone connects to /phone");
+    let offer = ask_phone(&mut phone_ws, 1, "inf:standby:offer", json!([])).await;
+    assert_eq!(offer["t"], "answer");
+    assert_eq!(offer["value"]["home"]["contact"], "in-reach");
+    let refused = ask_phone(
+        &mut phone_ws,
+        2,
+        "inf:standby:take-over",
+        json!([{"id": "takeover-active-1"}]),
+    )
+    .await;
+    assert_eq!(refused["value"]["state"], "refused");
+    drop(home);
+}
+
+#[tokio::test]
+async fn standby_phone_route_checks_auth_offer_and_idempotent_takeover() {
+    let dir = tempfile::tempdir().unwrap();
+    let [a, b] = ["a", "b"].map(|id| {
+        Link::new(
+            Replica::open(
+                id,
+                Store::open(&dir.path().join(id)).unwrap(),
+                Topology {
+                    data_voters: vec!["a".into(), "b".into()],
+                    witness: None,
+                },
+            )
+            .unwrap(),
+        )
+    });
+    assert!(a.confirm(std::slice::from_ref(&b)));
+    let primary_dir = dir.path().join("primary-phone");
+    let primary_whois: super::Whois = Arc::new(|_| Box::pin(async { None }));
+    let (primary_service, primary_addr) = Embedded::start_with_phone_durable(
+        &primary_dir,
+        Programs::none(),
+        primary_whois.clone(),
+        None,
+        Replicated::new(a.clone(), vec![b.clone()]),
+    )
+    .unwrap();
+    let invited = call(&primary_dir, &LocalRequest::InvitePhone)
+        .await
+        .unwrap();
+    let LocalReply::Output(invite_out) = invited else {
+        panic!("expected InvitePhone output: {invited:?}");
+    };
+    let link = invite_out["link"].as_str().unwrap().to_owned();
+    let part = |name: &str| {
+        link.split(['?', '&'])
+            .find_map(|p| p.strip_prefix(name))
+            .unwrap()
+            .to_owned()
+    };
+    let phone2 = Handset::new();
+    let pair2 = phone2
+        .pair(primary_addr, &part("key="), &part("code="))
+        .await
+        .unwrap();
+    assert!(pair2.starts_with("HTTP/1.1 201"));
+    drop(primary_service);
+
+    let standby_dir = dir.path().join("standby-phone");
+    let (standby_service, standby_addr) = Embedded::start_with_phone_durable(
+        &standby_dir,
+        Programs::none(),
+        primary_whois,
+        None,
+        Replicated::new(b.clone(), vec![a.clone()]),
+    )
+    .unwrap();
+    let (_, standby_pin) = super::tls::load(&standby_dir).unwrap();
+    let (mut standby_ws, _) = tokio_tungstenite::client_async(
+        format!("wss://{standby_addr}/phone"),
+        phone2.dial(standby_addr, &standby_pin).await.unwrap(),
+    )
+    .await
+    .expect("replicated paired phone connects to standby /phone");
+
+    let standby_offer = ask_phone(&mut standby_ws, 10, "inf:standby:offer", json!([])).await;
+    assert_eq!(standby_offer["value"]["home"]["contact"], "lost");
+    assert_eq!(standby_offer["value"]["ready"], true);
+
+    let first = ask_phone(
+        &mut standby_ws,
+        11,
+        "inf:standby:take-over",
+        json!([{"id": "takeover-key-1"}]),
+    )
+    .await;
+    assert_eq!(first["t"], "answer");
+    assert_eq!(first["value"]["state"], "started");
+    assert!(b.lock().authority().is_some());
+    assert!(a.lock().authority().is_none());
+
+    let replayed = ask_phone(
+        &mut standby_ws,
+        12,
+        "inf:standby:take-over",
+        json!([{"id": "takeover-key-1"}]),
+    )
+    .await;
+    assert_eq!(replayed["value"], first["value"]);
+    drop(standby_service);
+}
+
+#[tokio::test]
+async fn advertised_phone_channels_check_grants_and_pause_durably() {
+    let home = Home::start(None);
+    home.service
+        .run(|coordinator| {
+            desktop::save_rule(
+                coordinator,
+                &desktop::Rule {
+                    id: 0,
+                    name: "Morning".into(),
+                    project: None,
+                    when: "hourly".into(),
+                    what: "private".into(),
+                    only_if: String::new(),
+                    minutes: 60,
+                    zone: "UTC".into(),
+                    approved: None,
+                },
+            )
+            .unwrap();
+            work::configure_integration(
+                coordinator,
+                &work::Integration {
+                    name: "calendar".into(),
+                    external: true,
+                    account: None,
+                    command: None,
+                    url: None,
+                    actions: vec![],
+                },
+            )
+            .unwrap();
+        })
+        .unwrap();
+    let mut ws = Handset::new().native(&home).await;
+    for channel in ["inf:knowledge:list", "inf:unknown"] {
+        assert_eq!(
+            invoke(&mut ws, 1, channel, json!([])).await["error"]["code"],
+            "unsupported"
+        );
+    }
+    assert_eq!(
+        invoke(&mut ws, 2, "inf:devices:trust", json!([])).await["ok"],
+        false
+    );
+    let list = invoke(&mut ws, 3, "inf:integrations:list", json!([])).await;
+    assert_eq!(list["value"]["integrations"][0]["id"], "calendar");
+    assert_eq!(
+        invoke(&mut ws, 4, "inf:integrations:check", json!(["calendar"])).await["value"],
+        list["value"]
+    );
+    let rules = invoke(&mut ws, 9, "inf:automation:list", json!([])).await;
+    assert_eq!(rules["value"]["rules"][0]["name"], "Morning");
+    assert!(!rules.to_string().contains("private"));
+    for id in [5, 6] {
+        assert_eq!(
+            invoke(
+                &mut ws,
+                id,
+                "inf:automation:pause-all",
+                json!([{"key":"pause-1"}])
+            )
+            .await["ok"],
+            true
+        );
+    }
+    assert_eq!(
+        invoke(&mut ws, 7, "inf:automation:list", json!([])).await["value"]["paused"],
+        true
+    );
+}
+
+#[tokio::test]
+async fn trusted_phone_reconnects_to_revoke_a_lost_device_before_replay() -> anyhow::Result<()> {
+    use orbist_cloud::{Id, PrivateKey};
+    use orbist_mobile::outbox::{Action, Outbox, Status};
+    use orbist_protocol::cloud::Change;
+
+    let folder = tempfile::tempdir()?;
+    let state = folder.path().join("state");
+    fs::create_dir_all(&state)?;
+    let device = Id::new(7)?;
+    let mut cloud = crate::CloudRuntime::open(&state)?;
+    let public = serde_json::to_string(&PrivateKey::generate().public())?;
+    let challenge = cloud
+        .offer_device(device, &public, "reader", "tablet", u64::MAX)
+        .map_err(anyhow::Error::msg)?;
+    drop(cloud);
+    let start = || {
+        Embedded::start_with_phone_durable(
+            &state,
+            Programs::none(),
+            Arc::new(|_| Box::pin(async { None })),
+            None,
+            Store::open(&state.join("home.redb")).unwrap(),
+        )
+    };
+    let (service, address) = start()?;
+    let LocalReply::Output(invitation) = call(&state, &LocalRequest::InvitePhone).await? else {
+        anyhow::bail!("missing invitation")
+    };
+    let part = |name: &str| {
+        invitation["link"]
+            .as_str()
+            .unwrap()
+            .split(['?', '&'])
+            .find_map(|p| p.strip_prefix(name))
+            .unwrap()
+            .to_owned()
+    };
+    let phone = Handset::new();
+    let pin = part("key=");
+    assert!(
+        phone
+            .pair(address, &pin, &part("code="))
+            .await?
+            .starts_with("HTTP/1.1 201")
+    );
+    let hello = json!({"t":"hello","as":"view","system":"android","protocolVersion":"16.0.0"});
+    let mut socket = phone.connect(address, &pin).await?;
+    let paired = exchange(&mut socket, hello.clone()).await?;
+    assert_eq!(
+        invoke(&mut socket, 1, "inf:devices:trust", json!([])).await["ok"],
+        false
+    );
+    assert_eq!(
+        call(
+            &state,
+            &LocalRequest::SetPhoneApprover {
+                pin: tls::pin(&phone.certificate)?,
+                enabled: true
+            }
+        )
+        .await?,
+        LocalReply::Done
+    );
+    let trust = invoke(&mut socket, 2, "inf:devices:trust", json!([])).await;
+    let approve = json!([{"key":"approve","revision":trust["value"]["revision"],"device":"7","challenge":challenge.get().to_string()}]);
+    assert_eq!(
+        invoke(&mut socket, 3, "inf:devices:approve", approve).await["ok"],
+        true
+    );
+    let list = invoke(&mut socket, 4, "inf:devices:trust", json!([])).await;
+    assert_eq!(list["value"]["devices"][0]["name"], "tablet");
+    drop(socket);
+    drop(service);
+
+    let mut pending = Outbox::open(folder.path(), "workspace", "manager", &[3; 32])?;
+    pending.queue("lost-7", Action::Revoke("tablet".into()))?;
+    assert_eq!(pending.status("lost-7"), Some(Status::Pending));
+    let revoke = json!([{"key":"lost-7","device":"7","revision":list["value"]["revision"]}]);
+    let (_service, address) = start()?;
+    let mut socket = phone.connect(address, &pin).await?;
+    let welcome = exchange(&mut socket, hello).await?;
+    assert_eq!(welcome["orbistPairingId"], paired["orbistPairingId"]);
+    for id in [5, 6] {
+        assert_eq!(
+            invoke(&mut socket, id, "inf:devices:revoke", revoke.clone()).await["ok"],
+            true
+        );
+    }
+    let LocalReply::View(view) = call(&state, &LocalRequest::View).await? else {
+        anyhow::bail!("missing view")
+    };
+    let cloud = view.cloud.as_deref().unwrap();
+    assert!(cloud.devices.iter().all(|d| d.id != device));
+    let replay = LocalRequest::QueueMobile(Change::new(cloud, device)).keyed("lost-ask".into());
+    assert!(matches!(
+        call(&state, &replay).await?,
+        LocalReply::Refused { .. }
+    ));
+    Ok(())
 }
 
 #[tokio::test]
@@ -2412,6 +2741,7 @@ fn phone_diagnostic_rechecks_enrollment_after_restart() {
         system,
         node: None,
         push: None,
+        approve_identity: false,
     };
     let make_event = |name: &str, device: &str, level: Option<&str>, at: u64| PhoneDiagnostic {
         name: name.to_owned(),

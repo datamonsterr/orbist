@@ -111,6 +111,7 @@ import com.orbist.kit.PhoneDraftSync
 import com.orbist.kit.PhoneError
 import com.orbist.kit.PhoneIntent
 import com.orbist.kit.PhoneJson
+import com.orbist.kit.PhoneRequest
 import com.orbist.kit.PhoneMessages
 import com.orbist.kit.PhoneNewWalk
 import com.orbist.kit.PhoneReach
@@ -1211,6 +1212,7 @@ internal fun ComputerPanel(home: PhoneHome, session: PhoneSession, onClose: () -
         if (window.isWindowFocused && others.isNotEmpty()) runCatching { first.requestFocus() }
     }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(PhoneTheme.space2)) {
+            if (inReach) CoordinatorSettings(session)
             Row(
                 Modifier.fillMaxWidth().background(palette.raised, RoundedCornerShape(PhoneTheme.cardRadius)).border(1.dp, palette.line, RoundedCornerShape(PhoneTheme.cardRadius))
                     .padding(PhoneTheme.space3).testTag("computer-row"),
@@ -1257,6 +1259,35 @@ internal fun ComputerPanel(home: PhoneHome, session: PhoneSession, onClose: () -
                 onClose(); home.addAnother()
             }
             TailscaleSection(home)
+            val progress by session.homeMoveProgress.collectAsState()
+            if (progress.isNotEmpty()) Text(progress.joinToString("\n"))
+            val outbox by remember(session) { home.outboxFlow(session) }.collectAsState(initial = null)
+            outbox?.let { box ->
+                val state by box.state.collectAsState()
+                val actions = rememberCoroutineScope()
+                var notify by remember(session) { mutableStateOf(false) }
+                var failed by remember(session) { mutableStateOf(false) }
+                LaunchedEffect(box, inReach, state.pairingId) { if (inReach) box.readDevices(session) }
+                if (state.lost != null) Text("Lost device revocation pending")
+                if (!state.identityBlocked) state.trust?.let { trust ->
+                    trust.challenges.forEach { row ->
+                        androidx.compose.material3.TextButton(
+                            enabled = inReach,
+                            onClick = { actions.launch { failed = runCatching { box.approveDevice(session, row) }.isFailure } },
+                        ) { Text("Approve ${row.name} · ${row.role} · #${row.id}") }
+                    }
+                    if (trust.devices.isNotEmpty() && state.lost == null) {
+                        Text("Alert when the computer returns")
+                        androidx.compose.material3.Switch(checked = notify, onCheckedChange = { notify = it })
+                        trust.devices.forEach { row ->
+                            androidx.compose.material3.TextButton(onClick = {
+                                actions.launch { failed = !box.revokeLost(row.id, notify) }
+                            }) { Text("Revoke lost device · ${row.name}") }
+                        }
+                    }
+                }
+                if (failed) Text("Device change unavailable. Check access and try again.")
+            }
             // While the home is out of reach, a computer that keeps a copy can take over. It stays through a reopen's
             // Reaching, as the screen lock's question makes, so a takeover under way keeps its row.
             val standbys = PhoneStandby.of(mac)
@@ -1330,4 +1361,45 @@ private fun KeptRow(
         }
         Icon(PhoneIcons.chevronRight, contentDescription = null, tint = palette.muted, modifier = Modifier.size(20.dp))
     }
+}
+
+@Composable
+private fun CoordinatorSettings(session: PhoneSession) {
+    val scope = rememberCoroutineScope()
+    var rules by remember(session) { mutableStateOf<JsonElement?>(null) }
+    var integrations by remember(session) { mutableStateOf<JsonElement?>(null) }
+    var failed by remember(session) { mutableStateOf(false) }
+    LaunchedEffect(session) {
+        rules = runCatching { session.ask(PhoneRequest.automations) }.getOrNull()
+        integrations = runCatching { session.ask(PhoneRequest.integrations) }.getOrNull()
+    }
+    Text("Automation", style = PhoneFonts.headline)
+    if (rules == null) Text("Unavailable on this computer. Check access or update Orbist.")
+    if (rules != null && rules["rules"].list.isEmpty()) Text("No rules", modifier = Modifier.testTag("automation-empty"))
+    rules["rules"].list.forEach { rule -> Text("${rule["name"].text} · ${rule["state"].text}") }
+    if (rules["rules"].list.any { it["state"].text == "enabled" }) {
+        androidx.compose.material3.TextButton(onClick = {
+            scope.launch {
+                failed = runCatching {
+                    val key = PhoneJson.obj("key" to JsonPrimitive(java.util.UUID.randomUUID().toString()))
+                    session.ask(PhoneRequest.automationPauseAll, listOf(key))
+                    rules = session.ask(PhoneRequest.automations)
+                }.isFailure
+            }
+        }) { Text("Pause all") }
+    }
+    Text("Integrations", style = PhoneFonts.headline)
+    if (integrations == null) Text("Unavailable on this computer. Check access or update Orbist.")
+    if (integrations != null && integrations["integrations"].list.isEmpty()) Text("No integrations", modifier = Modifier.testTag("integrations-empty"))
+    integrations["integrations"].list.forEach { row ->
+        val id = row["id"].text ?: return@forEach
+        androidx.compose.material3.TextButton(onClick = {
+            scope.launch {
+                failed = runCatching {
+                    integrations = session.ask(PhoneRequest.integrationCheck, listOf(JsonPrimitive(id)))
+                }.isFailure
+            }
+        }) { Text("Check $id · ${row["health"].text}") }
+    }
+    if (failed) Text("Request unavailable. Check access and try again.")
 }

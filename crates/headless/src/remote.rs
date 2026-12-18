@@ -407,6 +407,11 @@ fn local_fleet_request(request: &LocalRequest) -> bool {
             | LocalRequest::SetStandaloneHomes { .. }
             | LocalRequest::PreviewImportHome { .. }
             | LocalRequest::ImportHome { .. }
+            | LocalRequest::MachinePolicy { .. }
+            | LocalRequest::SetRunLimits { .. }
+            | LocalRequest::SetRoutingMode { .. }
+            | LocalRequest::ChangeAccount { .. }
+            | LocalRequest::SetProviderMode { .. }
     )
 }
 
@@ -414,7 +419,15 @@ fn allowed(role: Role, request: &LocalRequest) -> bool {
     orbist_trace::skip!("Pure permission check; the remote session records refusals");
     match request {
         request if local_fleet_request(request) => false,
-        LocalRequest::SetNetworkMode(_)
+        LocalRequest::StartHomeMove { .. }
+        | LocalRequest::CancelHomeMove { .. }
+        | LocalRequest::RetryHomeMove { .. }
+        | LocalRequest::ManualTakeover { .. }
+        | LocalRequest::PlannedTakeover { .. }
+        | LocalRequest::AppointStandby { .. }
+        | LocalRequest::AppointWitness { .. }
+        | LocalRequest::SetPhoneApprover { .. }
+        | LocalRequest::SetNetworkMode(_)
         | LocalRequest::RequestKitExport(_)
         | LocalRequest::ExportAccountKit(_)
         | LocalRequest::RetireAccountKit(_)
@@ -451,6 +464,10 @@ fn allowed(role: Role, request: &LocalRequest) -> bool {
 fn allowed_workspace_request(role: Role, request: &LocalRequest) -> bool {
     orbist_trace::skip!("The remote session records refused workspace requests");
     match request {
+        LocalRequest::DeviceConfig { .. } => role.access() == Access::Work,
+        LocalRequest::SetDeviceSetting { key, value, .. } => {
+            role.access() == Access::Work && key.choices().contains(value)
+        }
         LocalRequest::View | LocalRequest::Watch | LocalRequest::Records { .. } => true,
         LocalRequest::EditRule { .. }
         | LocalRequest::RemoveRule { .. }
@@ -469,11 +486,7 @@ fn allowed_workspace_request(role: Role, request: &LocalRequest) -> bool {
         | LocalRequest::DecideDesktop { .. }
         | LocalRequest::AllowDesktop { .. }
         | LocalRequest::ForgetDesktop { .. }
-        | LocalRequest::MachinePolicy { .. }
-        | LocalRequest::SetRunLimits { .. }
         | LocalRequest::ContextUsage
-        | LocalRequest::SetRoutingMode { .. }
-        | LocalRequest::SetProviderMode { .. }
         | LocalRequest::DecideRoute { .. }
         | LocalRequest::RefreshQuota
         | LocalRequest::StoreCredential { .. }
@@ -520,10 +533,17 @@ fn allowed_workspace_request(role: Role, request: &LocalRequest) -> bool {
         | LocalRequest::WithdrawCommands { .. }
         | LocalRequest::RunCommand { .. }
         | LocalRequest::CommandRecord { .. }
+        | LocalRequest::ApplySetting { .. }
+        | LocalRequest::DeviceSignIn { .. }
+        | LocalRequest::AppliedSettings
+        | LocalRequest::StartHeavy { .. }
+        | LocalRequest::HeavyStatus
+        | LocalRequest::StopHeavy
         | LocalRequest::PinTask { .. }
         | LocalRequest::CloseTask { .. }
         | LocalRequest::RetainTasks { .. }
         | LocalRequest::ExportHistory
+        | LocalRequest::SetCopyRetention { .. }
         | LocalRequest::ExportData { .. }
         | LocalRequest::PreviewRetain { .. }
         | LocalRequest::ConfirmRetain { .. }
@@ -776,11 +796,8 @@ impl Desktops {
     }
 
     pub(crate) fn forget(&self, home: &mut Coordinator, fingerprint: &str) -> Result<(), String> {
-        let change = Change::Delete {
-            scope: Scope::Engine,
-            key: format!("{DESKTOPS}{fingerprint}"),
-        };
-        phone::commit(home, &[change, remove_request(fingerprint)])?;
+        orbist_trace::skip!("forget_saved records the durable revocation");
+        forget_saved(home, fingerprint)?;
         self.roles
             .write()
             .unwrap_or_else(PoisonError::into_inner)
@@ -798,6 +815,16 @@ pub(crate) fn can_steer(home: &Coordinator, caller: &Caller) -> bool {
         || saved(home).into_iter().any(|(pin, role)| {
             role.access() == Access::Work && Caller::remote(&pin, role) == *caller
         })
+}
+
+pub(crate) fn forget_saved(home: &mut Coordinator, fingerprint: &str) -> Result<(), String> {
+    let change = Change::Delete {
+        scope: Scope::Engine,
+        key: format!("{DESKTOPS}{fingerprint}"),
+    };
+    phone::commit(home, &[change, remove_request(fingerprint)])?;
+    orbist_trace::event!("desktop.grant_revoked");
+    Ok(())
 }
 
 fn saved(home: &Coordinator) -> Vec<(String, Role)> {
@@ -1121,7 +1148,7 @@ async fn serve(
             }
         }
         let (reply, answered) = oneshot::channel();
-        let call = (request, reply, caller);
+        let call = (request, reply, caller, None);
         let Some(mut reply) = local::dispatch(&calls, call, answered).await else {
             return;
         };
@@ -2035,20 +2062,20 @@ pub(crate) async fn proxy(directory: &Path) -> io::Result<()> {
     let remote = Arc::new(RemoteClient::open(directory, RaceConfig::default()).await?);
     let health = remote.health();
     let first = remote.ask(LocalRequest::View).await;
-    let LocalReply::View(view) = first.map_err(|error| {
+    let view = match first.map_err(|error| {
         io::Error::other(format!("the home did not accept this computer: {error}"))
-    })?
-    else {
-        return Err(io::Error::other("the home sent no view"));
+    })? {
+        LocalReply::View(view) => view,
+        LocalReply::Refused { reason } => return Err(io::Error::other(reason)),
+        _ => return Err(io::Error::other("the home sent no view")),
     };
     let (views, latest) = watch::channel(*view);
     let mut calls = local::listen(directory, latest)?.1;
     spawn_watch_loop(Arc::clone(&remote), directory.to_path_buf(), views);
     println!("listening {}", directory.display());
-    while let Some((request, reply, _)) = calls.recv().await {
+    while let Some((request, reply, _, completion)) = calls.recv().await {
         if request == LocalRequest::Shutdown {
-            reply.send(LocalReply::Done).ok();
-            tokio::time::sleep(Duration::from_millis(100)).await;
+            local::acknowledge_shutdown(reply, completion).await;
             break;
         }
         if !allowed(Role::Worker, &request) {
@@ -2209,7 +2236,7 @@ mod tests {
         executed_count: Arc<AtomicU64>,
     ) -> JoinHandle<()> {
         tokio::spawn(async move {
-            while let Some((request, reply, _caller)) = calls_rx.recv().await {
+            while let Some((request, reply, _caller, _)) = calls_rx.recv().await {
                 match request {
                     LocalRequest::View => {
                         reply
@@ -3486,6 +3513,27 @@ fn remote_roles_cannot_use_local_task_controls_or_read_lessons_and_command_recor
             command: "pwd".into(),
         },
         LocalRequest::CommandRecord { task: "1".into() },
+        LocalRequest::ApplySetting {
+            name: "theme".into(),
+            revision: 1,
+            value: "dark".into(),
+        },
+        LocalRequest::AppliedSettings,
+        LocalRequest::DeviceSignIn {
+            device: orbist_protocol::NodeKey("worker".into()),
+        },
+        LocalRequest::SetDeviceSetting {
+            device: None,
+            key: orbist_protocol::control::SettingKey::Cap,
+            value: orbist_protocol::control::SettingValue::Balanced,
+            base_revision: 0,
+        },
+        LocalRequest::StartHeavy {
+            task: "1".into(),
+            command: "pwd".into(),
+        },
+        LocalRequest::HeavyStatus,
+        LocalRequest::StopHeavy,
         LocalRequest::PinTask { task: "1".into() },
         LocalRequest::CloseTask {
             task: "1".into(),
@@ -3496,6 +3544,7 @@ fn remote_roles_cannot_use_local_task_controls_or_read_lessons_and_command_recor
             confirmed: true,
         },
         LocalRequest::ExportHistory,
+        LocalRequest::SetCopyRetention { days: Some(1) },
         LocalRequest::Shutdown,
     ];
     for role in [
@@ -3917,6 +3966,13 @@ fn remote_roles_cannot_refresh_quota_or_access_local_routing() {
         LocalRequest::SetRoutingMode {
             mode: "Active".into(),
         },
+        LocalRequest::ForgetDesktop {
+            fingerprint: "desk".into(),
+        },
+        LocalRequest::ChangeAccount {
+            identity: "account".into(),
+            change: orbist_protocol::AccountAction::Pause,
+        },
         LocalRequest::SetProviderMode {
             provider: "Claude".into(),
             one_active: true,
@@ -3953,6 +4009,47 @@ fn remote_roles_cannot_refresh_quota_or_access_local_routing() {
         ] {
             assert!(!allowed(role, &request), "{role:?} {request:?}");
             assert!(!allowed(role, &request.clone().keyed("nested".into())));
+        }
+    }
+}
+
+#[test]
+fn remote_roles_cannot_move_home_take_over_or_appoint_voters() {
+    let requests = [
+        LocalRequest::StartHomeMove {
+            target: "standby".into(),
+        },
+        LocalRequest::CancelHomeMove {
+            id: "move-1".into(),
+        },
+        LocalRequest::RetryHomeMove {
+            id: "move-1".into(),
+        },
+        LocalRequest::ManualTakeover { confirmed: true },
+        LocalRequest::PlannedTakeover {
+            target: "standby".into(),
+        },
+        LocalRequest::AppointStandby {
+            node: "standby".into(),
+        },
+        LocalRequest::AppointWitness {
+            node: "witness".into(),
+        },
+        LocalRequest::SetPhoneApprover {
+            pin: "mobile".into(),
+            enabled: true,
+        },
+    ];
+    for role in [
+        Role::Worker,
+        Role::Standby,
+        Role::Phone,
+        Role::Witness,
+        Role::Coordinator,
+    ] {
+        for request in &requests {
+            assert!(!allowed(role, request));
+            assert!(!allowed(role, &request.clone().keyed("wire".into())));
         }
     }
 }
@@ -4059,4 +4156,55 @@ fn remote_wire_cannot_invoke_developer_diagnostics() {
             assert!(!allowed(role, &request.clone().keyed("wire".into())));
         }
     }
+}
+
+#[test]
+fn settings_reads_require_work_and_frames_cannot_forward_secrets_or_targets()
+-> serde_json::Result<()> {
+    use orbist_protocol::control::{SettingKey, SettingValue};
+    orbist_trace::skip!("Gate matrix uses synthetic requests");
+    let request = LocalRequest::DeviceConfig { device: None };
+    let edit = LocalRequest::SetDeviceSetting {
+        device: Some(orbist_protocol::NodeKey("studio".into())),
+        key: SettingKey::Preset,
+        value: SettingValue::Balanced,
+        base_revision: 0,
+    };
+    for role in [
+        Role::Worker,
+        Role::Standby,
+        Role::Phone,
+        Role::Witness,
+        Role::Coordinator,
+    ] {
+        for frame in [&request, &edit] {
+            assert_eq!(allowed(role, frame), role.access() == Access::Work);
+            assert_eq!(
+                allowed(role, &frame.clone().keyed("wire".into())),
+                role.access() == Access::Work
+            );
+        }
+    }
+    let mut wire = serde_json::to_value(&edit)?;
+    wire["body"]["key"] = serde_json::json!("credential");
+    assert!(serde_json::from_value::<LocalRequest>(wire).is_err());
+    for key in [
+        "credential",
+        "routing",
+        "integrations",
+        "vault_reference",
+        "panels",
+        "observe",
+        "project_isolation",
+    ] {
+        assert!(serde_json::from_value::<SettingKey>(serde_json::json!(key)).is_err());
+    }
+    assert!(serde_json::from_str::<SettingValue>(r#""secret-token""#).is_err());
+    assert!(
+        serde_json::from_str::<orbist_protocol::DeviceControl>(
+            r#"{"configure":{"values":{},"device":"other"}}"#
+        )
+        .is_err()
+    );
+    Ok(())
 }

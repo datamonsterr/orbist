@@ -93,7 +93,16 @@ fn tree_rss<T: Copy + Eq>(
         .fold(0, u64::saturating_add)
 }
 
-fn monitor(mut child: Command, limits: CommandLimits) -> std::io::Result<Ran> {
+pub struct Observer {
+    pub started: Box<dyn Fn(u32) + Send>,
+    pub stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+fn monitor(
+    mut child: Command,
+    limits: CommandLimits,
+    observer: Option<&Observer>,
+) -> std::io::Result<Ran> {
     use std::{
         io::{Read, Seek},
         time::{Duration, Instant},
@@ -107,6 +116,9 @@ fn monitor(mut child: Command, limits: CommandLimits) -> std::io::Result<Ran> {
         .stdin(std::process::Stdio::null());
     let mut driver = crate::execution::Driver::spawn(child)?;
     let root = Pid::from_u32(driver.0.id());
+    if let Some(observer) = observer {
+        (observer.started)(driver.0.id());
+    }
     let start = Instant::now();
     let mut peak = 0;
     let mut system = System::new();
@@ -121,6 +133,13 @@ fn monitor(mut child: Command, limits: CommandLimits) -> std::io::Result<Ran> {
             return Ok(Ran {
                 succeeded,
                 output: String::from_utf8_lossy(&output).into_owned(),
+            });
+        }
+        if observer.is_some_and(|o| o.stop.load(std::sync::atomic::Ordering::Relaxed)) {
+            orbist_trace::event!("command.stopped");
+            return Ok(Ran {
+                succeeded: false,
+                output: "stopped".to_owned(),
             });
         }
         system.refresh_processes_specifics(
@@ -144,20 +163,31 @@ fn monitor(mut child: Command, limits: CommandLimits) -> std::io::Result<Ran> {
     }
 }
 
+#[must_use]
+pub fn run_observed(
+    directory: &Path,
+    command: &str,
+    limits: CommandLimits,
+    observer: Option<&Observer>,
+) -> Ran {
+    orbist_trace::skip!("Monitor records command interruption without logging input");
+    let (program, flag) = if cfg!(windows) {
+        ("cmd", "/C")
+    } else {
+        ("sh", "-c")
+    };
+    let mut child = Command::new(program);
+    child.args([flag, command]).current_dir(directory);
+    monitor(child, limits, observer).unwrap_or_else(|error| Ran {
+        succeeded: false,
+        output: error.to_string(),
+    })
+}
+
 impl Shell for LocalShell<'_> {
     fn run(&mut self, command: &str, limits: CommandLimits) -> Ran {
-        orbist_trace::skip!("Monitor records command interruption without logging input");
-        let (program, flag) = if cfg!(windows) {
-            ("cmd", "/C")
-        } else {
-            ("sh", "-c")
-        };
-        let mut child = Command::new(program);
-        child.args([flag, command]).current_dir(self.directory);
-        monitor(child, limits).unwrap_or_else(|error| Ran {
-            succeeded: false,
-            output: error.to_string(),
-        })
+        orbist_trace::skip!("run_observed records command interruption without logging input");
+        run_observed(self.directory, command, limits, None)
     }
 }
 

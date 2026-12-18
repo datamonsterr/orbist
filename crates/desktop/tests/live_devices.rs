@@ -289,6 +289,62 @@ fn isolated_standby(folder: &tempfile::TempDir) -> (Link, Link) {
 }
 
 #[gpui::test]
+fn live_devices_worker_rollout(cx: &mut TestAppContext) {
+    orbist_trace::skip!("Exercises coordinator rollout orders over in-memory transport");
+    let folder = tempfile::tempdir().expect("temporary home");
+    let served = Served::new(folder.path(), Programs::none());
+    let (home, remote, mut studio, _) = enroll(&served);
+    let (home, remote, mut studio) = served.seed(move |coordinator| {
+        coordinator
+            .require_worker_version("2.0.0")
+            .expect("require worker version");
+        run_exchange(
+            coordinator,
+            &home,
+            &mut studio,
+            &remote,
+            Timestamp(now_ms()),
+        );
+        (home, remote, studio)
+    });
+    let (shell, cx) = window(cx, &served);
+    press(cx, "enter");
+    show_settings(&shell, cx, SettingsTab::Devices);
+    assert!(seen(
+        cx,
+        "Waiting for workers · studio needs to confirm 2.0.0"
+    ));
+    served.seed(move |coordinator| {
+        let order = studio.take_control().expect("worker update order");
+        studio.report_control(order.id, Some("private failure detail".into()));
+        run_exchange(
+            coordinator,
+            &home,
+            &mut studio,
+            &remote,
+            Timestamp(now_ms()),
+        );
+    });
+    served.settle();
+    cx.run_until_parked();
+    let board = served.devices();
+    let worker = board
+        .devices
+        .iter()
+        .find(|d| d.name == "studio")
+        .expect("studio row");
+    assert_eq!(worker.status, "Version mismatch");
+    assert!(seen(
+        cx,
+        "Version mismatch on studio. Update to 2.0.0 manually to resume work."
+    ));
+    assert!(!seen(
+        cx,
+        "Waiting for workers · studio needs to confirm 2.0.0"
+    ));
+}
+
+#[gpui::test]
 fn live_devices_rows_and_control_actions_over_a_two_computer_fleet(cx: &mut TestAppContext) {
     let folder = tempfile::tempdir().expect("a temporary folder");
     let served = Served::new(folder.path(), Programs::none());
@@ -312,6 +368,11 @@ fn live_devices_rows_and_control_actions_over_a_two_computer_fleet(cx: &mut Test
         .expect("studio row");
     assert_eq!(studio_row.status, "Updating 0%");
     assert_eq!(studio_row.progress, Some(0));
+    let waiting = format!(
+        "Waiting for workers · studio needs to confirm {}",
+        env!("CARGO_PKG_VERSION")
+    );
+    assert!(seen(cx, &waiting));
 
     let (home_transport, studio_transport, mut studio) = served.seed(move |coordinator| {
         let mut studio = studio;
@@ -348,6 +409,9 @@ fn live_devices_rows_and_control_actions_over_a_two_computer_fleet(cx: &mut Test
         studio_row.status
     );
     assert_eq!(studio_row.progress, None);
+    served.settle();
+    cx.run_until_parked();
+    assert!(!seen(cx, &waiting));
 
     click(cx, "studio: More");
     click(cx, "studio: Restart Orbist");
@@ -483,6 +547,360 @@ fn live_standby_shows_blocked_election_and_goes_quiet_after_failover(cx: &mut Te
         after.standby.remedy
     );
     assert!(!seen(cx, "Election: blocked: only one vote is reachable"));
+}
+
+#[gpui::test]
+fn picker_edits_only_the_selected_worker(cx: &mut TestAppContext) {
+    use orbist_protocol::control::{CONFIG_BIT, SettingKey, SettingValue};
+    orbist_trace::skip!("Exercise scoped settings through the desktop");
+    let folder = tempfile::tempdir().unwrap();
+    let served = Served::new(folder.path(), Programs::none());
+    let (shell, cx) = window(cx, &served);
+    press(cx, "enter");
+    show_settings(&shell, cx, SettingsTab::Intelligence);
+    assert!(!seen(cx, "Device"));
+    let (home, peer, mut studio, _) = enroll(&served);
+    show_settings(&shell, cx, SettingsTab::Intelligence);
+    click(cx, "Device");
+    click(cx, "Device: studio");
+    assert_seen(cx, &["Editing studio", "Sign in on studio"]);
+    let initial = [
+        "Preset: Balanced",
+        "Preset: Background",
+        "Preset: Dedicated",
+    ]
+    .into_iter()
+    .find(|label| seen(cx, label))
+    .expect("applied worker preset");
+    let expected = if initial == "Preset: Background" {
+        SettingValue::Balanced
+    } else {
+        SettingValue::Background
+    };
+    click(cx, initial);
+    served.settle();
+    assert_seen(cx, &[initial]);
+    let worker = folder.path().join("studio");
+    std::fs::create_dir(&worker).unwrap();
+    served.seed(move |coordinator| {
+        let node = peer.local_identity().node_key.clone();
+        run_exchange(coordinator, &home, &mut studio, &peer, Timestamp(now_ms()));
+        let order = studio.take_control().unwrap();
+        let values = match order.action {
+            DeviceControl::Configure { values } => Some(values),
+            _ => None,
+        }
+        .expect("expected settings");
+        orbist_engine::desktop::install_revision(&worker, order.id & !CONFIG_BIT, &values).unwrap();
+        let installed = orbist_engine::desktop::applied_device_settings(&worker).unwrap();
+        assert_eq!(installed[0].value, format!("{expected:?}"));
+        studio.report_control(order.id, None);
+        run_exchange(coordinator, &home, &mut studio, &peer, Timestamp(now_ms()));
+        let read = coordinator.device_settings(&node).unwrap();
+        assert_eq!(read.applied, 1);
+        assert_eq!(read.installed[&SettingKey::Preset], expected);
+        assert_eq!(
+            coordinator
+                .device_settings(&coordinator.identity().node_key)
+                .unwrap()
+                .desired,
+            0
+        );
+    });
+    for tab in [
+        SettingsTab::Panels,
+        SettingsTab::Integrations,
+        SettingsTab::Projects,
+        SettingsTab::Secrets,
+        SettingsTab::Observe,
+        SettingsTab::Models,
+        SettingsTab::Routing,
+        SettingsTab::Limits,
+        SettingsTab::Devices,
+        SettingsTab::General,
+        SettingsTab::Keyboard,
+        SettingsTab::Appearance,
+    ] {
+        show_settings(&shell, cx, tab);
+        assert!(!seen(cx, "Device"));
+    }
+    show_settings(&shell, cx, SettingsTab::Intelligence);
+    assert_seen(cx, &["Editing studio"]);
+    click(cx, "Device");
+    click(cx, "Device: studio");
+    assert_seen(cx, &[&format!("Preset: {expected:?}")]);
+}
+
+#[gpui::test]
+fn live_home_move_mid_move_reopen_fallback_cancel_retry_and_takeover(cx: &mut TestAppContext) {
+    use orbist_headless::testing::Embedded;
+    use orbist_protocol::fleet::HomeMoveView;
+
+    let older_peer_move: HomeMoveView = serde_json::from_str(
+        r#"{"id":"mv-legacy","source":"home","target":"studio","step":3,"stage":"Copying files","text":"Step 3 of 6","status":"active"}"#,
+    )
+    .expect("deserialize older-peer HomeMoveView without receiver");
+    assert_eq!(older_peer_move.receiver, None);
+    assert_eq!(older_peer_move.steps, []);
+
+    let folder = tempfile::tempdir().expect("temp folder");
+    let topology = Topology {
+        data_voters: vec!["home".to_owned(), "standby".to_owned()],
+        witness: None,
+    };
+    let home_link = Link::new(
+        Replica::open(
+            "home",
+            Store::open(&folder.path().join("home-replica.redb")).unwrap(),
+            topology.clone(),
+        )
+        .unwrap(),
+    );
+    let standby_link = Link::new(
+        Replica::open(
+            "standby",
+            Store::open(&folder.path().join("standby-replica.redb")).unwrap(),
+            topology.clone(),
+        )
+        .unwrap(),
+    );
+    home_link
+        .lock()
+        .submit(&[], &mut [standby_link.clone()])
+        .expect("replicate initial commit");
+
+    standby_link
+        .lock()
+        .accept_moves_into(folder.path().join("stage"));
+    assert!(home_link.confirm(std::slice::from_ref(&standby_link)));
+    let home_dir = folder.path().join("home-service");
+    let launch = || {
+        Embedded::start_durable(
+            &home_dir,
+            Programs::none(),
+            Replicated::new(home_link.clone(), vec![standby_link.clone()]),
+        )
+        .expect("start primary service")
+    };
+    let home_service = launch();
+    let original = {
+        let live = Home::connect(&home_dir, &home_dir).expect("connect to home");
+        live.settle();
+        let (shell, cx) = window(cx, &live);
+        cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(2400.0)));
+        press(cx, "enter");
+        show_settings(&shell, cx, SettingsTab::Devices);
+        click(cx, "Move home to standby");
+        live.settle();
+        let started = live.devices().home_move.expect("started move");
+        assert_eq!(started.steps.len(), 6);
+        drop(shell);
+        cx.update(|window, _| window.remove_window());
+        cx.run_until_parked();
+        started.id
+    };
+    let moving = original.clone();
+    home_service
+        .run(move |home| {
+            for now in 101..105 {
+                home.advance_home_move(&moving, &[], now)
+                    .expect("copy and stage");
+            }
+        })
+        .expect("advance move to receiver checks");
+    drop(home_service);
+    let home_service = launch();
+    let live_home = Home::connect(&home_dir, &home_dir).expect("connect to primary service");
+    live_home.settle();
+    verify_retry(cx, &live_home, &original);
+    drop(live_home);
+    drop(home_service);
+
+    verify_takeover(cx, &folder, &home_link, &standby_link);
+}
+
+fn verify_retry(cx: &mut TestAppContext, live_home: &Rc<Home>, original: &str) {
+    {
+        let (shell, cx) = window(cx, live_home);
+        cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(2400.0)));
+        press(cx, "enter");
+        show_settings(&shell, cx, SettingsTab::Devices);
+
+        let board = live_home.devices();
+        let mv = board
+            .home_move
+            .as_ref()
+            .expect("recovered active home move");
+        assert_eq!(mv.id, original);
+        assert_eq!(mv.receiver.as_deref(), Some("checking"));
+        assert_eq!(mv.target, "standby");
+        assert_eq!(mv.steps.len(), 6);
+        assert_seen(cx, &["Cancel move"]);
+
+        click(cx, "Cancel move");
+        cx.run_until_parked();
+        live_home.settle();
+        let cancelled = live_home.devices();
+        assert_eq!(
+            cancelled.home_move.as_ref().map(|m| m.status.as_str()),
+            Some("cancelled")
+        );
+        assert_seen(cx, &["Move to standby: Retry the move"]);
+        click(cx, "Move to standby: Retry the move");
+        live_home.settle();
+        let retried = live_home.devices().home_move.expect("retried move");
+        assert_eq!(retried.status, "active");
+        assert_ne!(retried.id, original);
+        live_home.cancel_home_move(&retried.id);
+        live_home.settle();
+        drop(shell);
+        cx.update(|window, _| window.remove_window());
+        cx.run_until_parked();
+    }
+}
+
+fn verify_takeover(
+    cx: &mut TestAppContext,
+    folder: &tempfile::TempDir,
+    home_link: &Link,
+    standby_link: &Link,
+) {
+    use orbist_headless::testing::Embedded;
+    let standby_dir = folder.path().join("standby-service");
+    let standby_service = Embedded::start_durable(
+        &standby_dir,
+        Programs::none(),
+        Replicated::new(standby_link.clone(), vec![home_link.clone()]),
+    )
+    .expect("start standby service");
+    standby_service
+        .run(|coordinator| {
+            assert!(
+                coordinator.manual_takeover(false).is_err(),
+                "unconfirmed manual takeover must be refused"
+            );
+        })
+        .expect("verify unconfirmed refusal");
+
+    let live_standby =
+        Home::connect(&standby_dir, &standby_dir).expect("connect to standby service");
+    live_standby.settle();
+    let (standby_shell, standby_cx) = window(cx, &live_standby);
+    standby_cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(2400.0)));
+    press(standby_cx, "enter");
+    show_settings(&standby_shell, standby_cx, SettingsTab::Devices);
+    click(standby_cx, "Take over");
+    assert_seen(
+        standby_cx,
+        &[
+            "Confirm takeover of the active home on this standby?",
+            "Confirm take over",
+        ],
+    );
+    click(standby_cx, "Confirm take over");
+    standby_cx.run_until_parked();
+    live_standby.settle();
+    assert_eq!(home_link.lock().redirect(), "standby");
+
+    assert!(
+        standby_link.lock().authority().is_some(),
+        "confirmed manual takeover must promote standby"
+    );
+    assert!(
+        home_link.lock().authority().is_none(),
+        "standby takeover must fence returning old home"
+    );
+}
+
+#[gpui::test]
+fn live_standby_panel_shows_witness_reachable_and_unreachable(cx: &mut TestAppContext) {
+    use orbist_headless::testing::Embedded;
+
+    let folder = tempfile::tempdir().expect("temp folder");
+    let topology = Topology {
+        data_voters: vec!["home".to_owned(), "standby".to_owned()],
+        witness: Some("cloud-witness".to_owned()),
+    };
+    let home_link = Link::new(
+        Replica::open(
+            "home",
+            Store::open(&folder.path().join("home-replica.redb")).unwrap(),
+            topology.clone(),
+        )
+        .unwrap(),
+    );
+    let standby_link = Link::new(
+        Replica::open(
+            "standby",
+            Store::open(&folder.path().join("standby-replica.redb")).unwrap(),
+            topology.clone(),
+        )
+        .unwrap(),
+    );
+    let provider = std::sync::Arc::new(
+        orbist_cloud::FakeProvider::managed("cloud-witness")
+            .expect("fake witness provider")
+            .with_key(b"test-key"),
+    );
+    let witness_follower =
+        orbist_fleet::RemoteWitness::new("ws-live", "cloud-witness", &topology, provider.clone())
+            .with_key(b"test-key");
+    provider.set_offline(true);
+    {
+        let mut init_peers: Vec<&dyn orbist_fleet::Follower> =
+            vec![&standby_link, &witness_follower];
+        home_link
+            .lock()
+            .submit(&[], &mut init_peers)
+            .expect("replicate initial state");
+    }
+    assert!(
+        standby_link
+            .lock()
+            .campaign(&mut [&witness_follower as &dyn orbist_fleet::Follower])
+            .is_err()
+    );
+
+    let standby_dir = folder.path().join("standby-witness-view");
+    let standby_service = Embedded::start_durable(
+        &standby_dir,
+        Programs::none(),
+        Replicated::new(standby_link.clone(), Vec::<Link>::new()),
+    )
+    .expect("start standby service");
+
+    let live = Home::connect(&standby_dir, &standby_dir).expect("connect to standby");
+    live.settle();
+    {
+        let (shell, cx) = window(cx, &live);
+        press(cx, "enter");
+        show_settings(&shell, cx, SettingsTab::Devices);
+        assert_seen(cx, &["Witness: cloud-witness, voting only (unreachable)"]);
+
+        drop(shell);
+        cx.update(|window, _| window.remove_window());
+        cx.run_until_parked();
+    }
+    drop(live);
+    drop(standby_service);
+    provider.set_offline(false);
+    standby_link
+        .lock()
+        .campaign(&mut [&witness_follower as &dyn orbist_fleet::Follower])
+        .expect("cloud witness grants one vote");
+    let promoted_dir = folder.path().join("promoted");
+    let _promoted = Embedded::start_durable(
+        &promoted_dir,
+        Programs::none(),
+        Replicated::new(standby_link, vec![witness_follower]),
+    )
+    .unwrap();
+    let live = Home::connect(&promoted_dir, &promoted_dir).unwrap();
+    live.settle();
+    let (shell, cx) = window(cx, &live);
+    press(cx, "enter");
+    show_settings(&shell, cx, SettingsTab::Devices);
+    assert_seen(cx, &["Witness: cloud-witness, voting only (reachable)"]);
 }
 
 #[gpui::test]

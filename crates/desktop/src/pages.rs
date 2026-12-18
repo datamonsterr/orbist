@@ -1,7 +1,8 @@
 use crate::flows::{Enrollment, Observe, Profile, Scale, Workload, observe_available};
+use crate::locale::LOCALES;
 use crate::sources::{
-    APP_FONTS, AccountChange, Appearance, CODE_FONTS, DeviceAction, LANGUAGES, ModelSlot,
-    ProjectChange, READING_FONTS, RuleChoice, RuleDraft, STYLES, SettingsSources, System1Config,
+    APP_FONTS, AccountChange, Appearance, CODE_FONTS, DeviceAction, ModelSlot, ProjectChange,
+    READING_FONTS, RuleChoice, RuleDraft, STYLES, SettingsSources, System1Config,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, strum_macros::AsRefStr)]
@@ -80,6 +81,7 @@ pub enum Intent {
     Toggle(Flag),
     Wash(i8),
     Volume(i8),
+    SaveProjectDefaults(bool),
     AddProject,
     Close,
     Project(usize, ProjectChange),
@@ -150,6 +152,11 @@ pub enum Intent {
     ToggleImportAck,
     ToggleImportPr,
     RetryMove,
+    CancelHomeMove(String),
+    PromptTakeover,
+    ConfirmTakeover,
+    CancelTakeover,
+    PlannedTakeover(String),
     Device(String, DeviceAction),
     RenameDevice(String, gpui::Entity<gpui_component::input::InputState>),
     AddressDevice(String, gpui::Entity<gpui_component::input::InputState>),
@@ -200,6 +207,9 @@ pub enum Intent {
     CheckKeyring,
     DeleteHistory,
     ExportHistory,
+    RunHeavy(gpui::Entity<gpui_component::input::InputState>),
+    HeavyRun(String),
+    HeavyStop,
     ReviewHistory(bool),
     CheckSecret(String),
     CustomEndpoint(Option<&'static str>),
@@ -236,6 +246,7 @@ pub enum Intent {
     Approve(usize, String),
     Watch(String, usize),
     PauseWatching,
+    General(crate::sources::GeneralChoice),
     PromptPurge,
     ConfirmPurge,
     PromptReset,
@@ -261,6 +272,12 @@ pub enum DestructivePrompt {
     Removal(bool),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TakeoverPrompt {
+    Hidden,
+    Confirm,
+}
+
 #[derive(Clone, Debug)]
 #[allow(clippy::struct_excessive_bools)]
 pub struct PageState {
@@ -280,6 +297,7 @@ pub struct PageState {
     pub observe: Observe,
     pub menu: Option<String>,
     pub confirming_retry: bool,
+    pub takeover: TakeoverPrompt,
     pub confirming_fsevents: bool,
     pub recovery_guide: bool,
     pub media_form: Option<orbist_protocol::MediaKind>,
@@ -328,7 +346,9 @@ impl PageState {
         );
         matches!(
             self.tab,
-            SettingsTab::Intelligence
+            SettingsTab::General
+                | SettingsTab::Appearance
+                | SettingsTab::Intelligence
                 | SettingsTab::Models
                 | SettingsTab::Usage
                 | SettingsTab::ProjectPage(_)
@@ -357,6 +377,7 @@ impl Default for PageState {
             observe: Observe::default(),
             menu: None,
             confirming_retry: false,
+            takeover: TakeoverPrompt::Hidden,
             confirming_fsevents: false,
             recovery_guide: false,
             media_form: None,
@@ -499,6 +520,7 @@ fn view(intent: &Intent, state: &mut PageState) {
 }
 
 fn look(intent: &Intent, sources: &dyn SettingsSources) -> Effect {
+    orbist_trace::skip!("Appearance choices trace where the setting is applied");
     match intent {
         Intent::Theme(theme) => change(sources, |appearance| appearance.theme = *theme),
         Intent::CardSize(size) => change(sources, |appearance| appearance.card_size = *size),
@@ -511,14 +533,13 @@ fn look(intent: &Intent, sources: &dyn SettingsSources) -> Effect {
             appearance.style = (appearance.style + 1) % STYLES.len();
         }),
         Intent::NextLanguage => change(sources, |appearance| {
-            let next = LANGUAGES
+            let next = LOCALES
                 .iter()
-                .position(|name| *name == appearance.language)
-                .map_or(0, |at| (at + 1) % LANGUAGES.len());
-            LANGUAGES
+                .position(|(name, _)| *name == appearance.language)
+                .map_or(0, |at| (at + 1) % LOCALES.len());
+            LOCALES
                 .get(next)
-                .copied()
-                .unwrap_or("English")
+                .map_or("English", |&(name, _)| name)
                 .clone_into(&mut appearance.language);
             crate::locale::choose(&appearance.language);
         }),
@@ -680,6 +701,17 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         | Intent::ShowCommand(..)
         | Intent::ShowActions(..) => view(intent, state),
         Intent::RetryMove => sources.retry_move(),
+        Intent::CancelHomeMove(id) => sources.cancel_home_move(id),
+        Intent::PromptTakeover => state.takeover = TakeoverPrompt::Confirm,
+        Intent::CancelTakeover => state.takeover = TakeoverPrompt::Hidden,
+        Intent::ConfirmTakeover => {
+            state.takeover = TakeoverPrompt::Hidden;
+            sources.take_over(true);
+        }
+        Intent::PlannedTakeover(target) => {
+            state.takeover = TakeoverPrompt::Hidden;
+            sources.planned_takeover(target);
+        }
         Intent::Device(name, action) => sources.device_action(name, action.clone()),
         Intent::EndConnection(address) => sources.end_connection(address),
         Intent::ProviderMode(provider, one_active) => {
@@ -702,6 +734,8 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
                 state.vault_notice = Some(sources.export_history().unwrap_or_else(|error| error));
             }
         }
+        Intent::HeavyRun(command) => sources.run_heavy(command),
+        Intent::HeavyStop => sources.stop_heavy(),
         Intent::CheckSecret(name) => {
             state.vault_notice = Some(
                 sources
@@ -834,6 +868,7 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         | Intent::ToggleImportAck
         | Intent::ToggleImportPr
         | Intent::Login { .. }
+        | Intent::SaveProjectDefaults(_)
         | Intent::AddProject
         | Intent::Close
         | Intent::SetCap(_)
@@ -856,6 +891,7 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         | Intent::EditLimit(..)
         | Intent::RenameDevice(..)
         | Intent::AddressDevice(..)
+        | Intent::RunHeavy(..)
         | Intent::OpenSignInUrl(_)
         | Intent::CopySignIn(_)
         | Intent::CopyInvite(_)
@@ -864,6 +900,7 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         | Intent::Update(_)
         | Intent::SaveSecret
         | Intent::SaveSearchService
+        | Intent::General(_)
         | Intent::PromptPurge
         | Intent::ConfirmPurge
         | Intent::PromptReset

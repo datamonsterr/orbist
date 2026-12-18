@@ -220,6 +220,9 @@ fn state(name: &str) -> anyhow::Result<State> {
     }
     Ok(match name {
         "main-rest" => main_state(),
+        "top-bar" => prepared(|shell, window, cx| {
+            shell.open_toolbar(crate::ui::top_bar::Menu::Mates, window, cx);
+        }),
         "update-available" => prepared(|shell, _, _| shell.preview_update()),
         "main-rest-light" => prepared(light),
         "service-notice" => State {
@@ -230,6 +233,7 @@ fn state(name: &str) -> anyhow::Result<State> {
                 )
                 .to_owned(),
                 retry: true,
+                reconnect: false,
                 pauses: Vec::new(),
             }),
             ..main_state()
@@ -238,6 +242,7 @@ fn state(name: &str) -> anyhow::Result<State> {
             workspace: FixtureWorkspace::every_state().with_service(ServiceNotice {
                 text: String::new(),
                 retry: true,
+                reconnect: false,
                 pauses: vec!["payments-api".to_owned(), "release-notes".to_owned()],
             }),
             prepare: Some(|shell, _, cx| shell.retry_service(cx)),

@@ -8,7 +8,7 @@ profile=
 install_tools=true
 enroll_home=
 pin=
-channel=stable
+channel=
 version=
 prefix=${HOME}/.local
 base=
@@ -43,7 +43,8 @@ Usage: install.sh [--channel stable|nightly] [--version vX.Y.Z] [--headless]
 --trusted-home reconciles the selected profile and authorizes coding tool installs
 unless --no-install-tools is set or dependencies are declined interactively.
 Installs to DIR/bin/orbist (default ~/.local/bin/orbist).
-Nightly also accepts stable releases. Pin a tag with --version.
+Asks for a channel in a terminal unless --channel, --version or --yes is given.
+The default is stable. Nightly also accepts stable releases. Pin a tag with --version.
 Use a mirror base URL or set ORBIST_MANIFEST_URL to a trusted manifest.
 Requires curl, tar, awk and sha256sum or shasum. --yes skips confirmation.
 EOF
@@ -56,6 +57,34 @@ if { [ -n "$enroll_home" ] && [ -z "$pin" ]; } || { [ -z "$enroll_home" ] && [ -
     fail "Supply --enroll-home and --pin together"
 fi
 
+read_terminal() {
+    if [ -t 0 ]; then
+        printf '%s' "$1"
+        read -r answer
+    else
+        (: </dev/tty >/dev/tty) 2>/dev/null || return 2
+        printf '%s' "$1" >/dev/tty
+        read -r answer </dev/tty
+    fi
+}
+if [ -z "$channel" ]; then
+    channel=stable
+    if ! "$yes" && ! "$dry" && [ -z "$version" ] && [ -z "${ORBIST_MANIFEST_URL:-}" ]; then
+        rc=0
+        read_terminal 'Choose a channel:
+  1) stable   regular releases
+  2) nightly  newest builds
+Channel [1]: ' || rc=$?
+        case $rc in
+            0) case $answer in
+                ''|1|stable) ;;
+                2|nightly) channel=nightly ;;
+                *) fail "Expected 1, 2, stable or nightly" ;;
+            esac ;;
+            1) fail "Cancelled" ;;
+        esac
+    fi
+fi
 case $channel in
     stable|nightly) ;;
     alpha) channel=nightly ;;
@@ -102,17 +131,7 @@ if "$dry"; then
     exit 0
 fi
 ask_confirm() {
-    prompt() {
-        printf '%s' "$1"
-        read -r answer
-    }
-    if [ -t 0 ]; then
-        prompt "$1" || return 1
-    else
-        if [ ! -r /dev/tty ] || [ ! -w /dev/tty ] || ! prompt "$1" 2>/dev/null </dev/tty >/dev/tty; then
-            return 2
-        fi
-    fi
+    read_terminal "$1" || return $?
     case $answer in y|Y|yes|YES) return 0 ;; *) return 1 ;; esac
 }
 if ! "$yes"; then
@@ -179,7 +198,7 @@ verify_signature() {
 guidance="Foundation has no published binary yet. Run git clone https://github.com/orbister/orbist.git then cd orbist && cargo build --workspace to build the Rust libraries."
 if command -v python3 >/dev/null; then
     python=true
-    fetch "$manifest" "$work/manifest" || fail "Manifest unavailable. $guidance"
+    fetch "$manifest" "$work/manifest" || fail "Manifest unavailable for the $channel channel. If no stable release exists yet, choose nightly. $guidance"
     verify_signature "$manifest" "$work/manifest"
     python3 - "$work/manifest" "$channel" "$version" "$os" "$arch" "$headless" > "$work/artifact" <<'PY' || fail "$guidance"
 import json, re, sys

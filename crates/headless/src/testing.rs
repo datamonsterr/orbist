@@ -92,7 +92,7 @@ async fn serve_with<S: Durable + 'static>(
                 None => return Ok(()),
             },
             Some(job) = phone::next(&mut calling) => job(&mut home, &mut service),
-            Some((request, reply, caller)) = calls.recv() => {
+            Some((request, reply, caller, _)) = calls.recv() => {
                 if calling.is_none() {
                     calling = gate.open_on_request(&directory, &mut service, &request).await;
                 }
@@ -149,6 +149,28 @@ impl Embedded {
         phones.gate.announce = true;
         let (service, door) =
             Self::launch(directory, programs, phones, crate::CloudRuntime::default())?;
+        let door = door.ok_or_else(|| io::Error::other("no phone listener"))?;
+        Ok((service, door))
+    }
+
+    #[cfg(all(test, unix))]
+    pub(crate) fn start_with_phone_durable<S: Durable + 'static>(
+        directory: &Path,
+        programs: Programs,
+        whois: Whois,
+        relay: Option<Posting>,
+        store: S,
+    ) -> io::Result<(Self, SocketAddr)> {
+        orbist_trace::skip!("Starts test service with phone listener over custom durable storage");
+        let mut phones = Phones {
+            eager: true,
+            ..Phones::default()
+        };
+        phones.gate.whois = whois;
+        phones.gate.relay = relay;
+        phones.gate.announce = false;
+        let cloud = crate::CloudRuntime::open(directory)?;
+        let (service, door) = Self::launch_with(directory, programs, phones, cloud, store)?;
         let door = door.ok_or_else(|| io::Error::other("no phone listener"))?;
         Ok((service, door))
     }

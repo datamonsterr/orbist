@@ -105,6 +105,10 @@ impl Shell {
     pub(super) fn fill_forms(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         orbist_trace::skip!("Populates input entities from current settings for editing");
         if self.pages.tab == SettingsTab::Projects {
+            let path = self.sources().projects_home();
+            self.forms
+                .destination
+                .update(cx, |input, cx| input.set_value(path, window, cx));
             let key = self.sources().task_key();
             self.forms
                 .task_key
@@ -190,6 +194,10 @@ impl Shell {
                     crate::sources::DeviceAction::ChangeAddress(value.clone())
                 };
                 (!value.is_empty()).then_some(Intent::Device(name.clone(), action))
+            }
+            Intent::RunHeavy(field) => {
+                let command = field.read(cx).value().trim().to_owned();
+                (!command.is_empty()).then_some(Intent::HeavyRun(command))
             }
             Intent::SetCap(index) => {
                 orbist_trace::skip!("Parses unsigned ledger units before saving the project");

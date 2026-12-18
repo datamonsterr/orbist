@@ -15,6 +15,7 @@ use orbist_protocol::{
 use orbist_store::{Record, Scope};
 use secrecy::ExposeSecret;
 use serde::Deserialize;
+use std::path::{Path, PathBuf};
 
 use super::link::TailscaleProbe;
 use super::{Home, link};
@@ -25,8 +26,8 @@ use crate::flows::{
 use crate::sources::{
     Account, AccountChange, Action, ActivePreference, Amount, Appearance, AppearanceSource,
     AutomationSource, BackgroundService, Call, CostKind, Day, DecisionTarget, Device, DeviceAction,
-    DeviceBoard, DeviceSource, HeavySummary, Identity, Integration, IntegrationSource,
-    IntelligenceBoard, IntelligenceSource, Level, LiveSuggestion, ModelBoard, ModelSlot,
+    DeviceBoard, DeviceSource, HeavyGate, HeavySummary, Identity, Integration, IntegrationSource,
+    IntelligenceBoard, IntelligenceSource, Level, LiveSuggestion, Mate, ModelBoard, ModelSlot,
     ModelSource, ModelSpend, ObserveSource, PanelEntry, PanelSource, PhoneInvite, Process,
     ProjectChange, ProjectSettings, ProjectSource, REASONING, Rule, RuleChoice, RuleDraft, Runbook,
     RunbookSource, Secret, SecretBoard, SecretSource, Server, Shortage, Standby, System1Config,
@@ -78,6 +79,15 @@ impl AppearanceSource for Home {
             prefs.music = voice.music;
             prefs.volume = voice.volume;
         });
+    }
+}
+
+fn expand(folder: &str) -> PathBuf {
+    orbist_trace::skip!("Local path expansion contains private paths");
+    let folder = if folder == "~" { "~/" } else { folder };
+    match (folder.strip_prefix("~/"), std::env::var_os("HOME")) {
+        (Some(rest), Some(home)) => PathBuf::from(home).join(rest),
+        _ => PathBuf::from(folder),
     }
 }
 
@@ -400,13 +410,17 @@ impl Home {
         targets
     }
 
-    fn tasks(&self, targets: &[(String, NavigationTarget)]) -> Vec<(String, String, String)> {
+    fn tasks(
+        &self,
+        targets: &[(String, NavigationTarget)],
+    ) -> Vec<(String, String, String, NavigationTarget)> {
+        orbist_trace::skip!("Group charges by stable target even for duplicate project names");
         targets
             .iter()
             .flat_map(|(name, target)| {
                 report(work::tasks(&self.coordinator(), *target), "list the tasks")
                     .into_iter()
-                    .map(|task| (task.id.0, name.clone(), task.input))
+                    .map(move |task| (task.id.0, name.clone(), task.input, *target))
             })
             .collect()
     }
@@ -474,9 +488,14 @@ impl ProjectSource for Home {
         orbist_trace::skip!(
             "Coordinator validates the private project path and traces registration"
         );
+        let folder = if folder.starts_with('~') || Path::new(folder).is_absolute() {
+            folder.to_owned()
+        } else {
+            format!("{}/{folder}", self.projects_home())
+        };
         self.link
             .request(LocalRequest::AddProject {
-                folder: folder.to_owned(),
+                folder,
                 goal: goal.to_owned(),
             })
             .map(drop)
@@ -658,7 +677,17 @@ impl ProjectSource for Home {
     }
 
     fn projects_home(&self) -> String {
-        "~".to_owned()
+        orbist_trace::skip!("Private folder preference");
+        self.prefs.borrow().projects_home.clone()
+    }
+
+    fn set_projects_home(&self, path: &str) -> Result<(), String> {
+        orbist_trace::skip!("Never trace private folder names");
+        if path != "~" && !(expand(path).is_absolute() && expand(path).is_dir()) {
+            return Err(tr!("Choose an existing absolute folder").into());
+        }
+        self.change(|prefs| path.clone_into(&mut prefs.projects_home));
+        Ok(())
     }
 
     fn task_key(&self) -> String {
@@ -671,6 +700,37 @@ impl ProjectSource for Home {
 }
 
 impl PanelSource for Home {
+    fn batches(&self) -> Vec<crate::sources::BatchMember> {
+        orbist_trace::skip!("Read-only panel projection of batched deliveries");
+        let releases = report(
+            execution::forge::live::releases(&self.coordinator()),
+            "list batches",
+        );
+        let projects = self.listed_projects();
+        releases
+            .into_iter()
+            .filter(|release| release.mode == 2)
+            .filter_map(|release| {
+                let (project, saved) = projects
+                    .iter()
+                    .enumerate()
+                    .find(|(_, saved)| saved.id == release.project)?;
+                Some(crate::sources::BatchMember {
+                    project,
+                    name: saved.settings.name.clone(),
+                    task: release.task.0,
+                    step: release.step,
+                    held: !release.hold.is_empty(),
+                    paused: saved
+                        .settings
+                        .grants
+                        .iter()
+                        .any(|grant| grant == "batch-paused"),
+                })
+            })
+            .collect()
+    }
+
     fn panel_entries(&self) -> Vec<PanelEntry> {
         self.prefs.borrow().panels.clone()
     }
@@ -714,10 +774,41 @@ fn device(name: String, role: String, status: &str) -> Device {
     }
 }
 
-fn live_configuration(fleet: &orbist_protocol::fleet::View, computer: &str) -> Configuration {
+fn move_percent(moving: &orbist_protocol::fleet::HomeMoveView) -> (String, u8) {
+    orbist_trace::skip!("Projects home move progress for the Devices board");
+    let percent = if moving.status == "completed" {
+        100
+    } else {
+        u8::try_from((u16::from(moving.step) * 100) / 6).unwrap_or(0)
+    };
+    (moving.target.clone(), percent)
+}
+
+fn live_configuration(fleet: &orbist_protocol::fleet::View, home: &Home) -> Configuration {
     orbist_trace::skip!("Projects live machine configuration view into desktop rows");
     let Some(machine) = fleet.configurations.first() else {
-        return Configuration::machine_default(computer);
+        let coordinator = home.coordinator();
+        let Ok(config) = coordinator.device_settings(&coordinator.identity().node_key) else {
+            return Configuration {
+                settings: Vec::new(),
+            };
+        };
+        return Configuration {
+            settings: orbist_engine::desktop::machine::device_layers(
+                &coordinator,
+                &coordinator.identity().node_key,
+            )
+            .unwrap_or_default()
+            .into_values()
+            .map(|row| crate::flows::Setting {
+                name: row.key,
+                value: row.value,
+                source: row.source,
+                host: home.computer.clone(),
+                revision: u32::try_from(config.applied).unwrap_or(u32::MAX),
+            })
+            .collect(),
+        };
     };
     let settings = machine
         .settings
@@ -748,16 +839,12 @@ fn control_status(
         Some(DeviceControlView::UpdateDone { version }) => {
             (tr!("Updated to {version}", version = version), None)
         }
-        Some(DeviceControlView::UpdateFailed { reason, .. }) => {
-            (tr!("Update failed: {reason}", reason = reason), None)
-        }
+        Some(DeviceControlView::UpdateFailed { .. }) => (tr!("Version mismatch").to_owned(), None),
         Some(DeviceControlView::RestartWaiting | DeviceControlView::RestartSent) => {
             (tr!("Restarting").to_owned(), None)
         }
         Some(DeviceControlView::RestartDone) => (tr!("Restarted").to_owned(), None),
-        Some(DeviceControlView::RestartFailed { reason }) => {
-            (tr!("Restart failed: {reason}", reason = reason), None)
-        }
+        Some(DeviceControlView::RestartFailed { .. }) => (tr!("Restart failed").to_owned(), None),
         None if online => (tr!("Up to date").to_owned(), None),
         None => (tr!("offline").to_owned(), None),
     }
@@ -776,52 +863,13 @@ fn format_checkpoint(commit_index: u64, last_confirmed_ms: Option<u64>) -> Strin
     }
 }
 
-fn live_standby(computer: &str, fleet: &orbist_protocol::fleet::View) -> Standby {
-    orbist_trace::skip!("Pure projection of fleet standby view for the Devices board");
-    let Some(view) = &fleet.standby else {
-        let checkpoint = match fleet.last_confirmed_ms.filter(|ms| *ms > 0) {
-            Some(ms) => format_checkpoint(0, Some(ms)),
-            None => "Standalone".to_owned(),
-        };
-        return Standby {
-            active: computer.to_owned(),
-            checkpoint,
-            gap: None,
-            witness: None,
-            election: None,
-            remedy: None,
-        };
-    };
-    let active = if view.active.is_empty() {
-        "none".to_owned()
-    } else {
-        view.active.clone()
-    };
-    let checkpoint = format_checkpoint(
-        view.commit_index,
-        view.last_confirmed_ms.or(fleet.last_confirmed_ms),
-    );
-    let gap =
-        (view.standby_behind > 0 || view.election.as_ref().is_some_and(|e| !e.won)).then(|| {
-            if view.standby_behind == 0 {
-                return "0 events behind".to_owned();
-            }
-            let name = view.standby.as_deref().unwrap_or("standby");
-            let unit = if view.standby_behind == 1 {
-                "event"
-            } else {
-                "events"
-            };
-            format!("{name} is {} {unit} behind", view.standby_behind)
-        });
-    let witness = view
-        .witness
-        .as_ref()
-        .map(|name| format!("{name}, voting only"));
-    let quiet_failover = view.election.as_ref().is_some_and(|e| e.won)
-        && fleet.authority.is_some()
-        && !view.contested;
-    let (election, remedy) = if view.contested {
+fn election_status(
+    computer: &str,
+    view: &orbist_protocol::fleet::StandbyView,
+    has_authority: bool,
+) -> (Option<String>, Option<String>) {
+    orbist_trace::skip!("Projects a read-only explanation for blocked elections");
+    if view.contested {
         (
             Some("blocked: authority is contested".to_owned()),
             Some("Choose one home and fence the other".to_owned()),
@@ -855,21 +903,106 @@ fn live_standby(computer: &str, fleet: &orbist_protocol::fleet::View) -> Standby
             };
             (Some(reason), Some(fix))
         }
-    } else if fleet.authority.is_none() && !quiet_failover {
+    } else if !has_authority {
         (
             Some("blocked: waiting for authority".to_owned()),
             Some("Reconnect a majority of voters to restore authority".to_owned()),
         )
     } else {
         (None, None)
+    }
+}
+
+fn takeover_mates(computer: &str, standby: &Standby) -> Vec<Mate> {
+    orbist_trace::skip!("Projects standby actions for the Devices board");
+    let mut mates = Vec::new();
+    if let Some(standby_name) = &standby.handoff {
+        mates.push(Mate {
+            name: tr!("First mate").to_owned(),
+            computer: standby_name.clone(),
+            here: false,
+            action: tr!("Take over").to_owned(),
+        });
+    }
+    if standby.can_take_over {
+        mates.push(Mate {
+            name: tr!("First mate").to_owned(),
+            computer: computer.to_owned(),
+            here: true,
+            action: tr!("Take over").to_owned(),
+        });
+    }
+    mates
+}
+
+fn live_standby(computer: &str, fleet: &orbist_protocol::fleet::View) -> Standby {
+    orbist_trace::skip!("Pure projection of fleet standby view for the Devices board");
+    let Some(view) = &fleet.standby else {
+        let checkpoint = match fleet.last_confirmed_ms.filter(|ms| *ms > 0) {
+            Some(ms) => format_checkpoint(0, Some(ms)),
+            None => "Standalone".to_owned(),
+        };
+        return Standby {
+            handoff: None,
+            can_take_over: false,
+            active: computer.to_owned(),
+            checkpoint,
+            gap: None,
+            witness: None,
+            election: None,
+            remedy: None,
+            successor: fleet.successor.clone(),
+        };
     };
+    let active = if view.active.is_empty() {
+        "none".to_owned()
+    } else {
+        view.active.clone()
+    };
+    let checkpoint = format_checkpoint(
+        view.commit_index,
+        view.last_confirmed_ms.or(fleet.last_confirmed_ms),
+    );
+    let gap =
+        (view.standby_behind > 0 || view.election.as_ref().is_some_and(|e| !e.won)).then(|| {
+            if view.standby_behind == 0 {
+                return "0 events behind".to_owned();
+            }
+            let name = view.standby.as_deref().unwrap_or("standby");
+            let unit = if view.standby_behind == 1 {
+                "event"
+            } else {
+                "events"
+            };
+            format!("{name} is {} {unit} behind", view.standby_behind)
+        });
+    let witness = view
+        .witness
+        .as_ref()
+        .map(|name| match view.witness_reachable {
+            Some(true) => format!("{name}, voting only (reachable)"),
+            Some(false) => format!("{name}, voting only (unreachable)"),
+            None => format!("{name}, voting only"),
+        });
+    let (election, remedy) = election_status(computer, view, fleet.authority.is_some());
     Standby {
+        handoff: if fleet.authority.is_some() {
+            view.standby.clone()
+        } else {
+            None
+        },
+        can_take_over: fleet.authority.is_none()
+            && view.witness.is_none()
+            && !view.contested
+            && view.standby_behind == 0
+            && view.last_confirmed_ms.is_some(),
         active,
         checkpoint,
         gap,
         witness,
         election,
         remedy,
+        successor: fleet.successor.clone(),
     }
 }
 
@@ -1135,7 +1268,101 @@ impl Home {
     }
 }
 
+thread_local! {
+    static HEAVY_NOTICE: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+const HEAVY_TASK: &str = "devices-heavy";
+
+impl Home {
+    fn heavy_outcome(&self, command: &str) -> String {
+        orbist_trace::skip!("The service records the heavy request");
+        let start = LocalRequest::StartHeavy {
+            task: HEAVY_TASK.to_owned(),
+            command: command.to_owned(),
+        };
+        match self.link.request(start) {
+            Ok(LocalReply::Output(report)) => {
+                if let Some(failure) = report["hook_failure"].as_str() {
+                    tr!("A pre hook held the job: {failure}", failure = failure)
+                } else if report["ran"]["succeeded"] == true {
+                    tr!("Started").to_owned()
+                } else {
+                    report["ran"]["output"]
+                        .as_str()
+                        .unwrap_or_else(|| tr!("Not started"))
+                        .to_owned()
+                }
+            }
+            Ok(LocalReply::Refused { reason }) | Err(reason) => reason,
+            Ok(_) => tr!("The heavy job did not start").to_owned(),
+        }
+    }
+}
+
 impl DeviceSource for Home {
+    fn heavy_gate(&self) -> Option<HeavyGate> {
+        orbist_trace::skip!("Frequent poll of local load; the service records requests");
+        if self.link.mirror().remote {
+            return None;
+        }
+        let LocalReply::Output(status) = self.link.request(LocalRequest::HeavyStatus).ok()? else {
+            return None;
+        };
+        let load = tr!("{load}% CPU", load = status["cpu_percent"]);
+        let last = status["last"].as_object().map(|last| {
+            let how = if last["stopped"] == true {
+                tr!("Stopped")
+            } else if last["succeeded"] == true {
+                tr!("Finished")
+            } else {
+                tr!("Failed")
+            };
+            let output = last["output"].as_str().unwrap_or_default().trim();
+            let failure = last["hook_failure"].as_str().unwrap_or_default().trim();
+            format!("{how} {output} {failure}").trim().to_owned()
+        });
+        Some(HeavyGate {
+            computer: self.computer.clone(),
+            busy: status["reason"].as_str().map(str::to_owned),
+            load,
+            running: status["running"].as_object().map(|running| {
+                (
+                    running["command"].as_str().unwrap_or_default().to_owned(),
+                    running["seconds"].as_u64().unwrap_or_default(),
+                )
+            }),
+            last,
+            notice: HEAVY_NOTICE.with(|notice| notice.borrow().clone()),
+        })
+    }
+    fn run_heavy(&self, command: &str) {
+        orbist_trace::skip!("The service records the heavy request");
+        let outcome = if self.link.mirror().remote {
+            tr!("Use the host computer").to_owned()
+        } else {
+            self.heavy_outcome(command)
+        };
+        HEAVY_NOTICE.with(|notice| *notice.borrow_mut() = Some(outcome));
+    }
+    fn stop_heavy(&self) {
+        orbist_trace::skip!("The service records the heavy stop");
+        let outcome = match self.link.request(LocalRequest::StopHeavy) {
+            Ok(LocalReply::Done) => tr!("Stopping").to_owned(),
+            Ok(LocalReply::Refused { reason }) | Err(reason) => reason,
+            Ok(_) => tr!("The heavy job did not stop").to_owned(),
+        };
+        HEAVY_NOTICE.with(|notice| *notice.borrow_mut() = Some(outcome));
+    }
+    fn device_request(&self, request: LocalRequest) -> Option<crate::sources::DeviceReply> {
+        orbist_trace::skip!("Forward only settings requests to the service worker");
+        match request {
+            LocalRequest::DeviceConfig { .. }
+            | LocalRequest::SetDeviceSetting { .. }
+            | LocalRequest::DeviceSignIn { .. } => self.link.device_request(request),
+            _ => None,
+        }
+    }
     fn local_configuration(&self) -> Option<crate::configuration::Local> {
         use orbist_system1::Scope as ScopeTarget;
         orbist_trace::skip!("Local service paths and account identifiers remain private");
@@ -1349,6 +1576,7 @@ impl DeviceSource for Home {
         };
         let connections = records
             .iter()
+            .filter(|_| !remote)
             .filter_map(|record| {
                 let fingerprint = record.key.strip_prefix("remote/desktop/")?;
                 let desktop =
@@ -1356,6 +1584,8 @@ impl DeviceSource for Home {
                 Some((fingerprint.to_owned(), format!("{:?}", desktop.role)))
             })
             .collect();
+        let moving = fleet.home_move.as_ref().map(move_percent);
+        let standby_info = live_standby(&self.computer, &fleet);
         let fleet_ui = self.fleet_ui.borrow();
         let pairing = fleet.pairing.clone().or_else(|| fleet_ui.pairing.clone());
         let discovered = if fleet.discovered.is_empty() {
@@ -1369,7 +1599,7 @@ impl DeviceSource for Home {
             fleet.configurations.clone()
         };
         let live_enrollment = pairing_enrollment(pairing.as_ref(), &fleet_ui);
-        let configuration = live_configuration(&fleet, &self.computer);
+        let configuration = live_configuration(&fleet, self);
         drop(fleet_ui);
         let settings = if remote {
             None
@@ -1392,16 +1622,17 @@ impl DeviceSource for Home {
                 .collect(),
             requests,
             devices,
-            standby: live_standby(&self.computer, &fleet),
+            mates: takeover_mates(&self.computer, &standby_info),
+            standby: standby_info,
             placement: Placement {
                 recommended: workload(recommended),
                 chosen: policy.chosen.map(|_| workload(policy.capacity.preset)),
             },
+            moving,
+            home_move: fleet.home_move,
+            refusals: self.device_refusals(),
             configuration,
             enrollment: live_enrollment.or_else(|| policy.enrollment.map(enrollment)),
-            moving: None,
-            refusals: self.device_refusals(),
-            mates: Vec::new(),
             update: None,
             connections,
             tailscale,
@@ -1450,6 +1681,43 @@ impl DeviceSource for Home {
                 Ok(())
             }),
             "apply enrollment",
+        );
+    }
+
+    fn retry_move(&self) {
+        orbist_trace::skip!("Forwards retry move to the local service, which records it");
+        let Some(moving) = self.fleet().home_move else {
+            return;
+        };
+        report(
+            self.send(&LocalRequest::RetryHomeMove { id: moving.id }),
+            "retry the home move",
+        );
+    }
+
+    fn cancel_home_move(&self, id: &str) {
+        orbist_trace::skip!("Forwards cancel move to the local service, which records it");
+        report(
+            self.send(&LocalRequest::CancelHomeMove { id: id.to_owned() }),
+            "cancel the home move",
+        );
+    }
+
+    fn take_over(&self, confirmed: bool) {
+        orbist_trace::skip!("Forwards manual takeover to the local service, which records it");
+        report(
+            self.send(&LocalRequest::ManualTakeover { confirmed }),
+            "take over as home",
+        );
+    }
+
+    fn planned_takeover(&self, target: &str) {
+        orbist_trace::skip!("Forwards planned takeover to the local service, which records it");
+        report(
+            self.send(&LocalRequest::PlannedTakeover {
+                target: target.to_owned(),
+            }),
+            "hand off to standby",
         );
     }
 
@@ -1641,8 +1909,6 @@ impl DeviceSource for Home {
         }
     }
 
-    fn retry_move(&self) {}
-
     fn device_action(&self, name: &str, action: DeviceAction) {
         orbist_trace::skip!("Forwards a device action to the local service, which records it");
         let fleet = self.fleet();
@@ -1652,6 +1918,21 @@ impl DeviceSource for Home {
             .find(|device| device.name == name || device.node.0 == name);
         let node = matched.map_or_else(|| name.to_owned(), |device| device.node.0.clone());
         match action {
+            DeviceAction::PhoneAuthority(enabled) => {
+                if let Some((_, phone)) = self
+                    .paired_phones()
+                    .into_iter()
+                    .find(|(label, _)| label == name)
+                {
+                    report(
+                        self.send(&LocalRequest::SetPhoneApprover {
+                            pin: phone.pin,
+                            enabled,
+                        }),
+                        "change phone device permissions",
+                    );
+                }
+            }
             DeviceAction::Remove => {
                 let phone = self
                     .paired_phones()
@@ -1699,15 +1980,35 @@ impl DeviceSource for Home {
                     "change the device address",
                 );
             }
+            DeviceAction::MoveHome => {
+                report(
+                    self.send(&LocalRequest::StartHomeMove { target: node }),
+                    "move home to the device",
+                );
+            }
+            DeviceAction::AppointStandby => {
+                report(
+                    self.send(&LocalRequest::AppointStandby { node }),
+                    "appoint the standby",
+                );
+            }
+            DeviceAction::AppointWitness => {
+                report(
+                    self.send(&LocalRequest::AppointWitness { node }),
+                    "appoint the witness",
+                );
+            }
         }
     }
 
     fn end_connection(&self, address: &str) {
         orbist_trace::skip!("Forwards connection revocation to the local service");
         report(
-            self.send(&LocalRequest::ForgetDesktop {
-                fingerprint: address.to_owned(),
-            }),
+            self.link
+                .request(LocalRequest::ForgetDesktop {
+                    fingerprint: address.to_owned(),
+                })
+                .map(drop),
             "end the connection",
         );
     }
@@ -2428,7 +2729,7 @@ impl UsageSource for Home {
         let tasks = self.tasks(&targets);
         let task = |charge: &str| tasks.iter().find(|(id, ..)| id == charge);
         let chosen_entry = work.checked_sub(1).and_then(|index| targets.get(index));
-        let chosen = chosen_entry.map(|(name, _)| name);
+
         let since = today().saturating_sub(u64::from(days.max(1)) - 1);
         let savings = self.system1_savings(
             since,
@@ -2439,7 +2740,10 @@ impl UsageSource for Home {
             .into_iter()
             .filter(|spend| spend.at.is_none_or(|at| at / DAY >= since))
             .filter(|spend| {
-                chosen.is_none_or(|name| task(&spend.charge).is_some_and(|task| task.1 == *name))
+                work == 0
+                    || chosen_entry.is_some_and(|(_, target)| {
+                        task(&spend.charge).is_some_and(|task| task.3 == *target)
+                    })
             })
             .collect();
         let used = Used::of(&spends);
@@ -2460,7 +2764,7 @@ impl UsageSource for Home {
         let charged = by(&|spend| spend.charge.clone()).len();
         let records = self.link.records();
         UsageBoard {
-            context_days: chosen.map_or_else(|| self.context_days(since), |_| Vec::new()),
+            context_days: chosen_entry.map_or_else(|| self.context_days(since), |_| Vec::new()),
             savings,
             days,
             total: used.amount(),

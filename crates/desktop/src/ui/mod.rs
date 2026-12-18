@@ -4,17 +4,20 @@ mod card_parts;
 mod cards;
 mod chrome;
 mod common;
+mod device_scope;
 mod dictation;
 mod draw;
 mod figures;
 mod first_run;
 mod forms;
+mod general_page;
 mod provider;
 mod search_panel;
 mod settings_figures;
 mod settings_page;
 mod stage;
 mod stages;
+pub(crate) mod top_bar;
 mod updates;
 mod views;
 mod voice;
@@ -225,12 +228,14 @@ pub struct Shell {
     joining: Joining,
     query: Entity<InputState>,
     root_focus: FocusHandle,
+    toolbar: top_bar::Toolbar,
     selected_result: usize,
     results_scroll: ScrollHandle,
     deck: Deck,
     reply: Entity<InputState>,
     keymap: Keymap,
     recall: Option<(usize, String)>,
+    scope: device_scope::Scope,
     pages: PageState,
     configuration: crate::configuration::State,
     desktop_request: std::cell::Cell<Option<orbist_protocol::DesktopRequest>>,
@@ -308,10 +313,11 @@ impl Shell {
     ) -> Self {
         orbist_trace::skip!("Shell construction initializes view state before user actions");
         crate::locale::choose(&workspace.sources().appearance().language);
-        let composer = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder(tr!("give your first mate a task, or press Alt+M to talk"))
-        });
+        let composer = hinted(
+            tr!("give your first mate a task, or press Alt+M to talk"),
+            window,
+            cx,
+        );
         let steering = hinted(tr!("Message to crewmate"), window, cx);
         let query = hinted(tr!("Search commands, cards and settings"), window, cx);
         let reply = hinted(tr!("Reply to your first mate…"), window, cx);
@@ -327,28 +333,7 @@ impl Shell {
                 }
             }),
             cx.observe_window_appearance(window, Shell::apply_theme),
-            cx.subscribe_in(
-                &reply,
-                window,
-                |shell, state, event, window, cx| match event {
-                    InputEvent::Change => {
-                        if let Some(card) = shell.current_card() {
-                            let draft = state.read(cx).value().to_string();
-                            shell.deck.set_draft(&card.id, draft);
-                        }
-                    }
-                    InputEvent::PressEnter { .. } => {
-                        if let Some(card) = shell.current_card()
-                            && shell.deck.reply(&card)
-                        {
-                            shell.record(&card);
-                            shell.root_focus.focus(window, cx);
-                        }
-                        cx.notify();
-                    }
-                    InputEvent::Focus | InputEvent::Blur => {}
-                },
-            ),
+            cx.subscribe_in(&reply, window, Self::reply_event),
             cx.subscribe_in(&composer, window, Self::composer_event),
             cx.subscribe_in(&query, window, Self::query_event),
         ]);
@@ -373,11 +358,13 @@ impl Shell {
             joining: Joining::new(window, cx),
             query,
             root_focus: cx.focus_handle(),
+            toolbar: top_bar::Toolbar::new(cx),
             selected_result: 0,
             results_scroll: ScrollHandle::new(),
             deck: Deck::default(),
             reply,
             recall: None,
+            scope: device_scope::Scope::default(),
             pages: PageState::default(),
             configuration: crate::configuration::State::default(),
             desktop_request: std::cell::Cell::default(),
@@ -404,6 +391,34 @@ impl Shell {
         };
         shell.apply_appearance(window, cx);
         shell
+    }
+
+    fn reply_event(
+        &mut self,
+        state: &Entity<InputState>,
+        event: &InputEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        orbist_trace::skip!("Card replies trace when the deck records them");
+        match event {
+            InputEvent::Change => {
+                if let Some(card) = self.current_card() {
+                    let draft = state.read(cx).value().to_string();
+                    self.deck.set_draft(&card.id, draft);
+                }
+            }
+            InputEvent::PressEnter { .. } => {
+                if let Some(card) = self.current_card()
+                    && self.deck.reply(&card)
+                {
+                    self.record(&card);
+                    self.root_focus.focus(window, cx);
+                }
+                cx.notify();
+            }
+            InputEvent::Focus | InputEvent::Blur => {}
+        }
     }
 
     fn apply_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -434,6 +449,9 @@ impl Shell {
             cx,
         );
         self.apply_card_size();
+        cx.set_reduce_motion(
+            self.toolbar.system_reduced || self.sources().appearance().reduced_motion,
+        );
     }
 
     fn apply_card_size(&mut self) {
@@ -479,6 +497,9 @@ impl Shell {
                 self.pages.tab = SettingsTab::General;
             }
             Overlay::TaskDetail(_) => {}
+            Overlay::Connect => {
+                self.joining.error = None;
+            }
         }
         orbist_trace::event!(
             "desktop.overlay_opened",
@@ -544,6 +565,9 @@ impl Shell {
     }
 
     pub fn sync_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        orbist_trace::skip!(
+            "Restores keyboard focus after navigation without changing the session"
+        );
         if self.session.in_first_run() {
             if !self.joining.link.focus_handle(cx).is_focused(window) {
                 self.root_focus.focus(window, cx);
@@ -552,6 +576,7 @@ impl Shell {
             match (self.session.focus(), self.session.overlay()) {
                 (Focus::Composer, _) => self.composer.focus_handle(cx).focus(window, cx),
                 (_, Some(Overlay::Search)) => self.query.focus_handle(cx).focus(window, cx),
+                (_, Some(Overlay::Connect)) => self.joining.link.focus_handle(cx).focus(window, cx),
                 _ => self.root_focus.focus(window, cx),
             }
         }
@@ -664,16 +689,18 @@ impl Shell {
                 cx.activate(true);
             }
             TrayAction::PauseAll => self.run_setting(&Intent::PauseAll, window, cx),
+            TrayAction::ResumeAll => self.run_setting(&Intent::ResumeAll, window, cx),
             TrayAction::Quit => cx.quit(),
         }
     }
 
     pub fn watch_tray(
         &self,
-        next: impl Fn() -> Option<TrayAction> + 'static,
+        mut next: impl FnMut() -> Option<TrayAction> + 'static,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        orbist_trace::skip!("Tray actions are recorded when dispatched");
         cx.spawn_in(window, async move |shell, cx| {
             loop {
                 cx.background_executor()
@@ -708,6 +735,9 @@ impl Shell {
     }
 
     pub fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.session.overlay() == Some(&Overlay::Settings) {
+            self.refresh_device(cx);
+        }
         if self.provider.pump() {
             cx.notify();
         }
@@ -728,6 +758,11 @@ impl Shell {
             orbist_trace::event!("desktop.first_run_home_reached");
             self.session.finish_first_run();
             self.workspace.finish_first_run();
+            self.sync_focus(window, cx);
+        }
+        if self.session.overlay() == Some(&Overlay::Connect) && self.workspace.connected() {
+            self.session.dismiss();
+            self.session.repair_focus(self.workspace.as_ref());
             self.sync_focus(window, cx);
         }
         let Some(failure) = self.workspace.failure() else {
@@ -762,6 +797,15 @@ impl Shell {
         cx.notify();
     }
 
+    pub fn reconnect_service(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        orbist_trace::event!("desktop.reconnect_requested");
+        self.workspace.retry_service();
+        if self.workspace.desktop_key().is_some() {
+            self.open_overlay(Overlay::Connect, window, cx);
+        }
+        cx.notify();
+    }
+
     pub fn resend(&mut self, cx: &mut Context<Self>) {
         if let Some(unsent) = self.workspace.unsent() {
             self.workspace.resend(&unsent.key);
@@ -790,12 +834,7 @@ impl Shell {
     #[must_use]
     pub fn notify_enabled(&self) -> bool {
         orbist_trace::skip!("Read-only check of the user's notification preference");
-        self.workspace
-            .general_settings()
-            .iter()
-            .flat_map(|section| &section.rows)
-            .find(|row| row.label == "Notify me when my first mate needs me")
-            .is_none_or(|row| matches!(row.control, crate::settings::Control::Switch(true)))
+        self.sources().general().notify.on
     }
 
     #[must_use]
@@ -1096,6 +1135,9 @@ impl Shell {
                 return;
             }
             self.account_choice(SignInChoice::Skip, window, cx);
+            return;
+        } else if self.session.overlay() == Some(&Overlay::Connect) {
+            self.connect_home(window, cx);
             return;
         } else if self.session.overlay() == Some(&Overlay::Settings) {
             if let Some(action) = boards::cloud::main_action(self) {
@@ -1415,8 +1457,10 @@ impl Shell {
     }
 
     fn follow_panel(&mut self, name: &str, cx: &mut Context<Self>) {
+        orbist_trace::skip!("Panel transitions are traced by toggle_panel");
         let panel = match name {
             "Activity" => Panel::Activity,
+            "Batches" => Panel::Batches,
             "Tasks" => Panel::Tasks,
             _ => return,
         };
@@ -1731,6 +1775,7 @@ impl Shell {
             self.open_overlay(Overlay::Settings, window, cx);
         }
         self.pages.open(tab, self.workspace.sources());
+        self.refresh_device(cx);
         self.check_configuration(&Intent::Open(tab), cx);
         self.fill_forms(window, cx);
         cx.notify();
@@ -1817,6 +1862,13 @@ impl Shell {
                 cx.notify();
                 true
             }
+            Intent::General(choice) => {
+                if let Err(error) = self.workspace.sources().set_general(*choice) {
+                    self.set_notice(Some(error), cx);
+                }
+                cx.notify();
+                true
+            }
             Intent::PromptPurge => {
                 let preview = self.workspace.preview_retain("attempts", u64::MAX).ok();
                 self.pages.destructive = Some(crate::pages::DestructivePrompt::Purge { preview });
@@ -1847,6 +1899,11 @@ impl Shell {
                 if self.pages.destructive
                     == Some(crate::pages::DestructivePrompt::Removal(*uninstall))
                 {
+                    if !self.sources().installed_desktop() {
+                        self.pages.destructive = None;
+                        cx.notify();
+                        return true;
+                    }
                     match settings_page::remove_after_exit(*uninstall) {
                         Ok(()) => cx.quit(),
                         Err(error) => self.set_notice(Some(error.to_string()), cx),
@@ -2063,6 +2120,38 @@ impl Shell {
         true
     }
 
+    fn project_form(
+        &mut self,
+        intent: &Intent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        orbist_trace::skip!("Project defaults and registration contain private folder paths");
+        if let Intent::SaveProjectDefaults(reset) = intent {
+            let key = self.forms.task_key.read(cx).value().trim().to_owned();
+            let path = self.forms.destination.read(cx).value().trim().to_owned();
+            self.pages.settings_error = if *reset {
+                self.sources().set_projects_home("~").err()
+            } else if key.is_empty()
+                || key.len() > 16
+                || !key.bytes().all(|b| b.is_ascii_alphanumeric())
+            {
+                Some(tr!("Use 1 to 16 letters or digits").into())
+            } else {
+                self.sources()
+                    .set_projects_home(&path)
+                    .map(|()| self.sources().set_task_key(&key))
+                    .err()
+            };
+            if self.pages.settings_error.is_none() {
+                self.fill_forms(window, cx);
+            }
+            cx.notify();
+            return true;
+        }
+        *intent == Intent::AddProject && !self.submit_project(window, cx)
+    }
+
     pub(crate) fn run_setting(
         &mut self,
         intent: &Intent,
@@ -2091,6 +2180,9 @@ impl Shell {
         }
         if let Intent::Update(action) = intent {
             self.update_action(*action, cx);
+            if matches!(action, crate::updates::Action::Later) {
+                self.root_focus.focus(window, cx);
+            }
             return;
         }
         if self.handle_data_intent(intent, window, cx) {
@@ -2098,7 +2190,7 @@ impl Shell {
         }
         let prepared = self.prepare_cloud_intent(intent, window, cx);
         let intent = prepared.as_ref().unwrap_or(intent);
-        if *intent == Intent::AddProject && !self.submit_project(window, cx) {
+        if self.project_form(intent, window, cx) {
             return;
         }
         self.handle_context_intent(intent, window, cx);
@@ -2122,8 +2214,13 @@ impl Shell {
         let intent = reworded.as_ref().unwrap_or(intent);
         match pages::apply(intent, self.workspace.sources(), &mut self.pages) {
             Effect::Size(scale) => self.set_scale(scale, window, cx),
-            Effect::ReduceMotion(reduced) => cx.set_reduce_motion(reduced),
+            Effect::ReduceMotion(reduced) => {
+                cx.set_reduce_motion(self.toolbar.system_reduced || reduced);
+            }
             Effect::None => {}
+        }
+        if matches!(intent, Intent::Open(_)) {
+            self.refresh_device(cx);
         }
         if matches!(
             intent,
@@ -2150,6 +2247,16 @@ impl Shell {
             self.composer
                 .update(cx, |input, cx| input.set_value(text, window, cx));
         }
+        self.restyle(intent, window, cx);
+        if matches!(intent, Intent::Open(_) | Intent::SetRule(..)) {
+            self.fill_forms(window, cx);
+        }
+        self.refresh(window, cx);
+        cx.notify();
+    }
+
+    fn restyle(&mut self, intent: &Intent, window: &mut Window, cx: &mut Context<Self>) {
+        orbist_trace::skip!("Applies an appearance choice run_setting already traced");
         if matches!(
             intent,
             Intent::Theme(_) | Intent::NextFont(_) | Intent::NextStyle
@@ -2159,11 +2266,6 @@ impl Shell {
         if matches!(intent, Intent::CardSize(_)) {
             self.apply_card_size();
         }
-        if matches!(intent, Intent::Open(_) | Intent::SetRule(..)) {
-            self.fill_forms(window, cx);
-        }
-        self.refresh(window, cx);
-        cx.notify();
     }
 
     fn handle_context_intent(
@@ -2623,11 +2725,13 @@ impl Shell {
 }
 
 impl Render for Shell {
-    #[allow(clippy::too_many_lines)]
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         orbist_trace::skip!(
             "Per-frame UI render; interactive actions record their own transitions"
         );
+        if cx.reduce_motion() {
+            self.changes.clear();
+        }
         let body = if let Some(recovery) = self.workspace.store_recovery() {
             views::store_recovery(self, &recovery, cx)
         } else if self.session.in_first_run() {
@@ -2642,6 +2746,7 @@ impl Render for Shell {
             Some(Overlay::Cards) if matches!(self.session.stage(), Stage::Viewer(_)) => None,
             Some(Overlay::Cards) => Some(cards::stack(self, window.viewport_size(), cx)),
             Some(Overlay::TaskDetail(key)) => Some(cards::detail(self, &key.clone(), cx)),
+            Some(Overlay::Connect) => Some(first_run::connect_overlay(self, cx)),
             Some(Overlay::Settings) | None => None,
         };
         div()
@@ -2671,6 +2776,7 @@ impl Render for Shell {
             .on_action(cx.listener(|shell, _: &ConversationView, window, cx| {
                 shell.show_cards_as(CardView::Conversation, window, cx);
             }))
+            .capture_key_down(cx.listener(Shell::toolbar_key))
             .on_key_down(cx.listener(Shell::key_down))
             .on_modifiers_changed(cx.listener(Shell::modifiers_changed))
             .child(body)
@@ -2680,5 +2786,6 @@ impl Render for Shell {
                 _ => None,
             })
             .children(views::notices(self, cx))
+            .children(self.toolbar_popup(cx))
     }
 }

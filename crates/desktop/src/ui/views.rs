@@ -329,9 +329,15 @@ fn crew_pod_dot(state: CrewState) -> AnyElement {
 }
 
 pub fn panel(shell: &Shell, panel: Panel, cx: &mut Context<Shell>) -> gpui::Stateful<gpui::Div> {
-    orbist_trace::skip!("Renders task/activity rail panel from workspace projection");
-    let members = crew(shell);
+    orbist_trace::skip!("Render the seven-day completion group");
+    let mut members = crew(shell);
+    if matches!(panel, Panel::Tasks) {
+        members.retain(|member| {
+            member.state != CrewState::Landed || shell.workspace.recent_completion(&member.key)
+        });
+    }
     let (label, title, glyph) = match panel {
+        Panel::Batches => (tr!("Batches panel"), tr!("Batches"), "batch"),
         Panel::Activity => (tr!("Activity panel"), tr!("Activity"), "activity"),
         Panel::Tasks => (tr!("Tasks panel"), tr!("Tasks"), "list"),
     };
@@ -351,6 +357,11 @@ pub fn panel(shell: &Shell, panel: Panel, cx: &mut Context<Shell>) -> gpui::Stat
                 .flex_1()
                 .child(heading(title)),
         );
+    let mut batches = Vec::new();
+    if panel == Panel::Batches {
+        batches = shell.sources().batches();
+        header = header.child(mono(batches.len().to_string(), 11.0));
+    }
     if panel == Panel::Tasks {
         let tooltip = tr!(
             "Search tasks, {a0}",
@@ -398,6 +409,9 @@ pub fn panel(shell: &Shell, panel: Panel, cx: &mut Context<Shell>) -> gpui::Stat
         .gap(px(12.0))
         .child(header);
     match panel {
+        Panel::Batches => {
+            card = batches_panel(card, &batches, cx);
+        }
         Panel::Tasks => {
             for (name, shown, states) in TASK_GROUPS {
                 card = card.child(group(name, shown, states, &members, cx));
@@ -408,6 +422,76 @@ pub fn panel(shell: &Shell, panel: Panel, cx: &mut Context<Shell>) -> gpui::Stat
         }
     }
     card
+}
+
+fn batches_panel(
+    mut card: gpui::Stateful<gpui::Div>,
+    batches: &[crate::sources::BatchMember],
+    cx: &mut Context<Shell>,
+) -> gpui::Stateful<gpui::Div> {
+    orbist_trace::skip!("Read-only rendering of delivery batches");
+    if batches.is_empty() {
+        card = card.child(heading(tr!("Nothing to show right now")));
+    }
+    card.children(
+        batches
+            .iter()
+            .enumerate()
+            .map(|(index, member)| batch_row(index, member, cx)),
+    )
+}
+
+fn batch_row(
+    index: usize,
+    member: &crate::sources::BatchMember,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
+    use orbist_engine::execution::forge::live::Step;
+    orbist_trace::skip!("Project delivery steps into a labelled four-segment strip");
+    let project = member.project;
+    let (done, state) = match member.step {
+        Step::Open => (0, tr!("Open PR")),
+        Step::Check => (1, tr!("Check")),
+        Step::Review => (2, tr!("Review")),
+        Step::Merge => (3, tr!("Merge")),
+        Step::Deploy | Step::Complete => (4, tr!("Merged")),
+        Step::Cancelled => (0, tr!("Cancelled")),
+    };
+    let status = if member.held {
+        tr!("Held · {state}", state = state)
+    } else if member.paused && done < 4 && member.step != Step::Cancelled {
+        tr!("Paused · {state}", state = state)
+    } else {
+        state.to_owned()
+    };
+    let title = tr!(
+        "{project} · {task}",
+        project = member.name,
+        task = member.task
+    );
+    let strip = div().flex().gap(px(3.0)).children((0..4).map(|step| {
+        div().flex_1().h(px(4.0)).rounded_full().bg(if step < done {
+            theme::accent()
+        } else {
+            theme::hairline_strong()
+        })
+    }));
+    button(
+        ("batch-member", index),
+        tr!("{title} · {status}", title = title, status = status),
+    )
+    .flex_col()
+    .flex_none()
+    .items_start()
+    .gap(px(5.0))
+    .p(px(6.0))
+    .child(mono(title, 12.0).w_full().truncate())
+    .child(strip.w_full())
+    .child(mono(status, 11.0).text_color(theme::muted()))
+    .on_click(cx.listener(move |shell, _, window, cx| {
+        shell.show_settings(crate::pages::SettingsTab::ProjectPage(project), window, cx);
+    }))
+    .into_any_element()
 }
 
 fn activity_panel(shell: &Shell, mut card: gpui::Stateful<gpui::Div>) -> gpui::Stateful<gpui::Div> {
@@ -510,6 +594,15 @@ fn unsent_actions(keyed: bool, cx: &mut Context<Shell>) -> Vec<AnyElement> {
     ]
 }
 
+fn reconnect_actions(cx: &mut Context<Shell>) -> Vec<AnyElement> {
+    orbist_trace::skip!("Builds the button whose click is traced by reconnect_service");
+    vec![
+        action("reconnect-service", tr!("Reconnect"))
+            .on_click(cx.listener(|shell, _, window, cx| shell.reconnect_service(window, cx)))
+            .into_any_element(),
+    ]
+}
+
 fn service_actions(asking: bool, cx: &mut Context<Shell>) -> Vec<AnyElement> {
     let action = |id, label| action(id, label);
     let cap = || keycap(keycap_for(RETRY_KEY));
@@ -534,6 +627,7 @@ fn service_actions(asking: bool, cx: &mut Context<Shell>) -> Vec<AnyElement> {
 }
 
 pub fn notices(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
+    orbist_trace::skip!("Renders existing notices and service status on each frame");
     let mut lines: Vec<(String, gpui::Hsla)> = shell
         .inbox
         .urgent
@@ -548,15 +642,18 @@ pub fn notices(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
     }
     lines.extend(shell.notice.clone().map(|text| (text, theme::ember())));
     let service = shell.workspace.service();
-    let actions = service
-        .as_ref()
-        .filter(|service| service.retry)
-        .map_or_default(|service| {
+    let actions = service.as_ref().map_or_default(|service| {
+        if service.retry {
             service_actions(
                 shell.pages.confirming_retry && !service.pauses.is_empty(),
                 cx,
             )
-        });
+        } else if service.reconnect {
+            reconnect_actions(cx)
+        } else {
+            Vec::new()
+        }
+    });
     lines.extend(service.map(|service| {
         let asking = shell.pages.confirming_retry && !service.pauses.is_empty();
         let text = if asking {

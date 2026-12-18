@@ -4,7 +4,7 @@ use gpui::{
     AnyElement, Context, Div, Hsla, IntoElement, ParentElement, Pixels, Point, Role, SharedString,
     Stateful, Styled, Window, canvas, div, prelude::FluentBuilder, px,
 };
-use orbist_protocol::fleet::{Action, View};
+use orbist_protocol::fleet::{Action, DeviceControlView, DeviceView, View};
 use qrcodegen::{QrCode, QrCodeEcc};
 
 use super::super::common::{control, dot, icon, keycap, mono, size_of};
@@ -16,8 +16,10 @@ use super::super::{
 use super::{Head, act, card, divided, floating, item, outline, row, section, segmented, titled};
 use crate::flows::{Pairing, Profile};
 use crate::keys::keycap_for;
-use crate::pages::{Intent, PageState};
-use crate::sources::{Device, DeviceAction, DeviceBoard, Mate, PhoneInvite, TailscaleState};
+use crate::pages::{Intent, PageState, TakeoverPrompt};
+use crate::sources::{
+    Device, DeviceAction, DeviceBoard, HeavyGate, Mate, PhoneInvite, TailscaleState,
+};
 use crate::theme;
 
 const SPOTS: [(f32, f32); 4] = [(170.0, 60.0), (170.0, 180.0), (590.0, 60.0), (590.0, 180.0)];
@@ -41,7 +43,114 @@ fn banner(glyph: &str, spoken: String, text: String, aside: AnyElement) -> AnyEl
         .into_any_element()
 }
 
+fn move_progress(mv: &orbist_protocol::fleet::HomeMoveView, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Read-only rendering of stored move steps and receiver status");
+    let aside = if mv.status == "cancelled" {
+        outline(
+            tr!("Move to {to}: Retry the move", to = mv.target),
+            tr!("Retry the move"),
+            Intent::RetryMove,
+            cx,
+        )
+        .into_any_element()
+    } else if mv.status == "active" {
+        outline(
+            tr!("Cancel move"),
+            tr!("Cancel move"),
+            Intent::CancelHomeMove(mv.id.clone()),
+            cx,
+        )
+        .into_any_element()
+    } else {
+        div().into_any_element()
+    };
+    let glyph = match mv.status.as_str() {
+        "completed" => "check",
+        "cancelled" => "alert",
+        _ => "refresh",
+    };
+    let header = format!("{} — {}", mv.text, mv.stage);
+    let mut details = div().flex().flex_col().gap(px(4.0)).child(
+        row(header.clone())
+            .min_h(px(36.0))
+            .child(icon(glyph, 15.0, theme::ember()))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(150.0))
+                    .text_size(size_of(13.0))
+                    .child(header),
+            )
+            .child(aside),
+    );
+    if !mv.steps.is_empty() {
+        for (index, step) in mv.steps.iter().enumerate() {
+            let marker = if step.done {
+                "check"
+            } else if index == usize::from(mv.step) && mv.status == "active" {
+                "refresh"
+            } else {
+                "circle"
+            };
+            let color = if step.done {
+                theme::accent()
+            } else if index == usize::from(mv.step) && mv.status == "active" {
+                theme::ember()
+            } else {
+                theme::quiet()
+            };
+            let label = format!("{}. {}", index + 1, step.name);
+            details = details.child(
+                row(label.clone())
+                    .min_h(px(24.0))
+                    .child(icon(marker, 12.0, color))
+                    .child(div().text_size(size_of(12.5)).child(label)),
+            );
+        }
+    }
+    if let Some(phase) = &mv.receiver {
+        let line = tr!("Receiver: {phase}", phase = phase);
+        details = details.child(
+            row(line.clone())
+                .min_h(px(24.0))
+                .child(mono(line, 12.0).text_color(theme::quiet())),
+        );
+    }
+    card().child(details).into_any_element()
+}
+
+fn rollout_banner(device: &DeviceView) -> Option<AnyElement> {
+    orbist_trace::skip!("Displays the coordinator's outstanding update order for this device");
+    let (version, failed) = match device.control.as_ref()? {
+        DeviceControlView::UpdateWaiting { version }
+        | DeviceControlView::UpdateSent { version } => (version, false),
+        DeviceControlView::UpdateFailed { version, .. } => (version, true),
+        _ => return None,
+    };
+    let version = orbist_engine::execution::release_version(version)?;
+    let text = if failed {
+        tr!(
+            "Version mismatch on {computer}. Update to {version} manually to resume work.",
+            computer = device.name,
+            version = version
+        )
+    } else {
+        tr!(
+            "Waiting for workers · {computer} needs to confirm {version}",
+            computer = device.name,
+            version = version
+        )
+    };
+    Some(banner(
+        "alert",
+        text.clone(),
+        text,
+        div().into_any_element(),
+    ))
+}
+
 fn banners(board: &DeviceBoard, cx: &mut Context<Shell>) -> Vec<AnyElement> {
+    orbist_trace::skip!("Read-only rendering of move progress and standby status");
     let update = board.update.as_ref().map(|(computer, version)| {
         let go = act(
             tr!("Update {computer}", computer = computer),
@@ -56,32 +165,45 @@ fn banners(board: &DeviceBoard, cx: &mut Context<Shell>) -> Vec<AnyElement> {
         let text = tr!("An update waits on {computer}", computer = computer);
         banner("download", format!("{text}: {version}"), text, go)
     });
-    let moving = board.moving.as_ref().map(|(to, progress)| {
-        if *progress >= 100 {
-            let spoken = tr!("Move to {to}: arrived", to = to);
-            banner("check", spoken.clone(), spoken, div().into_any_element())
-        } else {
-            let spoken = tr!(
-                "Move to {to}: sending files, {progress}%, stalled",
-                to = to,
-                progress = progress
-            );
-            let retry = outline(
-                tr!("Move to {to}: Retry the move", to = to),
-                tr!("Retry the move"),
-                Intent::RetryMove,
-                cx,
-            )
-            .into_any_element();
-            banner("alert", spoken.clone(), spoken, retry)
-        }
-    });
+    let moving = if let Some(mv) = &board.home_move {
+        Some(move_progress(mv, cx))
+    } else {
+        board.moving.as_ref().map(|(to, progress)| {
+            if *progress >= 100 {
+                let spoken = tr!("Move to {to}: arrived", to = to);
+                banner("check", spoken.clone(), spoken, div().into_any_element())
+            } else {
+                let spoken = tr!(
+                    "Move to {to}: sending files, {progress}%, stalled",
+                    to = to,
+                    progress = progress
+                );
+                let retry = outline(
+                    tr!("Move to {to}: Retry the move", to = to),
+                    tr!("Retry the move"),
+                    Intent::RetryMove,
+                    cx,
+                )
+                .into_any_element();
+                banner("alert", spoken.clone(), spoken, retry)
+            }
+        })
+    };
     update.into_iter().chain(moving).collect()
 }
 
 fn mates(shell: &Shell, mates: &[Mate], cx: &mut Context<Shell>) -> AnyElement {
     orbist_trace::skip!("First mate controls reflect the available accounts");
     divided(mates.iter().map(|mate| {
+        let intent = if mate.action == tr!("Take over") {
+            if mate.here {
+                Intent::PromptTakeover
+            } else {
+                Intent::PlannedTakeover(mate.computer.clone())
+            }
+        } else {
+            shell.ask_setting(format!("{} {}", mate.action, mate.name))
+        };
         row(format!("{}: {}", mate.name, mate.computer))
             .child(icon(
                 "brand",
@@ -99,7 +221,7 @@ fn mates(shell: &Shell, mates: &[Mate], cx: &mut Context<Shell>) -> AnyElement {
             .child(outline(
                 format!("{}: {}", mate.name, mate.action),
                 mate.action.clone(),
-                shell.ask_setting(format!("{} {}", mate.action, mate.name)),
+                intent,
                 cx,
             ))
             .into_any_element()
@@ -293,10 +415,45 @@ fn device_menu(device: &Device, fleet: &View, cx: &mut Context<Shell>) -> AnyEle
             ),
             ("pencil", tr!("Rename"), edit(tr!("Rename"))),
             ("globe", tr!("Change address"), edit(tr!("Change address"))),
+            (
+                "arrow-right",
+                tr!("Move home here"),
+                act_on(DeviceAction::MoveHome),
+            ),
+            (
+                "shield",
+                tr!("Appoint standby"),
+                act_on(DeviceAction::AppointStandby),
+            ),
+            (
+                "eye",
+                tr!("Appoint witness"),
+                act_on(DeviceAction::AppointWitness),
+            ),
+            (
+                "shield",
+                tr!("Allow device approval and revocation"),
+                act_on(DeviceAction::PhoneAuthority(true)),
+            ),
+            (
+                "shield",
+                tr!("Disable device approval and revocation"),
+                act_on(DeviceAction::PhoneAuthority(false)),
+            ),
             remove,
         ]
         .into_iter()
-        .filter(|(_, entry, _)| !phone || *entry == tr!("Remove"))
+        .filter(|(_, _, intent)| match intent {
+            Intent::Device(_, DeviceAction::PhoneAuthority(_)) => phone,
+            Intent::Device(_, DeviceAction::Remove) => true,
+            Intent::Device(
+                _,
+                DeviceAction::MoveHome
+                | DeviceAction::AppointStandby
+                | DeviceAction::AppointWitness,
+            ) => !phone && device.role != tr!("Home"),
+            _ => !phone,
+        })
         .map(|(glyph, entry, intent)| {
             let controlled = entry == tr!("Update app") || entry == tr!("Restart Orbist");
             let restart_only = entry == tr!("Restart Orbist")
@@ -851,19 +1008,96 @@ fn fact(name: &str, value: &str) -> AnyElement {
         .into_any_element()
 }
 
-fn standby(board: &DeviceBoard) -> AnyElement {
+fn standby(board: &DeviceBoard, state: &PageState, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Read-only rendering of move progress and standby status");
     let standby = &board.standby;
     let mut rows = vec![
         fact(tr!("Active"), &standby.active),
         fact(tr!("Last checkpoint"), &standby.checkpoint),
     ];
     for (name, value) in [
+        (tr!("Following successor"), &standby.successor),
         (tr!("Standby gap"), &standby.gap),
         (tr!("Witness"), &standby.witness),
         (tr!("Election"), &standby.election),
         (tr!("Remedy"), &standby.remedy),
     ] {
         rows.extend(value.as_ref().map(|value| fact(name, value)));
+    }
+    if state.takeover == TakeoverPrompt::Confirm {
+        rows.push(
+            row(tr!("Confirm takeover of the active home on this standby?"))
+                .min_h(px(36.0))
+                .child(
+                    div()
+                        .flex_1()
+                        .text_size(size_of(13.0))
+                        .child(tr!("Confirm takeover of the active home on this standby?")),
+                )
+                .child(outline(
+                    tr!("Cancel"),
+                    tr!("Cancel"),
+                    Intent::CancelTakeover,
+                    cx,
+                ))
+                .child(
+                    outline(
+                        tr!("Confirm take over"),
+                        tr!("Confirm take over"),
+                        Intent::ConfirmTakeover,
+                        cx,
+                    )
+                    .text_color(theme::lava()),
+                )
+                .into_any_element(),
+        );
+    } else if standby.handoff.is_some() || standby.can_take_over {
+        let button = if let Some(target) = &standby.handoff {
+            if board
+                .home_move
+                .as_ref()
+                .is_none_or(|moving| moving.status != "active")
+            {
+                let label = tr!("Move home to {target}", target = target);
+                rows.push(
+                    div()
+                        .flex()
+                        .items_center()
+                        .min_h(px(36.0))
+                        .child(div().flex_1())
+                        .child(outline(
+                            label.clone(),
+                            label,
+                            Intent::Device(target.clone(), DeviceAction::MoveHome),
+                            cx,
+                        ))
+                        .into_any_element(),
+                );
+            }
+            let spoken = tr!("Hand off to {target}", target = target);
+            outline(
+                spoken.clone(),
+                spoken,
+                Intent::PlannedTakeover(target.clone()),
+                cx,
+            )
+        } else {
+            outline(
+                tr!("Take over"),
+                tr!("Take over"),
+                Intent::PromptTakeover,
+                cx,
+            )
+        };
+        rows.push(
+            div()
+                .flex()
+                .items_center()
+                .min_h(px(36.0))
+                .child(div().flex_1())
+                .child(button)
+                .into_any_element(),
+        );
     }
     divided(rows).into_any_element()
 }
@@ -1001,6 +1235,71 @@ fn in_effect(board: &DeviceBoard) -> AnyElement {
     .into_any_element()
 }
 
+fn heavy(
+    gate: &HeavyGate,
+    input: &gpui::Entity<gpui_component::input::InputState>,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
+    orbist_trace::skip!("Render only; the service records heavy requests");
+    let state = match &gate.busy {
+        Some(reason) => tr!("Busy: {reason} ({load})", reason = reason, load = gate.load),
+        None => tr!("Idle: {load}", load = gate.load),
+    };
+    let mut rows = vec![fact(tr!("Heavy gate"), &state)];
+    if let Some((command, seconds)) = &gate.running {
+        rows.push(fact(
+            tr!("Running"),
+            &tr!(
+                "{command} · {seconds}s",
+                command = command,
+                seconds = seconds
+            ),
+        ));
+    }
+    if let Some(last) = &gate.last {
+        rows.push(fact(tr!("Last heavy job"), last));
+    }
+    if let Some(notice) = &gate.notice {
+        rows.push(fact(tr!("Heavy job"), notice));
+    }
+    rows.push(
+        row(tr!("Run or stop a heavy job").to_owned())
+            .child(super::field(tr!("Heavy command"), input).flex_1())
+            .child(outline(
+                tr!("Run heavy job"),
+                tr!("Run heavy job"),
+                Intent::RunHeavy(input.clone()),
+                cx,
+            ))
+            .when(gate.running.is_some(), |line| {
+                line.child(outline(
+                    tr!("Stop heavy job"),
+                    tr!("Stop heavy job"),
+                    Intent::HeavyStop,
+                    cx,
+                ))
+            })
+            .into_any_element(),
+    );
+    divided(rows).into_any_element()
+}
+
+fn heavy_section(
+    shell: &Shell,
+    window: &mut Window,
+    cx: &mut Context<Shell>,
+) -> Option<AnyElement> {
+    orbist_trace::skip!("Render only; the service records heavy requests");
+    let gate = shell.sources().heavy_gate()?;
+    let input = window.use_keyed_state(SharedString::from("heavy-command"), cx, |window, cx| {
+        gpui_component::input::InputState::new(window, cx).placeholder(tr!("Heavy command"))
+    });
+    Some(section(
+        &tr!("Heavy jobs on {computer}", computer = gate.computer),
+        heavy(&gate, &input, cx),
+    ))
+}
+
 #[allow(clippy::too_many_lines)]
 pub fn view(
     shell: &Shell,
@@ -1043,13 +1342,14 @@ pub fn view(
         });
         body.push(section(tr!("Desktops asking to connect"), divided(rows)));
     }
+    let fleet = shell.sources().fleet();
+    body.extend(fleet.devices.iter().filter_map(rollout_banner));
     body.extend(banners(&board, cx));
     body.push(super::cloud::summary(shell, cx));
     body.push(section(
         tr!("Your first mates"),
         mates(shell, &board.mates, cx),
     ));
-    let fleet = shell.sources().fleet();
     body.push(section(
         tr!("Your devices"),
         yours(&board, &fleet, state, cx),
@@ -1091,11 +1391,12 @@ pub fn view(
         tr!("Tailscale on this computer"),
         tailscale(&board.tailscale),
     ));
-    body.push(section(tr!("Standby"), standby(&board)));
+    body.push(section(tr!("Standby"), standby(&board, state, cx)));
     body.push(section(
         tr!("How much work this computer takes"),
         workload(&board, cx),
     ));
+    body.extend(heavy_section(shell, window, cx));
     for machine in &board.policies {
         body.push(limits(machine, window, cx));
     }

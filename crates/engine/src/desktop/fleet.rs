@@ -11,7 +11,9 @@ use orbist_domain::{
     projects::{NavigationTarget, ProjectId},
     tasks::{AttemptId, AttemptRef, TaskId},
 };
-use orbist_fleet::{ControlState, Coordinator, Execution, Liveness, ReplicaError};
+use orbist_fleet::{
+    ControlState, Coordinator, Execution, Liveness, MoveStatus, ReplicaError, StartupPhase,
+};
 use orbist_protocol::{
     AttemptState, DeviceControl, NodeKey, Refusal, Timestamp,
     fleet::{self, Participation, Placement},
@@ -245,7 +247,11 @@ fn workers(home: &Coordinator, now: u64) -> Result<Vec<fleet::Worker>, ReplicaEr
         };
         let mode = participation(home, node)?;
         let held = home.pending_executions(node);
+        let limit = super::machine::device_capacity(home, node)?
+            .agent_slots(0)
+            .capacity;
         let free_slots = capacity
+            .min(limit.saturating_sub(u32::try_from(status.running.len()).unwrap_or(u32::MAX)))
             .saturating_sub(u32::try_from(held).unwrap_or(u32::MAX))
             .min(status.free_slots);
         let reason = match status.liveness {
@@ -263,6 +269,9 @@ fn workers(home: &Coordinator, now: u64) -> Result<Vec<fleet::Worker>, ReplicaEr
             }
             Liveness::Online if profiles.is_empty() => {
                 Some("Approve a Git project and provider on the worker.")
+            }
+            Liveness::Online if home.device_settings(node)?.pending() => {
+                Some("Pending device settings")
             }
             Liveness::Online if free_slots == 0 => Some("All worker slots are reserved."),
             Liveness::Online => None,
@@ -1040,7 +1049,13 @@ fn device_control(
         (DeviceControl::Restart, ControlState::Failed(reason)) => {
             fleet::DeviceControlView::RestartFailed { reason }
         }
-        (DeviceControl::Reclaim { .. } | DeviceControl::LimitConcurrency { .. }, _) => return None,
+        (
+            DeviceControl::Configure { .. }
+            | DeviceControl::SignInCodex
+            | DeviceControl::Reclaim { .. }
+            | DeviceControl::LimitConcurrency { .. },
+            _,
+        ) => return None,
     })
 }
 
@@ -1130,9 +1145,61 @@ fn device_views(home: &Coordinator, now: u64) -> Result<Vec<fleet::DeviceView>, 
     Ok(views)
 }
 
+fn home_move_view(home: &Coordinator) -> Result<Option<fleet::HomeMoveView>, ReplicaError> {
+    orbist_trace::skip!("Read-only home move status projection");
+    let mut moves = home.home_moves()?;
+    moves.sort_by_key(|moving| moving.id.clone());
+    let chosen = moves
+        .iter()
+        .find(|moving| moving.status == MoveStatus::Active)
+        .or_else(|| moves.last())
+        .cloned();
+    Ok(chosen.map(|moving| {
+        let progress = moving.progress();
+        let receiver = moving.receiver.map(|phase| match phase {
+            StartupPhase::Checking => "checking".to_owned(),
+            StartupPhase::Installing => "installing".to_owned(),
+            StartupPhase::Cloning => "cloning".to_owned(),
+            StartupPhase::Starting => "starting".to_owned(),
+        });
+        let status = match moving.status {
+            MoveStatus::Active => "active",
+            MoveStatus::Completed => "completed",
+            MoveStatus::Cancelled => "cancelled",
+        }
+        .to_owned();
+        fleet::HomeMoveView {
+            id: moving.id,
+            source: moving.source,
+            target: moving.target,
+            step: moving.step.index(),
+            stage: progress.stage,
+            text: progress.text,
+            receiver,
+            status,
+            steps: progress.steps.unwrap_or_default(),
+        }
+    }))
+}
+
+pub fn home_move_projects(home: &Coordinator) -> Result<Vec<orbist_fleet::Project>, ReplicaError> {
+    orbist_trace::skip!("Read-only project list for home move shipping");
+    Ok(super::all_projects(home)?
+        .into_iter()
+        .map(|project| orbist_fleet::Project {
+            name: format!("project-{}", project.id.0),
+            root: project.folder,
+        })
+        .collect())
+}
+
 pub fn view(home: &Coordinator, now: u64) -> Result<fleet::View, ReplicaError> {
     orbist_trace::skip!("Read-only assembly of the fleet view");
     let (last_confirmed_ms, waiting_for_copy) = home.copy_status();
+    let redirect = home.redirect();
+    let takeover_id = home
+        .lookup(orbist_store::Scope::Engine, "phone/takeover-id")?
+        .and_then(|record| serde_json::from_value::<String>(record.value).ok());
     let mut result = fleet::View {
         last_confirmed_ms,
         waiting_for_copy,
@@ -1148,6 +1215,9 @@ pub fn view(home: &Coordinator, now: u64) -> Result<fleet::View, ReplicaError> {
         )),
         devices: device_views(home, now)?,
         standby: home.standby_status(),
+        home_move: home_move_view(home)?,
+        successor: (!redirect.is_empty()).then_some(redirect),
+        takeover_id,
         discovered: home.discovered().to_vec(),
         pairing: pairing::view(home, now)?,
         configurations: config::machine_configurations(home)?,

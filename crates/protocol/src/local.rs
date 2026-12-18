@@ -509,6 +509,31 @@ pub enum LocalRequest {
     RemoveIntegration {
         name: String,
     },
+    StartHomeMove {
+        target: String,
+    },
+    CancelHomeMove {
+        id: String,
+    },
+    RetryHomeMove {
+        id: String,
+    },
+    ManualTakeover {
+        confirmed: bool,
+    },
+    PlannedTakeover {
+        target: String,
+    },
+    AppointStandby {
+        node: String,
+    },
+    AppointWitness {
+        node: String,
+    },
+    SetPhoneApprover {
+        pin: String,
+        enabled: bool,
+    },
     ConfigureMediaProvider {
         kind: MediaKind,
         name: String,
@@ -556,6 +581,30 @@ pub enum LocalRequest {
     CommandRecord {
         task: String,
     },
+    DeviceConfig {
+        device: Option<crate::NodeKey>,
+    },
+    SetDeviceSetting {
+        device: Option<crate::NodeKey>,
+        key: crate::control::SettingKey,
+        value: crate::control::SettingValue,
+        base_revision: u64,
+    },
+    DeviceSignIn {
+        device: crate::NodeKey,
+    },
+    ApplySetting {
+        name: String,
+        revision: u64,
+        value: String,
+    },
+    AppliedSettings,
+    StartHeavy {
+        task: String,
+        command: String,
+    },
+    HeavyStatus,
+    StopHeavy,
     PinTask {
         task: String,
     },
@@ -568,6 +617,9 @@ pub enum LocalRequest {
         confirmed: bool,
     },
     ExportHistory,
+    SetCopyRetention {
+        days: Option<u32>,
+    },
     CreateWorkspace {
         name: String,
     },

@@ -11,6 +11,7 @@ use orbist_desktop::assets::{Assets, load_fonts};
 use orbist_desktop::brand;
 use orbist_desktop::live::{self, Home, LiveWorkspace};
 use orbist_desktop::os_motion::reduced_motion;
+use orbist_desktop::sources::AutomationSource;
 use orbist_desktop::tray::TrayAction;
 use orbist_desktop::ui::{self, Motion, Shell};
 use tray_icon::menu::{Menu, MenuEvent, MenuItem};
@@ -22,26 +23,48 @@ struct Tray {
 
 impl Global for Tray {}
 
-fn menu() -> anyhow::Result<Menu> {
+fn menu(automation: &MenuItem) -> anyhow::Result<Menu> {
+    orbist_trace::skip!("Build native tray menu before installation");
     let menu = Menu::new();
-    for action in TrayAction::ALL {
-        menu.append(&MenuItem::with_id(action.id(), action.label(), true, None))?;
-    }
+    let item = |action: TrayAction| MenuItem::with_id(action.id(), action.label(), true, None);
+    menu.append(&item(TrayAction::Open))?;
+    menu.append(automation)?;
+    menu.append(&item(TrayAction::Quit))?;
     Ok(menu)
 }
 
-fn chosen() -> Option<TrayAction> {
-    let event = MenuEvent::receiver().try_recv().ok()?;
-    TrayAction::from_id(&event.id.0)
+fn chosen(
+    home: Rc<Home>,
+    item: MenuItem,
+    mut displayed: TrayAction,
+) -> impl FnMut() -> Option<TrayAction> {
+    orbist_trace::skip!("Tray polling dispatches traced shell commands");
+    move || {
+        if let Ok(event) = MenuEvent::receiver().try_recv() {
+            let action = TrayAction::from_id(&event.id.0)?;
+            return Some(if action == TrayAction::PauseAll {
+                displayed
+            } else {
+                action
+            });
+        }
+        let action = TrayAction::automation(home.all_paused());
+        if displayed != action {
+            item.set_text(action.label());
+            displayed = action;
+        }
+        None
+    }
 }
 
-fn tray() -> anyhow::Result<TrayIcon> {
+fn tray(automation: &MenuItem) -> anyhow::Result<TrayIcon> {
+    orbist_trace::skip!("Tray installation result recorded by the caller");
     let template = brand::tray_icon(32, [233, 238, 248]).context("cannot draw the icon")?;
     let (width, height) = template.dimensions();
     let icon = Icon::from_rgba(template.into_raw(), width, height)?;
     let builder = TrayIconBuilder::new()
         .with_tooltip("Orbist")
-        .with_menu(Box::new(menu()?));
+        .with_menu(Box::new(menu(automation)?));
     #[cfg(target_os = "macos")]
     let builder = builder.with_icon_templated(icon);
     #[cfg(not(target_os = "macos"))]
@@ -66,6 +89,7 @@ Run the printed orbist worker --join <code> on the worker or scan the terminal Q
 Codes expire in 10 minutes and work once. Use --join - or --join-file PATH for tokens.";
 
 fn run_window(home: Rc<Home>) {
+    home.sync_retention();
     gpui_platform::application().with_assets(Assets).run(|cx| {
         if let Err(error) = load_fonts(cx) {
             orbist_trace::event!("desktop.fonts_failed", "error": format!("{error:#}"));
@@ -82,6 +106,10 @@ fn run_window(home: Rc<Home>) {
             app_id: Some("orbist".to_owned()),
             ..Default::default()
         };
+        let displayed = TrayAction::automation(home.all_paused());
+        let automation =
+            MenuItem::with_id(TrayAction::PauseAll.id(), displayed.label(), true, None);
+        let next_action = chosen(home.clone(), automation.clone(), displayed);
         let opened = cx.open_window(options, |window, cx| {
             let shell = cx.new(|cx| {
                 Shell::new(
@@ -93,7 +121,7 @@ fn run_window(home: Rc<Home>) {
             });
             shell.update(cx, |shell, cx| {
                 shell.sync_focus(window, cx);
-                shell.watch_tray(chosen, window, cx);
+                shell.watch_tray(next_action, window, cx);
                 shell.watch_runs(window, cx);
                 shell.watch_updates(home, cx);
                 let (post, clicked) = announce::notifier();
@@ -101,7 +129,7 @@ fn run_window(home: Rc<Home>) {
             });
             cx.new(|cx| Root::new(shell, window, cx))
         });
-        match tray() {
+        match tray(&automation) {
             Ok(tray) => {
                 orbist_trace::event!("desktop.tray_ready");
                 cx.set_global(Tray { _icon: tray });

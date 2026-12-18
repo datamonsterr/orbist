@@ -8,7 +8,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
 /**
- * The phone's side of taking over (docs/devices.md, "Taking over from a phone"; `src/shared/standbyPhone.ts`), the
+ * The phone's side of taking over (docs/product.md#i07, "Taking over from a phone"; `src/shared/standbyPhone.ts`), the
  * iPhone's `PhoneStandby`: each welcome names the computers that keep a copy of the record, with the pin of each one's
  * own key and where it listens, and the phone keeps them with its joined record. While the home is out of reach the
  * phone reaches each one there, shows what Take over rests on, and asks one to take over once the person confirmed it
@@ -110,7 +110,7 @@ object PhoneTakeOver {
 
     /**
      * Whether a welcome is from a second home: the number this phone heard last, said with a takeover other than the one
-     * it heard with that number (docs/devices.md, "Two homes with one number"). A phone that heard no takeover with that
+     * it heard with that number (docs/product.md#i07, "Two homes with one number"). A phone that heard no takeover with that
      * number, as one from before, takes it.
      */
     fun secondHome(frame: JsonElement, mac: JoinedMac): Boolean {

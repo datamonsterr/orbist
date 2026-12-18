@@ -24,11 +24,11 @@ use crate::model::{
     Crewmate, Event, Failure, FirstMate, Notice, PodSize, Provider, Quota, Resume, ServiceNotice,
     Speaker, StoreRecovery, StoreRecoveryKind, Turn, Unsent, Workspace,
 };
-use crate::settings::SettingsSection;
 use crate::sources::SettingsSources;
 
 mod cards;
 mod diagnostics;
+mod general;
 mod link;
 mod outbox;
 mod prefs;
@@ -130,6 +130,8 @@ pub struct Home {
     key: OnceCell<Option<String>>,
     coordinator: RefCell<Coordinator>,
     desktop: Store,
+    login_entry: Option<PathBuf>,
+    installed_desktop: bool,
     prefs: RefCell<Prefs>,
     computer: String,
     upgrade: RefCell<Option<CardView>>,
@@ -147,8 +149,13 @@ impl Home {
     }
 
     pub fn open(folder: &Path) -> anyhow::Result<Rc<Self>> {
+        orbist_trace::skip!("Marks the installed desktop; the link traces the connection");
         let data = folder.to_owned();
-        Self::supervised(folder, Box::new(move || service::find_or_start(&data)))
+        let mut home = Self::supervised(folder, Box::new(move || service::find_or_start(&data)))?;
+        let desktop = Rc::get_mut(&mut home).context("shared desktop during startup")?;
+        desktop.installed_desktop = true;
+        desktop.login_entry = general::login_entry();
+        Ok(home)
     }
 
     pub fn connect(folder: &Path, served: &Path) -> anyhow::Result<Rc<Self>> {
@@ -174,7 +181,7 @@ impl Home {
         orbist_trace::skip!("Initializes the local vault matcher before connecting");
         orbist_engine::execution::DeviceVault::new(folder).protect_output()?;
         let desktop = Store::open(&folder.join("desktop.redb"))?;
-        let prefs: Prefs = desktop
+        let mut prefs: Prefs = desktop
             .records(Scope::Engine)?
             .into_iter()
             .find(|record| record.key == PREFS)
@@ -182,6 +189,7 @@ impl Home {
             .transpose()
             .context("the saved desktop settings are unreadable")?
             .unwrap_or_default();
+        prefs.upgrade_panels();
         let link = Link::new(start, folder.join("outbox.json"))?;
         let coordinator = restore(&link)?;
         let diagnostics = diagnostics::State::new(prefs.reporting, folder);
@@ -191,6 +199,8 @@ impl Home {
             key: OnceCell::new(),
             coordinator: RefCell::new(coordinator),
             desktop,
+            installed_desktop: false,
+            login_entry: crate::autostart::entry(crate::autostart::current(), folder, None),
             prefs: RefCell::new(prefs),
             computer: "This computer".to_owned(),
             upgrade: RefCell::default(),
@@ -754,12 +764,31 @@ impl LiveWorkspace {
         let (shown, projected_cards, version, service) = {
             let mirror = home.link.mirror();
             let service = match (mirror.state, &mirror.fallback) {
-                (State::Connecting, _) => Some((tr!("Connecting to the Orbist service…"), None)),
-                (State::Restarting, _) => Some((tr!("Restarting the Orbist service…"), None)),
-                (State::Lost, _) => Some((tr!("The Orbist service stopped. Reconnecting…"), None)),
-                (State::Connected, reason) => {
-                    reason.as_ref().map(|reason| ("", Some(reason.clone())))
+                (State::Connecting, _) => Some((
+                    tr!("Connecting to the Orbist service…").to_owned(),
+                    None,
+                    false,
+                )),
+                (State::Restarting, _) => Some((
+                    tr!("Restarting the Orbist service…").to_owned(),
+                    None,
+                    false,
+                )),
+                (State::Lost, _) => Some((
+                    tr!("The Orbist service stopped. Reconnecting…").to_owned(),
+                    None,
+                    false,
+                )),
+                (State::Moved, _) => {
+                    let text = match &mirror.moved_to {
+                        Some(name) => tr!("Home moved to {name}", name = name),
+                        None => tr!("Home moved").to_owned(),
+                    };
+                    Some((text, None, true))
                 }
+                (State::Connected, reason) => reason
+                    .as_ref()
+                    .map(|reason| (String::new(), Some(reason.clone()), false)),
             };
             let pauses = mirror.view.as_ref().map_or_else(Vec::new, |view| {
                 view.mates
@@ -773,19 +802,16 @@ impl LiveWorkspace {
                     .map(|crew| crew.title.clone())
                     .collect()
             });
-            let service = service.map(|(text, reason)| ServiceNotice {
+            let service = service.map(|(text, reason, reconnect)| ServiceNotice {
                 retry: reason.is_some(),
+                reconnect,
                 pauses,
-                text: reason.map_or_else(
-                    || text.to_owned(),
-                    |reason| {
-                        tr!(
-                            "Could not join your tailnet: {reason}. Running on this computer only.",
-                            reason = reason
-                        )
-                        .to_owned()
-                    },
-                ),
+                text: reason.map_or(text, |reason| {
+                    tr!(
+                        "Could not join your tailnet: {reason}. Running on this computer only.",
+                        reason = reason
+                    )
+                }),
             });
             (
                 mirror.view.clone(),
@@ -978,7 +1004,11 @@ impl LiveWorkspace {
                 dependencies: task.dependencies.clone(),
                 copy_path,
             };
-            let byline = format!("{key} · {}", mate.machine);
+            let byline = format!(
+                "{}-{key} · {}",
+                self.home.prefs.borrow().task_key,
+                mate.machine
+            );
             let mut route = None;
             for (_, row) in self
                 .projected_cards
@@ -1075,10 +1105,6 @@ impl Workspace for LiveWorkspace {
         !self.home.prefs.borrow().first_run_done
     }
 
-    fn general_settings(&self) -> &[SettingsSection] {
-        &[]
-    }
-
     fn sources(&self) -> &dyn SettingsSources {
         &*self.home
     }
@@ -1160,6 +1186,16 @@ impl Workspace for LiveWorkspace {
             eprintln!("Cannot take the ask: {error}");
         }
         result.is_ok()
+    }
+
+    fn recent_completion(&self, key: &str) -> bool {
+        orbist_trace::skip!("Board reads completion times from the current snapshot");
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        self.run(key)
+            .is_some_and(|run| run.ended > 0 && run.ended <= now && now - run.ended < 7 * 86400)
     }
 
     fn steer_target(&self, task: &str) -> Option<&str> {
@@ -1569,6 +1605,11 @@ impl Workspace for LiveWorkspace {
 
     fn service(&self) -> Option<ServiceNotice> {
         self.service.clone()
+    }
+
+    fn connected(&self) -> bool {
+        orbist_trace::skip!("Read-only check of the live link state");
+        self.home.link.mirror().state == State::Connected
     }
 
     fn store_recovery(&self) -> Option<StoreRecovery> {

@@ -103,6 +103,8 @@ Boards: `Pan-Rails`, `Pan-Anatomy`, `Pan-Details`.
 
 ## Settings
 
+In the 40 px Settings bar put Device immediately left of Settings only on Intelligence when at least two computers are enrolled. Combine a state dot, name, text status and rev applied/desired. Open the list below the bar, aligned right. Begin the column with Editing and the selected name. Remember the selection on return. Show Preset (Balanced or Background) and Cap (one or two agent slots) with the applied value, source, optional policy limit and desired override. Hide local forms for a remote selection. Offline shows last contact and pending revision. A lost enrollment stays unavailable until an explicit selection. Offer Sign in on the named machine beside Codex when online.
+
 General shows the managed policy source and setting count only when policy applies. List Always grants with task and destination. Revoke changes the row to Ended. On a live execution prompt, Enter allows once. Deny is separate. Hide Always for this project for secrets and network requests. A changed MCP command requires fresh review.
 
 General → Dictation offers Base URL, Model, masked API key and Verify. The composer toggles Record to cloud and Stop, shows progress and leaves the transcript editable. The interactive preview uses a sample transcript and never records or contacts a provider.
@@ -113,7 +115,7 @@ Rare and risky rows sit last ("Start over"), and what an organization sets folds
 
 | Tab | What the redesign decides |
 | --- | --- |
-| General | Rows grouped into Everyday, Crew, Working files, Claude Code policy (read-only values), Sharing, Version and Start over. Keep **Delete all local data** for saved records. End with **Reset Orbist…** and **Uninstall Orbist…** using the same danger styling and inline scope, confirmation and Cancel controls. |
+| General | Everyday (login, notifications and dock availability), Working files (Forever by default), Claude Code policy (read-only), Dictation, Updates and Start over. Keep **Delete all local data** for saved records. End with **Reset Orbist…** and **Uninstall Orbist…** using the same danger styling and inline scope, confirmation and Cancel controls. |
 | Appearance | Size as the real steps (80–150%), the theme as preview tiles, window wash and volume as stepped bars. |
 | Keyboard | The [21 desktop commands](../../crates/desktop/src/keys.rs) appear under Talking, Cards, Tasks and Windows. The chosen row opens Record, Remove, Reset and a read-only Where it works label. Show that cross-app overlays are unavailable. Up and Down recall sent messages and return to the draft. |
 | Panels | A live miniature of the window above the two rail lists; a panel's state pill cycles Shown, Collapsed, Hidden. |
@@ -177,7 +179,7 @@ Separate what a machine may access from how much work it accepts. Show Dedicated
 For each setting, show the effective tool, harness, account, environment reference or MCP revision, its winning layer/source and target machine, managed policy limits, and desired vs applied revisions. Mark pending changes while offline, resolve conflicts with a side-by-side comparison before applying either version, and opt in separately to manage standalone harness homes alongside isolated logins ([Set-MachineMemory](canvas/Set-MachineMemory.dc.html)).
 On the local coordinator, open **Health and history → Configuration** ([Set-Configuration](canvas/Set-Configuration.dc.html)) to compare desired and applied revisions per managed account for the selected project. List each effective value with its winning module and layer under the target computer and account. Show drift and interrupted deployments separately. Offer Repair for missing managed files, Apply for a pending revision and Roll back when a previous snapshot exists. Leave edited files for review. Show the selected operation and its effect before confirmation. Cancel returns to inspection. Recheck after each action. Never show local recovery actions on a remote device.
 
-In the device detail show the active coordinator, standby readiness, last confirmed checkpoint and any voting-only witness (`Set-Standby`). If no current standby can safely take over, show what is waiting and how to restore authority. Successful failover is quiet.
+In the device detail show the active coordinator, standby readiness, last confirmed checkpoint and any voting-only witness (`Set-Standby`). If no current standby can safely take over, show what is waiting and how to restore authority. Successful failover is quiet. Show the six-step home move progress with receiver startup phases (falling back to stage and text for older peers), Retry and Cancel on interruption, explicit confirmation before manual standby takeover, and the successor name when a returning old home yields (`Set-HomeMove`).
 
 ## Stage views and functions
 

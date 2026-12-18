@@ -2,7 +2,20 @@ use std::collections::HashSet;
 use std::fmt::Display;
 use std::sync::{Mutex, PoisonError};
 
-pub const LOCALES: [(&str, &str); 2] = [("English", "en"), ("Español", "es")];
+pub const LOCALES: &[(&str, &str)] = &[
+    ("English", "en"),
+    ("Español", "es"),
+    ("Tiếng Việt", "vi"),
+    ("简体中文", "zh-Hans"),
+    ("繁體中文", "zh-Hant"),
+    ("日本語", "ja"),
+    ("한국어", "ko"),
+    ("Français", "fr"),
+    ("Deutsch", "de"),
+    ("Português (Brasil)", "pt-BR"),
+    ("Русский", "ru"),
+    ("العربية", "ar"),
+];
 
 static SHOWN: Mutex<Option<HashSet<&'static str>>> = Mutex::new(None);
 

@@ -32,6 +32,7 @@ body{margin:0;background:#05070d}*{box-sizing:border-box}
     <button class="ib" style="width: auto; padding: 0 10px; gap: 6px; display: flex; align-items: center; font: 500 13px 'Space Grotesk'; color: #e9eef8" aria-label="Back to the first mate"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M15 6l-6 6 6 6"></path></svg>Settings</button>
     <span class="kc">Esc</span>
     <div style="flex: 1"></div>
+    <button class="btn" aria-label="Device">Device · ● studio-mac <span class="kc">rev 4/4</span> ▾</button>
     <button class="ib" aria-label="Minimize"><svg width="12" height="12" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M5 12h14"></path></svg></button>
     <button class="ib" aria-label="Maximize"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2"></rect></svg></button>
     <button class="ib" aria-label="Close"><svg width="12" height="12" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button>
@@ -54,6 +55,7 @@ body{margin:0;background:#05070d}*{box-sizing:border-box}
     <main style="width: 760px; display: flex; flex-direction: column; gap: 28px">
       <div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 16px">
         <div style="display: flex; flex-direction: column; gap: 6px">
+          <span class="ml">Editing studio-mac</span>
           <h1 style="margin: 0; font-size: 28px; font-weight: 400; letter-spacing: -0.01em">{{title}}</h1>
           <span style="font-size: 13px; color: #7a86a0">{{lede}}</span>
         </div>
@@ -166,7 +168,7 @@ class Component extends DCLogic {
     ];
     const chips = [['Claude', 'claude'], ['Codex', 'codex'], ['Antigravity', 'agy'], ['Cursor', 'cursor'], ['Pi', 'pi']].map(([name, k]) => ({ name, bs: 'solid', ...mk(k, '#98a4bd') }));
     chips.push({ name: 'Custom API', bs: 'dashed', md: 'M8 6l-5 6 5 6M16 6l5 6-5 6', mn: '' });
-    return { groups, comps, chips, fm: { d: I.cpu, ...mk('claude', '#7fdcff'), pb: 'rgba(127,220,255,.45)', pbg: 'rgba(127,220,255,.10)' }, title: 'Intelligence', lede: 'Your AI subscriptions, by computer.' };
+    return { groups, comps: comps.slice(1), chips, fm: { d: I.cpu, ...mk('claude', '#7fdcff'), pb: 'rgba(127,220,255,.45)', pbg: 'rgba(127,220,255,.10)' }, title: 'Intelligence', lede: 'Your AI subscriptions, by computer.' };
   }
 }
 </script>

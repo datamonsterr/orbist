@@ -62,16 +62,20 @@ fn linux_process_identity(pid: u32) -> Option<Identity> {
         .nth(19)?
         .parse::<u64>()
         .ok()?;
-    let cmdline = std::fs::read(format!("/proc/{pid}/cmdline"))
-        .ok()
-        .map_or_default(|bytes| {
-            bytes
-                .split(|byte| *byte == 0)
-                .filter(|part| !part.is_empty())
-                .map(|part| String::from_utf8_lossy(part).into_owned())
-                .collect::<Vec<_>>()
-                .join(" ")
-        });
+    let mut cmdline = String::new();
+    for _ in 0..50 {
+        let bytes = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+        cmdline = bytes
+            .split(|byte| *byte == 0)
+            .filter(|part| !part.is_empty())
+            .map(|part| String::from_utf8_lossy(part).into_owned())
+            .collect::<Vec<_>>()
+            .join(" ");
+        if !cmdline.is_empty() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
     let command = if cmdline.is_empty() {
         let open = stat.find('(')?;
         stat.get(open + 1..close)?.to_owned()
@@ -143,10 +147,11 @@ impl Processes for HostProcesses {
         orbist_trace::skip!("Sends termination signal to a verified registered process");
         #[cfg(unix)]
         {
-            std::process::Command::new("kill")
-                .args(["-TERM", &pid.to_string()])
-                .status()
-                .is_ok_and(|status| status.success())
+            use rustix::process::{Pid, Signal, kill_process};
+            i32::try_from(pid)
+                .ok()
+                .and_then(Pid::from_raw)
+                .is_some_and(|target| kill_process(target, Signal::TERM).is_ok())
         }
         #[cfg(windows)]
         {

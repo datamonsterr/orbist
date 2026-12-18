@@ -1365,10 +1365,13 @@ fn task_login(home: &mut Coordinator, task: &work::Task) -> Result<String, Repli
     Ok(mode)
 }
 
-fn local_slot(home: &mut Coordinator, busy: usize) -> Result<bool, ReplicaError> {
+fn local_slot(home: &Coordinator, busy: usize) -> Result<bool, ReplicaError> {
     orbist_trace::skip!("Read available agent slots before admitting a local run");
-    let machine = home.identity().node_key.0.clone();
-    let capacity = execution::capacity(&Journal(home), &machine)?;
+    let node = &home.identity().node_key;
+    if home.device_settings(node)?.pending() {
+        return Ok(false);
+    }
+    let capacity = super::machine::device_capacity(home, node)?;
     let slots = capacity.agent_slots(u32::try_from(busy).unwrap_or(u32::MAX));
     Ok(slots.active < slots.capacity)
 }

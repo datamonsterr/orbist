@@ -215,6 +215,13 @@ fun PhoneWorkspace(
     // list does under its record: leaving the layout would otherwise drop what it remembers.
     val panes = rememberSaveableStateHolder()
     val outbox by remember(home, session) { home.outboxFlow(session) }.collectAsState(initial = home.outbox(session))
+    outbox?.let { box ->
+        if (box.computerReturned.collectAsState().value) androidx.compose.material3.AlertDialog(
+            onDismissRequest = { box.computerReturned.value = false },
+            title = { Text("Computer back online") },
+            confirmButton = { androidx.compose.material3.TextButton(onClick = { box.computerReturned.value = false }) { Text("OK") } },
+        )
+    }
     val outboxState = outbox?.state?.collectAsState()?.value
     val focus = rememberProjectFocus(session, outboxState)
     val mac by session.mac.collectAsState()

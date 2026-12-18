@@ -103,6 +103,7 @@ import Observation
     @ObservationIgnored private var restorers: [Int: @MainActor () -> Void] = [:]
     /// Each welcome counts, so a change whose result was lost is settled by a snapshot read after the next one.
     @ObservationIgnored private var welcomes = 0
+    @ObservationIgnored private var advertisedChannels: Set<String>?
     /// The journal's newest push when the last welcome came: the pushes up to it are replayed catch-up.
     @ObservationIgnored private var welcomeSeq = 0
     /// Only the home's busy snapshot or numbered firstmate_state event establishes a conversational turn.
@@ -296,6 +297,20 @@ import Observation
     public private(set) var homeSupportsKeyedAsks = false
     /// Opaque pairing identifier from an authenticated coordinator welcome.
     public private(set) var orbistPairingId: String?
+    public private(set) var homeMoveProgress: [String] = []
+
+    private func updateHomeMove(_ value: Any?) {
+        guard let move = value as? [String: Any], let stage = move["stage"] as? String, let text = move["text"] as? String else {
+            homeMoveProgress = []
+            return
+        }
+        var lines = [text, stage]
+        for step in move["steps"] as? [[String: Any]] ?? [] {
+            if let name = step["name"] as? String { lines.append((step["done"] as? Bool == true ? "✓ " : "· ") + name) }
+        }
+        if let receiver = move["receiver"] as? String { lines.append(receiver) }
+        homeMoveProgress = lines
+    }
     /// True once the current authenticated socket has received a fresh board (or settled replay with a board).
     public private(set) var boardFreshOnSocket = false
     /// Projects cached by the encrypted outbox for offline scope display before a board arrives.
@@ -451,8 +466,23 @@ import Observation
         }
     }
 
+    func deviceTrust() async throws -> DeviceTrust {
+        let data = try await invoke("inf:devices:trust", changes: false, args: [])
+        return try JSONDecoder().decode(DeviceTrust.self, from: data)
+    }
+
+    func manageDevice(_ id: String, challenge: String?, key: String, revision: UInt64) async throws {
+        var change: [String: Any] = ["device": id, "revision": revision, "key": key]
+        if let challenge { change["challenge"] = challenge }
+        _ = try await invoke(challenge == nil ? "inf:devices:revoke" : "inf:devices:approve", changes: true, args: [change])
+    }
+
     private func invoke(_ channel: String, changes: Bool, args: [Any], waits: Bool = true) async throws -> Data {
         guard !Task.isCancelled, contact == "in-reach", let socket, !removed else { throw PhoneError.unavailable }
+        let optional = ["inf:automation:", "inf:integrations:", "inf:knowledge:", "inf:devices:trust", "inf:devices:approve", "inf:devices:revoke"]
+        guard advertisedChannels?.contains(channel) ?? !optional.contains(where: { channel.hasPrefix($0) }) else {
+            throw PhoneError.refused("Unavailable on this computer. This channel is not supported.")
+        }
         let argFocus = (args.first as? [String: Any]).flatMap {
             ($0["focusedProjectId"] as? String) ?? ($0["projectId"] as? String)
         }
@@ -1652,6 +1682,8 @@ import Observation
             if catchUp == "replay", seq > sequence {
                 held = HeldCatchUp(cards: syncedCards, boardSeq: syncedBoard?.seq ?? -1)
             }
+            updateHomeMove(frame["homeMove"])
+            advertisedChannels = (frame["channels"] as? [String]).map { Set($0) }
             welcomes += 1
             refused = 0
             if let name = frame["name"] as? String, !name.isEmpty {
@@ -1755,6 +1787,11 @@ import Observation
             if seq <= sequence { return }
             guard seq == sequence + 1 else { epoch = nil; throw PhoneError.invalidReply }
             sequence = seq
+            if frame["homeMove"] != nil { updateHomeMove(frame["homeMove"]) }
+            if frame["standbys"] != nil, let updated = PhoneTakeOver.routed(mac, payload: frame) {
+                mac = updated
+                onMacChanged?(mac)
+            }
             let replayed = seq <= welcomeSeq
             if !replayed { showHeld() }
             let holding = held != nil
@@ -2113,6 +2150,7 @@ import Observation
     }
 
     private func refresh(_ channel: String, on socket: any PhoneSocket) async throws {
+        guard advertisedChannels?.contains(channel) != false else { return }
         if pending.values.contains(channel) { dirty.insert(channel); return }
         nextID += 1; pending[nextID] = channel; waitingSince[nextID] = Date()
         // INF-3764: the board leaves out its closed rows until Tasks shows them.

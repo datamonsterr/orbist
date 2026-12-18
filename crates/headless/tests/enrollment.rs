@@ -158,7 +158,17 @@ fn member(command: &str, state: &Path, name: &str, port: &str, flags: &[String])
         .arg("--confine-programs")
         .arg(programs)
         .args(flags);
-    start(process)
+    process.stderr(Stdio::piped());
+    let mut running = start(process);
+    let errors = BufReader::new(running.child.stderr.take().unwrap());
+    let pid = running.child.id();
+    let name = name.to_owned();
+    std::thread::spawn(move || {
+        for line in errors.lines().map_while(Result::ok) {
+            eprintln!("[{name} {pid}] {line}");
+        }
+    });
+    running
 }
 
 #[test]
@@ -515,12 +525,14 @@ fn a_suspended_home_wakes_as_a_follower_and_never_takes_authority_back() {
     );
     home.line_starting("replicated");
     home.line_starting("listening ");
+    eprintln!("desk View before suspension");
     Client::connect(&dir.join("desk")).view_after(&LocalRequest::View);
 
     signal(&home, Signal::STOP);
     let taken = generation(&standby, "leading");
     assert!(taken > 1);
     standby.line_starting("listening ");
+    eprintln!("spare Status during suspension");
     assert!(matches!(
         Client::connect(&dir.join("spare")).call(&LocalRequest::Status),
         LocalReply::Status(_)
@@ -531,6 +543,7 @@ fn a_suspended_home_wakes_as_a_follower_and_never_takes_authority_back() {
     assert!(followed >= taken, "{followed} < {taken}");
     home.line_starting("listening ");
     let refused_on_return = |client: &mut Client| {
+        eprintln!("desk View after resume");
         let reply = client.call(&LocalRequest::View);
         assert!(
             matches!(&reply, LocalReply::Refused { reason } if reason.contains("spare")),
@@ -548,7 +561,13 @@ fn a_suspended_home_wakes_as_a_follower_and_never_takes_authority_back() {
     );
     refused_on_return(&mut Client::connect(&dir.join("desk")));
     let mut leader = Client::connect(&dir.join("spare"));
+    eprintln!("spare View after resume");
     leader.view_after(&LocalRequest::View);
+    eprintln!("desk Shutdown");
+    assert_eq!(
+        Client::connect(&dir.join("desk")).call(&LocalRequest::Shutdown),
+        LocalReply::Done
+    );
     drop((home, standby, witness));
 }
 

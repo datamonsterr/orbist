@@ -31,7 +31,7 @@ Run `target/debug/orbist` after building. Linux builds need the desktop librarie
 
 ## Installers
 
-The commands below install the latest stable release. Add `--channel nightly` (`-Channel nightly` on Windows) for nightly builds. Desktop builds are unsigned for now.
+The installers ask for a channel and default to the latest stable release. Pass `--channel stable` or `--channel nightly` (`-Channel` on Windows) to skip the question. Desktop builds are unsigned for now.
 
 ### macOS, Linux and WSL
 

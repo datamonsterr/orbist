@@ -3,7 +3,6 @@ use std::rc::Rc;
 
 use crate::card::Card;
 use crate::cases::crew_card;
-use crate::settings::SettingsSection;
 use crate::sources::SettingsSources;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -317,6 +316,7 @@ pub struct StoreRecovery {
 pub struct ServiceNotice {
     pub text: String,
     pub retry: bool,
+    pub reconnect: bool,
     pub pauses: Vec<String>,
 }
 
@@ -351,7 +351,6 @@ pub trait Workspace {
     fn quotas(&self) -> &[Quota];
     fn computer(&self) -> &str;
     fn needs_first_run(&self) -> bool;
-    fn general_settings(&self) -> &[SettingsSection];
     fn sources(&self) -> &dyn SettingsSources;
 
     fn resume(&self) -> Option<Resume> {
@@ -442,6 +441,11 @@ pub trait Workspace {
         Ok(())
     }
 
+    fn recent_completion(&self, _key: &str) -> bool {
+        orbist_trace::skip!("Fixture tasks represent this week");
+        true
+    }
+
     fn backlogged(&self, _key: &str) -> bool {
         false
     }
@@ -512,6 +516,11 @@ pub trait Workspace {
 
     fn service(&self) -> Option<ServiceNotice> {
         None
+    }
+
+    fn connected(&self) -> bool {
+        orbist_trace::skip!("Fixture workspaces are always treated as connected");
+        true
     }
 
     fn store_recovery(&self) -> Option<StoreRecovery> {

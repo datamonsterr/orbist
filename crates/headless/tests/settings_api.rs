@@ -327,3 +327,76 @@ fn heavy_allowlist_hooks_service_report_and_scoped_process_check() {
     other_child.kill().ok();
     other_child.wait().ok();
 }
+
+#[test]
+fn copy_retention_removes_only_finished_clean_copies() {
+    orbist_trace::skip!("Service restart journey over temporary copies");
+    let dir = scratch("copy-retention");
+    let bin = agent(&dir, "exit 0");
+    let state = dir.join("home");
+    let (running, _) = coordinator(&state, &bin, &[]);
+    let repository = dir.join("repository");
+    std::fs::create_dir_all(&repository).unwrap();
+    let git = |args: &[&str], at: &std::path::Path| {
+        let status = std::process::Command::new("git")
+            .current_dir(at)
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(args)
+            .status()
+            .unwrap();
+        assert!(status.success());
+    };
+    git(&["init", "-q", "-b", "main"], &repository);
+    git(
+        &["commit", "-q", "--allow-empty", "-m", "base"],
+        &repository,
+    );
+    let copies = state.join("copies");
+    std::fs::create_dir_all(&copies).unwrap();
+    for task in ["done", "open"] {
+        let target = copies.join(task);
+        git(
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "--detach",
+                target.to_str().unwrap(),
+            ],
+            &repository,
+        );
+    }
+    let mut client = Client::connect(&state);
+    assert_eq!(
+        client.call(&LocalRequest::CloseTask {
+            task: "done".into(),
+            at: 1,
+        }),
+        LocalReply::Done
+    );
+    let LocalReply::Output(reply) = client.call(&LocalRequest::SetCopyRetention { days: Some(1) })
+    else {
+        panic!("expected retention output");
+    };
+    assert_eq!(reply["removed"], json!(["done"]));
+    assert!(!copies.join("done").exists());
+    assert!(copies.join("open").exists());
+    assert!(state.join("copy-retention.json").exists());
+    assert_eq!(
+        client.call(&LocalRequest::CloseTask {
+            task: "open".into(),
+            at: 1
+        }),
+        LocalReply::Done
+    );
+    drop(client);
+    drop(running);
+    let (_restarted, _) = coordinator(&state, &bin, &[]);
+    let mut client = Client::connect(&state);
+    assert!(!copies.join("open").exists());
+    assert!(matches!(
+        client.call(&LocalRequest::SetCopyRetention { days: None }),
+        LocalReply::Output(_)
+    ));
+    assert!(!state.join("copy-retention.json").exists());
+}

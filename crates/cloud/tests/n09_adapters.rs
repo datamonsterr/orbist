@@ -378,3 +378,138 @@ fn directory_secrets_require_private_files() -> Test {
     }
     Ok(())
 }
+
+#[test]
+fn fake_provider_witness_authentication_and_replay() -> Test {
+    let local = FakeProvider::local("w-local")?;
+    assert_eq!(
+        local.offer(Capability::Witness).status,
+        Err(Reason::Unsupported)
+    );
+    let sample_ballot = BallotRequest {
+        workspace: "ws-1".to_owned(),
+        topology: vec!["a".to_owned(), "b".to_owned(), "w".to_owned()],
+        candidate: "b".to_owned(),
+        generation: 2,
+        watermark: 5,
+    }
+    .into_signed(None)?;
+    assert_eq!(local.vote(&sample_ballot).unwrap_err(), Reason::Unsupported);
+
+    let dir = tempfile::tempdir()?;
+    let db_path = dir.path().join("witness.db");
+    let fake = FakeProvider::open("cloud-witness", &db_path)?.with_key(b"witness-hmac-key");
+    assert!(fake.offer(Capability::Witness).status.is_ok());
+
+    assert_eq!(fake.vote(&sample_ballot).unwrap_err(), Reason::Denied);
+
+    let authed_ballot = BallotRequest {
+        workspace: "ws-1".to_owned(),
+        topology: vec!["a".to_owned(), "b".to_owned(), "cloud-witness".to_owned()],
+        candidate: "b".to_owned(),
+        generation: 2,
+        watermark: 10,
+    }
+    .into_signed(Some(b"witness-hmac-key"))?;
+    let outcome = fake
+        .vote(&authed_ballot)?
+        .decode(Some(b"witness-hmac-key"))?;
+    assert!(outcome.granted);
+    assert_eq!(outcome.promised, 2);
+
+    let key = Some(b"witness-hmac-key".as_slice());
+    assert_eq!(fake.vote(&authed_ballot)?.decode(key)?, outcome);
+    assert_eq!(
+        fake.vote(&authed_ballot)?.decode(Some(b"wrong")),
+        Err(Reason::Denied)
+    );
+    let mut request = authed_ballot.decode(key)?;
+    assert_eq!(
+        fake.vote(&request.into_signed(Some(b"wrong"))?),
+        Err(Reason::Denied)
+    );
+    request.generation = 3;
+    request.candidate = "cloud-witness".into();
+    assert!(!fake.vote(&request.into_signed(key)?)?.decode(key)?.granted);
+    request.candidate = "b".into();
+    request.watermark = 9;
+    assert!(!fake.vote(&request.into_signed(key)?)?.decode(key)?.granted);
+    request.watermark = 10;
+    request.topology[0] = "other".into();
+    assert!(!fake.vote(&request.into_signed(key)?)?.decode(key)?.granted);
+    drop(fake);
+    let reopened = FakeProvider::open("cloud-witness", &db_path)?.with_key(b"witness-hmac-key");
+    let saved = reopened.state("ws-1")?.expect("persisted witness state");
+    assert_eq!(saved.promised, 2);
+    assert_eq!(saved.candidate.as_deref(), Some("b"));
+    assert_eq!(saved.watermark, 10);
+
+    let competing_same_gen = BallotRequest {
+        workspace: "ws-1".to_owned(),
+        topology: vec!["a".to_owned(), "b".to_owned(), "cloud-witness".to_owned()],
+        candidate: "a".to_owned(),
+        generation: 2,
+        watermark: 10,
+    }
+    .into_signed(Some(b"witness-hmac-key"))?;
+    let refused = reopened
+        .vote(&competing_same_gen)?
+        .decode(Some(b"witness-hmac-key"))?;
+    assert!(!refused.granted);
+
+    reopened.set_offline(true);
+    assert_eq!(reopened.vote(&authed_ballot).unwrap_err(), Reason::Offline);
+    reopened.set_offline(false);
+
+    Ok(())
+}
+
+#[test]
+fn managed_witness_vote_endpoint() -> Test {
+    let book = WitnessBook::memory()?;
+    let script: support::Script = Box::new(move |seen: &Seen| {
+        if seen.method == "POST"
+            && seen.path == "/v1/workspaces/ws-remote/witness/vote"
+            && seen.header("authorization") == Some("Bearer s3cr3t")
+        {
+            let body = seen.json();
+            let raw = STANDARD
+                .decode(body["ballot"].as_str().unwrap_or_default())
+                .unwrap();
+            let vote = book
+                .vote(
+                    "cloud-witness",
+                    Some(b"witness-hmac-key"),
+                    &SignedBallot(raw),
+                )
+                .unwrap();
+            reply(200, &json!({ "vote": STANDARD.encode(&vote.0) }))
+        } else {
+            (401, vec![])
+        }
+    });
+    let (_server, base) = http(script);
+    let vault = secrets(&[("session", "s3cr3t")])?;
+    let managed =
+        OrbistManaged::connect(Id::new(2)?, Box::new(Https::new(&base)?), vault, "session");
+    let remote_ballot = BallotRequest {
+        workspace: "ws-remote".to_owned(),
+        topology: vec!["a".to_owned(), "b".to_owned(), "cloud-witness".to_owned()],
+        candidate: "b".to_owned(),
+        generation: 3,
+        watermark: 7,
+    }
+    .into_signed(Some(b"witness-hmac-key"))?;
+    let signed_vote = managed.vote(&remote_ballot)?;
+    let decoded = signed_vote.decode(Some(b"witness-hmac-key"))?;
+    assert!(decoded.granted);
+    assert_eq!(decoded.witness, "cloud-witness");
+    assert_eq!(decoded.generation, 3);
+
+    let disconnected = OrbistManaged::new(Id::new(2)?);
+    assert_eq!(
+        disconnected.vote(&remote_ballot).unwrap_err(),
+        Reason::Unavailable
+    );
+    Ok(())
+}

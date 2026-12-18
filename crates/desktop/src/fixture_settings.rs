@@ -9,13 +9,13 @@ use crate::flows::{
 use crate::sources::{
     Account, AccountChange, Action, Amount, Appearance, AppearanceSource, AutomationSource,
     BackgroundService, Call, CostKind, Day, Device, DeviceAction, DeviceBoard, DeviceSource,
-    HeavySummary, Identity, Integration, IntegrationSource, IntelligenceBoard, IntelligenceSource,
-    Level, Mate, ModelBoard, ModelSlot, ModelSource, ModelSpend, ObserveSource, PanelEntry,
-    PanelSource, PhoneInvite, Process, ProjectChange, ProjectSettings, ProjectSource, REASONING,
-    Rule, RuleChoice, RuleDraft, Runbook, RunbookSource, Secret, SecretBoard, SecretSource, Server,
-    Shortage, SignIn, Standby, System1Config, System1Snapshot, System1Usage, TailscaleState,
-    TaskRoute, TaskSpend, Tone, Trace, Turn, UsageBoard, UsageSource, WorkShare, cycle_panel,
-    default_panels, move_panel,
+    GeneralChoice, GeneralToggle, GeneralView, HeavySummary, Identity, Integration,
+    IntegrationSource, IntelligenceBoard, IntelligenceSource, Level, Mate, ModelBoard, ModelSlot,
+    ModelSource, ModelSpend, ObserveSource, PanelEntry, PanelSource, PhoneInvite, Process,
+    ProjectChange, ProjectSettings, ProjectSource, REASONING, Rule, RuleChoice, RuleDraft, Runbook,
+    RunbookSource, Secret, SecretBoard, SecretSource, Server, Shortage, SignIn, Standby,
+    System1Config, System1Snapshot, System1Usage, TailscaleState, TaskRoute, TaskSpend, Tone,
+    Trace, Turn, UsageBoard, UsageSource, WorkShare, cycle_panel, default_panels, move_panel,
 };
 
 pub struct FixtureSettings {
@@ -23,9 +23,11 @@ pub struct FixtureSettings {
     pub(crate) cloud: RefCell<orbist_protocol::cloud::CloudView>,
     pub(crate) managed_usage: RefCell<Vec<orbist_protocol::cloud::Usage>>,
     pub(crate) reference: bool,
+    general: RefCell<GeneralView>,
     appearance: RefCell<Appearance>,
     voice: RefCell<Voice>,
     projects: RefCell<Vec<ProjectSettings>>,
+    projects_home: RefCell<String>,
     task_key: RefCell<String>,
     pub(crate) devices: RefCell<DeviceBoard>,
     pub models: RefCell<ModelBoard>,
@@ -175,12 +177,15 @@ fn devices() -> DeviceBoard {
         policies: Vec::new(),
         devices: computers(),
         standby: Standby {
+            handoff: None,
+            can_take_over: false,
             active: "this computer".to_owned(),
             checkpoint: "14:02, event 812".to_owned(),
             gap: Some("home-server is 3 events behind".to_owned()),
             witness: Some("laptop, voting only".to_owned()),
             election: Some("blocked: only one vote is reachable".to_owned()),
             remedy: Some("Wake home-server, or keep this computer on".to_owned()),
+            successor: None,
         },
         placement: Placement {
             recommended: Workload::Balanced,
@@ -190,6 +195,7 @@ fn devices() -> DeviceBoard {
         enrollment: None,
         moving: Some(("home-server".to_owned(), 60)),
         refusals: refusal_rows(&[Constraint::Availability, Constraint::Quota]),
+        home_move: None,
         mates: vec![
             mate("Studio first mate", "this computer", true, "Leave"),
             mate("Home first mate", "home-server", false, "Take over"),
@@ -466,17 +472,36 @@ fn fleet_view() -> fleet::View {
     }
 }
 
+fn preview_general() -> GeneralView {
+    orbist_trace::skip!("Preview defaults only");
+    GeneralView {
+        start_at_login: GeneralToggle {
+            on: false,
+            unsupported: None,
+        },
+        notify: GeneralToggle {
+            on: true,
+            unsupported: None,
+        },
+        show_in_dock: GeneralToggle {
+            on: false,
+            unsupported: Some(tr!("Mac only").to_owned()),
+        },
+        keep_files: true,
+        keep_days: 0,
+    }
+}
+
 impl Default for FixtureSettings {
     fn default() -> Self {
-        orbist_trace::skip!(
-            "<FixtureSettings as Default>::default only builds view elements from current state and changes nothing"
-        );
+        orbist_trace::skip!("Fixture defaults only");
         let secret = |name: &str, use_note: &str, protected| Secret {
             name: name.to_owned(),
             use_note: use_note.to_owned(),
             protected,
         };
         Self {
+            general: RefCell::new(preview_general()),
             appearance: RefCell::new(Appearance {
                 theme: 0,
                 language: "English".to_owned(),
@@ -502,6 +527,7 @@ impl Default for FixtureSettings {
                 music: false,
                 volume: 60,
             }),
+            projects_home: RefCell::new("~/work".into()),
             task_key: RefCell::new("INF".to_owned()),
             fleet: RefCell::new(fleet_view()),
             projects: RefCell::new(vec![
@@ -617,7 +643,13 @@ impl ProjectSource for FixtureSettings {
         }
     }
     fn projects_home(&self) -> String {
-        "~/work".to_owned()
+        orbist_trace::skip!("Preview folder preference");
+        self.projects_home.borrow().clone()
+    }
+    fn set_projects_home(&self, path: &str) -> Result<(), String> {
+        orbist_trace::skip!("Preview folder stays in memory");
+        path.clone_into(&mut self.projects_home.borrow_mut());
+        Ok(())
     }
     fn task_key(&self) -> String {
         self.task_key.borrow().clone()
@@ -910,6 +942,10 @@ impl DeviceSource for FixtureSettings {
                     }
                 }
             }
+            DeviceAction::PhoneAuthority(_)
+            | DeviceAction::MoveHome
+            | DeviceAction::AppointStandby
+            | DeviceAction::AppointWitness => {}
         }
     }
     fn end_connection(&self, address: &str) {
@@ -1665,6 +1701,7 @@ impl IntelligenceSource for FixtureSettings {
         "just now".clone_into(&mut board.as_of);
     }
     fn change_account(&self, id: &str, change: AccountChange) {
+        orbist_trace::skip!("Preview account edits stay in memory");
         let mut board = self.intelligence.borrow_mut();
         let Some(found) = board.accounts.iter().position(|account| account.id() == id) else {
             return;
@@ -1971,6 +2008,25 @@ fn traces() -> Vec<Trace> {
         all.push(trace(key, provider, model, duration, Vec::new()));
     }
     all
+}
+
+impl crate::sources::GeneralSource for FixtureSettings {
+    fn general(&self) -> GeneralView {
+        orbist_trace::skip!("Read only the preview preferences");
+        self.general.borrow().clone()
+    }
+    fn set_general(&self, choice: GeneralChoice) -> Result<(), String> {
+        orbist_trace::skip!("Preview changes stay in memory");
+        let mut view = self.general.borrow_mut();
+        match choice {
+            GeneralChoice::StartAtLogin(on) => view.start_at_login.on = on,
+            GeneralChoice::Notify(on) => view.notify.on = on,
+            GeneralChoice::ShowInDock(_) => return Err(tr!("Mac only").to_owned()),
+            GeneralChoice::KeepFiles(on) => view.keep_files = on,
+            GeneralChoice::KeepDays(days) => view.keep_days = days,
+        }
+        Ok(())
+    }
 }
 
 impl ObserveSource for FixtureSettings {

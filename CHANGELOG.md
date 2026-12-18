@@ -2,17 +2,37 @@
 
 ## Unreleased
 
-### Configuration
+### Crew
 
 #### Features
 
-- **Inherit a reviewed Orbist home** — Preview settings, import an agent-home checkout or local setup, provision coding tools and recover managed account files. See the [configuration guide](docs/orbist-home.md).
+- **Recover interrupted work** — Review runs that stopped unexpectedly and choose how to continue. Checkpoint restores are protected.
+
+### Desktop
+
+#### Features
+
+- **Dictate requests on the desktop** — Connect an OpenAI-compatible transcription endpoint and speak your request.
+- **Switch first mates and motion from the toolbar** — Open the first-mate switcher, motion controls and shortcut help by mouse or keyboard. Pause all in the tray pauses automation until you resume it.
+
+### Devices
+
+#### Features
+
+- **Set limits for each computer** — Pick a computer in Settings → Intelligence to set how many agents it runs at once and its Balanced or Background preset. Changes for an offline computer wait until it reconnects. Other settings pages are not per computer yet.
+- **Run heavy jobs without overloading a computer** — Start, follow and stop one heavy command from Settings → Devices. Orbist holds it while the processor is busy.
+- **Pair a worker with a one-time code** — Add a headless computer on your network with a one-time code or a terminal QR code.
+
+#### Fixes
+
+- **Move projects from every workspace** — Moving your home to another computer now includes projects from every workspace, not only the open one.
 
 ### Installation
 
 #### Improvements
 
 - **Check release downloads** — Source releases include SHA-256 checksums. Installers explain how to build the libraries while desktop binaries are pending.
+- **Choose stable or nightly when installing** — The install command asks which channel you want. Pass a channel to skip the question.
 
 ### Mobile
 
@@ -29,8 +49,42 @@
 - **Read and reply on smaller screens** — The composer, cards and note controls adapt to narrow screens and landscape on iOS and Android.
 - **Follow work from the task record** — Search for a task and open its record. On a supported coordinator, steer or stop running work and continue an interrupted task.
 
+### Projects
+
+#### Features
+
+- **Review and merge finished work from a card** — Merge cards show committed work ready for review, along with delivery progress and holds.
+
 ### Releases
 
 #### Features
 
 - **Read release notes from one shared ledger** — The changelog, documentation, store notes and update manifest now share the same entries.
+
+#### Improvements
+
+- **See why an update failed** — Orbist explains a failed check, restart or rollback and returns to the previous version if a new one is unhealthy. What’s changed stays available after you dismiss it.
+
+### Routing
+
+#### Features
+
+- **Sign in to provider accounts from Settings** — Run the sign-in on the host computer, see quota freshness and choose where each account is used.
+- **Connect a custom API endpoint** — Use a compatible endpoint with a key stored in the device vault.
+
+### Security
+
+#### Features
+
+- **Review and revoke Always grants** — See the approval policy that applies and revoke grants you no longer want.
+
+### Settings
+
+#### Features
+
+- **Use the desktop app in twelve languages** — Choose English, Español, Tiếng Việt, 简体中文, 繁體中文, 日本語, 한국어, Français, Deutsch, Português (Brasil), Русский or العربية in Settings → Appearance. Arabic text displays, but the layout stays left to right.
+- **Change everyday choices in General** — Start Orbist at login on Linux and macOS, choose notifications and decide how long to keep the working files of closed tasks. Files are kept forever unless you change it.
+
+#### Improvements
+
+- **Keep your keyboard shortcuts** — Changed and removed shortcuts now survive a restart.

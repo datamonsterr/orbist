@@ -1,6 +1,5 @@
 use crate::card::Fact;
 use crate::flows::{Build, Configuration, Enrollment, Placement, Project, Voice, Workload};
-use crate::locale::LOCALES;
 
 pub const THEMES: [&str; 6] = [
     "Dark",
@@ -39,7 +38,6 @@ pub const APP_FONTS: [&str; 2] = ["Space Grotesk", "System"];
 pub const READING_FONTS: [&str; 3] = ["Same as the app font", "Source Serif", "System"];
 pub const CODE_FONTS: [&str; 3] = ["JetBrains Mono", "Fira Code", "System mono"];
 pub const STYLES: [&str; 3] = ["Orbist", "Deep field", "Rain"];
-pub const LANGUAGES: [&str; 2] = [LOCALES[0].0, LOCALES[1].0];
 
 pub trait AppearanceSource {
     fn appearance(&self) -> Appearance;
@@ -137,6 +135,7 @@ pub trait ProjectSource {
     fn set_autonomy(&self, project: usize, autonomy: usize);
     fn change_project(&self, project: usize, change: &ProjectChange);
     fn projects_home(&self) -> String;
+    fn set_projects_home(&self, path: &str) -> Result<(), String>;
     fn task_key(&self) -> String;
     fn set_task_key(&self, key: &str);
 
@@ -233,21 +232,28 @@ pub struct Mate {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DeviceAction {
+    PhoneAuthority(bool),
     Update,
     Restart,
     Rename(String),
     ChangeAddress(String),
+    MoveHome,
+    AppointStandby,
+    AppointWitness,
     Remove,
 }
 
 #[derive(Clone, Debug)]
 pub struct Standby {
+    pub handoff: Option<String>,
+    pub can_take_over: bool,
     pub active: String,
     pub checkpoint: String,
     pub gap: Option<String>,
     pub witness: Option<String>,
     pub election: Option<String>,
     pub remedy: Option<String>,
+    pub successor: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -277,6 +283,7 @@ pub struct DeviceBoard {
     pub enrollment: Option<Enrollment>,
     pub moving: Option<(String, u8)>,
     pub refusals: Vec<(String, String)>,
+    pub home_move: Option<orbist_protocol::fleet::HomeMoveView>,
     pub mates: Vec<Mate>,
     pub update: Option<(String, String)>,
     pub connections: Vec<(String, String)>,
@@ -294,7 +301,33 @@ pub struct PhoneInvite {
     pub minutes_left: Option<u64>,
 }
 
+pub type DeviceReply = std::sync::mpsc::Receiver<Result<orbist_protocol::LocalReply, String>>;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HeavyGate {
+    pub computer: String,
+    pub busy: Option<String>,
+    pub load: String,
+    pub running: Option<(String, u64)>,
+    pub last: Option<String>,
+    pub notice: Option<String>,
+}
+
 pub trait DeviceSource {
+    fn heavy_gate(&self) -> Option<HeavyGate> {
+        orbist_trace::skip!("Fixtures and remote views have no local service");
+        None
+    }
+    fn run_heavy(&self, _command: &str) {
+        orbist_trace::skip!("Fixtures and remote views have no local service");
+    }
+    fn stop_heavy(&self) {
+        orbist_trace::skip!("Fixtures and remote views have no local service");
+    }
+    fn device_request(&self, _request: orbist_protocol::LocalRequest) -> Option<DeviceReply> {
+        orbist_trace::skip!("Fixture devices have no authenticated service");
+        None
+    }
     fn set_limit(&self, _node: Option<String>, _key: &str, _value: &str) -> Result<(), String> {
         orbist_trace::skip!("Only live devices support coordinator policy edits");
         Err("No local service".into())
@@ -396,6 +429,15 @@ pub trait DeviceSource {
         Err("Live home import unavailable in fixture mode".to_owned())
     }
     fn retry_move(&self);
+    fn cancel_home_move(&self, _id: &str) {
+        orbist_trace::skip!("Default action for sources without live fleet controls");
+    }
+    fn take_over(&self, _confirmed: bool) {
+        orbist_trace::skip!("Default action for sources without live fleet controls");
+    }
+    fn planned_takeover(&self, _target: &str) {
+        orbist_trace::skip!("Default action for sources without live fleet controls");
+    }
     fn device_action(&self, name: &str, action: DeviceAction);
     fn end_connection(&self, address: &str);
     fn decide_desktop(&self, request: &orbist_protocol::DesktopRequest, allow: bool);
@@ -854,7 +896,21 @@ pub struct PanelEntry {
     pub empty_note: Option<String>,
 }
 
+pub struct BatchMember {
+    pub project: usize,
+    pub name: String,
+    pub task: String,
+    pub step: orbist_engine::execution::forge::live::Step,
+    pub held: bool,
+    pub paused: bool,
+}
+
 pub trait PanelSource {
+    fn batches(&self) -> Vec<BatchMember> {
+        orbist_trace::skip!("Fixture workspaces have no delivery journal");
+        Vec::new()
+    }
+
     fn panel_entries(&self) -> Vec<PanelEntry>;
     fn panel_visibility(&self, name: &str) -> Visibility {
         self.panel_entries()
@@ -1119,8 +1175,48 @@ pub trait ObserveSource {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GeneralToggle {
+    pub on: bool,
+    pub unsupported: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GeneralView {
+    pub start_at_login: GeneralToggle,
+    pub notify: GeneralToggle,
+    pub show_in_dock: GeneralToggle,
+    pub keep_files: bool,
+    pub keep_days: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GeneralChoice {
+    StartAtLogin(bool),
+    Notify(bool),
+    ShowInDock(bool),
+    KeepFiles(bool),
+    KeepDays(u32),
+}
+
+pub const KEEP_DAYS: [u32; 4] = [1, 7, 30, 0];
+
+pub trait GeneralSource {
+    fn installed_desktop(&self) -> bool {
+        orbist_trace::skip!("A preview cannot remove the installed desktop");
+        false
+    }
+    fn dictation_folder(&self) -> Option<std::path::PathBuf> {
+        orbist_trace::skip!("Fixture has no device vault");
+        None
+    }
+    fn general(&self) -> GeneralView;
+    fn set_general(&self, choice: GeneralChoice) -> Result<(), String>;
+}
+
 pub trait SettingsSources:
     AppearanceSource
+    + GeneralSource
     + ProjectSource
     + DeviceSource
     + ModelSource
@@ -1137,6 +1233,7 @@ pub trait SettingsSources:
 
 impl<T> SettingsSources for T where
     T: AppearanceSource
+        + GeneralSource
         + ProjectSource
         + DeviceSource
         + ModelSource
@@ -1164,6 +1261,7 @@ fn panel(name: &str, right: bool, visibility: Visibility, note: Option<&str>) ->
 
 #[must_use]
 pub fn default_panels() -> Vec<PanelEntry> {
+    orbist_trace::skip!("Initial panel layout is static");
     vec![
         panel("Activity", false, Visibility::Collapsed, None),
         panel("Tasks", false, Visibility::Collapsed, None),
@@ -1173,6 +1271,11 @@ pub fn default_panels() -> Vec<PanelEntry> {
             Visibility::Collapsed,
             Some("Shows once there is knowledge"),
         ),
+        panel("Automation", true, Visibility::Collapsed, None),
+        PanelEntry {
+            bottom: true,
+            ..panel("Batches", true, Visibility::Collapsed, None)
+        },
         panel("Crew", true, Visibility::Shown, None),
         PanelEntry {
             bottom: true,

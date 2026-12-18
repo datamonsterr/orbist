@@ -1837,7 +1837,15 @@ fn target(home: &Coordinator, device: Option<NodeKey>) -> Result<NodeKey, String
 fn config_view(home: &Coordinator, node: &NodeKey) -> Result<Value, String> {
     orbist_trace::skip!("Read-only effective device configuration");
     let config = home.device_settings(node).map_err(text)?;
-    let resolved = orbist_engine::setup::device_layers(&config);
+    let mut resolved = serde_json::Map::new();
+    for (key, row) in desktop::machine::device_layers(home, node).map_err(text)? {
+        let desired = config
+            .values
+            .iter()
+            .find(|(k, _)| format!("{k:?}") == key)
+            .map(|(_, v)| format!("{v:?}"));
+        resolved.insert(key, json!({"value":row.value,"winner":row.source,"policy_limit":row.policy_limit,"desired":desired}));
+    }
     let last = home
         .status(node, orbist_protocol::Timestamp(crate::view::millis()))
         .map(|s| s.last_seen.0);
@@ -1852,6 +1860,6 @@ fn config_view(home: &Coordinator, node: &NodeKey) -> Result<Value, String> {
             orbist_fleet::ControlState::Failed(_) => "Failed",
         });
     Ok(
-        json!({"target":node,"settings":resolved,"policy_limit":{"Cap":2},"revision":config,"last_contact_ms":last,"sign_in":sign_in}),
+        json!({"target":node,"settings":resolved,"revision":config,"last_contact_ms":last,"sign_in":sign_in}),
     )
 }

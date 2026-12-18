@@ -37,6 +37,33 @@ use super::{Lifecycle, Worker, configure};
 type TestResult = Result<(), Box<dyn Error>>;
 
 #[test]
+fn verified_cap_changes_worker_poll_after_restart() -> TestResult {
+    use orbist_protocol::control::{SettingKey, SettingValue, Values};
+    orbist_trace::skip!("Check actual worker capacity before and after verified installation");
+    let temp = tempfile::tempdir()?;
+    let data = temp.path();
+    let state = data.join("worker");
+    let node = NodeKey("studio".into());
+    let programs = Programs::none();
+    let mut device = Device::new(DeviceKey::generate()?, Role::Worker);
+    let mut worker = Worker::open(&state, &programs, &node)?;
+    worker.load_device_cap(data)?;
+    assert_eq!(worker.poll(&mut device, 1)?.capacity, 1);
+    desktop::install_revision(
+        data,
+        1,
+        &Values::from([(SettingKey::Cap, SettingValue::Two)]),
+    )?;
+    worker.load_device_cap(data)?;
+    assert_eq!(worker.poll(&mut device, 2)?.capacity, 2);
+    drop(worker);
+    let mut worker = Worker::open(&state, &programs, &node)?;
+    worker.load_device_cap(data)?;
+    assert_eq!(worker.poll(&mut device, 3)?.capacity, 2);
+    Ok(())
+}
+
+#[test]
 fn suspended_worker_reports_blocked() {
     let (_, status, summary, _) = super::classify_outcome(false, Err(DriveError::Suspended));
     assert_eq!(status, Status::Blocked);

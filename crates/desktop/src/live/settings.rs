@@ -794,18 +794,20 @@ fn live_configuration(fleet: &orbist_protocol::fleet::View, home: &Home) -> Conf
             };
         };
         return Configuration {
-            settings: orbist_engine::setup::device_layers(&config)
-                .into_values()
-                .map(|row| crate::flows::Setting {
-                    name: row.key,
-                    value: row.value.unwrap_or_default(),
-                    source: row
-                        .winner
-                        .map_or_else(|| "policy".into(), |source| format!("{source:?}")),
-                    host: home.computer.clone(),
-                    revision: u32::try_from(config.desired).unwrap_or(u32::MAX),
-                })
-                .collect(),
+            settings: orbist_engine::desktop::machine::device_layers(
+                &coordinator,
+                &coordinator.identity().node_key,
+            )
+            .unwrap_or_default()
+            .into_values()
+            .map(|row| crate::flows::Setting {
+                name: row.key,
+                value: row.value,
+                source: row.source,
+                host: home.computer.clone(),
+                revision: u32::try_from(config.applied).unwrap_or(u32::MAX),
+            })
+            .collect(),
         };
     };
     let settings = machine

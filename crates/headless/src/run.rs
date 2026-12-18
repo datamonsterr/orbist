@@ -1391,6 +1391,7 @@ type WorkerLogin = (u64, std::sync::mpsc::Receiver<bool>);
 
 async fn follow_orders<T: Transport>(
     login: &mut Option<WorkerLogin>,
+    worker: Option<&mut Worker>,
     directory: &Path,
     agents: &Agents,
     transport: &T,
@@ -1409,7 +1410,13 @@ async fn follow_orders<T: Transport>(
     match order.action {
         DeviceControl::Configure { values } => {
             let revision = order.id & !orbist_protocol::control::CONFIG_BIT;
-            let result = orbist_engine::desktop::install_revision(directory, revision, &values);
+            let result = orbist_engine::desktop::install_revision(directory, revision, &values)
+                .and_then(|()| {
+                    worker
+                        .ok_or("Worker unavailable")?
+                        .load_device_cap(directory)
+                        .map_err(|_| "Install failed".to_owned())
+                });
             device.report_control(order.id, result.err().map(|_| "Install failed".into()));
         }
         DeviceControl::SignInCodex => {
@@ -1572,7 +1579,8 @@ async fn work<T: Transport>(
     let root = directory.join("worker");
     let mut worker = if device.role().runs_work() {
         let node = transport.local_identity().node_key.clone();
-        let worker = Worker::open(&root, &agents.programs, &node)?;
+        let mut worker = Worker::open(&root, &agents.programs, &node)?;
+        worker.load_device_cap(directory)?;
         transfer::cleanup(&root)?;
         Some(worker)
     } else {
@@ -1614,6 +1622,7 @@ async fn work<T: Transport>(
                 }
                 follow_orders(
                     &mut login,
+                    worker.as_mut(),
                     directory,
                     agents,
                     transport,

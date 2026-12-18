@@ -1,5 +1,8 @@
+use orbist_domain::tasks::{AttemptId, AttemptRef, TaskId};
+use orbist_engine::desktop::{fleet, machine};
 use orbist_fleet::{Coordinator, Device, exchange};
 use orbist_net::{MemoryNetwork, Transport};
+use orbist_protocol::workload::{Order, Poll, Profile};
 use orbist_protocol::{
     DeviceControl, DeviceKey, NodeKey, PeerIdentity, Role, TailnetId, Timestamp,
     control::{CONFIG_BIT, SettingKey, SettingValue},
@@ -38,18 +41,17 @@ async fn pending_device_revision_converges_after_reconnect()
             .liveness,
         orbist_fleet::Liveness::Offline
     );
+    let initial = machine::device_layers(&coordinator, &node)?;
+    assert_eq!(initial["Preset"].value, "Dedicated");
+    assert_eq!(initial["Preset"].source, "Default");
+    assert_eq!(initial["Cap"].value, "1");
+    assert_eq!(initial["Cap"].source, "Worker capacity");
+    assert_eq!(initial["Cap"].policy_limit.as_deref(), Some("4"));
     let pending = coordinator.edit_device(&node, SettingKey::Cap, SettingValue::Two, 0)?;
     assert!(pending.pending());
-    let layers = orbist_engine::setup::device_layers(&pending);
-    assert_eq!(layers["Cap"].value.as_deref(), Some("Two"));
-    assert_eq!(
-        layers["Cap"].winner,
-        Some(orbist_engine::setup::LayerSource::Machine)
-    );
-    assert_eq!(
-        layers["Panels"].winner,
-        Some(orbist_engine::setup::LayerSource::Template)
-    );
+    let layers = machine::device_layers(&coordinator, &node)?;
+    assert_eq!(layers["Cap"].value, "1");
+    assert!(layers["Cap"].pending);
     assert_eq!(
         coordinator
             .edit_device(&node, SettingKey::Cap, SettingValue::One, 0)
@@ -59,7 +61,7 @@ async fn pending_device_revision_converges_after_reconnect()
     );
     assert!(
         coordinator
-            .edit_device(&node, SettingKey::Cap, SettingValue::On, 1)
+            .edit_device(&node, SettingKey::Cap, SettingValue::Balanced, 1)
             .is_err()
     );
     exchange(
@@ -88,5 +90,70 @@ async fn pending_device_revision_converges_after_reconnect()
     assert!(!applied.pending());
     assert_eq!(applied.installed, pending.values);
     assert!(device.take_control().is_none());
+    verify_dispatch(&mut coordinator, &home, &mut device, &peer).await
+}
+
+async fn verify_dispatch(
+    coordinator: &mut Coordinator,
+    home: &orbist_net::MemoryTransport,
+    device: &mut Device,
+    peer: &orbist_net::MemoryTransport,
+) -> Result<(), Box<dyn std::error::Error>> {
+    orbist_trace::skip!("Worker advertises four slots but accepts only two reservations");
+    let node = peer.local_identity().node_key.clone();
+    let profile = Profile {
+        project: 7,
+        repository: "orbist".into(),
+        revision: 42,
+        driver: "claude".into(),
+        account: "acct-1".into(),
+        grants: vec!["read".into()],
+    };
+    let now = Timestamp(900_003);
+    let poll = Poll {
+        generation: device.authenticated_generation().unwrap_or_default(),
+        profiles: vec![profile.clone()],
+        observed_ms: now.0,
+        capacity: 4,
+        event: None,
+        transfer: None,
+    };
+    {
+        let server = async {
+            while let Ok(mut connection) = home.accept().await {
+                let _ended = orbist_fleet::serve(coordinator, &mut connection, now).await;
+            }
+            std::future::pending().await
+        };
+        tokio::select! {
+            biased;
+            result = device.sync_work(peer,Some(&poll)) => result,
+            result = server => result,
+        }?
+        .ok_or("expected batch")?;
+    }
+    let view = fleet::view(coordinator, now.0)?;
+    assert_eq!(view.workers[0].free_slots, 2);
+    let local = machine::device_layers(coordinator, &coordinator.identity().node_key)?;
+    assert_eq!(local["Cap"].value, "4");
+    let order = |task: &str| Order {
+        attempt: AttemptRef {
+            task_id: TaskId(task.into()),
+            attempt_id: AttemptId("1".into()),
+        },
+        origin: "first-mate".into(),
+        worker: node.clone(),
+        profile: profile.clone(),
+        prompt: "implement feature".into(),
+        instructions: vec![],
+        limits: None,
+        handoff: None,
+    };
+    coordinator.dispatch_order(order("ORB-1"), &[])?;
+    coordinator.dispatch_order(order("ORB-2"), &[])?;
+    assert_eq!(
+        coordinator.dispatch_order(order("ORB-3"), &[]),
+        Err(orbist_protocol::Refusal::OutOfScope)
+    );
     Ok(())
 }

@@ -8,6 +8,11 @@ use crate::{
 use orbist_fleet::{
     Applied, Coordinator, Installer, ReplicaError, applied_settings, apply_setting,
 };
+use orbist_protocol::{
+    NodeKey,
+    control::{DeviceSettings, SettingKey, SettingValue},
+    fleet::EffectiveSettingView,
+};
 use orbist_routing::{
     Resources,
     presets::{Dimension, Limits, Reading, admission},
@@ -15,6 +20,7 @@ use orbist_routing::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
+    collections::BTreeMap,
     fs,
     io::Write,
     path::{Path, PathBuf},
@@ -318,6 +324,153 @@ fn utc_hour() -> u8 {
     .unwrap_or_default()
 }
 
+struct DeviceCapacity {
+    capacity: Capacity,
+    preset_source: &'static str,
+    cap_source: &'static str,
+    ceiling: u32,
+}
+
+fn resolve_capacity(
+    home: &Coordinator,
+    node: &NodeKey,
+    load: u8,
+    config: &DeviceSettings,
+) -> Result<DeviceCapacity, ReplicaError> {
+    orbist_trace::skip!("Resolve verified overrides under machine pauses and slot limits");
+    let local = node == &home.identity().node_key;
+    let name = if local {
+        &home.identity().device_name
+    } else {
+        home.member_name(node).unwrap_or(&node.0)
+    };
+    let saved = crate::journal::get::<Applied>(home, &format!("applied/machine/{}", node.0))?;
+    let (mut capacity, mut preset_source) = if let Some(saved) = saved {
+        let policy: Policy = serde_json::from_str(&saved.value)?;
+        let source = if policy.chosen.is_some()
+            || matches!(policy.enrollment, Some(Enrollment::Paired(Profile::Worker)))
+        {
+            "Machine policy"
+        } else {
+            "Load recommendation"
+        };
+        (effective(&policy, recommend(load)), source)
+    } else if let Some(cap) = crate::journal::get(home, &execution::capacity_key(name))? {
+        (cap, "Machine policy")
+    } else if let Some(cap) = crate::journal::get(home, &execution::capacity_key(&node.0))? {
+        (cap, "Machine policy")
+    } else {
+        (Capacity::default(), "Default")
+    };
+    if capacity.preset == Preset::Paused {
+        preset_source = "Machine policy";
+    } else if let Some(value) = config.installed.get(&SettingKey::Preset) {
+        capacity.preset = match value {
+            SettingValue::Background => Preset::Background,
+            SettingValue::Balanced => Preset::Balanced,
+            _ => return Err(ReplicaError::Unreplicated),
+        };
+        preset_source = "Device";
+    }
+    let mut cap_source = if capacity.preset == Preset::Paused || capacity.agents != u32::MAX {
+        "Machine policy"
+    } else {
+        "Preset"
+    };
+    let ceiling = capacity.agent_slots(0).capacity;
+    capacity.agents = ceiling;
+    if !local && config.agent_cap().is_none() {
+        let running = home.status(node, home.now()).map_or(0, |status| {
+            u32::try_from(status.running.len()).unwrap_or(u32::MAX)
+        });
+        let slots = home.worker_profiles().find(|(id, ..)| *id == node).map_or(
+            orbist_protocol::control::DEFAULT_WORKER_SLOTS,
+            |(_, _, _, free)| free.saturating_add(running),
+        );
+        if slots < ceiling {
+            capacity.agents = slots;
+            cap_source = "Worker capacity";
+        }
+    }
+    if let Some(cap) = config.agent_cap().filter(|cap| *cap <= ceiling) {
+        capacity.agents = cap;
+        cap_source = "Device";
+    }
+    Ok(DeviceCapacity {
+        capacity,
+        preset_source,
+        cap_source,
+        ceiling,
+    })
+}
+
+pub(super) fn device_capacity(
+    home: &Coordinator,
+    node: &NodeKey,
+) -> Result<Capacity, ReplicaError> {
+    orbist_trace::skip!("Read admission capacity for one enrolled identity");
+    Ok(device_resolution(home, node, &home.device_settings(node)?)?.capacity)
+}
+
+fn device_resolution(
+    home: &Coordinator,
+    node: &NodeKey,
+    config: &DeviceSettings,
+) -> Result<DeviceCapacity, ReplicaError> {
+    orbist_trace::skip!("Read current machine load for automatic preset");
+    let load = if node == &home.identity().node_key {
+        cpu_load().1
+    } else {
+        let reading = crate::journal::get::<Telemetry>(home, &execution::telemetry_key(node))?
+            .unwrap_or_default();
+        u8::try_from((reading.used.cpu_millicores / 10).min(100)).unwrap_or(100)
+    };
+    resolve_capacity(home, node, load, config)
+}
+
+pub fn device_layers(
+    home: &Coordinator,
+    node: &NodeKey,
+) -> Result<BTreeMap<String, EffectiveSettingView>, ReplicaError> {
+    orbist_trace::skip!("Project the same capacity used by placement and local launch");
+    let config = home.device_settings(node)?;
+    let resolved = device_resolution(home, node, &config)?;
+    let preset = resolved.capacity.preset;
+    let rows = [
+        (
+            "Preset",
+            format!("{preset:?}"),
+            resolved.preset_source,
+            (preset == Preset::Paused).then(|| "Paused".to_owned()),
+        ),
+        (
+            "Cap",
+            resolved.capacity.agent_slots(0).capacity.to_string(),
+            resolved.cap_source,
+            Some(resolved.ceiling.to_string()),
+        ),
+    ];
+    Ok(rows
+        .into_iter()
+        .map(|(key, value, source, policy_limit)| {
+            (
+                key.into(),
+                EffectiveSettingView {
+                    key: key.into(),
+                    value,
+                    source: source.into(),
+                    target: node.0.clone(),
+                    policy_limit,
+                    desired_revision: format!("rev {}", config.desired),
+                    applied_revision: format!("rev {}", config.applied),
+                    pending: config.pending(),
+                    conflict: None,
+                },
+            )
+        })
+        .collect())
+}
+
 pub(super) fn worker_blocked(
     home: &mut Coordinator,
     worker: &orbist_protocol::fleet::Worker,
@@ -326,13 +479,7 @@ pub(super) fn worker_blocked(
     orbist_trace::skip!("Placement records the worker capacity blocker");
     let journal = Journal(home);
     let reading = execution::telemetry(&journal, &worker.id)?;
-    let key = format!("applied/machine/{}", worker.id.0);
-    let cap = if let Some(saved) = crate::journal::get::<Applied>(journal.0, &key)? {
-        let load = u8::try_from((reading.used.cpu_millicores / 10).min(100)).unwrap_or(100);
-        effective(&serde_json::from_str(&saved.value)?, recommend(load))
-    } else {
-        execution::capacity(&journal, &worker.name)?
-    };
+    let cap = device_capacity(journal.0, &worker.id)?;
     Ok(reason(
         &cap,
         &reading,
@@ -343,16 +490,14 @@ pub(super) fn worker_blocked(
 
 pub fn blocked(home: &mut Coordinator, task: &str) -> Result<Option<&'static str>, ReplicaError> {
     orbist_trace::skip!("Repeated queue and authorization checks, holds recorded by the caller");
-    let name = home.identity().device_name.clone();
-    let key = format!("applied/machine/{}", home.identity().node_key.0);
-    let saved = crate::journal::get::<Applied>(home, &key)?;
-    let journal = Journal(home);
+    let node = &home.identity().node_key;
+    let config = home.device_settings(node)?;
+    if config.pending() {
+        return Ok(Some("Pending device settings"));
+    }
     let (reading, load) = sample();
-    let cap = if let Some(saved) = saved {
-        effective(&serde_json::from_str(&saved.value)?, recommend(load))
-    } else {
-        execution::capacity(&journal, &name)?
-    };
+    let cap = resolve_capacity(home, node, load, &config)?.capacity;
+    let journal = Journal(home);
     let hour = utc_hour();
     Ok(reason(
         &cap,

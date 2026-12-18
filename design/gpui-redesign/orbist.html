@@ -1000,13 +1000,13 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   };
 
   const computers = [
-    { name: "This computer", applied: 3, revision: 3, values: {} },
-    { name: "studio-mac", applied: 4, revision: 4, values: {} },
-    { name: "Laptop", offline: true, applied: 2, revision: 2, values: {} }
+    { name: "This computer", applied: 3, revision: 3, values: { Preset: "Balanced", Cap: 3 }, desired: {} },
+    { name: "studio-mac", applied: 4, revision: 4, values: { Preset: "Dedicated", Cap: 1 }, desired: {} },
+    { name: "Laptop", offline: true, applied: 2, revision: 2, values: { Preset: "Background", Cap: 1 }, desired: {} }
   ];
   let selectedComputer = 0;
   function renderScope(id) {
-    const scoped = ["intelligence", "models", "integrations", "projects", "panels", "observe", "secrets"].includes(id);
+    const scoped = id === "intelligence" && computers.length >= 2;
     $("device-picker").hidden = $("device-banner").hidden = !scoped;
     if (!scoped) return;
     const target = computers[selectedComputer];
@@ -1015,17 +1015,25 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     $("device-target").onchange = event => { selectedComputer = Number(event.target.value); renderSettings(); };
     const pending = target.applied !== target.revision ? ` · Pending rev ${target.revision} · applies when ${target.name} reconnects` : "";
     $("device-banner").textContent = "Editing " + target.name + (target.offline ? " · Stale · last contact 15 min ago" : "") + pending;
-    const edit = document.createElement("button");
-    edit.className = "button";
-    edit.textContent = id === "secrets" ? "Vault references only" : id + (target.values[id] ? " · On" : " · Off");
-    edit.disabled = id === "secrets";
-    edit.onclick = () => {
-      target.values[id] = !target.values[id];
-      target.revision++;
-      if (!target.offline) target.applied = target.revision;
-      renderScope(id);
-    };
-    $("device-banner").append(" ", edit);
+    for (const [key, first, second] of [["Preset", "Balanced", "Background"], ["Cap", 1, 2]]) {
+      const edit = document.createElement("button");
+      edit.className = "button";
+      const desired = target.desired[key];
+      const source = desired && !target.offline ? "Device" : key === "Preset" ? "Machine policy" : selectedComputer ? "Worker capacity" : "Preset";
+      const limit = key === "Cap" ? " · limit " + ({Dedicated: 4, Balanced: 3, Background: 2})[target.values.Preset] : "";
+      edit.textContent = key + ": " + target.values[key] + " · " + source + limit + (desired ? " · desired " + desired : "");
+      edit.onclick = () => {
+        target.desired[key] = (desired ?? target.values[key]) === second ? first : second;
+        target.revision++;
+        if (!target.offline) {
+          target.values[key] = target.desired[key];
+          if (key === "Preset" && !selectedComputer && !target.desired.Cap) target.values.Cap = target.values.Preset === "Balanced" ? 3 : 2;
+          target.applied = target.revision;
+        }
+        renderScope(id);
+      };
+      $("device-banner").append(" ", edit);
+    }
   }
   function renderSettings() {
     const [group, id, title, , lede, sections] = settingsPages.find(page => page[1] === settingsPage);
@@ -1039,7 +1047,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     $("devices-page").hidden = id !== "devices";
     if (!$("device-picker").hidden && selectedComputer !== 0) {
       const target = computers[selectedComputer];
-      $("settings-page").textContent = id === "intelligence" ? "Codex · Sign in on " + target.name : "";
+      $("settings-page").textContent = !target.offline ? "Codex · Sign in on " + target.name : "";
       return;
     }
     if (id === "models") {

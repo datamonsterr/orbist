@@ -101,18 +101,14 @@ impl Coordinator {
     }
 
     pub(crate) fn awaits_update(&self, node: &NodeKey) -> bool {
-        use orbist_protocol::control::SettingValue::{One, Two};
         orbist_trace::skip!("Dispatch checks the durable setting receipt before offering work");
         let Ok(config) = self.device_settings(node) else {
             return true;
         };
-        let cap = match config.installed.get(&SettingKey::Cap) {
-            Some(One) => 1,
-            Some(Two) => 2,
-            _ => usize::MAX,
-        };
         config.pending()
-            || (cap != usize::MAX && self.at_capacity(node, cap))
+            || config
+                .agent_cap()
+                .is_some_and(|cap| self.at_capacity(node, cap as usize))
             || self.control(node).ok().flatten().is_some_and(|known| {
                 matches!(known.order.action, DeviceControl::Update { .. })
                     && known.state != ControlState::Done
@@ -193,7 +189,41 @@ impl Coordinator {
         orbist_trace::skip!("Read-only device receipt lookup");
         Ok(self
             .lookup(Scope::Engine, &format!("device-settings/{}", node.0))?
-            .map(|record| serde_json::from_value(record.value))
+            .map(|mut record| {
+                let mut retired = false;
+                for field in ["values", "installed"] {
+                    if let Some(values) = record
+                        .value
+                        .get_mut(field)
+                        .and_then(serde_json::Value::as_object_mut)
+                    {
+                        let previous = values.len();
+                        values.retain(|key, _| {
+                            !matches!(
+                                key.as_str(),
+                                "routing"
+                                    | "integrations"
+                                    | "vault_reference"
+                                    | "panels"
+                                    | "observe"
+                                    | "project_isolation"
+                            )
+                        });
+                        retired |= values.len() != previous;
+                        if let Some(value) = values.get_mut("preset")
+                            && value.as_str() == Some("quiet")
+                        {
+                            *value = serde_json::json!("background");
+                        }
+                    }
+                }
+                let mut config: DeviceSettings = serde_json::from_value(record.value)?;
+                if retired && config.pending() && config.values == config.installed {
+                    config.applied = config.desired;
+                    config.failed = false;
+                }
+                Ok::<_, serde_json::Error>(config)
+            })
             .transpose()?
             .unwrap_or_default())
     }

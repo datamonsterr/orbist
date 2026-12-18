@@ -28,13 +28,8 @@ pub(super) struct Scope {
 
 pub(super) fn title(tab: SettingsTab) -> &'static str {
     orbist_trace::skip!("Static page scope classification");
-    match tab.group() {
+    match tab {
         SettingsTab::Intelligence => tr!("Intelligence"),
-        SettingsTab::Projects => tr!("Projects"),
-        SettingsTab::Panels => tr!("Panels"),
-        SettingsTab::Secrets => tr!("Secrets"),
-        SettingsTab::Observe => tr!("Observe"),
-        SettingsTab::Integrations => tr!("Integrations"),
         _ => "",
     }
 }
@@ -159,14 +154,18 @@ impl Shell {
             return;
         };
         let [first, second] = key.choices();
-        let value = if config.values.get(&key) == Some(&second) {
+        let row = &mut self.scope.view["settings"][format!("{key:?}")];
+        let Some(current) = row["desired"].as_str().or_else(|| row["value"].as_str()) else {
+            return;
+        };
+        let value = if matches!(current, "Background" | "Two" | "2") {
             first
         } else {
             second
         };
         let base_revision = config.desired;
         config.desired += 1;
-        config.values.insert(key, value);
+        row["desired"] = Value::String(format!("{value:?}"));
         self.scope.error = None;
         self.device_call(
             LocalRequest::SetDeviceSetting {
@@ -306,17 +305,23 @@ pub(super) fn banner(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElemen
     };
     let view = &shell.scope.view;
     if !device.online {
-        let last = view["last_contact_ms"].as_u64().unwrap_or_default();
-        let seconds = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs()
-            .saturating_sub(last / 1000);
-        body = body.child(tr!(
-            "Offline · stale rev {revision} · last contact {seconds}s ago",
-            revision = config.applied,
-            seconds = seconds
-        ));
+        if let Some(last) = view["last_contact_ms"].as_u64() {
+            let seconds = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs()
+                .saturating_sub(last / 1000);
+            body = body.child(tr!(
+                "Offline · stale rev {revision} · last contact {seconds}s ago",
+                revision = config.applied,
+                seconds = seconds
+            ));
+        } else {
+            body = body.child(tr!(
+                "Offline · stale rev {revision}",
+                revision = config.applied
+            ));
+        }
     }
     if config.failed {
         body = body.child(tr!("Install failed · review settings"));
@@ -331,77 +336,63 @@ pub(super) fn banner(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElemen
             )
         });
     }
-    Some(rows(shell, device, config, body, cx).into_any_element())
+    Some(rows(shell, device, body, cx).into_any_element())
 }
 
-fn rows(
-    shell: &Shell,
-    device: &Choice,
-    config: &DeviceSettings,
-    mut body: gpui::Div,
-    cx: &mut Context<Shell>,
-) -> gpui::Div {
+fn rows(shell: &Shell, device: &Choice, mut body: gpui::Div, cx: &mut Context<Shell>) -> gpui::Div {
     orbist_trace::skip!("Render only allowlisted fields on the selected page");
     let view = &shell.scope.view;
     let name = &device.name;
-    let keys: &[SettingKey] = match shell.pages.tab.group() {
-        SettingsTab::Intelligence => &[SettingKey::Routing, SettingKey::Preset, SettingKey::Cap],
-        SettingsTab::Projects => &[SettingKey::ProjectIsolation],
-        SettingsTab::Panels => &[SettingKey::Panels],
-        SettingsTab::Secrets => &[SettingKey::VaultReference],
-        SettingsTab::Observe => &[SettingKey::Observe],
-        SettingsTab::Integrations => &[SettingKey::Integrations],
-        _ => &[],
-    };
-    for &key in keys {
-        let value = config.values.get(&key).copied().unwrap_or(key.choices()[0]);
+    for key in [SettingKey::Preset, SettingKey::Cap] {
         let row = &view["settings"][format!("{key:?}")];
-        let source = row["winner"].as_str().unwrap_or("machine");
-        let limit = if key == SettingKey::Cap {
-            tr!(" · limit 2")
-        } else {
-            ""
+        let (Some(value), Some(source)) = (row["value"].as_str(), row["winner"].as_str()) else {
+            body = body.child(tr!("unsupported"));
+            continue;
         };
+        let limit = row["policy_limit"]
+            .as_str()
+            .map_or_else(String::new, |limit| tr!(" · limit {limit}", limit = limit));
+        let desired = row["desired"].as_str().map_or_else(String::new, |desired| {
+            tr!(" · desired {desired}", desired = label_for(desired))
+        });
         let label = tr!(
             "{key}: {value}",
             key = label_for(&format!("{key:?}")),
-            value = label_for(&format!("{value:?}"))
+            value = if key == SettingKey::Preset {
+                label_for(value)
+            } else {
+                value
+            }
         );
         body = body.child(
             button(("device-row", key as usize), label.clone())
                 .p(px(6.))
                 .child(tr!(
-                    "{label} · {source}{limit}",
+                    "{label} · {source}{limit}{desired}",
                     label = label,
                     source = label_for(source),
-                    limit = limit
+                    limit = limit,
+                    desired = desired
                 ))
                 .on_click(cx.listener(move |shell, _, _, cx| shell.toggle_device(key, cx))),
         );
     }
-    if let Some(node) = device.node.clone() {
-        if shell.pages.tab == SettingsTab::Secrets {
-            body = body.child(tr!(
-                "Vault references only · credentials stay on this device"
-            ));
-        }
-        if shell.pages.tab == SettingsTab::Intelligence && device.online {
-            let label = tr!("Sign in on {name}", name = name);
-            body = body.child(
-                button("device-login", label.clone())
-                    .child(tr!("Codex · {label}", label = label))
-                    .on_click(cx.listener(move |shell, _, _, cx| {
-                        shell.device_call(
-                            LocalRequest::DeviceSignIn {
-                                device: node.clone(),
-                            },
-                            cx,
-                        );
-                    })),
-            );
-            if let Some(status) = view["sign_in"].as_str() {
-                body = body.child(label_for(status));
-            }
+    if let Some(node) = device.node.clone().filter(|_| device.online) {
+        let label = tr!("Sign in on {name}", name = name);
+        body = body.child(
+            button("device-login", label.clone())
+                .child(tr!("Codex · {label}", label = label))
+                .on_click(cx.listener(move |shell, _, _, cx| {
+                    shell.device_call(
+                        LocalRequest::DeviceSignIn {
+                            device: node.clone(),
+                        },
+                        cx,
+                    );
+                })),
+        );
+        if let Some(status) = view["sign_in"].as_str() {
+            body = body.child(label_for(status));
         }
     }
     body
@@ -410,25 +401,19 @@ fn rows(
 fn label_for(value: &str) -> &'static str {
     orbist_trace::skip!("Only known device labels and safe errors are displayed");
     match value {
-        "Routing" => tr!("Routing"),
-        "Integrations" => tr!("Integrations"),
-        "VaultReference" => tr!("VaultReference"),
-        "Panels" => tr!("Panels"),
-        "Observe" => tr!("Observe"),
-        "ProjectIsolation" => tr!("ProjectIsolation"),
+        "Machine policy" => tr!("Machine policy"),
+        "Worker capacity" => tr!("Worker capacity"),
+        "Load recommendation" => tr!("Load recommendation"),
+        "Default" => tr!("Default"),
+        "Device" => tr!("Device"),
         "Preset" => tr!("Preset"),
         "Cap" => tr!("Cap"),
-        "On" => tr!("On"),
-        "Off" => tr!("Off"),
         "Balanced" => tr!("Balanced"),
-        "Quiet" => tr!("Quiet"),
-        "DeviceVault" => tr!("DeviceVault"),
-        "AccountVault" => tr!("AccountVault"),
+        "Background" => tr!("Background"),
+        "Dedicated" => tr!("Dedicated"),
+        "Paused" => tr!("Paused"),
         "One" => tr!("One"),
         "Two" => tr!("Two"),
-        "machine" => tr!("machine"),
-        "project" => tr!("project"),
-        "template" => tr!("template"),
         "Waiting" => tr!("Waiting"),
         "Offline" => tr!("Offline"),
         "Failed" => tr!("Failed"),

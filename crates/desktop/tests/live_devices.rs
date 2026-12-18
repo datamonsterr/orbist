@@ -557,16 +557,29 @@ fn picker_edits_only_the_selected_worker(cx: &mut TestAppContext) {
     let served = Served::new(folder.path(), Programs::none());
     let (shell, cx) = window(cx, &served);
     press(cx, "enter");
-    show_settings(&shell, cx, SettingsTab::Panels);
+    show_settings(&shell, cx, SettingsTab::Intelligence);
     assert!(!seen(cx, "Device"));
     let (home, peer, mut studio, _) = enroll(&served);
-    show_settings(&shell, cx, SettingsTab::Panels);
+    show_settings(&shell, cx, SettingsTab::Intelligence);
     click(cx, "Device");
     click(cx, "Device: studio");
-    assert_seen(cx, &["Editing studio", "Panels: Off"]);
-    click(cx, "Panels: Off");
+    assert_seen(cx, &["Editing studio", "Sign in on studio"]);
+    let initial = [
+        "Preset: Balanced",
+        "Preset: Background",
+        "Preset: Dedicated",
+    ]
+    .into_iter()
+    .find(|label| seen(cx, label))
+    .expect("applied worker preset");
+    let expected = if initial == "Preset: Background" {
+        SettingValue::Balanced
+    } else {
+        SettingValue::Background
+    };
+    click(cx, initial);
     served.settle();
-    assert_seen(cx, &["Panels: On"]);
+    assert_seen(cx, &[initial]);
     let worker = folder.path().join("studio");
     std::fs::create_dir(&worker).unwrap();
     served.seed(move |coordinator| {
@@ -580,12 +593,12 @@ fn picker_edits_only_the_selected_worker(cx: &mut TestAppContext) {
         .expect("expected settings");
         orbist_engine::desktop::install_revision(&worker, order.id & !CONFIG_BIT, &values).unwrap();
         let installed = orbist_engine::desktop::applied_device_settings(&worker).unwrap();
-        assert_eq!(installed[0].value, "On");
+        assert_eq!(installed[0].value, format!("{expected:?}"));
         studio.report_control(order.id, None);
         run_exchange(coordinator, &home, &mut studio, &peer, Timestamp(now_ms()));
         let read = coordinator.device_settings(&node).unwrap();
         assert_eq!(read.applied, 1);
-        assert_eq!(read.installed[&SettingKey::Panels], SettingValue::On);
+        assert_eq!(read.installed[&SettingKey::Preset], expected);
         assert_eq!(
             coordinator
                 .device_settings(&coordinator.identity().node_key)
@@ -595,6 +608,14 @@ fn picker_edits_only_the_selected_worker(cx: &mut TestAppContext) {
         );
     });
     for tab in [
+        SettingsTab::Panels,
+        SettingsTab::Integrations,
+        SettingsTab::Projects,
+        SettingsTab::Secrets,
+        SettingsTab::Observe,
+        SettingsTab::Models,
+        SettingsTab::Routing,
+        SettingsTab::Limits,
         SettingsTab::Devices,
         SettingsTab::General,
         SettingsTab::Keyboard,
@@ -603,20 +624,11 @@ fn picker_edits_only_the_selected_worker(cx: &mut TestAppContext) {
         show_settings(&shell, cx, tab);
         assert!(!seen(cx, "Device"));
     }
-    for (tab, row) in [
-        (SettingsTab::Intelligence, "Sign in on studio"),
-        (SettingsTab::Integrations, "Integrations: Off"),
-        (SettingsTab::Projects, "ProjectIsolation: Off"),
-        (SettingsTab::Secrets, "VaultReference: DeviceVault"),
-        (SettingsTab::Observe, "Observe: Off"),
-    ] {
-        show_settings(&shell, cx, tab);
-        assert_seen(cx, &["Editing studio", row]);
-    }
-    show_settings(&shell, cx, SettingsTab::Panels);
+    show_settings(&shell, cx, SettingsTab::Intelligence);
+    assert_seen(cx, &["Editing studio"]);
     click(cx, "Device");
     click(cx, "Device: studio");
-    assert_seen(cx, &["Panels: On"]);
+    assert_seen(cx, &[&format!("Preset: {expected:?}")]);
 }
 
 #[gpui::test]

@@ -86,6 +86,18 @@ fn first_run_needs_no_import_and_no_git(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn fresh_settings_cannot_send_secret_import_to_an_absent_agent(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().expect("temporary folder");
+    let first = home(folder.path());
+    let (shell, cx) = window(cx, &first);
+    press(cx, "enter");
+    common::show_settings(&shell, cx, SettingsTab::Secrets);
+    click(cx, "Move · No accounts");
+    assert_seen(cx, &["Settings page"]);
+    assert_eq!(shell.read_with(cx, Shell::composer_text), "");
+}
+
+#[gpui::test]
 fn a_typed_ask_is_a_durable_task_in_its_project(cx: &mut TestAppContext) {
     let folder = tempfile::tempdir().expect("a temporary folder");
     {
@@ -211,6 +223,27 @@ fn every_settings_page_opens_on_an_empty_home(cx: &mut TestAppContext) {
     }
 }
 
+fn commit_standup(repo: &Path, text: &str) {
+    let declaration = repo.join(".orbist/rules/1.txt");
+    fs::create_dir_all(repo.join(".orbist/rules")).expect("rule directory");
+    fs::write(&declaration, text).expect("project declaration");
+    for args in [
+        &["init", "-b", "main"][..],
+        &["add", ".orbist/rules/1.txt"],
+        &["commit", "-m", "Declare standup"],
+    ] {
+        assert!(
+            std::process::Command::new("git")
+                .current_dir(repo)
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.org"])
+                .args(args)
+                .status()
+                .expect("git")
+                .success()
+        );
+    }
+}
+
 #[gpui::test]
 fn settings_pages_show_what_the_engine_holds(cx: &mut TestAppContext) {
     let folder = tempfile::tempdir().expect("a temporary folder");
@@ -221,6 +254,7 @@ fn settings_pages_show_what_the_engine_holds(cx: &mut TestAppContext) {
             name: "github".into(),
             external: true,
             actions: vec!["push".into()],
+            ..work::Integration::default()
         };
         work::configure_integration(engine, &github).expect("an integration");
         work::save_runbook(engine, ProjectId(1), "release", "tag, then publish")
@@ -276,6 +310,7 @@ fn settings_pages_show_what_the_engine_holds(cx: &mut TestAppContext) {
 
     let rule = first.rules().remove(0);
     assert_eq!((rule.project.as_str(), rule.state()), ("notes", "Draft"));
+    commit_standup(&folder.path().join("notes"), &rule.declared());
     assert!(first.approve(0, &rule.declared()));
     first.settle();
     assert_eq!(first.rules()[0].state(), "On");
@@ -397,6 +432,78 @@ fn the_commit_identity_comes_from_the_engine() {
     );
 }
 
+#[gpui::test]
+fn live_mcp_setup_and_health_need_no_account(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt;
+    let folder = tempfile::tempdir().expect("temporary folder");
+    let path = folder.path().join("docs");
+    fs::write(
+        &path,
+        r#"#!/bin/sh
+read -r init
+echo '{"id":1,"result":{}}'
+read -r ready
+read -r list
+echo '{"id":2,"result":{"_meta":{"account":"taylor"},"tools":[{"name":"read"}]}}'
+"#,
+    )
+    .expect("server");
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).expect("executable");
+    let first = home(folder.path());
+    let (shell, cx) = window(cx, &first);
+    press(cx, "enter");
+    common::show_settings(&shell, cx, SettingsTab::Integrations);
+    click(cx, "Connect: MCP server");
+    click(cx, "Integration name");
+    type_into(cx, "docs");
+    click(cx, "Absolute program path or HTTPS URL");
+    type_into(cx, &path.to_string_lossy());
+    click(cx, "Connect MCP");
+    first.settle();
+    let row = first.integrations().remove(0);
+    assert_eq!(row.signed_in.as_deref(), Some("taylor"));
+    assert!(row.healthy && row.checked_at.is_some() && row.actions[0].ask);
+    assert_eq!(first.identity().signed_in_on, (1, 1));
+    assert_eq!(shell.read_with(cx, Shell::composer_text), "");
+    common::show_settings(&shell, cx, SettingsTab::Integrations);
+    click(cx, "docs: Actions");
+    click(cx, "docs read: Run");
+    assert_seen(cx, &["Allow once"]);
+    click(cx, "Cancel");
+    fs::remove_file(path).expect("stop server");
+    click(cx, "docs: Check now");
+    first.settle();
+    assert!(!first.integrations()[0].healthy);
+}
+
+#[test]
+fn offline_skills_and_bundled_runbooks_are_live() {
+    let folder = tempfile::tempdir().expect("temporary folder");
+    let first = home(folder.path());
+    assert!(first.models().skills.contains("orbist-config (BuiltIn)"));
+    let book = first
+        .runbooks()
+        .into_iter()
+        .find(|b| !b.yours)
+        .expect("built-in");
+    first.toggle_runbook(&book.name);
+    first.settle();
+    assert!(
+        first
+            .runbooks()
+            .iter()
+            .any(|b| b.name == book.name && b.on != book.on)
+    );
+    first.copy_runbook(&book.name);
+    first.settle();
+    assert!(
+        first
+            .runbooks()
+            .iter()
+            .any(|b| b.yours && b.name == format!("My {}", book.name) && b.hint == book.hint)
+    );
+}
+
 #[test]
 fn a_runbook_proposal_is_shown_and_approved_or_dismissed() {
     let folder = tempfile::tempdir().expect("a temporary folder");
@@ -436,7 +543,7 @@ fn a_runbook_proposal_is_shown_and_approved_or_dismissed() {
     first.dismiss_proposal();
     first.settle();
     assert_eq!(first.proposal(), None);
-    assert_eq!(first.runbooks().len(), 1);
+    assert_eq!(first.runbooks().iter().filter(|book| book.yours).count(), 1);
 }
 
 #[test]
@@ -456,20 +563,27 @@ fn a_trace_lists_the_turns_the_engine_observed() {
     .0;
     first.seed(move |engine| {
         spend(&mut desktop::Journal(engine), "work account", &task, 400).expect("a charge");
-        for (message, tokens) in [("reading the notes", 100), ("writing the index", 300)] {
+        for (message, tokens, duration_ms, call_tokens, call_ms) in [
+            ("reading the notes", 100, 1_500, 60, 400),
+            ("writing the index", 300, 2_500, 220, 900),
+        ] {
             let turn = desktop::Turn {
                 message: message.into(),
                 tokens,
+                duration_ms,
                 calls: vec![desktop::Call {
                     tool: "read".into(),
                     arguments: "notes.md".into(),
                     failed: tokens == 300,
+                    duration_ms: call_ms,
+                    tokens: call_tokens,
                 }],
             };
             desktop::record_turn(engine, &task, &turn).expect("a turn");
         }
     });
     let trace = first.traces().remove(0);
+    assert_eq!(trace.duration, "4s");
     let turns: Vec<_> = trace
         .turns
         .iter()
@@ -484,8 +598,13 @@ fn a_trace_lists_the_turns_the_engine_observed() {
     );
     let call = &trace.turns[1].calls[0];
     assert_eq!(
-        (call.tool.as_str(), call.args.as_str(), call.failed),
-        ("read", "notes.md", true)
+        (
+            call.tool.as_str(),
+            call.args.as_str(),
+            call.cost.as_str(),
+            call.failed
+        ),
+        ("read", "notes.md", "220 tok · 900ms", true)
     );
 }
 
@@ -1093,6 +1212,190 @@ fn record_steer_keeps_focus_after_shift_and_sends_the_whole_message(cx: &mut Tes
 }
 
 #[gpui::test]
+#[allow(clippy::too_many_lines)]
+fn live_check_process_cleans_only_matching_scope_and_heavy_allowlist_enforced(
+    cx: &mut TestAppContext,
+) {
+    use orbist_engine::desktop::HostProcesses;
+    use orbist_fleet::{Identity, Job, Processes, register_job};
+    use std::process::Command;
+
+    let folder = tempfile::tempdir().expect("temporary home");
+    let first = home(folder.path());
+
+    assert!(
+        first
+            .run_heavy("heavy", "echo ok", Some("h0".into()))
+            .is_err()
+    );
+    first
+        .set_heavy_config(
+            vec!["echo ok".into()],
+            None,
+            Some("echo hook-note && exit 1".into()),
+        )
+        .expect("save heavy config");
+    assert!(
+        first
+            .run_heavy("heavy", "echo ok; whoami", Some("h1".into()))
+            .is_err()
+    );
+    let report = first
+        .run_heavy("heavy", "echo ok", Some("h2".into()))
+        .expect("allowed heavy run");
+    assert!(report.ran.as_ref().is_some_and(|ran| ran.succeeded));
+    assert_eq!(report.hook_failure.as_deref(), Some("hook-note"));
+    first.settle();
+
+    let mut target = Command::new("sleep")
+        .arg("60")
+        .spawn()
+        .expect("spawn target");
+    let mut unrelated = Command::new("sleep")
+        .arg("60")
+        .spawn()
+        .expect("spawn unrelated");
+    let mut other_scope = Command::new("sleep")
+        .arg("61")
+        .spawn()
+        .expect("spawn other scope");
+
+    let target_pid = target.id();
+    let unrelated_pid = unrelated.id();
+    let other_pid = other_scope.id();
+    let processes = HostProcesses;
+    let target_identity = processes.identity(target_pid).expect("target identity");
+    let other_identity = processes.identity(other_pid).expect("other identity");
+    let stale_identity = Identity {
+        started: target_identity.started.wrapping_add(777),
+        command: "unrelated-job".to_owned(),
+    };
+    let target_name = format!("{} ({target_pid})", target_identity.command);
+
+    first.seed(move |engine| {
+        register_job(
+            &mut desktop::Journal(engine),
+            &Job {
+                pid: target_pid,
+                identity: target_identity,
+                scope: "scope-live".to_owned(),
+            },
+        )
+        .expect("register target");
+        register_job(
+            &mut desktop::Journal(engine),
+            &Job {
+                pid: unrelated_pid,
+                identity: stale_identity,
+                scope: "scope-live".to_owned(),
+            },
+        )
+        .expect("register stale");
+        register_job(
+            &mut desktop::Journal(engine),
+            &Job {
+                pid: other_pid,
+                identity: other_identity,
+                scope: "scope-other".to_owned(),
+            },
+        )
+        .expect("register other");
+    });
+
+    let (shell, cx) = window(cx, &first);
+    press(cx, "enter");
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.show_settings(SettingsTab::Automation, window, cx);
+        });
+    });
+    cx.run_until_parked();
+    assert_seen(
+        cx,
+        &[
+            "Allowed commands: echo ok",
+            "echo ok: Hook: hook-note",
+            &format!("{target_name}: Check"),
+        ],
+    );
+    click(cx, &format!("{target_name}: Check"));
+    first.settle();
+
+    target.wait().ok();
+    assert!(unrelated.try_wait().expect("unrelated status").is_none());
+    assert!(other_scope.try_wait().expect("other status").is_none());
+    unrelated.kill().ok();
+    unrelated.wait().ok();
+    other_scope.kill().ok();
+    other_scope.wait().ok();
+}
+
+#[gpui::test]
+fn media_providers_configure_directly_without_an_account_and_withdraw(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().expect("temporary home");
+    let first = home(folder.path());
+    assert!(matches!(first.intelligence().accounts.as_slice(), []));
+
+    let (shell, cx) = window(cx, &first);
+    press(cx, "enter");
+    common::show_settings(&shell, cx, SettingsTab::Models);
+    assert_seen(cx, &["Web search: Not set", "Helper: Image generation"]);
+
+    click(cx, "Web search: Add search service");
+    click(cx, "Service name");
+    type_into(cx, "brave");
+    click(cx, "Endpoint URL (optional)");
+    type_into(cx, "https://search.example/v1");
+    click(cx, "API key (optional)");
+    type_into(cx, "sk-desktop-search-key");
+    click(cx, "Save search service");
+    tick(&shell, cx, &first);
+    assert_seen(cx, &["Web search: brave", "Web search: Withdraw"]);
+
+    first.set_model(orbist_desktop::sources::ModelSlot::Image, "gpt-image-1");
+    first.settle();
+    tick(&shell, cx, &first);
+    assert_seen(cx, &["Image generation: Withdraw"]);
+
+    first.seed(|engine| {
+        let journal = &mut desktop::Journal(engine);
+        spend(journal, "brave", "q1", 1).expect("search usage");
+        spend(journal, "openai", "i1", 1).expect("image usage");
+    });
+    let models = first.models();
+    assert_eq!(models.web_search, "brave");
+    assert_eq!(models.web_search_uses, 1);
+    assert!(models.web_search_active);
+    assert_eq!(models.image, "gpt-image-1");
+    assert_eq!(models.image_uses, 1);
+    assert!(models.image_active);
+
+    first
+        .withdraw_media_provider(orbist_protocol::MediaKind::Image)
+        .expect("image provider withdrawn");
+    tick(&shell, cx, &first);
+    click(cx, "Web search: Withdraw");
+    tick(&shell, cx, &first);
+
+    let withdrawn = first.models();
+    assert_eq!(withdrawn.web_search, "Withdrawn");
+    assert!(!withdrawn.web_search_active);
+    assert_eq!(withdrawn.image, "Withdrawn");
+    assert!(!withdrawn.image_active);
+
+    drop(shell);
+    cx.update(|window, _| window.remove_window());
+    cx.run_until_parked();
+    drop(first);
+    let reopened = home(folder.path());
+    let persisted = reopened.models();
+    assert_eq!(persisted.web_search, "Withdrawn");
+    assert!(!persisted.web_search_active);
+    assert_eq!(persisted.image, "Withdrawn");
+    assert!(!persisted.image_active);
+}
+
+#[gpui::test]
 fn keyboard_preferences_survive_restart(cx: &mut TestAppContext) {
     let folder = tempfile::tempdir().expect("a temporary folder");
     {
@@ -1440,6 +1743,105 @@ fn live_devices_and_models_name_each_independent_hold(cx: &mut TestAppContext) {
     }
 }
 
+#[gpui::test]
+fn live_task_browser_returns_control_to_the_agent(cx: &mut TestAppContext) {
+    use orbist_desktop::session::Stage;
+    use orbist_protocol::local::BrowserAction;
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let first = home(folder.path());
+    let workspace = LiveWorkspace::new(Rc::clone(&first));
+    assert!(workspace.ask("global", "Check mail"));
+    first.settle();
+    let task = work::tasks(&first.coordinator(), NavigationTarget::Global).expect("tasks")[0]
+        .id
+        .0
+        .clone();
+    let endpoint = first
+        .service
+        .browser_endpoint(task.clone())
+        .expect("CDP pipe");
+    let (shell, cx) = window(cx, &first);
+    if shell.read_with(cx, |shell, _| shell.session().in_first_run()) {
+        press(cx, "enter");
+    }
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.show_stage(Stage::Record(task.clone()), window, cx);
+        });
+    });
+    press(cx, "7");
+    assert_seen(cx, &["Grant site", "Open URL"]);
+    press(cx, &common::primary_key("l"));
+    type_into(cx, "https://example.test");
+    click(cx, "Grant site");
+    click(cx, "Open URL");
+    click(cx, "Take control");
+    click(cx, "Name");
+    press(cx, &common::primary_key("l"));
+    type_into(cx, "captain");
+    click(cx, "Type into page");
+    click(cx, "Return control");
+    assert_seen(cx, &["Take control"]);
+    let page = first
+        .browser(&task, BrowserAction::AgentInput("continued".into()))
+        .expect("live service")
+        .expect("agent input");
+    assert!(!page.held);
+    click(cx, "Revoke site");
+    assert!(!common::seen(cx, "Take control"));
+    assert_eq!(
+        endpoint.join().expect("CDP endpoint"),
+        ["captain", "continued"]
+    );
+}
+
+#[test]
+fn devices_pause_blocks_queued_work_after_restart() {
+    use orbist_desktop::flows::{Enrollment, Profile, Workload};
+    let folder = tempfile::tempdir().expect("machine home");
+    {
+        let first = home(folder.path());
+        let mut enrollment = Enrollment::default();
+        enrollment.request(Profile::Worker);
+        enrollment.authorize();
+        first.set_enrollment(Some(enrollment));
+        first
+            .set_limit(None, "RAM (MiB)", "512")
+            .expect("apply RAM");
+        first.set_preset(Workload::Paused);
+        assert_eq!(first.devices().placement.chosen, Some(Workload::Paused));
+    }
+    let again = home(folder.path());
+    let board = again.devices();
+    assert_eq!(board.placement.active(), Workload::Paused);
+    assert_eq!(
+        board.enrollment.and_then(|e| e.chosen),
+        Some(Profile::Worker)
+    );
+    assert_eq!(board.policies[0].2.limits()[1].1.as_deref(), Some("512"));
+    let data = folder.path().to_owned();
+    again.seed(move |coordinator| {
+        desktop::queue_run(coordinator, "paused-launch").expect("queue");
+        let orders = desktop::prepare_runs(
+            coordinator,
+            desktop::Setup {
+                data: &data,
+                programs: &Programs::none(),
+            },
+        )
+        .expect("prepare");
+        assert!(orders.is_empty());
+        assert!(
+            desktop::runs(coordinator)
+                .expect("runs")
+                .iter()
+                .any(|r| r.task == "paused-launch"
+                    && r.state == desktop::RunState::Waiting
+                    && r.detail == "paused")
+        );
+    });
+}
+
 #[test]
 fn custom_api_reuses_a_vault_key_only_for_its_reviewed_base() {
     use std::io::{BufRead, BufReader, Write};
@@ -1564,4 +1966,435 @@ fn recorded_ask_survives_restart(cx: &mut TestAppContext) {
         asks(&home(folder.path()), NavigationTarget::Global),
         ["check the notes"]
     );
+}
+
+#[gpui::test]
+fn completion_card_opens_automatically_and_notification_focuses_it(cx: &mut TestAppContext) {
+    use orbist_desktop::session::Overlay;
+    use orbist_store::{Change, Record, Scope};
+
+    let folder = tempfile::tempdir().expect("temporary home");
+    let first = home(folder.path());
+    let (shell, cx) = window(cx, &first);
+    press(cx, "enter");
+    type_into(cx, "Summarize the release notes");
+    press(cx, "enter");
+
+    let posted = Rc::new(RefCell::new(Vec::new()));
+    let clicks = Rc::new(RefCell::new(Vec::new()));
+    cx.update(|window, cx| {
+        let (posted, clicks) = (Rc::clone(&posted), Rc::clone(&clicks));
+        shell.update(cx, |shell, cx| {
+            shell.watch_notices(
+                |_| {},
+                move |notice| posted.borrow_mut().push(notice.clone()),
+                move || clicks.borrow_mut().pop(),
+                window,
+                cx,
+            );
+        });
+    });
+
+    first.seed(|engine| {
+        let run = desktop::Run {
+            task: "t1".into(),
+            state: desktop::RunState::Done,
+            detail: "Release notes summarized https://example.com/notes".into(),
+            account: "acct".into(),
+            provider: "claude".into(),
+            directory: Path::new("").into(),
+            started: 1,
+            ended: 2,
+        };
+        engine
+            .commit_with(
+                None,
+                &[Change::Put(Record {
+                    scope: Scope::Engine,
+                    key: "desktop/run/t1".into(),
+                    value: serde_json::to_value(run).expect("run"),
+                    updated_at: 0,
+                })],
+            )
+            .expect("seed done run");
+    });
+
+    for _ in 0..3 {
+        cx.executor().advance_clock(Duration::from_secs(2));
+        cx.run_until_parked();
+    }
+    let announced: Vec<_> = posted
+        .borrow()
+        .iter()
+        .map(|notice| notice.id.clone())
+        .collect();
+    assert_eq!(announced, ["done/t1"]);
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.session().overlay().cloned()),
+        Some(Overlay::Cards)
+    );
+    assert!(shell.read_with(cx, |shell, _| shell.landed_left("t1")));
+
+    press(cx, "escape");
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.session().overlay().cloned()),
+        None
+    );
+
+    clicks.borrow_mut().push("done/t1".to_owned());
+    cx.executor().advance_clock(Duration::from_secs(2));
+    cx.run_until_parked();
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.session().overlay().cloned()),
+        Some(Overlay::Cards)
+    );
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.current_card().map(|c| c.id)),
+        Some("t1".to_owned())
+    );
+    click(cx, "Pin to canvas, ⏎");
+    first.settle();
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| shell.tick(window, cx));
+    });
+    press(cx, "escape");
+    assert_seen(cx, &["Unpin"]);
+    let notes = first.seed(|engine| desktop::pinned_notes(engine).expect("saved notes"));
+    assert_eq!(notes[0].links, ["https://example.com/notes"]);
+}
+
+#[gpui::test]
+fn waiting_task_detail_shows_inline_decision_and_resolves_approval(cx: &mut TestAppContext) {
+    use orbist_desktop::session::Overlay;
+    use orbist_engine::execution::Ask;
+    use orbist_store::{Change, Record, Scope};
+
+    let folder = tempfile::tempdir().expect("temporary home");
+    let first = home(folder.path());
+    let (shell, cx) = window(cx, &first);
+    press(cx, "enter");
+    type_into(cx, "Inspect orbist setup");
+    press(cx, "enter");
+    type_into(cx, "Delete old cache");
+    press(cx, "enter");
+    first.settle();
+
+    first.seed(|engine| {
+        for (task, command) in [
+            ("t1", "ls -la ~/.local/share/orbist; orbist --help"),
+            ("t2", "rm -rf /tmp/cache"),
+        ] {
+            let run = desktop::Run {
+                task: task.into(),
+                state: desktop::RunState::Working,
+                detail: String::new(),
+                account: "acct".into(),
+                provider: "claude".into(),
+                directory: Path::new("/work").into(),
+                started: 1,
+                ended: 0,
+            };
+            engine
+                .commit_with(
+                    None,
+                    &[Change::Put(Record {
+                        scope: Scope::Engine,
+                        key: format!("desktop/run/{task}"),
+                        value: serde_json::to_value(run).expect("run"),
+                        updated_at: 0,
+                    })],
+                )
+                .expect("seed run");
+            let ask = Ask {
+                tool: "Bash".into(),
+                detail: command.into(),
+            };
+            let _ = desktop::request_approval(engine, task, &ask).expect("approval");
+        }
+    });
+    first.settle();
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.tick(window, cx);
+            shell.open_overlay(Overlay::TaskDetail("t1".into()), window, cx);
+        });
+    });
+    cx.run_until_parked();
+    assert_seen(cx, &["Show command", "Allow once, ⏎"]);
+    click(cx, "Allow once, ⏎");
+    first.settle();
+    let remaining_after_allow = first.seed(|engine| {
+        desktop::pending_approvals(engine)
+            .expect("approvals")
+            .into_iter()
+            .map(|a| a.task)
+            .collect::<Vec<_>>()
+    });
+    assert!(!remaining_after_allow.iter().any(|t| t == "t1"));
+
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.open_overlay(Overlay::TaskDetail("t2".into()), window, cx);
+        });
+    });
+    cx.run_until_parked();
+    let deny_label = format!("Deny, {}", common::keycap("shift-m"));
+    assert_seen(cx, &[&deny_label]);
+    click(cx, &deny_label);
+    first.settle();
+    let remaining_after_deny = first.seed(|engine| {
+        desktop::pending_approvals(engine)
+            .expect("approvals")
+            .into_iter()
+            .map(|a| a.task)
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(remaining_after_deny, Vec::<String>::new());
+}
+
+#[gpui::test]
+fn waiting_state_shows_canvas_badge_composer_count_and_cards_count(cx: &mut TestAppContext) {
+    use orbist_desktop::session::Overlay;
+    use orbist_engine::execution::Ask;
+    use orbist_store::{Change, Record, Scope};
+
+    let folder = tempfile::tempdir().expect("temporary home");
+    let first = home(folder.path());
+    let (shell, cx) = window(cx, &first);
+    press(cx, "enter");
+    type_into(cx, "Check local setup");
+    press(cx, "enter");
+    first.settle();
+
+    first.seed(|engine| {
+        let run = desktop::Run {
+            task: "t1".into(),
+            state: desktop::RunState::Working,
+            detail: String::new(),
+            account: "acct".into(),
+            provider: "claude".into(),
+            directory: Path::new("/work").into(),
+            started: 1,
+            ended: 0,
+        };
+        engine
+            .commit_with(
+                None,
+                &[Change::Put(Record {
+                    scope: Scope::Engine,
+                    key: "desktop/run/t1".into(),
+                    value: serde_json::to_value(run).expect("run"),
+                    updated_at: 0,
+                })],
+            )
+            .expect("seed run");
+        let ask = Ask {
+            tool: "Bash".into(),
+            detail: "ls -la".into(),
+        };
+        let _ = desktop::request_approval(engine, "t1", &ask).expect("approval");
+    });
+    first.settle();
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| shell.tick(window, cx));
+    });
+    cx.run_until_parked();
+    assert_seen(cx, &["Needs you", "1 decision waiting", "1 cards"]);
+    click(cx, "1 decision waiting");
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.session().overlay().cloned()),
+        Some(Overlay::Cards)
+    );
+}
+
+#[gpui::test]
+fn live_observe_shows_duration_calls_freeze_and_corpus(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let first = home(folder.path());
+    let notes = project(folder.path(), &first, "notes");
+    assert!(LiveWorkspace::new(Rc::clone(&first)).ask(&notes, "index the field notes"));
+    first.settle();
+    let task = work::tasks(
+        &first.coordinator(),
+        NavigationTarget::Project(ProjectId(1)),
+    )
+    .expect("readable tasks")
+    .remove(0)
+    .id
+    .0;
+    first.seed(move |engine| {
+        spend(&mut desktop::Journal(engine), "work account", &task, 400).expect("a charge");
+        desktop::record_turn(
+            engine,
+            &task,
+            &desktop::Turn {
+                message: "Read and index notes".into(),
+                tokens: 400,
+                duration_ms: 4_000,
+                calls: vec![
+                    desktop::Call {
+                        tool: "read".into(),
+                        arguments: "notes.md".into(),
+                        failed: false,
+                        duration_ms: 400,
+                        tokens: 60,
+                    },
+                    desktop::Call {
+                        tool: "edit".into(),
+                        arguments: "index.md".into(),
+                        failed: false,
+                        duration_ms: 900,
+                        tokens: 220,
+                    },
+                ],
+            },
+        )
+        .expect("a turn");
+    });
+
+    let (shell, cx) = window(cx, &first);
+    press(cx, "enter");
+    common::show_settings(&shell, cx, SettingsTab::Observe);
+    assert_seen(
+        cx,
+        &[
+            "Duration: 4s",
+            "read notes.md",
+            "60 tok · 400ms",
+            "edit index.md",
+            "220 tok · 900ms",
+            "Start freeze recording",
+            "Export corpus",
+        ],
+    );
+    click(cx, "Start freeze recording");
+    assert_seen(cx, &["Stop freeze recording"]);
+    click(cx, "Stop freeze recording");
+    assert_seen(cx, &["Start freeze recording"]);
+    assert!(first.freeze_status().contains("stalls"));
+    click(cx, "Export corpus");
+    assert_seen(cx, &["Export corpus: Exported 1 events"]);
+    assert!(folder.path().join("home").join("corpus.json").is_file());
+}
+
+#[gpui::test]
+fn live_sharing_previews_declines_approves_and_sends_to_recording_sink(cx: &mut TestAppContext) {
+    use orbist_engine::execution::{
+        Scrubbed,
+        disclosure::{Channel, Outbound},
+    };
+    use std::sync::{Arc, Mutex};
+
+    struct RecordingSink(Arc<Mutex<Vec<(Channel, String, String)>>>);
+    impl Outbound for RecordingSink {
+        fn send(&mut self, channel: Channel, destination: &str, body: Scrubbed) {
+            self.0.lock().expect("sink lock").push((
+                channel,
+                destination.to_owned(),
+                body.value().to_string(),
+            ));
+        }
+    }
+
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let first = home(folder.path());
+    let consent = folder.path().join("home/usage-consent");
+    let recorded = Arc::new(Mutex::new(Vec::new()));
+    first.set_diagnostic_sink(Box::new(RecordingSink(Arc::clone(&recorded))));
+    first.register_diagnostic_secret(SecretString::from("sk-canary-live-secret-999"));
+    first.seed(|engine| {
+        spend(
+            &mut desktop::Journal(engine),
+            "acct-sk-canary-live-secret-999",
+            "t1",
+            420,
+        )
+        .expect("a charge");
+    });
+
+    assert!(!first.send_usage_report("acct", "orbist", 10, 1));
+    assert_eq!(recorded.lock().expect("sink lock").len(), 0);
+
+    let (shell, cx) = window(cx, &first);
+    press(cx, "enter");
+    common::show_settings(&shell, cx, SettingsTab::Limits);
+    cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(2400.0)));
+
+    click(cx, "Usage reporting, off");
+    assert_seen(
+        cx,
+        &[
+            "Destination: This computer · diagnostics.jsonl",
+            "Never included: your work, paths or keys",
+            "Audit: off · no destination",
+            "Feedback: off · requires preview",
+            "Share",
+            "Not now",
+        ],
+    );
+    assert_eq!(recorded.lock().expect("sink lock").len(), 0);
+
+    click(cx, "Not now");
+    assert!(!consent.exists());
+    assert_seen(cx, &["Usage reporting, off"]);
+    assert_eq!(recorded.lock().expect("sink lock").len(), 0);
+
+    click(cx, "Usage reporting, off");
+    click(cx, "Share");
+    assert_eq!(
+        fs::read_to_string(&consent).expect("consent"),
+        "This computer · diagnostics.jsonl"
+    );
+    assert_seen(cx, &["Usage reporting, on"]);
+    {
+        let sent = recorded.lock().expect("sink lock");
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].0, Channel::Usage);
+        assert_eq!(sent[0].1, "This computer · diagnostics.jsonl");
+        assert!(!sent[0].2.contains("sk-canary-live-secret-999"));
+        assert!(sent[0].2.contains("\"provider\":\"orbist\""));
+        assert!(sent[0].2.contains("[masked]"));
+    }
+
+    click(cx, "Usage reporting, on");
+    assert!(!consent.exists());
+    assert_seen(cx, &["Usage reporting, off"]);
+    assert!(!first.send_usage_report("acct", "orbist", 99, 2));
+    assert_eq!(recorded.lock().expect("sink lock").len(), 1);
+}
+
+#[gpui::test]
+fn removal_confirmations_keep_live_home_on_cancel(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().expect("temporary home");
+    let first = home(folder.path());
+    let (shell, cx) = window(cx, &first);
+    press(cx, "enter");
+    cx.simulate_resize(gpui::size(gpui::px(1440.), gpui::px(2400.)));
+    common::show_settings(&shell, cx, SettingsTab::General);
+    for (button, title, confirm) in [
+        (
+            "Reset this computer: Reset Orbist…",
+            "Reset Orbist?",
+            "Confirm reset",
+        ),
+        (
+            "Remove the app: Uninstall Orbist…",
+            "Uninstall Orbist?",
+            "Confirm uninstall",
+        ),
+    ] {
+        click(cx, button);
+        assert_seen(
+            cx,
+            &[
+                title,
+                "Orbist will quit. Projects, checkouts and provider logins are kept.",
+                confirm,
+                "Cancel",
+            ],
+        );
+        click(cx, "Cancel");
+        assert!(!common::seen(cx, confirm));
+        assert!(folder.path().join("home/desktop.redb").exists());
+    }
 }

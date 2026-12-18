@@ -442,6 +442,7 @@ async fn perform<T: Transport + 'static>(
 where
     T::Connection: 'static,
 {
+    orbist_trace::skip!("Dispatches top-level headless run modes whose handlers trace transitions");
     match task {
         Task::Coordinate {
             offers,
@@ -449,9 +450,6 @@ where
             witness,
         } => {
             if standbys.is_empty() && witness.is_none() {
-                if let Some(updater) = agents.updater.clone() {
-                    updater.schedule();
-                }
                 let store = Store::open(&directory.join("orbist.redb"))?;
                 let (coordinator, batch) = restore(transport.as_ref(), store)?;
                 let home = Home {
@@ -1067,6 +1065,7 @@ async fn open_phones(
         whois,
         relay: agents.relay.clone(),
         announce: true,
+        network: service.network_gate(),
     });
     let phones = match &gate {
         Some(gate) if agents.phone.is_some() || phone::wanted(coordinator) => {
@@ -1099,11 +1098,18 @@ async fn coordinate<T: Transport>(
         home.batch,
         (agents.open_cloud)(directory)?,
     )?;
+    if let Some(updater) = agents.updater.clone() {
+        updater.bind_network(service.network_gate());
+        if replica.is_none() {
+            updater.schedule();
+        }
+    }
     let (callers, mut calls) = local::listen(directory, service.views())?;
     let desktops = remote::Gate {
         listen: agents.remote,
         tailnet: transport.local_address().ip(),
         relays: agents.remote_relays.clone(),
+        network: service.network_gate(),
     };
     desktops
         .reach(directory, &coordinator, &callers, &mut service, None)

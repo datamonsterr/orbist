@@ -26,12 +26,18 @@ pub struct Call {
     pub tool: String,
     pub arguments: String,
     pub failed: bool,
+    #[serde(default)]
+    pub duration_ms: u64,
+    #[serde(default)]
+    pub tokens: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Turn {
     pub message: String,
     pub tokens: u64,
+    #[serde(default)]
+    pub duration_ms: u64,
     pub calls: Vec<Call>,
 }
 

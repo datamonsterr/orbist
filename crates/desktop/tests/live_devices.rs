@@ -901,7 +901,23 @@ fn live_n11_remote_setup_import_and_machine_memory(cx: &mut TestAppContext) {
     };
     assert_eq!(rolled_session.state, "Rolled back");
 
-    let import_src = folder.path().join("legacy-agent-home");
+    verify_home_import(&served, folder.path());
+
+    let push_off = served
+        .cloud_request(orbist_protocol::LocalRequest::SetInventoryPush {
+            device: orbist_protocol::cloud::Id::default(),
+            opt_in: false,
+        })
+        .expect("push opt out");
+    let orbist_protocol::LocalReply::Inventory(inv) = push_off else {
+        panic!("expected Inventory reply");
+    };
+    assert!(!inv.push_opt_in);
+}
+
+fn verify_home_import(served: &Served, folder: &std::path::Path) {
+    orbist_trace::skip!("Test assertions for preview and confirmed import");
+    let import_src = folder.join("legacy-agent-home");
     std::fs::create_dir_all(import_src.join(".codex")).expect("codex dir");
     std::fs::write(import_src.join(".codex/config.toml"), "model = \"gpt-5\"\n")
         .expect("write config");
@@ -911,11 +927,16 @@ fn live_n11_remote_setup_import_and_machine_memory(cx: &mut TestAppContext) {
         "OPENAI_API_KEY=sk-test-secret\n",
     )
     .expect("write secret");
-    let import_dest = folder.path().join("imported-home-dest");
+    let import_dest = folder.join("imported-home-dest");
     let preview = served
         .preview_import_home(import_src.to_str().unwrap(), true)
         .expect("preview import");
-    assert!(preview.get("warning").and_then(|w| w.as_str()).is_some());
+    assert!(
+        preview
+            .get("warning")
+            .and_then(serde_json::Value::as_str)
+            .is_some()
+    );
     assert!(
         !import_dest.exists(),
         "preview must write nothing before explicit confirmation"
@@ -935,15 +956,4 @@ fn live_n11_remote_setup_import_and_machine_memory(cx: &mut TestAppContext) {
         Some(true)
     );
     assert!(import_dest.exists());
-
-    let push_off = served
-        .cloud_request(orbist_protocol::LocalRequest::SetInventoryPush {
-            device: orbist_protocol::cloud::Id::default(),
-            opt_in: false,
-        })
-        .expect("push opt out");
-    let orbist_protocol::LocalReply::Inventory(inv) = push_off else {
-        panic!("expected Inventory reply");
-    };
-    assert!(!inv.push_opt_in);
 }

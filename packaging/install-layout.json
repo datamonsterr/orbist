@@ -1,0 +1,11 @@
+{
+  "linux": {
+    "binary": "bin/orbist",
+    "desktop": "applications/orbist.desktop",
+    "icon": "icons/hicolor/scalable/apps/orbist.svg"
+  },
+  "macos": {
+    "bundle": "Orbist.app",
+    "executable": "Contents/MacOS/orbist"
+  }
+}

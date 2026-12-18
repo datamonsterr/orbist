@@ -444,6 +444,7 @@ fn collapse_task_panels(cx: &mut TestAppContext) {
             "Asking you: 1",
             "Working: 1",
             "Queued: 1",
+            "Blocked: 1",
             "Landed: 1",
             "Failed: 1",
         ],
@@ -454,7 +455,7 @@ fn collapse_task_panels(cx: &mut TestAppContext) {
         &[
             "Waiting: 2",
             "Working: 1",
-            "Queued: 1",
+            "Queued: 2",
             "Done: 1",
             "Find a task",
             "Task board, Ctrl+B",
@@ -464,7 +465,7 @@ fn collapse_task_panels(cx: &mut TestAppContext) {
         shell.update(cx, |shell, cx| {
             let mut updated = FixtureWorkspace::every_state();
             if let Some(crew) = updated.crew_mut("orbist") {
-                crew.retain(|member| member.key != "ORB-27");
+                crew.retain(|member| member.key != "ORB-27" && member.key != "ORB-28");
             }
             shell.replace_workspace(std::rc::Rc::new(updated), window, cx);
         });

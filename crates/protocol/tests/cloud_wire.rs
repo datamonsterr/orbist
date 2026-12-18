@@ -70,6 +70,16 @@ fn change_payloads_and_read_only_queries_are_stable() -> serde_json::Result<()> 
         ),
         ("maintain", json!({"device":3,"action":"wake"})),
         ("queue_mobile", json!(4)),
+        ("set_network_mode", json!("privacy")),
+        (
+            "export_account_kit",
+            json!({"request":7,"kept_offline":true}),
+        ),
+        ("retire_account_kit", json!(true)),
+        (
+            "unlock_workspace",
+            json!({"workspace":2,"method":{"account_kit":"orbist-kit-v1:abc"}}),
+        ),
     ];
     for (tag, value) in saved {
         let mut wire =
@@ -80,8 +90,17 @@ fn change_payloads_and_read_only_queries_are_stable() -> serde_json::Result<()> 
         round_trip(&wire)?;
     }
     round_trip(&json!({"type":"cloud_status","body":1}))?;
+    round_trip(&json!({"type":"request_kit_export","body":1}))?;
     round_trip(&json!({"type":"device_health","body":1}))?;
-    round_trip(&json!({"type":"device_history","body":{"device":1,"offset":0,"limit":10}}))
+    round_trip(&json!({"type":"device_history","body":{"device":1,"offset":0,"limit":10}}))?;
+    for reply_wire in [
+        json!({"type":"kit_request","body":9}),
+        json!({"type":"account_kit","body":"orbist-kit-v1:abc"}),
+    ] {
+        let reply = serde_json::from_str::<LocalReply>(&reply_wire.to_string())?;
+        assert_eq!(serde_json::to_value(reply)?, reply_wire);
+    }
+    Ok(())
 }
 
 fn round_trip(wire: &Value) -> serde_json::Result<()> {

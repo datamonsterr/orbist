@@ -410,7 +410,7 @@ pub fn panel(shell: &Shell, panel: Panel, cx: &mut Context<Shell>) -> gpui::Stat
             }
             card = card.children(
                 batches
-                    .into_iter()
+                    .iter()
                     .enumerate()
                     .map(|(index, member)| batch_row(index, member, cx)),
             );
@@ -429,11 +429,12 @@ pub fn panel(shell: &Shell, panel: Panel, cx: &mut Context<Shell>) -> gpui::Stat
 
 fn batch_row(
     index: usize,
-    member: crate::sources::BatchMember,
+    member: &crate::sources::BatchMember,
     cx: &mut Context<Shell>,
 ) -> AnyElement {
     use orbist_engine::execution::forge::live::Step;
     orbist_trace::skip!("Project delivery steps into a labelled four-segment strip");
+    let project = member.project;
     let (done, state) = match member.step {
         Step::Open => (0, tr!("Open PR")),
         Step::Check => (1, tr!("Check")),
@@ -474,11 +475,7 @@ fn batch_row(
     .child(strip.w_full())
     .child(mono(status, 11.0).text_color(theme::muted()))
     .on_click(cx.listener(move |shell, _, window, cx| {
-        shell.show_settings(
-            crate::pages::SettingsTab::ProjectPage(member.project),
-            window,
-            cx,
-        );
+        shell.show_settings(crate::pages::SettingsTab::ProjectPage(project), window, cx);
     }))
     .into_any_element()
 }

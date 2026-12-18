@@ -222,7 +222,7 @@ impl Shell {
                             .when(active, |b| b.child(icon("check", 14., theme::accent())))
                             .child(label.clone())
                             .on_click(cx.listener(move |shell, _, window, cx| {
-                                shell.choose_toolbar(i, window, cx)
+                                shell.choose_toolbar(i, window, cx);
                             }))
                     }),
             )

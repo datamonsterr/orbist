@@ -99,7 +99,7 @@ mod tests {
         assert!(prefs.panels.iter().any(|entry| entry.name == "Batches"));
         prefs.panels.clear();
         prefs.upgrade_panels();
-        assert!(prefs.panels.is_empty());
+        assert_eq!(prefs.panels, Vec::new());
         Ok(())
     }
 

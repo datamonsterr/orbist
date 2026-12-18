@@ -2134,7 +2134,7 @@ impl Shell {
         match pages::apply(intent, self.workspace.sources(), &mut self.pages) {
             Effect::Size(scale) => self.set_scale(scale, window, cx),
             Effect::ReduceMotion(reduced) => {
-                cx.set_reduce_motion(self.toolbar.system_reduced || reduced)
+                cx.set_reduce_motion(self.toolbar.system_reduced || reduced);
             }
             Effect::None => {}
         }

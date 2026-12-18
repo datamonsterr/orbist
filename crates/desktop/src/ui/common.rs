@@ -3,8 +3,10 @@ use gpui::{
     SharedString, Stateful, StatefulInteractiveElement, Styled, div, px, svg,
 };
 
+use crate::cloud::sign_in_enabled;
 use crate::cues::Cue;
 use crate::theme;
+use orbist_protocol::cloud::{CloudView, SignInChoice};
 
 pub fn size_of(points: f32) -> gpui::Rems {
     gpui::rems(points / 16.0)
@@ -33,6 +35,52 @@ pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> State
         .rounded(px(6.0))
         .cursor_pointer()
         .hover(|style| style.bg(theme::hover()))
+}
+
+pub(super) fn sign_in_note(view: &CloudView) -> Option<&'static str> {
+    orbist_trace::skip!("Static explanation of missing sign-in apps");
+    match (
+        sign_in_enabled(view, &SignInChoice::GitHub),
+        sign_in_enabled(view, &SignInChoice::Google),
+    ) {
+        (true, true) => None,
+        (false, false) => Some(tr!("This build has no GitHub or Google sign-in app.")),
+        (false, true) => Some(tr!("This build has no GitHub sign-in app.")),
+        (true, false) => Some(tr!("This build has no Google sign-in app.")),
+    }
+}
+
+pub(super) fn disabled_sign_in(name: &'static str) -> Stateful<Div> {
+    orbist_trace::skip!("Static disabled sign-in label has no action");
+    let label = format!("{name} · {}", tr!("Disabled"));
+    control(name, Role::Label, label.clone())
+        .flex()
+        .items_center()
+        .text_color(theme::quiet())
+        .child(label)
+}
+
+pub(super) fn setup_steps(
+    anchor: &'static str,
+    topic: &'static str,
+    cx: &mut gpui::Context<super::Shell>,
+) -> AnyElement {
+    orbist_trace::skip!("Static link to public setup instructions");
+    let label = tr!("Setup steps");
+    button(anchor, label)
+        .aria_description(topic)
+        .text_size(size_of(13.0))
+        .text_color(theme::accent())
+        .child(label)
+        .on_click(cx.listener(move |_, _, _, cx| {
+            super::open_url(
+                format!(
+                    "https://github.com/orbister/orbist/blob/main/docs/development.md#{anchor}"
+                ),
+                cx,
+            );
+        }))
+        .into_any_element()
 }
 
 pub(super) fn project_mark([color, glyph]: [u8; 2]) -> (&'static str, gpui::Hsla) {

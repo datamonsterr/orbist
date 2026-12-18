@@ -422,6 +422,8 @@ For GitHub-compatible intake, configure the home with a private `ORBIST_GITHUB_H
 
 Choose the project and the `issue` or `pull_request` trigger with the action `Send to inbox` and no condition. Each source, project and delivery ID settles once. Settings → Automation → Inbox shows accepted items and refusals. Outside titles and bodies remain display data. Intake creates only a fixed triage task and never launches an agent.
 
+For an [unconnected hosted provider](../crates/desktop/tests/n09_personal_cloud.rs), list missing files under `personal-cloud/<name>/`, ask for a restart and link to [Setup steps](development.md#provider-setup). Show permission or connection failures when applicable. Include Managed setup even when signed out.
+
 Configure [provider vault files and the upgrade driver](adr/0010-personal-cloud.md#production-provisioning-and-sealed-store-contract-137). Choose one primary per workspace in Settings → Devices → Personal cloud. Show the destination and categories before enabling encrypted sync. Link full Managed resources to their lists. Advanced settings can override individual capabilities. Show the effective provider, permissions, limits and status for each. Show the signed-in Orbist provider and identity in both the Devices summary and Personal cloud, with [Sign out](../crates/desktop/tests/live_cloud.rs). Changing the relay alone must leave storage and voting unchanged. No web dashboard. Keep execution on existing computers, including SSH/VPS hosts. Defer all paid compute to v2, including AWS, GCP and Cloudflare.
 
 - **Local** starts embedded without sign-in. Pair peers and sync directly with Orbist services unreachable.
@@ -441,6 +443,8 @@ Interrupt before and after cutover. Reject stale writers and resume or roll back
 
 <a id="n10"></a>
 ### N10 · Identity, sync and recovery
+
+Release builds include GitHub and Google sign-in. Disable [unavailable sign-in choices](../crates/desktop/tests/n10_personal_cloud.rs), explain why and link to [Setup steps](development.md#sign-in-setup). Keep Skip available.
 
 Git owns persistent desired configuration. Distribute approved revisions and runtime state through encrypted sync to authorized targets, including workers without GitHub access. Never turn a synced observation into a competing configuration edit. On reconnect catch up to the newest authorized revision and reject replay or revoked grants. Replace a lost machine by enrolling, restoring and verifying it before resuming work.
 
@@ -462,6 +466,8 @@ Take all computers offline. From an authorized phone revoke a lost device, opt i
 ### N11 · Environment onboarding
 
 Orbist owns schema, platform and harness adapters, credential custody, installation, enrollment, skill discovery, First Mate skills, MCP and hook lifecycle, synchronization, deployment and recovery. Agent-home selects tool versions, values and secret references, templates, skills, MCP definitions, custom hooks, setup recipes, instructions and device overrides.
+
+In **Settings → Projects → Import agent-home** on the home computer, choose a Git checkout or mixed local installation. Enter the source folder and optionally a new destination. Leave the destination blank for Orbist to choose. Preview shows the warning, up to six entries each for files, profiles and tools, remaining counts and the number of omitted items. Changing the source or installation type, or cancelling, clears the preview and acknowledgment. Import requires a current preview and shows the destination or refusal in the same section.
 
 Import an existing Git agent-home into an Orbist home without reorganizing the source. Preserve manifests, skills, templates and scripts as data. For a mixed local installation warn about private data and ambiguous ownership, preview exclusions and require acknowledgment before writing. Preserve the source and reject destination collisions. Import grants no execution rights.
 

@@ -117,9 +117,9 @@ pub(crate) async fn run(options: Options) -> io::Result<()> {
         Err(_) => return result.map(|_| ()).map_err(io::Error::other),
     };
     if options.json {
-        println!("{output}");
+        orbist_trace::out!("{output}");
     } else {
-        println!("{}", serde_json::to_string_pretty(output)?);
+        orbist_trace::out!("{}", serde_json::to_string_pretty(output)?);
     }
     result.map(|_| ()).map_err(io::Error::other)
 }
@@ -132,7 +132,7 @@ impl Options {
         }
         if self.action == Action::Migrate {
             if self.local {
-                eprintln!(
+                orbist_trace::err!(
                     "Warning: local configuration may contain secrets or private instructions. Review before sharing. Import never authorizes execution."
                 );
             }
@@ -172,8 +172,8 @@ impl Options {
                     return result;
                 }
                 match result {
-                    Ok(report) => println!("{report}"),
-                    Err(error) => eprintln!("Home sync will retry in one minute. {error}"),
+                    Ok(report) => orbist_trace::out!("{report}"),
+                    Err(error) => orbist_trace::err!("Home sync will retry in one minute. {error}"),
                 }
                 tokio::time::sleep(std::time::Duration::from_secs(60)).await;
             }

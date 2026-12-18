@@ -156,7 +156,7 @@ impl Runtime {
         if let Some(registry) = &self.relay_registry
             && let Err(error) = registry.revoke(workspace, device, epoch.max(1))
         {
-            eprintln!("relay revoke: {error}");
+            orbist_trace::err!("relay revoke: {error}");
         }
         self.relay_passthrough.drop_for_device(workspace, device);
     }

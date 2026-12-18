@@ -12,6 +12,7 @@
 
 #### Features
 
+- **Import an existing agent-home** — Preview files, profiles, tools and exclusions in Settings → Projects before copying to a new folder.
 - **Dictate requests on the desktop** — Connect an OpenAI-compatible transcription endpoint and speak your request.
 - **Switch first mates and motion from the toolbar** — Open the first-mate switcher, motion controls and shortcut help by mouse or keyboard. Pause all in the tray pauses automation until you resume it.
 
@@ -26,6 +27,12 @@
 #### Fixes
 
 - **Move projects from every workspace** — Moving your home to another computer now includes projects from every workspace, not only the open one.
+
+### Cloud
+
+#### Features
+
+- **See why sign-in or a cloud provider is unavailable** — Disabled GitHub and Google sign-in and unconnected providers now state the reason and link to Setup steps. Skip always works.
 
 ### Installation
 

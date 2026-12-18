@@ -9,6 +9,8 @@ pub struct Forms {
     pub mcp_name: Entity<InputState>,
     pub endpoint: Entity<InputState>,
     pub arguments: Entity<InputState>,
+    pub import_source: Entity<InputState>,
+    pub import_destination: Entity<InputState>,
     pub destination: Entity<InputState>,
     pub recovery_kit: Entity<InputState>,
     pub search: Entity<InputState>,
@@ -46,6 +48,8 @@ impl Forms {
             mcp_name: input(tr!("Integration name"), false),
             endpoint: input(tr!("Absolute program path or HTTPS URL"), false),
             arguments: input(tr!("JSON arguments"), false),
+            import_source: input(tr!("Source folder on this computer"), false),
+            import_destination: input(tr!("Leave blank to choose automatically"), false),
             destination: input(tr!("Destination ID"), false),
             recovery_kit: input(tr!("Recovery kit"), true),
             search: input(tr!("Search automations"), false),
@@ -75,12 +79,35 @@ impl Forms {
     }
 
     pub fn watch(&self, window: &mut Window, cx: &mut Context<Shell>) -> Vec<Subscription> {
+        orbist_trace::skip!("Subscribe to edits without logging private form values");
         let mut subscriptions =
             vec![cx.subscribe_in(&self.search, window, |_, _, event, _, cx| {
                 if matches!(event, InputEvent::Change) {
                     cx.notify();
                 }
             })];
+        subscriptions.push(cx.subscribe_in(
+            &self.import_source,
+            window,
+            |shell, input, event, _, cx| {
+                if matches!(event, InputEvent::Change) {
+                    shell.pages.import.clear();
+                    shell.pages.import.source = input.read(cx).value().to_string();
+                    cx.notify();
+                }
+            },
+        ));
+        subscriptions.push(cx.subscribe_in(
+            &self.import_destination,
+            window,
+            |shell, input, event, _, cx| {
+                if matches!(event, InputEvent::Change) {
+                    shell.pages.import.destination = input.read(cx).value().to_string();
+                    shell.pages.import.result = None;
+                    cx.notify();
+                }
+            },
+        ));
         subscriptions.extend(
             [&self.what, &self.only_if, &self.time, &self.minutes].map(|field| {
                 cx.subscribe_in(field, window, |shell, _, event, window, cx| {

@@ -27,7 +27,7 @@ pub(super) fn resolve(
         (Some(flag), _) if flag == "-" => from_stdin(name)?,
         (Some(flag), _) if flag.starts_with("L.") => flag,
         (Some(flag), _) => {
-            eprintln!("{ARGV_WARNING}");
+            orbist_trace::err!("{ARGV_WARNING}");
             flag
         }
         (None, Some(path)) => from_file(path)?,

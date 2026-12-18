@@ -198,11 +198,11 @@ impl Updater {
 
     fn report(state: &UpdateState) {
         orbist_trace::event!("update.checked", "available": state.phase == Phase::Available);
-        println!("update {}", state.status.join(" "));
+        orbist_trace::out!("update {}", state.status.join(" "));
         if state.phase == Phase::Available
             && let Some(version) = state.status.get(1)
         {
-            println!(
+            orbist_trace::out!(
                 "https://github.com/orbister/orbist/releases/tag/v{}",
                 version.trim_start_matches('v')
             );
@@ -265,7 +265,7 @@ impl Updater {
             &mut peers,
         )?;
         let rolled = update_state(&journal, name)?;
-        println!("rollout {}", rolled.rollout.join(", "));
+        orbist_trace::out!("rollout {}", rolled.rollout.join(", "));
         Ok(rolled.installation.version != self.installed)
     }
 
@@ -306,6 +306,7 @@ impl Updater {
         coordinator: &mut Coordinator,
         workers: &mut Workers,
     ) -> Result<(), ReplicaError> {
+        orbist_trace::skip!("Update transitions are recorded by the updater loop");
         if !self.automatic {
             return Ok(());
         }
@@ -320,7 +321,7 @@ impl Updater {
                 ControlState::Waiting | ControlState::Sent => continue,
             };
             if workers.told.get(&worker.name) != Some(&worker.state) {
-                println!("{line}");
+                orbist_trace::out!("{line}");
                 workers.told.insert(worker.name, worker.state);
             }
         }
@@ -366,17 +367,19 @@ impl Updater {
     }
 
     pub(crate) fn relaunch(&self) -> ! {
-        println!("update installed, restarting");
-        eprintln!("restart failed: {}", self.restart.run(&self.program));
+        orbist_trace::skip!("The new process records its own start");
+        orbist_trace::out!("update installed, restarting");
+        orbist_trace::err!("restart failed: {}", self.restart.run(&self.program));
         process::exit(1);
     }
 
     fn keep(&self, check: impl Fn() -> Result<bool, CheckError>) {
+        orbist_trace::skip!("Update transitions are recorded by the updater loop");
         loop {
             match check() {
                 Ok(true) => self.relaunch(),
                 Ok(false) => {}
-                Err(error) => eprintln!("update check: {error}"),
+                Err(error) => orbist_trace::err!("update check: {error}"),
             }
             std::thread::sleep(self.interval);
         }

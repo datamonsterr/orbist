@@ -176,7 +176,9 @@ impl Runtime {
         }
         if let Err(reason) = self.resume(home, &mut view, id, false) {
             self.moving = None;
-            let Ok(saved) = self.read(home) else { return };
+            let Ok(saved) = self.read_state(home) else {
+                return;
+            };
             view = saved;
             if let Some(status) = &mut view.migration {
                 status.paused = Some(reason.to_owned());
@@ -190,7 +192,7 @@ impl Runtime {
         if let Ok(write) = put(STATE.into(), next, &view)
             && home.commit_with(None, &[write]).is_err()
         {
-            eprintln!("Cannot save migration progress. Rechecking provider receipts");
+            orbist_trace::err!("Cannot save migration progress. Rechecking provider receipts");
         }
     }
     fn held(&self, view: &CloudView, rollback: bool, p: cloud::MovePlan) -> Vec<(Resource, Id)> {

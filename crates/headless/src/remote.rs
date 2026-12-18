@@ -690,14 +690,14 @@ impl Desktops {
                                     )
                                     .await;
                                 }
-                                Err(error) => eprintln!("remote relay: {error}"),
+                                Err(error) => orbist_trace::err!("remote relay: {error}"),
                             }
                         });
                     }
                     Err(NetError::RelayDisabled) => return,
                     Err(NetError::TimedOut) => {}
                     Err(error) => {
-                        eprintln!("remote relay: {error}");
+                        orbist_trace::err!("remote relay: {error}");
                         tokio::time::sleep(RETRY).await;
                     }
                 }
@@ -828,8 +828,9 @@ pub(crate) fn forget_saved(home: &mut Coordinator, fingerprint: &str) -> Result<
 }
 
 fn saved(home: &Coordinator) -> Vec<(String, Role)> {
+    orbist_trace::skip!("The remote worker records the saved connection");
     let records = home.records(Scope::Engine).unwrap_or_else(|error| {
-        eprintln!("remote: cannot read the allowed desktops: {error}");
+        orbist_trace::err!("remote: cannot read the allowed desktops: {error}");
         Vec::new()
     });
     records
@@ -929,7 +930,7 @@ impl Gate {
             let _relay_task = desktops.attach_relay(endpoint.clone());
         }
         orbist_trace::event!("desktop.listening", "loopback": self.tailnet.is_loopback());
-        println!("desktops {}", desktops.local_address());
+        orbist_trace::out!("desktops {}", desktops.local_address());
         let directory = Arc::clone(&desktops.directory);
         let roles = Arc::clone(&desktops.roles);
         tokio::spawn(async move {
@@ -946,10 +947,10 @@ impl Gate {
                         ));
                     }
                     Err(NetError::Io(error)) => {
-                        eprintln!("remote: {error}");
+                        orbist_trace::err!("remote: {error}");
                         tokio::time::sleep(RETRY).await;
                     }
-                    Err(error) => eprintln!("remote: {error}"),
+                    Err(error) => orbist_trace::err!("remote: {error}"),
                 }
             }
         });
@@ -1322,7 +1323,7 @@ impl RemoteClient {
         if let Some(path) = &self.held_path
             && let Err(error) = save_held(path, queue)
         {
-            eprintln!("remote: cannot save queued commands: {error}");
+            orbist_trace::err!("remote: cannot save queued commands: {error}");
         }
     }
 
@@ -1935,7 +1936,7 @@ impl WatchLoop {
                     self.hold(subscription).await.delay
                 }
                 Err(error) => {
-                    eprintln!("remote: {error}");
+                    orbist_trace::err!("remote: {error}");
                     self.owner.on_dial_failure(jitter_sample()).delay
                 }
             };
@@ -1968,7 +1969,7 @@ impl WatchLoop {
                         Err(error) => {
                             commands.shutdown().await;
                             let cursor = subscription.confirmed_cursor();
-                            eprintln!("remote: {error} (cursor {}:{})", cursor.epoch, cursor.seq);
+                            orbist_trace::err!("remote: {error} (cursor {}:{})", cursor.epoch, cursor.seq);
                             self.watching.mark_failed(&error, false);
                             return self.owner.on_disconnected(self.mono_ms(), jitter_sample());
                         }
@@ -2072,7 +2073,7 @@ pub(crate) async fn proxy(directory: &Path) -> io::Result<()> {
     let (views, latest) = watch::channel(*view);
     let mut calls = local::listen(directory, latest)?.1;
     spawn_watch_loop(Arc::clone(&remote), directory.to_path_buf(), views);
-    println!("listening {}", directory.display());
+    orbist_trace::out!("listening {}", directory.display());
     while let Some((request, reply, _, completion)) = calls.recv().await {
         if request == LocalRequest::Shutdown {
             local::acknowledge_shutdown(reply, completion).await;
@@ -2108,7 +2109,7 @@ pub(crate) async fn proxy(directory: &Path) -> io::Result<()> {
                     .ok();
             }
             Err(error) => {
-                eprintln!("remote: {error}");
+                orbist_trace::err!("remote: {error}");
             }
         }
     }

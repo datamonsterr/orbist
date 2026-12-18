@@ -42,8 +42,6 @@ pub(crate) fn store(directory: &Path, provider: &str, value: Option<String>) -> 
     .map_err(|_| io::Error::other("Cannot update the device vault"))
 }
 
-/// A provider registration. `secret` is set only for the built-in pair;
-/// a runtime override leaves it unset so the secret comes from the device vault.
 #[derive(PartialEq, Eq)]
 struct Registration {
     id: String,
@@ -55,8 +53,6 @@ fn present(value: Option<&str>) -> Option<&str> {
     value.map(str::trim).filter(|value| !value.is_empty())
 }
 
-/// A runtime id overrides the built-ins and uses only the vault secret.
-/// Without one, both built-in halves are required and the vault is not used.
 fn registration(
     id: Option<&'static str>,
     secret: Option<&'static str>,
@@ -146,11 +142,11 @@ fn configured(
 mod tests {
     use super::*;
 
-    fn runtime(id: &str) -> Option<Registration> {
-        Some(Registration {
+    fn runtime(id: &str) -> Registration {
+        Registration {
             id: id.into(),
             secret: None,
-        })
+        }
     }
 
     #[test]
@@ -166,9 +162,9 @@ mod tests {
 
     #[test]
     fn runtime_id_overrides_without_built_in_secret() {
-        assert!(registration(Some("id"), Some("s"), Some(" mine ")) == runtime("mine"));
-        assert!(registration(None, None, Some("mine")) == runtime("mine"));
-        assert!(registration(Some("id"), None, Some("mine")) == runtime("mine"));
+        assert!(registration(Some("id"), Some("s"), Some(" mine ")) == Some(runtime("mine")));
+        assert!(registration(None, None, Some("mine")) == Some(runtime("mine")));
+        assert!(registration(Some("id"), None, Some("mine")) == Some(runtime("mine")));
         let blank = registration(Some("id"), Some("s"), Some("  "));
         assert!(blank.is_some_and(|r| r.id == "id" && r.secret == Some("s")));
         assert!(registration(None, None, Some(" ")).is_none());
@@ -179,7 +175,7 @@ mod tests {
         let folder = tempfile::tempdir()?;
         let path = folder.path();
         assert!(configured(path, None, None).is_none());
-        let client = configured(path, runtime("first"), None)
+        let client = configured(path, Some(runtime("first")), None)
             .ok_or_else(|| io::Error::other("no client"))?;
         assert_eq!(client.audience(Issuer::GitHub).as_deref(), Some("first"));
         assert!(!client.available(Issuer::GitHub));

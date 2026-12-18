@@ -452,7 +452,7 @@ fn setup_tracks_missing_files_and_registration_failures() {
     write_private(&dir.join("endpoint"), b"https://example.invalid").unwrap();
     runtime.register(&base, Id::default());
     let entries = runtime.provider_setup();
-    assert!(entries[0].missing.is_empty());
+    assert_eq!(entries[0].missing, [] as [String; 0]);
     assert_eq!(entries[0].problem, Some(Reason::Invalid));
 
     write_private(&dir.join("instance"), b"7").unwrap();

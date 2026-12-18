@@ -367,9 +367,6 @@ impl State {
                     self.account = true;
                     return;
                 }
-                if view.provider_setup.iter().any(|setup| setup.kind == *kind) {
-                    return;
-                }
                 let Some(instance) = saved_instance(&view, *kind) else {
                     return;
                 };
@@ -608,6 +605,9 @@ fn approve_device(view: &CloudView, device: Id, challenge: Id) -> LocalRequest {
 
 fn saved_instance(view: &CloudView, kind: ProviderKind) -> Option<Id> {
     orbist_trace::skip!("Resolve a configured destination without exposing credentials");
+    if view.provider_setup.iter().any(|setup| setup.kind == kind) {
+        return None;
+    }
     if kind == ProviderKind::Local
         || (kind == ProviderKind::OrbistManaged
             && !view.destinations.iter().any(|d| d.kind == kind))

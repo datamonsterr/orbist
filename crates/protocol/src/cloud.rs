@@ -401,7 +401,6 @@ pub struct ProviderSetup {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CloudView {
-    /// Older coordinators do not report which issuers they support.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sign_in: Option<Vec<Issuer>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

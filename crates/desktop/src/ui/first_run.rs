@@ -538,6 +538,26 @@ fn add_agent(cx: &mut Context<Shell>) -> gpui::Stateful<gpui::Div> {
         }))
 }
 
+fn unavailable(view: &CloudView, cx: &mut Context<Shell>) -> Option<gpui::Div> {
+    orbist_trace::skip!("Static explanation of missing sign-in apps");
+    let note = super::common::sign_in_note(view)?;
+    Some(
+        div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .max_w(px(370.0))
+            .text_center()
+            .text_size(size_of(13.0))
+            .child(control("signin-note", Role::Label, note).child(note))
+            .child(super::common::setup_steps(
+                "sign-in-setup",
+                tr!("Orbist account"),
+                cx,
+            )),
+    )
+}
+
 fn account(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     orbist_trace::skip!("Sign-in step render; choices are traced where handled");
     let view = shell.sources().cloud();
@@ -600,25 +620,7 @@ fn account(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .children(
             options.map(|(name, choice, key)| choice_button(view.as_ref(), name, choice, &key, cx)),
         )
-        .children(
-            view.as_ref()
-                .and_then(super::common::sign_in_note)
-                .map(|note| {
-                    div()
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .max_w(px(370.0))
-                        .text_center()
-                        .text_size(size_of(13.0))
-                        .child(control("signin-note", Role::Label, note).child(note))
-                        .child(super::common::setup_steps(
-                            "sign-in-setup",
-                            tr!("Orbist account"),
-                            cx,
-                        ))
-                }),
-        )
+        .children(view.as_ref().and_then(|view| unavailable(view, cx)))
         .when(shell.workspace.quotas().is_empty(), |body| {
             body.child(add_agent(cx))
         })

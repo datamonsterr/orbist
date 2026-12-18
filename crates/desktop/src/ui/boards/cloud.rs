@@ -17,8 +17,8 @@ use gpui::{
 use orbist_engine::personal_cloud::DEFAULT_CATEGORIES;
 use orbist_protocol::cloud::{
     ApprovedPrune, Capability, Category, CloudView, HealthView, HistoryPage, Id, Issuer,
-    NetworkMode, Phase, Profile, ProviderKind, Reason, Resource, ScanMode, SessionView, Side,
-    SignInChoice, UpgradeChoice, Usage,
+    NetworkMode, Phase, Profile, ProviderKind, ProviderSetup, Reason, Resource, ScanMode,
+    SessionView, Side, SignInChoice, UpgradeChoice, Usage,
 };
 
 fn network_label(mode: NetworkMode) -> &'static str {
@@ -671,6 +671,37 @@ fn account(view: &CloudView, state: &State, cx: &mut Context<Shell>) -> AnyEleme
     }
     line.into_any_element()
 }
+fn setup_rows(setup: &ProviderSetup, cx: &mut Context<Shell>) -> Vec<AnyElement> {
+    orbist_trace::skip!("Setup rows name files without reading their values");
+    let kind = setup.kind;
+    let note = if let Some(problem) = setup.problem {
+        reason(problem)
+    } else if setup.missing.is_empty() {
+        tr!("Restart Orbist").to_owned()
+    } else {
+        let path = match kind {
+            ProviderKind::OrbistManaged => "personal-cloud/managed/",
+            ProviderKind::Cloudflare => "personal-cloud/cloudflare/",
+            ProviderKind::Docker => "personal-cloud/docker/",
+            ProviderKind::Local => "",
+        };
+        tr!(
+            "Add {files} to {path} in the coordinator state directory. Restart Orbist.",
+            files = setup.missing.join(", "),
+            path = path
+        )
+    };
+    let mut rows = vec![text(note)];
+    if kind == ProviderKind::Cloudflare {
+        rows.push(text(tr!("SQLite Durable Objects require \"SqliteObject\" in scopes and an empty sqlite-object file.")));
+    }
+    rows.push(
+        row(provider(kind))
+            .child(setup_steps("provider-setup", provider(kind), cx))
+            .into_any_element(),
+    );
+    rows
+}
 fn storage(shell: &Shell, view: &CloudView, cx: &mut Context<Shell>) -> AnyElement {
     let state = &shell.pages.cloud;
     orbist_trace::skip!("Read-only setup hints contain no account values");
@@ -693,32 +724,7 @@ fn storage(shell: &Shell, view: &CloudView, cx: &mut Context<Shell>) -> AnyEleme
             "Work stays on paired computers. No cloud recovery."
         )));
     } else if let Some(setup) = view.provider_setup.iter().find(|setup| setup.kind == kind) {
-        let note = if let Some(problem) = setup.problem {
-            reason(problem)
-        } else if setup.missing.is_empty() {
-            tr!("Restart Orbist").to_owned()
-        } else {
-            let path = match kind {
-                ProviderKind::OrbistManaged => "personal-cloud/managed/",
-                ProviderKind::Cloudflare => "personal-cloud/cloudflare/",
-                ProviderKind::Docker => "personal-cloud/docker/",
-                ProviderKind::Local => unreachable!(),
-            };
-            tr!(
-                "Add {files} to {path} in the coordinator state directory. Restart Orbist.",
-                files = setup.missing.join(", "),
-                path = path
-            )
-        };
-        rows.push(text(note));
-        if kind == ProviderKind::Cloudflare {
-            rows.push(text(tr!("SQLite Durable Objects require \"SqliteObject\" in scopes and an empty sqlite-object file.")));
-        }
-        rows.push(
-            row(provider(kind))
-                .child(setup_steps("provider-setup", provider(kind), cx))
-                .into_any_element(),
-        );
+        rows.extend(setup_rows(setup, cx));
     } else if state.selected.is_some() && state.plan.is_none() && !state.account {
         if kind == ProviderKind::Cloudflare {
             rows.push(text(tr!("Authorize Workers Scripts Edit and D1 Edit in the Cloudflare vault. Select SQLite Durable Objects with sqlite-object. Restart to connect.")));

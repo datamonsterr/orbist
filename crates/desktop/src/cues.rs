@@ -31,8 +31,10 @@ pub enum Health {
 impl Cue {
     #[must_use]
     pub const fn crew(state: CrewState) -> Self {
+        orbist_trace::skip!("Pure non-colour cue mapping for crew state");
         match state {
             CrewState::Queued => Self::Dashed,
+            CrewState::Blocked => Self::Pause,
             CrewState::Working => Self::Solid,
             CrewState::Asking => Self::Alert,
             CrewState::Failed => Self::Cross,

@@ -24,7 +24,9 @@ pub fn allow_task_commands(
     let mut journal = open_journal(data)?;
     execution::permit(&mut journal, ACTION, Permission::Allow)
         .map_err(|error| error.to_string())?;
-    work::allow_commands(home, &TaskId(task.to_owned()), limit)
+    let limits = execution::limits::policy(&super::Journal(home), task)
+        .map_err(|error| error.to_string())?;
+    work::allow_limited_commands(home, &TaskId(task.to_owned()), limit, limits.commands)
         .map_err(|error| error.to_string())?;
     orbist_trace::event!("command.granted", "task": task, "limit": limit);
     Ok(())

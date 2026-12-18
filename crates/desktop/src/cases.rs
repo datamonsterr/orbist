@@ -5,11 +5,14 @@ use crate::model::{CrewState, Crewmate};
 
 #[must_use]
 pub fn crew_card(crew: &Crewmate) -> Card {
+    orbist_trace::skip!("Pure view projection from Crewmate to Card");
     let byline = format!("{} · {} · {}", crew.key, crew.provider.name(), crew.elapsed);
     let chip = match crew.state {
         CrewState::Asking => Chip::Decision,
         CrewState::Failed => Chip::Attention,
-        CrewState::Queued | CrewState::Working | CrewState::Landed => Chip::Note,
+        CrewState::Queued | CrewState::Blocked | CrewState::Working | CrewState::Landed => {
+            Chip::Note
+        }
     };
     let card = Card::new(&crew.key, chip, &crew.title, &byline).lead(&crew.note);
     match crew.state {
@@ -31,7 +34,7 @@ pub fn crew_card(crew: &Crewmate) -> Card {
             )
             .action(primary("Retry"))
             .action(secondary("Not now", Hotkey::Primary("shift-m"))),
-        CrewState::Queued | CrewState::Working | CrewState::Landed => card
+        CrewState::Queued | CrewState::Blocked | CrewState::Working | CrewState::Landed => card
             .facts(vec![
                 fact("Files", &crew.files),
                 fact("Time", &crew.elapsed),

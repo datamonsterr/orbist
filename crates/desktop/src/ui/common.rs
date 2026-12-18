@@ -35,6 +35,23 @@ pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> State
         .hover(|style| style.bg(theme::hover()))
 }
 
+pub(super) fn project_mark([color, glyph]: [u8; 2]) -> (&'static str, gpui::Hsla) {
+    orbist_trace::skip!("Pure project palette lookup shared by tab and canvas");
+    let colors = if crate::theme::is_light() {
+        [
+            0x00_65_77, 0x71_41_aa, 0x00_68_44, 0x93_42_76, 0x80_53_00, 0x22_59_a1,
+        ]
+    } else {
+        [
+            0x79_e5_fa, 0xc5_ab_ff, 0x77_e4_b0, 0xff_a9_db, 0xff_d4_79, 0x92_c5_ff,
+        ]
+    };
+    (
+        ["folder", "bolt", "branch", "book", "code", "cpu"][usize::from(glyph % 6)],
+        gpui::rgb(colors[usize::from(color % 6)]).into(),
+    )
+}
+
 pub fn icon(name: &str, size: f32, color: gpui::Hsla) -> AnyElement {
     svg()
         .path(format!("icons/{name}.svg"))

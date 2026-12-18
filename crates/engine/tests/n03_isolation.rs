@@ -182,7 +182,10 @@ fn managed_and_system_isolation_under_poisoned_env() -> Result {
         if harness == Harness::Antigravity {
             assert_eq!(
                 args,
-                format!("acp --gemini_dir {}", root.join(".gemini").display())
+                format!(
+                    "acp --gemini_dir {} --dangerously-skip-permissions",
+                    root.join(".gemini").display()
+                )
             );
             assert_eq!(vars.get(key).map(String::as_str), Some("1"));
         } else {

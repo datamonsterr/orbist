@@ -802,6 +802,12 @@ impl Worker {
                 if matches!(
                     request,
                     LocalRequest::Keyed { .. }
+                        | LocalRequest::ConfigureMediaProvider { .. }
+                        | LocalRequest::WithdrawMediaProvider { .. }
+                        | LocalRequest::CheckProcess { .. }
+                        | LocalRequest::ConfigureIntegration { .. }
+                        | LocalRequest::SetIntegrationPolicy { .. }
+                        | LocalRequest::CheckIntegration { .. }
                         | LocalRequest::StoreCredential { .. }
                         | LocalRequest::CustomEndpoint { .. }
                         | LocalRequest::RemoveSecret { .. }

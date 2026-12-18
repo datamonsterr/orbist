@@ -14,18 +14,26 @@ use crate::{
 
 const PREFIX: &str = "integration/";
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Integration {
     pub name: String,
     pub external: bool,
     pub actions: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
-struct Configured {
-    integration: Integration,
-    enabled: bool,
-    disabled_actions: BTreeSet<String>,
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Configured {
+    pub integration: Integration,
+    pub enabled: bool,
+    pub disabled_actions: BTreeSet<String>,
+    #[serde(default)]
+    pub ask: std::collections::BTreeMap<String, bool>,
 }
 
 impl Configured {
@@ -80,12 +88,35 @@ pub fn configure_integration(
     home: &mut Coordinator,
     integration: &Integration,
 ) -> Result<(), IntegrationError> {
+    orbist_trace::event!("integration.configured", "actions": integration.actions.len());
     let configured = Configured {
+        ask: std::collections::BTreeMap::new(),
         integration: integration.clone(),
         enabled: true,
         disabled_actions: BTreeSet::new(),
     };
     store(home, &configured)
+}
+
+pub fn set_integration_policy(
+    home: &mut Coordinator,
+    name: &str,
+    action: &str,
+    ask: bool,
+) -> Result<(), IntegrationError> {
+    let mut current = configured(home, name)?;
+    if !current
+        .integration
+        .actions
+        .iter()
+        .any(|known| known == action)
+    {
+        return Err(IntegrationError::Disabled);
+    }
+    current.ask.insert(action.to_owned(), ask);
+    store(home, &current)?;
+    orbist_trace::event!("integration.policy", "ask": ask);
+    Ok(())
 }
 
 pub fn enable_integration(
@@ -110,6 +141,12 @@ pub fn enable_action(
         current.disabled_actions.insert(action.to_owned());
     }
     store(home, &current)
+}
+
+pub(super) fn offers(home: &Coordinator, name: &str, action: &str) -> Result<bool, ReplicaError> {
+    orbist_trace::skip!("Read-only check of whether an integration offers an action");
+    Ok(journal::get::<Configured>(home, &key(name))?
+        .is_some_and(|configured| configured.offers(action)))
 }
 
 pub fn integration_actions(home: &Coordinator) -> Result<Vec<String>, ReplicaError> {
@@ -150,6 +187,34 @@ pub struct IntegrationStatus {
     pub name: String,
     pub health: Health,
     pub at: u64,
+}
+
+pub fn record_integration_check(
+    home: &mut Coordinator,
+    name: &str,
+    service: &impl Reachable,
+    account: Option<String>,
+    at: u64,
+) -> Result<(), IntegrationError> {
+    let health = integration_health(home, name, service)?;
+    let mut current = configured(home, name)?;
+    if health == Health::Ready {
+        current.integration.account = account;
+    }
+    let status = IntegrationStatus {
+        name: name.to_owned(),
+        health,
+        at,
+    };
+    home.commit_with(
+        None,
+        &[
+            journal::put(key(name), &current)?,
+            journal::put(format!("{STATUS}{name}"), &status)?,
+        ],
+    )?;
+    orbist_trace::event!("integration.checked","healthy":health==Health::Ready);
+    Ok(())
 }
 
 pub fn probe_integrations(
@@ -195,8 +260,17 @@ pub fn invoke_integration(
         .action
         .split_once('.')
         .ok_or(IntegrationError::Disabled)?;
-    if !configured(home, name)?.offers(action) {
+    orbist_trace::skip!("The execution gate records invocation outcomes without credentials");
+    let current = configured(home, name)?;
+    if !current.offers(action) {
         return Err(IntegrationError::Disabled);
+    }
+    if current.ask.get(action) == Some(&true) {
+        let scope = crate::execution::scope_of(request.operation).map_err(ReplicaError::from)?;
+        if !matches!(orbist_fleet::standing(journal, request.effect, &scope, request.now), Ok(grant) if !grant.spent)
+        {
+            return Err(Refused::Denied.into());
+        }
     }
     if !service.reachable() {
         return Err(IntegrationError::Unreachable);

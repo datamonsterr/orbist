@@ -1,7 +1,7 @@
 use orbist_domain::projects::NavigationTarget;
 use serde::{Deserialize, Serialize};
 
-use crate::{CardView, CrewStatus, TurnView};
+use crate::{CardView, CrewStatus, PinnedNoteView, TurnView};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -40,6 +40,16 @@ pub struct PushRegistration {
     pub key: String,
     #[serde(default)]
     pub withdrawals: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PhoneDiagnostic {
+    pub name: String,
+    pub device: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<String>,
+    pub version: String,
+    pub at: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -81,6 +91,9 @@ pub enum PhoneRequest {
     Push {
         registration: Option<PushRegistration>,
     },
+    Diagnostic {
+        event: PhoneDiagnostic,
+    },
     Leave,
 }
 
@@ -106,6 +119,8 @@ pub struct PhoneView {
     pub tasks: Vec<PhoneTask>,
     pub activity: Vec<TurnView>,
     pub moves: Vec<PhoneMove>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pinned_notes: Vec<PinnedNoteView>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

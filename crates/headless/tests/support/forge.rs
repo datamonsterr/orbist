@@ -60,6 +60,11 @@ fn main() {
         "auth login --hostname github.com --git-protocol https --web --clipboard=false --insecure-storage" =>
         {
             let config = config.expect("a private config folder");
+            let no_browser = env::var_os("GH_BROWSER").is_some_and(|value| !value.is_empty())
+                || env::var_os("BROWSER").is_some_and(|value| !value.is_empty());
+            if !no_browser {
+                fs::write(config.join("cli-opened-browser"), "opened\n").unwrap();
+            }
             eprintln!("! First copy your one-time code: 21A2-11BE");
             eprintln!(
                 "Open this URL to continue in your web browser: https://github.com.evil.example/login/device"

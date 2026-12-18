@@ -367,12 +367,14 @@ fn command(
     arguments: &[&str],
 ) -> io::Result<Command> {
     orbist_trace::skip!("Builds a command with private paths; callers record the outcome");
-    let environment = match root {
+    let mut environment = match root {
         Some(root) => vec![(forge.home_variable, root.display().to_string())],
         None => std::env::var(forge.home_variable)
             .ok()
             .map_or_else(Vec::new, |value| vec![(forge.home_variable, value)]),
     };
+    environment.push(("GH_BROWSER", super::NO_BROWSER.to_owned()));
+    environment.push(("BROWSER", super::NO_BROWSER.to_owned()));
     NativeLaunch::vendor_cli(
         forge.program,
         arguments

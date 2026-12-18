@@ -79,7 +79,8 @@ fn banners(board: &DeviceBoard, cx: &mut Context<Shell>) -> Vec<AnyElement> {
     update.into_iter().chain(moving).collect()
 }
 
-fn mates(mates: &[Mate], cx: &mut Context<Shell>) -> AnyElement {
+fn mates(shell: &Shell, mates: &[Mate], cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("First mate controls reflect the available accounts");
     divided(mates.iter().map(|mate| {
         row(format!("{}: {}", mate.name, mate.computer))
             .child(icon(
@@ -98,7 +99,7 @@ fn mates(mates: &[Mate], cx: &mut Context<Shell>) -> AnyElement {
             .child(outline(
                 format!("{}: {}", mate.name, mate.action),
                 mate.action.clone(),
-                Intent::Ask(format!("{} {}", mate.action, mate.name)),
+                shell.ask_setting(format!("{} {}", mate.action, mate.name)),
                 cx,
             ))
             .into_any_element()
@@ -782,9 +783,17 @@ fn workload(board: &DeviceBoard, cx: &mut Context<Shell>) -> AnyElement {
         .into_any_element();
     let mut rows = vec![
         choose,
-        fact(tr!("Access profile"), tr!("Worker, set separately")),
-        fact(tr!("Advanced"), tr!("CPU, memory and crew slots")),
+        fact(
+            tr!("Access profile"),
+            board
+                .enrollment
+                .and_then(|e| e.chosen)
+                .map_or(tr!("Worker, set separately"), |p| p.explain().0),
+        ),
     ];
+    if board.policies.is_empty() {
+        rows.push(fact(tr!("Advanced"), tr!("CPU, memory and crew slots")));
+    }
     rows.extend(
         board
             .refusals
@@ -792,6 +801,87 @@ fn workload(board: &DeviceBoard, cx: &mut Context<Shell>) -> AnyElement {
             .map(|(route, reason)| fact(route, reason)),
     );
     divided(rows).into_any_element()
+}
+
+fn limits(
+    (node, name, policy, recommended): &crate::sources::MachineRow,
+    window: &mut Window,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
+    orbist_trace::skip!("Renders resource editors from the installed policy revision");
+    let mut rows = Vec::new();
+    if node.is_some() {
+        let options = crate::flows::Workload::ALL
+            .into_iter()
+            .map(|p| {
+                (
+                    p.name().to_owned(),
+                    Intent::Limit(node.clone(), "Preset", p.name().to_owned()),
+                )
+            })
+            .collect();
+        let active = format!("{:?}", policy.chosen.unwrap_or(*recommended));
+        let picked = crate::flows::Workload::ALL
+            .iter()
+            .position(|p| p.name() == active)
+            .unwrap_or_default();
+        rows.push(
+            row(name.clone())
+                .child(titled(
+                    name.clone(),
+                    tr!("{a0} is recommended", a0 = format!("{recommended:?}")),
+                ))
+                .child(segmented(name, options, picked, cx))
+                .into_any_element(),
+        );
+    }
+    if let Some(chosen) = policy.chosen {
+        rows.push(
+            row(format!("{name} · {chosen:?}"))
+                .child(titled(
+                    tr!("Workload"),
+                    tr!("Override · {value}", value = format!("{chosen:?}")),
+                ))
+                .child(outline(
+                    format!("{name} · {}", tr!("Auto")),
+                    tr!("Auto"),
+                    Intent::Limit(node.clone(), "Preset", String::new()),
+                    cx,
+                ))
+                .into_any_element(),
+        );
+    }
+    for (label, value) in policy.limits() {
+        let key = format!("{name} · {label}");
+        let input = window.use_keyed_state(
+            SharedString::from(format!("{key}:{}", policy.revision)),
+            cx,
+            |window, cx| gpui_component::input::InputState::new(window, cx).placeholder(label),
+        );
+        let detail = value.map_or_else(
+            || tr!("Auto").to_owned(),
+            |v| tr!("Override · {value}", value = v),
+        );
+        rows.push(
+            row(key.clone())
+                .child(titled(label, detail))
+                .child(super::field(label, &input).w(px(145.)))
+                .child(outline(
+                    format!("{key} · {}", tr!("Save")),
+                    tr!("Save"),
+                    Intent::EditLimit(node.clone(), label, input),
+                    cx,
+                ))
+                .child(outline(
+                    format!("{key} · {}", tr!("Reset")),
+                    tr!("Reset"),
+                    Intent::Limit(node.clone(), label, String::new()),
+                    cx,
+                ))
+                .into_any_element(),
+        );
+    }
+    section(&format!("{name} · {}", tr!("Advanced")), divided(rows))
 }
 
 fn in_effect(board: &DeviceBoard) -> AnyElement {
@@ -848,7 +938,10 @@ pub fn view(
     }
     body.extend(banners(&board, cx));
     body.push(super::cloud::summary(shell, cx));
-    body.push(section(tr!("Your first mates"), mates(&board.mates, cx)));
+    body.push(section(
+        tr!("Your first mates"),
+        mates(shell, &board.mates, cx),
+    ));
     let fleet = shell.sources().fleet();
     body.push(section(
         tr!("Your devices"),
@@ -896,6 +989,9 @@ pub fn view(
         tr!("How much work this computer takes"),
         workload(&board, cx),
     ));
+    for machine in &board.policies {
+        body.push(limits(machine, window, cx));
+    }
     body.push(section(tr!("Settings in effect"), in_effect(&board)));
     (
         Head::new(

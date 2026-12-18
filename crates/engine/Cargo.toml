@@ -18,7 +18,9 @@ flate2 = "1"
 fs4 = "1.1.1"
 jiff = "0.2"
 keyring = "4"
+keyring-core = "1"
 minisign-verify = "0.3"
+open = "5"
 orbist-domain = { path = "../domain" }
 orbist-trace = { path = "../trace" }
 orbist-fleet = { path = "../fleet" }
@@ -32,6 +34,7 @@ semver = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
+sysinfo = "0.31"
 tar = "0.4"
 tempfile = "3"
 thiserror = "2"
@@ -43,7 +46,6 @@ zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
 rustix = { version = "1", features = ["fs", "process"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-keyring-core = "1"
 secret-service = "5"
 zbus = "5"
 zbus-secret-service-keyring-store = { version = "1", features = ["crypto-rust"] }

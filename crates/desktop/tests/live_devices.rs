@@ -626,6 +626,25 @@ fn picker_edits_only_the_selected_worker(cx: &mut TestAppContext) {
     assert_seen(cx, &[&format!("Preset: {expected:?}")]);
 }
 
+#[gpui::test]
+fn panels_keep_local_controls_while_a_worker_is_selected(cx: &mut TestAppContext) {
+    orbist_trace::skip!("Verify panel layout stays on this desktop");
+    let folder = tempfile::tempdir().unwrap();
+    let served = Served::new(folder.path(), Programs::none());
+    let _fleet = enroll(&served);
+    let (shell, cx) = window(cx, &served);
+    press(cx, "enter");
+    show_settings(&shell, cx, SettingsTab::Intelligence);
+    click(cx, "Device");
+    click(cx, "Device: studio");
+    show_settings(&shell, cx, SettingsTab::Panels);
+    assert!(!seen(cx, "Device"));
+    assert!(!seen(cx, "Editing studio"));
+    assert_seen(cx, &["Reset to defaults: Reset"]);
+    show_settings(&shell, cx, SettingsTab::Projects);
+    assert_seen(cx, &["Editing studio"]);
+}
+
 #[cfg(any(debug_assertions, feature = "alpha"))]
 #[gpui::test]
 fn scoped_pages_install_worker_choices_and_show_its_receipt(cx: &mut TestAppContext) {

@@ -34,7 +34,23 @@ pub(super) fn title(shell: &Shell) -> &'static str {
         SettingsTab::Integrations => tr!("Integrations"),
         SettingsTab::Observe if crate::pages::observe_shown(shell.sources()) => tr!("Observe"),
         SettingsTab::Secrets => tr!("Secrets"),
-        _ => "",
+        SettingsTab::Panels
+        | SettingsTab::Appearance
+        | SettingsTab::Keyboard
+        | SettingsTab::General
+        | SettingsTab::Devices
+        | SettingsTab::DeviceHealth(_)
+        | SettingsTab::PersonalCloud
+        | SettingsTab::MachineSetup(_)
+        | SettingsTab::ProjectPage(_)
+        | SettingsTab::Models
+        | SettingsTab::Routing
+        | SettingsTab::Limits
+        | SettingsTab::Usage
+        | SettingsTab::Runbooks
+        | SettingsTab::Automation
+        | SettingsTab::AutomationRule(_)
+        | SettingsTab::Observe => "",
     }
 }
 

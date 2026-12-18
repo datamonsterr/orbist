@@ -609,6 +609,7 @@ fn record_head(
     label: &'static str,
     cx: &mut Context<Shell>,
 ) -> Vec<AnyElement> {
+    orbist_trace::skip!("Render task tabs without exposing page addresses");
     let head = div()
         .flex()
         .items_center()
@@ -640,7 +641,7 @@ fn record_head(
     let tabs = TABS.into_iter().enumerate().map(|(index, name)| {
         let number = (index + 1).to_string();
         let key = key.clone();
-        let text = if index == BROWSER_TAB {
+        let text = if index == BROWSER_TAB && shell.sources().browser_fixture() {
             tr!("{a0} · localhost:5173", a0 = crate::locale::shown(name))
         } else {
             crate::locale::shown(name).to_owned()
@@ -1397,6 +1398,10 @@ fn browser_chrome(held: bool, menu: bool, cx: &mut Context<Shell>) -> AnyElement
 }
 
 pub fn browser(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Private browser rendering never records DOM contents");
+    if let Some(page) = &shell.browser_page {
+        return live_browser(shell, page, cx);
+    }
     let members = crew(shell);
     let worker = members
         .iter()
@@ -2161,4 +2166,172 @@ pub fn viewer(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> AnyElemen
                 .children(legend),
         )
         .into_any_element()
+}
+
+use orbist_protocol::local::{BrowserAction as Action, BrowserFrame};
+
+impl Shell {
+    pub(super) fn browser_action(&mut self, action: Action, cx: &mut Context<Self>) {
+        orbist_trace::skip!("Page content and input must remain private");
+        if let Some(reply) = self.sources().browser(&self.browser_task, action) {
+            if let Ok(frame) = reply {
+                self.browser_page = Some(frame);
+            } else {
+                self.browser_page.get_or_insert_default();
+                self.set_notice(
+                    Some(
+                        tr!("Browser unavailable. Check Chromium, site grant and control.").into(),
+                    ),
+                    cx,
+                );
+            }
+            cx.notify();
+        }
+    }
+}
+
+#[allow(clippy::too_many_lines)]
+fn live_browser(shell: &Shell, page: &BrowserFrame, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Render only the selected task's private DOM");
+    let Some(worker) = crew(shell)
+        .into_iter()
+        .find(|worker| worker.key == shell.browser_task)
+    else {
+        return frame(vec![
+            title(tr!("Browser unavailable"), tr!("Browser")),
+            close(cx),
+        ]);
+    };
+    let mut parts = record_head(shell, &worker, BROWSER_TAB, tr!("Built-in browser"), cx);
+    let mut bar = div()
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .p(px(12.))
+        .child(
+            div()
+                .flex_1()
+                .child(gpui_component::input::Input::new(&shell.browser_field)),
+        )
+        .child(
+            chip("grant", tr!("Grant site").into(), false).on_click(cx.listener(
+                |shell, _, _, cx| {
+                    shell.browser_action(
+                        Action::Grant(shell.browser_field.read(cx).value().to_string()),
+                        cx,
+                    );
+                },
+            )),
+        )
+        .child(
+            chip("open", tr!("Open URL").into(), false).on_click(cx.listener(
+                |shell, _, window, cx| {
+                    let url = shell.browser_field.read(cx).value().to_string();
+                    shell
+                        .browser_field
+                        .update(cx, |field, cx| field.set_value("", window, cx));
+                    shell.browser_action(Action::Open(url), cx);
+                },
+            )),
+        );
+    let held = page.held;
+    if !page.address.is_empty() || held {
+        bar = bar.child(
+            tool(
+                if held {
+                    tr!("Return control")
+                } else {
+                    tr!("Take control")
+                },
+                "pointer",
+                if held { theme::violet() } else { theme::text() },
+            )
+            .on_click(cx.listener(move |shell, _, _, cx| {
+                shell.browser_action(if held { Action::Return } else { Action::Take }, cx);
+            })),
+        );
+    }
+    parts.push(bar.into_any_element());
+    let mut body = div()
+        .id("browser-dom")
+        .flex_1()
+        .min_h_0()
+        .overflow_y_scroll()
+        .p(px(16.))
+        .flex()
+        .flex_col()
+        .gap(px(10.));
+    for site in &page.grants {
+        let revoke = site.clone();
+        body = body.child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(mono(site.clone(), 12.))
+                .child(
+                    chip(format!("revoke-{site}"), tr!("Revoke site").into(), false).on_click(
+                        cx.listener(move |shell, _, _, cx| {
+                            shell.browser_action(Action::Revoke(revoke.clone()), cx);
+                        }),
+                    ),
+                ),
+        );
+    }
+    if !page.address.is_empty() {
+        body = body.child(mono(page.address.clone(), 13.).text_color(if held {
+            theme::violet()
+        } else {
+            theme::text()
+        }));
+        if held {
+            let password = page.password;
+            if password {
+                body = body.child(gpui_component::input::Input::new(&shell.browser_password));
+            }
+            body = body.child(
+                chip(
+                    "browser-type",
+                    if password {
+                        tr!("Enter password")
+                    } else {
+                        tr!("Type into page")
+                    }
+                    .into(),
+                    true,
+                )
+                .on_click(cx.listener(move |shell, _, window, cx| {
+                    let field = if password {
+                        &shell.browser_password
+                    } else {
+                        &shell.browser_field
+                    };
+                    let text = field.read(cx).value().to_string();
+                    field.update(cx, |field, cx| field.set_value("", window, cx));
+                    shell.browser_action(
+                        if password {
+                            Action::SignIn(text)
+                        } else {
+                            Action::Input(text)
+                        },
+                        cx,
+                    );
+                })),
+            );
+        }
+        body = body.child(div().flex_none().child(page.text.clone()));
+        if held {
+            for (index, label) in page.controls.iter().enumerate() {
+                body = body.child(
+                    chip(format!("control-{index}"), label.clone(), false)
+                        .flex_none()
+                        .on_click(cx.listener(move |shell, _, _, cx| {
+                            shell.browser_action(Action::Click(index), cx);
+                        })),
+                );
+            }
+        }
+    }
+    parts.push(body.into_any_element());
+    sized_frame(shell.views.frame == Frame::Expanded, parts)
 }

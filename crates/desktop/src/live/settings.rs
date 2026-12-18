@@ -769,6 +769,31 @@ impl DeviceSource for Home {
         })
     }
 
+    fn browser_fixture(&self) -> bool {
+        orbist_trace::skip!("Live browser pages never use sample content");
+        false
+    }
+    fn browser(
+        &self,
+        task: &str,
+        action: orbist_protocol::local::BrowserAction,
+    ) -> Option<Result<orbist_protocol::local::BrowserFrame, String>> {
+        orbist_trace::skip!("Browser requests bypass replay and contain private input");
+        Some(if self.link.mirror().remote {
+            Err(tr!("Browser unavailable").into())
+        } else {
+            self.link
+                .request(LocalRequest::Browser {
+                    task: task.to_owned(),
+                    action,
+                })
+                .and_then(|reply| match reply {
+                    LocalReply::Output(value) => serde_json::from_value(value)
+                        .map_err(|_| tr!("Browser unavailable").to_owned()),
+                    _ => Err(tr!("Browser unavailable").into()),
+                })
+        })
+    }
     fn fleet(&self) -> orbist_protocol::fleet::View {
         orbist_trace::skip!(
             "Reads fleet devices for the settings view; the listing can include identifiers not worth recording"

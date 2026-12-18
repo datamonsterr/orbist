@@ -188,6 +188,18 @@ pub trait DeviceSource {
         orbist_trace::skip!("Fixtures and non-local views have no coordinator filesystem");
         None
     }
+    fn browser_fixture(&self) -> bool {
+        orbist_trace::skip!("Only fixtures show sample browser content");
+        true
+    }
+    fn browser(
+        &self,
+        _task: &str,
+        _action: orbist_protocol::local::BrowserAction,
+    ) -> Option<Result<orbist_protocol::local::BrowserFrame, String>> {
+        orbist_trace::skip!("Fixture workspaces use the reference page");
+        None
+    }
     fn fleet(&self) -> orbist_protocol::fleet::View;
     fn fleet_action(&self, action: &orbist_protocol::fleet::Action) -> Result<(), String>;
     fn cloud(&self) -> Option<orbist_protocol::cloud::CloudView>;

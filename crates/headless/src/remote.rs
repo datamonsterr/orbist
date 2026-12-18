@@ -392,6 +392,7 @@ fn allowed(role: Role, request: &LocalRequest) -> bool {
         | LocalRequest::RemoveSecret { .. }
         | LocalRequest::SaveSecret { .. }
         | LocalRequest::StartAccountSignIn { .. }
+        | LocalRequest::Browser { .. }
         | LocalRequest::AccountSignInCode { .. }
         | LocalRequest::CancelAccountSignIn { .. }
         | LocalRequest::StartForgeSignIn { .. }
@@ -3360,6 +3361,10 @@ fn remote_roles_cannot_use_local_task_controls_or_read_lessons_and_command_recor
 #[test]
 fn remote_roles_cannot_run_or_see_account_sign_in() {
     let requests = [
+        LocalRequest::Browser {
+            task: "a".into(),
+            action: orbist_protocol::local::BrowserAction::SignIn("private".into()),
+        },
         LocalRequest::StoreCredential {
             name: "KEY".into(),
             value: orbist_protocol::Credential("private".into()),

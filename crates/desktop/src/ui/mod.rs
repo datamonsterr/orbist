@@ -202,6 +202,10 @@ pub struct Shell {
     motion: Motion,
     provider: provider::Cloud,
     composer: Entity<InputState>,
+    browser_task: String,
+    browser_page: Option<orbist_protocol::local::BrowserFrame>,
+    browser_field: Entity<InputState>,
+    browser_password: Entity<InputState>,
     steering: Entity<InputState>,
     steer_target: Option<String>,
     joining: Joining,
@@ -344,6 +348,10 @@ impl Shell {
             motion,
             provider: provider::Cloud::default(),
             composer,
+            browser_task: String::new(),
+            browser_page: None,
+            browser_field: hinted(tr!("Site URL or page input"), window, cx),
+            browser_password: cx.new(|cx| InputState::new(window, cx).masked(true)),
             steering,
             steer_target: None,
             joining: Joining::new(window, cx),
@@ -687,6 +695,14 @@ impl Shell {
         }
         self.update_audio(window, cx);
         self.check_microphone(cx);
+        if matches!(self.session.stage(), Stage::Browser)
+            && self
+                .browser_page
+                .as_ref()
+                .is_some_and(|page| !page.address.is_empty())
+        {
+            self.browser_action(orbist_protocol::local::BrowserAction::Frame, cx);
+        }
         if self.workspace.pump() {
             self.refresh(window, cx);
         }
@@ -1359,6 +1375,17 @@ impl Shell {
             return;
         }
         orbist_trace::event!("desktop.stage_changed", "stage": stage.as_ref());
+        if matches!(stage, Stage::Browser) {
+            if let Stage::Record(task) = self.session.stage() {
+                self.browser_task = task.clone();
+            }
+            self.browser_field
+                .update(cx, |field, cx| field.set_value("", window, cx));
+            self.browser_password
+                .update(cx, |field, cx| field.set_value("", window, cx));
+            self.browser_page = None;
+            self.browser_action(orbist_protocol::local::BrowserAction::Frame, cx);
+        }
         if let Stage::Record(task) = &stage {
             if self.session.stage() != &stage {
                 self.steer_target = self.workspace.steer_target(task).map(str::to_owned);
@@ -2221,6 +2248,11 @@ impl Shell {
 
     fn main_message(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if matches!(self.session.stage(), Stage::Browser) {
+            orbist_trace::skip!("Private addresses must not enter notices or traces");
+            if self.browser_page.is_some() {
+                self.browser_field.focus_handle(cx).focus(window, cx);
+                return;
+            }
             let address = stages::BROWSER_ADDRESS;
             cx.write_to_clipboard(gpui::ClipboardItem::new_string(address.to_owned()));
             self.set_notice(Some(tr!("Copied {command}", command = address)), cx);

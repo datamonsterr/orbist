@@ -182,9 +182,6 @@ async fn serve(
         let Some(reply) = dispatch(&calls, call, replied).await else {
             return;
         };
-        if written.is_some() {
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
         if write(&mut stream, &reply).await.is_err() {
             return;
         }

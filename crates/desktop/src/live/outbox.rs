@@ -69,39 +69,46 @@ pub(super) struct Outbox {
 }
 
 impl Outbox {
-    pub(super) fn load(path: PathBuf) -> Self {
+    pub(super) fn load(path: PathBuf) -> io::Result<Self> {
+        orbist_trace::skip!(
+            "Startup propagates unreadable outboxes without logging their contents"
+        );
         let pending = match fs::read(&path) {
-            Ok(saved) => serde_json::from_slice(&saved).unwrap_or_else(|error| {
-                eprintln!("Cannot read the writes left to send: {error}");
-                fs::rename(&path, path.with_extension("unread")).ok();
-                Vec::new()
-            }),
-            Err(_) => Vec::new(),
+            Ok(saved) => serde_json::from_slice(&saved)?,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
+            Err(error) => return Err(error),
         };
-        Self {
+        Ok(Self {
             path,
             pending,
             queued: 0,
             closed: false,
-        }
+        })
     }
 
-    pub(super) fn push(&mut self, request: LocalRequest, draft: Option<(String, String)>) {
+    pub(super) fn push(
+        &mut self,
+        request: LocalRequest,
+        draft: Option<(String, String)>,
+    ) -> io::Result<()> {
+        orbist_trace::skip!("The link records outbox failures without private drafts");
+        let mut staged = self.pending.clone();
         if let Some(replaced) = slot(&request) {
-            self.pending
-                .retain(|pending| slot(&pending.request).as_ref() != Some(&replaced));
+            staged.retain(|pending| slot(&pending.request).as_ref() != Some(&replaced));
         }
-        self.queued += 1;
+        let queued = self.queued + 1;
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |since| since.as_nanos());
-        self.pending.push(Pending {
-            key: format!("{now}-{}", self.queued),
+        staged.push(Pending {
+            key: format!("{now}-{queued}"),
             request,
             draft,
             failed: false,
         });
-        self.save();
+        self.save(staged)?;
+        self.queued = queued;
+        Ok(())
     }
 
     pub(super) fn steering(&self, task: &str) -> bool {
@@ -119,44 +126,88 @@ impl Outbox {
         self.pending.iter().find(|pending| pending.failed).cloned()
     }
 
-    pub(super) fn mark(&mut self, key: &str, failed: bool) {
-        for pending in &mut self.pending {
+    pub(super) fn mark(&mut self, key: &str, failed: bool) -> io::Result<()> {
+        orbist_trace::skip!("Link records failed queue updates");
+        let mut staged = self.pending.clone();
+        for pending in &mut staged {
             if pending.key == key {
                 pending.failed = failed;
             }
         }
-        self.save();
+        self.save(staged)
     }
 
-    pub(super) fn remove(&mut self, key: &str) {
-        self.pending.retain(|pending| pending.key != key);
-        self.save();
+    pub(super) fn remove(&mut self, key: &str) -> io::Result<()> {
+        orbist_trace::skip!("Link records failed queue removal");
+        let mut staged = self.pending.clone();
+        staged.retain(|pending| pending.key != key);
+        self.save(staged)
     }
 
     pub(super) fn close(&mut self) {
         self.closed = true;
     }
 
-    fn save(&self) {
-        orbist_trace::skip!(
-            "outbox mutations are recorded by callers via desktop.outbox_resend and desktop.outbox_discard, and save logs write failures to stderr"
-        );
+    fn save(&mut self, staged: Vec<Pending>) -> io::Result<()> {
+        orbist_trace::skip!("Link reports write errors without exposing pending work");
         if self.closed {
-            return;
+            return Err(io::Error::other("Outbox closed"));
         }
         let next = self.path.with_extension("next");
-        let written = serde_json::to_vec(&self.pending)
-            .map_err(io::Error::from)
-            .and_then(|saved| {
-                let mut options = fs::OpenOptions::new();
-                options.create(true).truncate(true).write(true);
-                #[cfg(unix)]
-                options.mode(0o600);
-                options.open(&next)?.write_all(&saved)
-            })
-            .and_then(|()| fs::rename(&next, &self.path));
-        if let Err(error) = written {
-            eprintln!("Cannot keep the writes left to send: {error}");
+        let mut options = fs::OpenOptions::new();
+        options.create(true).truncate(true).write(true);
+        #[cfg(unix)]
+        options.mode(0o600);
+        let mut file = options.open(&next)?;
+        file.write_all(&serde_json::to_vec(&staged)?)?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(next, &self.path)?;
+        #[cfg(unix)]
+        if let Some(parent) = self.path.parent()
+            && let Err(error) = fs::File::open(parent).and_then(|dir| dir.sync_all())
+        {
+            orbist_trace::event!("desktop.outbox_sync_failed", "kind": error.kind().to_string());
         }
+        self.pending = staged;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failed_writes_keep_the_previous_queue_and_key() -> io::Result<()> {
+        let root = tempfile::tempdir()?;
+        let path = root.path().join("outbox.json");
+        let next = path.with_extension("next");
+        let mut queue = Outbox::load(path.clone())?;
+        let add = || LocalRequest::AddProject {
+            folder: "/a".into(),
+            goal: "test".into(),
+        };
+        queue.push(add(), None)?;
+        let key = queue.pending[0].key.clone();
+        for failed in [false, true] {
+            fs::create_dir(&next)?;
+            assert!(queue.mark(&key, !failed).is_err());
+            assert!(queue.remove(&key).is_err());
+            assert!(queue.push(add(), None).is_err());
+            for state in [&queue, &Outbox::load(path.clone())?] {
+                assert_eq!(state.pending.len(), 1);
+                assert_eq!(state.pending[0].failed, failed);
+                assert_eq!(state.pending[0].key, key);
+            }
+            fs::remove_dir(&next)?;
+            queue.mark(&key, !failed)?;
+            queue = Outbox::load(path.clone())?;
+        }
+        queue.remove(&key)?;
+        assert!(Outbox::load(path.clone())?.pending.is_empty());
+        fs::write(&path, b"invalid")?;
+        assert!(Outbox::load(path).is_err());
+        Ok(())
     }
 }

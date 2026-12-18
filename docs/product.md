@@ -27,11 +27,15 @@ Orbist's repository rules live in [AGENTS.md](../AGENTS.md).
 <a id="i01"></a>
 ### I01 · Ask, delegate and resume
 
+Publish pending writes only after saving them. On failure, preserve the composer and the last saved queue, including retry keys.
+
 User intake defaults to the title and shows “No automated check”. The [MCP task_create and crew_launch tools](../crates/headless/tests/mcp.rs) require a nonempty `criteria` string or an explicit “No automated check” waiver, including backlog creation and plan open, revise and run. Carry criteria verbatim into prompts and checkpoints. Wait for a notice on busy or Held work without retrying or raising limits. Verification requires a criterion and a passing last check or explicit waiver. [Delegation tests](../crates/engine/src/work/intake.rs).
 
 Ask Global how a project is going. Its output card counts done, in-progress and blocked work, lists recent pull requests found in evidence and shows pending decisions.
 
 Grant commands a timeout in seconds and resident memory ceiling in bytes (defaults 30 minutes and 8 GiB). Clamp larger agent requests and show the clamp on the card. Monitor command descendants, stop only the launched process group at timeout or excess RSS, and report the observed memory peak. Journal one failure, replay it without execution and count distinct failures toward the repeated-command stop.
+
+Board → Backlog shows explicitly held queued tasks until released ([#197](https://github.com/orbister/orbist/pull/197)). Done · 7d counts landed tasks whose last recorded run ended less than seven days ago. Exclude missing and future times. Older tasks remain in history.
 
 In desktop Settings → General → Dictation, enter an OpenAI-compatible base URL, model and optional API key. Verify checks the transcription route and saves them together in this computer’s vault. Allow HTTPS and loopback HTTP. Record to cloud then Stop appends text to the editable composer without sending. Report rejected keys, unavailable endpoints and missing microphones without exposing credentials in logs, traces, errors, cards or sync.
 
@@ -72,6 +76,10 @@ Run Claude and Codex cloud work only through the user’s signed-in CLI. Keep su
 
 Ask Global for usage by project. Group recorded tokens, runs and seconds by device and AI account. Prefer task quota charges over recorded turn tokens and label missing measurements.
 
+Usage → Work scopes totals, daily bars, models, recent charges and savings to Global or one project. All includes unattributed charges. Wrapped shows the leading work share and total tokens in that period and scope, or an empty state, without sending a prompt.
+
+In Intelligence, add Grok through the Pi key flow ([#233](https://github.com/orbister/orbist/pull/233)). The local account menu sets or clears Reserve for interactive, a positive concurrency cap (including one) and manual cooldown independently. Apply [N07](#n07) on subsequent assignments. Keep existing runs and other account settings intact.
+
 In Intelligence, Custom API checks an HTTPS or loopback base URL with GET `/models`. Enter a key to save after success or leave it blank to reuse the credential for that exact base. No First Mate is needed. See the [live restart journey](../crates/desktop/tests/live.rs).
 
 Keep Infinitary UX parity except for Orbist's native drivers and account switching under [N03](#n03), smart distribution under [N07](#n07) and runtime ownership under [R01](#r01).
@@ -85,6 +93,10 @@ In [live Intelligence and Usage](../crates/desktop/tests/live.rs), show sign-in 
 
 <a id="i04"></a>
 ### I04 · Projects, delivery and automation
+
+Rigor controls merge review. The strict level requires manual merge. Cost limit can hold new work at the configured cap. Task key sets a local card prefix of 1–16 ASCII letters or digits. Keep durable task IDs unchanged. New projects go in selects an existing folder for relative project paths. Reset restores the home folder. Absolute paths still work.
+
+Migrate a Firstmate setup registers each selected project folder in place with a new goal. Leave legacy history, settings and credentials untouched. Move repository changes project membership while preserving the checkout and pending Git targets ([#203](https://github.com/orbister/orbist/pull/203)).
 
 Add and focus each supported project type.
 Show [independent reviewer evidence](../crates/headless/tests/mcp.rs) with the reviewer and revision on a merge card. Acknowledging it grants no merge authority.
@@ -109,6 +121,8 @@ Deduplicate issue and PR events by authenticated source, project and event ID ac
 <a id="i05"></a>
 ### I05 · Tools, knowledge and integrations
 
+Knowledge graph connects the selected purpose to its live tasks. Draw only membership edges, including an empty center when no tasks exist. See [knowledge and repository work](https://github.com/orbister/orbist/pull/203).
+
 Maintain a single skill bank. Harness adapters expose eligible skills, MCP definitions and hooks to each account. Integrate OtherSkill into System 1. One toggle enables routing after any required credential setup. Disabling it or losing the router restores native discovery automatically. First Mate always has the built-in `orbist-config` skill, including during offline recovery.
 
 [Settings and agent launches](../crates/desktop/tests/live.rs) use the same skill selection for the current project and account. Project skills win over personal skills, then plugins. The embedded recovery skill stays available offline. Runbooks can be switched on or copied. Without an agent account, Settings disables handoffs for devices, project folders, repositories and secret import. Search setup works directly.
@@ -129,6 +143,8 @@ Verify supported hooks and reporting for heavy tasks and macOS background servic
 <a id="i06"></a>
 ### I06 · Permission, consent and privacy
 
+Signed-in sites groups active provider logins and verified API bases. Reads in 14 days counts credential disclosures by day including today. Move from another tool lets the user copy one named secret at a time into the masked keyring form. Never send the value to chat or delete the source. Preserve history on export failure or cancelled deletion.
+
 Settings → Secrets shows the local service keyring status, active provider logins and verified API bases. Check again probes the keyring. Read history lists each stored credential disclosure by name, time and scope, including clipboard, granted child and API reads. Confirm export to write only those fields or confirm deletion to clear history. See the [live vault journey](../crates/desktop/tests/live.rs).
 
 Treat discovery, import, deployment, code execution, publishing and privilege escalation as separate grants. Validate repository identity, revision, paths, hashes and executable content before use. Reject escaping links, unexpected commands, embedded credentials and credentials disguised as configuration. Recheck grants at execution. Never inherit credentials through shared assets or grant a repository authority to raise its own privileges.
@@ -137,6 +153,7 @@ Exercise the action gate on local and remote tools, built-in and externally supp
 Launch every harness in its autonomous mode by default (Claude Code `--permission-mode bypassPermissions`, Codex `approval_policy="never"` with `sandbox_mode="danger-full-access"`, and Antigravity/ACP `--dangerously-skip-permissions`) so driver tool prompts do not interrupt normal work and Orbist's own effect gate (publish, deploy, protected pushes, secrets, spend) is the sole source of approval cards. Provide a per-project "Ask before tools" override that restores driver permission prompts. Permit "Always for this project" on approval cards only where I06 allows it (excluding secrets and network risk classes).
 Verify managed policy strictest-wins, upstream harness limits, pre/post hooks, exact-operation consent and revocation.
 Spend one-time approval once and require a fresh decision for changed scope, inputs or destination.
+At coordinator startup, read optional `managed-policy.json` from the data directory. Map exact action names to `Allow`, `Ask` or `Deny`, for example `{"agent/Bash":"Ask","mcp.launch":"Deny"}`. Managed limits cannot expand local authority. Invalid policy blocks startup. Settings → General shows the source and count when rules apply. Local approval cards offer Allow once and Deny, plus Always for this project on eligible requests. Always covers the reviewed operation within its task and attempt. Review and revoke grants in General. Revoked grants show Ended. Older peers fall back to Once. See the [desktop journey](../crates/desktop/tests/live_run.rs).
 A mismatched MCP command revision cannot create an Always allow grant.
 Reject disallowed actions before execution and redact credentials from logs, diagnostics, timelines, parity fixtures and cards.
 Inspect [vault injection](#n03), [sync exclusions](#n10) and [inventory commits](#n11) with a planted secret. Verify it reaches only the authorized subprocess.
@@ -145,18 +162,23 @@ Recheck the approving device’s enrollment before sending queued diagnostics, i
 <a id="i07"></a>
 ### I07 · Devices, phones and recovery
 
+Accept up to 20,000 UTF-16 units in phone asks, including offline replay. Both pickers recompress JPEGs to fit 4 MiB each or identify the failed item and keep the remaining draft.
+
+Connections from other devices shows approved desktop fingerprints and roles even when disconnected. End removes the selected grant and pending request locally, including while the listener is off. Reconnection requires fresh authorization. Phone Take over follows the [coordinator transfer journey](https://github.com/orbister/orbist/pull/207) and [N05](#n05).
+
 In Settings → Devices, show each computer’s address, accounts, role and update progress. Report remote update and restart outcomes. Allow renaming a computer and editing its recorded address without changing its pinned identity. List approved desktop connections and end access by revoking the corresponding desktop key.
 Exercise the window, headless helper, command entry points, remote views and native iOS and Android client journeys at their documented parity levels.
 On each phone start with the local sample and verify that actions stay isolated from real work. In the installed app, scan a single-use pairing QR code once and confirm the computer. Keep [store links](#n08) separate from pairing.
 Use the [Unix companion](mobile.md#pair-with-a-computer) to exchange text with a human operator, answer questions, annotate notes and revoke a phone. Keep the composer, cards and annotations usable on narrow screens and in landscape. Offer generic new-card alerts only by opt-in while connected. Verify background push separately.
 The companion shares one conversation and board. The [coordinator phone host](adr/0007-phone-wire-and-trust.md) accepts the same native invitation and WebSocket protocol. Validate photo batches before saving any files and isolate replay keys by phone and pairing grant. With a production coordinator, switch between Global and two projects, send an ask, inspect tasks and cards and answer a decision in the intended conversation. Preserve selection and drafts across reconnect. A project filter alone cannot establish separate conversations.
-Bind each request to the paired identities and current grants. Reject changed identities, expired approvals and revoked clients, including queued writes on reconnect. Show unsupported actions as unavailable with a reason and never send an unsupported request. After failover verify the new authority, reconcile pending replies and resume the same task without repeating an approval or effect. See [mobile verification and gaps](mobile.md#verification).
+Mobile v1 advertises Automation list and Pause all, integration list and status checks. Knowledge remains unavailable on phones. Bind each request to the paired identities and current grants. Reject changed identities, expired approvals and revoked clients, including queued writes on reconnect. Show unsupported actions as unavailable with a reason and never send an unsupported request. After failover verify the new authority, reconcile pending replies and resume the same task without repeating an approval or effect. See [mobile verification and gaps](mobile.md#verification).
 Open [Conversation](mobile-plan.md) before the first send. Search loaded rounds, read earlier pages and open a waiting card on Home. Keep each computer and project's drafts and photos separate. All projects reads across projects and addresses new asks to Global. Returning from another project must restore the original draft. Check task status before offering a change. Recording a decision on a phone never grants execution permission.
 
 Exercise [offline queues and device approval](#n10) on both mobile platforms. Only an explicit Queue action may submit an offline draft. Preserve attached photos when queueing text. After a lost reply, keep the same request key and destination on retry. Explain terminal refusals and let the user recover the text. Removing a local record cannot cancel work the computer already accepted.
 Test direct and relayed connections under [N02](#n02), authorized SSH and built-in or system Tailscale paths, pairing, role changes, delegated access and remote sign-in, removal/rejoin, updates, task move, home move and standby takeover.
 A device answers with its pinned identity before its address counts. For headless LAN and SSH enrollment, bind the offer to the member’s public key fingerprint and verify the home fingerprint on connection. SSH also requires the pinned host key. A coordinator that refuses an unpinned device sends a reason first, so the worker reports that it was not pinned or trusted and points at `--pin` and `remote-key`. The coordinator log names the address and the start of the key. `remote --state DIR` without a saved home link names the missing `remote.json` and the `remote-join` command.
 Add a phone shows a one-use link and QR with the time it has left, and Revoke ends it. A phone that found the computer nearby or was given its address still joins only with the link.
+When the home computer is unreachable, a paired phone with permission can review standby readiness on `/phone` and confirm a fenced standby takeover with biometrics and an idempotent replay key, never promoting on timeout alone.
 Reopen a view mid-move and recover all six steps, including the receiving machine’s progress. With an older peer, fall back to stage and text without requesting unsupported progress fields.
 During interruption, restore durable progress, with one writer for each store.
 Test stale standby, concurrent takeover, old home return, rejected move, unresponsive peer, partial copy and failed update.
@@ -190,9 +212,16 @@ Start the desktop or a headless node with `--debug` to record a private local ti
 <a id="n01"></a>
 ### N01 · Native, quiet desktop
 
+Validate new project folders on the computer that owns the workspace. Keep both fields and show the reason inline if registration fails.
+
 Global can open a project, board or project settings by request. Match each tab icon and tint to its center node and glow.
 
 Run the desktop in Rust and GPUI. The tray offers Open, Pause all and Quit. Pause all persists across restart and shares its switch with Settings → Automation. Resuming all preserves individual pauses.
+
+Opening restores the window. Pausing leaves running tasks alone. Quit exits the desktop.
+
+[General](https://github.com/orbister/orbist/issues/116) controls Start at login, Notify, Dictation, Show in dock, Keep working files and How long, and Claude Code policy. Preserve saved choices when a platform lacks a control. Update channel and Release notes follow [ADR 0017](adr/0017-release-channels.md) and [N08](#n08).
+
 From first run, choose Another computer or One already running. Run the copied `orbist --headless request-desktop KEY` command on the home computer. In Settings → Devices there, compare the fingerprint and requested role, then allow or refuse that request. The printed link works only after approval. Paste it on the joining computer to use the views and commands the role permits. Forgetting the key ends its access.
 At rest show the active first mate, its crew and one composer, with collapsed rails, the pinned global first-mate tab and the chrome defined in the design.
 Open and dismiss the card stack, search, Settings and task detail by keyboard and restore focus on return.
@@ -230,6 +259,8 @@ Show [unavailable workers and their reasons](../crates/desktop/tests/n02_fleet.r
 
 <a id="n03"></a>
 ### N03 · Effective configuration per computer
+
+For a successful driver probe, prefer a complete version line on stdout and accept stderr as a fallback.
 
 Devices installs a revisioned machine policy on the coordinator and verifies the installed value before recording it. Personal follows the host recommendation. Worker defaults to Dedicated within existing project grants. Restricted and revoked profiles hold new work because unrestricted native drivers cannot guarantee isolation. Enrollment never grants credentials or adds project access. [Live installation and restart](../crates/desktop/tests/live.rs).
 
@@ -373,7 +404,7 @@ For GitHub-compatible intake, configure the home with a private `ORBIST_GITHUB_H
 
 Choose the project and the `issue` or `pull_request` trigger with the action `Send to inbox` and no condition. Each source, project and delivery ID settles once. Settings → Automation → Inbox shows accepted items and refusals. Outside titles and bodies remain display data. Intake creates only a fixed triage task and never launches an agent.
 
-Choose one primary per workspace in Settings → Devices → Personal cloud. Show the destination and categories before enabling encrypted sync. Link full Managed resources to their lists. Advanced settings can override individual capabilities. Show the effective provider, permissions, limits and status for each. Show the signed-in Orbist provider and identity in both the Devices summary and Personal cloud, with [Sign out](../crates/desktop/tests/live_cloud.rs). Changing the relay alone must leave storage and voting unchanged. No web dashboard. Keep execution on existing computers, including SSH/VPS hosts. Defer all paid compute to v2, including AWS, GCP and Cloudflare.
+Configure [provider vault files and the upgrade driver](adr/0010-personal-cloud.md#production-provisioning-and-sealed-store-contract-137). Choose one primary per workspace in Settings → Devices → Personal cloud. Show the destination and categories before enabling encrypted sync. Link full Managed resources to their lists. Advanced settings can override individual capabilities. Show the effective provider, permissions, limits and status for each. Show the signed-in Orbist provider and identity in both the Devices summary and Personal cloud, with [Sign out](../crates/desktop/tests/live_cloud.rs). Changing the relay alone must leave storage and voting unchanged. No web dashboard. Keep execution on existing computers, including SSH/VPS hosts. Defer all paid compute to v2, including AWS, GCP and Cloudflare.
 
 - **Local** starts embedded without sign-in. Pair peers and sync directly with Orbist services unreachable.
 - **Cloudflare** uses scoped authorization to provision Workers and D1 automatically, free tier first. Enable SQLite-backed Durable Objects or R2 only when selected and available. Refuse missing scopes or paid activation, identify affected capabilities and allow safe retry without duplicate resources.

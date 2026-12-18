@@ -64,6 +64,10 @@ impl OrbistManaged {
         self.service.limits = limits;
         Ok(())
     }
+    pub fn into_store(self, workspace: Id) -> Result<crate::Store, Reason> {
+        orbist_trace::skip!("Transfer authenticated connection without logging its credentials");
+        crate::Store::hosted(self.link.ok_or(Reason::Unavailable)?, workspace)
+    }
     fn link(&self) -> Result<&Remote, Reason> {
         self.link.as_ref().ok_or(Reason::Unavailable)
     }
@@ -122,5 +126,13 @@ impl Provider for OrbistManaged {
     }
     fn prune(&self, ctx: &Context, plan: &ApprovedPrune) -> Result<Usage, Reason> {
         self.link()?.prune(ctx, plan)
+    }
+}
+
+impl crate::Witness for OrbistManaged {
+    fn vote(&self, request: &crate::SignedBallot) -> Result<crate::SignedVote, Reason> {
+        orbist_trace::skip!("Routes cloud witness ballot vote over OrbistManaged transport");
+        let decoded = request.decode(None)?;
+        self.link()?.witness_vote(&decoded.workspace, request)
     }
 }

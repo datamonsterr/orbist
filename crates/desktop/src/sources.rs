@@ -54,9 +54,35 @@ pub const COST_LIMITS: [&str; 3] = ["Follow app", "Own amount", "No limit"];
 pub const AUTONOMY: [&str; 3] = ["Ask first", "Follow app", "Run on its own"];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkspaceInfo {
+    pub name: String,
+    pub projects: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LiveSuggestion {
+    pub project: u64,
+    pub kind: String,
+    pub subject: String,
+    pub evidence: String,
+    pub scope: String,
+    pub receipt: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ActivePreference {
+    pub receipt: String,
+    pub text: String,
+    pub personal: bool,
+    pub project: Option<u64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProjectSettings {
     pub project: Project,
     pub instructions: String,
+    pub shared_instructions: String,
+    pub private_instructions: String,
     pub spec: String,
     pub delivery: usize,
     pub autonomy: usize,
@@ -74,6 +100,7 @@ pub struct ProjectSettings {
     pub remote: String,
     pub working_branch: String,
     pub default_branch: String,
+    pub selected_repository: usize,
     pub tag_notes: Vec<(String, String)>,
     pub ask_before_tools: bool,
 }
@@ -94,6 +121,8 @@ pub enum ProjectChange {
     Tag(String),
     Rigor(usize),
     CostLimit(usize),
+    Priority(String),
+    SpecPath(String),
     AskBeforeTools(bool),
     Cap(u64),
     Grant(String, bool),
@@ -102,14 +131,77 @@ pub enum ProjectChange {
 
 pub trait ProjectSource {
     fn projects(&self) -> Vec<ProjectSettings>;
-    fn add_project(&self, folder: &str, goal: &str);
+    fn add_project(&self, folder: &str, goal: &str) -> Result<(), String>;
     fn set_project_appearance(&self, project: usize, pair: [u8; 2]);
     fn set_delivery(&self, project: usize, delivery: usize);
     fn set_autonomy(&self, project: usize, autonomy: usize);
     fn change_project(&self, project: usize, change: &ProjectChange);
     fn projects_home(&self) -> String;
+    fn set_projects_home(&self, path: &str) -> Result<(), String>;
     fn task_key(&self) -> String;
     fn set_task_key(&self, key: &str);
+
+    fn workspaces(&self) -> Vec<WorkspaceInfo> {
+        orbist_trace::skip!("Default single workspace for sources without workspace storage");
+        vec![WorkspaceInfo {
+            name: "default".to_owned(),
+            projects: self.projects().len(),
+        }]
+    }
+
+    fn active_workspace(&self) -> String {
+        orbist_trace::skip!("Default active workspace name");
+        "default".to_owned()
+    }
+
+    fn create_workspace(&self, _name: &str) -> Result<(), String> {
+        orbist_trace::skip!("Fixture sources cannot create workspaces");
+        Ok(())
+    }
+
+    fn switch_workspace(&self, _name: &str) -> Result<(), String> {
+        orbist_trace::skip!("Fixture sources cannot switch workspaces");
+        Ok(())
+    }
+
+    fn add_repository(&self, _project: usize, _folder: &str) -> Result<(), String> {
+        orbist_trace::skip!("Fixture sources cannot add repositories");
+        Ok(())
+    }
+
+    fn remove_repository(&self, _project: usize, _repository: usize) -> Result<(), String> {
+        orbist_trace::skip!("Fixture sources cannot remove repositories");
+        Ok(())
+    }
+
+    fn move_repository(
+        &self,
+        _project: usize,
+        _repository: usize,
+        _destination: &str,
+    ) -> Result<(), String> {
+        orbist_trace::skip!("Fixture sources cannot move repositories");
+        Ok(())
+    }
+
+    fn select_repository(&self, _project: usize, _repository: usize) {
+        orbist_trace::skip!("Fixture sources do not switch project repositories");
+    }
+
+    fn save_instructions(
+        &self,
+        _project: usize,
+        _shared: &str,
+        _private: &str,
+    ) -> Result<(), String> {
+        orbist_trace::skip!("Fixture sources cannot save instructions");
+        Ok(())
+    }
+
+    fn check_drift(&self, _project: usize) -> Result<(), String> {
+        orbist_trace::skip!("Fixture sources cannot check spec drift");
+        Ok(())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -142,21 +234,28 @@ pub struct Mate {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DeviceAction {
+    PhoneAuthority(bool),
     Update,
     Restart,
     Rename(String),
     ChangeAddress(String),
+    MoveHome,
+    AppointStandby,
+    AppointWitness,
     Remove,
 }
 
 #[derive(Clone, Debug)]
 pub struct Standby {
+    pub handoff: Option<String>,
+    pub can_take_over: bool,
     pub active: String,
     pub checkpoint: String,
     pub gap: Option<String>,
     pub witness: Option<String>,
     pub election: Option<String>,
     pub remedy: Option<String>,
+    pub successor: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -186,6 +285,7 @@ pub struct DeviceBoard {
     pub enrollment: Option<Enrollment>,
     pub moving: Option<(String, u8)>,
     pub refusals: Vec<(String, String)>,
+    pub home_move: Option<orbist_protocol::fleet::HomeMoveView>,
     pub mates: Vec<Mate>,
     pub update: Option<(String, String)>,
     pub connections: Vec<(String, String)>,
@@ -325,6 +425,15 @@ pub trait DeviceSource {
         Err("Live home import unavailable in fixture mode".to_owned())
     }
     fn retry_move(&self);
+    fn cancel_home_move(&self, _id: &str) {
+        orbist_trace::skip!("Default action for sources without live fleet controls");
+    }
+    fn take_over(&self, _confirmed: bool) {
+        orbist_trace::skip!("Default action for sources without live fleet controls");
+    }
+    fn planned_takeover(&self, _target: &str) {
+        orbist_trace::skip!("Default action for sources without live fleet controls");
+    }
     fn device_action(&self, name: &str, action: DeviceAction);
     fn end_connection(&self, address: &str);
     fn decide_desktop(&self, request: &orbist_protocol::DesktopRequest, allow: bool);
@@ -582,6 +691,13 @@ pub struct SecretBoard {
 }
 
 pub trait SecretSource {
+    fn permissions(&self) -> orbist_protocol::local::PermissionView {
+        orbist_trace::skip!("Offline settings have no service grants");
+        orbist_protocol::local::PermissionView::default()
+    }
+    fn revoke_always(&self, _id: &str) {
+        orbist_trace::skip!("Offline settings have no service grants");
+    }
     fn secrets(&self) -> SecretBoard;
     fn end_access(&self, name: &str);
     fn add_secret(&self, name: &str, value: &str) -> Result<(), String>;
@@ -809,6 +925,40 @@ pub trait RunbookSource {
     fn proposal(&self) -> Option<Vec<Fact>>;
     fn approve_proposal(&self, wording: Option<&str>);
     fn dismiss_proposal(&self);
+
+    fn suggestions(&self) -> Vec<LiveSuggestion> {
+        orbist_trace::skip!("Fixture sources provide no live advice suggestions");
+        Vec::new()
+    }
+
+    fn approve_suggestion(
+        &self,
+        _project: u64,
+        _kind: &str,
+        _subject: &str,
+        _wording: Option<&str>,
+        _personal: bool,
+        _receipt: &str,
+    ) {
+        orbist_trace::skip!("Fixture sources cannot approve live suggestions");
+    }
+
+    fn dismiss_suggestion(&self, _project: u64, _kind: &str, _subject: &str) {
+        orbist_trace::skip!("Fixture sources cannot dismiss live suggestions");
+    }
+
+    fn active_preferences(&self) -> Vec<ActivePreference> {
+        orbist_trace::skip!("Fixture sources provide no active learned preferences");
+        Vec::new()
+    }
+
+    fn undo_preference(&self, _receipt: &str) {
+        orbist_trace::skip!("Fixture sources cannot undo preferences");
+    }
+
+    fn promote_preference(&self, _receipt: &str) {
+        orbist_trace::skip!("Fixture sources cannot promote preferences");
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

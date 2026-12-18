@@ -80,12 +80,36 @@ pub enum Intent {
     Toggle(Flag),
     Wash(i8),
     Volume(i8),
+    SaveProjectDefaults(bool),
     AddProject,
     Close,
     Project(usize, ProjectChange),
     SetCap(usize),
     RenameProject(usize),
     TagProject(usize),
+    WorkspaceCreate,
+    WorkspaceSwitch(String),
+    AddRepository(usize),
+    RemoveRepository(usize, usize),
+    MoveRepository(usize, usize),
+    SelectRepository(usize, usize),
+    SaveSpecPath(usize),
+    SaveInstructions(usize),
+    CheckDrift(usize),
+    ApproveSuggestion {
+        project: u64,
+        kind: String,
+        subject: String,
+        personal: bool,
+        receipt: String,
+    },
+    DismissSuggestion {
+        project: u64,
+        kind: String,
+        subject: String,
+    },
+    UndoPreference(String),
+    PromotePreference(String),
     Appearance(usize, [u8; 2]),
     Delivery(usize, usize),
     Autonomy(usize, usize),
@@ -127,6 +151,11 @@ pub enum Intent {
     ToggleImportAck,
     ToggleImportPr,
     RetryMove,
+    CancelHomeMove(String),
+    PromptTakeover,
+    ConfirmTakeover,
+    CancelTakeover,
+    PlannedTakeover(String),
     Device(String, DeviceAction),
     RenameDevice(String, gpui::Entity<gpui_component::input::InputState>),
     AddressDevice(String, gpui::Entity<gpui_component::input::InputState>),
@@ -162,6 +191,7 @@ pub enum Intent {
     SortByCost(bool),
     UsageModel(usize),
     MoreTasks,
+    RevokeAlways(String),
     EndAccess(String),
     SetAction(String, String, bool),
     EditMcp(String),
@@ -240,6 +270,12 @@ pub enum DestructivePrompt {
     Removal(bool),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TakeoverPrompt {
+    Hidden,
+    Confirm,
+}
+
 #[derive(Clone, Debug)]
 #[allow(clippy::struct_excessive_bools)]
 pub struct PageState {
@@ -259,6 +295,7 @@ pub struct PageState {
     pub observe: Observe,
     pub menu: Option<String>,
     pub confirming_retry: bool,
+    pub takeover: TakeoverPrompt,
     pub confirming_fsevents: bool,
     pub recovery_guide: bool,
     pub media_form: Option<orbist_protocol::MediaKind>,
@@ -336,6 +373,7 @@ impl Default for PageState {
             observe: Observe::default(),
             menu: None,
             confirming_retry: false,
+            takeover: TakeoverPrompt::Hidden,
             confirming_fsevents: false,
             recovery_guide: false,
             media_form: None,
@@ -419,6 +457,7 @@ fn command(intent: &Intent, sources: &dyn SettingsSources) {
         Intent::Reasoning(slot, reasoning) => sources.set_reasoning(*slot, *reasoning),
         Intent::Summarize(choice) => sources.set_summarize(*choice),
         Intent::Reporting(on) => sources.set_reporting(*on),
+        Intent::RevokeAlways(id) => sources.revoke_always(id),
         Intent::ApproveReporting => sources.approve_reporting(),
         Intent::DeclineReporting => sources.decline_reporting(),
         Intent::StartFreeze => sources.start_freeze(),
@@ -658,6 +697,17 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         | Intent::ShowCommand(..)
         | Intent::ShowActions(..) => view(intent, state),
         Intent::RetryMove => sources.retry_move(),
+        Intent::CancelHomeMove(id) => sources.cancel_home_move(id),
+        Intent::PromptTakeover => state.takeover = TakeoverPrompt::Confirm,
+        Intent::CancelTakeover => state.takeover = TakeoverPrompt::Hidden,
+        Intent::ConfirmTakeover => {
+            state.takeover = TakeoverPrompt::Hidden;
+            sources.take_over(true);
+        }
+        Intent::PlannedTakeover(target) => {
+            state.takeover = TakeoverPrompt::Hidden;
+            sources.planned_takeover(target);
+        }
         Intent::Device(name, action) => sources.device_action(name, action.clone()),
         Intent::EndConnection(address) => sources.end_connection(address),
         Intent::ProviderMode(provider, one_active) => {
@@ -705,6 +755,7 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         | Intent::Reasoning(..)
         | Intent::Summarize(..)
         | Intent::Reporting(..)
+        | Intent::RevokeAlways(..)
         | Intent::ApproveReporting
         | Intent::DeclineReporting
         | Intent::StartFreeze
@@ -738,6 +789,28 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
             sources.delete_rule(*rule);
             state.tab = SettingsTab::Automation;
         }
+        Intent::WorkspaceSwitch(workspace) => {
+            state.settings_error = sources.switch_workspace(workspace).err();
+            state.tab = SettingsTab::Projects;
+        }
+        Intent::RemoveRepository(project, repository) => {
+            state.settings_error = sources.remove_repository(*project, *repository).err();
+        }
+        Intent::SelectRepository(project, repository) => {
+            sources.select_repository(*project, *repository);
+        }
+        Intent::CheckDrift(project) => {
+            state.settings_error = sources.check_drift(*project).err();
+        }
+        Intent::DismissSuggestion {
+            project,
+            kind,
+            subject,
+        } => {
+            sources.dismiss_suggestion(*project, kind, subject);
+        }
+        Intent::UndoPreference(receipt) => sources.undo_preference(receipt),
+        Intent::PromotePreference(receipt) => sources.promote_preference(receipt),
         Intent::CheckProcess(name) => sources.check_process(name),
         Intent::RemoveProcess(name) => sources.remove_process(name),
         Intent::PromptFsevents => state.confirming_fsevents = true,
@@ -780,11 +853,18 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
             state.settings_error = sources.withdraw_media_provider(*kind).err();
         }
         Intent::Menu(_)
+        | Intent::WorkspaceCreate
+        | Intent::AddRepository(_)
+        | Intent::MoveRepository(..)
+        | Intent::SaveSpecPath(_)
+        | Intent::SaveInstructions(_)
+        | Intent::ApproveSuggestion { .. }
         | Intent::ClearImportPreview
         | Intent::ToggleImportLocal
         | Intent::ToggleImportAck
         | Intent::ToggleImportPr
         | Intent::Login { .. }
+        | Intent::SaveProjectDefaults(_)
         | Intent::AddProject
         | Intent::Close
         | Intent::SetCap(_)

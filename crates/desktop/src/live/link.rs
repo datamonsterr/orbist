@@ -15,7 +15,7 @@ use std::{
 use interprocess::ConnectWaitMode;
 use orbist_domain::projects::NavigationTarget;
 use orbist_fleet::{Durable, ReplicaError};
-use orbist_protocol::{LocalReply, LocalRequest, LocalView};
+use orbist_protocol::{LocalReply, LocalRequest, LocalView, Refusal};
 use orbist_remote::paths::{
     CLOCK_JUMP_THRESHOLD, PeerRetryOwner, ProbeAction, ProbeOutcome, WakeAction, WakeReason,
     detect_clock_jump, jitter_sample,
@@ -203,6 +203,7 @@ pub(super) enum State {
     Restarting,
     Connected,
     Lost,
+    Moved,
 }
 
 #[derive(Clone)]
@@ -219,8 +220,10 @@ pub(super) struct Mirror {
     records: Vec<(Scope, Vec<Record>)>,
     wanted: Vec<Scope>,
     pub system1_scope: Option<System1Scope>,
+    pub permissions: orbist_protocol::local::PermissionView,
     pub system1: Option<System1Snapshot>,
     pub state: State,
+    pub moved_to: Option<String>,
     pub fallback: Option<String>,
     pub remote: bool,
     pub refused: Option<String>,
@@ -476,6 +479,21 @@ fn invited(reply: &serde_json::Value) -> Option<(String, u64)> {
     ))
 }
 
+fn saved(mirror: &Mutex<Mirror>, result: io::Result<()>) -> Result<(), String> {
+    result.map_err(|error| {
+        orbist_trace::event!("desktop.outbox_failed", "kind": error.kind().to_string());
+        let error = tr!("Cannot save unsent work: {error}", error = error);
+        let mut mirror = held(mirror);
+        mirror.failures.push(Failure {
+            error: error.clone(),
+            draft: None,
+            kept: None,
+        });
+        mirror.version += 1;
+        error
+    })
+}
+
 fn queue(outbox: &Mutex<Outbox>) -> MutexGuard<'_, Outbox> {
     outbox.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -567,12 +585,49 @@ impl Clock {
 
 enum Job {
     Changed,
+    Watched(u64),
     Retry,
     Rejoin(PathBuf),
     SignIn(SignIn),
     Request(LocalRequest, Sender<Result<LocalReply, String>>),
     Settle(Sender<()>),
     Stop(Sender<()>),
+}
+
+enum FlushOutcome {
+    Done { sent: bool },
+    Moved(Option<String>),
+}
+
+enum SyncOutcome {
+    Connected,
+    Moved(Option<String>),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum RefusalKind {
+    Moved(Option<String>),
+    Other,
+}
+
+fn classify_refusal(reason: &str) -> RefusalKind {
+    orbist_trace::skip!("Pure refusal parsing helper; callers record desktop.home_moved");
+    if let Some(leader) = reason.strip_prefix("not leader, current coordinator is ") {
+        let leader = leader.trim();
+        RefusalKind::Moved((!leader.is_empty()).then(|| leader.to_owned()))
+    } else if reason == Refusal::StaleGeneration.to_string() {
+        RefusalKind::Moved(None)
+    } else {
+        RefusalKind::Other
+    }
+}
+
+fn moved_log(successor: Option<&str>) -> String {
+    orbist_trace::skip!("Pure log formatting helper; callers record desktop.home_moved");
+    successor.map_or_else(
+        || "Home moved".to_owned(),
+        |name| format!("Home moved to {name}"),
+    )
 }
 
 struct Worker {
@@ -583,11 +638,14 @@ struct Worker {
     outbox: Arc<Mutex<Outbox>>,
     tries: u32,
     socket: Option<PathBuf>,
+    watch_id: u64,
     retry: PeerRetryOwner,
     clock: Clock,
     jitter: fn() -> f64,
     owed: Option<Duration>,
     trace: Option<trace::Subscription>,
+    last_logged_error: Option<String>,
+    logs: usize,
 }
 
 impl Worker {
@@ -607,11 +665,26 @@ impl Worker {
             outbox,
             tries: 0,
             socket: None,
+            watch_id: 0,
             retry: PeerRetryOwner::new(),
             clock: Clock::new(Box::new(system_ms)),
             jitter: jitter_sample,
             owed: None,
             trace: None,
+            last_logged_error: None,
+            logs: 0,
+        }
+    }
+
+    fn log_once(&mut self, message: impl Into<String>) {
+        orbist_trace::skip!(
+            "Deduplicates repeated reconnect error logs while callers record transition events"
+        );
+        let message = message.into();
+        if self.last_logged_error.as_deref() != Some(message.as_str()) {
+            eprintln!("{message}");
+            self.last_logged_error = Some(message);
+            self.logs += 1;
         }
     }
 
@@ -672,7 +745,15 @@ impl Worker {
                     return;
                 }
                 Ok(Job::Changed) => {
-                    due = Instant::now();
+                    if self.socket.is_some() {
+                        due = Instant::now();
+                    }
+                    continue;
+                }
+                Ok(Job::Watched(id)) => {
+                    if self.socket.is_some() && self.watch_id == id {
+                        due = Instant::now();
+                    }
                     continue;
                 }
                 Err(RecvTimeoutError::Timeout) => {
@@ -693,9 +774,9 @@ impl Worker {
     }
 
     fn lost(&mut self) -> Duration {
-        orbist_trace::skip!("Worker::lost is a pure read over its arguments and records nothing");
+        orbist_trace::skip!("The retry owner records failed dials and service disconnects");
         let now = self.clock.mono_ms();
-        let decision = if self.retry.is_connected() {
+        let decision = if self.socket.is_some() || self.retry.is_connected() {
             self.retry.on_disconnected(now, (self.jitter)())
         } else {
             self.retry.on_dial_failure((self.jitter)())
@@ -708,8 +789,27 @@ impl Worker {
         self.disconnect();
         let mut mirror = held(&self.mirror);
         mirror.cards.disconnected();
+        mirror.moved_to = None;
         if mirror.state != State::Lost {
             mirror.transition(State::Lost);
+            mirror.version += 1;
+        }
+    }
+
+    fn mark_moved(&mut self, successor: Option<String>, wait: Duration) {
+        orbist_trace::event!(
+            "desktop.home_moved",
+            "successor": successor.as_deref().unwrap_or(""),
+            "retry_ms": wait.as_millis()
+        );
+        self.log_once(moved_log(successor.as_deref()));
+        self.disconnect();
+        let mut mirror = held(&self.mirror);
+        mirror.cards.disconnected();
+        let changed = mirror.state != State::Moved || mirror.moved_to != successor;
+        mirror.transition(State::Moved);
+        mirror.moved_to = successor;
+        if changed {
             mirror.version += 1;
         }
     }
@@ -804,7 +904,16 @@ impl Worker {
                         | LocalRequest::CustomEndpoint { .. }
                         | LocalRequest::RemoveSecret { .. }
                 ) {
-                    self.sync().map_err(|error| error.to_string())?;
+                    match self.sync() {
+                        Ok(SyncOutcome::Connected) => {}
+                        Ok(SyncOutcome::Moved(successor)) => {
+                            let wait = self.lost();
+                            self.mark_moved(successor.clone(), wait);
+                            self.owed = Some(wait);
+                            return Err(moved_log(successor.as_deref()));
+                        }
+                        Err(error) => return Err(error.to_string()),
+                    }
                 }
                 Ok(reply)
             }
@@ -817,18 +926,24 @@ impl Worker {
         }
     }
 
-    fn flush(&mut self) -> io::Result<()> {
+    fn flush(&mut self) -> io::Result<FlushOutcome> {
         orbist_trace::skip!("Delivery is traced by the service without the queued message");
         let Some(socket) = self.socket.clone() else {
-            return Ok(());
+            return Ok(FlushOutcome::Done { sent: false });
         };
+        let mut sent = false;
         loop {
             let Some(next) = queue(&self.outbox).first() else {
-                return Ok(());
+                return Ok(FlushOutcome::Done { sent });
             };
             let mut given_up = false;
             let error = match call(&socket, &next.sent()) {
-                Ok(LocalReply::Refused { reason }) => Some(reason),
+                Ok(LocalReply::Refused { reason }) => {
+                    if let RefusalKind::Moved(successor) = classify_refusal(&reason) {
+                        return Ok(FlushOutcome::Moved(successor));
+                    }
+                    Some(reason)
+                }
                 Ok(LocalReply::Output(output)) if next.request == LocalRequest::InvitePhone => {
                     let mut mirror = held(&self.mirror);
                     mirror.invite = invited(&output);
@@ -845,12 +960,16 @@ impl Worker {
                     Some(error.to_string())
                 }
             };
+            sent = true;
             self.tries = 0;
             let refused_words = error.is_some() && next.draft.is_some();
-            if given_up || refused_words {
-                queue(&self.outbox).mark(&next.key, true);
+            let result = if given_up || refused_words {
+                queue(&self.outbox).mark(&next.key, true)
             } else {
-                queue(&self.outbox).remove(&next.key);
+                queue(&self.outbox).remove(&next.key)
+            };
+            if saved(&self.mirror, result).is_err() {
+                return Ok(FlushOutcome::Done { sent });
             }
             if let Some(error) = error {
                 eprintln!("The Orbist service refused a request: {error}");
@@ -867,23 +986,55 @@ impl Worker {
 
     fn disconnect(&mut self) {
         orbist_trace::skip!("Dropping the subscription records trace.link.detached");
+        self.watch_id = self.watch_id.wrapping_add(1);
         self.trace = None;
         self.socket = None;
     }
 
     fn restart(&mut self) {
         orbist_trace::event!("desktop.service_restarting");
+        self.watch_id = self.watch_id.wrapping_add(1);
         self.trace = None;
+        self.last_logged_error = None;
         if let Some(socket) = self.socket.take() {
             stop(&socket);
         }
         self.retry = PeerRetryOwner::new();
         let mut mirror = held(&self.mirror);
         mirror.cards.disconnected();
-        mirror.transition(State::Restarting);
+        if mirror.state != State::Moved {
+            mirror.transition(State::Restarting);
+        }
         mirror.fallback = None;
         mirror.remote = false;
         mirror.version += 1;
+    }
+
+    fn fail_sync(&mut self, error: &io::Error) -> Duration {
+        let wait = self.lost();
+        orbist_trace::event!(
+            "desktop.sync_failed",
+            "error": error.kind().to_string(),
+            "retry_ms": wait.as_millis()
+        );
+        self.log_once(format!("Lost the Orbist service: {error}"));
+        self.mark_lost();
+        wait
+    }
+
+    fn sync_step(&mut self) -> Duration {
+        orbist_trace::skip!(
+            "Delegates to Worker::sync and transition helpers, which record events"
+        );
+        match self.sync() {
+            Ok(SyncOutcome::Connected) => TICK,
+            Ok(SyncOutcome::Moved(successor)) => {
+                let wait = self.lost();
+                self.mark_moved(successor, wait);
+                wait
+            }
+            Err(error) => self.fail_sync(&error),
+        }
     }
 
     fn step(&mut self) -> Duration {
@@ -891,52 +1042,80 @@ impl Worker {
             match (self.start)() {
                 Ok(found) => {
                     let socket = socket_in(&found.directory);
-                    self.watch(socket.clone());
-                    self.trace = trace::attach(&socket);
                     self.socket = Some(socket);
-                    self.retry.on_connected(self.clock.mono_ms());
                     let mut mirror = held(&self.mirror);
-                    mirror.cards.reconnect();
+                    let changed = mirror.fallback != found.fallback
+                        || mirror.remote != found.remote
+                        || mirror.refused.is_some();
                     mirror.fallback = found.fallback;
                     mirror.remote = found.remote;
                     mirror.local_data = (!found.remote).then_some(found.directory);
                     mirror.refused = None;
-                    mirror.version += 1;
+                    if changed {
+                        mirror.version += 1;
+                    }
                 }
                 Err(error) => {
                     let wait = self.lost();
                     orbist_trace::event!("desktop.connect_failed", "retry_ms": wait.as_millis());
-                    eprintln!("Cannot reach the Orbist service: {error:#}");
+                    let message = format!("{error:#}");
+                    self.log_once(format!("Cannot reach the Orbist service: {message}"));
                     let mut mirror = held(&self.mirror);
-                    mirror.refused = Some(format!("{error:#}"));
+                    mirror.refused = Some(message);
                     mirror.version += 1;
                     drop(mirror);
                     return wait;
                 }
             }
         }
-        match self.flush().and_then(|()| self.sync()) {
-            Ok(()) => TICK,
-            Err(error) => {
-                let wait = self.lost();
-                orbist_trace::event!("desktop.sync_failed", "error": error.kind().to_string(),
-                    "retry_ms": wait.as_millis());
-                eprintln!("Lost the Orbist service: {error}");
-                self.mark_lost();
-                wait
+        if self.retry.is_connected() {
+            match self.flush() {
+                Ok(FlushOutcome::Done { .. }) => self.sync_step(),
+                Ok(FlushOutcome::Moved(successor)) => {
+                    let wait = self.lost();
+                    self.mark_moved(successor, wait);
+                    wait
+                }
+                Err(error) => self.fail_sync(&error),
+            }
+        } else {
+            match self.sync() {
+                Ok(SyncOutcome::Connected) => match self.flush() {
+                    Ok(FlushOutcome::Done { sent: false }) => TICK,
+                    Ok(FlushOutcome::Done { sent: true }) => self.sync_step(),
+                    Ok(FlushOutcome::Moved(successor)) => {
+                        let wait = self.lost();
+                        self.mark_moved(successor, wait);
+                        wait
+                    }
+                    Err(error) => self.fail_sync(&error),
+                },
+                Ok(SyncOutcome::Moved(successor)) => {
+                    let wait = self.lost();
+                    self.mark_moved(successor, wait);
+                    wait
+                }
+                Err(error) => self.fail_sync(&error),
             }
         }
     }
 
-    fn sync(&self) -> io::Result<()> {
-        orbist_trace::skip!(
-            "Initial snapshot and subsequent transitions already cover view changes"
-        );
-        let Some(socket) = &self.socket else {
+    fn sync(&mut self) -> io::Result<SyncOutcome> {
+        orbist_trace::skip!("Snapshots and transitions already cover view changes");
+        let Some(socket) = self.socket.clone() else {
             return Err(io::ErrorKind::NotConnected.into());
         };
-        let LocalReply::View(view) = call(socket, &LocalRequest::View)? else {
-            return Err(io::Error::other("the service sent no view"));
+        let view = match call(&socket, &LocalRequest::View)? {
+            LocalReply::View(view) => view,
+            LocalReply::Refused { reason } => {
+                if let RefusalKind::Moved(successor) = classify_refusal(&reason) {
+                    return Ok(SyncOutcome::Moved(successor));
+                }
+                return Err(io::Error::other(format!(
+                    "the service refused the view: {reason}"
+                )));
+            }
+            _ => return Err(io::Error::other("the service sent no view")),
         };
         let (wanted, scope) = {
             let mirror = held(&self.mirror);
@@ -960,7 +1139,7 @@ impl Worker {
         for scope in wanted {
             let name = serde_json::to_value(scope)?;
             let scope_name = name.as_str().unwrap_or_default().to_owned();
-            let reply = call(socket, &LocalRequest::Records { scope: scope_name })?;
+            let reply = call(&socket, &LocalRequest::Records { scope: scope_name })?;
             let LocalReply::Records { records: found } = reply else {
                 return Err(io::Error::other("the service sent no records"));
             };
@@ -970,19 +1149,35 @@ impl Worker {
                 .collect::<Result<Vec<Record>, _>>()?;
             records.push((scope, found));
         }
-        let system1 = match call(socket, &LocalRequest::ReadSystem1 { scope }) {
+        let permissions = match call(&socket, &LocalRequest::ReadPermissions) {
+            Ok(LocalReply::Output(value)) => serde_json::from_value(value).unwrap_or_default(),
+            _ => orbist_protocol::local::PermissionView::default(),
+        };
+        let system1 = match call(&socket, &LocalRequest::ReadSystem1 { scope }) {
             Ok(LocalReply::System1(snapshot)) => Some(snapshot),
             _ => None,
         };
+        let first_connect = !self.retry.is_connected();
+        if first_connect {
+            self.retry.on_connected(self.clock.mono_ms());
+            self.watch(socket.clone());
+            self.trace = trace::attach(&socket);
+        }
+        self.last_logged_error = None;
         let mut mirror = held(&self.mirror);
+        if first_connect {
+            mirror.cards.reconnect();
+        }
         let cards_changed = mirror
             .cards
             .sync_view(&view.cards)
             .is_ok_and(|changes| !changes.is_empty());
         let changed = mirror.state != State::Connected
+            || mirror.moved_to.is_some()
             || cards_changed
             || drawn(mirror.view.as_ref()) != drawn(Some(&view))
             || kept(&mirror.records) != kept(&records)
+            || mirror.permissions != permissions
             || mirror.system1 != system1;
         let minutes = mirror
             .invite
@@ -995,33 +1190,45 @@ impl Worker {
         if mirror.state != State::Connected && orbist_trace::enabled() {
             trace::snapshot(&view);
         }
+        mirror.moved_to = None;
         mirror.transition(State::Connected);
         mirror.view = Some(*view);
         mirror.records = records;
+        mirror.permissions = permissions;
         mirror.system1 = system1;
         if changed {
             mirror.version += 1;
         }
-        Ok(())
+        Ok(SyncOutcome::Connected)
     }
 
-    fn watch(&self, socket: PathBuf) {
+    fn watch(&mut self, socket: PathBuf) {
         orbist_trace::skip!(
             "watch notifications wake Worker::step, which records desktop.connection_changed and desktop.sync_failed"
         );
+        self.watch_id = self.watch_id.wrapping_add(1);
+        let id = self.watch_id;
         let sender = self.sender.clone();
         thread::spawn(move || {
             let watched = connect(&socket).and_then(|mut stream| {
                 send(&mut stream, &LocalRequest::Watch)?;
                 loop {
-                    receive(&mut stream)?;
-                    if sender.send(Job::Changed).is_err() {
-                        return Ok(());
+                    match receive(&mut stream)? {
+                        LocalReply::View(_) => {
+                            if sender.send(Job::Watched(id)).is_err() {
+                                return Ok(());
+                            }
+                        }
+                        LocalReply::Refused { .. } => {
+                            sender.send(Job::Watched(id)).ok();
+                            return Ok(());
+                        }
+                        _ => {}
                     }
                 }
             });
             if watched.is_err() {
-                sender.send(Job::Changed).ok();
+                sender.send(Job::Watched(id)).ok();
             }
         });
     }
@@ -1058,7 +1265,7 @@ pub(super) struct Link {
 impl Link {
     pub(super) fn new(start: Start, unsent: PathBuf) -> anyhow::Result<Self> {
         orbist_trace::skip!("Worker::run records startup after the thread starts");
-        let outbox = Arc::new(Mutex::new(Outbox::load(unsent)));
+        let outbox = Arc::new(Mutex::new(Outbox::load(unsent)?));
         let cards = CardProjection::new()?;
         let mirror = Arc::new(Mutex::new(Mirror {
             local_data: None,
@@ -1067,8 +1274,10 @@ impl Link {
             records: Vec::new(),
             wanted: vec![Scope::Engine],
             system1_scope: None,
+            permissions: orbist_protocol::local::PermissionView::default(),
             system1: None,
             state: State::default(),
+            moved_to: None,
             fallback: None,
             remote: false,
             refused: None,
@@ -1169,7 +1378,8 @@ impl Link {
         {
             return Err(tr!("The Orbist service is not connected").to_owned());
         }
-        queue(&self.outbox).push(request, draft);
+        let result = queue(&self.outbox).push(request, draft);
+        saved(&self.mirror, result)?;
         self.jobs
             .send(Job::Changed)
             .map_err(|error| error.to_string())
@@ -1182,12 +1392,17 @@ impl Link {
     }
 
     pub(super) fn resend(&self, key: &str) {
-        queue(&self.outbox).mark(key, false);
-        self.jobs.send(Job::Changed).ok();
+        orbist_trace::skip!("Live workspace traces the resend");
+        let result = queue(&self.outbox).mark(key, false);
+        if saved(&self.mirror, result).is_ok() {
+            self.jobs.send(Job::Changed).ok();
+        }
     }
 
     pub(super) fn discard(&self, key: &str) {
-        queue(&self.outbox).remove(key);
+        orbist_trace::skip!("Live workspace traces the discard");
+        let result = queue(&self.outbox).remove(key);
+        saved(&self.mirror, result).ok();
     }
 
     pub(super) fn rejoin(&self, own: PathBuf) {
@@ -1196,6 +1411,7 @@ impl Link {
             let mut mirror = held(&self.mirror);
             mirror.cards.disconnected();
             mirror.transition(State::Restarting);
+            mirror.moved_to = None;
             mirror.remote = false;
             mirror.version += 1;
         }
@@ -1244,8 +1460,10 @@ mod tests {
             records: Vec::new(),
             wanted: vec![Scope::Engine],
             system1_scope: None,
+            permissions: orbist_protocol::local::PermissionView::default(),
             system1: None,
             state: State::default(),
+            moved_to: None,
             fallback: None,
             remote: false,
             refused: None,
@@ -1257,7 +1475,7 @@ mod tests {
             tailscale: TailscaleProbe::default(),
         }));
         let (sender, jobs) = channel();
-        let outbox = Arc::new(Mutex::new(Outbox::load(directory.join("unsent.json"))));
+        let outbox = Arc::new(Mutex::new(Outbox::load(directory.join("unsent.json"))?));
         Ok(Worker::new(mirror, jobs, sender, start, outbox))
     }
 
@@ -1427,6 +1645,218 @@ mod tests {
         let next_wait = worker.step();
         assert!(next_wait <= LONGEST_WAIT);
         assert_eq!(next_wait, LONGEST_WAIT);
+        Ok(())
+    }
+
+    #[test]
+    fn moved_successor_parses_not_leader_and_stale_generation() {
+        assert_eq!(
+            classify_refusal("not leader, current coordinator is studio"),
+            RefusalKind::Moved(Some("studio".to_owned()))
+        );
+        assert_eq!(
+            classify_refusal(&Refusal::StaleGeneration.to_string()),
+            RefusalKind::Moved(None)
+        );
+        assert_eq!(classify_refusal("some other error"), RefusalKind::Other);
+    }
+
+    #[cfg(unix)]
+    fn sample_view() -> LocalView {
+        LocalView {
+            pinned_notes: Vec::new(),
+            fleet: orbist_protocol::fleet::View {
+                authority: Some(1),
+                ..orbist_protocol::fleet::View::default()
+            },
+            cloud: None,
+            selected: NavigationTarget::Global,
+            mates: Vec::new(),
+            cards: Vec::new(),
+            notices: Vec::new(),
+            runs: Vec::new(),
+            approvals: Vec::new(),
+            turns: Vec::new(),
+            decisions: Vec::new(),
+            logins: Vec::new(),
+            machines: Vec::new(),
+            sign_ins: Vec::new(),
+            forge_sign_ins: Vec::new(),
+            forge: None,
+            workspace: String::new(),
+            workspaces: Vec::new(),
+            knowledge: Vec::new(),
+            collections: Vec::new(),
+            artifacts: Vec::new(),
+            suggestions: Vec::new(),
+            preferences: Vec::new(),
+        }
+    }
+
+    #[cfg(unix)]
+    fn serve_one(
+        stream: &mut std::os::unix::net::UnixStream,
+        reply: &LocalReply,
+    ) -> io::Result<LocalRequest> {
+        let mut length = [0; 4];
+        stream.read_exact(&mut length)?;
+        let size = usize::try_from(u32::from_be_bytes(length)).map_err(io::Error::other)?;
+        let mut body = vec![0; size];
+        stream.read_exact(&mut body)?;
+        let request: LocalRequest = serde_json::from_slice(&body)?;
+        let encoded = serde_json::to_vec(reply)?;
+        let out_len = u32::try_from(encoded.len()).map_err(io::Error::other)?;
+        stream.write_all(&out_len.to_be_bytes())?;
+        stream.write_all(&encoded)?;
+        Ok(request)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_moved_home_refusal_backs_off_without_log_spam_and_reconnects() -> anyhow::Result<()> {
+        use std::os::unix::net::UnixListener;
+        use std::sync::atomic::{AtomicBool, AtomicUsize};
+
+        let directory = tempfile::tempdir()?;
+        let socket = directory.path().join(SOCKET);
+        let listener = UnixListener::bind(&socket)?;
+        let active = Arc::new(AtomicBool::new(false));
+        let stop = Arc::new(AtomicBool::new(false));
+        let views = Arc::new(AtomicUsize::new(0));
+        let active_server = Arc::clone(&active);
+        let stop_server = Arc::clone(&stop);
+        let views_server = Arc::clone(&views);
+        listener.set_nonblocking(true)?;
+        let server = thread::spawn(move || {
+            while !stop_server.load(Ordering::SeqCst) {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        let mut len = [0; 4];
+                        if stream.read_exact(&mut len).is_err() {
+                            continue;
+                        }
+                        let Ok(size) = usize::try_from(u32::from_be_bytes(len)) else {
+                            continue;
+                        };
+                        let mut body = vec![0; size];
+                        if stream.read_exact(&mut body).is_err() {
+                            continue;
+                        }
+                        let Ok(request) = serde_json::from_slice::<LocalRequest>(&body) else {
+                            continue;
+                        };
+                        let reply = match request {
+                            LocalRequest::View => {
+                                views_server.fetch_add(1, Ordering::SeqCst);
+                                if active_server.load(Ordering::SeqCst) {
+                                    LocalReply::View(Box::new(sample_view()))
+                                } else {
+                                    LocalReply::Refused {
+                                        reason: "not leader, current coordinator is standby"
+                                            .to_owned(),
+                                    }
+                                }
+                            }
+                            LocalRequest::Records { .. } => LocalReply::Records {
+                                records: Vec::new(),
+                            },
+                            _ => LocalReply::Done,
+                        };
+                        if let Ok(encoded) = serde_json::to_vec(&reply)
+                            && let Ok(out_len) = u32::try_from(encoded.len())
+                        {
+                            stream.write_all(&out_len.to_be_bytes()).ok();
+                            stream.write_all(&encoded).ok();
+                        }
+                    }
+                    Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+
+        let mut worker = worker(missing(directory.path()), directory.path())?;
+        worker.jitter = || 1.0;
+        for step in 0..8 {
+            assert_eq!(worker.step(), capped(step, 1.0), "moved {step}");
+            assert!(worker.socket.is_none());
+            assert_eq!(held(&worker.mirror).state, State::Moved);
+            assert_eq!(held(&worker.mirror).moved_to.as_deref(), Some("standby"));
+        }
+        assert_eq!(worker.logs, 1, "repeated move refusals must log only once");
+        assert_eq!(views.load(Ordering::SeqCst), 8);
+
+        active.store(true, Ordering::SeqCst);
+        worker.restart();
+        assert_eq!(held(&worker.mirror).state, State::Moved);
+        assert_eq!(held(&worker.mirror).moved_to.as_deref(), Some("standby"));
+        assert_eq!(worker.step(), TICK);
+        assert_eq!(held(&worker.mirror).state, State::Connected);
+        assert_eq!(held(&worker.mirror).moved_to, None);
+        assert!(worker.last_logged_error.is_none());
+
+        stop.store(true, Ordering::SeqCst);
+        server.join().ok();
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_watch_close_never_bypasses_backoff_while_disconnected() -> anyhow::Result<()> {
+        use std::os::unix::net::UnixListener;
+        use std::sync::atomic::{AtomicBool, AtomicUsize};
+
+        let directory = tempfile::tempdir()?;
+        let socket = directory.path().join(SOCKET);
+        let listener = UnixListener::bind(&socket)?;
+        let stop = Arc::new(AtomicBool::new(false));
+        let views = Arc::new(AtomicUsize::new(0));
+        let stop_server = Arc::clone(&stop);
+        let views_server = Arc::clone(&views);
+        listener.set_nonblocking(true)?;
+        let server = thread::spawn(move || {
+            while !stop_server.load(Ordering::SeqCst) {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        let reply = LocalReply::Refused {
+                            reason: "not leader, current coordinator is standby".to_owned(),
+                        };
+                        if let Ok(LocalRequest::View) = serve_one(&mut stream, &reply) {
+                            views_server.fetch_add(1, Ordering::SeqCst);
+                        }
+                    }
+                    Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+
+        let link = Link::new(
+            missing(directory.path()),
+            directory.path().join("unsent.json"),
+        )?;
+        link.settle();
+        let before = views.load(Ordering::SeqCst);
+        for watch_id in 0..20 {
+            link.jobs.send(Job::Watched(watch_id)).ok();
+            link.jobs.send(Job::Changed).ok();
+        }
+        thread::sleep(Duration::from_millis(200));
+        let after = views.load(Ordering::SeqCst);
+        assert_eq!(
+            after, before,
+            "backoff must prevent View polling on watch close while disconnected"
+        );
+        assert_eq!(link.mirror().state, State::Moved);
+        assert_eq!(link.mirror().moved_to.as_deref(), Some("standby"));
+
+        stop.store(true, Ordering::SeqCst);
+        drop(link);
+        server.join().ok();
         Ok(())
     }
 }

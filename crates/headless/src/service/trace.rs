@@ -26,6 +26,7 @@ macro_rules! quiet_reads {
             | Request::SyncConflicts(..)
             | Request::DeviceHealth(..)
             | Request::DeviceHistory(..)
+            | Request::ReadPermissions
             | Request::ReadSystem1 { .. }
             | Request::View
             | Request::Status
@@ -36,6 +37,7 @@ macro_rules! quiet_reads {
             | Request::Tools { .. }
             | Request::RecallLessons { .. }
             | Request::CommandRecord { .. }
+            | Request::ListKnowledge
             | Request::AppliedSettings
             | Request::HeavyStatus
             | Request::DiscoverDevices
@@ -98,6 +100,7 @@ macro_rules! operation_only {
             | Request::ApproveProposal { .. }
             | Request::DismissProposal { .. }
             | Request::RemoveJob { .. }
+            | Request::RevokeAlways { .. }
             | Request::CheckProcess { .. }
             | Request::SetHeavyConfig { .. }
             | Request::RunHeavy { .. }
@@ -148,6 +151,14 @@ macro_rules! operation_only {
             | Request::EnableIntegration { .. }
             | Request::EnableAction { .. }
             | Request::RemoveIntegration { .. }
+            | Request::StartHomeMove { .. }
+            | Request::CancelHomeMove { .. }
+            | Request::RetryHomeMove { .. }
+            | Request::ManualTakeover { .. }
+            | Request::PlannedTakeover { .. }
+            | Request::AppointStandby { .. }
+            | Request::AppointWitness { .. }
+            | Request::SetPhoneApprover { .. }
             | Request::ConfigureMediaProvider { .. }
             | Request::WithdrawMediaProvider { .. }
             | Request::InvokeMediaProvider { .. }
@@ -164,6 +175,30 @@ macro_rules! operation_only {
             | Request::CloseTask { .. }
             | Request::RetainTasks { .. }
             | Request::ExportHistory
+            | Request::CreateWorkspace { .. }
+            | Request::SwitchWorkspace { .. }
+            | Request::AddRepository { .. }
+            | Request::RemoveRepository { .. }
+            | Request::MoveRepository { .. }
+            | Request::SelectRepository { .. }
+            | Request::RunGit { .. }
+            | Request::SaveKnowledge { .. }
+            | Request::RemoveKnowledge { .. }
+            | Request::EnableKnowledgeCollection { .. }
+            | Request::NoteKnowledgeUsed { .. }
+            | Request::ShareArtifact { .. }
+            | Request::OpenArtifact { .. }
+            | Request::SetSpecLocation { .. }
+            | Request::PublishSpec { .. }
+            | Request::SaveInstructions { .. }
+            | Request::CheckDrift { .. }
+            | Request::NoteCorrection { .. }
+            | Request::NoteFailure { .. }
+            | Request::ApproveSuggestion { .. }
+            | Request::DismissSuggestion { .. }
+            | Request::UndoPreference { .. }
+            | Request::PromotePreference { .. }
+            | Request::RecordEvidence { .. }
             | Request::PinNote { .. }
             | Request::UnpinNote { .. }
             | Request::ApproveAlways { .. }
@@ -187,6 +222,16 @@ fn hook_name(event: &str) -> &str {
         "UserPromptSubmit" | "execute.after" | "PostToolUse" | "launch" | "close" | "policy"
         | "delivered" | "result" => event,
         _ => "unknown",
+    }
+}
+
+fn maintain_action(action: &Action) -> &'static str {
+    orbist_trace::skip!("Maps maintenance action enum to a static trace label");
+    match action {
+        Action::Sleep => "sleep",
+        Action::Wake => "wake",
+        Action::LimitConcurrency(_) => "limit_concurrency",
+        Action::Reclaim(_) => "reclaim",
     }
 }
 
@@ -241,7 +286,9 @@ pub(crate) fn begin(caller: &Caller, mut request: &Request) -> Option<Pending> {
             Request::Decide { card, answer, .. } => {
                 request!("card": card, "text": answer);
             }
-            Request::Approve { approval, allow } => {
+            Request::Approve {
+                approval, allow, ..
+            } => {
                 request!("approval": approval, "allow": allow);
             }
             Request::DecideDesktop { allow, .. } => {
@@ -263,13 +310,10 @@ pub(crate) fn begin(caller: &Caller, mut request: &Request) -> Option<Pending> {
                     "wake": power.wake, "sleep": power.sleep, "start_hour": power.start_hour, "end_hour": power.end_hour);
             }
             Request::Maintain(change) => {
-                let action = match change.value.action {
-                    Action::Sleep => "sleep",
-                    Action::Wake => "wake",
-                    Action::LimitConcurrency(_) => "limit_concurrency",
-                    Action::Reclaim(_) => "reclaim",
-                };
-                request!("action": action, "device": change.value.device.get());
+                request!(
+                    "action": maintain_action(&change.value.action),
+                    "device": change.value.device.get()
+                );
             }
         }
     }
@@ -368,6 +412,10 @@ mod tests {
             }),
             Request::View,
             Request::Watch,
+            Request::ReadPermissions,
+            Request::ListKnowledge,
+            Request::AppliedSettings,
+            Request::HeavyStatus,
             Request::DeviceHealth(orbist_protocol::cloud::Id::default()),
             Request::CloudStatus(orbist_protocol::cloud::Id::default()),
         ] {

@@ -97,6 +97,10 @@ pub struct MoveStatus {
     pub from: Destination,
     pub to: Destination,
     pub phase: Phase,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub digest: Option<[u8; 32]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paused: Option<String>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -410,10 +414,33 @@ pub struct CloudView {
     pub routes: RouteChange,
     pub effective: Vec<Effective>,
     pub migration: Option<MoveStatus>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upgrade_id: Option<Id>,
     pub pinned: bool,
     pub identity: IdentityView,
     pub sync: SyncState,
     pub inventory: InventoryView,
     pub sessions: Vec<SessionView>,
     pub health: Vec<HealthView>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub challenges: Vec<ChallengeView>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub devices: Vec<CloudDeviceView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChallengeView {
+    pub id: Id,
+    pub device: Id,
+    pub target: String,
+    pub role: String,
+    pub expires: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CloudDeviceView {
+    pub id: Id,
+    pub name: String,
 }

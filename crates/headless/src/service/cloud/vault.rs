@@ -62,6 +62,8 @@ pub struct Member {
     pub(super) id: Id,
     pub(super) name: String,
     pub(super) recipient: Recipient,
+    #[serde(default)]
+    pub(super) revoked: bool,
 }
 
 fn custody_error(reason: Reason) -> io::Error {
@@ -252,6 +254,7 @@ fn fetch_then_merge(
     store: &Store,
     now: u64,
 ) -> std::result::Result<bool, Reason> {
+    orbist_trace::skip!("Merge inputs include private workspace data and device keys");
     let Some((id, bytes)) = store.latest_copy()? else {
         return Ok(false);
     };
@@ -262,7 +265,7 @@ fn fetch_then_merge(
         sync.observe(keys, (id, &bytes), now)?;
         return Ok(false);
     }
-    let base = sync.base_copy().and_then(|id| store.read(id).ok());
+    let base = sync.base_copy().map(|id| store.read(id)).transpose()?;
     Ok(!sync
         .rebase(keys, proof, base.as_deref(), (id, &bytes))?
         .is_empty())
@@ -289,7 +292,7 @@ impl Runtime {
         let workspace = keys.pin().workspace;
         let state = vault.path("sync.state");
         let mut sync = if state.exists() {
-            Sync::resume(&keys, &state, local, SyncPolicy::default()).map_err(custody_error)?
+            Sync::resume_saved(&keys, &state, SyncPolicy::default()).map_err(custody_error)?
         } else {
             Sync::new(local, workspace)
         };
@@ -318,7 +321,13 @@ impl Runtime {
         runtime.inventory = host_inventory();
         runtime.reopen_phones(&vault)?;
         runtime.vault = Some(vault);
-        runtime.unlock_latest().map_err(custody_error)?;
+        if runtime
+            .sync
+            .as_ref()
+            .is_some_and(|(sync, _, _)| sync.status().destination == local)
+        {
+            runtime.unlock_latest().map_err(custody_error)?;
+        }
         Ok(runtime)
     }
 
@@ -326,7 +335,12 @@ impl Runtime {
         let Some((_, keys, _)) = &self.sync else {
             return Ok(());
         };
+        orbist_trace::skip!("Reopens private outboxes only for enrolled devices");
         for member in members(vault)? {
+            if member.revoked {
+                self.members.push(member);
+                continue;
+            }
             let folder = vault.phones().join(&member.name);
             private_directory(&folder)?;
             let key = keys.derive(&format!("outbox:{}", member.name));
@@ -630,14 +644,15 @@ impl Runtime {
     }
 
     pub(super) fn unlock_latest(&mut self) -> std::result::Result<(), Reason> {
-        let (Some(vault), Some((sync, keys, _)), Some((_, store))) =
-            (&self.vault, &self.sync, self.providers.first())
-        else {
+        orbist_trace::skip!("Recovery follows the authenticated sync destination");
+        let (Some(vault), Some((sync, keys, _))) = (&self.vault, &self.sync) else {
             return Ok(());
         };
         let Some((revision, time)) = sync.last() else {
             return Ok(());
         };
+        let destination = sync.status().destination;
+        let store = &self.provider(destination).ok_or(Reason::Unavailable)?.1;
         let Some((_, bytes)) = store.latest_copy()? else {
             return Ok(());
         };
@@ -648,7 +663,7 @@ impl Runtime {
             pin,
             proof,
             copy,
-            Destination::default().instance,
+            destination.instance,
             vault.restore_path(),
             vault.marks()?,
         )?);
@@ -701,6 +716,10 @@ impl Runtime {
     }
 
     pub(super) fn retry_sync(&mut self, view: &mut CloudView) -> Result<Reply> {
+        orbist_trace::skip!("Sync result recorded after provider settlement");
+        if super::migration::active(view) {
+            return Err("Finish migration before syncing");
+        }
         let production = self.vault.is_some();
         let now = crate::view::millis() / 1000;
         let (sync, keys, path) = self
@@ -795,13 +814,20 @@ impl Runtime {
     }
 
     pub(super) fn sync_conflicts(&self, view: &CloudView) -> Result<Reply> {
+        orbist_trace::skip!("Conflict previews include private workspace data");
         let (sync, keys, _) = self
             .sync
             .as_ref()
             .ok_or("Unlock the vault before resolving")?;
         let remote = self
-            .providers
-            .first()
+            .provider(view.sync.destination)
+            .filter(|_| {
+                view.sync.destination.kind == ProviderKind::Local
+                    || view
+                        .network
+                        .send(view.sync.destination.kind, || Ok(()))
+                        .is_ok()
+            })
             .and_then(|(_, store)| store.latest_copy().ok().flatten())
             .and_then(|(_, bytes)| keys.pin().revision(&bytes).ok());
         Ok(Reply::SyncConflicts(SyncConflicts {
@@ -869,7 +895,11 @@ impl Runtime {
             .ok()
             .flatten()
             .ok_or("Reconnect the sync provider")?;
-        let base = sync.base_copy().and_then(|id| store.read(id).ok());
+        let base = sync
+            .base_copy()
+            .map(|id| store.read(id))
+            .transpose()
+            .map_err(|_| STALE)?;
         let choices: Vec<Choice> = resolution
             .choices
             .iter()

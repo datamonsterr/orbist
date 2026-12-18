@@ -150,6 +150,26 @@ fn panels_cycle_their_visibility(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn preview_card_wires_sandbox_blocking_host_capabilities(cx: &mut TestAppContext) {
+    let (shell, cx) = open_cards(cx, vec![orbist_desktop::cases::prototype()]);
+    click(cx, "Speed stop 2.6s");
+    assert_seen(cx, &["Speed 2.6s"]);
+    shell.update(cx, |shell, cx| {
+        assert!(!shell.request_preview_capability(Capability::HostFiles, "read ~/.ssh", cx));
+        assert!(!shell.request_preview_capability(Capability::Network, "fetch remote", cx));
+        assert!(!shell.request_preview_capability(Capability::PrivilegedCommand, "sudo rm", cx));
+    });
+    assert_seen(
+        cx,
+        &[
+            "Blocked: host files",
+            "Blocked: network",
+            "Blocked: privileged command",
+        ],
+    );
+}
+
+#[gpui::test]
 fn automation_shows_heavy_load_hooks_and_macos_service_confirmation(cx: &mut TestAppContext) {
     use orbist_desktop::sources::{BackgroundService, HeavySummary};
 

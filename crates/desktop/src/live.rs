@@ -171,6 +171,8 @@ impl Home {
         orbist_trace::skip!("Reads the supervision flag and records nothing");
         fs::create_dir_all(folder)
             .with_context(|| format!("cannot create {}", folder.display()))?;
+        orbist_trace::skip!("Initializes the local vault matcher before connecting");
+        orbist_engine::execution::DeviceVault::new(folder).protect_output()?;
         let desktop = Store::open(&folder.join("desktop.redb"))?;
         let prefs: Prefs = desktop
             .records(Scope::Engine)?
@@ -752,12 +754,31 @@ impl LiveWorkspace {
         let (shown, projected_cards, version, service) = {
             let mirror = home.link.mirror();
             let service = match (mirror.state, &mirror.fallback) {
-                (State::Connecting, _) => Some((tr!("Connecting to the Orbist service…"), None)),
-                (State::Restarting, _) => Some((tr!("Restarting the Orbist service…"), None)),
-                (State::Lost, _) => Some((tr!("The Orbist service stopped. Reconnecting…"), None)),
-                (State::Connected, reason) => {
-                    reason.as_ref().map(|reason| ("", Some(reason.clone())))
+                (State::Connecting, _) => Some((
+                    tr!("Connecting to the Orbist service…").to_owned(),
+                    None,
+                    false,
+                )),
+                (State::Restarting, _) => Some((
+                    tr!("Restarting the Orbist service…").to_owned(),
+                    None,
+                    false,
+                )),
+                (State::Lost, _) => Some((
+                    tr!("The Orbist service stopped. Reconnecting…").to_owned(),
+                    None,
+                    false,
+                )),
+                (State::Moved, _) => {
+                    let text = match &mirror.moved_to {
+                        Some(name) => tr!("Home moved to {name}", name = name),
+                        None => tr!("Home moved").to_owned(),
+                    };
+                    Some((text, None, true))
                 }
+                (State::Connected, reason) => reason
+                    .as_ref()
+                    .map(|reason| (String::new(), Some(reason.clone()), false)),
             };
             let pauses = mirror.view.as_ref().map_or_else(Vec::new, |view| {
                 view.mates
@@ -771,19 +792,16 @@ impl LiveWorkspace {
                     .map(|crew| crew.title.clone())
                     .collect()
             });
-            let service = service.map(|(text, reason)| ServiceNotice {
+            let service = service.map(|(text, reason, reconnect)| ServiceNotice {
                 retry: reason.is_some(),
+                reconnect,
                 pauses,
-                text: reason.map_or_else(
-                    || text.to_owned(),
-                    |reason| {
-                        tr!(
-                            "Could not join your tailnet: {reason}. Running on this computer only.",
-                            reason = reason
-                        )
-                        .to_owned()
-                    },
-                ),
+                text: reason.map_or(text, |reason| {
+                    tr!(
+                        "Could not join your tailnet: {reason}. Running on this computer only.",
+                        reason = reason
+                    )
+                }),
             });
             (
                 mirror.view.clone(),
@@ -913,11 +931,24 @@ impl LiveWorkspace {
             (
                 if allow { "approve" } else { "deny" },
                 LocalRequest::Approve {
+                    lifetime: orbist_protocol::local::ApprovalLifetime::Once,
                     approval: id,
                     allow,
                 },
             )
         }
+    }
+
+    fn mcp_cards(&self, target: &NavigationTarget) -> Vec<Card> {
+        orbist_trace::skip!("Projects pending MCP approvals into the global deck");
+        if *target != NavigationTarget::Global {
+            return Vec::new();
+        }
+        self.projected_cards
+            .iter()
+            .filter(|(_, row)| row.task == "mcp-proxy" && row.kind == CardKind::Approval)
+            .map(|(_, row)| cards::render(row, "MCP", &self.home.computer))
+            .collect()
     }
 
     fn add_mate(&mut self, target: NavigationTarget, project: Option<&desktop::Project>) {
@@ -927,7 +958,7 @@ impl LiveWorkspace {
         let seen: Option<&MateView> =
             view.and_then(|view| view.mates.iter().find(|mate| mate.id == id));
         let mut crew = Vec::new();
-        let mut cards = Vec::new();
+        let mut cards = self.mcp_cards(&target);
         for task in seen.map_or(&[][..], |mate| &mate.crew) {
             let key = task.task.clone();
             let run = view.and_then(|view| view.runs.iter().find(|run| run.task == key));
@@ -963,7 +994,11 @@ impl LiveWorkspace {
                 dependencies: task.dependencies.clone(),
                 copy_path,
             };
-            let byline = format!("{key} · {}", mate.machine);
+            let byline = format!(
+                "{}-{key} · {}",
+                self.home.prefs.borrow().task_key,
+                mate.machine
+            );
             let mut route = None;
             for (_, row) in self
                 .projected_cards
@@ -995,6 +1030,8 @@ impl LiveWorkspace {
         if let Some(mate) = seen {
             order_cards(&mut cards, &self.projected_cards, mate, view);
         }
+        let branch = project.and_then(working_branch);
+        let recalled = seen.map_or_else(Vec::new, |mate| mate.recalled.clone());
         self.add_notices(&id);
         self.cards.insert(id.clone(), cards);
         self.first_mates.push(FirstMate {
@@ -1005,15 +1042,26 @@ impl LiveWorkspace {
                 |project| project.settings.name.clone(),
             ),
             folder: project.map(|project| project.folder.to_string_lossy().into_owned()),
-            branch: None,
+            branch,
             purpose: project.map_or_else(
                 || tr!("Everything that belongs to no one project").to_owned(),
                 |project| project.settings.goal.clone(),
             ),
             crew,
             history,
+            recalled,
         });
     }
+}
+
+fn working_branch(project: &desktop::Project) -> Option<String> {
+    orbist_trace::skip!("Reads the selected repository branch for display");
+    let repo = project
+        .selected_repository
+        .and_then(|index| project.repositories.get(index))
+        .or_else(|| project.repositories.first())?;
+    let working = orbist_engine::work::repository_info(repo).working_branch;
+    (!working.is_empty()).then_some(working)
 }
 
 impl Workspace for LiveWorkspace {
@@ -1134,6 +1182,16 @@ impl Workspace for LiveWorkspace {
         result.is_ok()
     }
 
+    fn recent_completion(&self, key: &str) -> bool {
+        orbist_trace::skip!("Board reads completion times from the current snapshot");
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        self.run(key)
+            .is_some_and(|run| run.ended > 0 && run.ended <= now && now - run.ended < 7 * 86400)
+    }
+
     fn steer_target(&self, task: &str) -> Option<&str> {
         orbist_trace::skip!("Reads the attempt shown in the record");
         self.run(task)?.steer_target.as_deref()
@@ -1244,6 +1302,102 @@ impl Workspace for LiveWorkspace {
     fn finish_first_run(&self) {
         orbist_trace::event!("desktop.first_run_finished");
         self.home.change(|prefs| prefs.first_run_done = true);
+    }
+
+    fn knowledge_used(&self, key: &str) -> usize {
+        orbist_trace::skip!("Reads projected knowledge count for one task");
+        self.shown
+            .as_ref()
+            .and_then(|view| {
+                view.mates
+                    .iter()
+                    .flat_map(|mate| &mate.crew)
+                    .find(|crew| crew.task == key)
+                    .map(|crew| crew.knowledge_used)
+            })
+            .unwrap_or(0)
+    }
+
+    fn picture_details(&self, name: &str) -> Option<String> {
+        orbist_trace::skip!("Reads projected artifact metadata without disk reads");
+        let detail = self
+            .shown
+            .as_ref()?
+            .artifacts
+            .iter()
+            .find(|artifact| artifact.name == name)
+            .and_then(|artifact| artifact.details.clone())?;
+        (!detail.is_empty()).then_some(detail)
+    }
+
+    fn knowledge(&self) -> &[orbist_protocol::KnowledgeNodeView] {
+        orbist_trace::skip!("Reads projected knowledge entries from the local view");
+        self.shown.as_ref().map_or(&[][..], |view| &view.knowledge)
+    }
+
+    fn knowledge_collections(&self) -> &[orbist_protocol::KnowledgeCollectionView] {
+        orbist_trace::skip!("Reads projected knowledge collections from the local view");
+        self.shown
+            .as_ref()
+            .map_or(&[][..], |view| &view.collections)
+    }
+
+    fn artifacts(&self) -> &[orbist_protocol::ArtifactView] {
+        orbist_trace::skip!("Reads projected artifacts from the local view");
+        self.shown.as_ref().map_or(&[][..], |view| &view.artifacts)
+    }
+
+    fn task_trace(&self, key: &str) -> Option<&orbist_protocol::TaskTraceView> {
+        orbist_trace::skip!("Reads projected task verification trace");
+        self.shown
+            .as_ref()?
+            .mates
+            .iter()
+            .flat_map(|mate| &mate.crew)
+            .find(|crew| crew.task == key)?
+            .trace
+            .as_ref()
+    }
+
+    fn save_knowledge(
+        &self,
+        id: &str,
+        collection: &str,
+        kind: orbist_protocol::KnowledgeKind,
+        text: &str,
+        source: &str,
+    ) -> Result<(), String> {
+        let result = self.home.send(&LocalRequest::SaveKnowledge {
+            id: id.to_owned(),
+            collection: collection.to_owned(),
+            kind,
+            text: text.to_owned(),
+            source: source.to_owned(),
+        });
+        orbist_trace::event!("desktop.knowledge_save", "id": id, "ok": result.is_ok());
+        result
+    }
+
+    fn remove_knowledge(&self, id: &str) -> Result<(), String> {
+        let result = self
+            .home
+            .send(&LocalRequest::RemoveKnowledge { id: id.to_owned() });
+        orbist_trace::event!("desktop.knowledge_remove", "id": id, "ok": result.is_ok());
+        result
+    }
+
+    fn enable_knowledge_collection(&self, collection: &str, enabled: bool) -> Result<(), String> {
+        let result = self.home.send(&LocalRequest::EnableKnowledgeCollection {
+            collection: collection.to_owned(),
+            enabled,
+        });
+        orbist_trace::event!(
+            "desktop.knowledge_collection",
+            "collection": collection,
+            "enabled": enabled,
+            "ok": result.is_ok()
+        );
+        result
     }
 
     fn save_artifact(&self, mate: &str, name: &str) -> Result<PathBuf, String> {
@@ -1447,6 +1601,11 @@ impl Workspace for LiveWorkspace {
         self.service.clone()
     }
 
+    fn connected(&self) -> bool {
+        orbist_trace::skip!("Read-only check of the live link state");
+        self.home.link.mirror().state == State::Connected
+    }
+
     fn store_recovery(&self) -> Option<StoreRecovery> {
         orbist_trace::skip!("Pure classification of local service startup store errors");
         let reason = self.home.link.mirror().refused.clone()?;
@@ -1593,6 +1752,8 @@ mod tests {
     fn crew_row(task: &str, title: &str, status: CrewStatus) -> CrewView {
         CrewView {
             review: None,
+            knowledge_used: 0,
+            trace: None,
             task: task.to_owned(),
             title: title.to_owned(),
             status,
@@ -1627,6 +1788,10 @@ mod tests {
             login_mode: "Auto".to_owned(),
             draft: None,
             history: Vec::new(),
+            recalled: Vec::new(),
+            shared_instructions: String::new(),
+            private_instructions: String::new(),
+            spec_path: String::new(),
             crew: vec![
                 crew_row("t1", "Question one", CrewStatus::Asking),
                 crew_row("t2", "Outcome two", CrewStatus::Landed),

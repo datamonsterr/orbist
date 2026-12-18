@@ -1,11 +1,31 @@
 import Testing
+#if canImport(AppKit)
+import AppKit
+#endif
 @testable import InfinitaryKit
 
 /// Part 4 of the approved plan to hand a whole set of pictures to a running task: the phone's pickers offer the larger
 /// set when its home lists `message-picture-sets`, and four otherwise (docs/composer.md, "Paste and limits").
-/// Sizes are the phone's own JPEGs: a 2,048-pixel photo at its 0.85 quality runs about 1.2 MB, and one may reach the
-/// 5 MB each picture is allowed.
+/// Set budget cases also exercise legacy 5 MB pictures.
 struct PhonePictureBudgetTests {
+    @Test func jpegLimitBeforeBase64() throws {
+        #if canImport(AppKit)
+        let image = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 2, pixelsHigh: 2,
+            bitsPerSample: 8, samplesPerPixel: 3, hasAlpha: false, isPlanar: false,
+            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        let jpeg = try #require(image.representation(using: .jpeg, properties: [:]))
+        #endif
+        for size in [4_194_303, 4_194_304, 4_194_305] {
+            #if canImport(AppKit)
+            let data = jpeg + Data(count: size - jpeg.count)
+            #expect(NSBitmapImageRep(data: data)?.pixelsWide == 2)
+            #expect(PhonePictureBudget.fitsJPEG(data.count) == (size <= 4_194_304))
+            #else
+            #expect(PhonePictureBudget.fitsJPEG(size) == (size <= 4_194_304))
+            #endif
+        }
+    }
+
     private let photo = 1_200_000
     private let largest = 5_000_000
 

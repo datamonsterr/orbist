@@ -59,8 +59,13 @@ fn key(project: ProjectId) -> String {
     format!("project/{:020}", project.0)
 }
 
-fn brief_key(principal: &str) -> String {
-    format!("brief/{principal}")
+fn brief_key(principal: &str, workspace: &str) -> String {
+    orbist_trace::skip!("Pure journal key derivation for workspace-scoped briefs");
+    if workspace == "default" {
+        format!("brief/{principal}")
+    } else {
+        format!("brief/{workspace}/{principal}")
+    }
 }
 
 fn grant_prefix(subject: &str) -> String {
@@ -171,7 +176,13 @@ pub fn assign_placed(
 }
 
 pub fn brief(home: &mut Coordinator, principal: &str) -> Result<Brief, ReplicaError> {
-    let projects = journal::list::<Project>(home, "project/")?;
+    let workspace = super::active_workspace(home)?;
+    let mut projects = Vec::new();
+    for project in journal::list::<Project>(home, "project/")? {
+        if super::project_workspace(home, ProjectId(project.id))? == workspace {
+            projects.push(project);
+        }
+    }
     let brief = Brief {
         revisions: projects
             .iter()
@@ -183,14 +194,17 @@ pub fn brief(home: &mut Coordinator, principal: &str) -> Result<Brief, ReplicaEr
             .filter_map(|project| Some((ProjectId(project.id), project.summary?)))
             .collect(),
     };
-    let change = journal::put(brief_key(principal), &brief)?;
+    let change = journal::put(brief_key(principal, &workspace), &brief)?;
     home.commit_with(None, &[change])
         .map_err(|_| ReplicaError::Unreplicated)?;
+    orbist_trace::event!("project.brief_created", "workspace": workspace, "projects": brief.projects.len());
     Ok(brief)
 }
 
 pub fn last_brief(home: &Coordinator, principal: &str) -> Result<Option<Brief>, ReplicaError> {
-    journal::get(home, &brief_key(principal))
+    orbist_trace::skip!("Read-only lookup of the active workspace brief");
+    let workspace = super::active_workspace(home)?;
+    journal::get(home, &brief_key(principal, &workspace))
 }
 
 fn hold_reason(

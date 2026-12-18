@@ -120,6 +120,7 @@ pub fn act(
             | Intent::ShowCommand(..)
             | Intent::ShowActions(..)
             | Intent::SignIn(_)
+            | Intent::RevokeAlways(_)
             | Intent::EditAccount(..)
             | Intent::Account(..)
             | Intent::SaveAccount

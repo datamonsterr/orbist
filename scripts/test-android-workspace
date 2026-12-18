@@ -803,6 +803,13 @@ class Journey:
         step("pair by a one-use link")
         self.pair()
 
+        step("check empty automation and integrations from the live computer")
+        self.tap("settings-button")
+        self.tap("settings-computer")
+        self.tag("automation-empty")
+        self.tag("integrations-empty")
+        self.back_until("Settings to close", lambda s: s.by_id("settings-sheet") is None and s.by_id("message-input"))
+
         step("focus Moonrise and send a fresh message")
         self.focus("Moonrise")
         self.write("message-input", fresh)

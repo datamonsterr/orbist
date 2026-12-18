@@ -1,7 +1,7 @@
 # Orbist on GPUI — redesign
 
 Use the [interactive Orbist reference](orbist.html) alongside the [product acceptance cases](../../docs/product.md). Open the HTML locally for a sample workspace. It uses simulated data.
-The first five canvas pages preserve all 42 imported boards. The sixth page adds six v1 studies with fictional data. When a board differs, follow the current interactions on this page. The product spec owns behavior and permission boundaries.
+The first five canvas pages preserve all 42 imported boards. The sixth page adds v1 studies with fictional data. When a board differs, follow the current interactions on this page. The product spec owns behavior and permission boundaries.
 
 - Canvas: https://claude.ai/artifact/E7kKEQiHCndFCCS3WwLz6z
 - Canvas source: `design/gpui-redesign/canvas/` (one `.dc.html` file per board, `canvas.json` lays them out)
@@ -103,6 +103,8 @@ Boards: `Pan-Rails`, `Pan-Anatomy`, `Pan-Details`.
 
 ## Settings
 
+General shows the managed policy source and setting count only when policy applies. List Always grants with task and destination. Revoke changes the row to Ended. On a live execution prompt, Enter allows once. Deny is separate. Hide Always for this project for secrets and network requests. A changed MCP command requires fresh review.
+
 General → Dictation offers Base URL, Model, masked API key and Verify. The composer toggles Record to cloud and Stop, shows progress and leaves the transcript editable. The interactive preview uses a sample transcript and never records or contacts a provider.
 
 The tab column groups its tabs (You, Work, Connections, Records, and Developer in development builds), each tab with an icon; the chosen tab is the page's one accent.
@@ -143,6 +145,8 @@ The preview simulates both computers independently. Use `demo-home` as the sampl
 
 Keep this inside Settings → Devices. No web dashboard. The Personal cloud row shows the current primary and last confirmed sync. Open it for one choice of Local (default), Orbist Managed, Cloudflare or Docker. Local keeps work on the computer and makes no cloud recovery promise. For a remote primary show its destination and what will sync before enabling encrypted sync. Collect only missing configuration. Keep advanced overrides collapsed, showing what inherits the primary and how to reset an exception.
 
+[Storage and recovery](canvas/Set-CloudStorage.dc.html) shows scoped vault setup, a paused move and its digest, cleanup after activation and service upgrade controls.
+
 The Managed example shows account totals next to their limits of 3 workspaces, 10 computers, 2 phones, 100 MB of encrypted storage and 1,000 monthly webhooks. Each workspace can contain many projects. At a limit, explain which resource is full and link to its list before starting another pairing or workspace.
 
 Show the last confirmed copy even when sync stalls. Offer retry with the reason. Recovery opens a preview of the workspace, copy time and destination. Require the applicable recovery proof, explain any local changes at risk and confirm before replacing data. Signing in alone grants no device trust.
@@ -173,7 +177,7 @@ Separate what a machine may access from how much work it accepts. Show Dedicated
 For each setting, show the effective tool, harness, account, environment reference or MCP revision, its winning layer/source and target machine, managed policy limits, and desired vs applied revisions. Mark pending changes while offline, resolve conflicts with a side-by-side comparison before applying either version, and opt in separately to manage standalone harness homes alongside isolated logins ([Set-MachineMemory](canvas/Set-MachineMemory.dc.html)).
 On the local coordinator, open **Health and history → Configuration** ([Set-Configuration](canvas/Set-Configuration.dc.html)) to compare desired and applied revisions per managed account for the selected project. List each effective value with its winning module and layer under the target computer and account. Show drift and interrupted deployments separately. Offer Repair for missing managed files, Apply for a pending revision and Roll back when a previous snapshot exists. Leave edited files for review. Show the selected operation and its effect before confirmation. Cancel returns to inspection. Recheck after each action. Never show local recovery actions on a remote device.
 
-In the device detail show the active coordinator, standby readiness, last confirmed checkpoint and any voting-only witness (`Set-Standby`). If no current standby can safely take over, show what is waiting and how to restore authority. Successful failover is quiet.
+In the device detail show the active coordinator, standby readiness, last confirmed checkpoint and any voting-only witness (`Set-Standby`). If no current standby can safely take over, show what is waiting and how to restore authority. Successful failover is quiet. Show the six-step home move progress with receiver startup phases (falling back to stage and text for older peers), Retry and Cancel on interruption, explicit confirmation before manual standby takeover, and the successor name when a returning old home yields (`Set-HomeMove`).
 
 ## Stage views and functions
 

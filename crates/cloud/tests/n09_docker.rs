@@ -169,6 +169,22 @@ fn docker_provisions_one_container_on_a_named_volume() -> Test {
             .iter()
             .all(|s| s.method == "GET")
     );
+    state.lock().expect("engine").container = false;
+    let mut recreated = platform(&socket, "orbist-data")?;
+    assert_eq!(recreated.ensure(destination, Binding::Volume)?, volume);
+    assert_eq!(
+        recreated.ensure(destination, Binding::Container)?,
+        container
+    );
+    assert_eq!(
+        server
+            .requests()
+            .iter()
+            .filter(|r| r.path == "/volumes/create")
+            .count(),
+        1
+    );
+    recreated.running()?;
     Ok(())
 }
 

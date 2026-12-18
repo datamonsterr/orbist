@@ -432,6 +432,8 @@ fn task_board_fields_default_for_older_peers_and_roundtrip() -> serde_json::Resu
         "note": ""
     }))?;
     assert_eq!(legacy_crew.status, CrewStatus::Queued);
+    assert_eq!(legacy_crew.knowledge_used, 0);
+    assert_eq!(legacy_crew.trace, None);
     assert_eq!(legacy_crew.dependencies, Vec::<String>::new());
     assert!(!legacy_crew.ready);
     assert_eq!(legacy_crew.tags, Vec::<String>::new());
@@ -454,6 +456,8 @@ fn task_board_fields_default_for_older_peers_and_roundtrip() -> serde_json::Resu
     assert_eq!(legacy_run.directory, None);
 
     let rich = CrewView {
+        knowledge_used: 2,
+        trace: None,
         review: None,
         task: "t4".into(),
         title: "Join release".into(),

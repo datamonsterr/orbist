@@ -80,9 +80,20 @@ impl Https {
         Self::with(base, tls)
     }
     fn with(base: &str, tls: ureq::tls::TlsConfig) -> Result<Self, Reason> {
+        orbist_trace::skip!("Validate private provider endpoints without logging them");
         let loopback = ["http://127.0.0.1", "http://localhost", "http://[::1]"]
             .iter()
-            .any(|p| base.starts_with(p));
+            .any(|p| {
+                base.strip_prefix(p).is_some_and(|rest| {
+                    rest.is_empty()
+                        || rest.starts_with('/')
+                        || rest.strip_prefix(':').is_some_and(|port| {
+                            port.split('/')
+                                .next()
+                                .is_some_and(|v| v.parse::<u16>().is_ok())
+                        })
+                })
+            });
         if !(loopback || base.starts_with("https://")) {
             return Err(Reason::Invalid);
         }

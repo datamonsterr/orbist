@@ -398,6 +398,7 @@ fn proxy_uses_project_settings_and_records_flushed_page() {
     let approval = api.view_after(&LocalRequest::View).approvals[0].id.clone();
     assert_eq!(
         api.call(&LocalRequest::Approve {
+            lifetime: orbist_protocol::local::ApprovalLifetime::Once,
             approval,
             allow: true
         }),

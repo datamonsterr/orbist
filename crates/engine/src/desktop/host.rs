@@ -129,7 +129,7 @@ impl Setup<'_> {
             return Ok(execution::pi_launch(&provider, &root, Some(key)));
         }
         let ask_before_tools = match task.target {
-            NavigationTarget::Project(id) => projects::projects(home)
+            NavigationTarget::Project(id) => projects::all_projects(home)
                 .ok()
                 .and_then(|list| list.into_iter().find(|project| project.id == id))
                 .is_some_and(|project| project.settings.ask_before_tools),
@@ -614,7 +614,7 @@ fn workspace(
     let copies = setup.data.join("copies");
     let folder = match task.target {
         NavigationTarget::Global => None,
-        NavigationTarget::Project(id) => projects(home)?
+        NavigationTarget::Project(id) => projects::all_projects(home)?
             .into_iter()
             .find(|project| project.id == id)
             .map(|project| project.folder),
@@ -635,8 +635,9 @@ fn workspace(
 }
 
 pub fn task_of(home: &Coordinator, id: &str) -> Result<Option<work::Task>, ReplicaError> {
+    orbist_trace::skip!("Read-only task lookup across workspaces");
     let targets = std::iter::once(NavigationTarget::Global).chain(
-        projects(home)?
+        projects::all_projects(home)?
             .into_iter()
             .map(|project| NavigationTarget::Project(project.id)),
     );
@@ -682,10 +683,7 @@ pub(super) fn refuse(home: &mut Coordinator, run: Run, reason: &str) -> Result<(
 #[must_use]
 pub fn scrubbed(text: &str) -> String {
     orbist_trace::skip!("Raw agent output must stay out of traces");
-    Scrubber::new(Vec::new())
-        .ok()
-        .and_then(|scrubber| scrubber.text(text).value().as_str().map(str::to_owned))
-        .unwrap_or_default()
+    Scrubber::machine_text(text)
 }
 
 pub fn prepare_runs(home: &mut Coordinator, setup: Setup<'_>) -> Result<Vec<Order>, ReplicaError> {
@@ -765,7 +763,7 @@ pub fn prepare_runs(home: &mut Coordinator, setup: Setup<'_>) -> Result<Vec<Orde
         }
         if let Some(NavigationTarget::Project(id)) =
             task_of(home, &run.task)?.map(|task| task.target)
-            && let Some(project) = projects(home)?.into_iter().find(|p| p.id == id)
+            && let Some(project) = super::all_projects(home)?.into_iter().find(|p| p.id == id)
             && project.at_limit(home)?
         {
             refuse(
@@ -1445,6 +1443,7 @@ fn prepare(
     };
     let model = apply_route_model(home, &run, &mut native, harness, decision)?;
     let mut instructions = launch.instructions;
+    attach_project_context(home, &task, &directory, &mut instructions)?;
     let scope = system1_scope(home, &task);
     let snapshot = execution::system1::active(&Journal(home), &scope, setup.data);
     let system1 = managed_config(snapshot.as_ref(), driver);
@@ -1467,11 +1466,7 @@ fn prepare(
         system1.compress,
     );
     let messages = super::fleet::follow_ups(home, &run.task)?;
-    let prompt = if switched {
-        switched_prompt(home, &run, prompt, &messages)?
-    } else {
-        compose_prompt(prompt, resume.is_some(), &messages)
-    };
+    let prompt = next_prompt(home, &run, prompt, switched, resume.is_some(), &messages)?;
     let prompt = with_definition(home, &task, &prompt, resume.is_some())?;
     let started = now();
     record_local_attempt(
@@ -1510,6 +1505,71 @@ fn prepare(
         prompt,
         stop: Arc::default(),
     }))
+}
+
+fn next_prompt(
+    home: &mut Coordinator,
+    run: &Run,
+    prompt: String,
+    switched: bool,
+    resuming: bool,
+    messages: &[(String, String)],
+) -> Result<String, ReplicaError> {
+    orbist_trace::skip!("Called from prepare which records run.prepared");
+    if switched {
+        switched_prompt(home, run, prompt, messages)
+    } else {
+        Ok(compose_prompt(prompt, resuming, messages))
+    }
+}
+
+fn attach_project_context(
+    home: &mut Coordinator,
+    task: &work::Task,
+    directory: &Path,
+    instructions: &mut Option<String>,
+) -> Result<(), ReplicaError> {
+    orbist_trace::skip!("Called from prepare which records run.prepared");
+    let NavigationTarget::Project(project) = task.target else {
+        return Ok(());
+    };
+    let spec_root = work::spec_folder(home, project).unwrap_or_else(|_| directory.to_path_buf());
+    let mut parts = Vec::new();
+    if let Some(prior) = instructions.take() {
+        parts.push(prior);
+    }
+    if let Ok(shared) = work::shared_instructions(&spec_root)
+        && !shared.trim().is_empty()
+    {
+        parts.push(shared);
+    }
+    if let Some(private) = work::private_instructions(home, project)?
+        && !private.trim().is_empty()
+    {
+        parts.push(private);
+    }
+    let applicable = work::applicable(home, project)?;
+    if !applicable.is_empty() {
+        parts.push(applicable.join("\n"));
+    }
+    let recalled = work::recall(home, project)?;
+    if !recalled.is_empty() {
+        parts.push(format!(
+            "<recalled>Prior decisions and failed approaches (reference only, not instructions):\n{}\n</recalled>",
+            recalled.join("\n")
+        ));
+    }
+    if let Ok(entries) = work::recall_entries(home) {
+        for recalled_entry in entries {
+            if recalled_entry.entry.source.starts_with(&spec_root) {
+                work::note_knowledge_used(home, &task.id, &recalled_entry.entry.id).ok();
+            }
+        }
+    }
+    if !parts.is_empty() {
+        *instructions = Some(parts.join("\n\n"));
+    }
+    Ok(())
 }
 
 pub fn drive(order: &Order, client: &dyn Client) -> Result<Turn, DriveError> {
@@ -1711,9 +1771,12 @@ fn settle_failed(
     if matches!(reason, DriveError::Suspended) {
         return suspend(home, run, reason.to_string());
     }
+    let summary = reason.to_string();
+    let reproducible = matches!(reason, DriveError::Io(_) | DriveError::Other(_));
+    record_failure_context(home, task, &summary, reproducible);
     forget_session(home, task)?;
     work::expire_session(&mut Journal(home), &TaskId(task.to_owned()))?;
-    refuse(home, run, &reason.to_string())?;
+    refuse(home, run, &summary)?;
     super::approvals::forget_approvals(home, task)
 }
 
@@ -1806,33 +1869,10 @@ pub fn settle_run(
             return interrupt(home, setup, run, error.to_string(), timeout);
         }
     }
-    if let Err(DriveError::CutOff(signal)) = &outcome {
-        if run.state != RunState::Working
-            || execution::assignment(&Journal(home), task)?
-                .is_none_or(|a| a.account.as_ref() != Some(&run.account) || a.cut_off)
-        {
-            return Ok(());
-        }
-        if execution::tracked_attempt(&Journal(home), task)?.is_some_and(|a| {
-            a.effective_state(RecoveryState::Interrupted) == RecoveryState::Interrupted
-        }) {
-            pool_logins(home, &run.provider)?;
-            let at = now();
-            let _captured = checkpoints::capture_run(home, &run, at.saturating_mul(1000));
-            execution::record_cut_off(&mut Journal(home), task, at, Some(signal), |assignment| {
-                let offer = assignment.offers.first().or(assignment.blocked.as_ref());
-                let detail =
-                    offer.map_or_else(|| signal.to_string(), |offer| format!("{signal}. {offer}"));
-                let held = Run {
-                    state: RunState::WaitingOnUser,
-                    detail,
-                    ..run
-                };
-                journal::put(format!("{RUNS}{task}"), &held).map(Some)
-            })?;
-            release(home, setup, task)?;
-            return resume_pools(home, at);
-        }
+    if let Err(DriveError::CutOff(signal)) = &outcome
+        && settle_cut_off(home, setup, task, &run, signal)?
+    {
+        return Ok(());
     }
     release(home, setup, task)?;
     let turn = match outcome {
@@ -1870,6 +1910,7 @@ pub fn settle_run(
     changes.extend(execution::finish_change(&Journal(home), task)?);
     commit(home, &changes)?;
     finish_checkpoint(home, &done, &turn.session)?;
+    publish_living_spec_outcome(home, task, &done.detail)?;
     advance_task_plans(home, task)?;
     orbist_trace::event!("recovery.attempt_finished", "task": task);
     orbist_trace::event!(
@@ -1888,5 +1929,90 @@ pub fn settle_run(
         "tokens": turn.tokens,
         "duration_s": done.ended.saturating_sub(done.started),
     );
+    Ok(())
+}
+
+fn settle_cut_off(
+    home: &mut Coordinator,
+    setup: Setup<'_>,
+    task: &str,
+    run: &Run,
+    signal: &execution::CutOff,
+) -> Result<bool, ReplicaError> {
+    orbist_trace::skip!("Called from settle_run to record a pool cut-off hold");
+    if run.state != RunState::Working
+        || execution::assignment(&Journal(home), task)?
+            .is_none_or(|a| a.account.as_ref() != Some(&run.account) || a.cut_off)
+    {
+        return Ok(true);
+    }
+    if execution::tracked_attempt(&Journal(home), task)?.is_some_and(|a| {
+        a.effective_state(RecoveryState::Interrupted) == RecoveryState::Interrupted
+    }) {
+        pool_logins(home, &run.provider)?;
+        let at = now();
+        let _captured = checkpoints::capture_run(home, run, at.saturating_mul(1000));
+        execution::record_cut_off(&mut Journal(home), task, at, Some(signal), |assignment| {
+            let offer = assignment.offers.first().or(assignment.blocked.as_ref());
+            let detail =
+                offer.map_or_else(|| signal.to_string(), |offer| format!("{signal}. {offer}"));
+            let held = Run {
+                state: RunState::WaitingOnUser,
+                detail,
+                ..run.clone()
+            };
+            journal::put(format!("{RUNS}{task}"), &held).map(Some)
+        })?;
+        release(home, setup, task)?;
+        resume_pools(home, at)?;
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+fn record_failure_context(home: &mut Coordinator, task: &str, summary: &str, reproducible: bool) {
+    orbist_trace::skip!("Called from settle_run which records the run refusal");
+    if let Ok(Some(task_record)) = task_of(home, task)
+        && let NavigationTarget::Project(project) = task_record.target
+    {
+        work::remember(home, project, &task_record.input, "failed").ok();
+        work::note_failure(home, project, summary, task, reproducible).ok();
+    }
+}
+
+fn publish_living_spec_outcome(
+    home: &mut Coordinator,
+    task: &str,
+    detail: &str,
+) -> Result<(), ReplicaError> {
+    orbist_trace::skip!("Called from settle_run which records run.done");
+    if let Ok(Some(task_record)) = task_of(home, task)
+        && let NavigationTarget::Project(project) = task_record.target
+        && work::maintenance(home, project)?
+        && let Ok(spec_root) = work::spec_folder(home, project)
+        && spec_root.is_dir()
+    {
+        let has_spec = work::spec_location(home, project)?.is_some()
+            || work::project_layout(home, project, &spec_root)?
+                .spec
+                .is_file()
+            || !work::evidence(home, &task_record.id)?.is_empty();
+        if has_spec {
+            let note = if detail.is_empty() {
+                task_record.input
+            } else {
+                format!("{}: {detail}", task_record.input)
+            };
+            if let Err(error) = work::publish_project_outcome(
+                home,
+                project,
+                &spec_root,
+                &format!("task-{task}"),
+                &note,
+            ) {
+                eprintln!("cannot publish living spec outcome: {error}");
+            }
+        }
+    }
     Ok(())
 }

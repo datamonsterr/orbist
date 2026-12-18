@@ -179,6 +179,7 @@ fn an_agent_uses_the_declared_actions_over_stdio() {
         "Claude wants to use approval_request on push tags"
     );
     let approve = LocalRequest::Approve {
+        lifetime: orbist_protocol::local::ApprovalLifetime::Once,
         approval: pending.approvals[0].id.clone(),
         allow: false,
     };

@@ -145,6 +145,7 @@ impl Inner {
         ch: &str,
         args: &[Value],
     ) -> Result<Value> {
+        orbist_trace::skip!("Companion dispatch includes private phone text");
         let first = args.first().unwrap_or(&Value::Null);
         let id = first.as_str().unwrap_or_default();
         if ch == "inf:conversation:thread" {
@@ -162,16 +163,15 @@ impl Inner {
             let text = first
                 .as_str()
                 .or_else(|| first["text"].as_str())
-                .unwrap_or_default()
-                .trim();
+                .unwrap_or_default();
             ensure!(
-                !text.is_empty()
-                    && text.len() <= 16384
+                !text.trim().is_empty()
+                    && crate::fits_composer(text)
                     && first["replaces"].is_null()
                     && first["images"].as_array().is_none_or(Vec::is_empty),
                 "invalid message"
             );
-            b.ask(text, at);
+            b.ask(text.trim(), at);
             answer = json!({"ok":true});
             ("inf:event", json!({"type":"user_turn"}))
         } else {

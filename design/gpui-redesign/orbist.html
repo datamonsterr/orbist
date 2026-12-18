@@ -621,6 +621,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       <section class="settings-section" id="phones" aria-labelledby="phones-title">
         <header class="section-head row spread wrap"><h2 id="phones-title">Phones</h2><span class="quiet small">One-use link, good for 10 minutes</span></header>
         <div class="panel pad stack">
+          <div class="row spread"><span>Connections from other devices · desk · Worker</span><button type="button" onclick="this.parentElement.remove()">End</button></div>
           <button type="button" id="add-phone">Add a phone</button>
           <div id="phone-invite" class="row wrap" hidden>
             <svg width="96" height="96" viewBox="-1 -1 9 9" role="img" aria-label="QR code placeholder" style="border-radius:6px;background:#e9eef8"><path d="M0 0h3v3H0zM4 0h3v3H4zM0 4h3v3H0zM4 4h1v1H4zM6 4h1v1H6zM5 5h1v1H5zM4 6h1v1H4zM6 6h1v1H6zM3 3h1v1H3z" fill="#05070d"/></svg>
@@ -892,6 +893,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   }
   const settingsPages = [
     ["You", "general", "General", "settings", "How Orbist starts, talks and keeps its files.", [
+      ["Set by your organization", [["managed-policy.json", "", "2 settings"]]],
+      ["Always", [["Bash · cargo build", "Current task", "Revoke"], ["MCP · notes", "Previous task", "Ended"]]],
       ["Everyday", [["Start at login", "", "On"], ["Notify me when my first mate needs me", "", "On"], ["Show in dock", "Mac only", "Off"]]],
       ["Crew", [["Crew actions", "", "Edit"], ["Hooks", "", "Edit"], ["Stop command", "", "none"], ["Your panels", "", "Panels"]]],
       ["Working files", [["Keep a closed task’s working files", "", "On"], ["How long to keep working files", "", "7 days"]]],
@@ -907,7 +910,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     ["You", "panels", "Panels", "board", "Drag a panel to move it. Click its state to show, collapse or hide it.", [
       ["Left rail", [["Activity", "", "Shown"]]], ["Right rail", [["Tasks", "", "Shown"], ["Knowledge", "", "Collapsed"], ["Automation", "", "Collapsed"]]], ["Start over", [["Reset to defaults", "", "Reset"]]]]],
     ["Work", "projects", "Projects", "folder", "One line each. Open a project for its settings.", [
-      ["Your projects", [["orbist", "~/work/orbist · 1 repo", "Pull request"], ["fieldnotes", "~/notes · no repo", "Folder"]]], ["Add project", [["Find a repo, clone a URL or pick a folder", "", "Add"]]]]],
+      ["Your projects", [["orbist", "~/work/orbist · 1 repo", "Pull request"], ["fieldnotes", "~/notes · no repo", "Folder"]]], ["Add project", [["Find a repo, clone a URL or pick a folder", "", "Add"], ["Migrate a Firstmate setup", "Register an existing folder", "Add"], ["Task key", "Card prefix", "ORB"], ["New projects go in", "Relative paths", "~/work"]]]]],
     ["Work", "intelligence", "Intelligence", "pulse", "Your AI subscriptions, by computer.", [
       ["Accounts", [
         ["Claude · Personal", "Subscription · CLI 2.1 · Held by laptop · Use on laptop, studio", "75% used · 56% expected · behind"],
@@ -924,9 +927,10 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     ["Connections", "integrations", "Integrations", "switch", "What Orbist can reach, and what it may do there.", [
       ["Connected", [["GitHub", "Commit identity and pull requests", "Connected"], ["docs", "Coordinator program · Ask me", "Show command"], ["Team search", "Server · Always", "Check now"], ["MCP server", "Absolute program path or HTTPS URL", "Connect"]]]]],
     ["Connections", "secrets", "Secrets", "shield", "Keys and sign-ins, kept in the keyring and lent for one task.", [
-      ["Data", [["Website sign-ins", "Lent for one task", "Keyring"]]]]],
+      ["Data", [["Signed-in sites", "Claude · Codex", "Keyring"], ["Reads in 14 days", "Access history", "Export · Delete"], ["Move from another tool", "Copy one named secret", "Move"]]]]],
     ["Connections", "devices", "Devices", "devices", "Where your first mates live and which devices reach them.", null],
     ["Records", "usage", "Usage", "pulse", "What the crew spent, by day, work and model.", [
+      ["Work", [["All", "Global and projects", "<details><summary>Wrapped</summary>orbist · 55% · 12.7M tokens</details>"]]],
       ["Tokens per model", [["gpt-5.5-codex", "", "7.0M"], ["claude-sonnet-5-5", "", "5.7M"]]], ["Recent tasks", [["Fit routing on one row", "FM3K-112 · codex", "307k · $1.84 estimated"], ["Review", "Claude", "$0.25 reported"]]]]]
   ];
   let settingsPage = "general";
@@ -1409,6 +1413,10 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         <select id="placement">${workerOptions(mate)}</select>
         <p class="small muted" id="placement-note" role="status"></p>
       </div>
+      <div class="field"><label for="spec-path">Specification path</label><input id="spec-path" value="${escape(mate.spec || "docs/product.md")}"></div>
+      <div class="field"><label for="project-priority">Priority</label><select id="project-priority"><option${mate.priority === "Low" ? " selected" : ""}>Low</option><option${!mate.priority || mate.priority === "Normal" ? " selected" : ""}>Normal</option><option${mate.priority === "High" ? " selected" : ""}>High</option></select></div>
+      <div class="field"><label for="shared-instructions">Shared instructions (AGENTS.md)</label><input id="shared-instructions" value="${escape(mate.sharedInstructions || "")}"></div>
+      <div class="field"><label for="private-instructions">Private instructions</label><input id="private-instructions" value="${escape(mate.privateInstructions || "")}"></div>
       ${mate.repos.length > 1 ? `<div class="field"><label for="active-repo">Repository for Git actions</label><select id="active-repo">${mate.repos.map(repo => `<option${repo === mate.repo ? " selected" : ""}>${escape(repo)}</option>`).join("")}</select></div>` : ""}
     </div>`, { label: mate.name });
     mate.policy ??= {};
@@ -1430,6 +1438,22 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     };
     $("living-spec").onchange = event => {
       mate.livingSpec = event.target.checked;
+      save();
+    };
+    $("spec-path").onchange = event => {
+      mate.spec = event.target.value.trim() || "docs/product.md";
+      save();
+    };
+    $("project-priority").onchange = event => {
+      mate.priority = event.target.value;
+      save();
+    };
+    $("shared-instructions").onchange = event => {
+      mate.sharedInstructions = event.target.value;
+      save();
+    };
+    $("private-instructions").onchange = event => {
+      mate.privateInstructions = event.target.value;
       save();
     };
     $("placement").onchange = event => {
@@ -1852,17 +1876,22 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       if (provider === "Orbist Managed" && !cloud.account) return openWelcome(true);
       const destination = { "Orbist Managed": "Orbist Managed", Cloudflare: "Cloudflare · studio.example", Docker: "Docker · vault.example" }[provider];
       modal("Use " + provider + "?", `<div class="stack">
+        <p>${provider === "Cloudflare" ? "Grant Workers Scripts Edit and D1 Edit. SQLite Durable Objects require separate selection." : provider === "Docker" ? "Use the configured Docker socket and persistent SQLite volume." : ""}</p>
         <p>${destination ? "Sync encrypted project settings, conversations and checkpoints from Studio to " + destination + ". Credentials, build artifacts and caches stay local." : "Stop cloud sync for Studio. Previous backups stay with their provider."}</p>
         <p class="muted small">${provider === "Orbist Managed" ? "Per account · 3 workspaces, 10 computers, 2 phones, 100 MB encrypted storage and 1,000 monthly webhooks. " : ""}Overrides reset to the new primary.</p>
         <div class="row spread wrap">${closeButton}<button class="button primary" id="apply-cloud">${destination ? "Enable encrypted sync" : "Use Local"} <kbd>Enter</kbd></button></div>
       </div>`, { label: "Personal cloud · Simulation", focus: "apply-cloud" });
       $("apply-cloud").onclick = () => {
+        modal("Workspace move", `<div class="stack"><p>Verified · digest 3ea5…d714</p><p>Keep the source until cleanup. Automatic upgrades verify a backup before installing.</p><div class="row"><button id="rollback-move" class="button">Roll back move</button><button class="button primary" id="resume-move">Resume move</button></div></div>`, {label:"Personal cloud · Simulation"});
+        $("rollback-move").onclick = () => finishCloud("Source retained", "primary");
+        $("resume-move").onclick = () => {
         cloud.primary = provider;
         cloud.stalled = false;
         cloud.copy = destination ? eventTime() : null;
         cloud.destination = destination;
         delete cloud.historyProvider;
         finishCloud("Primary changed to " + provider, "primary");
+        };
       };
     };
     $("health").onclick = openHealth;

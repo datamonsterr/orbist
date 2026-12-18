@@ -198,10 +198,11 @@ pub struct Grants {
 
 impl Action {
     fn valid(&self) -> bool {
+        orbist_trace::skip!("Checks private offline actions before queue and replay");
         let text = |s: &str| !s.trim().is_empty() && s.len() <= 16384;
         match self {
             Self::Revoke(id) | Self::Wake(id) | Self::NotifyOnReturn(id) => valid_id(id),
-            Self::Ask(message) => text(message),
+            Self::Ask(message) => !message.trim().is_empty() && crate::fits_composer(message),
             Self::Schedule { id, value, .. } => valid_id(id) && text(value),
             Self::Decision { id, reply, .. } => valid_id(id) && text(reply),
         }

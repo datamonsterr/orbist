@@ -83,10 +83,60 @@ const bind = async (env, workspace, operation, epoch, digest) => {
   return {};
 };
 
+const store = async (request, env, workspace) => {
+  if (env.WORKSPACES) {
+    return env.WORKSPACES.get(env.WORKSPACES.idFromName(workspace)).fetch(request);
+  }
+  const db = env.DB;
+  await db.prepare("CREATE TABLE IF NOT EXISTS stores(workspace TEXT PRIMARY KEY, version INTEGER, body BLOB)").run();
+  if (request.method === "GET") {
+    const row = await db.prepare("SELECT version, body FROM stores WHERE workspace=?").bind(workspace).first();
+    if (!row) return reply(204);
+    const bytes = new Uint8Array(8 + row.body.length);
+    new DataView(bytes.buffer).setBigUint64(0, BigInt(row.version));
+    bytes.set(row.body, 8);
+    return new Response(bytes);
+  }
+  const version = Number(request.headers.get("x-orbist-version") ?? "-1");
+  if (request.method !== "PUT" || !Number.isSafeInteger(version) || version < 0) return reply(400);
+  const body = await request.arrayBuffer();
+  if (body.byteLength < 40 || body.byteLength > 20000000) return reply(413);
+  const result = version === 0
+    ? await db.prepare("INSERT OR IGNORE INTO stores VALUES (?,1,?)").bind(workspace,body).run()
+    : await db.prepare("UPDATE stores SET version=version+1,body=? WHERE workspace=? AND version=?").bind(body,workspace,version).run();
+  return reply(result.meta.changes === 1 ? 204 : 409);
+};
+
+export class Workspace {
+  constructor(ctx) {
+    this.ctx = ctx;
+  }
+  async fetch(request) {
+    return this.ctx.blockConcurrencyWhile(async () => {
+      const storage = this.ctx.storage;
+      const row = await storage.get("store");
+      if (request.method === "GET") return row ? new Response(row) : reply(204);
+      const version = Number(request.headers.get("x-orbist-version") ?? "-1");
+      const current = row ? Number(new DataView(row).getBigUint64(0)) : 0;
+      if (request.method !== "PUT" || current !== version) return reply(409);
+      const bytes = new Uint8Array(await request.arrayBuffer());
+      if (bytes.length < 40 || bytes.length > 20000000) return reply(413);
+      const next = new Uint8Array(8 + bytes.length);
+      new DataView(next.buffer).setBigUint64(0, BigInt(version + 1));
+      next.set(bytes, 8);
+      await storage.put("store", next.buffer);
+      return reply(204);
+    });
+  }
+}
+
 const route = async (request, env) => {
   const url = new URL(request.url);
   const parts = url.pathname.split("/").filter(Boolean);
   if (parts[0] !== "v1") return reply(404);
+  if (parts[1] === "workspaces" && parts[3] === "store" && /^[1-9][0-9]{0,18}$/.test(parts[2])) {
+    return store(request, env, parts[2]);
+  }
   await prepare(env);
   if (parts[1] === "offers") {
     const scopes = env.BLOBS ? ["Worker", "D1", "R2"] : ["Worker", "D1"];

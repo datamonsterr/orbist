@@ -506,13 +506,19 @@ fn verify_delivered_once(
     let programs = Programs::none();
     let prefix = format!("desktop/wake/{}/{}/", parent.0.len(), parent.0);
     let mut wakes = 0;
-    for _ in 0..2 {
+    for first_delivery in [true, false] {
         let mut restarted = Coordinator::restore(
             home_net.local_identity().clone(),
             home_net.local_address(),
             Store::open(db)?,
         )?;
+        let mut trace = orbist_trace::subscribe();
         let _ = desktop::prepare_runs(&mut restarted, setup_empty(data, &programs))?;
+        assert_eq!(
+            std::iter::from_fn(|| trace.try_recv().ok())
+                .any(|event| event["event"] == "fleet.reconciled"),
+            first_delivery
+        );
         assert_eq!(count_inbox(&restarted, parent)?, 1);
         for record in restarted.records(Scope::Engine)? {
             if record.key.starts_with(&prefix) {

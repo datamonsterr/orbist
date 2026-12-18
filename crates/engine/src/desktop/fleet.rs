@@ -11,7 +11,9 @@ use orbist_domain::{
     projects::{NavigationTarget, ProjectId},
     tasks::{AttemptId, AttemptRef, TaskId},
 };
-use orbist_fleet::{ControlState, Coordinator, Execution, Liveness, ReplicaError};
+use orbist_fleet::{
+    ControlState, Coordinator, Execution, Liveness, MoveStatus, ReplicaError, StartupPhase,
+};
 use orbist_protocol::{
     AttemptState, DeviceControl, NodeKey, Refusal, Timestamp,
     fleet::{self, Participation, Placement},
@@ -184,7 +186,7 @@ pub fn set_participation(
 
 fn project_folder(home: &Coordinator, id: ProjectId) -> Result<Option<PathBuf>, ReplicaError> {
     orbist_trace::skip!("Read-only project folder lookup");
-    Ok(projects(home)?
+    Ok(super::all_projects(home)?
         .into_iter()
         .find(|p| p.id == id)
         .map(|p| p.folder))
@@ -1130,9 +1132,61 @@ fn device_views(home: &Coordinator, now: u64) -> Result<Vec<fleet::DeviceView>, 
     Ok(views)
 }
 
+fn home_move_view(home: &Coordinator) -> Result<Option<fleet::HomeMoveView>, ReplicaError> {
+    orbist_trace::skip!("Read-only home move status projection");
+    let mut moves = home.home_moves()?;
+    moves.sort_by_key(|moving| moving.id.clone());
+    let chosen = moves
+        .iter()
+        .find(|moving| moving.status == MoveStatus::Active)
+        .or_else(|| moves.last())
+        .cloned();
+    Ok(chosen.map(|moving| {
+        let progress = moving.progress();
+        let receiver = moving.receiver.map(|phase| match phase {
+            StartupPhase::Checking => "checking".to_owned(),
+            StartupPhase::Installing => "installing".to_owned(),
+            StartupPhase::Cloning => "cloning".to_owned(),
+            StartupPhase::Starting => "starting".to_owned(),
+        });
+        let status = match moving.status {
+            MoveStatus::Active => "active",
+            MoveStatus::Completed => "completed",
+            MoveStatus::Cancelled => "cancelled",
+        }
+        .to_owned();
+        fleet::HomeMoveView {
+            id: moving.id,
+            source: moving.source,
+            target: moving.target,
+            step: moving.step.index(),
+            stage: progress.stage,
+            text: progress.text,
+            receiver,
+            status,
+            steps: progress.steps.unwrap_or_default(),
+        }
+    }))
+}
+
+pub fn home_move_projects(home: &Coordinator) -> Result<Vec<orbist_fleet::Project>, ReplicaError> {
+    orbist_trace::skip!("Read-only project list for home move shipping");
+    Ok(projects(home)?
+        .into_iter()
+        .map(|project| orbist_fleet::Project {
+            name: project.settings.name,
+            root: project.folder,
+        })
+        .collect())
+}
+
 pub fn view(home: &Coordinator, now: u64) -> Result<fleet::View, ReplicaError> {
     orbist_trace::skip!("Read-only assembly of the fleet view");
     let (last_confirmed_ms, waiting_for_copy) = home.copy_status();
+    let redirect = home.redirect();
+    let takeover_id = home
+        .lookup(orbist_store::Scope::Engine, "phone/takeover-id")?
+        .and_then(|record| serde_json::from_value::<String>(record.value).ok());
     let mut result = fleet::View {
         last_confirmed_ms,
         waiting_for_copy,
@@ -1148,6 +1202,9 @@ pub fn view(home: &Coordinator, now: u64) -> Result<fleet::View, ReplicaError> {
         )),
         devices: device_views(home, now)?,
         standby: home.standby_status(),
+        home_move: home_move_view(home)?,
+        successor: (!redirect.is_empty()).then_some(redirect),
+        takeover_id,
         discovered: home.discovered().to_vec(),
         pairing: pairing::view(home, now)?,
         configurations: config::machine_configurations(home)?,
@@ -1280,7 +1337,6 @@ fn turn_key(task: &str, id: &AttemptRef) -> String {
 }
 
 pub(super) fn reconcile(home: &mut Coordinator, now_ms: u64) -> Result<(), ReplicaError> {
-    orbist_trace::event!("fleet.reconciled", "now_ms": now_ms);
     moves::activate(home, now_ms)?;
     let ended: Vec<_> = home
         .assignments()
@@ -1289,6 +1345,7 @@ pub(super) fn reconcile(home: &mut Coordinator, now_ms: u64) -> Result<(), Repli
         })
         .map(|(a, _)| a.clone())
         .collect();
+    let mut changed = false;
     for id in ended {
         let Some(execution) = home.assignment(&id).and_then(|a| a.execution.as_deref()) else {
             continue;
@@ -1312,6 +1369,7 @@ pub(super) fn reconcile(home: &mut Coordinator, now_ms: u64) -> Result<(), Repli
                 ];
                 home.settle_revoked(&id, &local)
                     .map_err(|_| ReplicaError::Unreplicated)?;
+                changed = true;
                 continue;
             }
             Err(_) => return Err(ReplicaError::Unreplicated),
@@ -1350,12 +1408,17 @@ pub(super) fn reconcile(home: &mut Coordinator, now_ms: u64) -> Result<(), Repli
         }
         home.notify_parent(&id, &updates)
             .map_err(|_| ReplicaError::Unreplicated)?;
+        changed = true;
     }
     for run in super::runs(home)? {
         if run.state == RunState::Done && !journal::keys(home, &wake_prefix(&run.task))?.is_empty()
         {
             super::queue_run(home, &run.task)?;
+            changed = true;
         }
+    }
+    if changed {
+        orbist_trace::event!("fleet.reconciled", "now_ms": now_ms);
     }
     Ok(())
 }

@@ -6,6 +6,10 @@ import Foundation
 /// own; any other takes `PhoneLimits.images`, the count that rides with the words, since it refuses a message with more.
 /// Sizes are the pictures' bytes before base64, as the home weighs them.
 public enum PhonePictureBudget {
+    public static func fitsJPEG(_ bytes: Int) -> Bool {
+        (1...(4 * 1024 * 1024)).contains(bytes) && ((bytes + 2) / 3) * 4 <= PhoneLimits.imageBase64
+    }
+
     /// How many pictures the library picker may hand over at once: no count where the home takes whole sets, since the
     /// box weighs each as it arrives, and otherwise the room left under the riding count, at least one.
     public static func selectionLimit(held: [Int], sets: Bool) -> Int? {

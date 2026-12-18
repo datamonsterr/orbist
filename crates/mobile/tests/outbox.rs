@@ -4,6 +4,20 @@ use anyhow::Result;
 use orbist_mobile::outbox::{Action, Outbox, Status};
 
 #[test]
+fn queued_asks_use_composer_units() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut phone = Outbox::open(dir.path(), "work", "ios", &[7; 32])?;
+    let text = "漢a😀".repeat(5000);
+    phone.queue("limit", Action::Ask(text.clone()))?;
+    assert!(
+        phone
+            .queue("over", Action::Ask(format!("{text}a")))
+            .is_err()
+    );
+    Ok(())
+}
+
+#[test]
 fn protected_history_and_pending_actions_survive_restart() -> Result<()> {
     for device in ["ios", "android"] {
         let dir = tempfile::tempdir()?;

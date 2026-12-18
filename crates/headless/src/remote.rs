@@ -362,6 +362,37 @@ async fn receive_bytes(
     }
 }
 
+fn local_context_request(request: &LocalRequest) -> bool {
+    orbist_trace::skip!("Pure classification of local workspace and knowledge operations");
+    matches!(
+        request,
+        LocalRequest::CreateWorkspace { .. }
+            | LocalRequest::SwitchWorkspace { .. }
+            | LocalRequest::AddRepository { .. }
+            | LocalRequest::RemoveRepository { .. }
+            | LocalRequest::MoveRepository { .. }
+            | LocalRequest::SelectRepository { .. }
+            | LocalRequest::RunGit { .. }
+            | LocalRequest::SaveKnowledge { .. }
+            | LocalRequest::RemoveKnowledge { .. }
+            | LocalRequest::EnableKnowledgeCollection { .. }
+            | LocalRequest::NoteKnowledgeUsed { .. }
+            | LocalRequest::ShareArtifact { .. }
+            | LocalRequest::OpenArtifact { .. }
+            | LocalRequest::SetSpecLocation { .. }
+            | LocalRequest::PublishSpec { .. }
+            | LocalRequest::SaveInstructions { .. }
+            | LocalRequest::CheckDrift { .. }
+            | LocalRequest::NoteCorrection { .. }
+            | LocalRequest::NoteFailure { .. }
+            | LocalRequest::ApproveSuggestion { .. }
+            | LocalRequest::DismissSuggestion { .. }
+            | LocalRequest::UndoPreference { .. }
+            | LocalRequest::PromotePreference { .. }
+            | LocalRequest::RecordEvidence { .. }
+    )
+}
+
 fn local_fleet_request(request: &LocalRequest) -> bool {
     orbist_trace::skip!("Pure permission check for local fleet settings and home imports");
     matches!(
@@ -383,10 +414,21 @@ fn allowed(role: Role, request: &LocalRequest) -> bool {
     orbist_trace::skip!("Pure permission check; the remote session records refusals");
     match request {
         request if local_fleet_request(request) => false,
-        LocalRequest::SetNetworkMode(_)
+        LocalRequest::StartHomeMove { .. }
+        | LocalRequest::CancelHomeMove { .. }
+        | LocalRequest::RetryHomeMove { .. }
+        | LocalRequest::ManualTakeover { .. }
+        | LocalRequest::PlannedTakeover { .. }
+        | LocalRequest::AppointStandby { .. }
+        | LocalRequest::AppointWitness { .. }
+        | LocalRequest::SetPhoneApprover { .. }
+        | LocalRequest::SetNetworkMode(_)
         | LocalRequest::RequestKitExport(_)
         | LocalRequest::ExportAccountKit(_)
         | LocalRequest::RetireAccountKit(_)
+        | LocalRequest::RollbackMove(_)
+        | LocalRequest::CleanupSource(_)
+        | LocalRequest::UpgradeService(_)
         | LocalRequest::UnlockWorkspace(_) => false,
         request if request.is_cloud() => crate::service::cloud::permits(role, request),
         LocalRequest::Keyed { request, .. } => {
@@ -421,6 +463,12 @@ fn allowed_workspace_request(role: Role, request: &LocalRequest) -> bool {
         LocalRequest::EditRule { .. }
         | LocalRequest::RemoveRule { .. }
         | LocalRequest::Shutdown
+        | LocalRequest::ReadPermissions
+        | LocalRequest::RevokeAlways { .. }
+        | LocalRequest::Approve {
+            lifetime: orbist_protocol::local::ApprovalLifetime::AlwaysV1,
+            ..
+        }
         | LocalRequest::RequerySystem1 { .. }
         | LocalRequest::System1Hook { .. }
         | LocalRequest::Tool { .. }
@@ -433,6 +481,7 @@ fn allowed_workspace_request(role: Role, request: &LocalRequest) -> bool {
         | LocalRequest::SetRunLimits { .. }
         | LocalRequest::ContextUsage
         | LocalRequest::SetRoutingMode { .. }
+        | LocalRequest::ChangeAccount { .. }
         | LocalRequest::SetProviderMode { .. }
         | LocalRequest::DecideRoute { .. }
         | LocalRequest::RefreshQuota
@@ -504,7 +553,7 @@ fn allowed_workspace_request(role: Role, request: &LocalRequest) -> bool {
         | LocalRequest::StartFreeze { .. }
         | LocalRequest::StopFreeze
         | LocalRequest::ExportCorpus { .. } => false,
-        _ => role.access() == Access::Work,
+        _ => role.access() == Access::Work && !local_context_request(request),
     }
 }
 
@@ -526,6 +575,9 @@ pub(crate) fn for_peer(view: &mut LocalView, caller: &Caller) {
     });
     view.forge_sign_ins.clear();
     view.forge = None;
+    for mate in &mut view.mates {
+        mate.private_instructions.clear();
+    }
 }
 
 #[derive(Clone)]
@@ -738,11 +790,8 @@ impl Desktops {
     }
 
     pub(crate) fn forget(&self, home: &mut Coordinator, fingerprint: &str) -> Result<(), String> {
-        let change = Change::Delete {
-            scope: Scope::Engine,
-            key: format!("{DESKTOPS}{fingerprint}"),
-        };
-        phone::commit(home, &[change, remove_request(fingerprint)])?;
+        orbist_trace::skip!("forget_saved records the durable revocation");
+        forget_saved(home, fingerprint)?;
         self.roles
             .write()
             .unwrap_or_else(PoisonError::into_inner)
@@ -760,6 +809,16 @@ pub(crate) fn can_steer(home: &Coordinator, caller: &Caller) -> bool {
         || saved(home).into_iter().any(|(pin, role)| {
             role.access() == Access::Work && Caller::remote(&pin, role) == *caller
         })
+}
+
+pub(crate) fn forget_saved(home: &mut Coordinator, fingerprint: &str) -> Result<(), String> {
+    let change = Change::Delete {
+        scope: Scope::Engine,
+        key: format!("{DESKTOPS}{fingerprint}"),
+    };
+    phone::commit(home, &[change, remove_request(fingerprint)])?;
+    orbist_trace::event!("desktop.grant_revoked");
+    Ok(())
 }
 
 fn saved(home: &Coordinator) -> Vec<(String, Role)> {
@@ -1997,11 +2056,12 @@ pub(crate) async fn proxy(directory: &Path) -> io::Result<()> {
     let remote = Arc::new(RemoteClient::open(directory, RaceConfig::default()).await?);
     let health = remote.health();
     let first = remote.ask(LocalRequest::View).await;
-    let LocalReply::View(view) = first.map_err(|error| {
+    let view = match first.map_err(|error| {
         io::Error::other(format!("the home did not accept this computer: {error}"))
-    })?
-    else {
-        return Err(io::Error::other("the home sent no view"));
+    })? {
+        LocalReply::View(view) => view,
+        LocalReply::Refused { reason } => return Err(io::Error::other(reason)),
+        _ => return Err(io::Error::other("the home sent no view")),
     };
     let (views, latest) = watch::channel(*view);
     let mut calls = local::listen(directory, latest)?.1;
@@ -2090,6 +2150,13 @@ mod tests {
             sign_ins: Vec::new(),
             forge_sign_ins: Vec::new(),
             forge: None,
+            workspace: String::new(),
+            workspaces: Vec::new(),
+            knowledge: Vec::new(),
+            collections: Vec::new(),
+            artifacts: Vec::new(),
+            suggestions: Vec::new(),
+            preferences: Vec::new(),
             pinned_notes: Vec::new(),
         }
     }
@@ -3380,6 +3447,7 @@ mod tests {
                 task: "ORB-52".to_owned(),
             },
             LocalRequest::Approve {
+                lifetime: orbist_protocol::local::ApprovalLifetime::Once,
                 approval: "approval-1".to_owned(),
                 allow: true,
             },
@@ -3474,6 +3542,33 @@ fn remote_roles_cannot_use_local_task_controls_or_read_lessons_and_command_recor
         for request in &requests {
             assert!(!allowed(role, request), "{role:?} {request:?}");
             assert!(!allowed(role, &request.clone().keyed("nested".into())));
+        }
+    }
+}
+
+#[test]
+fn remote_roles_cannot_manage_grants() {
+    for role in [
+        Role::Worker,
+        Role::Standby,
+        Role::Phone,
+        Role::Witness,
+        Role::Coordinator,
+    ] {
+        for request in [
+            LocalRequest::ReadPermissions,
+            LocalRequest::RevokeAlways { id: "test".into() },
+            LocalRequest::ApproveAlways {
+                approval: "test".into(),
+            },
+            LocalRequest::Approve {
+                approval: "test".into(),
+                allow: true,
+                lifetime: orbist_protocol::local::ApprovalLifetime::AlwaysV1,
+            },
+        ] {
+            assert!(!allowed(role, &request));
+            assert!(!allowed(role, &request.keyed("nested".into())));
         }
     }
 }
@@ -3683,7 +3778,17 @@ fn remote_roles_cannot_run_or_see_forge_sign_in() {
 
 #[test]
 fn remote_roles_cannot_inherit_local_cloud_authority() {
+    use orbist_protocol::cloud::{ApprovedPrune, Change, UpgradeChoice};
     let view = orbist_protocol::cloud::CloudView::default();
+    let rollback = LocalRequest::RollbackMove(Change::new(&view, view.workspace));
+    let cleanup = LocalRequest::CleanupSource(Change::new(
+        &view,
+        ApprovedPrune {
+            id: view.workspace,
+            source: view.routes.primary,
+        },
+    ));
+    let upgrade = LocalRequest::UpgradeService(Change::new(&view, UpgradeChoice::Automatic));
     let restore = LocalRequest::ConfirmRestore(orbist_protocol::cloud::Change::new(
         &view,
         orbist_protocol::cloud::Id::default(),
@@ -3723,6 +3828,9 @@ fn remote_roles_cannot_inherit_local_cloud_authority() {
         for request in [
             &restore,
             &migrate,
+            &rollback,
+            &cleanup,
+            &upgrade,
             &set_network,
             &request_kit,
             &export_kit,
@@ -3843,6 +3951,13 @@ fn remote_roles_cannot_refresh_quota_or_access_local_routing() {
         LocalRequest::SetRoutingMode {
             mode: "Active".into(),
         },
+        LocalRequest::ForgetDesktop {
+            fingerprint: "desk".into(),
+        },
+        LocalRequest::ChangeAccount {
+            identity: "account".into(),
+            change: orbist_protocol::AccountAction::Pause,
+        },
         LocalRequest::SetProviderMode {
             provider: "Claude".into(),
             one_active: true,
@@ -3879,6 +3994,47 @@ fn remote_roles_cannot_refresh_quota_or_access_local_routing() {
         ] {
             assert!(!allowed(role, &request), "{role:?} {request:?}");
             assert!(!allowed(role, &request.clone().keyed("nested".into())));
+        }
+    }
+}
+
+#[test]
+fn remote_roles_cannot_move_home_take_over_or_appoint_voters() {
+    let requests = [
+        LocalRequest::StartHomeMove {
+            target: "standby".into(),
+        },
+        LocalRequest::CancelHomeMove {
+            id: "move-1".into(),
+        },
+        LocalRequest::RetryHomeMove {
+            id: "move-1".into(),
+        },
+        LocalRequest::ManualTakeover { confirmed: true },
+        LocalRequest::PlannedTakeover {
+            target: "standby".into(),
+        },
+        LocalRequest::AppointStandby {
+            node: "standby".into(),
+        },
+        LocalRequest::AppointWitness {
+            node: "witness".into(),
+        },
+        LocalRequest::SetPhoneApprover {
+            pin: "mobile".into(),
+            enabled: true,
+        },
+    ];
+    for role in [
+        Role::Worker,
+        Role::Standby,
+        Role::Phone,
+        Role::Witness,
+        Role::Coordinator,
+    ] {
+        for request in &requests {
+            assert!(!allowed(role, request));
+            assert!(!allowed(role, &request.clone().keyed("wire".into())));
         }
     }
 }

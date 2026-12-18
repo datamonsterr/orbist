@@ -381,6 +381,24 @@ class PhoneSession(
      */
     private val owedSightings = mutableSetOf<PhoneIntent.Kind.Seen>()
     private var welcomes = 0
+    private val _homeMoveProgress = MutableStateFlow<List<String>>(emptyList())
+    val homeMoveProgress = _homeMoveProgress.asStateFlow()
+
+    private fun updateHomeMove(value: JsonElement?) {
+        val move = value as? JsonObject
+        _homeMoveProgress.value = buildList {
+            if (move == null) return@buildList
+            move["text"].text?.let { add(it) }
+            move["stage"].text?.let { add(it) }
+            for (item in move["steps"].list) {
+                val step = item as? JsonObject ?: continue
+                step["name"].text?.let { add((if (step["done"] == JsonPrimitive(true)) "✓ " else "· ") + it) }
+            }
+            move["receiver"].text?.let { add(it) }
+        }
+    }
+
+    private var advertisedChannels: Set<String>? = null
     private var welcomeSeq = 0
     private var epoch: String? = null
     private var sequence = 0
@@ -895,6 +913,8 @@ class PhoneSession(
         this.epoch = epoch
         welcomeSeq = seq
         if (catchUp == "replay" && seq > sequence) held = HeldCatchUp(syncedCards, syncedBoard?.seq ?: -1)
+        updateHomeMove(frame["homeMove"])
+        advertisedChannels = frame["channels"]?.list?.mapNotNull { it.text }?.toSet()
         welcomes += 1
         refused = 0
         frame["name"].text?.takeIf { it.isNotEmpty() }?.let { if (it != _mac.value.name) updateMac(_mac.value.copy(name = it)) }
@@ -979,6 +999,8 @@ class PhoneSession(
         if (seq <= sequence) return
         if (seq != sequence + 1) { epoch = null; throw PhoneError.InvalidReply }
         sequence = seq
+        if ("homeMove" in frame) updateHomeMove(frame["homeMove"])
+        if ("standbys" in frame) PhoneTakeOver.routed(_mac.value, frame)?.let(::updateMac)
         val replayed = seq <= welcomeSeq
         if (!replayed) showHeld()
         val holding = held != null
@@ -1351,6 +1373,7 @@ class PhoneSession(
     }
 
     private suspend fun refresh(channel: String, socket: PhoneSocket) {
+        if (advertisedChannels?.contains(channel) == false) return
         if (channel in pending.values) { dirty += channel; return }
         nextId += 1
         pending[nextId] = channel; waitingSince[nextId] = now()
@@ -1391,6 +1414,14 @@ class PhoneSession(
     // MARK: asks and changes
 
     /** A read of the computer's; no read is queued or retried, and one sent while out of reach fails at once. */
+    internal suspend fun manageDevice(id: String, challenge: String?, key: String, revision: Long) {
+        val change = PhoneJson.obj(
+            "device" to JsonPrimitive(id), "challenge" to challenge?.let(::JsonPrimitive),
+            "key" to JsonPrimitive(key), "revision" to JsonPrimitive(revision),
+        )
+        invoke(if (challenge == null) "inf:devices:revoke" else "inf:devices:approve", true, listOf(change))
+    }
+
     suspend fun read(channel: String, args: List<JsonElement> = emptyList()): JsonElement = invoke(channel, changes = false, args)
 
     /**
@@ -1793,6 +1824,10 @@ class PhoneSession(
     private suspend fun invoke(channel: String, changes: Boolean, args: List<JsonElement>, waits: Boolean = true): JsonElement {
         val socket = socket
         if (contact != PhoneReach.InReach || socket == null || removed) throw PhoneError.Unavailable
+        val optional = listOf("inf:automation:", "inf:integrations:", "inf:knowledge:", "inf:devices:trust", "inf:devices:approve", "inf:devices:revoke")
+        if (!(advertisedChannels?.contains(channel) ?: optional.none { channel.startsWith(it) })) {
+            throw PhoneError.Refused("Unavailable on this computer. This channel is not supported.")
+        }
         if (changes && !(messagesWhileReading && plainWords(channel, args)) && !(homeUpdates && homeUpdateAsk(channel, args))) {
             changeRefusal?.let { throw PhoneError.Refused(it) }
         }

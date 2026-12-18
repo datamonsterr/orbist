@@ -103,6 +103,8 @@ pub enum Copied {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct AppendReply {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) phone_route: Option<(String, Vec<std::net::SocketAddr>)>,
     node: String,
     generation: u64,
     outcome: Copied,
@@ -467,9 +469,11 @@ impl<T: Clone> Node<T> {
     }
 
     pub fn on_append(&mut self, append: Append<T>) -> AppendReply {
+        orbist_trace::skip!("Pure consensus transition, replica adds local phone route");
         let generation = append.generation;
         let outcome = self.receive(append);
         AppendReply {
+            phone_route: None,
             node: self.id.clone(),
             generation,
             outcome,
@@ -700,6 +704,28 @@ impl<T: Clone> Node<T> {
             generation,
             position: self.position(),
         })
+    }
+
+    pub(crate) fn fence_standby(
+        &mut self,
+        generation: u64,
+        successor: String,
+        position: (u64, u64),
+    ) -> Option<FenceReceipt> {
+        orbist_trace::skip!("Replica step records durable changes of authority");
+        if self.topology().witness.is_some()
+            || self.topology().data_voters.len() != 2
+            || successor == self.id
+            || !self.topology().holds_data(&successor)
+            || self.position() != position
+            || self.check_writable().is_err()
+        {
+            return None;
+        }
+        let receipt = self.fence(generation).ok()?;
+        self.state.leader = successor;
+        self.volatile.redirect = None;
+        Some(receipt)
     }
 
     pub fn take_over(

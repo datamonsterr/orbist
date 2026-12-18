@@ -23,7 +23,7 @@ use base64::{
     Engine as _,
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
 };
-use orbist_fleet::{Coordinator, HomeMove, ReplicaError};
+use orbist_fleet::{Coordinator, ReplicaError};
 use orbist_protocol::{
     Capture, Command, LocalReply, LocalRequest, LocalView, PhoneMove, PhoneProject, PhoneRefusal,
     PhoneReply, PhoneRequest, PhoneSystem, PhoneTask, PhoneView, Photo, PushRegistration,
@@ -59,6 +59,8 @@ pub(crate) struct Phone {
     pub system: PhoneSystem,
     pub node: Option<String>,
     pub push: Option<PushRegistration>,
+    #[serde(default)]
+    pub approve_identity: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -315,6 +317,15 @@ pub(crate) fn remove(home: &mut Coordinator, pin: &str) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
+pub(crate) fn set_approver(home: &mut Coordinator, pin: &str, enabled: bool) -> Result<(), String> {
+    orbist_trace::event!("phone.set_approver", "enabled": enabled);
+    let mut known = phone(home, pin)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "unknown phone".to_owned())?;
+    known.approve_identity = enabled;
+    save(home, &known)
+}
+
 fn refusal(code: PhoneRefusal, reason: &(impl ToString + ?Sized)) -> PhoneReply {
     PhoneReply::Refused {
         code,
@@ -361,11 +372,11 @@ pub(crate) fn view_of(
 }
 
 fn moves(home: &Coordinator) -> Result<Vec<PhoneMove>, ReplicaError> {
+    orbist_trace::skip!("Read-only projection of persisted move records");
     let word = |value: serde_json::Value| value.as_str().map(ToOwned::to_owned);
-    home.records(Scope::Moves)?
+    home.home_moves()?
         .into_iter()
-        .map(|record| {
-            let held: HomeMove = serde_json::from_value(record.value)?;
+        .map(|held| {
             Ok(PhoneMove {
                 source: held.source,
                 target: held.target,
@@ -549,6 +560,10 @@ pub(crate) fn serve(
 ) -> PhoneReply {
     if !service.may_publish(home) {
         orbist_trace::event!("phone.reply_fenced");
+        let redirect = home.redirect();
+        if !redirect.is_empty() {
+            return request_refused(&orbist_fleet::SessionError::NotLeader { leader: redirect });
+        }
         return request_refused(&orbist_protocol::Refusal::StaleGeneration);
     }
     let mut known = match phone(home, pin) {

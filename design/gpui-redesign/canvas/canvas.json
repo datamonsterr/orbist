@@ -462,6 +462,14 @@
    "title": "First launch — Optional sign-in",
    "page": "v1"
   },
+  "Set-CloudStorage.dc.html": {
+   "x": 1920,
+   "y": 2520,
+   "w": 880,
+   "h": 760,
+   "title": "Devices — Storage and recovery",
+   "page": "v1"
+  },
   "Set-PersonalCloud.dc.html": {
    "x": 960,
    "y": 0,
@@ -494,6 +502,14 @@
    "title": "Devices — Standby, witness and election",
    "page": "v1"
   },
+  "Set-HomeMove.dc.html": {
+   "x": 0,
+   "y": 2540,
+   "w": 880,
+   "h": 780,
+   "title": "Devices — Home move and manual takeover",
+   "page": "v1"
+  },
   "Mobile-Shell.dc.html": {
    "x": 0,
    "y": 0,
@@ -516,6 +532,14 @@
    "w": 1280,
    "h": 2220,
    "title": "Mobile — Offline Queue, Refusals & Revoked",
+   "page": "mobile"
+  },
+  "Mobile-Devices.dc.html": {
+   "x": 2820,
+   "y": 1520,
+   "w": 1280,
+   "h": 780,
+   "title": "Mobile — Computer, standby and device trust",
    "page": "mobile"
   },
   "Mobile-TaskRecord.dc.html": {
@@ -549,6 +573,22 @@
    "h": 760,
    "title": "Devices — Configuration",
    "page": "v1"
+  },
+  "Set-Workspaces.dc.html": {
+   "x": 1360,
+   "y": 4240,
+   "w": 1280,
+   "h": 1060,
+   "title": "Settings — Workspaces & Multi-repo",
+   "page": "settings"
+  },
+  "Stg-Context.dc.html": {
+   "x": 1520,
+   "y": 6200,
+   "w": 1440,
+   "h": 900,
+   "title": "Stage — Live Knowledge & Context",
+   "page": "stage"
   },
   "Set-CloudSync.dc.html": {
    "x": 960,
@@ -649,15 +689,20 @@
   "Brand.dc.html",
   "Stg-SignIn.dc.html",
   "Set-PersonalCloud.dc.html",
+  "Set-CloudStorage.dc.html",
   "Crd-MachineSetup.dc.html",
   "Set-DeviceHealth.dc.html",
   "Set-Standby.dc.html",
+  "Set-HomeMove.dc.html",
   "Mobile-Shell.dc.html",
   "Mobile-Conversation.dc.html",
   "Mobile-Offline.dc.html",
+  "Mobile-Devices.dc.html",
   "Mobile-TaskRecord.dc.html",
   "Set-Capacity.dc.html",
   "Set-Configuration.dc.html",
+  "Set-Workspaces.dc.html",
+  "Stg-Context.dc.html",
   "Set-CloudSync.dc.html",
   "Set-CloudConflicts.dc.html",
   "Set-CloudRecovery.dc.html",

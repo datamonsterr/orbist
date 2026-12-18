@@ -58,16 +58,23 @@ fn write_script(dir: &Path, name: &str, body: &str) -> Result<PathBuf> {
 }
 
 fn dump_script(dir: &Path, name: &str) -> Result<PathBuf> {
-    let script = "#!/bin/sh\n\
-        if [ \"$1\" = \"--version\" ]; then\n\
-            printf 'probe-1.0 '\n\
-            /usr/bin/env | /usr/bin/tr '\\n' ';'\n\
-            printf '\\n'\n\
-            exit 0\n\
-        fi\n\
-        printf 'ARGS=%s\\n' \"$*\"\n\
-        /usr/bin/env\n";
-    write_script(dir, name, script)
+    let checks = POISON
+        .iter()
+        .map(|(key, _)| format!("test -z \"${key}\" || exit 1"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let script = format!(
+        r#"#!/bin/sh
+if [ "$1" = "--version" ]; then
+    {checks}
+    echo 1.0
+    exit 0
+fi
+printf 'ARGS=%s\n' "$*"
+/usr/bin/env
+"#
+    );
+    write_script(dir, name, &script)
 }
 
 fn run_launch(
@@ -366,5 +373,33 @@ fn probe_closes_inherited_stdout_on_leader_exit() -> Result {
     assert!(start.elapsed().as_secs() < 3);
     write_script(temp.path(), "codex", "#!/bin/sh\nprintf 'codex 1.'\n")?;
     assert_eq!(discover(&programs), Vec::new());
+    Ok(())
+}
+
+#[test]
+fn stderr_probe_is_bounded_and_requires_complete_versions() -> Result {
+    for body in [
+        "echo warning >&2",
+        "echo 'warning: upgrade to 1.2.3' >&2",
+        "printf 1.2.3 >&2",
+        "echo 1.2.3 >&2; printf '%05000d' 0 >&2",
+    ] {
+        let temp = tempfile::tempdir()?;
+        write_script(temp.path(), "pi", &format!("#!/bin/sh\n{body}\n"))?;
+        assert_eq!(
+            discover(&Programs::confined(temp.path(), temp.path())),
+            Vec::new()
+        );
+    }
+    let temp = tempfile::tempdir()?;
+    write_script(
+        temp.path(),
+        "pi",
+        "#!/bin/sh\n/bin/sleep 10 &\necho 0.73.1 >&2\n",
+    )?;
+    let start = std::time::Instant::now();
+    let found = discover(&Programs::confined(temp.path(), temp.path()));
+    assert_eq!(found[0].version, "0.73.1");
+    assert!(start.elapsed().as_secs() < 3);
     Ok(())
 }

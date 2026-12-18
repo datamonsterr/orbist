@@ -47,6 +47,7 @@ struct Account {
     databases: Vec<(String, String)>,
     buckets: BTreeSet<String>,
     r2_enabled: bool,
+    migrated: bool,
 }
 
 fn cloudflare_api(account: Arc<Mutex<Account>>) -> support::Script {
@@ -66,7 +67,11 @@ fn cloudflare_api(account: Arc<Mutex<Account>>) -> support::Script {
                 state.databases.push((name.clone(), "db-uuid-1".into()));
                 ok(&json!({"name": name, "uuid": "db-uuid-1"}))
             }
+            ("GET", "/accounts/acc123/workers/scripts") => ok(
+                &json!([{"id":"orbist-sync-3","migration_tag":state.migrated.then_some("orbist-sqlite-v1")}]),
+            ),
             ("PUT", "/accounts/acc123/workers/scripts/orbist-sync-3") => {
+                state.migrated |= seen.text().contains("new_sqlite_classes");
                 ok(&json!({"id": "orbist-sync-3"}))
             }
             ("POST", "/accounts/acc123/workers/scripts/orbist-sync-3/subdomain") => {
@@ -215,11 +220,29 @@ fn cloudflare_refusals_stay_visible() -> Test {
         provider.provision(&plan, &mut platform).unwrap_err(),
         Reason::Paid
     );
+    let first = platform.ensure(provider.destination(), Binding::SqliteObject)?;
+    let mut retry = api(&base, cloudflare_vault()?)?;
     assert_eq!(
-        platform
-            .ensure(provider.destination(), Binding::SqliteObject)
-            .unwrap_err(),
-        Reason::Unsupported
+        retry.ensure(provider.destination(), Binding::SqliteObject)?,
+        first
+    );
+    let uploads: Vec<_> = server
+        .requests()
+        .into_iter()
+        .filter(|r| r.method == "PUT")
+        .map(|r| r.text())
+        .collect();
+    assert_eq!(
+        uploads
+            .iter()
+            .filter(|body| body.contains("new_sqlite_classes"))
+            .count(),
+        1
+    );
+    assert!(
+        uploads
+            .last()
+            .is_some_and(|body| body.contains("durable_object_namespace"))
     );
     let before = server.requests().len();
     let mut missing = api(&base, vault(&[("cf-account", "acc123")])?)?;
@@ -290,5 +313,84 @@ fn cloudflare_worker_data_plane_uses_the_sync_token() -> Test {
         Cloudflare::new(Id::new(3)?).head(&context).unwrap_err(),
         Reason::Unavailable
     );
+    Ok(())
+}
+
+#[test]
+fn sealed_store_round_trip_preserves_every_acknowledged_write() -> Test {
+    for kind in [
+        ProviderKind::OrbistManaged,
+        ProviderKind::Cloudflare,
+        ProviderKind::Docker,
+    ] {
+        let mut version = 0u64;
+        let mut record = Vec::new();
+        let (_server, base) = http(Box::new(move |request| {
+            assert_eq!(request.path, "/v1/workspaces/1/store");
+            assert_eq!(request.header("authorization"), Some("Bearer service"));
+            match request.method.as_str() {
+                "GET" if version == 0 => (204, vec![]),
+                "GET" => (200, record.clone()),
+                "PUT"
+                    if request.header("x-orbist-version") == Some(version.to_string().as_str()) =>
+                {
+                    assert!(!request.text().contains("receipts"));
+                    version += 1;
+                    record = version.to_be_bytes().to_vec();
+                    record.extend_from_slice(&request.body);
+                    (204, vec![])
+                }
+                _ => (409, vec![]),
+            }
+        }));
+        let dir = tempfile::tempdir()?;
+        let keys = vault(&[("token", "service"), ("store-key", &"ab".repeat(32))])?;
+        let id = Id::default();
+        let open = || -> Result<Store, Reason> {
+            let link = Box::new(Https::new(&base)?);
+            match kind {
+                ProviderKind::OrbistManaged => {
+                    OrbistManaged::connect(id, link, keys.clone(), "token").into_store(id)
+                }
+                ProviderKind::Cloudflare => {
+                    Cloudflare::connect(id, link, keys.clone(), "token").into_store(id)
+                }
+                ProviderKind::Docker => {
+                    let engine = DockerEngine::new(
+                        Box::new(UnixSocket(dir.path().join("unused"))),
+                        keys.clone(),
+                        DockerSpec {
+                            image: "orbist-store:1".into(),
+                            container: "app".into(),
+                            volume: "data".into(),
+                            host_port: 8787,
+                            token: "token".into(),
+                        },
+                        id,
+                    )?;
+                    Docker::connect(id, engine, link, keys.clone()).into_store(id)
+                }
+                ProviderKind::Local => Err(Reason::Invalid),
+            }
+        };
+        let local = Store::create(&dir.path().join("local"), Destination::default(), id)?;
+        local.write(1, id, b"before")?;
+        let target = open()?;
+        let plan = local.plan(&target, Id::new(2)?)?;
+        for _ in 0..5 {
+            local.advance(&target, &plan, &plan, &Access::default(), &mut Direct)?;
+        }
+        assert!(local.write(1, Id::new(3)?, b"stale").is_err());
+        let reopened = open()?;
+        assert_eq!(reopened.read(id)?, b"before");
+        reopened.write(2, Id::new(4)?, b"after")?;
+        let reverse = reopened.plan(&local, Id::new(5)?)?;
+        for _ in 0..5 {
+            reopened.advance(&local, &reverse, &reverse, &Access::default(), &mut Direct)?;
+        }
+        assert_eq!(local.read(id)?, b"before");
+        assert_eq!(local.read(Id::new(4)?)?, b"after");
+        assert!(reopened.write(2, Id::new(6)?, b"stale").is_err());
+    }
     Ok(())
 }

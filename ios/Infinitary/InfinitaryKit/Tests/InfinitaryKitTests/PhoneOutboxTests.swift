@@ -104,6 +104,23 @@ struct PhoneOutboxTests {
         )
     }
 
+    @Test func lostDeviceWaitsAcrossRestartAndClearsOnlyOnItsReceipt() async throws {
+        let store = MemoryOutboxStore()
+        let box = PhoneOutbox(store: store)
+        _ = try await box.restore()
+        _ = try await box.recordVerifiedSession(makeGrant())
+        let row = DeviceTrust.Row(id: "7", name: "Tablet", role: nil, device: nil)
+        _ = try await box.updateTrust(DeviceTrust(revision: 9, devices: [row], challenges: []), pairing: "pair-1")
+        let pending = try await box.queueLoss("7", notify: true)
+        let restarted = PhoneOutbox(store: store)
+        let recovered = try await restarted.restore()
+        #expect(recovered.lost == pending.lost)
+        let loss = try #require(recovered.lost)
+        #expect(loss.notify)
+        let done = try await restarted.deliveredLoss(loss.key)
+        #expect(done.lost == nil)
+    }
+
     @Test func enqueueAndRestoreAcrossRestartPreservesFIFOAndImmutableScope() async throws {
         let store = MemoryOutboxStore()
         let outbox1 = PhoneOutbox(store: store)

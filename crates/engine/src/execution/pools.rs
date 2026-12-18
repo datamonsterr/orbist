@@ -176,7 +176,7 @@ pub fn set_account_metric(
 ) -> Result<(), ReplicaError> {
     orbist_trace::skip!("Account settings record the field without exposing its value");
     let mut known = pool_account(journal, account)?;
-    if key == "cooldown" && value == "off" {
+    if matches!(key, "cooldown" | "cap") && value == "off" {
         known.metrics.remove(key);
     } else {
         known.metrics.insert(key.to_owned(), value.to_owned());

@@ -126,11 +126,14 @@ fn locale(code: &str) -> BTreeMap<String, String> {
         .collect()
 }
 
-fn placeholders(text: &str) -> BTreeSet<&str> {
-    text.split('{')
+fn placeholders(text: &str) -> Vec<&str> {
+    let mut names: Vec<_> = text
+        .split('{')
         .skip(1)
         .filter_map(|part| part.split_once('}').map(|(name, _)| name))
-        .collect()
+        .collect();
+    names.sort_unstable();
+    names
 }
 
 #[test]
@@ -176,7 +179,7 @@ fn every_translation_answers_an_english_key_with_the_same_placeholders() {
             continue;
         }
         let translations = locale(code);
-        assert!(!translations.is_empty(), "{name}");
+        assert!(translations.len() > 20, "{name}");
         for (key, value) in &translations {
             assert!(english.contains_key(key), "{code}: no English for {key:?}");
             assert_eq!(placeholders(key), placeholders(value), "{code}: {key:?}");

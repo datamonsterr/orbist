@@ -4,11 +4,52 @@ use orbist_remote::cards::{CardChange, MachineCards, Unservable};
 
 use crate::card::{Card, Chip, Hotkey, primary, secondary};
 
+fn localized_lead(row: &CardView) -> Option<String> {
+    orbist_trace::skip!("Formats known engine card messages without changing the wire data");
+    if row.kind == CardKind::Attention
+        && row.id.starts_with("rewind/")
+        && let Some(runs) = row
+            .lead
+            .strip_prefix("Checkout busy. In use by ")
+            .and_then(|rest| {
+                rest.strip_suffix(". Rewind the conversation only? Files will stay unchanged.")
+            })
+    {
+        return Some(tr!(
+            "Checkout busy. In use by {runs}. Rewind the conversation only? Files will stay unchanged.",
+            runs = runs
+        ));
+    }
+    if row.kind == CardKind::Evidence
+        && row.id.starts_with("recovered/")
+        && let Some(path) = row.lead.strip_prefix("Checkpoint restored separately to ")
+    {
+        return Some(tr!("Checkpoint restored separately to {path}", path = path));
+    }
+    if row.kind == CardKind::Attention
+        && row.id.starts_with("effect/")
+        && let Some(action) = row
+            .lead
+            .strip_prefix("Uncertain outcome for ")
+            .and_then(|rest| {
+                rest.strip_suffix(
+                    ". Work is held. Reconcile to check the result without repeating the action.",
+                )
+            })
+    {
+        return Some(tr!(
+            "Uncertain outcome for {action}. Work is held. Reconcile to check the result without repeating the action.",
+            action = action
+        ));
+    }
+    None
+}
+
 pub(super) fn render(row: &CardView, title: &str, byline: &str) -> Card {
     orbist_trace::skip!("Pure card presentation; decisions are traced on submission");
     let card = |chip| {
         Card::new(&row.id, chip, title, byline)
-            .lead(&row.lead)
+            .lead(localized_lead(row).as_deref().unwrap_or(&row.lead))
             .task(&row.task)
             .risk(row.risk.as_deref())
             .command(row.command.as_deref())
@@ -227,6 +268,41 @@ mod tests {
             risk: None,
             command: None,
         }
+    }
+
+    #[test]
+    fn restore_cards_preserve_values() {
+        let lead = "Checkout busy. In use by Ana, 李. Rewind the conversation only? Files will stay unchanged.";
+        let mut row = card("rewind/2/t", "t", CardKind::Attention, lead);
+        let view = super::render(&row, "", "");
+        assert_eq!(super::localized_lead(&row).as_ref(), Some(&view.lead));
+        assert_eq!(
+            view.lead,
+            tr!(
+                "Checkout busy. In use by {runs}. Rewind the conversation only? Files will stay unchanged.",
+                runs = "Ana, 李"
+            )
+        );
+        assert_eq!(
+            view.action_label(&view.actions[0]),
+            tr!("Rewind conversation only")
+        );
+        assert_eq!(view.actions[0].label, "Rewind conversation only");
+        row.id = "other/t".into();
+        assert_eq!(super::localized_lead(&row), None);
+        let copy = card(
+            "recovered/t",
+            "t",
+            CardKind::Evidence,
+            "Checkpoint restored separately to /a b/{path}",
+        );
+        assert_eq!(
+            super::localized_lead(&copy),
+            Some(tr!(
+                "Checkpoint restored separately to {path}",
+                path = "/a b/{path}"
+            ))
+        );
     }
 
     #[test]

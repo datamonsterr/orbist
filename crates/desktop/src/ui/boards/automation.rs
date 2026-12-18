@@ -176,15 +176,19 @@ fn service_section(
     if !service.supported {
         return None;
     }
-    let detail = service.last_action.map_or_else(
-        || service.note.clone(),
-        |last| format!("{} · {last}", service.note),
-    );
+    let note = match service.authorized {
+        None => tr!("macOS has not confirmed permission yet"),
+        Some(false) => tr!("macOS denied permission to restart fseventsd"),
+        Some(true) => tr!("fseventsd background indexing can be restarted on macOS"),
+    };
+    let detail = service
+        .last_action
+        .map_or_else(|| note.to_owned(), |last| format!("{note} · {last}"));
     let mut rows = Vec::new();
     let mut entry = row(format!("{}: {detail}", tr!("macOS fseventsd")))
         .child(icon("shield", 16.0, theme::quiet()))
         .child(titled(tr!("macOS fseventsd"), detail));
-    if service.authorized && !state.confirming_fsevents {
+    if !state.confirming_fsevents {
         entry = entry.child(outline(
             tr!("Restart fseventsd"),
             tr!("Restart fseventsd"),
@@ -193,7 +197,7 @@ fn service_section(
         ));
     }
     rows.push(entry.into_any_element());
-    if service.authorized && state.confirming_fsevents {
+    if state.confirming_fsevents {
         rows.push(
             row(tr!("Restart fseventsd on this Mac?").to_owned())
                 .child(icon("alert", 16.0, theme::ember()))

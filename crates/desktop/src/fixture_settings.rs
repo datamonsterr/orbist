@@ -1906,12 +1906,13 @@ impl AutomationSource for FixtureSettings {
         }
         let mut service = self.background_service.borrow_mut();
         match service.as_mut() {
-            Some(report) if report.supported && report.authorized => {
+            Some(report) if report.supported => {
+                report.authorized = Some(true);
                 let outcome = "fseventsd restarted".to_owned();
                 report.last_action = Some(outcome.clone());
                 Ok(outcome)
             }
-            _ => Err("fseventsd restart is not authorized on this computer".to_owned()),
+            _ => Err("fseventsd restart is unsupported on this computer".to_owned()),
         }
     }
 }

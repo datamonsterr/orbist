@@ -642,7 +642,6 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         Intent::Preset(preset) => sources.set_preset(*preset),
         Intent::Discover => {
             state.settings_error = sources.discover_devices().err();
-            sources.set_enrollment(Some(Enrollment::default()));
         }
         Intent::DecideDesktop(request, allow) => sources.decide_desktop(request, *allow),
         Intent::InvitePhone => sources.invite_phone(),
@@ -755,7 +754,7 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         Intent::CancelTakeover => state.takeover = TakeoverPrompt::Hidden,
         Intent::ConfirmTakeover => {
             state.takeover = TakeoverPrompt::Hidden;
-            sources.take_over(true);
+            state.settings_error = sources.take_over(true).err();
         }
         Intent::PlannedTakeover(target) => {
             state.takeover = TakeoverPrompt::Hidden;

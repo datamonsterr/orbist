@@ -14,6 +14,7 @@ use crate::{
 
 const HEAVY_CONFIG_KEY: &str = "heavy/config";
 const HEAVY_STATUS_KEY: &str = "heavy/last";
+const SERVICE_AUTH_KEY: &str = "heavy/service_authorized";
 const SERVICE_LAST_KEY: &str = "heavy/service_last";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -227,7 +228,7 @@ pub enum ServiceAction {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ServiceReport {
     pub platform: Platform,
-    pub authorized: bool,
+    pub authorized: Option<bool>,
     pub actions: Vec<ServiceAction>,
     #[serde(default)]
     pub fseventsd_note: String,
@@ -246,10 +247,10 @@ pub enum ServiceActionError {
 }
 
 #[must_use]
-pub fn service_actions(platform: Platform, authorized: bool) -> &'static [ServiceAction] {
-    orbist_trace::skip!("Pure platform and authorization gate for service actions");
-    match (platform, authorized) {
-        (Platform::MacOs, true) => &[ServiceAction::RestartFsevents],
+pub fn service_actions(platform: Platform) -> &'static [ServiceAction] {
+    orbist_trace::skip!("Pure platform gate for service actions");
+    match platform {
+        Platform::MacOs => &[ServiceAction::RestartFsevents],
         _ => &[],
     }
 }
@@ -257,15 +258,22 @@ pub fn service_actions(platform: Platform, authorized: bool) -> &'static [Servic
 pub fn service_report(
     home: &Coordinator,
     platform: Platform,
-    authorized: bool,
 ) -> Result<ServiceReport, ReplicaError> {
     orbist_trace::skip!("Read-only background service capability report");
-    let actions = service_actions(platform, authorized).to_vec();
+    let actions = service_actions(platform).to_vec();
+    let authorized = if platform == Platform::MacOs {
+        journal::get(home, SERVICE_AUTH_KEY)?
+    } else {
+        None
+    };
     let fseventsd_note = match (platform, authorized) {
-        (Platform::MacOs, true) => {
+        (Platform::MacOs, Some(true)) => {
             "fseventsd background indexing can be restarted on macOS".to_owned()
         }
-        (Platform::MacOs, false) => "fseventsd restart requires authorization on macOS".to_owned(),
+        (Platform::MacOs, None) => "macOS has not confirmed permission yet".to_owned(),
+        (Platform::MacOs, Some(false)) => {
+            "fseventsd restart requires authorization on macOS".to_owned()
+        }
         _ => String::new(),
     };
     let last_action = journal::get(home, SERVICE_LAST_KEY)?;
@@ -312,15 +320,14 @@ pub fn execute_host_service_action(action: ServiceAction) -> Result<String, Stri
 pub fn run_service_action(
     home: &mut Coordinator,
     platform: Platform,
-    authorized: bool,
     action: ServiceAction,
     confirmed: bool,
     execute: impl FnOnce(ServiceAction) -> Result<String, String>,
 ) -> Result<String, ServiceActionError> {
-    if !service_actions(platform, authorized).contains(&action) {
+    if !service_actions(platform).contains(&action) {
         orbist_trace::event!(
             "heavy.service_refused",
-            "reason": "unsupported_or_unauthorized",
+            "reason": "unsupported",
         );
         return Err(Refusal::OutOfScope.into());
     }
@@ -329,12 +336,26 @@ pub fn run_service_action(
         return Err(Refusal::OutOfScope.into());
     }
     let outcome = execute(action);
-    let note = match &outcome {
-        Ok(message) => message.clone(),
-        Err(error) => format!("failed: {error}"),
+    let (note, authorized) = match &outcome {
+        Ok(message) => (message.clone(), Some(true)),
+        Err(error) => {
+            let detail = error.to_ascii_lowercase();
+            let denied = [
+                "permission denied",
+                "operation not permitted",
+                "not authorized",
+            ]
+            .iter()
+            .any(|reason| detail.contains(reason));
+            (format!("failed: {error}"), denied.then_some(false))
+        }
     };
     let change = journal::put(SERVICE_LAST_KEY.to_owned(), &note)?;
-    home.commit_with(None, &[change])?;
+    let permission = match authorized {
+        Some(value) => journal::put(SERVICE_AUTH_KEY.to_owned(), &value)?,
+        None => journal::delete(SERVICE_AUTH_KEY.to_owned()),
+    };
+    home.commit_with(None, &[change, permission])?;
     orbist_trace::event!("heavy.service_action", "ok": outcome.is_ok());
     outcome.map_err(ServiceActionError::Failed)
 }

@@ -170,10 +170,14 @@ async fn serve(
             }
         }
         let (reply, replied) = oneshot::channel();
+        let shutdown = request == LocalRequest::Shutdown;
         let call = (request, reply, Caller::owner());
         let Some(reply) = dispatch(&calls, call, replied).await else {
             return;
         };
+        if shutdown {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
         if write(&mut stream, &reply).await.is_err() {
             return;
         }

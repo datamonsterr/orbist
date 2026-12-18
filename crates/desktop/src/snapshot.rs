@@ -123,6 +123,7 @@ fn settings_tab(name: &str) -> Option<SettingsTab> {
 }
 
 fn as_drawn(tab: SettingsTab) -> Option<Intent> {
+    orbist_trace::skip!("Selects the open menu for a snapshot");
     Some(match tab {
         SettingsTab::Intelligence => Intent::Menu("menu Codex · Work".to_owned()),
         SettingsTab::Integrations => Intent::ShowActions("GitHub".to_owned()),

@@ -181,7 +181,7 @@ _version: 1
 "Hide": "Ocultar"
 "History": "Historial"
 "How long to keep working files": "Cuánto conservar los archivos de trabajo"
-"How much the crew may run at once, and when it stops.": "Cuánto puede ejecutar la tripulación a la vez y cuándo se detiene."
+"When work pauses, stops or asks you first.": "Cuándo el trabajo se pausa, se detiene o te pregunta primero."
 "InFlight": "En curso"
 "Inbox": "Bandeja de entrada"
 "Incompatible service: this Orbist uses protocol v{local} (views v{floor}–v{local}). Update the older side.": "Servicio incompatible: este Orbist usa el protocolo v{local} (vistas v{floor}–v{local}). Actualiza el lado más antiguo."

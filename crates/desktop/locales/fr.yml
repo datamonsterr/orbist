@@ -172,7 +172,7 @@ _version: 1
 "Disable": "Désactiver"
 "End cooldown": "Mettre fin à l’attente"
 "Grok": "Grok"
-"How much the crew may run at once, and when it stops.": "Combien l’équipage peut lancer à la fois, et quand il s’arrête."
+"When work pauses, stops or asks you first.": "Quand le travail se met en pause, s’arrête ou vous demande d’abord."
 "It must be paired again to reconnect.": "Il doit être de nouveau associé pour se reconnecter."
 "Kimi Code": "Kimi Code"
 "Lets this phone approve and revoke other devices.": "Permet à ce téléphone d'approuver et de révoquer d'autres appareils."

@@ -163,7 +163,7 @@ _version: 1
 "Copy one secret into the keyring. The source stays unchanged.": "将一项机密复制到钥匙串。来源保持不变。"
 "End cooldown": "结束冷却"
 "Grok": "Grok"
-"How much the crew may run at once, and when it stops.": "船员可同时运行多少，以及何时停止。"
+"When work pauses, stops or asks you first.": "工作何时暂停、停止或先询问你。"
 "Kimi Code": "Kimi Code"
 "Maximum simultaneous runs or off": "最大并发运行数或关闭"
 "Maximum simultaneous runs": "最大并发运行数"

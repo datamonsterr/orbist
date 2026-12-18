@@ -172,7 +172,7 @@ _version: 1
 "Disable": "Отключить"
 "End cooldown": "Завершить паузу"
 "Grok": "Grok"
-"How much the crew may run at once, and when it stops.": "Сколько экипаж может запускать одновременно и когда он останавливается."
+"When work pauses, stops or asks you first.": "Когда работа приостанавливается, останавливается или сначала спрашивает вас."
 "It must be paired again to reconnect.": "Чтобы подключиться снова, его нужно сопряжить заново."
 "Kimi Code": "Kimi Code"
 "Lets this phone approve and revoke other devices.": "Позволяет этому телефону одобрять и отзывать другие устройства."

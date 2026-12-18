@@ -193,6 +193,11 @@ pub fn escaping(
             && (bounds.right() > card.right() + slack || bounds.left() < card.left() - slack)
         {
             problems.push(format!("{label:?} leaves {name}"));
+        } else if let Some((name, card)) = nearest
+            && label.starts_with("text:")
+            && bounds.left() < card.left() + gpui::px(6.0)
+        {
+            problems.push(format!("{label:?} touches the edge of {name}"));
         }
     }
     problems

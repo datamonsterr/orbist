@@ -161,6 +161,23 @@ fn edits() -> [(Field, &'static str, &'static str); 11] {
     ]
 }
 
+fn edit_glyph(field: Field) -> &'static str {
+    orbist_trace::skip!("Maps an account control to its icon name");
+    match field {
+        Field::UseOn => "folder",
+        Field::FirstMate => "user",
+        Field::Crewmate => "crew",
+        Field::Share => "group",
+        Field::Model => "cpu",
+        Field::Price => "coin",
+        Field::Budget => "scale",
+        Field::Reserve => "chat",
+        Field::Cap => "layers",
+        Field::Cooldown => "clock",
+        _ => "pencil",
+    }
+}
+
 fn row_menu(account: &Account, cx: &mut Context<Shell>) -> AnyElement {
     orbist_trace::skip!("Render account actions without recording labels");
     let id = account.id();
@@ -182,7 +199,13 @@ fn row_menu(account: &Account, cx: &mut Context<Shell>) -> AnyElement {
         ),
     ]
     .into_iter()
-    .chain(edits().map(|(field, name, _)| ("pencil", name, Intent::EditAccount(id.clone(), field))))
+    .chain(edits().map(|(field, name, _)| {
+        (
+            edit_glyph(field),
+            name,
+            Intent::EditAccount(id.clone(), field),
+        )
+    }))
     .chain([(
         "integrations",
         tr!("Disconnect"),
@@ -192,6 +215,9 @@ fn row_menu(account: &Account, cx: &mut Context<Shell>) -> AnyElement {
         .flex()
         .flex_wrap()
         .gap(px(4.))
+        .pl(px(52.0))
+        .pr(px(6.0))
+        .pb(px(10.0))
         .children(entries.map(|(glyph, name, intent)| {
             item(format!("{id}: {name}"), glyph, name, intent, cx)
                 .when(name == tr!("Disconnect"), |line| {
@@ -336,12 +362,17 @@ fn account_row(account: &Account, state: &PageState, cx: &mut Context<Shell>) ->
         )
         .child(
             label(details.clone())
-                .text_size(size_of(12.0))
-                .text_color(theme::quiet())
-                .child(details),
+                .pl(px(62.0))
+                .pr(px(16.0))
+                .pb(px(12.0))
+                .child(quiet(details)),
         )
         .children(open.then(|| row_menu(account, cx)))
-        .children(account.first_mate.then(|| quiet(tr!("First mate"))))
+        .children(
+            account
+                .first_mate
+                .then(|| quiet(tr!("First mate")).pl(px(62.0)).pb(px(12.0))),
+        )
         .into_any_element()
 }
 
@@ -1631,7 +1662,7 @@ pub fn view(
         ),
         SettingsTab::Limits => Head::new(
             tr!("Limits"),
-            tr!("How much the crew may run at once, and when it stops."),
+            tr!("When work pauses, stops or asks you first."),
         ),
         _ => Head::new(
             tr!("Models"),

@@ -298,6 +298,7 @@ fn draw_wires(
 }
 
 fn topology(devices: &[Device]) -> AnyElement {
+    orbist_trace::skip!("Draws the device map from current state");
     let others: Vec<(Device, (f32, f32))> = devices
         .iter()
         .skip(1)

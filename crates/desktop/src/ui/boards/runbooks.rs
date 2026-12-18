@@ -104,6 +104,7 @@ fn tile(runbook: &Runbook, cx: &mut Context<Shell>) -> AnyElement {
 }
 
 fn grid(tiles: Vec<AnyElement>) -> AnyElement {
+    orbist_trace::skip!("Lays out the runbook tiles");
     div()
         .flex()
         .flex_wrap()

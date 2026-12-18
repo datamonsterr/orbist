@@ -181,7 +181,7 @@ _version: 1
 "End cooldown": "End cooldown"
 "Grok": "Grok"
 "How long to keep working files": "How long to keep working files"
-"How much the crew may run at once, and when it stops.": "How much the crew may run at once, and when it stops."
+"When work pauses, stops or asks you first.": "When work pauses, stops or asks you first."
 "It must be paired again to reconnect.": "It must be paired again to reconnect."
 "Keep a closed task's working files": "Keep a closed task's working files"
 "Kimi Code": "Kimi Code"

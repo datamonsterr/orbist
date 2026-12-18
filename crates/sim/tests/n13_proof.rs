@@ -30,6 +30,19 @@ async fn proof_and_legacy_artifacts_coexist() -> anyhow::Result<()> {
     fs::write(root.join("video"), &video)?;
     fs::write(root.join("legacy"), b"legacy")?;
     let home = sim.coordinator();
+    for dot in [".", ".."] {
+        let invalid = TaskId(dot.into());
+        for (task, artifact) in [(&task, Artifact::Proof(dot)), (&invalid, proof)] {
+            assert!(matches!(
+                artifacts::metadata(home, task, artifact),
+                Err(ArtifactError::Escaped)
+            ));
+        }
+        assert!(matches!(
+            artifacts::expire_proofs(home, &invalid, Timestamp(0), 2),
+            Err(ArtifactError::Escaped)
+        ));
+    }
     let legacy_digest = orbist_fleet::hex(&Sha256::digest(b"legacy"));
     let legacy = Record {
         scope: Scope::Engine,
@@ -107,7 +120,7 @@ async fn proof_expires_unless_pinned() -> anyhow::Result<()> {
     fs::write(root.join("cast"), b"session")?;
     let home = sim.coordinator();
     work::share_artifact(home, &task, root, "cast")?;
-    let keep = Artifact::Proof("keep");
+    let keep = Artifact::Proof("v1..2");
     let expire = Artifact::Proof("expire");
     for (artifact, pinned) in [(keep, true), (expire, false)] {
         artifacts::share(

@@ -117,6 +117,7 @@ fn restore(link: &Link) -> Result<Coordinator, ReplicaError> {
 #[derive(Default)]
 pub(crate) struct LiveFleetUi {
     pub(crate) discovery_open: bool,
+    pub(crate) dismissed_offer: Option<String>,
     pub(crate) chosen_profile: Option<orbist_protocol::cloud::Profile>,
     pub(crate) discovered: Vec<orbist_protocol::fleet::DiscoveredDevice>,
     pub(crate) pairing: Option<orbist_protocol::fleet::PairingView>,

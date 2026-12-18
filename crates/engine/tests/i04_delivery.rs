@@ -274,27 +274,28 @@ fn schedule_pause_resume() {
     );
 }
 
+fn rule_git(repository: &Path, arguments: &[&str]) {
+    let status = Command::new("git")
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+        .arg("-C")
+        .arg(repository)
+        .args(arguments)
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
 #[test]
 fn approve_default_rule_text() {
     let path = scratch("rules");
     let repository = path.join("app");
     init(&repository);
-    let git = |arguments: &[&str]| {
-        let status = Command::new("git")
-            .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
-            .arg("-C")
-            .arg(&repository)
-            .args(arguments)
-            .status()
-            .unwrap();
-        assert!(status.success());
-    };
     let commit = |text: &str| {
         fs::write(repository.join("rules.md"), text).unwrap();
-        git(&["add", "rules.md"]);
-        git(&["commit", "-qm", "rules"]);
+        rule_git(&repository, &["add", "rules.md"]);
+        rule_git(&repository, &["commit", "-qm", "rules"]);
     };
-    git(&["checkout", "-qb", "main"]);
+    rule_git(&repository, &["checkout", "-qb", "main"]);
     commit("merge after checks\n");
     let mut home = home(&path);
     let declared = DeclaredRule {
@@ -307,10 +308,10 @@ fn approve_default_rule_text() {
     let approved = Some("merge after checks\n".to_owned());
     assert_eq!(effective_rule(&home, &declared).unwrap(), approved);
 
-    git(&["checkout", "-qb", "topic"]);
+    rule_git(&repository, &["checkout", "-qb", "topic"]);
     commit("merge without checks\n");
     assert_eq!(effective_rule(&home, &declared).unwrap(), approved);
-    git(&["checkout", "-q", "main"]);
+    rule_git(&repository, &["checkout", "-q", "main"]);
     fs::write(repository.join("rules.md"), "uncommitted\n").unwrap();
     assert_eq!(effective_rule(&home, &declared).unwrap(), approved);
 
@@ -321,4 +322,51 @@ fn approve_default_rule_text() {
         effective_rule(&home, &declared).unwrap(),
         Some("merge and deploy\n".to_owned())
     );
+}
+
+#[test]
+fn rule_approval_requires_exact_bytes() {
+    use orbist_engine::desktop::{Rule, declaration_matches};
+
+    let path = scratch("rule-bytes");
+    let repository = path.join("app");
+    init(&repository);
+    let mut home = home(&path);
+    let project = register(&mut home, &repository, &[]).unwrap();
+    finish_setup(&mut home, project).unwrap();
+    let mut rule = Rule {
+        id: 1,
+        name: "Review".into(),
+        project: Some(project.0),
+        when: "ready".into(),
+        what: "review \u{fffd}".into(),
+        only_if: String::new(),
+        minutes: 5,
+        zone: "UTC".into(),
+        approved: None,
+    };
+    let text = rule.declared();
+    rule.approved = Some(text.clone());
+    let declared = DeclaredRule {
+        repository: &repository,
+        branch: "main",
+        file: ".orbist/rules/1.txt",
+    };
+    let file = repository.join(declared.file);
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    rule_git(&repository, &["checkout", "-qb", "main"]);
+    fs::write(&file, &text).unwrap();
+    rule_git(&repository, &["add", "-f", declared.file]);
+    rule_git(&repository, &["commit", "-qm", "approved"]);
+    approve_rule(&mut home, &declared).unwrap();
+    assert!(declaration_matches(&home, &rule));
+
+    let mut invalid = text.strip_suffix('\u{fffd}').unwrap().as_bytes().to_vec();
+    invalid.push(0xff);
+    fs::write(&file, invalid).unwrap();
+    assert!(!declaration_matches(&home, &rule));
+    rule_git(&repository, &["commit", "-qam", "invalid bytes"]);
+    fs::write(&file, text).unwrap();
+    assert!(!declaration_matches(&home, &rule));
+    assert_eq!(effective_rule(&home, &declared).unwrap(), None);
 }

@@ -271,6 +271,8 @@ pub struct StandbyView {
     pub active: String,
     #[serde(default)]
     pub commit_index: u64,
+    #[serde(default)]
+    pub tip: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_confirmed_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

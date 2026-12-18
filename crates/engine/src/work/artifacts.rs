@@ -82,6 +82,11 @@ pub enum Artifact<'a> {
     Proof(&'a str),
 }
 
+fn invalid_segment(id: &str) -> bool {
+    orbist_trace::skip!("Pure artifact key segment validation");
+    matches!(id, "." | "..") || id.contains('/')
+}
+
 impl Artifact<'_> {
     fn key(self, task: &TaskId) -> Result<String, ArtifactError> {
         orbist_trace::skip!("Internal journal key validation only");
@@ -90,7 +95,7 @@ impl Artifact<'_> {
             Self::File(id) => ("file", id),
             Self::Proof(id) => ("proof", id),
         };
-        if task.0.contains('/') || id.is_empty() || id.contains('/') {
+        if invalid_segment(&task.0) || id.is_empty() || invalid_segment(id) {
             return Err(ArtifactError::Escaped);
         }
         Ok(format!("artifact/{}/{kind}/{id}", task.0))
@@ -418,7 +423,7 @@ pub fn expire_proofs(
 ) -> Result<(), ArtifactError> {
     let expiry = Timestamp(closed_at.0.saturating_add(u64::from(days) * 86_400_000));
     let mut changes = Vec::new();
-    if task.0.contains('/') {
+    if invalid_segment(&task.0) {
         return Err(ArtifactError::Escaped);
     }
     let prefix = format!("artifact/{}/proof/", task.0);

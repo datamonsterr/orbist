@@ -139,7 +139,10 @@ pub fn flush(
         if !enrolled {
             orbist_trace::event!("phone.diagnostic_refused", "reason": "revoked");
             outcome.refused += 1;
-            outcome.held += 1;
+            deletes.push(Change::Delete {
+                scope: Scope::Engine,
+                key,
+            });
             continue;
         }
         let fields = Map::from_iter([

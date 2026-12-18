@@ -850,16 +850,25 @@ fn control_status(
     }
 }
 
-fn format_checkpoint(commit_index: u64, last_confirmed_ms: Option<u64>) -> String {
+fn format_checkpoint(commit_index: u64, tip: u64, last_confirmed_ms: Option<u64>) -> String {
     orbist_trace::skip!("Pure formatting of standby checkpoint timestamp and index");
+    let event = if tip > commit_index {
+        tr!(
+            "event {confirmed} of {tip}",
+            confirmed = commit_index,
+            tip = tip
+        )
+    } else {
+        format!("event {commit_index}")
+    };
     match last_confirmed_ms.filter(|ms| *ms > 0) {
         Some(ms) => {
             let secs = (ms / 1000) % 86_400;
             let hours = secs / 3600;
             let minutes = (secs % 3600) / 60;
-            format!("{hours:02}:{minutes:02}, event {commit_index}")
+            format!("{hours:02}:{minutes:02}, {event}")
         }
-        None => format!("event {commit_index}"),
+        None => event,
     }
 }
 
@@ -939,7 +948,7 @@ fn live_standby(computer: &str, fleet: &orbist_protocol::fleet::View) -> Standby
     orbist_trace::skip!("Pure projection of fleet standby view for the Devices board");
     let Some(view) = &fleet.standby else {
         let checkpoint = match fleet.last_confirmed_ms.filter(|ms| *ms > 0) {
-            Some(ms) => format_checkpoint(0, Some(ms)),
+            Some(ms) => format_checkpoint(0, 0, Some(ms)),
             None => "Standalone".to_owned(),
         };
         return Standby {
@@ -961,6 +970,7 @@ fn live_standby(computer: &str, fleet: &orbist_protocol::fleet::View) -> Standby
     };
     let checkpoint = format_checkpoint(
         view.commit_index,
+        view.tip,
         view.last_confirmed_ms.or(fleet.last_confirmed_ms),
     );
     let gap =
@@ -1186,6 +1196,20 @@ fn workload(preset: Preset) -> Workload {
         Preset::Balanced => Workload::Balanced,
         Preset::Background => Workload::Background,
         Preset::Paused => Workload::Paused,
+    }
+}
+
+impl super::LiveFleetUi {
+    fn current_pairing<'a>(
+        &'a self,
+        fleet: &'a orbist_protocol::fleet::View,
+    ) -> Option<&'a PairingView> {
+        orbist_trace::skip!("Selects the current offer across discovery and fleet refreshes");
+        fleet
+            .pairing
+            .as_ref()
+            .filter(|pair| Some(&pair.offer_id) != self.dismissed_offer.as_ref())
+            .or(self.pairing.as_ref())
     }
 }
 
@@ -1587,7 +1611,7 @@ impl DeviceSource for Home {
         let moving = fleet.home_move.as_ref().map(move_percent);
         let standby_info = live_standby(&self.computer, &fleet);
         let fleet_ui = self.fleet_ui.borrow();
-        let pairing = fleet.pairing.clone().or_else(|| fleet_ui.pairing.clone());
+        let pairing = fleet_ui.current_pairing(&fleet).cloned();
         let discovered = if fleet.discovered.is_empty() {
             fleet_ui.discovered.clone()
         } else {
@@ -1703,12 +1727,11 @@ impl DeviceSource for Home {
         );
     }
 
-    fn take_over(&self, confirmed: bool) {
+    fn take_over(&self, confirmed: bool) -> Result<(), String> {
         orbist_trace::skip!("Forwards manual takeover to the local service, which records it");
-        report(
-            self.send(&LocalRequest::ManualTakeover { confirmed }),
-            "take over as home",
-        );
+        self.link
+            .request(LocalRequest::ManualTakeover { confirmed })
+            .map(drop)
     }
 
     fn planned_takeover(&self, target: &str) {
@@ -1729,19 +1752,15 @@ impl DeviceSource for Home {
                 let mut ui = self.fleet_ui.borrow_mut();
                 ui.discovered.clone_from(&devices);
                 ui.discovery_open = true;
-                if matches!(
-                    ui.pairing.as_ref().map(|pair| pair.status),
-                    Some(PairingStatus::Revoked | PairingStatus::Expired)
-                ) {
+                let fleet = self.fleet();
+                let current = ui.current_pairing(&fleet);
+                if current.is_none_or(|pair| pair.status != PairingStatus::Waiting) {
+                    if let Some(pair) = current {
+                        ui.dismissed_offer = Some(pair.offer_id.clone());
+                    }
                     ui.pairing = None;
-                }
-                if ui.enrollment.is_none()
-                    || matches!(
-                        ui.enrollment.map(|item| item.state),
-                        Some(crate::flows::Pairing::Revoked)
-                    )
-                {
-                    ui.enrollment = Some(Enrollment::default());
+                    drop(ui);
+                    self.set_enrollment(Some(Enrollment::default()));
                 }
                 Ok(devices)
             }
@@ -3802,7 +3821,7 @@ impl AutomationSource for Home {
         if platform != work::Platform::MacOs {
             return None;
         }
-        let service = match work::service_report(&self.coordinator(), platform, true) {
+        let service = match work::service_report(&self.coordinator(), platform) {
             Ok(service) => service,
             Err(error) => {
                 eprintln!("Cannot read background service report: {error}");
@@ -3810,18 +3829,19 @@ impl AutomationSource for Home {
             }
         };
         Some(BackgroundService {
-            supported: true,
+            supported: service
+                .actions
+                .contains(&work::ServiceAction::RestartFsevents),
             authorized: service.authorized,
-            note: service.fseventsd_note,
             last_action: service.last_action,
         })
     }
 
     fn restart_fsevents(&self, confirmed: bool) -> Result<String, String> {
         orbist_trace::skip!("Delegates confirmed fseventsd restart to Home::run_service_action");
-        let outcome = self.run_service_action("restart_fsevents", confirmed)?;
-        self.reload();
-        Ok(outcome)
+        let outcome = self.run_service_action("restart_fsevents", confirmed);
+        self.settle();
+        outcome
     }
 }
 
@@ -3934,6 +3954,25 @@ mod tests {
     use super::tailscale_state;
     use crate::live::link::{TailscaleProbe, probe_from_status};
     use crate::sources::TailscaleState;
+
+    #[test]
+    fn checkpoint_distinguishes_confirmed_events_from_the_tip() -> serde_json::Result<()> {
+        let mut fleet = orbist_protocol::fleet::View::default();
+        for (json, expected) in [
+            (
+                r#"{"commit_index":1,"last_confirmed_ms":54720000}"#,
+                "15:12, event 1",
+            ),
+            (
+                r#"{"commit_index":1,"last_confirmed_ms":54720000,"tip":5}"#,
+                "15:12, event 1 of 5",
+            ),
+        ] {
+            fleet.standby = Some(serde_json::from_str(json)?);
+            assert_eq!(super::live_standby("home", &fleet).checkpoint, expected);
+        }
+        Ok(())
+    }
 
     #[test]
     fn derives_tailscale_state_from_probe_and_fallback() {

@@ -60,18 +60,20 @@ const PLAIN_TABS: [(&str, SettingsTab); 13] = [
     ("Observe", SettingsTab::Observe),
 ];
 
-#[cfg(debug_assertions)]
+#[cfg(any(debug_assertions, feature = "alpha"))]
 fn developer_group(
     shell: &Shell,
 ) -> Option<(&'static str, &'static [(&'static str, &'static str)])> {
+    orbist_trace::skip!("Pure settings tab visibility check for developer builds");
     crate::pages::observe_shown(shell.sources()).then(|| {
         let tabs: &'static [(&str, &str)] = &[("Observe", "flask")];
         ("Developer", tabs)
     })
 }
 
-#[cfg(not(debug_assertions))]
+#[cfg(not(any(debug_assertions, feature = "alpha")))]
 fn developer_group(_: &Shell) -> Option<(&'static str, &'static [(&'static str, &'static str)])> {
+    orbist_trace::skip!("Developer group is excluded from normal release builds");
     None
 }
 

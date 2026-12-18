@@ -1,4 +1,5 @@
 mod channels;
+pub(crate) mod diagnostics;
 #[cfg(test)]
 mod fixtures;
 mod listen;
@@ -497,7 +498,10 @@ fn write_of(
         PhoneRequest::Steer { key, task, message } => (key, LocalRequest::Steer { task, message }),
         PhoneRequest::Stop { key, task } => (key, LocalRequest::Stop { task }),
         PhoneRequest::Continue { key, task } => (key, LocalRequest::Retry { task }),
-        PhoneRequest::View { .. } | PhoneRequest::Push { .. } | PhoneRequest::Leave => {
+        PhoneRequest::View { .. }
+        | PhoneRequest::Push { .. }
+        | PhoneRequest::Diagnostic { .. }
+        | PhoneRequest::Leave => {
             return Err(request_refused("not a change a phone makes"));
         }
     })
@@ -541,6 +545,14 @@ pub(crate) fn serve(
                 |error| request_refused(&error),
                 |()| PhoneReply::PushKept { kept },
             )
+        }
+        PhoneRequest::Diagnostic { event } => {
+            if let Err(reason) = diagnostics::validate(&event) {
+                orbist_trace::event!("phone.diagnostic_refused", "reason": reason);
+                return request_refused(reason);
+            }
+            diagnostics::accept(home, &known, event)
+                .map_or_else(|error| request_refused(&error), |_| PhoneReply::Done)
         }
         PhoneRequest::Leave => {
             let removed = remove(home, pin);

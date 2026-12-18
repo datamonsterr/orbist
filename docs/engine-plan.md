@@ -27,7 +27,7 @@ Use fleet test doubles for data-copy and fencing failures until N05/N06 land. Do
 | B04 | B03 A02 | Commit one-time spend and intent, reconcile interrupted outcomes | engine, fleet, sim | I06-E04, I06-E08 |
 | A05 | A03 | Restore separate conversations, drafts and replacement generations | engine, sim | N01-E04 |
 | B05 | B04 | Validate peer and live grant at invocation and secret redemption | fleet, engine, sim | I06-E07, I06-E09, I06-E10 |
-| A06 | A04 | Order reports, handoffs and scripted step checkpoints | engine, domain | I01-E09, I01-E10 |
+| A06 | A04 | Order reports and review handoffs | engine, domain | I01-E09 |
 | B06 | B05 | Distribute versioned settings with explicit offline conflicts and receipts | engine, fleet, sim | N03-E03, N03-E04, N03-E06 |
 | A07 | A05 B05 | Authorize Global briefs and target dispatch through negotiated messages | engine, protocol, sim | N01-E05, N01-E06, N01-E21 |
 | B07 | B06 | Scope credentials and environment by profile, task and pin | engine, sim | N03-E12, N03-E13, N03-E14 |

@@ -108,6 +108,7 @@ fn run_window(home: Rc<Home>) {
         let displayed = TrayAction::automation(home.all_paused());
         let automation =
             MenuItem::with_id(TrayAction::PauseAll.id(), displayed.label(), true, None);
+        let next_action = chosen(home.clone(), automation.clone(), displayed);
         let opened = cx.open_window(options, |window, cx| {
             let shell = cx.new(|cx| {
                 Shell::new(
@@ -119,11 +120,7 @@ fn run_window(home: Rc<Home>) {
             });
             shell.update(cx, |shell, cx| {
                 shell.sync_focus(window, cx);
-                shell.watch_tray(
-                    chosen(home.clone(), automation.clone(), displayed),
-                    window,
-                    cx,
-                );
+                shell.watch_tray(next_action, window, cx);
                 shell.watch_runs(window, cx);
                 shell.watch_updates(home, cx);
                 let (post, clicked) = announce::notifier();

@@ -1569,3 +1569,86 @@ fn verify_home_import(served: &Served, folder: &std::path::Path) {
     );
     assert!(import_dest.exists());
 }
+
+#[gpui::test]
+fn live_n11_import_from_projects(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().unwrap();
+    let served = Served::new(folder.path(), Programs::none());
+    let source = folder.path().join("legacy");
+    let destination = folder.path().join("new-home");
+    let skills = source.join(".codex/skills");
+    std::fs::create_dir_all(&skills).unwrap();
+    std::fs::write(source.join(".codex/config.toml"), "model = 'gpt-5'").unwrap();
+    std::fs::write(skills.join("secret.env"), "excluded").unwrap();
+    for i in 0..8 {
+        std::fs::write(skills.join(format!("{i}.md")), "skill").unwrap();
+    }
+
+    let (shell, cx) = window(cx, &served);
+    press(cx, "enter");
+    show_settings(&shell, cx, SettingsTab::Projects);
+    cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(2800.0)));
+    let input = "Source folder on this computer";
+    let ack = "I understand the privacy risks";
+    let file = ".codex/skills/0.md";
+    click(cx, input);
+    common::type_into(cx, source.to_str().unwrap());
+    click(cx, "Preview");
+    assert_seen(
+        cx,
+        &["expected a Git agent-home checkout", "Import disabled"],
+    );
+    click(cx, "Import agent-home: Mixed local installation");
+    click(cx, "Preview");
+    assert_seen(
+        cx,
+        &[
+            file,
+            "codex",
+            "Tools (0)",
+            "Items omitted: 1",
+            "2 more",
+            "Local settings and skills may contain private data or instructions. Review the selection before importing. Credentials, runtime state and links are excluded. Review files again before publishing.",
+            "Import disabled",
+        ],
+    );
+    assert!(!seen(cx, ".codex/skills/6.md"));
+    assert!(!seen(cx, "Import"));
+    click(cx, ack);
+    assert!(seen(cx, "Import"));
+    click(cx, "Import agent-home: Git checkout");
+    assert!(!seen(cx, file));
+    assert!(seen(cx, "Import disabled"));
+    click(cx, "Import agent-home: Mixed local installation");
+    click(cx, "Preview");
+    assert!(seen(cx, "Import disabled"));
+    click(cx, ack);
+    click(cx, "Cancel");
+    assert!(!seen(cx, file));
+    click(cx, "Preview");
+    assert!(seen(cx, "Import disabled"));
+    click(cx, ack);
+    click(cx, "New destination folder");
+    common::type_into(cx, destination.to_str().unwrap());
+    assert!(!destination.exists());
+    click(cx, "Import");
+    assert!(seen(cx, &format!("Imported to {}", destination.display())));
+    assert_eq!(
+        std::fs::read_to_string(destination.join(file)).unwrap(),
+        "skill"
+    );
+    assert!(!destination.join(".codex/skills/secret.env").exists());
+
+    click(cx, "Preview");
+    click(cx, ack);
+    click(cx, "Import");
+    assert!(seen(
+        cx,
+        "choose a new destination outside imported directories"
+    ));
+    click(cx, input);
+    common::type_into(cx, "x");
+    assert!(!seen(cx, file));
+    assert!(!seen(cx, ack));
+    assert!(seen(cx, "Import disabled"));
+}

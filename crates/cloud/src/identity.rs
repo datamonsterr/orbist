@@ -30,6 +30,10 @@ pub trait OidcClient {
     fn audience(&self, _: Issuer) -> Option<String> {
         None
     }
+    fn available(&self, _: Issuer) -> bool {
+        orbist_trace::skip!("Clients without provider configuration support both issuers");
+        true
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]

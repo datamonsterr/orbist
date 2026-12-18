@@ -173,9 +173,28 @@ For a two-computer fleet with an independent Orbist Managed witness, use `--witn
 
 The [managed endpoint](../crates/cloud/src/remote.rs) accepts `POST /v1/workspaces/{workspace}/witness/vote` with a base64 signed `ballot` and returns a base64 signed `vote`. Authenticate the session, check workspace scope and use its provisioned key with [WitnessBook](../crates/cloud/src/witness.rs). Generation zero reads the promise without voting. The durable vote contains only voter identities, generation and watermark. Provider deployment and Cloudflare and Docker adapters remain separate.
 
-For optional sign-in, register a [GitHub OAuth app](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps#loopback-redirect-urls) with callback `http://127.0.0.1/callback` or a [Google Desktop app](https://developers.google.com/identity/protocols/oauth2/native-app). Set `ORBIST_GITHUB_CLIENT_ID` or `ORBIST_GOOGLE_CLIENT_ID` in the local coordinator environment. Pipe the matching client secret from a secret manager into `orbist --headless oidc-secret github` or `orbist --headless oidc-secret google`. Use `--state PATH` for a non-default coordinator. The command stores the secret in the [device vault](adr/0013-credential-custody.md). Use `--remove` to delete it. Restart the coordinator after changing client IDs.
+#### Sign-in setup
+
+For optional sign-in, Orbist releases include registered GitHub and Google OAuth apps. Both are native clients using PKCE and a loopback redirect. Anyone can extract the embedded client secrets from a binary. **These secrets are not confidential.**
+
+To supply your own app, register a [GitHub OAuth app](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps#loopback-redirect-urls) with callback `http://127.0.0.1/callback` or a [Google Desktop app](https://developers.google.com/identity/protocols/oauth2/native-app). Choose how to configure the coordinator.
+
+- **Source build** — Set both `ORBIST_GITHUB_CLIENT_ID` and `ORBIST_GITHUB_CLIENT_SECRET`, or both `ORBIST_GOOGLE_CLIENT_ID` and `ORBIST_GOOGLE_CLIENT_SECRET`, in the build environment. An incomplete or blank pair disables that app. Unset the build variables before launching Orbist to use the embedded pair.
+- **Runtime override** — Set `ORBIST_GITHUB_CLIENT_ID` or `ORBIST_GOOGLE_CLIENT_ID` in the coordinator environment and restart it. Pipe the matching secret from a secret manager into `orbist --headless oidc-secret github` or `orbist --headless oidc-secret google`. Use `--state PATH` for a non-default coordinator and `--remove` to delete the secret. A runtime ID uses only the [device vault](adr/0013-credential-custody.md) secret, even when the ID matches the built-in app. You can update the secret while the coordinator runs.
 
 The local coordinator opens the system browser and receives the authorization code at an ephemeral loopback port. The Google ID token comes directly from Google's fixed HTTPS token endpoint with redirects disabled, using [OIDC code-flow TLS validation](https://openid.net/specs/openid-connect-core-1_0.html#IDTokenValidation). Sign out clears the local identity and locked list. The default coordinator has no discovery directory and returns an empty list. [Live desktop tests](../crates/desktop/tests/live_cloud.rs) supply fake provider and directory endpoints to an embedded home. The four visual states are `sign-in`, `settings-personal-cloud`, `settings-device-health` and `card-machine-setup`.
+
+#### Provider setup
+
+On the coordinator, create `personal-cloud/<name>/` under the state directory selected by `--state PATH`. By default Orbist uses `$XDG_STATE_HOME/orbist/coordinator` if set, then `$HOME/.local/state/orbist/coordinator` (usual on Linux and macOS), then `%LOCALAPPDATA%\orbist\coordinator` on Windows. Restrict access to the owner. On Unix use mode `0700` for directories and `0600` for files.
+
+Create a separate plain text file for each value. Every provider needs `instance` (stable positive decimal ID), `token` (independent service bearer or approved Managed session) and `store-key` (32 random bytes encoded as 64 hex digits). Keep the key off the server and preserve it and the instance ID across upgrades.
+
+- **Managed** — In `personal-cloud/managed/`, add `endpoint` with the HTTPS origin. Obtain the session from the operator for the approved account and device.
+- **Cloudflare** — In `personal-cloud/cloudflare/`, add `account` (account ID), `api-token` (Workers Scripts Edit and D1 Edit) and `scopes` (JSON array `["Worker","D1"]`). SQLite Durable Objects also require `"SqliteObject"` in `scopes` and an empty `sqlite-object` file.
+- **Docker** — In `personal-cloud/docker/`, add `endpoint` (absolute Docker Engine Unix socket path) and `port` (free loopback port). Build the image with `docker build -t orbist-store:1 crates/cloud/docker`.
+
+Restart Orbist on the coordinator after adding or changing files. Check **Settings → Devices → Personal cloud** for remaining missing files or a connection error. See the [provisioning contract](adr/0010-personal-cloud.md#production-provisioning-and-sealed-store-contract-137) for permissions, optional storage and upgrades.
 
 ## Agent launches in tests
 

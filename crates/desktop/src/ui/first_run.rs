@@ -10,10 +10,11 @@ use super::common::{button, control, dot, heading, icon, keycap, mono, size_of};
 use super::draw::{orbit, tesseract};
 use super::stage::glow;
 use super::{Shell, chrome};
+use crate::cloud::sign_in_enabled;
 use crate::keys::{Command, keycap_for, labelled, primary_keystroke};
 use crate::model::Provider;
 use crate::theme;
-use orbist_protocol::cloud::SignInChoice;
+use orbist_protocol::cloud::{CloudView, SignInChoice};
 
 const CHOICES: [(&str, &str, &str); 3] = [
     (
@@ -436,14 +437,26 @@ fn bare_bar() -> TitleBar {
 }
 
 fn choice_button(
+    view: Option<&CloudView>,
     name: &'static str,
     choice: SignInChoice,
     key: &str,
     cx: &mut Context<Shell>,
 ) -> AnyElement {
+    orbist_trace::skip!("Sign-in choices are traced when activated");
     let quiet = choice == SignInChoice::Skip;
-    button(name, name)
-        .w(px(320.0))
+    let enabled = view.is_none_or(|view| sign_in_enabled(view, &choice));
+    let item = if enabled {
+        button(name, name)
+            .child(name)
+            .child(keycap(keycap_for(key)))
+            .on_click(cx.listener(move |shell, _, window, cx| {
+                shell.account_choice(choice.clone(), window, cx);
+            }))
+    } else {
+        super::common::disabled_sign_in(name)
+    };
+    item.w(px(320.0))
         .h(px(42.0))
         .m(px(5.0))
         .justify_between()
@@ -457,11 +470,6 @@ fn choice_button(
                 .border_1()
                 .border_color(theme::hairline_strong())
         })
-        .child(name)
-        .child(keycap(keycap_for(key)))
-        .on_click(cx.listener(move |shell, _, window, cx| {
-            shell.account_choice(choice.clone(), window, cx);
-        }))
         .into_any_element()
 }
 
@@ -530,8 +538,29 @@ fn add_agent(cx: &mut Context<Shell>) -> gpui::Stateful<gpui::Div> {
         }))
 }
 
+fn unavailable(view: &CloudView, cx: &mut Context<Shell>) -> Option<gpui::Div> {
+    orbist_trace::skip!("Static explanation of missing sign-in apps");
+    let note = super::common::sign_in_note(view)?;
+    Some(
+        div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .max_w(px(370.0))
+            .text_center()
+            .text_size(size_of(13.0))
+            .child(control("signin-note", Role::Label, note).child(note))
+            .child(super::common::setup_steps(
+                "sign-in-setup",
+                tr!("Orbist account"),
+                cx,
+            )),
+    )
+}
+
 fn account(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     orbist_trace::skip!("Sign-in step render; choices are traced where handled");
+    let view = shell.sources().cloud();
     let options = [
         (
             tr!("Continue with GitHub"),
@@ -588,7 +617,10 @@ fn account(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                 .text_color(theme::muted())
                 .child(text),
         )
-        .children(options.map(|(name, choice, key)| choice_button(name, choice, &key, cx)))
+        .children(
+            options.map(|(name, choice, key)| choice_button(view.as_ref(), name, choice, &key, cx)),
+        )
+        .children(view.as_ref().and_then(|view| unavailable(view, cx)))
         .when(shell.workspace.quotas().is_empty(), |body| {
             body.child(add_agent(cx))
         })

@@ -253,6 +253,17 @@ fn mates() -> Vec<FirstMate> {
 }
 
 impl FixtureWorkspace {
+    pub fn set_cloud_setup(
+        &self,
+        sign_in: Vec<orbist_protocol::cloud::Issuer>,
+        providers: Vec<orbist_protocol::cloud::ProviderSetup>,
+    ) {
+        orbist_trace::skip!("Test fixture advertises available apps and provider setup");
+        let mut cloud = self.settings_data.cloud.borrow_mut();
+        cloud.sign_in = Some(sign_in);
+        cloud.provider_setup = providers;
+    }
+
     #[must_use]
     pub fn sample() -> Self {
         orbist_trace::skip!("Builds an in-memory fixture workspace without runtime transitions");

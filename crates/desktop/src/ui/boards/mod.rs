@@ -8,7 +8,7 @@ mod intelligence;
 #[cfg(any(debug_assertions, feature = "alpha"))]
 mod observe;
 mod panels;
-mod projects;
+pub(super) mod projects;
 mod runbooks;
 mod secrets;
 mod usage;

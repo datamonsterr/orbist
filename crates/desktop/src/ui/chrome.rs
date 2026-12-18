@@ -10,6 +10,7 @@ use super::boards::{act, floating, item};
 use super::common::mark;
 use super::common::{button, control, dot, heading, icon, keycap, mono, size_of};
 use super::stage::{self, state_color};
+use super::top_bar::Menu;
 use super::views;
 use crate::cues::Cue;
 use crate::keys::{Command, labelled};
@@ -74,6 +75,31 @@ fn open(
     })
 }
 
+fn workspace_badge(shell: &Shell, cx: &mut Context<Shell>) -> Option<gpui::Stateful<Div>> {
+    orbist_trace::skip!("Render the workspace switch only when there are several workspaces");
+    let sources = shell.workspace.sources();
+    let workspaces = sources.workspaces();
+    let active_workspace = sources.active_workspace();
+    (workspaces.len() > 1).then(|| {
+        button(
+            "workspace-badge",
+            tr!("Workspace: {a0}", a0 = active_workspace),
+        )
+        .h(px(28.0))
+        .px(px(8.0))
+        .text_size(size_of(12.0))
+        .text_color(theme::muted())
+        .border_1()
+        .border_color(theme::hairline())
+        .rounded(px(6.0))
+        .child(active_workspace)
+        .on_click(cx.listener(|shell, _, window, cx| {
+            shell.open_overlay(Overlay::Settings, window, cx);
+            shell.run_setting(&Intent::Open(SettingsTab::Projects), window, cx);
+        }))
+    })
+}
+
 pub fn title_bar(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     orbist_trace::skip!("Renders workspace badge, mate tabs, and toolbar buttons");
     let tool = |id: &'static str, label: String, glyph: &str| {
@@ -86,6 +112,8 @@ pub fn title_bar(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .flex()
         .items_center()
         .gap(px(8.0))
+        .child(shell.toolbar.button(Menu::Motion, cx))
+        .child(shell.toolbar.button(Menu::Keys, cx))
         .child(
             tool("search", Command::Search.accessible_label(), "search")
                 .px(px(8.0))
@@ -129,27 +157,6 @@ pub fn title_bar(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                 .child(keycap(Command::Settings.keycap()))
                 .on_click(open(Overlay::Settings, cx)),
         );
-    let sources = shell.workspace.sources();
-    let workspaces = sources.workspaces();
-    let active_workspace = sources.active_workspace();
-    let workspace_badge = (workspaces.len() > 1).then(|| {
-        button(
-            "workspace-badge",
-            tr!("Workspace: {a0}", a0 = active_workspace),
-        )
-        .h(px(28.0))
-        .px(px(8.0))
-        .text_size(size_of(12.0))
-        .text_color(theme::muted())
-        .border_1()
-        .border_color(theme::hairline())
-        .rounded(px(6.0))
-        .child(active_workspace)
-        .on_click(cx.listener(|shell, _, window, cx| {
-            shell.open_overlay(Overlay::Settings, window, cx);
-            shell.run_setting(&Intent::Open(SettingsTab::Projects), window, cx);
-        }))
-    });
     TitleBar::new()
         .h(px(40.0))
         .pl(px(14.0))
@@ -159,9 +166,14 @@ pub fn title_bar(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                 .items_center()
                 .gap(px(8.0))
                 .child(icon("brand", 20.0, theme::accent()))
-                .children(workspace_badge)
+                .children(workspace_badge(shell, cx))
                 .children(tabs(shell, cx))
-                .child(tool("add-project", tr!("Add project").to_owned(), "plus"))
+                .child(shell.toolbar.button(Menu::Mates, cx))
+                .child(
+                    tool("add-project", tr!("Add project").to_owned(), "plus").on_click(
+                        cx.listener(|shell, _, window, cx| shell.add_project(window, cx)),
+                    ),
+                )
                 .child(
                     control(
                         "switch-hint",
@@ -212,7 +224,9 @@ fn rail_button(
     stage: &Stage,
     cx: &mut Context<Shell>,
 ) -> Option<AnyElement> {
+    orbist_trace::skip!("Rail shortcuts delegate panel changes to toggle_panel");
     let (id, label, panel) = match name {
+        "Batches" => ("batch", tr!("Batches"), Some(Panel::Batches)),
         "Activity" => ("activity", tr!("Activity"), Some(Panel::Activity)),
         "Tasks" => ("crew", tr!("Crew"), Some(Panel::Tasks)),
         "Knowledge" => ("knowledge", tr!("Knowledge"), None),
@@ -323,6 +337,19 @@ fn right_rail(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                 )
                 .children(marks),
         );
+    }
+    if let Some(entry) = shell.sources().panel_entries().iter().find(|entry| {
+        entry.name == "Batches" && entry.right && entry.visibility != Visibility::Hidden
+    }) {
+        if entry.bottom {
+            rail = rail.child(div().flex_1());
+        }
+        rail = rail.children(rail_button(
+            "Batches",
+            shell.session.panel(),
+            shell.session.stage(),
+            cx,
+        ));
     }
     rail.into_any_element()
 }
@@ -578,17 +605,36 @@ fn headed(id: &'static str, glyph: &str, title: &str, count: Option<usize>) -> g
         .children(count.map(|count| mono(count.to_string(), 11.0)))
 }
 
+fn batches(shell: &Shell, right: bool, cx: &mut Context<Shell>) -> Option<AnyElement> {
+    orbist_trace::skip!("Render delivery panel on its configured rail");
+    let panel = shell.sources().panel_entries().into_iter().find(|entry| {
+        entry.name == "Batches" && entry.right == right && entry.visibility != Visibility::Hidden
+    })?;
+    if shell.session.panel() == Some(Panel::Batches) || panel.visibility == Visibility::Shown {
+        return Some(views::panel(shell, Panel::Batches, cx).into_any_element());
+    }
+    let count = shell.sources().batches().len();
+    Some(
+        headed("open-batches", "batch", tr!("Batches"), Some(count))
+            .on_click(cx.listener(|shell, _, _, cx| shell.toggle_panel(Panel::Batches, cx)))
+            .into_any_element(),
+    )
+}
+
 fn docked_left(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Compose left dock from panel preferences");
     let slot = (!shell.views.no_panel_slot).then(|| create_panel_slot(cx));
     let activity = offers(shell, "Activity").then(|| views::panel(shell, Panel::Activity, cx));
     column()
         .border_r_1()
         .children(slot)
         .children(activity)
+        .children(batches(shell, false, cx))
         .into_any_element()
 }
 
 fn docked_right(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Compose right dock from panel preferences");
     let tasks = offers(shell, "Tasks").then(|| views::panel(shell, Panel::Tasks, cx));
     let knowledge = offers(shell, "Knowledge").then(|| {
         let items = views::crew(shell).len() + 1;
@@ -621,7 +667,8 @@ fn docked_right(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .border_l_1()
         .children(tasks)
         .children(knowledge)
-        .child(automation)
+        .children(offers(shell, "Automation").then_some(automation))
+        .children(batches(shell, true, cx))
         .into_any_element()
 }
 

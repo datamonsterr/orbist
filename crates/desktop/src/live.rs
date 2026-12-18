@@ -174,7 +174,7 @@ impl Home {
         orbist_trace::skip!("Initializes the local vault matcher before connecting");
         orbist_engine::execution::DeviceVault::new(folder).protect_output()?;
         let desktop = Store::open(&folder.join("desktop.redb"))?;
-        let prefs: Prefs = desktop
+        let mut prefs: Prefs = desktop
             .records(Scope::Engine)?
             .into_iter()
             .find(|record| record.key == PREFS)
@@ -182,6 +182,7 @@ impl Home {
             .transpose()
             .context("the saved desktop settings are unreadable")?
             .unwrap_or_default();
+        prefs.upgrade_panels();
         let link = Link::new(start, folder.join("outbox.json"))?;
         let coordinator = restore(&link)?;
         let diagnostics = diagnostics::State::new(prefs.reporting, folder);

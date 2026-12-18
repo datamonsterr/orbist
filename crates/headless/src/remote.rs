@@ -414,7 +414,15 @@ fn allowed(role: Role, request: &LocalRequest) -> bool {
     orbist_trace::skip!("Pure permission check; the remote session records refusals");
     match request {
         request if local_fleet_request(request) => false,
-        LocalRequest::SetNetworkMode(_)
+        LocalRequest::StartHomeMove { .. }
+        | LocalRequest::CancelHomeMove { .. }
+        | LocalRequest::RetryHomeMove { .. }
+        | LocalRequest::ManualTakeover { .. }
+        | LocalRequest::PlannedTakeover { .. }
+        | LocalRequest::AppointStandby { .. }
+        | LocalRequest::AppointWitness { .. }
+        | LocalRequest::SetPhoneApprover { .. }
+        | LocalRequest::SetNetworkMode(_)
         | LocalRequest::RequestKitExport(_)
         | LocalRequest::ExportAccountKit(_)
         | LocalRequest::RetireAccountKit(_)
@@ -2043,11 +2051,12 @@ pub(crate) async fn proxy(directory: &Path) -> io::Result<()> {
     let remote = Arc::new(RemoteClient::open(directory, RaceConfig::default()).await?);
     let health = remote.health();
     let first = remote.ask(LocalRequest::View).await;
-    let LocalReply::View(view) = first.map_err(|error| {
+    let view = match first.map_err(|error| {
         io::Error::other(format!("the home did not accept this computer: {error}"))
-    })?
-    else {
-        return Err(io::Error::other("the home sent no view"));
+    })? {
+        LocalReply::View(view) => view,
+        LocalReply::Refused { reason } => return Err(io::Error::other(reason)),
+        _ => return Err(io::Error::other("the home sent no view")),
     };
     let (views, latest) = watch::channel(*view);
     let mut calls = local::listen(directory, latest)?.1;
@@ -3968,6 +3977,47 @@ fn remote_roles_cannot_refresh_quota_or_access_local_routing() {
         ] {
             assert!(!allowed(role, &request), "{role:?} {request:?}");
             assert!(!allowed(role, &request.clone().keyed("nested".into())));
+        }
+    }
+}
+
+#[test]
+fn remote_roles_cannot_move_home_take_over_or_appoint_voters() {
+    let requests = [
+        LocalRequest::StartHomeMove {
+            target: "standby".into(),
+        },
+        LocalRequest::CancelHomeMove {
+            id: "move-1".into(),
+        },
+        LocalRequest::RetryHomeMove {
+            id: "move-1".into(),
+        },
+        LocalRequest::ManualTakeover { confirmed: true },
+        LocalRequest::PlannedTakeover {
+            target: "standby".into(),
+        },
+        LocalRequest::AppointStandby {
+            node: "standby".into(),
+        },
+        LocalRequest::AppointWitness {
+            node: "witness".into(),
+        },
+        LocalRequest::SetPhoneApprover {
+            pin: "mobile".into(),
+            enabled: true,
+        },
+    ];
+    for role in [
+        Role::Worker,
+        Role::Standby,
+        Role::Phone,
+        Role::Witness,
+        Role::Coordinator,
+    ] {
+        for request in &requests {
+            assert!(!allowed(role, request));
+            assert!(!allowed(role, &request.clone().keyed("wire".into())));
         }
     }
 }

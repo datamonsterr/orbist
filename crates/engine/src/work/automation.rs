@@ -48,6 +48,21 @@ fn schedules(home: &Coordinator) -> Result<Vec<Schedule>, ReplicaError> {
     Ok(found)
 }
 
+pub fn pause_once(home: &mut Coordinator, receipt: &str) -> Result<(), ReplicaError> {
+    orbist_trace::event!("automation.pause_requested");
+    let key = format!("schedule-pause-receipt/{receipt}");
+    if journal::get::<bool>(home, &key)?.is_none() {
+        commit(
+            home,
+            &[
+                journal::put(PAUSED.to_owned(), &true)?,
+                journal::put(key, &true)?,
+            ],
+        )?;
+    }
+    Ok(())
+}
+
 pub fn all_paused(home: &Coordinator) -> Result<bool, ReplicaError> {
     orbist_trace::skip!("Read-only global pause flag");
     Ok(journal::get(home, PAUSED)?.unwrap_or_default())

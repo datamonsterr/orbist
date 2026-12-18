@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Devices — Home move and manual takeover</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&amp;family=Space+Grotesk:wght@300;400;500;600&amp;display=swap">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#05070d}
+main{width:880px;height:780px;padding:44px 60px;color:#e9eef8;background:#05070d;font:14px 'Space Grotesk',sans-serif}
+h1{font-size:28px;font-weight:400;letter-spacing:-.01em;margin:0 0 6px}
+p{margin:0;color:#98a4bd;font-size:13px;line-height:1.5}
+kbd,code{font:400 11.5px 'JetBrains Mono',monospace;color:#98a4bd}
+kbd{font-size:10.5px;border:1px solid rgba(150,180,255,.2);border-radius:4px;padding:1px 5px}
+nav{display:flex;align-items:center;gap:10px;color:#7fdcff;font-size:13px;margin-bottom:24px}
+h2{font:500 10.5px 'Space Grotesk',sans-serif;letter-spacing:.09em;text-transform:uppercase;color:#7a86a0;margin:26px 0 10px 4px}
+section{background:#0a0e18;border:1px solid rgba(150,180,255,.14);border-radius:16px}
+.row{display:flex;align-items:center;gap:14px;padding:12px 16px;min-height:46px}
+.row+.row{border-top:1px solid rgba(150,180,255,.1)}
+.label{width:170px;color:#7a86a0;font-size:13px}
+.value{flex:1;font-size:13px}
+.ember{color:#f2a65a}
+.btn{font:500 12px 'Space Grotesk',sans-serif;padding:5px 12px;border-radius:8px;border:1px solid rgba(150,180,255,.24);color:#e9eef8}
+.btn.danger{border-color:rgba(242,166,90,.45);color:#f2a65a}
+</style>
+</helmet>
+<main>
+<nav>‹ Settings / Devices <kbd>Esc</kbd></nav>
+<h1>Home move and confirmed takeover</h1>
+<p>Six durable move steps with receiver startup phase, retry or cancel after interruption, and returning home redirect.</p>
+<h2>Active move · step 6 of 6 + receiver phase</h2>
+<section>
+  <div class="row"><div class="label">Moving home</div><div class="value">studio (step 6 of 6: Starting)</div><span class="btn">Cancel</span></div>
+  <div class="row"><div class="label">Receiver phase</div><div class="value"><code>Installing runtime · Cloning repositories</code></div></div>
+  <div class="row"><div class="label">Progress fallback</div><div class="value">stage + text only when an older peer omits receiver phases</div></div>
+</section>
+<h2>Interrupted move · recoverable Retry</h2>
+<section>
+  <div class="row"><div class="label">Move status</div><div class="value ember">stalled on step 4 (FinalCopy) — source remains authoritative</div><span class="btn">Retry move</span></div>
+</section>
+<h2>Standby takeover · confirmed &amp; successor fence</h2>
+<section>
+  <div class="row"><div class="label">Take over</div><div class="value">Confirm takeover of the active home on this standby?</div><span class="btn danger">Confirm take over</span></div>
+  <div class="row"><div class="label">Following successor</div><div class="value">home-server (returning old home fenced and redirected)</div></div>
+</section>
+</main>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":880,"height":780}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

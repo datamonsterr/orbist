@@ -59,7 +59,25 @@ pub trait Backend: Clone + Send + Sync + 'static {
     type Changes: Send;
     const FEATURES: &[&str] = &["card-annotations", "removal-notice"];
     const LIMIT: usize = 65536;
+    const SUPPORTS_STANDBY: bool = false;
     fn host_pin(&self) -> &str;
+    fn channels(&self) -> &'static [&'static str] {
+        orbist_trace::skip!("Default backend advertises no explicit channel list");
+        &[]
+    }
+    fn welcome_extra(&self) -> Option<Value> {
+        orbist_trace::skip!("Default backend sends no extra welcome fields");
+        None
+    }
+    fn standby_ask(
+        &self,
+        _pin: String,
+        _channel: String,
+        _args: Vec<Value>,
+    ) -> impl Future<Output = std::result::Result<Value, String>> + Send {
+        orbist_trace::skip!("Unsupported by default, no accepted mutation");
+        async { Err("unsupported".to_owned()) }
+    }
     fn pair(&self, pin: String, body: Value) -> impl Future<Output = (u16, Value)> + Send;
     fn authorize(&mut self, pin: &str) -> impl Future<Output = Result<Option<String>>> + Send;
     fn subscribe(&self) -> Result<(Self::Changes, u64)>;
@@ -98,6 +116,8 @@ pub async fn serve_connection<B: Backend>(tcp: TcpStream, tls: TlsAcceptor, mut 
     let Ok(pin) = tls::pin(leaf) else { return };
     let pair_host = host.clone();
     let pair_pin = pin.clone();
+    let standby_host = host.clone();
+    let standby_pin = pin.clone();
 
     let app = Router::new()
         .route(
@@ -109,6 +129,39 @@ pub async fn serve_connection<B: Backend>(tcp: TcpStream, tls: TlsAcceptor, mut 
                     Json(reply),
                 )
             }),
+        )
+        .route(
+            "/phone",
+            get(
+                move |headers: HeaderMap,
+                      upgrade: Result<
+                    WebSocketUpgrade,
+                    axum::extract::ws::rejection::WebSocketUpgradeRejection,
+                >| async move {
+                    if !B::SUPPORTS_STANDBY {
+                        return StatusCode::NOT_FOUND.into_response();
+                    }
+                    if !headers.contains_key("upgrade") {
+                        return StatusCode::UPGRADE_REQUIRED.into_response();
+                    }
+                    let Ok(ws) = upgrade else {
+                        return StatusCode::BAD_REQUEST.into_response();
+                    };
+                    let mut standby_host = standby_host;
+                    match standby_host.authorize(&standby_pin).await {
+                        Ok(Some(_)) => {}
+                        Ok(None) => return StatusCode::FORBIDDEN.into_response(),
+                        Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
+                    }
+                    ws.max_message_size(65_536)
+                        .max_frame_size(65_536)
+                        .on_upgrade(move |socket| async move {
+                            standby_session(standby_host, socket, standby_pin)
+                                .await
+                                .ok();
+                        })
+                },
+            ),
         )
         .route(
             "/connection",
@@ -188,6 +241,17 @@ async fn session<B: Backend>(
     if let Some(pairing_id) = host.pairing_id() {
         welcome["orbistPairingId"] = json!(pairing_id);
     }
+    let channels = host.channels();
+    if !channels.is_empty() {
+        welcome["channels"] = json!(channels);
+    }
+    if let Some(Value::Object(extra)) = host.welcome_extra()
+        && let Some(obj) = welcome.as_object_mut()
+    {
+        for (key, value) in extra {
+            obj.insert(key, value);
+        }
+    }
     send(&mut ws, welcome, false).await?;
     loop {
         let outgoing = tokio::select! {
@@ -216,6 +280,44 @@ async fn session<B: Backend>(
     Ok(())
 }
 
+async fn standby_session<B: Backend>(mut host: B, mut ws: WebSocket, pin: String) -> Result<()> {
+    orbist_trace::skip!("Handles authenticated /phone standby offer and takeover asks");
+    while let Some(incoming) = ws.recv().await {
+        match incoming? {
+            Message::Text(text) => {
+                match host.authorize(&pin).await {
+                    Ok(Some(_)) => {}
+                    Ok(None) => return close(&mut ws, 4401, "removed").await,
+                    Err(_) => return close(&mut ws, 1012, "unavailable").await,
+                }
+                let frame: Value = serde_json::from_str(&text)?;
+                ensure!(shallow(&frame, 16), "frame too deeply nested");
+                if frame["t"].as_str() != Some("ask") {
+                    continue;
+                }
+                let id = frame["id"].as_u64().context("missing id")?;
+                let channel = frame["channel"]
+                    .as_str()
+                    .context("missing channel")?
+                    .to_owned();
+                let Value::Array(args) = frame.get("args").cloned().unwrap_or(Value::Array(vec![]))
+                else {
+                    anyhow::bail!("missing args");
+                };
+                let reply = match host.standby_ask(pin.clone(), channel, args).await {
+                    Ok(value) => json!({"t": "answer", "id": id, "value": value}),
+                    Err(error) => json!({"t": "refused", "id": id, "error": error}),
+                };
+                timeout(TIMEOUT, ws.send(Message::Text(reply.to_string().into()))).await??;
+            }
+            Message::Ping(_) | Message::Pong(_) => {}
+            Message::Close(_) => break,
+            Message::Binary(_) => return close(&mut ws, 1003, "unsupported").await,
+        }
+    }
+    Ok(())
+}
+
 async fn close(ws: &mut WebSocket, code: u16, reason: &'static str) -> Result<()> {
     let frame = CloseFrame {
         code,
@@ -226,6 +328,7 @@ async fn close(ws: &mut WebSocket, code: u16, reason: &'static str) -> Result<()
 }
 
 async fn respond(host: &impl Backend, pin: &str, mut frame: Value) -> Result<Value> {
+    orbist_trace::skip!("Protocol envelope routing, backend records accepted operations");
     match frame["t"].as_str() {
         Some("leave") => {
             host.leave(pin.to_owned()).await?;
@@ -240,6 +343,11 @@ async fn respond(host: &impl Backend, pin: &str, mut frame: Value) -> Result<Val
             let Value::Array(args) = frame["args"].take() else {
                 anyhow::bail!("missing args")
             };
+            if !host.channels().is_empty() && !host.channels().contains(&channel.as_str()) {
+                return Ok(
+                    json!({"t":"result","id":id,"ok":false,"error":{"code":"unsupported","message":"Unavailable on this computer. This channel is not supported."}}),
+                );
+            }
             Ok(match host.invoke(pin.to_owned(), id, channel, args).await {
                 Ok(value) => json!({"t":"result","id":id,"ok":true,"value":value}),
                 Err(_) => {

@@ -176,12 +176,15 @@ fn devices() -> DeviceBoard {
         policies: Vec::new(),
         devices: computers(),
         standby: Standby {
+            handoff: None,
+            can_take_over: false,
             active: "this computer".to_owned(),
             checkpoint: "14:02, event 812".to_owned(),
             gap: Some("home-server is 3 events behind".to_owned()),
             witness: Some("laptop, voting only".to_owned()),
             election: Some("blocked: only one vote is reachable".to_owned()),
             remedy: Some("Wake home-server, or keep this computer on".to_owned()),
+            successor: None,
         },
         placement: Placement {
             recommended: Workload::Balanced,
@@ -191,6 +194,7 @@ fn devices() -> DeviceBoard {
         enrollment: None,
         moving: Some(("home-server".to_owned(), 60)),
         refusals: refusal_rows(&[Constraint::Availability, Constraint::Quota]),
+        home_move: None,
         mates: vec![
             mate("Studio first mate", "this computer", true, "Leave"),
             mate("Home first mate", "home-server", false, "Take over"),
@@ -918,6 +922,10 @@ impl DeviceSource for FixtureSettings {
                     }
                 }
             }
+            DeviceAction::PhoneAuthority(_)
+            | DeviceAction::MoveHome
+            | DeviceAction::AppointStandby
+            | DeviceAction::AppointWitness => {}
         }
     }
     fn end_connection(&self, address: &str) {

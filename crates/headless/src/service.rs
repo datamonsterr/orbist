@@ -275,19 +275,21 @@ impl Service {
                 }
             });
         }
-        let setup = Setup {
-            data: &data,
-            programs: &programs,
-        };
-        let recovered = desktop::recover_runs(home, setup);
-        orbist_trace::event!("service.recovery", "success": recovered.is_ok());
-        if let Err(error) = recovered {
-            eprintln!("cannot recover the runs: {error}");
-        } else {
-            cloud.sample_health(home, 0);
-        }
-        if let Err(error) = adopt_selection(home) {
-            eprintln!("cannot carry the selected conversation over: {error}");
+        if term.is_some() {
+            let setup = Setup {
+                data: &data,
+                programs: &programs,
+            };
+            let recovered = desktop::recover_runs(home, setup);
+            orbist_trace::event!("service.recovery", "success": recovered.is_ok());
+            if let Err(error) = recovered {
+                eprintln!("cannot recover the runs: {error}");
+            } else {
+                cloud.sample_health(home, 0);
+            }
+            if let Err(error) = adopt_selection(home) {
+                eprintln!("cannot carry the selected conversation over: {error}");
+            }
         }
         let mut recovery = view::Recovery::default();
         let (views, _) = watch::channel(view::read_with(home, Some(&mut recovery), Some(&cloud))?);
@@ -327,6 +329,72 @@ impl Service {
         };
         service.recheck_phone_diagnostics(home);
         Ok((service, received))
+    }
+
+    pub(crate) fn phone_devices(
+        &mut self,
+        home: &mut Coordinator,
+        phone: &phone::Phone,
+        channel: &str,
+        args: &[Value],
+    ) -> Result<Value, String> {
+        use orbist_protocol::cloud::{Change, DeviceApproval, Id};
+        orbist_trace::skip!(
+            "Caller checks live pairing and device management grant. Cloud dispatch persists receipts."
+        );
+        if !phone.approve_identity || !self.may_publish(home) {
+            return Err("Device management is disabled".into());
+        }
+        let view = self.cloud.read(home)?;
+        if channel == "inf:devices:trust" && args.is_empty() {
+            return Ok(
+                json!({"devices":view.devices.iter().map(|d|json!({"id":d.id.get().to_string(),"name":d.name})).collect::<Vec<_>>(),"challenges":view.challenges.iter().map(|c|json!({"id":c.id.get().to_string(),"device":c.device.get().to_string(),"name":c.target,"role":c.role})).collect::<Vec<_>>(),"revision":view.revision}),
+            );
+        }
+        let [arg] = args else {
+            return Err("invalid arguments".into());
+        };
+        let id = |field: &str| {
+            arg[field]
+                .as_str()
+                .and_then(|s| s.parse().ok())
+                .and_then(|n| Id::new(n).ok())
+                .ok_or("invalid device")
+        };
+        let device = id("device")?;
+        let key = arg["key"]
+            .as_str()
+            .filter(|s| !s.is_empty() && s.len() <= 64)
+            .ok_or("missing key")?;
+        let mut snapshot = view;
+        snapshot.revision = arg["revision"].as_u64().ok_or("missing revision")?;
+        let request = match channel {
+            "inf:devices:approve" => LocalRequest::ApproveDevice(Change::new(
+                &snapshot,
+                DeviceApproval {
+                    device,
+                    challenge: id("challenge")?,
+                },
+            )),
+            "inf:devices:revoke" => LocalRequest::RevokeDevice(Change::new(&snapshot, device)),
+            _ => return Err("unsupported".into()),
+        };
+        let scoped = format!(
+            "mobile/{}/{key}",
+            phone::pairing_id(&phone.pin, &phone.grant)
+        );
+        match self.cloud.handle(
+            home,
+            &request.keyed(scoped),
+            &self.data,
+            &cloud::Caller::owner(),
+        ) {
+            LocalReply::Done => {
+                self.refresh(home);
+                Ok(json!({"ok":true}))
+            }
+            _ => Err("refused".into()),
+        }
     }
 
     pub(crate) fn door(&self) -> Option<&Door> {
@@ -401,6 +469,16 @@ impl Service {
         home.may_publish(self.term)
     }
 
+    pub(crate) fn stale(home: &Coordinator) -> LocalReply {
+        orbist_trace::skip!("Formats a refusal for a stale authority without logging addresses");
+        let leader = home.redirect();
+        if leader.is_empty() {
+            refused(&Refusal::StaleGeneration)
+        } else {
+            refused(&orbist_fleet::SessionError::NotLeader { leader })
+        }
+    }
+
     fn publish_reply(
         &self,
         home: &Coordinator,
@@ -416,7 +494,7 @@ impl Service {
                 if self.may_publish(home) || (self.term.is_none() && read_only) {
                     answer
                 } else {
-                    refused(&Refusal::StaleGeneration)
+                    Self::stale(home)
                 },
             )
             .ok();
@@ -590,6 +668,39 @@ impl Service {
         apply_quota_results(home, results, view::millis());
         self.quota_polled = Some(Instant::now());
         LocalReply::Done
+    }
+
+    pub(crate) fn advance_home_moves(home: &mut Coordinator) {
+        orbist_trace::skip!(
+            "Periodic home move advancement; individual transitions trace in Coordinator"
+        );
+        let Ok(moves) = home.home_moves() else {
+            return;
+        };
+        let local_name = home.identity().device_name.clone();
+        let now = view::millis();
+        for mut moving in moves {
+            if moving.status != orbist_fleet::MoveStatus::Active {
+                continue;
+            }
+            if moving.target == local_name
+                && moving.step == orbist_fleet::MoveStep::Startup
+                && home.authority_generation().is_some()
+            {
+                if let Err(error) = home.finish_home_move(&mut moving) {
+                    orbist_trace::event!("fleet.home_move_finish_failed");
+                    eprintln!("cannot finish home move: {error}");
+                }
+            } else if moving.source == local_name && home.authority_generation().is_some() {
+                let Ok(projects) = desktop::fleet::home_move_projects(home) else {
+                    continue;
+                };
+                if let Err(error) = home.advance_home_move(&moving.id, &projects, now) {
+                    orbist_trace::event!("fleet.home_move_step_failed");
+                    eprintln!("home move interrupted: {error}");
+                }
+            }
+        }
     }
 
     fn refresh(&mut self, home: &mut Coordinator) {
@@ -796,6 +907,29 @@ impl Service {
         answered
     }
 
+    fn standby_reply(
+        &self,
+        home: &mut Coordinator,
+        request: &LocalRequest,
+        caller: &cloud::Caller,
+    ) -> Option<LocalReply> {
+        orbist_trace::skip!("Takeover is recorded by the coordinator");
+        if self.term.is_none() && caller.origin() == "local" {
+            let inner = match request {
+                LocalRequest::Keyed { request, .. } => request.as_ref(),
+                request => request,
+            };
+            if let LocalRequest::ManualTakeover { confirmed } = inner {
+                return Some(done(home.manual_takeover(*confirmed).map(drop)));
+            }
+        }
+        let read_only = matches!(
+            request,
+            LocalRequest::View | LocalRequest::Watch | LocalRequest::Records { .. }
+        );
+        (!(self.may_publish(home) || self.term.is_none() && read_only)).then(|| Self::stale(home))
+    }
+
     pub(crate) fn handle_as(
         &mut self,
         home: &mut Coordinator,
@@ -804,12 +938,8 @@ impl Service {
         caller: &cloud::Caller,
     ) {
         orbist_trace::skip!("Per-request dispatch on the service hot path");
-        let read_only = matches!(
-            request,
-            LocalRequest::View | LocalRequest::Watch | LocalRequest::Records { .. }
-        );
-        if !(self.may_publish(home) || self.term.is_none() && read_only) {
-            reply.send(refused(&Refusal::StaleGeneration)).ok();
+        if let Some(answer) = self.standby_reply(home, &request, caller) {
+            reply.send(answer).ok();
             return;
         }
         if steering::is_steer(&request) && !crate::remote::can_steer(home, caller) {
@@ -1795,6 +1925,7 @@ pub(crate) mod tests {
             system: orbist_protocol::PhoneSystem::Android,
             node: None,
             push: None,
+            approve_identity: false,
         };
         home.commit_with(
             None,

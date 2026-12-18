@@ -3,7 +3,9 @@ use orbist_store::{
 };
 use serde::{Serialize, de::DeserializeOwned};
 
-use crate::{Follower, Link, ReplicaError};
+use crate::{
+    Follower, HomeMove, Link, MoveError, MoveStatus, Project, ReplicaError, Reply, Takeover,
+};
 
 pub trait Durable: Send {
     fn records(&self, scope: Scope) -> Result<Vec<Record>, ReplicaError>;
@@ -101,6 +103,68 @@ pub trait Durable: Send {
     fn authority(&self) -> Option<u64> {
         Some(0)
     }
+
+    fn redirect(&self) -> String {
+        orbist_trace::skip!("Read-only successor redirect for non-replicated storage");
+        String::new()
+    }
+
+    fn start_home_move(
+        &mut self,
+        _id: &str,
+        _source: &str,
+        _target: &str,
+        _projects: &[Project],
+        _now: u64,
+    ) -> Result<HomeMove, MoveError> {
+        orbist_trace::skip!("Home move requires a replicated fleet");
+        Err(MoveError::Refused(
+            "home move requires a replicated fleet".to_owned(),
+        ))
+    }
+
+    fn advance_home_move(
+        &mut self,
+        _id: &str,
+        _projects: &[Project],
+        _now: u64,
+    ) -> Result<HomeMove, MoveError> {
+        orbist_trace::skip!("Home move requires a replicated fleet");
+        Err(MoveError::Refused(
+            "home move requires a replicated fleet".to_owned(),
+        ))
+    }
+
+    fn cancel_home_move(&mut self, id: &str) -> Result<(), MoveError> {
+        orbist_trace::event!("fleet.home_move_cancelled", "id": id);
+        let Some(mut moving) = HomeMove::load(self, id)? else {
+            return Err(MoveError::Refused("unknown home move".to_owned()));
+        };
+        moving.cancel(self)
+    }
+
+    fn manual_takeover(&mut self, confirmed: bool) -> Result<u64, ReplicaError> {
+        orbist_trace::skip!("Manual takeover requires a replicated standby");
+        if !confirmed {
+            return Err(ReplicaError::Unconfirmed);
+        }
+        Err(ReplicaError::NotLeader)
+    }
+
+    fn planned_takeover(&mut self, _target: &str) -> Result<(), ReplicaError> {
+        orbist_trace::skip!("Planned takeover requires a replicated fleet");
+        Err(ReplicaError::NotLeader)
+    }
+
+    fn appoint_standby(&mut self, _node: &str) -> Result<(), ReplicaError> {
+        orbist_trace::skip!("Appointing a standby requires a replicated fleet");
+        Err(ReplicaError::NotLeader)
+    }
+
+    fn appoint_witness(&mut self, _node: &str) -> Result<(), ReplicaError> {
+        orbist_trace::skip!("Appointing a witness requires a replicated fleet");
+        Err(ReplicaError::NotLeader)
+    }
 }
 
 impl Durable for Store {
@@ -160,6 +224,13 @@ impl<F> Replicated<F> {
 }
 
 impl<F: Follower> Replicated<F> {
+    pub(crate) fn receiver(&self, id: &str) -> Option<&dyn Follower> {
+        orbist_trace::skip!("Read-only lookup keeps receiver in the replication quorum");
+        self.peers
+            .iter()
+            .find(|p| p.id() == id)
+            .map(|p| p as &dyn Follower)
+    }
     pub fn hand_off(&mut self, target: &mut impl Follower) -> Result<(), ReplicaError> {
         self.home.lock().hand_off(target)
     }
@@ -203,6 +274,113 @@ impl<F: Follower + Send> Durable for Replicated<F> {
 
     fn authority(&self) -> Option<u64> {
         self.home.lock().authority()
+    }
+
+    fn redirect(&self) -> String {
+        orbist_trace::skip!("Read-only successor redirect from the local replica");
+        let replica = self.home.lock();
+        if replica.authority().is_some() || replica.redirect() == replica.id() {
+            String::new()
+        } else {
+            replica.redirect().to_owned()
+        }
+    }
+
+    fn start_home_move(
+        &mut self,
+        id: &str,
+        source: &str,
+        target: &str,
+        projects: &[Project],
+        now: u64,
+    ) -> Result<HomeMove, MoveError> {
+        orbist_trace::event!("fleet.home_move_started", "id": id, "target": target);
+        if source == target {
+            return Err(MoveError::Refused(
+                "choose another computer as the destination".to_owned(),
+            ));
+        }
+        if self.receiver(target).is_none() {
+            return Err(MoveError::Unreachable);
+        }
+        let mut moving = HomeMove::start(self, id, source, target)?;
+        moving.drive_with(self, None, projects, now)?;
+        Ok(moving)
+    }
+
+    fn advance_home_move(
+        &mut self,
+        id: &str,
+        projects: &[Project],
+        now: u64,
+    ) -> Result<HomeMove, MoveError> {
+        orbist_trace::event!("fleet.home_move_advanced", "id": id);
+        let Some(mut moving) = HomeMove::load(self, id)? else {
+            return Err(MoveError::Refused("unknown home move".to_owned()));
+        };
+        if moving.status != MoveStatus::Active {
+            return Ok(moving);
+        }
+        if self.receiver(&moving.target).is_none() {
+            moving.cancel(self)?;
+            return Err(MoveError::Unreachable);
+        }
+        moving.drive_with(self, None, projects, now)?;
+        Ok(moving)
+    }
+
+    fn cancel_home_move(&mut self, id: &str) -> Result<(), MoveError> {
+        orbist_trace::event!("fleet.home_move_cancelled", "id": id);
+        let Some(mut moving) = HomeMove::load(self, id)? else {
+            return Err(MoveError::Refused("unknown home move".to_owned()));
+        };
+        moving.cancel(self)
+    }
+
+    fn manual_takeover(&mut self, confirmed: bool) -> Result<u64, ReplicaError> {
+        orbist_trace::event!("fleet.manual_takeover", "confirmed": confirmed);
+        if !confirmed {
+            return Err(ReplicaError::Unconfirmed);
+        }
+        let (request, prior) = {
+            let replica = self.home.lock();
+            (
+                replica.standby_fence().ok_or(ReplicaError::Unconfirmed)?,
+                replica.leader().to_owned(),
+            )
+        };
+        let fence = self
+            .peers
+            .iter()
+            .find(|peer| peer.id() == prior)
+            .and_then(|peer| match peer.call(request) {
+                Some(Reply::Fenced(Some(receipt))) => Some(crate::Fence::Receipt(receipt)),
+                _ => None,
+            });
+        self.home
+            .lock()
+            .take_over(Takeover::Manual { confirmed }, fence.as_ref())
+    }
+
+    fn planned_takeover(&mut self, target: &str) -> Result<(), ReplicaError> {
+        orbist_trace::event!("fleet.planned_takeover", "target": target);
+        let Some(index) = self.peers.iter().position(|peer| peer.id() == target) else {
+            return Err(ReplicaError::Unreplicated);
+        };
+        let mut peer = self.peers.swap_remove(index);
+        let result = self.home.lock().hand_off(&mut peer);
+        self.peers.push(peer);
+        result
+    }
+
+    fn appoint_standby(&mut self, node: &str) -> Result<(), ReplicaError> {
+        orbist_trace::event!("fleet.standby_appointed", "node": node);
+        self.home.lock().readmit(node, &mut self.peers)
+    }
+
+    fn appoint_witness(&mut self, node: &str) -> Result<(), ReplicaError> {
+        orbist_trace::event!("fleet.witness_appointed", "node": node);
+        self.home.lock().appoint_witness(node, &mut self.peers)
     }
 }
 

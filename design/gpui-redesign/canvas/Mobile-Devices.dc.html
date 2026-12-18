@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Mobile — Computer, standby and device trust</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+@font-face{font-family:"Space Grotesk";src:url("../../../android/app/src/main/res/font/space_grotesk.ttf") format("truetype");font-weight:300 700}
+*{box-sizing:border-box}
+body{margin:0;background:#05070d;color:#e9eef8;font:16px/1.45 "Space Grotesk",system-ui,sans-serif}
+main{width:1280px;padding:40px}
+h1,h2,h3{font-weight:500;margin:0 0 12px}
+h1{font-size:26px}h2{font-size:22px}h3{font-size:17px}
+article{display:flex;gap:28px;margin-top:26px}
+section{width:378px;background:#0a0e18;border:1px solid #263044;border-radius:30px;padding:26px 18px;min-height:620px}
+aside{padding:18px;margin:18px 0;background:#101628;border-radius:16px}
+p{color:#aab6cf;margin:10px 0}
+button{font:inherit;color:#7fdcff;background:#162737;border:1px solid #304356;border-radius:12px;padding:10px 14px;min-height:46px}
+.warn{color:#ffa257}.danger{color:#ff9180;background:#331e24;border-color:#6f3939}
+</style>
+</helmet>
+<main>
+<h1>Settings / Computer</h1>
+<article>
+<section>
+<h2>Studio</h2><p>In reach</p>
+<aside><h3>Automation</h3><p>Morning · enabled</p><button>Pause all</button></aside>
+<aside><h3>Integrations</h3><button>Check calendar · unknown</button></aside>
+<aside><h3>New identity</h3><button>Approve Tablet · reader · #7</button></aside>
+</section>
+<section>
+<h2>Studio</h2><p class="warn">Out of reach</p>
+<aside><h3>Trusted devices</h3><p><label><input type="checkbox" checked> Alert when the computer returns</label></p><button class="danger">Revoke lost device · Tablet</button></aside>
+<aside><h3>After confirmation</h3><p class="warn">Lost device revocation pending</p></aside>
+<aside><h3>Computer back online</h3><button>OK</button></aside>
+</section>
+<section>
+<h2>Studio</h2><p class="warn">Out of reach</p>
+<aside><h3>Standby · Laptop</h3><p>Confirmed copy available</p><button class="danger">Take over</button><p>Confirm with biometrics</p></aside>
+<aside><h3>Moving home to Laptop</h3><p>✓ Moving started tasks<br>✓ Shipping projects<br>✓ Listing files<br>✓ Copying while running<br>✓ Copying while stopped<br>Starting on the new computer</p><p class="warn">Receiver checking</p></aside>
+</section>
+</article>
+</main>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":780}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

@@ -3889,7 +3889,7 @@ fn remote_roles_cannot_refresh_quota_or_access_local_routing() {
         },
         LocalRequest::ChangeAccount {
             identity: "account".into(),
-            change: orbist_protocol::AccountAction::Reserve(true),
+            change: orbist_protocol::AccountAction::Pause,
         },
         LocalRequest::SetProviderMode {
             provider: "Claude".into(),

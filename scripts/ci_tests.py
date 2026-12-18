@@ -62,7 +62,7 @@ SUITES = {
             lib:orbist_sim i01_delegation i02_cards i03_accounts i03_system1 i04_delivery i05_tools
             i06_consent i06_personal_cloud i06_system1 i07_devices i07_personal_cloud i08_compatibility
             i09_diagnostics n01_desktop n02_enrollment n02_pairing n02_personal_cloud n03_accounts
-            n03_configuration n03_personal_cloud n03_service n03_system1 n04_context n05_failover
+            n03_configuration n03_device_scope n03_personal_cloud n03_service n03_system1 n04_context n05_failover
             n05_personal_cloud n06_personal_cloud n06_recovery n06_service n07_accounts n07_proxy
             n07_routing n07_system1 n08_updates n09_personal_cloud n10_personal_cloud n11_personal_cloud
             n12_personal_cloud n13_proof r01_reuse r01_system1 r02_gates

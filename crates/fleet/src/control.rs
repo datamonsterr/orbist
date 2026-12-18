@@ -1,3 +1,4 @@
+use orbist_protocol::control::{CONFIG_BIT as CONFIG, DeviceSettings, SettingKey, SettingValue};
 use orbist_protocol::{ControlOrder, DeviceControl, NodeKey};
 use orbist_store::Scope;
 use serde::{Deserialize, Serialize};
@@ -100,10 +101,22 @@ impl Coordinator {
     }
 
     pub(crate) fn awaits_update(&self, node: &NodeKey) -> bool {
-        self.control(node).ok().flatten().is_some_and(|known| {
-            matches!(known.order.action, DeviceControl::Update { .. })
-                && known.state != ControlState::Done
-        })
+        use orbist_protocol::control::SettingValue::{One, Two};
+        orbist_trace::skip!("Dispatch checks the durable setting receipt before offering work");
+        let Ok(config) = self.device_settings(node) else {
+            return true;
+        };
+        let cap = match config.installed.get(&SettingKey::Cap) {
+            Some(One) => 1,
+            Some(Two) => 2,
+            _ => usize::MAX,
+        };
+        config.pending()
+            || (cap != usize::MAX && self.at_capacity(node, cap))
+            || self.control(node).ok().flatten().is_some_and(|known| {
+                matches!(known.order.action, DeviceControl::Update { .. })
+                    && known.state != ControlState::Done
+            })
     }
 
     pub fn control(&self, node: &NodeKey) -> Result<Option<Controlled>, ReplicaError> {
@@ -138,6 +151,18 @@ impl Coordinator {
         outcome: Option<String>,
     ) -> Result<(), ReplicaError> {
         orbist_trace::event!("fleet.control_settled", "node": node.0.clone(), "id": id, "ok": failure.is_none());
+        if id & CONFIG != 0 {
+            let mut config = self.device_settings(node)?;
+            if config.pending() && id == (CONFIG | config.desired) {
+                config.failed = failure.is_some();
+                if !config.failed {
+                    config.applied = config.desired;
+                    config.installed.clone_from(&config.values);
+                }
+                self.save_settings(node, &config)?;
+            }
+            return Ok(());
+        }
         let Some(known) = self.control(node)?.filter(|known| known.order.id == id) else {
             return Ok(());
         };
@@ -160,5 +185,69 @@ impl Coordinator {
         let change = put(Scope::Engine, &key(node), controlled, 0)?;
         self.commit_with(None, &[change])
             .map_err(|_| ReplicaError::Unreplicated)
+    }
+}
+
+impl Coordinator {
+    pub fn device_settings(&self, node: &NodeKey) -> Result<DeviceSettings, ReplicaError> {
+        orbist_trace::skip!("Read-only device receipt lookup");
+        Ok(self
+            .lookup(Scope::Engine, &format!("device-settings/{}", node.0))?
+            .map(|record| serde_json::from_value(record.value))
+            .transpose()?
+            .unwrap_or_default())
+    }
+
+    fn save_settings(
+        &mut self,
+        node: &NodeKey,
+        config: &DeviceSettings,
+    ) -> Result<(), ReplicaError> {
+        orbist_trace::event!("device.settings_revision","desired":config.desired,"applied":config.applied);
+        let change = put(
+            Scope::Engine,
+            &format!("device-settings/{}", node.0),
+            config,
+            0,
+        )?;
+        self.commit_with(None, &[change])
+            .map_err(|_| ReplicaError::Unreplicated)
+    }
+
+    pub fn edit_device(
+        &mut self,
+        node: &NodeKey,
+        key: SettingKey,
+        value: SettingValue,
+        base: u64,
+    ) -> Result<DeviceSettings, String> {
+        orbist_trace::skip!("save_settings traces committed revisions without values");
+        if !key.choices().contains(&value) {
+            return Err("unsupported setting".into());
+        }
+        let mut config = self.device_settings(node).map_err(|e| e.to_string())?;
+        if config.desired != base || base >= CONFIG - 1 {
+            return Err("Edited elsewhere — review".into());
+        }
+        config.desired += 1;
+        config.failed = false;
+        config.values.insert(key, value);
+        self.save_settings(node, &config)
+            .map_err(|e| e.to_string())?;
+        Ok(config)
+    }
+
+    pub fn settle_local_settings(
+        &mut self,
+        revision: u64,
+        failure: Option<String>,
+    ) -> Result<(), ReplicaError> {
+        orbist_trace::skip!("Local installs use the same receipt check as worker reports");
+        self.settle_control(
+            &self.identity().node_key.clone(),
+            CONFIG | revision,
+            None,
+            failure,
+        )
     }
 }

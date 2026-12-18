@@ -576,6 +576,45 @@ fn device_request(
 ) -> Option<LocalReply> {
     orbist_trace::skip!("Carries setting and heavy payloads; the service records the operation");
     Some(match request {
+        LocalRequest::DeviceConfig { device } => {
+            output(target(home, device.clone()).and_then(|node| config_view(home, &node)))
+        }
+        LocalRequest::SetDeviceSetting {
+            device,
+            key,
+            value,
+            base_revision,
+        } => output(target(home, device.clone()).and_then(|node| {
+            let config = home.edit_device(&node, *key, *value, *base_revision)?;
+            if node == home.identity().node_key {
+                let result = desktop::install_revision(data, config.desired, &config.values);
+                home.settle_local_settings(config.desired, result.clone().err())
+                    .map_err(text)?;
+                result?;
+            }
+            config_view(home, &node)
+        })),
+        LocalRequest::DeviceSignIn { device } => {
+            output(target(home, Some(device.clone())).and_then(|node| {
+                if !home
+                    .status(&node, orbist_protocol::Timestamp(crate::view::millis()))
+                    .is_some_and(|s| s.liveness == orbist_fleet::Liveness::Online)
+                {
+                    return Err("Offline".into());
+                }
+                if home.control(&node).map_err(text)?.is_some_and(|c| {
+                    matches!(
+                        c.state,
+                        orbist_fleet::ControlState::Waiting | orbist_fleet::ControlState::Sent
+                    )
+                }) {
+                    return Err("Device busy".into());
+                }
+                home.order_control(&node, DeviceControl::SignInCodex)
+                    .map_err(text)?;
+                config_view(home, &node)
+            }))
+        }
         LocalRequest::ApplySetting {
             name,
             revision,
@@ -1769,4 +1808,46 @@ fn admit(home: &mut Coordinator, id: &str, workspace: &str, run: &str) -> Outcom
         return Err("Shared run already admitted or allowance unavailable".into());
     }
     Ok(())
+}
+
+fn target(home: &Coordinator, device: Option<NodeKey>) -> Result<NodeKey, String> {
+    orbist_trace::skip!("Only exact enrollment keys are valid settings targets");
+    let Some(node) = device else {
+        return Ok(home.identity().node_key.clone());
+    };
+    if !home
+        .status(&node, orbist_protocol::Timestamp(crate::view::millis()))
+        .is_some_and(|s| s.role.runs_work() && s.liveness != orbist_fleet::Liveness::Revoked)
+    {
+        return Err("Device unavailable · no longer available".into());
+    }
+    if !home
+        .capabilities(&node)
+        .contains(orbist_protocol::control::SETTINGS)
+    {
+        return Err("unsupported".into());
+    }
+    Ok(node)
+}
+
+fn config_view(home: &Coordinator, node: &NodeKey) -> Result<Value, String> {
+    orbist_trace::skip!("Read-only effective device configuration");
+    let config = home.device_settings(node).map_err(text)?;
+    let resolved = orbist_engine::setup::device_layers(&config);
+    let last = home
+        .status(node, orbist_protocol::Timestamp(crate::view::millis()))
+        .map(|s| s.last_seen.0);
+    let sign_in = home
+        .control(node)
+        .map_err(text)?
+        .filter(|c| c.order.action == DeviceControl::SignInCodex)
+        .map(|c| match c.state {
+            orbist_fleet::ControlState::Waiting => "Waiting",
+            orbist_fleet::ControlState::Sent => "Complete the device prompt on that computer",
+            orbist_fleet::ControlState::Done => "Signed in",
+            orbist_fleet::ControlState::Failed(_) => "Failed",
+        });
+    Ok(
+        json!({"target":node,"settings":resolved,"policy_limit":{"Cap":2},"revision":config,"last_contact_ms":last,"sign_in":sign_in}),
+    )
 }

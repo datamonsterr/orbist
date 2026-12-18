@@ -2,7 +2,7 @@ pub mod account;
 pub mod cloud;
 mod command;
 pub mod contract;
-mod control;
+pub mod control;
 mod error;
 pub mod fleet;
 mod identity;

@@ -6385,6 +6385,7 @@ dependencies = [
  "orbist-routing",
  "orbist-store",
  "orbist-system1",
+ "orbist-trace",
  "rcgen",
  "rustls",
  "secrecy",

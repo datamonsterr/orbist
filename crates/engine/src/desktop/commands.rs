@@ -216,11 +216,11 @@ pub fn apply_device_setting(
     };
     match orbist_fleet::apply_setting(&mut journal, &mut installer, &wanted) {
         Ok(receipt) => {
-            orbist_trace::event!("setting.applied", "name": name, "revision": receipt.revision);
+            orbist_trace::event!("setting.applied", "revision": receipt.revision);
             Ok(receipt)
         }
         Err(error) => {
-            orbist_trace::event!("setting.refused", "name": name);
+            orbist_trace::event!("setting.refused");
             Err(error.to_string())
         }
     }

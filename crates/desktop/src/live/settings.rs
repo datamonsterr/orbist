@@ -743,10 +743,39 @@ fn device(name: String, role: String, status: &str) -> Device {
     }
 }
 
-fn live_configuration(fleet: &orbist_protocol::fleet::View, computer: &str) -> Configuration {
+fn move_percent(moving: &orbist_protocol::fleet::HomeMoveView) -> (String, u8) {
+    orbist_trace::skip!("Projects home move progress for the Devices board");
+    let percent = if moving.status == "completed" {
+        100
+    } else {
+        u8::try_from((u16::from(moving.step) * 100) / 6).unwrap_or(0)
+    };
+    (moving.target.clone(), percent)
+}
+
+fn live_configuration(fleet: &orbist_protocol::fleet::View, home: &Home) -> Configuration {
     orbist_trace::skip!("Projects live machine configuration view into desktop rows");
     let Some(machine) = fleet.configurations.first() else {
-        return Configuration::machine_default(computer);
+        let coordinator = home.coordinator();
+        let Ok(config) = coordinator.device_settings(&coordinator.identity().node_key) else {
+            return Configuration {
+                settings: Vec::new(),
+            };
+        };
+        return Configuration {
+            settings: orbist_engine::setup::device_layers(&config)
+                .into_values()
+                .map(|row| crate::flows::Setting {
+                    name: row.key,
+                    value: row.value.unwrap_or_default(),
+                    source: row
+                        .winner
+                        .map_or_else(|| "policy".into(), |source| format!("{source:?}")),
+                    host: home.computer.clone(),
+                    revision: u32::try_from(config.desired).unwrap_or(u32::MAX),
+                })
+                .collect(),
+        };
     };
     let settings = machine
         .settings
@@ -853,16 +882,6 @@ fn election_status(
     } else {
         (None, None)
     }
-}
-
-fn move_percent(moving: &orbist_protocol::fleet::HomeMoveView) -> (String, u8) {
-    orbist_trace::skip!("Projects home move progress for the Devices board");
-    let percent = if moving.status == "completed" {
-        100
-    } else {
-        u8::try_from((u16::from(moving.step) * 100) / 6).unwrap_or(0)
-    };
-    (moving.target.clone(), percent)
 }
 
 fn takeover_mates(computer: &str, standby: &Standby) -> Vec<Mate> {
@@ -1306,6 +1325,15 @@ impl DeviceSource for Home {
         };
         HEAVY_NOTICE.with(|notice| *notice.borrow_mut() = Some(outcome));
     }
+    fn device_request(&self, request: LocalRequest) -> Option<crate::sources::DeviceReply> {
+        orbist_trace::skip!("Forward only settings requests to the service worker");
+        match request {
+            LocalRequest::DeviceConfig { .. }
+            | LocalRequest::SetDeviceSetting { .. }
+            | LocalRequest::DeviceSignIn { .. } => self.link.device_request(request),
+            _ => None,
+        }
+    }
     fn local_configuration(&self) -> Option<crate::configuration::Local> {
         use orbist_system1::Scope as ScopeTarget;
         orbist_trace::skip!("Local service paths and account identifiers remain private");
@@ -1542,7 +1570,7 @@ impl DeviceSource for Home {
             fleet.configurations.clone()
         };
         let live_enrollment = pairing_enrollment(pairing.as_ref(), &fleet_ui);
-        let configuration = live_configuration(&fleet, &self.computer);
+        let configuration = live_configuration(&fleet, self);
         drop(fleet_ui);
         let settings = if remote {
             None

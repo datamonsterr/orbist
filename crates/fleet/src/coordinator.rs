@@ -115,6 +115,13 @@ fn infer_route(address: Option<SocketAddr>) -> String {
 }
 
 impl Coordinator {
+    pub(crate) fn at_capacity(&self, node: &NodeKey, cap: usize) -> bool {
+        orbist_trace::skip!("Compare latest worker heartbeat against its installed cap");
+        self.members
+            .get(node)
+            .is_some_and(|member| member.running.len() >= cap)
+    }
+
     #[must_use]
     pub fn new(identity: PeerIdentity, address: SocketAddr) -> Self {
         orbist_trace::skip!("Pure coordinator constructor");
@@ -1235,7 +1242,22 @@ impl Coordinator {
             session.offered.insert(attempt.clone());
             return Message::AssignmentWithdrawn { attempt };
         }
-        let matched = !self.awaits_update(&session.peer.node_key);
+        let node = &session.peer.node_key;
+        if let Ok(config) = self.device_settings(node)
+            && config.pending()
+            && !config.failed
+            && session
+                .capabilities
+                .contains(orbist_protocol::control::SETTINGS)
+        {
+            return Message::Control(orbist_protocol::ControlOrder {
+                id: orbist_protocol::control::CONFIG_BIT | config.desired,
+                action: orbist_protocol::DeviceControl::Configure {
+                    values: config.values,
+                },
+            });
+        }
+        let matched = !self.awaits_update(node);
         let pending = self
             .unfinished(&session.peer.node_key)
             .filter(|_| matched)

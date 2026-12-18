@@ -459,6 +459,10 @@ fn allowed(role: Role, request: &LocalRequest) -> bool {
 fn allowed_workspace_request(role: Role, request: &LocalRequest) -> bool {
     orbist_trace::skip!("The remote session records refused workspace requests");
     match request {
+        LocalRequest::DeviceConfig { .. } => role.access() == Access::Work,
+        LocalRequest::SetDeviceSetting { key, value, .. } => {
+            role.access() == Access::Work && key.choices().contains(value)
+        }
         LocalRequest::View | LocalRequest::Watch | LocalRequest::Records { .. } => true,
         LocalRequest::EditRule { .. }
         | LocalRequest::RemoveRule { .. }
@@ -530,6 +534,7 @@ fn allowed_workspace_request(role: Role, request: &LocalRequest) -> bool {
         | LocalRequest::RunCommand { .. }
         | LocalRequest::CommandRecord { .. }
         | LocalRequest::ApplySetting { .. }
+        | LocalRequest::DeviceSignIn { .. }
         | LocalRequest::AppliedSettings
         | LocalRequest::StartHeavy { .. }
         | LocalRequest::HeavyStatus
@@ -3514,6 +3519,15 @@ fn remote_roles_cannot_use_local_task_controls_or_read_lessons_and_command_recor
             value: "dark".into(),
         },
         LocalRequest::AppliedSettings,
+        LocalRequest::DeviceSignIn {
+            device: orbist_protocol::NodeKey("worker".into()),
+        },
+        LocalRequest::SetDeviceSetting {
+            device: None,
+            key: orbist_protocol::control::SettingKey::Cap,
+            value: orbist_protocol::control::SettingValue::On,
+            base_revision: 0,
+        },
         LocalRequest::StartHeavy {
             task: "1".into(),
             command: "pwd".into(),
@@ -4141,4 +4155,45 @@ fn remote_wire_cannot_invoke_developer_diagnostics() {
             assert!(!allowed(role, &request.clone().keyed("wire".into())));
         }
     }
+}
+
+#[test]
+fn settings_reads_require_work_and_frames_cannot_forward_secrets_or_targets()
+-> serde_json::Result<()> {
+    use orbist_protocol::control::{SettingKey, SettingValue};
+    orbist_trace::skip!("Gate matrix uses synthetic requests");
+    let request = LocalRequest::DeviceConfig { device: None };
+    let edit = LocalRequest::SetDeviceSetting {
+        device: Some(orbist_protocol::NodeKey("studio".into())),
+        key: SettingKey::Panels,
+        value: SettingValue::On,
+        base_revision: 0,
+    };
+    for role in [
+        Role::Worker,
+        Role::Standby,
+        Role::Phone,
+        Role::Witness,
+        Role::Coordinator,
+    ] {
+        for frame in [&request, &edit] {
+            assert_eq!(allowed(role, frame), role.access() == Access::Work);
+            assert_eq!(
+                allowed(role, &frame.clone().keyed("wire".into())),
+                role.access() == Access::Work
+            );
+        }
+    }
+    let mut wire = serde_json::to_value(&edit)?;
+    wire["body"]["key"] = serde_json::json!("credential");
+    assert!(serde_json::from_value::<LocalRequest>(wire).is_err());
+    assert!(serde_json::from_str::<SettingKey>(r#""credential""#).is_err());
+    assert!(serde_json::from_str::<SettingValue>(r#""secret-token""#).is_err());
+    assert!(
+        serde_json::from_str::<orbist_protocol::DeviceControl>(
+            r#"{"configure":{"values":{},"device":"other"}}"#
+        )
+        .is_err()
+    );
+    Ok(())
 }

@@ -48,6 +48,9 @@ macro_rules! quiet_reads {
 macro_rules! operation_only {
     () => {
         Request::Fleet(..)
+            | Request::DeviceConfig { .. }
+            | Request::SetDeviceSetting { .. }
+            | Request::DeviceSignIn { .. }
             | Request::ApplySetting { .. }
             | Request::StartHeavy { .. }
             | Request::StopHeavy

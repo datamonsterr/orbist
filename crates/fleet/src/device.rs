@@ -360,6 +360,22 @@ impl Device {
                 Message::AssignmentWithdrawn { attempt } => self.withdraw(attempt)?,
                 Message::ReconcileRequest { attempts } => self.report(attempts),
                 Message::Control(order) => {
+                    if matches!(
+                        order.action,
+                        orbist_protocol::DeviceControl::Configure { .. }
+                    ) && let Some((id, failure, outcome)) = reported.take()
+                    {
+                        self.send(
+                            &mut connection,
+                            Message::ControlReport {
+                                id,
+                                failure,
+                                outcome,
+                            },
+                        )
+                        .await?;
+                        continue;
+                    }
                     self.control = Some(order);
                     break;
                 }

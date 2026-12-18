@@ -116,6 +116,44 @@ pub fn resolve_template(
     }
 }
 
+#[must_use]
+pub fn device_layers(
+    config: &orbist_protocol::control::DeviceSettings,
+) -> BTreeMap<String, ResolvedSetting> {
+    use orbist_protocol::control::SettingKey;
+    orbist_trace::skip!("Pure machine and template layer resolution");
+    let mut template = LayerSpec::default();
+    for key in [
+        SettingKey::Routing,
+        SettingKey::Integrations,
+        SettingKey::VaultReference,
+        SettingKey::Panels,
+        SettingKey::Observe,
+        SettingKey::ProjectIsolation,
+        SettingKey::Preset,
+        SettingKey::Cap,
+    ] {
+        template
+            .settings
+            .insert(format!("{key:?}"), format!("{:?}", key.choices()[0]));
+    }
+    let mut machine = LayerSpec::default();
+    for (key, value) in &config.values {
+        machine
+            .settings
+            .insert(format!("{key:?}"), format!("{value:?}"));
+    }
+    resolve_settings(
+        &[
+            (LayerSource::Template, &template),
+            (LayerSource::Machine, &machine),
+            (LayerSource::Project, &LayerSpec::default()),
+        ],
+        &BindingPolicy::default(),
+        &mut Vec::new(),
+    )
+}
+
 fn resolve_settings(
     layers: &[(LayerSource, &LayerSpec); 3],
     policy: &BindingPolicy,

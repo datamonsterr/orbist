@@ -4,6 +4,7 @@ mod card_parts;
 mod cards;
 mod chrome;
 mod common;
+mod device_scope;
 mod dictation;
 mod draw;
 mod figures;
@@ -231,6 +232,7 @@ pub struct Shell {
     reply: Entity<InputState>,
     keymap: Keymap,
     recall: Option<(usize, String)>,
+    scope: device_scope::Scope,
     pages: PageState,
     configuration: crate::configuration::State,
     desktop_request: std::cell::Cell<Option<orbist_protocol::DesktopRequest>>,
@@ -378,6 +380,7 @@ impl Shell {
             deck: Deck::default(),
             reply,
             recall: None,
+            scope: device_scope::Scope::default(),
             pages: PageState::default(),
             configuration: crate::configuration::State::default(),
             desktop_request: std::cell::Cell::default(),
@@ -715,6 +718,9 @@ impl Shell {
     }
 
     pub fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.session.overlay() == Some(&Overlay::Settings) {
+            self.refresh_device(cx);
+        }
         if self.provider.pump() {
             cx.notify();
         }
@@ -1755,6 +1761,7 @@ impl Shell {
             self.open_overlay(Overlay::Settings, window, cx);
         }
         self.pages.open(tab, self.workspace.sources());
+        self.refresh_device(cx);
         self.check_configuration(&Intent::Open(tab), cx);
         self.fill_forms(window, cx);
         cx.notify();
@@ -2180,6 +2187,9 @@ impl Shell {
             Effect::Size(scale) => self.set_scale(scale, window, cx),
             Effect::ReduceMotion(reduced) => cx.set_reduce_motion(reduced),
             Effect::None => {}
+        }
+        if matches!(intent, Intent::Open(_)) {
+            self.refresh_device(cx);
         }
         if matches!(
             intent,

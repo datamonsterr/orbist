@@ -303,6 +303,8 @@ pub struct PhoneInvite {
     pub minutes_left: Option<u64>,
 }
 
+pub type DeviceReply = std::sync::mpsc::Receiver<Result<orbist_protocol::LocalReply, String>>;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HeavyGate {
     pub computer: String,
@@ -323,6 +325,10 @@ pub trait DeviceSource {
     }
     fn stop_heavy(&self) {
         orbist_trace::skip!("Fixtures and remote views have no local service");
+    }
+    fn device_request(&self, _request: orbist_protocol::LocalRequest) -> Option<DeviceReply> {
+        orbist_trace::skip!("Fixture devices have no authenticated service");
+        None
     }
     fn set_limit(&self, _node: Option<String>, _key: &str, _value: &str) -> Result<(), String> {
         orbist_trace::skip!("Only live devices support coordinator policy edits");

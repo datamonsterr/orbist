@@ -97,6 +97,7 @@ fn card_state(name: &str) -> Option<State> {
 }
 
 fn settings_tab(name: &str) -> Option<SettingsTab> {
+    orbist_trace::skip!("Maps a snapshot name to a settings page");
     Some(match name {
         "settings-appearance" => SettingsTab::Appearance,
         "settings-panels" => SettingsTab::Panels,
@@ -113,6 +114,9 @@ fn settings_tab(name: &str) -> Option<SettingsTab> {
         "settings-devices" => SettingsTab::Devices,
         "settings-personal-cloud" => SettingsTab::PersonalCloud,
         "settings-device-health" => SettingsTab::DeviceHealth(1),
+        "settings-phone-detail" => SettingsTab::DeviceHealth(4),
+        "settings-devices-long" => SettingsTab::Devices,
+        "settings-limits-long" => SettingsTab::Limits,
         "card-machine-setup" => SettingsTab::MachineSetup(1),
         "settings-observe" => SettingsTab::Observe,
         _ => return None,
@@ -179,6 +183,7 @@ fn record_state(name: &str) -> State {
 }
 
 fn settings_state(name: &str) -> Option<State> {
+    orbist_trace::skip!("Builds a static settings snapshot state");
     if name == "settings-appearance-light" {
         return Some(State {
             tab: Some(SettingsTab::Appearance),
@@ -204,6 +209,9 @@ fn settings_state(name: &str) -> Option<State> {
                 state.workspace = FixtureWorkspace::sample();
             }
             _ => {}
+        }
+        if name.ends_with("-long") {
+            state.workspace = FixtureWorkspace::crowded();
         }
         return Some(state);
     }

@@ -135,3 +135,118 @@ pub fn click(cx: &mut VisualTestContext, label: &str) {
     cx.simulate_click(at, gpui::Modifiers::default());
     cx.run_until_parked();
 }
+
+pub const MINIMUM_WINDOW: (f32, f32) = (640.0, 480.0);
+
+pub fn laid_out(cx: &mut VisualTestContext) -> Vec<(String, gpui::Bounds<gpui::Pixels>)> {
+    orbist_desktop::ui::probe::record();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let mut labels = orbist_desktop::ui::probe::take();
+    labels.sort();
+    labels.dedup();
+    let mut found: Vec<_> = labels
+        .into_iter()
+        .filter_map(|label| {
+            let selector: &'static str = Box::leak(label.clone().into_boxed_str());
+            cx.debug_bounds(selector).map(|bounds| (label, bounds))
+        })
+        .collect();
+    found.extend(
+        cx.debug_bounds("settings-column")
+            .map(|bounds| ("settings-column".to_owned(), bounds)),
+    );
+    found
+}
+
+pub fn escaping(
+    items: &[(String, gpui::Bounds<gpui::Pixels>)],
+    column: gpui::Bounds<gpui::Pixels>,
+) -> Vec<String> {
+    let slack = gpui::px(1.0);
+    let cards: Vec<_> = items
+        .iter()
+        .filter(|(label, _)| label.starts_with("card-"))
+        .collect();
+    let area = |bounds: &gpui::Bounds<gpui::Pixels>| {
+        f32::from(bounds.size.width) * f32::from(bounds.size.height)
+    };
+    let mut problems = Vec::new();
+    for (label, bounds) in items {
+        let inside_column = bounds.origin.x >= column.left() - slack
+            && bounds.origin.x < column.right()
+            && bounds.origin.y >= column.top() - slack;
+        if label.starts_with("card-")
+            || label == "settings-column"
+            || bounds.size.width <= gpui::px(0.0)
+            || !inside_column
+        {
+            continue;
+        }
+        if bounds.right() > column.right() + slack {
+            problems.push(format!("{label:?} leaves the column"));
+        }
+        let nearest = cards
+            .iter()
+            .filter(|(_, card)| card.contains(&bounds.origin))
+            .min_by(|(_, one), (_, other)| area(one).total_cmp(&area(other)));
+        if let Some((name, card)) = nearest
+            && (bounds.right() > card.right() + slack || bounds.left() < card.left() - slack)
+        {
+            problems.push(format!("{label:?} leaves {name}"));
+        }
+    }
+    problems
+}
+
+#[track_caller]
+pub fn assert_contained(cx: &mut VisualTestContext, what: &str) {
+    let items = laid_out(cx);
+    let column = items
+        .iter()
+        .find(|(label, _)| label == "settings-column")
+        .map(|(_, bounds)| *bounds);
+    let Some(column) = column else {
+        panic!("{what}: the settings column was not drawn");
+    };
+    assert!(
+        items.len() > 10,
+        "{what}: only {} elements measured",
+        items.len()
+    );
+    let problems = escaping(&items, column);
+    assert!(problems.is_empty(), "{what}: {problems:#?}");
+}
+
+pub fn repeated_glyphs(items: &[(String, gpui::Bounds<gpui::Pixels>)]) -> Vec<String> {
+    let area = |bounds: &gpui::Bounds<gpui::Pixels>| {
+        f32::from(bounds.size.width) * f32::from(bounds.size.height)
+    };
+    let cards: Vec<_> = items
+        .iter()
+        .filter(|(label, _)| label.starts_with("card-"))
+        .collect();
+    let mut seen_in: std::collections::BTreeMap<(String, String), usize> =
+        std::collections::BTreeMap::new();
+    for (label, bounds) in items {
+        let Some(name) = label
+            .strip_prefix("glyph:")
+            .and_then(|rest| rest.split('#').next())
+        else {
+            continue;
+        };
+        let nearest = cards
+            .iter()
+            .filter(|(_, card)| card.contains(&bounds.origin))
+            .min_by(|(_, one), (_, other)| area(one).total_cmp(&area(other)));
+        if let Some((card, _)) = nearest {
+            *seen_in
+                .entry(((*card).clone(), name.to_owned()))
+                .or_default() += 1;
+        }
+    }
+    seen_in
+        .into_iter()
+        .filter(|(_, count)| *count > 1)
+        .map(|((card, name), count)| format!("{name} appears {count} times in {card}"))
+        .collect()
+}

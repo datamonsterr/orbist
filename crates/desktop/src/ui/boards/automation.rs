@@ -639,9 +639,9 @@ pub fn rule(
     state: &PageState,
     cx: &mut Context<Shell>,
 ) -> Option<(Head, Vec<AnyElement>)> {
+    orbist_trace::skip!("Renders the rule page from the saved rule");
     let rule = shell.sources().rules().into_iter().nth(index)?;
     let mut head = Head::new(rule.name.clone(), "");
-    head.back = Some((tr!("Automation"), Intent::Open(SettingsTab::Automation)));
     head.beside = vec![state_dot(&rule), pill(&rule.project)];
     head.actions = vec![
         div()

@@ -664,3 +664,36 @@ design = "Stage views and functions"
 file = "Stg-TopBar.dc.html"
 width = 1440
 height = 1010
+
+[[state]]
+name = "settings-phone-detail"
+width = 880
+height = 760
+design = "Personal cloud and devices · v1"
+
+[[state.board]]
+file = "Set-PhoneDetail.dc.html"
+width = 880
+height = 760
+
+[[state]]
+name = "settings-devices-long"
+width = 1280
+height = 1580
+design = "Settings"
+
+[[state.board]]
+file = "Set-Devices.dc.html"
+width = 1280
+height = 1580
+
+[[state]]
+name = "settings-limits-long"
+width = 1280
+height = 1580
+design = "Settings"
+
+[[state.board]]
+file = "Set-Intelligence.dc.html"
+width = 1280
+height = 1580

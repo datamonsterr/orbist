@@ -11,6 +11,7 @@ mod figures;
 mod first_run;
 mod forms;
 mod general_page;
+pub mod probe;
 mod provider;
 mod search_panel;
 mod settings_figures;
@@ -476,6 +477,18 @@ impl Shell {
         self.composer.focus_handle(cx).is_focused(window)
     }
 
+    #[must_use]
+    pub fn settings_tab(&self) -> SettingsTab {
+        orbist_trace::skip!("Reads the open settings page");
+        self.pages.tab
+    }
+
+    #[must_use]
+    pub fn window_is_focused(&self, window: &Window) -> bool {
+        orbist_trace::skip!("Reads whether the window root holds keyboard focus");
+        self.root_focus.is_focused(window)
+    }
+
     pub fn open_overlay(&mut self, overlay: Overlay, window: &mut Window, cx: &mut Context<Self>) {
         if self.session.in_first_run() {
             return;
@@ -516,6 +529,11 @@ impl Shell {
             return;
         }
         if self.session.overlay() == Some(&Overlay::Settings) {
+            if self.pages.menu.as_deref() == Some(pages::PHONE_DIALOG) {
+                self.pages.menu = None;
+                self.sync_focus(window, cx);
+                return;
+            }
             let back = match self.pages.tab {
                 SettingsTab::PersonalCloud
                     if self.pages.cloud.selected.is_some()
@@ -525,10 +543,7 @@ impl Shell {
                 {
                     Some(SettingsTab::PersonalCloud)
                 }
-                SettingsTab::PersonalCloud
-                | SettingsTab::DeviceHealth(_)
-                | SettingsTab::MachineSetup(_) => Some(SettingsTab::Devices),
-                _ => None,
+                tab => tab.parent(),
             };
             if let Some(tab) = back {
                 self.run_setting(&Intent::Open(tab), window, cx);
@@ -2253,6 +2268,11 @@ impl Shell {
             let text = text.clone();
             self.composer
                 .update(cx, |input, cx| input.set_value(text, window, cx));
+        }
+        if matches!(intent, Intent::InvitePhone)
+            || matches!(intent, Intent::Menu(name) if name == pages::PHONE_DIALOG)
+        {
+            self.sync_focus(window, cx);
         }
         self.restyle(intent, window, cx);
         if matches!(intent, Intent::Open(_) | Intent::SetRule(..)) {

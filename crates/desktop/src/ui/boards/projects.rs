@@ -974,11 +974,10 @@ pub fn page(
     orbist_trace::skip!("page only builds view elements from current state and changes nothing");
     let settings = shell.sources().projects().into_iter().nth(index)?;
     let name = settings.project.name.clone();
-    let mut head = Head::new(
+    let head = Head::new(
         name.clone(),
         tr!("Where its work lives and how changes leave it."),
     );
-    head.back = Some((tr!("Projects"), Intent::Open(SettingsTab::Projects)));
     let mut body = vec![section(
         tr!("Details"),
         details(shell, index, &settings, state, cx),

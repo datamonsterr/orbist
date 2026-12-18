@@ -186,6 +186,9 @@
   .settings-nav { padding: 23px 13px; border-inline-end: 1px solid var(--line); background: var(--chrome); }
   .settings-nav .eyebrow { padding: 12px 9px 8px; }
   .settings-nav button { justify-content: flex-start; width: 100%; }
+  .settings-child { padding-left: 34px; font-size: 13px; }
+  .crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .crumb { padding: 0 2px; color: var(--muted, #98a4bd); }
   .settings-nav [aria-current="location"] { color: var(--cyan); background: #7fdcff0d; }
   .settings-main { width: min(100%, 1170px); margin-inline: auto; padding: 31px clamp(18px, 4vw, 64px) 48px; }
   .settings-main h1 { margin: 5px 0 7px; }
@@ -539,7 +542,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
           <select id="device-target" class="button" aria-label="Device"></select>
         </label>
         <div id="device-banner" role="status" hidden></div>
-        <p class="eyebrow" id="settings-eyebrow">Settings</p>
+        <nav class="eyebrow crumbs" id="settings-eyebrow" aria-label="Settings path">Settings</nav>
         <h1 id="settings-title" tabindex="-1">General</h1>
         <p class="muted" id="settings-lede"></p>
       </header>
@@ -573,6 +576,10 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         </section>
       </div>
       <div id="devices-page" hidden>
+      <section class="settings-section" id="first-mates" aria-labelledby="first-mates-title">
+        <header class="section-head row spread wrap"><h2 id="first-mates-title">Your first mates</h2></header>
+        <div class="panel list" id="first-mates-list"></div>
+      </section>
       <section class="settings-section" id="allow-desktop" aria-labelledby="desktop-title">
         <header class="section-head row spread wrap"><h2 id="desktop-title">Desktop access request</h2></header>
         <div class="panel pad stack">
@@ -629,15 +636,6 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         <div class="panel pad stack">
           <div class="row spread"><span>Connections from other devices · desk · Worker</span><button type="button" onclick="this.parentElement.remove()">End</button></div>
           <button type="button" id="add-phone">Add a phone</button>
-          <div id="phone-invite" class="row wrap" hidden>
-            <svg width="96" height="96" viewBox="-1 -1 9 9" role="img" aria-label="QR code placeholder" style="border-radius:6px;background:#e9eef8"><path d="M0 0h3v3H0zM4 0h3v3H4zM0 4h3v3H0zM4 4h1v1H4zM6 4h1v1H6zM5 5h1v1H5zM4 6h1v1H4zM6 6h1v1H6zM3 3h1v1H3z" fill="#05070d"/></svg>
-            <div class="stack">
-              <span class="small muted">Expires in 10 min</span>
-              <span class="small quiet">Address to type: 100.64.0.1:47624</span>
-              <code class="small">orbist://join?as=view&amp;at=…&amp;key=…&amp;code=…</code>
-              <div class="row wrap"><button type="button" id="copy-invite" aria-keyshortcuts="Alt+C">Copy link <kbd>Alt+C</kbd></button><button type="button" id="new-invite" aria-keyshortcuts="Alt+N">New code <kbd>Alt+N</kbd></button><button type="button" id="revoke-invite" aria-keyshortcuts="Alt+X" style="color:var(--lava)">Revoke <kbd>Alt+X</kbd></button></div>
-            </div>
-          </div>
         </div>
       </section>
       <section class="settings-section" id="phone" aria-labelledby="phone-title">
@@ -1050,9 +1048,10 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     const [group, id, title, , lede, sections] = settingsPages.find(page => page[1] === settingsPage);
     $("settings-pages").innerHTML = settingsPages.map(([name, key, label, glyph], index) =>
       (name !== settingsPages[index - 1]?.[0] ? `<p class="eyebrow">${name}</p>` : "") +
-      `<button class="plain" type="button" data-settings-page="${key}"${key === settingsPage ? ' aria-current="location"' : ""}>${icon(glyph)}${label}</button>`).join("");
+      `<button class="plain" type="button" data-settings-page="${key}"${key === settingsPage ? ' aria-current="location"' : ""}>${icon(glyph)}${label}</button>` +
+      (key === "devices" && settingsPage === "devices" ? '<button class="plain settings-child" type="button" data-settings-page="devices" data-child="cloud">Personal cloud</button>' : "")).join("");
     renderScope(id);
-    $("settings-eyebrow").textContent = "Settings / " + group;
+    $("settings-eyebrow").innerHTML = `<button class="plain crumb" type="button" data-settings-page="general" aria-label="Back: Settings">Settings</button> / <span aria-current="page">${title}</span>`;
     $("settings-title").textContent = title;
     $("settings-lede").textContent = lede;
     $("devices-page").hidden = id !== "devices";
@@ -1343,6 +1342,16 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     if (returnFocus?.isConnected && !returnFocus.closest("[hidden]")) returnFocus.focus();
     else if (!inSettings && !document.activeElement.closest("#projects")) $("tab-" + state.active).focus();
   });
+  function openPhoneInvite() {
+    modal("Add a phone", `<div class="row wrap">
+      <svg width="96" height="96" viewBox="-1 -1 9 9" role="img" aria-label="QR code placeholder" style="border-radius:6px;background:#e9eef8"><path d="M0 0h3v3H0zM4 0h3v3H4zM0 4h3v3H0zM4 4h1v1H4zM6 4h1v1H6zM5 5h1v1H5zM4 6h1v1H4zM6 6h1v1H6zM3 3h1v1H3z" fill="#05070d"/></svg>
+      <div class="stack">
+        <span class="small muted">Expires in 10 min</span>
+        <span class="small quiet">Address to type: 100.64.0.1:47624</span>
+        <code class="small">orbist://join?as=view&amp;at=…&amp;key=…&amp;code=…</code>
+        <div class="row wrap"><button type="button" id="copy-invite" aria-keyshortcuts="Alt+C">Copy link <kbd>Alt+C</kbd></button><button type="button" id="new-invite" aria-keyshortcuts="Alt+N">New code <kbd>Alt+N</kbd></button><button type="button" id="revoke-invite" aria-keyshortcuts="Alt+X" style="color:var(--lava)">Revoke <kbd>Alt+X</kbd></button></div>
+      </div></div>`, { label: "Settings / Devices", focus: "copy-invite" });
+  }
   const closeButton = '<button class="button" type="button" data-action="close">Cancel</button>';
   const taskRow = key => {
     const item = task(key);
@@ -1941,7 +1950,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       <details><summary>Personal cloud · ${escape(cloud.primary)}</summary>
         ${historyEntries(cloud.history.map(entry => Array.isArray(entry) ? entry : ["Earlier", entry]).concat([["14:00", "Studio opened locally"]]))}
       </details>
-    </div>`, { label: "Devices / Health and history", wide: true });
+    </div>`, { label: "Settings / Devices / " + devices[deviceId].name, wide: true });
   }
   function renderCloud() {
     const local = cloud.primary === "Local";
@@ -2205,7 +2214,15 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   }
 
 
+  function renderFirstMates() {
+    const coordinator = fleet().coordinator;
+    const host = coordinator ? deviceInfo(coordinator).name : "No computer";
+    const rows = state.projects.map(item => `<div class="list-row">${icon("brand")}<span class="grow"><strong>${escape(item.id === "global" ? "Global" : item.name)}</strong><br><span class="mono quiet">${escape(host)}</span></span></div>`);
+    $("first-mates-list").innerHTML = rows.length ? rows.join("") :
+      '<div class="list-row"><span class="grow">No first mates yet<br><span class="small quiet">Add a project and its first mate appears here with the computer it runs on.</span></span><button class="button" data-action="manage-mates" type="button">Add a project</button></div>';
+  }
   function renderDevices() {
+    renderFirstMates();
     renderCloud();
     renderSession();
     renderPhone();
@@ -2530,11 +2547,10 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       renderDevices();
       $(group).querySelector(`[data-device="${deviceId}"]`).focus();
     }
-    if (event.target.closest("#add-phone, #revoke-invite")) {
-      const shown = Boolean(event.target.closest("#add-phone"));
-      $("phone-invite").hidden = !shown;
-      $("add-phone").hidden = shown;
-      $(shown ? "copy-invite" : "add-phone").focus();
+    if (event.target.closest("#add-phone")) openPhoneInvite();
+    if (event.target.closest("#revoke-invite")) {
+      announce("The link was revoked.", true);
+      overlay.close();
     }
     if (event.target.closest("#copy-invite")) announce("Invite link copied.", true);
     if (event.target.closest("#new-invite")) announce("A new one-use link replaced the shown one.", true);
@@ -2556,7 +2572,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
   document.addEventListener("keydown", event => {
     const invite = { KeyC: "copy-invite", KeyN: "new-invite", KeyX: "revoke-invite" }[event.code];
-    if (invite && event.altKey && !$("phone-invite").hidden && !$("devices-page").hidden) {
+    if (invite && event.altKey && overlay.open && $(invite)) {
       event.preventDefault();
       $(invite).click();
     }
@@ -2649,9 +2665,18 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   $("back-stage").addEventListener("click", showStage);
   $("open-settings").addEventListener("click", openSettings);
   $("settings-pages").addEventListener("click", event => {
-    const page = event.target.closest("[data-settings-page]")?.dataset.settingsPage;
+    const link = event.target.closest("[data-settings-page]");
+    const page = link?.dataset.settingsPage;
     if (!page) return;
     showSettings(previousSettingsFocus, page);
+    if (link.dataset.child === "cloud") {
+      $("cloud-title").parentElement.open = true;
+      $("cloud-title").focus();
+    }
+  });
+  $("settings-eyebrow").addEventListener("click", event => {
+    const page = event.target.closest("[data-settings-page]")?.dataset.settingsPage;
+    if (page) showSettings(previousSettingsFocus, page);
   });
   $("open-search").addEventListener("click", openSearch);
   $("open-board").addEventListener("click", openBoard);

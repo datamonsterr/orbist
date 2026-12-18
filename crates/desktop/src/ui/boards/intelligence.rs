@@ -639,8 +639,9 @@ fn lined(
     spoken: String,
     controls: Vec<AnyElement>,
 ) -> AnyElement {
+    orbist_trace::skip!("Renders one settings row");
     row(spoken)
-        .child(icon(glyph, 16.0, theme::muted()))
+        .child(super::super::common::glyph(glyph, 16.0, theme::muted()))
         .child(titled(title.to_owned(), sub.to_owned()))
         .children(controls)
         .into_any_element()
@@ -1327,6 +1328,7 @@ fn run_limits(board: &ModelBoard, cx: &mut Context<Shell>) -> [AnyElement; 9] {
     let policy = &board.limits;
     let mut setting =
         |title: &str,
+         glyph: &str,
          current: u64,
          values: [u64; 3],
          change: fn(&mut orbist_engine::execution::limits::Limits, u64)| {
@@ -1354,7 +1356,7 @@ fn run_limits(board: &ModelBoard, cx: &mut Context<Shell>) -> [AnyElement; 9] {
                 })
                 .collect();
             lined(
-                "pulse",
+                glyph,
                 title,
                 "",
                 title.to_owned(),
@@ -1364,48 +1366,56 @@ fn run_limits(board: &ModelBoard, cx: &mut Context<Shell>) -> [AnyElement; 9] {
     [
         setting(
             tr!("Silence (seconds)"),
+            "pause",
             policy.silence,
             [300, 600, 1800],
             |p, n| p.silence = n,
         ),
         setting(
             tr!("No progress (seconds)"),
+            "stop",
             policy.no_progress,
             [600, 1800, 3600],
             |p, n| p.no_progress = n,
         ),
         setting(
             tr!("Work duration (seconds)"),
+            "clock",
             policy.wall_clock.unwrap_or_default(),
             [0, 3600, 7200],
             |p, n| p.wall_clock = (n > 0).then_some(n),
         ),
         setting(
             tr!("Command timeout (seconds)"),
+            "terminal",
             policy.commands.timeout,
             [600, 1800, 3600],
             |p, n| p.commands.timeout = n,
         ),
         setting(
             tr!("Command memory (GiB)"),
+            "cpu",
             policy.commands.max_rss >> 30,
             [4, 8, 16],
             |p, n| p.commands.max_rss = n << 30,
         ),
         setting(
             tr!("Context ceiling (tokens)"),
+            "gauge",
             policy.context.unwrap_or_default(),
             [0, 100_000, 200_000],
             |p, n| p.context = (n > 0).then_some(n),
         ),
         setting(
             tr!("Large turn (tokens)"),
+            "max",
             policy.large_input,
             [50_000, 100_000, 200_000],
             |p, n| p.large_input = n,
         ),
         setting(
             tr!("Claude cache (seconds)"),
+            "claude",
             policy.cache_ttl.get("claude").copied().unwrap_or(300),
             [0, 300, 3600],
             |p, n| {
@@ -1414,6 +1424,7 @@ fn run_limits(board: &ModelBoard, cx: &mut Context<Shell>) -> [AnyElement; 9] {
         ),
         setting(
             tr!("Codex cache (seconds)"),
+            "hexagon",
             policy.cache_ttl.get("codex").copied().unwrap_or(300),
             [0, 300, 3600],
             |p, n| {
@@ -1457,10 +1468,17 @@ fn limits(board: &ModelBoard, cx: &mut Context<Shell>) -> AnyElement {
         Intent::Reporting(!board.reporting),
         cx,
     );
+    let names: Vec<&str> = board
+        .skills
+        .split(", ")
+        .filter(|name| !name.is_empty())
+        .collect();
+    let count = match names.len() {
+        0 => tr!("No skills").to_owned(),
+        1 => tr!("1 skill").to_owned(),
+        many => tr!("{count} skills", count = many),
+    };
     let skills = vec![
-        mono(board.skills.clone(), 12.0)
-            .text_color(theme::quiet())
-            .into_any_element(),
         link(
             tr!("Global instructions and skills: Edit"),
             tr!("Edit"),
@@ -1468,6 +1486,22 @@ fn limits(board: &ModelBoard, cx: &mut Context<Shell>) -> AnyElement {
             cx,
         )
         .into_any_element(),
+        div()
+            .w_full()
+            .min_w_0()
+            .flex()
+            .flex_wrap()
+            .gap(px(6.0))
+            .pl(px(28.0))
+            .children(names.into_iter().map(|name| {
+                mono(name.to_owned(), 12.0)
+                    .px(px(8.0))
+                    .py(px(2.0))
+                    .rounded(px(6.0))
+                    .bg(theme::raised())
+                    .text_color(theme::quiet())
+            }))
+            .into_any_element(),
     ];
     orbist_trace::skip!("Render model and run limits for the current settings");
     divided(
@@ -1490,7 +1524,7 @@ fn limits(board: &ModelBoard, cx: &mut Context<Shell>) -> AnyElement {
                 vec![summarize],
             ),
             lined(
-                "pulse",
+                "usage",
                 tr!("Usage reporting"),
                 "",
                 tr!("Setting Usage reporting").to_owned(),
@@ -1499,7 +1533,7 @@ fn limits(board: &ModelBoard, cx: &mut Context<Shell>) -> AnyElement {
             lined(
                 "book",
                 tr!("Global instructions and skills"),
-                "",
+                &count,
                 tr!("Global instructions and skills: {a0}", a0 = board.skills),
                 skills,
             ),

@@ -345,6 +345,19 @@ fn live_devices_worker_rollout(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_standalone_computer_lists_its_global_first_mate(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let served = Served::new(folder.path(), Programs::none());
+    let (shell, cx) = window(cx, &served);
+    press(cx, "enter");
+    show_settings(&shell, cx, SettingsTab::Devices);
+    let computer = served.devices().standby.active;
+    assert_seen(cx, &[&format!("Global: {computer}")]);
+    assert!(!seen(cx, "No first mates yet"));
+    assert!(!seen(cx, "First mate: Take over"));
+}
+
+#[gpui::test]
 fn live_devices_rows_and_control_actions_over_a_two_computer_fleet(cx: &mut TestAppContext) {
     let folder = tempfile::tempdir().expect("a temporary folder");
     let served = Served::new(folder.path(), Programs::none());
@@ -951,6 +964,7 @@ fn verify_takeover(
     standby_cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(2400.0)));
     press(standby_cx, "enter");
     show_settings(&standby_shell, standby_cx, SettingsTab::Devices);
+    assert_seen(standby_cx, &["First mate: Take over"]);
     click(standby_cx, "Take over");
     assert_seen(
         standby_cx,

@@ -638,9 +638,11 @@ pub fn view(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head,
         let recap = board.work.iter().max_by_key(|work| work.share).map_or_else(
             || tr!("No usage in this period").to_owned(),
             |work| {
-                format!(
-                    "{} · {}% · {} tokens",
-                    work.name, work.share, board.total.tokens
+                tr!(
+                    "{name} · {share}% · {tokens} tokens",
+                    name = work.name,
+                    share = work.share,
+                    tokens = board.total.tokens
                 )
             },
         );

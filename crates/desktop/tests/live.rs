@@ -2677,6 +2677,7 @@ fn board_uses_recorded_completion_times() {
 fn move_secret_uses_the_masked_vault_form(cx: &mut TestAppContext) {
     let folder = tempfile::tempdir().expect("temporary home");
     let first = home(folder.path());
+    signed_in(&first, &[Harness::Claude]);
     let (shell, cx) = window(cx, &first);
     press(cx, "enter");
     common::show_settings(&shell, cx, SettingsTab::Secrets);

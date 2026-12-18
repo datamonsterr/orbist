@@ -177,7 +177,7 @@ fn add(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> AnyElement 
             "move",
             tr!("Migrate a kunchenguid/firstmate setup"),
             tr!("Bring your projects over"),
-            Intent::Menu("firstmate folder".into()),
+            Intent::Menu("firstmate-folder".into()),
         ),
     ]
     .into_iter()
@@ -203,7 +203,7 @@ fn add(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> AnyElement 
         )
         .into_any_element();
     let open = state.menu.as_deref() == Some(FOLDER_FORM);
-    let migrate = state.menu.as_deref() == Some("firstmate folder");
+    let migrate = state.menu.as_deref() == Some("firstmate-folder");
     let form = card()
         .children(migrate.then(|| div().child(tr!("Add one Firstmate folder at a time. Settings and secrets stay in the original tool."))))
         .flex_row()

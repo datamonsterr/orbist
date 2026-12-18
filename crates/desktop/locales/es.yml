@@ -502,6 +502,7 @@ _version: 1
 "Uses configured GitHub checkout": "Usa el repositorio de GitHub configurado"
 "Queued": "En cola"
 "ran in {provider} cloud": "se ejecutó en la nube de {provider}"
+"{name} · {share}% · {tokens} tokens": "{name} · {share} % · {tokens} tokens"
 "{provider} cloud": "Nube de {provider}"
 "{title} · {boundary} · device verification": "{title} · {boundary} · verificación local"
 "Device diff checked · {branch}": "Cambios comprobados · {branch}"

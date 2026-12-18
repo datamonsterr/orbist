@@ -1487,6 +1487,7 @@ _version: 1
 "{name} menu: {entry}": "{name} menu: {entry}"
 "{name} option: {option}": "{name} option: {option}"
 "{name} · {a0} links": "{name} · {a0} links"
+"{name} · {share}% · {tokens} tokens": "{name} · {share}% · {tokens} tokens"
 "{name}: Actions": "{name}: Actions"
 "{name}: Change": "{name}: Change"
 "{name}: Check now": "{name}: Check now"

@@ -588,15 +588,21 @@ enum SyncOutcome {
     Moved(Option<String>),
 }
 
-fn moved_successor(reason: &str) -> Option<Option<String>> {
+#[derive(Debug, PartialEq, Eq)]
+enum RefusalKind {
+    Moved(Option<String>),
+    Other,
+}
+
+fn classify_refusal(reason: &str) -> RefusalKind {
     orbist_trace::skip!("Pure refusal parsing helper; callers record desktop.home_moved");
     if let Some(leader) = reason.strip_prefix("not leader, current coordinator is ") {
         let leader = leader.trim();
-        Some((!leader.is_empty()).then(|| leader.to_owned()))
+        RefusalKind::Moved((!leader.is_empty()).then(|| leader.to_owned()))
     } else if reason == Refusal::StaleGeneration.to_string() {
-        Some(None)
+        RefusalKind::Moved(None)
     } else {
-        None
+        RefusalKind::Other
     }
 }
 
@@ -752,9 +758,10 @@ impl Worker {
     }
 
     fn lost(&mut self) -> Duration {
-        orbist_trace::skip!("Worker::lost is a pure read over its arguments and records nothing");
+        orbist_trace::skip!("The retry owner records failed dials and service disconnects");
         let now = self.clock.mono_ms();
-        let decision = if self.retry.is_connected() {
+        // A service that starts but fails its first View also consumes a reopen.
+        let decision = if self.socket.is_some() || self.retry.is_connected() {
             self.retry.on_disconnected(now, (self.jitter)())
         } else {
             self.retry.on_dial_failure((self.jitter)())
@@ -904,7 +911,7 @@ impl Worker {
             let mut given_up = false;
             let error = match call(&socket, &next.sent()) {
                 Ok(LocalReply::Refused { reason }) => {
-                    if let Some(successor) = moved_successor(&reason) {
+                    if let RefusalKind::Moved(successor) = classify_refusal(&reason) {
                         return Ok(FlushOutcome::Moved(successor));
                     }
                     Some(reason)
@@ -964,8 +971,10 @@ impl Worker {
         self.retry = PeerRetryOwner::new();
         let mut mirror = held(&self.mirror);
         mirror.cards.disconnected();
-        mirror.transition(State::Restarting);
-        mirror.moved_to = None;
+        // Keep the successor visible until the retry has a result.
+        if mirror.state != State::Moved {
+            mirror.transition(State::Restarting);
+        }
         mirror.fallback = None;
         mirror.remote = false;
         mirror.version += 1;
@@ -984,7 +993,9 @@ impl Worker {
     }
 
     fn sync_step(&mut self) -> Duration {
-        orbist_trace::skip!("Delegates to Worker::sync and transition helpers, which record events");
+        orbist_trace::skip!(
+            "Delegates to Worker::sync and transition helpers, which record events"
+        );
         match self.sync() {
             Ok(SyncOutcome::Connected) => TICK,
             Ok(SyncOutcome::Moved(successor)) => {
@@ -1069,7 +1080,7 @@ impl Worker {
         let view = match call(&socket, &LocalRequest::View)? {
             LocalReply::View(view) => view,
             LocalReply::Refused { reason } => {
-                if let Some(successor) = moved_successor(&reason) {
+                if let RefusalKind::Moved(successor) = classify_refusal(&reason) {
                     return Ok(SyncOutcome::Moved(successor));
                 }
                 return Err(io::Error::other(format!(
@@ -1593,14 +1604,14 @@ mod tests {
     #[test]
     fn moved_successor_parses_not_leader_and_stale_generation() {
         assert_eq!(
-            moved_successor("not leader, current coordinator is studio"),
-            Some(Some("studio".to_owned()))
+            classify_refusal("not leader, current coordinator is studio"),
+            RefusalKind::Moved(Some("studio".to_owned()))
         );
         assert_eq!(
-            moved_successor(&Refusal::StaleGeneration.to_string()),
-            Some(None)
+            classify_refusal(&Refusal::StaleGeneration.to_string()),
+            RefusalKind::Moved(None)
         );
-        assert_eq!(moved_successor("some other error"), None);
+        assert_eq!(classify_refusal("some other error"), RefusalKind::Other);
     }
 
     #[cfg(unix)]
@@ -1724,6 +1735,8 @@ mod tests {
 
         active.store(true, Ordering::SeqCst);
         worker.restart();
+        assert_eq!(held(&worker.mirror).state, State::Moved);
+        assert_eq!(held(&worker.mirror).moved_to.as_deref(), Some("standby"));
         assert_eq!(worker.step(), TICK);
         assert_eq!(held(&worker.mirror).state, State::Connected);
         assert_eq!(held(&worker.mirror).moved_to, None);
@@ -1767,7 +1780,10 @@ mod tests {
             }
         });
 
-        let link = Link::new(missing(directory.path()), directory.path().join("unsent.json"))?;
+        let link = Link::new(
+            missing(directory.path()),
+            directory.path().join("unsent.json"),
+        )?;
         link.settle();
         let before = views.load(Ordering::SeqCst);
         for watch_id in 0..20 {

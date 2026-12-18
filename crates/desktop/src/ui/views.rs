@@ -491,6 +491,7 @@ fn unsent_actions(keyed: bool, cx: &mut Context<Shell>) -> Vec<AnyElement> {
 }
 
 fn reconnect_actions(cx: &mut Context<Shell>) -> Vec<AnyElement> {
+    orbist_trace::skip!("Builds the button whose click is traced by reconnect_service");
     vec![
         action("reconnect-service", tr!("Reconnect"))
             .on_click(cx.listener(|shell, _, window, cx| shell.reconnect_service(window, cx)))
@@ -522,6 +523,7 @@ fn service_actions(asking: bool, cx: &mut Context<Shell>) -> Vec<AnyElement> {
 }
 
 pub fn notices(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
+    orbist_trace::skip!("Renders existing notices and service status on each frame");
     let mut lines: Vec<(String, gpui::Hsla)> = shell
         .inbox
         .urgent

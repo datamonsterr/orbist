@@ -145,6 +145,7 @@ fn connect_button(id: &'static str, label: &'static str) -> gpui::Stateful<gpui:
 }
 
 fn connect_card(shell: &Shell, key: &str, cx: &mut Context<Shell>) -> gpui::Div {
+    orbist_trace::skip!("Pairing card renders private connection details");
     let command = format!("orbist --headless request-desktop {key}");
     let status = shell
         .joining
@@ -208,6 +209,7 @@ fn connect_card(shell: &Shell, key: &str, cx: &mut Context<Shell>) -> gpui::Div 
 }
 
 fn connect(shell: &Shell, key: &str, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Read-only layout of the first-run pairing screen");
     aside(
         tr!("Next step · connect"),
         connect_card(shell, key, cx).into_any_element(),
@@ -215,6 +217,7 @@ fn connect(shell: &Shell, key: &str, cx: &mut Context<Shell>) -> AnyElement {
 }
 
 pub fn connect_overlay(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
+    orbist_trace::skip!("Read-only layout of the reconnect dialog");
     let Some(key) = shell.workspace.desktop_key() else {
         return div().into_any_element();
     };
@@ -225,15 +228,11 @@ pub fn connect_overlay(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                 .w(px(460.0))
                 .child(connect_card(shell, &key, cx))
                 .child(
-                    div()
-                        .mt(px(8.0))
-                        .flex()
-                        .justify_end()
-                        .child(
-                            connect_button("close-connect", tr!("Close")).on_click(cx.listener(
-                                |shell, _, window, cx| shell.dismiss(window, cx),
-                            )),
+                    div().mt(px(8.0)).flex().justify_end().child(
+                        connect_button("close-connect", tr!("Close")).on_click(
+                            cx.listener(|shell, _, window, cx| shell.dismiss(window, cx)),
                         ),
+                    ),
                 ),
         )
         .into_any_element()

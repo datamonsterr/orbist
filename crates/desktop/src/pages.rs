@@ -182,6 +182,12 @@ pub enum DestructivePrompt {
     Reset,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TakeoverPrompt {
+    Hidden,
+    Confirm,
+}
+
 #[derive(Clone, Debug)]
 pub struct PageState {
     pub settings_error: Option<String>,
@@ -196,7 +202,7 @@ pub struct PageState {
     pub observe: Observe,
     pub menu: Option<String>,
     pub confirming_retry: bool,
-    pub confirming_takeover: bool,
+    pub takeover: TakeoverPrompt,
     pub recovery_guide: bool,
     pub destructive: Option<DestructivePrompt>,
     pub usage: UsageView,
@@ -263,7 +269,7 @@ impl Default for PageState {
             observe: Observe::default(),
             menu: None,
             confirming_retry: false,
-            confirming_takeover: false,
+            takeover: TakeoverPrompt::Hidden,
             recovery_guide: false,
             destructive: None,
             usage: UsageView::default(),
@@ -504,14 +510,14 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         | Intent::ShowActions(..) => view(intent, state),
         Intent::RetryMove => sources.retry_move(),
         Intent::CancelHomeMove(id) => sources.cancel_home_move(id),
-        Intent::PromptTakeover => state.confirming_takeover = true,
-        Intent::CancelTakeover => state.confirming_takeover = false,
+        Intent::PromptTakeover => state.takeover = TakeoverPrompt::Confirm,
+        Intent::CancelTakeover => state.takeover = TakeoverPrompt::Hidden,
         Intent::ConfirmTakeover => {
-            state.confirming_takeover = false;
+            state.takeover = TakeoverPrompt::Hidden;
             sources.take_over(true);
         }
         Intent::PlannedTakeover(target) => {
-            state.confirming_takeover = false;
+            state.takeover = TakeoverPrompt::Hidden;
             sources.planned_takeover(target);
         }
         Intent::Device(name, action) => sources.device_action(name, action.clone()),

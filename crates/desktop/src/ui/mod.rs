@@ -510,6 +510,9 @@ impl Shell {
     }
 
     pub fn sync_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        orbist_trace::skip!(
+            "Restores keyboard focus after navigation without changing the session"
+        );
         if self.session.in_first_run() {
             if !self.joining.link.focus_handle(cx).is_focused(window) {
                 self.root_focus.focus(window, cx);
@@ -719,6 +722,7 @@ impl Shell {
     }
 
     pub fn reconnect_service(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        orbist_trace::event!("desktop.reconnect_requested");
         self.workspace.retry_service();
         if self.workspace.desktop_key().is_some() {
             self.open_overlay(Overlay::Connect, window, cx);
@@ -937,6 +941,7 @@ impl Shell {
     }
 
     fn open_focused(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        orbist_trace::skip!("The selected action records its own transition");
         if self.session.in_first_run() {
             if self.connects_first_run() {
                 self.connect_home(window, cx);

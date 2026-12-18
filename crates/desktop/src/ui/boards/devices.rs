@@ -16,7 +16,7 @@ use super::super::{
 use super::{Head, act, card, divided, floating, item, outline, row, section, segmented, titled};
 use crate::flows::{Enrollment, Pairing, Profile};
 use crate::keys::keycap_for;
-use crate::pages::{Intent, PageState};
+use crate::pages::{Intent, PageState, TakeoverPrompt};
 use crate::sources::{Device, DeviceAction, DeviceBoard, Mate, PhoneInvite, TailscaleState};
 use crate::theme;
 
@@ -886,7 +886,7 @@ fn standby(board: &DeviceBoard, state: &PageState, cx: &mut Context<Shell>) -> A
     ] {
         rows.extend(value.as_ref().map(|value| fact(name, value)));
     }
-    if state.confirming_takeover {
+    if state.takeover == TakeoverPrompt::Confirm {
         rows.push(
             row(tr!("Confirm takeover of the active home on this standby?"))
                 .min_h(px(36.0))

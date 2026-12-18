@@ -92,13 +92,13 @@ Built binaries live in `target/debug/orbist` (desktop + `--headless`) and `targe
 
 ### Install a release
 
-Only nightly builds exist until the first stable release, so pass the nightly channel. The installers verify SHA-256 checksums and minisign signatures; review [`install.sh`](./packaging/install/install.sh) or [`install.ps1`](./packaging/install/install.ps1) first if you prefer.
+The installer asks for a channel, stable or nightly. Only nightly builds exist until the first stable release, so choose nightly for now. Pass `--channel nightly` (`-Channel nightly` on Windows) to skip the question. The installers verify SHA-256 checksums and minisign signatures; review [`install.sh`](./packaging/install/install.sh) or [`install.ps1`](./packaging/install/install.ps1) first if you prefer.
 
 | Target | Command |
 | --- | --- |
-| macOS / Linux / WSL (desktop) | `curl -fsSL https://orbister.github.io/orbist/install.sh \| sh -s -- --channel nightly` |
+| macOS / Linux / WSL (desktop) | `curl -fsSL https://orbister.github.io/orbist/install.sh \| sh` |
 | macOS / Linux / WSL (headless) | `curl -fsSL https://orbister.github.io/orbist/install.sh \| sh -s -- --channel nightly --headless --yes` |
-| Windows (PowerShell 5.1+) | `& ([scriptblock]::Create((irm https://orbister.github.io/orbist/install.ps1))) -Channel nightly` |
+| Windows (PowerShell 5.1+) | `irm https://orbister.github.io/orbist/install.ps1 \| iex` |
 
 Packages are on [GitHub Releases](https://github.com/orbister/orbist/releases): `.deb` (`sudo apt install ./orbist-*.deb`), `.dmg` for macOS and a per-user `.exe` installer for Windows. Builds are unsigned for now: on macOS right-click Orbist and choose Open; Windows SmartScreen may warn. The desktop checks for updates every six hours and offers them from a banner; pick Stable or Nightly in Settings.
 

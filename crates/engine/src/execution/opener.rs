@@ -75,7 +75,6 @@ fn relay_trace(reader: io::PipeReader, program: String) -> Option<mpsc::Receiver
     let (done_tx, done_rx) = mpsc::sync_channel(1);
     thread::Builder::new()
         .name("orbist-opener-trace".into())
-        .stack_size(64 * 1024)
         .spawn(move || {
             drain_trace(reader, &program);
             let _sent = done_tx.send(());

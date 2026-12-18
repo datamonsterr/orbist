@@ -142,7 +142,7 @@ pub(super) fn listen(reports: mpsc::WeakUnboundedSender<Report>) {
         return;
     };
     let Ok(sources) = serde_json::from_str::<Vec<Source>>(&config) else {
-        eprintln!("Invalid GitHub hook configuration");
+        orbist_trace::err!("Invalid GitHub hook configuration");
         return;
     };
     if sources.iter().enumerate().any(|(i, s)| {
@@ -152,7 +152,7 @@ pub(super) fn listen(reports: mpsc::WeakUnboundedSender<Report>) {
                 .iter()
                 .any(|other| s.name == other.name || s.secret == other.secret)
     }) {
-        eprintln!("GitHub hooks need distinct names and secrets");
+        orbist_trace::err!("GitHub hooks need distinct names and secrets");
         return;
     }
     let address = std::env::var("ORBIST_HOOK_BIND").unwrap_or_else(|_| "127.0.0.1:9714".into());

@@ -259,6 +259,7 @@ impl Notifier {
     }
 
     pub(crate) fn answered(&mut self, pin: &str, status: u16, now: Instant) -> bool {
+        orbist_trace::skip!("Push payloads are private; delivery records outcomes");
         match status {
             429 => {
                 self.held.insert(pin.to_owned(), now + HELD);
@@ -269,13 +270,14 @@ impl Notifier {
                 return true;
             }
             200..=299 => {}
-            other => eprintln!("phone: the push relay answered {other}"),
+            other => orbist_trace::err!("phone: the push relay answered {other}"),
         }
         false
     }
 }
 
 async fn forget(jobs: &mpsc::Sender<Job>, pin: String, refused: PushRegistration) {
+    orbist_trace::skip!("Push tokens are private; the caller records removal");
     let outcome = listen::ask(jobs, move |home, _| {
         let Ok(Some(mut phone)) = super::phone(home, &pin) else {
             return Ok(());
@@ -288,7 +290,7 @@ async fn forget(jobs: &mpsc::Sender<Job>, pin: String, refused: PushRegistration
     })
     .await;
     if let Ok(Err(error)) = outcome {
-        eprintln!("phone: {error}");
+        orbist_trace::err!("phone: {error}");
     }
 }
 

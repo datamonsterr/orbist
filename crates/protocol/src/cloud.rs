@@ -392,8 +392,19 @@ pub struct HistoryPage {
     pub next: Option<u32>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProviderSetup {
+    pub kind: ProviderKind,
+    pub missing: Vec<String>,
+    pub problem: Option<Reason>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CloudView {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sign_in: Option<Vec<Issuer>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub provider_setup: Vec<ProviderSetup>,
     #[serde(default)]
     pub destinations: Vec<Destination>,
     #[serde(default)]

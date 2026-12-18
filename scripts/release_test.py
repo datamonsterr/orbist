@@ -89,7 +89,19 @@ class ReleaseTest(unittest.TestCase):
         self.assertIn("docker build --pull --no-cache", builds)
         self.assertEqual(before.count("ref: ${{ needs.check.outputs.sha }}"), 5)
         self.assertIn("cache-disabled: true", archive)
-        self.assertNotIn("secrets.", jobs)
+        linux = builds.split("Build against glibc 2.31")[1].split("\n      - ")[0]
+        native = builds.split("Build macOS and Windows binaries")[1].split("\n      - ")[0]
+        for step in (linux, native):
+            self.assertIn("bash scripts/release-oidc", step.split("cargo build")[0])
+            self.assertIn("PREVIEW: ${{ inputs.dry_run }}", step)
+            for provider in ("GITHUB", "GOOGLE"):
+                for suffix, source in (("ID", "vars"), ("SECRET", "secrets")):
+                    name = f"ORBIST_{provider}_CLIENT_{suffix}"
+                    binding = name + ": ${{ " + source + "." + name + " }}"
+                    self.assertIn(binding, step.split("run: |")[0])
+                    self.assertEqual(workflow.count(binding), 2)
+                    self.assertIn("-e " + name, linux)
+        self.assertEqual(jobs.count("secrets."), 4)
         self.assertNotIn("contents: write", before)
         self.assertIn("contents: write", publish)
         self.assertIn("!inputs.dry_run && inputs.tag != ''", publish)
@@ -167,6 +179,19 @@ class ReleaseTest(unittest.TestCase):
                                              HEAD_SHA=head, EXISTING=existing, CI_RESULT=ci))
             self.assertEqual("created" in result.stdout, allowed, result)
             self.assertEqual(result.returncode == 0, ci == "success", result)
+
+    def test_release_oidc(self):
+        names = [f"ORBIST_{provider}_CLIENT_{suffix}" for provider in ("GITHUB", "GOOGLE")
+                 for suffix in ("ID", "SECRET")]
+        for preview, absent in (("true", names), ("false", names), ("false", names[:1]), ("false", [])):
+            env = {key: "placeholder" for key in names}
+            env.update({key: "  " if i == 0 else "" for i, key in enumerate(absent)})
+            result = subprocess.run(["bash", "scripts/release-oidc"], text=True, capture_output=True,
+                                    env=dict(env, PREVIEW=preview))
+            self.assertEqual(result.returncode, int(preview == "false" and bool(absent)))
+            self.assertNotIn("placeholder", result.stdout + result.stderr)
+            for name in names:
+                self.assertEqual(name in result.stderr, preview == "false" and name in absent)
 
     def test_stamp(self):
         workflow = Path(".github/workflows/release.yml").read_text()

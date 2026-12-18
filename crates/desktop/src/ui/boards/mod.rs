@@ -3,6 +3,7 @@ mod automation;
 pub(super) mod cloud;
 mod devices;
 mod fleet;
+mod import;
 mod integrations;
 mod intelligence;
 #[cfg(any(debug_assertions, feature = "alpha"))]
@@ -112,6 +113,10 @@ pub fn act(
     let keyboard = matches!(
         &intent,
         Intent::NextLanguage
+            | Intent::PreviewImportHome
+            | Intent::ImportHome
+            | Intent::ClearImportPreview
+            | Intent::ImportLocal(_)
             | Intent::EditMcp(..)
             | Intent::SaveMcp
             | Intent::RunMcp(..)

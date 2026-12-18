@@ -140,6 +140,7 @@ pub fn sample() -> CloudView {
     orbist_trace::skip!("Builds static fixture cloud data for previews and tests");
     let mut view = CloudView {
         version: VERSION,
+        sign_in: Some(vec![Issuer::GitHub, Issuer::Google]),
         destinations: vec![Destination {
             kind: ProviderKind::Cloudflare,
             instance: Id::default(),

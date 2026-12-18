@@ -244,7 +244,7 @@ impl Home {
         if let Err(error) =
             orbist_engine::execution::disclosure::UsageLog::set_reporting(directory, active)
         {
-            eprintln!("Cannot save phone diagnostic consent: {error}");
+            orbist_trace::err!("Cannot save phone diagnostic consent: {error}");
         }
         self.change(|prefs| prefs.reporting = active);
     }
@@ -399,7 +399,7 @@ impl Home {
         orbist_trace::skip!("Rebuilds the read-only desktop mirror after service updates");
         match restore(&self.link) {
             Ok(coordinator) => *self.coordinator.borrow_mut() = coordinator,
-            Err(error) => eprintln!("Cannot read what the Orbist service holds: {error}"),
+            Err(error) => orbist_trace::err!("Cannot read what the Orbist service holds: {error}"),
         }
     }
 
@@ -570,6 +570,7 @@ impl Home {
     }
 
     fn change<T>(&self, edit: impl FnOnce(&mut Prefs) -> T) -> T {
+        orbist_trace::skip!("Settings writes are traced by their intents");
         let mut prefs = self.prefs.borrow_mut();
         let outcome = edit(&mut prefs);
         let saved = serde_json::to_value(&*prefs)
@@ -584,7 +585,7 @@ impl Home {
                 Ok(self.desktop.apply(&[Change::Put(record)])?)
             });
         if let Err(error) = saved {
-            eprintln!("Cannot save the desktop settings: {error:#}");
+            orbist_trace::err!("Cannot save the desktop settings: {error:#}");
         }
         outcome
     }
@@ -1184,7 +1185,7 @@ impl Workspace for LiveWorkspace {
             "ok": result.is_ok()
         );
         if let Err(error) = &result {
-            eprintln!("Cannot take the ask: {error}");
+            orbist_trace::err!("Cannot take the ask: {error}");
         }
         result.is_ok()
     }
@@ -1230,6 +1231,7 @@ impl Workspace for LiveWorkspace {
     }
 
     fn save_draft(&self, mate: &str, text: &str) {
+        orbist_trace::skip!("Draft text is private; storage failures go to the console");
         let Some(target) = target(mate).filter(|_| self.shown.is_some()) else {
             return;
         };
@@ -1238,16 +1240,17 @@ impl Workspace for LiveWorkspace {
             text: text.to_owned(),
         };
         if let Err(error) = self.home.send(&LocalRequest::Submit(command)) {
-            eprintln!("Cannot keep the draft: {error}");
+            orbist_trace::err!("Cannot keep the draft: {error}");
         }
     }
 
     fn viewing(&self, mate: &str, recent: &[String]) {
+        orbist_trace::skip!("Navigation is traced by the shell");
         let Some(target) = target(mate).filter(|_| self.shown.is_some()) else {
             return;
         };
         if let Err(error) = self.home.send(&LocalRequest::Select { target }) {
-            eprintln!("Cannot remember the view: {error}");
+            orbist_trace::err!("Cannot remember the view: {error}");
         }
         if self.home.prefs.borrow().recent != recent {
             self.home.change(|prefs| prefs.recent = recent.to_vec());
@@ -1292,7 +1295,7 @@ impl Workspace for LiveWorkspace {
             }
             Err(error) => {
                 orbist_trace::event!("desktop.home_leave_failed", "error": error.to_string());
-                eprintln!("Cannot leave the other computer: {error}");
+                orbist_trace::err!("Cannot leave the other computer: {error}");
             }
         }
     }

@@ -119,7 +119,7 @@ impl Outbound for UsageLog {
     fn send(&mut self, channel: Channel, destination: &str, body: Scrubbed) {
         orbist_trace::skip!("Direct sink calls delegate to the fallible log writer");
         if let Err(error) = self.try_send(channel, destination, body) {
-            eprintln!("Cannot record diagnostic: {error}");
+            orbist_trace::err!("Cannot record diagnostic: {error}");
         }
     }
 

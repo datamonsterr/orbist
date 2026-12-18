@@ -1119,8 +1119,11 @@ fn import_reply(data: &Path, request: &LocalRequest, now_ms: u64) -> Option<Loca
                 *acknowledge,
             )
             .map(|mut value| {
-                if *open_pr && let Some(map) = value.as_object_mut() {
-                    map.insert("pr_requested".to_owned(), json!(true));
+                if let Some(map) = value.as_object_mut() {
+                    map.insert("destination".to_owned(), json!(target.to_string_lossy()));
+                    if *open_pr {
+                        map.insert("pr_requested".to_owned(), json!(true));
+                    }
                 }
                 LocalReply::Output(value)
             });

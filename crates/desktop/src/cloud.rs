@@ -136,6 +136,15 @@ impl State {
         }
         true
     }
+    fn review_destination(&mut self, view: &CloudView, value: &str) -> Option<LocalRequest> {
+        orbist_trace::skip!("Destination input remains private");
+        let kind = self.selected?;
+        let Some(instance) = value.trim().parse().ok().and_then(|n| Id::new(n).ok()) else {
+            self.message = Some(tr!("Enter a valid destination ID."));
+            return None;
+        };
+        Some(plan(view, kind, instance))
+    }
     pub fn apply(&mut self, action: &Action, sources: &dyn SettingsSources) {
         orbist_trace::skip!("Cloud actions contain private inputs. The service traces requests.");
         self.message = None;
@@ -176,12 +185,10 @@ impl State {
                 plan(&view, *kind, instance)
             }
             Action::Review(value) => {
-                let Some(kind) = self.selected else { return };
-                let Some(instance) = value.trim().parse().ok().and_then(|n| Id::new(n).ok()) else {
-                    self.message = Some(tr!("Enter a valid destination ID."));
+                let Some(request) = self.review_destination(&view, value) else {
                     return;
                 };
-                plan(&view, kind, instance)
+                request
             }
             Action::Reset(capability) => {
                 let mut routes = view.routes.clone();

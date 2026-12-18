@@ -14,6 +14,7 @@ use std::{
 struct Guarded {
     transport: Box<dyn Transport>,
     offline: PathBuf,
+    upgrading: PathBuf,
 }
 impl Transport for Guarded {
     fn send(&self, request: &Req) -> Result<Resp, Reason> {
@@ -21,15 +22,25 @@ impl Transport for Guarded {
         if self.offline.try_exists().unwrap_or(true) {
             return Err(Reason::Offline);
         }
+        if self.upgrading.try_exists().unwrap_or(true) {
+            return Err(Reason::Locked);
+        }
         self.transport.send(request)
     }
 }
 
-struct Session;
-impl Platform for Session {
+struct Provisioned;
+impl Platform for Provisioned {
     fn ensure(&mut self, d: Destination, b: Binding) -> Result<Id, Reason> {
-        orbist_trace::skip!("Only an existing Managed session can be registered");
-        if b != Binding::Session {
+        orbist_trace::skip!("Bind an existing Managed session or a previously deployed Worker");
+        if !matches!(
+            (d.kind, b),
+            (ProviderKind::OrbistManaged, Binding::Session)
+                | (
+                    ProviderKind::Cloudflare,
+                    Binding::Worker | Binding::D1 | Binding::SqliteObject | Binding::R2
+                )
+        ) {
             return Err(Reason::Denied);
         }
         Ok(d.instance)
@@ -57,6 +68,7 @@ fn connect(
         Box::new(Guarded {
             transport,
             offline: base.join("strict-offline"),
+            upgrading: dir.join("upgrading"),
         })
     };
     let https =
@@ -66,7 +78,7 @@ fn connect(
     let store = match kind {
         ProviderKind::OrbistManaged => {
             let url = secrets.secret("endpoint")?;
-            service.provision(&plan, &mut Session)?;
+            service.provision(&plan, &mut Provisioned)?;
             OrbistManaged::connect(id, https(&url)?, secrets, "token").into_store(workspace)?
         }
         ProviderKind::Cloudflare => {
@@ -88,14 +100,8 @@ fn connect(
             if dir.join("r2").exists() {
                 plan.selected.insert(Binding::R2);
             }
-            service.provision(&plan, &mut api)?;
-            Cloudflare::connect(
-                id,
-                https(api.worker_url().ok_or(Reason::Unavailable)?)?,
-                secrets,
-                "token",
-            )
-            .into_store(workspace)?
+            let url = deployment(&dir, secrets.as_ref(), &mut service, &plan, &mut api)?;
+            Cloudflare::connect(id, https(&url)?, secrets, "token").into_store(workspace)?
         }
         ProviderKind::Docker => {
             let socket = PathBuf::from(secrets.secret("endpoint")?.as_str());
@@ -208,7 +214,10 @@ impl Runtime {
             ("docker", ProviderKind::Docker),
         ] {
             let driver = Driver(base.join(name));
-            if driver.0.join("upgrading").exists() && driver.recover().is_err() {
+            if ProviderKind::SELF_HOSTED.contains(&kind)
+                && driver.0.join("upgrading").exists()
+                && driver.recover().is_err()
+            {
                 continue;
             }
             if let Ok(pair) = connect(base, name, kind, workspace) {
@@ -240,5 +249,41 @@ impl Runtime {
             let _result = service.upgrade(&mut driver, Compatibility::Compatible);
             self.drivers.retain(|(dest, _)| *dest != d);
         }
+    }
+}
+
+fn deployment(
+    dir: &Path,
+    secrets: &dyn Secrets,
+    service: &mut Service,
+    plan: &Plan,
+    api: &mut CloudflareApi,
+) -> Result<String, Reason> {
+    orbist_trace::skip!("Deployment receipt keeps a pinned Worker intact across restarts");
+    let id = service.destination().instance;
+    let receipt = dir.join("deployment");
+    let account = secrets.secret("account")?;
+    let selection = orbist_cloud::digest(
+        &serde_json::to_vec(&(id, account.as_str(), &plan.selected))
+            .map_err(|_| Reason::Invalid)?,
+    );
+    if receipt.try_exists().map_err(|_| Reason::Denied)? {
+        let (prior, url): ([u8; 32], String) =
+            serde_json::from_slice(&std::fs::read(&receipt).map_err(|_| Reason::Denied)?)
+                .map_err(|_| Reason::Corrupt)?;
+        if prior != selection {
+            return Err(Reason::Conflict);
+        }
+        service.provision(plan, &mut Provisioned)?;
+        Ok(url)
+    } else {
+        service.provision(plan, api)?;
+        let url = api.worker_url().ok_or(Reason::Unavailable)?.to_owned();
+        super::vault::write_private(
+            &receipt,
+            &serde_json::to_vec(&(selection, &url)).map_err(|_| Reason::Invalid)?,
+        )
+        .map_err(|_| Reason::Unavailable)?;
+        Ok(url)
     }
 }

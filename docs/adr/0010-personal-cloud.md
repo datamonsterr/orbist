@@ -279,7 +279,7 @@ No credentials are accepted through desktop requests.
   [script migration tags](https://developers.cloudflare.com/api/resources/workers/subresources/scripts/methods/list/),
   [SQLite classes](https://developers.cloudflare.com/durable-objects/reference/durable-objects-migrations/)
   and [D1 creation](https://developers.cloudflare.com/api/resources/d1/subresources/database/methods/create/)
-  define the provisioning requests. Keep the selected storage mode stable.
+  define the provisioning requests. Keep the selected storage mode stable. The private deployment receipt prevents startup from redeploying a pinned Worker.
 * Docker needs `endpoint` (absolute Engine Unix socket path) and `port` (free
   loopback port). Build with `docker build -t orbist-store:1 crates/cloud/docker`.
   The service checks ownership of volume orbist-data-ID on recreation.

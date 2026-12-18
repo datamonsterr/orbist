@@ -265,9 +265,8 @@ fn hosted_move_survives_interruption_before_and_after_activation() -> anyhow::Re
             Arc,
             atomic::{AtomicBool, Ordering},
         },
-        time::Duration,
     };
-    use tiny_http::{Method, Response, Server};
+    use tiny_http::Server;
     let folder = tempfile::tempdir()?;
     let base = folder.path().join("home/personal-cloud");
     let vault = base.join("managed");
@@ -311,44 +310,7 @@ fn hosted_move_survives_interruption_before_and_after_activation() -> anyhow::Re
     assert!(server.try_recv()?.is_none());
     fs::remove_file(offline)?;
     let paused = Arc::new(AtomicBool::new(true));
-    let block = paused.clone();
-    let _server = std::thread::spawn(move || {
-        let mut version = 0u64;
-        let mut bytes = vec![];
-        while let Ok(Some(mut req)) = server.recv_timeout(Duration::from_secs(10)) {
-            assert_eq!(req.url(), "/v1/workspaces/1/store");
-            assert!(req.headers().iter().any(|h|h.field.equiv("Authorization") && h.value.as_str()=="Bearer session"));
-            let (code, body) = if req.method() == &Method::Get {
-                if version == 0 {
-                    (204, vec![])
-                } else {
-                    (200, bytes.clone())
-                }
-            } else if block.load(Ordering::SeqCst) {
-                (409, vec![])
-            } else {
-                let old = req
-                    .headers()
-                    .iter()
-                    .find(|h| h.field.equiv("x-orbist-version"))
-                    .expect("CAS")
-                    .value
-                    .as_str()
-                    .parse::<u64>()
-                    .expect("version");
-                assert_eq!(version, old);
-                version += 1;
-                bytes = version.to_be_bytes().to_vec();
-                req.as_reader()
-                    .read_to_end(&mut bytes)
-                    .expect("sealed body");
-                assert!(!String::from_utf8_lossy(&bytes).contains("workspace"));
-                (204, vec![])
-            };
-            req.respond(Response::from_data(body).with_status_code(code))
-                .expect("response");
-        }
-    });
+    let _server = mock_store(server, paused.clone());
     assert!(matches!(
         home.cloud_request(apply),
         Ok(LocalReply::Pending(_))
@@ -399,4 +361,50 @@ fn hosted_move_survives_interruption_before_and_after_activation() -> anyhow::Re
         Destination::default()
     );
     Ok(())
+}
+
+fn mock_store(
+    server: tiny_http::Server,
+    block: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> std::thread::JoinHandle<()> {
+    use std::{sync::atomic::Ordering, time::Duration};
+    use tiny_http::{Method, Response};
+
+    std::thread::spawn(move || {
+        let mut version = 0u64;
+        let mut bytes = vec![];
+        while let Ok(Some(mut req)) = server.recv_timeout(Duration::from_secs(10)) {
+            assert_eq!(req.url(), "/v1/workspaces/1/store");
+            assert!(req.headers().iter().any(|h|h.field.equiv("Authorization") && h.value.as_str()=="Bearer session"));
+            let (code, body) = if req.method() == &Method::Get {
+                if version == 0 {
+                    (204, vec![])
+                } else {
+                    (200, bytes.clone())
+                }
+            } else if block.load(Ordering::SeqCst) {
+                (409, vec![])
+            } else {
+                let old = req
+                    .headers()
+                    .iter()
+                    .find(|h| h.field.equiv("x-orbist-version"))
+                    .expect("CAS")
+                    .value
+                    .as_str()
+                    .parse::<u64>()
+                    .expect("version");
+                assert_eq!(version, old);
+                version += 1;
+                bytes = version.to_be_bytes().to_vec();
+                req.as_reader()
+                    .read_to_end(&mut bytes)
+                    .expect("sealed body");
+                assert!(!String::from_utf8_lossy(&bytes).contains("workspace"));
+                (204, vec![])
+            };
+            req.respond(Response::from_data(body).with_status_code(code))
+                .expect("response");
+        }
+    })
 }

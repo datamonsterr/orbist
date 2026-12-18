@@ -230,7 +230,7 @@ fn cloudflare_refusals_stay_visible() -> Test {
         .requests()
         .into_iter()
         .filter(|r| r.method == "PUT")
-        .map(|r| r.text().to_owned())
+        .map(|r| r.text())
         .collect();
     assert_eq!(
         uploads

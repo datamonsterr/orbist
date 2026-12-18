@@ -17,13 +17,15 @@ struct Journal {
 }
 
 fn journal(home: &Coordinator, id: Id) -> Result<Journal> {
-    let record = home
-        .records(Scope::Engine)
-        .map_err(|_| UNAVAILABLE)?
-        .into_iter()
-        .find(|r| r.key == MOVE)
+    orbist_trace::skip!("Keep prior cutover receipts available across an interrupted reverse move");
+    let key = format!("{MOVE}/{}", id.get());
+    let records = home.records(Scope::Engine).map_err(|_| UNAVAILABLE)?;
+    let record = records
+        .iter()
+        .find(|r| r.key == key)
+        .or_else(|| records.iter().find(|r| r.key == MOVE))
         .ok_or("No migration in progress")?;
-    let entry: Journal = serde_json::from_value(record.value).map_err(|_| UNAVAILABLE)?;
+    let entry: Journal = serde_json::from_value(record.value.clone()).map_err(|_| UNAVAILABLE)?;
     if entry.plan.id != id {
         return Err("Review the current migration");
     }
@@ -117,11 +119,15 @@ impl Runtime {
             before: view.routes.clone(),
             after,
         };
-        home.commit_with(None, &[put(MOVE.into(), view.revision, &entry)?])
-            .map_err(|_| UNAVAILABLE)?;
+        home.commit_with(
+            None,
+            &[put(format!("{MOVE}/{}", id.get()), view.revision, &entry)?],
+        )
+        .map_err(|_| UNAVAILABLE)?;
         self.moving = Some(id);
         view.migration = Some(MoveStatus {
             digest: None,
+            paused: None,
             id,
             from: plan.from,
             to: plan.to,
@@ -147,9 +153,13 @@ impl Runtime {
         if self.moving != Some(id) {
             return;
         }
-        if self.resume(home, &mut view, id, false).is_err() {
+        if let Err(reason) = self.resume(home, &mut view, id, false) {
             self.moving = None;
-            return;
+            let Ok(saved) = self.read(home) else { return };
+            view = saved;
+            if let Some(status) = &mut view.migration {
+                status.paused = Some(reason.to_owned());
+            }
         }
         let Some(next) = view.revision.checked_add(1) else {
             return;
@@ -160,6 +170,23 @@ impl Runtime {
             && home.commit_with(None, &[write]).is_err()
         {
             eprintln!("Cannot save migration progress. Rechecking provider receipts");
+        }
+    }
+    fn held(&self, view: &CloudView, rollback: bool, p: cloud::MovePlan) -> Vec<(Resource, Id)> {
+        orbist_trace::skip!("Compute reservations released by aborting Managed cutover");
+        let workspace = view.workspace;
+        if rollback
+            && p.to.kind == cloud::ProviderKind::OrbistManaged
+            && view.routes.primary.kind != cloud::ProviderKind::OrbistManaged
+        {
+            view.device_names
+                .keys()
+                .map(|id| (Resource::Computers, *id))
+                .chain(self.mobile_devices.keys().map(|id| (Resource::Phones, *id)))
+                .chain([(Resource::Workspaces, workspace)])
+                .collect()
+        } else {
+            Vec::new()
         }
     }
     pub(super) fn resume(
@@ -173,19 +200,7 @@ impl Runtime {
         let entry = journal(home, id)?;
         let p = entry.plan;
         let workspace = view.workspace;
-        let held: Vec<(Resource, Id)> = if rollback
-            && p.to.kind == cloud::ProviderKind::OrbistManaged
-            && view.routes.primary.kind != cloud::ProviderKind::OrbistManaged
-        {
-            view.device_names
-                .keys()
-                .map(|id| (Resource::Computers, *id))
-                .chain(self.mobile_devices.keys().map(|id| (Resource::Phones, *id)))
-                .chain([(Resource::Workspaces, workspace)])
-                .collect()
-        } else {
-            Vec::new()
-        };
+        let held = self.held(view, rollback, p);
         let status = view
             .migration
             .as_mut()
@@ -248,6 +263,7 @@ impl Runtime {
                 })?;
             status.digest = Some(source.head().map_err(|_| UNAVAILABLE)?.manifest);
         }
+        status.paused = None;
         let reply = Reply::Migration(status.clone());
         if status.phase == Phase::Active {
             let epoch = target.epoch().map_err(|_| UNAVAILABLE)?;

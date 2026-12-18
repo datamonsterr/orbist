@@ -3444,7 +3444,17 @@ fn remote_roles_cannot_run_or_see_forge_sign_in() {
 
 #[test]
 fn remote_roles_cannot_inherit_local_cloud_authority() {
+    use orbist_protocol::cloud::{ApprovedPrune, Change, UpgradeChoice};
     let view = orbist_protocol::cloud::CloudView::default();
+    let rollback = LocalRequest::RollbackMove(Change::new(&view, view.workspace));
+    let cleanup = LocalRequest::CleanupSource(Change::new(
+        &view,
+        ApprovedPrune {
+            id: view.workspace,
+            source: view.routes.primary,
+        },
+    ));
+    let upgrade = LocalRequest::UpgradeService(Change::new(&view, UpgradeChoice::Automatic));
     let restore = LocalRequest::ConfirmRestore(orbist_protocol::cloud::Change::new(
         &view,
         orbist_protocol::cloud::Id::default(),
@@ -3460,7 +3470,7 @@ fn remote_roles_cannot_inherit_local_cloud_authority() {
         Role::Witness,
         Role::Coordinator,
     ] {
-        for request in [&restore, &migrate] {
+        for request in [&restore, &migrate, &rollback, &cleanup, &upgrade] {
             assert!(!allowed(role, request));
             assert!(!allowed(role, &request.clone().keyed("nested".into())));
         }

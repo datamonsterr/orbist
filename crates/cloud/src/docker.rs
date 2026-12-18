@@ -129,7 +129,8 @@ impl DockerEngine {
         let mut response = self
             .engine
             .send(&Req::new("POST", path.clone()).json(&body)?)?;
-        if response.status == 404 {
+        orbist_trace::skip!("Container creation includes the private service token");
+        if response.status == 404 && self.spec.image.contains('/') {
             self.pull()?;
             response = self.engine.send(&Req::new("POST", path).json(&body)?)?;
         }

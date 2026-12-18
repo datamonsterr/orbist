@@ -626,6 +626,9 @@ pub fn page(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
                     digest
                 ),
             ));
+            if let Some(reason) = &m.paused {
+                body.push(text(reason.clone()));
+            }
             let mut line = row(tr!("Workspace move")).child(action(
                 tr!("Roll back move"),
                 Action::RollbackMove(m.id),

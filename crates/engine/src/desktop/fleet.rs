@@ -1171,10 +1171,10 @@ fn home_move_view(home: &Coordinator) -> Result<Option<fleet::HomeMoveView>, Rep
 
 pub fn home_move_projects(home: &Coordinator) -> Result<Vec<orbist_fleet::Project>, ReplicaError> {
     orbist_trace::skip!("Read-only project list for home move shipping");
-    Ok(projects(home)?
+    Ok(super::all_projects(home)?
         .into_iter()
         .map(|project| orbist_fleet::Project {
-            name: project.settings.name,
+            name: format!("project-{}", project.id.0),
             root: project.folder,
         })
         .collect())

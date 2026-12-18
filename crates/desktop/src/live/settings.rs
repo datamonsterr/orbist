@@ -855,6 +855,16 @@ fn election_status(
     }
 }
 
+fn move_percent(moving: &orbist_protocol::fleet::HomeMoveView) -> (String, u8) {
+    orbist_trace::skip!("Projects home move progress for the Devices board");
+    let percent = if moving.status == "completed" {
+        100
+    } else {
+        u8::try_from((u16::from(moving.step) * 100) / 6).unwrap_or(0)
+    };
+    (moving.target.clone(), percent)
+}
+
 fn takeover_mates(computer: &str, standby: &Standby) -> Vec<Mate> {
     orbist_trace::skip!("Projects standby actions for the Devices board");
     let mut mates = Vec::new();
@@ -1432,14 +1442,7 @@ impl DeviceSource for Home {
                 Some((fingerprint.to_owned(), format!("{:?}", desktop.role)))
             })
             .collect();
-        let moving = fleet.home_move.as_ref().map(|mv| {
-            let percent = if mv.status == "completed" {
-                100
-            } else {
-                u8::try_from((u16::from(mv.step) * 100) / 6).unwrap_or(0)
-            };
-            (mv.target.clone(), percent)
-        });
+        let moving = fleet.home_move.as_ref().map(move_percent);
         let standby_info = live_standby(&self.computer, &fleet);
         let fleet_ui = self.fleet_ui.borrow();
         let pairing = fleet.pairing.clone().or_else(|| fleet_ui.pairing.clone());

@@ -454,7 +454,6 @@ impl Runtime {
             if let Err(reason) = machine::settle_remote_maintenance(home, &node) {
                 eprintln!("Cannot settle remote maintenance for {}: {reason}", node.0);
             }
-            // Advancing the service without worker contact must not trigger replication.
             if let Some(status) = home.status(&node, home.now())
                 && status.liveness == orbist_fleet::Liveness::Online
             {

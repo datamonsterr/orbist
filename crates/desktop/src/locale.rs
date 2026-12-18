@@ -8,6 +8,7 @@ pub const LOCALES: &[(&str, &str)] = &[
     ("Tiếng Việt", "vi"),
     ("简体中文", "zh-Hans"),
     ("繁體中文", "zh-Hant"),
+    ("日本語", "ja"),
 ];
 
 static SHOWN: Mutex<Option<HashSet<&'static str>>> = Mutex::new(None);

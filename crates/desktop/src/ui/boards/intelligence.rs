@@ -167,7 +167,7 @@ fn edit_glyph(field: Field) -> &'static str {
         Field::UseOn => "folder",
         Field::FirstMate => "user",
         Field::Crewmate => "crew",
-        Field::Share => "group",
+        Field::Share => "link",
         Field::Model => "cpu",
         Field::Price => "coin",
         Field::Budget => "scale",
@@ -222,8 +222,6 @@ fn row_menu(account: &Account, cx: &mut Context<Shell>) -> AnyElement {
             item(format!("{id}: {name}"), glyph, name, intent, cx)
                 .when(name == tr!("Disconnect"), |line| {
                     line.text_color(theme::lava())
-                        .border_t_1()
-                        .border_color(theme::hairline())
                 })
                 .into_any_element()
         }))

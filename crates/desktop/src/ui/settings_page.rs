@@ -956,7 +956,11 @@ fn live_start_over(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
 
 fn general(shell: &Shell, cx: &mut Context<Shell>) -> Vec<AnyElement> {
     orbist_trace::skip!("Composes General settings from current preferences");
-    let mut rows = permissions(shell, cx);
+    let mut rows = Vec::new();
+    if let Some(view) = shell.sources().general() {
+        rows.extend(super::general_page::sections(shell, &view, cx));
+    }
+    rows.extend(permissions(shell, cx));
     rows.push(shell.dictation.settings(cx));
     let sections = shell.workspace.general_settings().iter().map(|section| {
         if section.name == "Version" {

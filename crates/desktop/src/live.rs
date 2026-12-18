@@ -29,6 +29,7 @@ use crate::sources::SettingsSources;
 
 mod cards;
 mod diagnostics;
+mod general;
 mod link;
 mod outbox;
 mod prefs;

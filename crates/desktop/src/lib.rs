@@ -8,6 +8,7 @@ rust_i18n::i18n!("locales", fallback = "en");
 pub mod announce;
 pub mod assets;
 pub mod audio;
+pub mod autostart;
 pub mod brand;
 pub mod card;
 pub mod cases;

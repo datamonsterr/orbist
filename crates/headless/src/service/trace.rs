@@ -139,6 +139,7 @@ macro_rules! operation_only {
             | Request::CloseTask { .. }
             | Request::RetainTasks { .. }
             | Request::ExportHistory
+            | Request::SetCopyRetention { .. }
             | Request::CreateWorkspace { .. }
             | Request::SwitchWorkspace { .. }
             | Request::AddRepository { .. }

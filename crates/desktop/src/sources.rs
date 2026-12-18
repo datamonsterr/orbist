@@ -1119,8 +1119,47 @@ pub trait ObserveSource {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GeneralToggle {
+    pub on: bool,
+    pub unsupported: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GeneralView {
+    pub start_at_login: GeneralToggle,
+    pub notify: GeneralToggle,
+    pub show_in_dock: GeneralToggle,
+    pub keep_files: bool,
+    pub keep_days: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GeneralChoice {
+    StartAtLogin(bool),
+    Notify(bool),
+    ShowInDock(bool),
+    KeepFiles(bool),
+    KeepDays(u32),
+}
+
+pub const KEEP_DAYS: [u32; 4] = [1, 7, 30, 0];
+
+pub trait GeneralSource {
+    fn general(&self) -> Option<GeneralView> {
+        orbist_trace::skip!("Fixture sources have no live General preferences");
+        None
+    }
+
+    fn set_general(&self, _choice: GeneralChoice) -> Result<(), String> {
+        orbist_trace::skip!("Fixture sources keep General preferences in the page");
+        Err("General settings are not live".to_owned())
+    }
+}
+
 pub trait SettingsSources:
     AppearanceSource
+    + GeneralSource
     + ProjectSource
     + DeviceSource
     + ModelSource

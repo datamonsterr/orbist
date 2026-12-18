@@ -499,3 +499,42 @@ fn copies_keep_both_edits_and_recover_a_failed_preparation() {
         Err(Unprepared::Failed)
     );
 }
+
+#[test]
+fn only_finished_unpinned_idle_copies_are_swept() {
+    let root = scratch("sweep");
+    let repository = root.join("repository");
+    std::fs::create_dir_all(&repository).unwrap();
+    git_in(&repository, &["init", "-q", "-b", "main"]);
+    git_in(
+        &repository,
+        &["commit", "-q", "--allow-empty", "-m", "base"],
+    );
+    let copies = root.join("copies");
+    std::fs::create_dir_all(&copies).unwrap();
+    let mut home = home(&scratch("sweep-home"));
+    let names = ["open", "old", "recent", "pinned"];
+    for name in names {
+        isolate_copy(&repository, &copies, &TaskId(name.into())).unwrap();
+    }
+    work::close_task(&mut home, &TaskId("old".into()), 10).unwrap();
+    work::close_task(&mut home, &TaskId("recent".into()), 500).unwrap();
+    work::close_task(&mut home, &TaskId("pinned".into()), 10).unwrap();
+    work::pin_task(&mut home, &TaskId("pinned".into())).unwrap();
+    let swept = work::sweep_copies(&home, &copies, 100).unwrap();
+    let outcome = |name: &str| swept.iter().find(|s| s.task == name).unwrap().removed;
+    assert_eq!(outcome("old"), Ok(()));
+    assert_eq!(outcome("open"), Err(work::Kept::NotFinished));
+    assert_eq!(outcome("recent"), Err(work::Kept::TooRecent));
+    assert_eq!(outcome("pinned"), Err(work::Kept::Pinned));
+    assert!(!copies.join("old").exists());
+    for name in ["open", "recent", "pinned"] {
+        assert!(copies.join(name).exists(), "{name}");
+    }
+    work::mark_delivered(&mut home, &TaskId("open".into()), 20).unwrap();
+    let again = work::sweep_copies(&home, &copies, 100).unwrap();
+    assert_eq!(
+        again.iter().find(|s| s.task == "open").unwrap().removed,
+        Ok(())
+    );
+}

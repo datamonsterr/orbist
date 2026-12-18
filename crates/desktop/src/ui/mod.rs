@@ -9,6 +9,7 @@ mod draw;
 mod figures;
 mod first_run;
 mod forms;
+mod general_page;
 mod provider;
 mod search_panel;
 mod settings_figures;
@@ -790,6 +791,9 @@ impl Shell {
     #[must_use]
     pub fn notify_enabled(&self) -> bool {
         orbist_trace::skip!("Read-only check of the user's notification preference");
+        if let Some(view) = self.sources().general() {
+            return view.notify.on;
+        }
         self.workspace
             .general_settings()
             .iter()
@@ -1814,6 +1818,13 @@ impl Shell {
         match intent {
             Intent::ToggleRecoveryGuide => {
                 self.pages.recovery_guide = !self.pages.recovery_guide;
+                cx.notify();
+                true
+            }
+            Intent::General(choice) => {
+                if let Err(error) = self.workspace.sources().set_general(*choice) {
+                    self.set_notice(Some(error), cx);
+                }
                 cx.notify();
                 true
             }

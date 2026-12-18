@@ -1973,6 +1973,8 @@ fn traces() -> Vec<Trace> {
     all
 }
 
+impl crate::sources::GeneralSource for FixtureSettings {}
+
 impl ObserveSource for FixtureSettings {
     fn build(&self) -> Build {
         self.build

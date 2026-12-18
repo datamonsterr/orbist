@@ -568,6 +568,9 @@ pub enum LocalRequest {
         confirmed: bool,
     },
     ExportHistory,
+    SetCopyRetention {
+        days: Option<u32>,
+    },
     CreateWorkspace {
         name: String,
     },

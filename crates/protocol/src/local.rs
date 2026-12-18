@@ -599,15 +599,12 @@ pub enum LocalRequest {
         value: String,
     },
     AppliedSettings,
-    RunDeviceHeavy {
+    StartHeavy {
         task: String,
         command: String,
     },
     HeavyStatus,
     StopHeavy,
-    CleanupJobs {
-        scope: String,
-    },
     PinTask {
         task: String,
     },

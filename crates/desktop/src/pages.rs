@@ -206,7 +206,6 @@ pub enum Intent {
     CheckKeyring,
     DeleteHistory,
     ExportHistory,
-    StopJobs,
     RunHeavy(gpui::Entity<gpui_component::input::InputState>),
     HeavyRun(String),
     HeavyStop,
@@ -733,9 +732,6 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         }
         Intent::HeavyRun(command) => sources.run_heavy(command),
         Intent::HeavyStop => sources.stop_heavy(),
-        Intent::StopJobs => {
-            state.vault_notice = Some(sources.stop_leftover_jobs().unwrap_or_else(|error| error));
-        }
         Intent::CheckSecret(name) => {
             state.vault_notice = Some(
                 sources

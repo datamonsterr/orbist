@@ -283,12 +283,6 @@ fn history(confirm: Option<bool>, board: &SecretBoard, cx: &mut Context<Shell>) 
             .border_color(theme::danger_edge())
             .text_color(theme::lava()),
         )
-        .child(outline(
-            tr!("Stop leftover commands"),
-            tr!("Stop leftover commands"),
-            Intent::StopJobs,
-            cx,
-        ))
         .into_any_element()
 }
 

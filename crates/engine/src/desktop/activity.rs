@@ -143,10 +143,11 @@ impl Processes for HostProcesses {
         orbist_trace::skip!("Sends termination signal to a verified registered process");
         #[cfg(unix)]
         {
-            std::process::Command::new("kill")
-                .args(["-TERM", &pid.to_string()])
-                .status()
-                .is_ok_and(|status| status.success())
+            use rustix::process::{Pid, Signal, kill_process};
+            i32::try_from(pid)
+                .ok()
+                .and_then(Pid::from_raw)
+                .is_some_and(|target| kill_process(target, Signal::TERM).is_ok())
         }
         #[cfg(windows)]
         {

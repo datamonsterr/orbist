@@ -565,8 +565,79 @@ fn storage_request(
         LocalRequest::RunServiceAction { action, confirmed } => Some(data_reply(
             run_service_action_reply(home, action, *confirmed),
         )),
-        _ => None,
+        other => device_request(home, data, other),
     }
+}
+
+fn device_request(
+    home: &mut Coordinator,
+    data: &Path,
+    request: &LocalRequest,
+) -> Option<LocalReply> {
+    orbist_trace::skip!("Carries setting and heavy payloads; the service records the operation");
+    Some(match request {
+        LocalRequest::DeviceConfig { device } => {
+            output(target(home, device.clone()).and_then(|node| config_view(home, &node)))
+        }
+        LocalRequest::SetDeviceSetting {
+            device,
+            key,
+            value,
+            base_revision,
+        } => output(target(home, device.clone()).and_then(|node| {
+            let config = home.edit_device(&node, *key, *value, *base_revision)?;
+            if node == home.identity().node_key {
+                let result = desktop::install_revision(data, config.desired, &config.values);
+                home.settle_local_settings(config.desired, result.clone().err())
+                    .map_err(text)?;
+                result?;
+            }
+            config_view(home, &node)
+        })),
+        LocalRequest::DeviceSignIn { device } => {
+            output(target(home, Some(device.clone())).and_then(|node| {
+                if !home
+                    .status(&node, orbist_protocol::Timestamp(crate::view::millis()))
+                    .is_some_and(|s| s.liveness == orbist_fleet::Liveness::Online)
+                {
+                    return Err("Offline".into());
+                }
+                if home.control(&node).map_err(text)?.is_some_and(|c| {
+                    matches!(
+                        c.state,
+                        orbist_fleet::ControlState::Waiting | orbist_fleet::ControlState::Sent
+                    )
+                }) {
+                    return Err("Device busy".into());
+                }
+                home.order_control(&node, DeviceControl::SignInCodex)
+                    .map_err(text)?;
+                config_view(home, &node)
+            }))
+        }
+        LocalRequest::ApplySetting {
+            name,
+            revision,
+            value,
+        } => output(
+            desktop::apply_device_setting(data, name, *revision, value)
+                .and_then(|receipt| serde_json::to_value(receipt).map_err(text)),
+        ),
+        LocalRequest::AppliedSettings => output(
+            desktop::applied_device_settings(data)
+                .and_then(|receipts| serde_json::to_value(receipts).map_err(text)),
+        ),
+        LocalRequest::StartHeavy { task, command } => output(
+            desktop::start_heavy_command(home, data, task, command)
+                .and_then(|report| serde_json::to_value(report).map_err(text)),
+        ),
+        LocalRequest::HeavyStatus => output(desktop::heavy_status(home)),
+        LocalRequest::StopHeavy => desktop::stop_heavy_job().map_or_else(
+            |reason| LocalReply::Refused { reason },
+            |()| LocalReply::Done,
+        ),
+        _ => return None,
+    })
 }
 
 fn device_control(home: &mut Coordinator, target: &str, action: DeviceControl) -> Outcome {
@@ -1089,20 +1160,6 @@ pub(crate) fn answer(
         LocalRequest::ReadSystem1 { .. } | LocalRequest::EditSystem1 { .. }
     ) {
         return crate::system1::settings(home, data, &request);
-    }
-    if matches!(
-        request,
-        LocalRequest::DeviceConfig { .. }
-            | LocalRequest::SetDeviceSetting { .. }
-            | LocalRequest::DeviceSignIn { .. }
-            | LocalRequest::ApplySetting { .. }
-            | LocalRequest::AppliedSettings
-            | LocalRequest::RunDeviceHeavy { .. }
-            | LocalRequest::HeavyStatus
-            | LocalRequest::StopHeavy
-            | LocalRequest::CleanupJobs { .. }
-    ) {
-        return device_request(home, data, request);
     }
     if matches!(
         request,
@@ -1792,95 +1849,5 @@ fn config_view(home: &Coordinator, node: &NodeKey) -> Result<Value, String> {
         });
     Ok(
         json!({"target":node,"settings":resolved,"policy_limit":{"Cap":2},"revision":config,"last_contact_ms":last,"sign_in":sign_in}),
-    )
-}
-
-fn device_request(home: &mut Coordinator, data: &Path, request: LocalRequest) -> LocalReply {
-    orbist_trace::skip!("Device mutations are traced at commit without values");
-    let done = match request {
-        LocalRequest::DeviceConfig { device } => {
-            return output(target(home, device).and_then(|node| config_view(home, &node)));
-        }
-        LocalRequest::SetDeviceSetting {
-            device,
-            key,
-            value,
-            base_revision,
-        } => {
-            return output(target(home, device).and_then(|node| {
-                let config = home.edit_device(&node, key, value, base_revision)?;
-                if node == home.identity().node_key {
-                    let result = desktop::install_revision(data, config.desired, &config.values);
-                    home.settle_local_settings(config.desired, result.clone().err())
-                        .map_err(text)?;
-                    result?;
-                }
-                config_view(home, &node)
-            }));
-        }
-        LocalRequest::DeviceSignIn { device } => {
-            return output(target(home, Some(device)).and_then(|node| {
-                if !home
-                    .status(&node, orbist_protocol::Timestamp(crate::view::millis()))
-                    .is_some_and(|s| s.liveness == orbist_fleet::Liveness::Online)
-                {
-                    return Err("Offline".into());
-                }
-                if home.control(&node).map_err(text)?.is_some_and(|c| {
-                    matches!(
-                        c.state,
-                        orbist_fleet::ControlState::Waiting | orbist_fleet::ControlState::Sent
-                    )
-                }) {
-                    return Err("Device busy".into());
-                }
-                home.order_control(&node, DeviceControl::SignInCodex)
-                    .map_err(text)?;
-                config_view(home, &node)
-            }));
-        }
-        LocalRequest::ApplySetting {
-            name,
-            revision,
-            value,
-        } => {
-            return output(
-                desktop::apply_device_setting(data, &name, revision, &value)
-                    .and_then(|receipt| serde_json::to_value(receipt).map_err(text)),
-            );
-        }
-        LocalRequest::AppliedSettings => {
-            return output(
-                desktop::applied_device_settings(data)
-                    .and_then(|receipts| serde_json::to_value(receipts).map_err(text)),
-            );
-        }
-        LocalRequest::RunDeviceHeavy { task, command } => {
-            return output(
-                desktop::run_heavy_command(home, data, &task, &command).map(|report| {
-                    json!({
-                        "started": report.ran.is_some(),
-                        "succeeded": report.ran.as_ref().is_some_and(|ran| ran.succeeded),
-                        "output": report.ran.map(|ran| ran.output),
-                        "cpu_percent": report.load.cpu_percent,
-                        "free_mib": report.load.ram_mib,
-                        "hook_failure": report.hook_failure,
-                    })
-                }),
-            );
-        }
-        LocalRequest::HeavyStatus => return LocalReply::Output(desktop::heavy_status()),
-        LocalRequest::StopHeavy => desktop::stop_heavy_job(),
-        LocalRequest::CleanupJobs { scope } => {
-            return output(desktop::cleanup_task_jobs(data, &scope).map(|cleanup| {
-                json!({ "terminated": cleanup.terminated, "unresolved": cleanup.unresolved })
-            }));
-        }
-
-        _ => Err("Unsupported device request".into()),
-    };
-    done.map_or_else(
-        |reason| LocalReply::Refused { reason },
-        |()| LocalReply::Done,
     )
 }

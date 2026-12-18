@@ -1217,7 +1217,14 @@ fn heavy(
     };
     let mut rows = vec![fact(tr!("Heavy gate"), &state)];
     if let Some((command, seconds)) = &gate.running {
-        rows.push(fact(tr!("Running"), &format!("{command} · {seconds}s")));
+        rows.push(fact(
+            tr!("Running"),
+            &tr!(
+                "{command} · {seconds}s",
+                command = command,
+                seconds = seconds
+            ),
+        ));
     }
     if let Some(last) = &gate.last {
         rows.push(fact(tr!("Last heavy job"), last));
@@ -1247,6 +1254,23 @@ fn heavy(
     divided(rows).into_any_element()
 }
 
+fn heavy_section(
+    shell: &Shell,
+    window: &mut Window,
+    cx: &mut Context<Shell>,
+) -> Option<AnyElement> {
+    orbist_trace::skip!("Render only; the service records heavy requests");
+    let gate = shell.sources().heavy_gate()?;
+    let input = window.use_keyed_state(SharedString::from("heavy-command"), cx, |window, cx| {
+        gpui_component::input::InputState::new(window, cx).placeholder(tr!("Heavy command"))
+    });
+    Some(section(
+        &tr!("Heavy jobs on {computer}", computer = gate.computer),
+        heavy(&gate, &input, cx),
+    ))
+}
+
+#[allow(clippy::too_many_lines)]
 pub fn view(
     shell: &Shell,
     state: &PageState,
@@ -1257,7 +1281,37 @@ pub fn view(
     let board = shell.sources().devices();
     shell.desktop_request.set(board.requests.first().cloned());
     let mut body = Vec::new();
-    add_requests(&board, &mut body, cx);
+    if !board.requests.is_empty() {
+        let rows = board.requests.iter().enumerate().map(|(index, request)| {
+            let title = tr!(
+                "Desktop requesting {role} access",
+                role = format!("{:?}", request.role)
+            );
+            let action = |label: &str, key: &str, allow, cx: &mut Context<Shell>| {
+                outline(
+                    format!("{label} {}", request.fingerprint),
+                    label.to_owned(),
+                    Intent::DecideDesktop(request.clone(), allow),
+                    cx,
+                )
+                .gap(px(8.0))
+                .when(index == 0, |button| button.child(keycap(keycap_for(key))))
+            };
+            row(format!("{title} · {}", request.fingerprint))
+                .child(
+                    div()
+                        .flex_1()
+                        .child(title)
+                        .child(mono(request.fingerprint.clone(), 12.0).text_color(theme::muted())),
+                )
+                .child(action(tr!("Allow"), ALLOW_DESKTOP_KEY, true, cx))
+                .child(
+                    action(tr!("Refuse"), REFUSE_DESKTOP_KEY, false, cx).text_color(theme::lava()),
+                )
+                .into_any_element()
+        });
+        body.push(section(tr!("Desktops asking to connect"), divided(rows)));
+    }
     body.extend(banners(&board, cx));
     body.push(super::cloud::summary(shell, cx));
     body.push(section(
@@ -1311,67 +1365,11 @@ pub fn view(
         tr!("How much work this computer takes"),
         workload(&board, cx),
     ));
-    if let Some(gate) = shell.sources().heavy_gate() {
-        let input =
-            window.use_keyed_state(SharedString::from("heavy-command"), cx, |window, cx| {
-                gpui_component::input::InputState::new(window, cx).placeholder(tr!("Heavy command"))
-            });
-        body.push(section(
-            &tr!("Heavy jobs on {computer}", computer = gate.computer),
-            heavy(&gate, &input, cx),
-        ));
-    }
+    body.extend(heavy_section(shell, window, cx));
     for machine in &board.policies {
         body.push(limits(machine, window, cx));
     }
     body.push(section(tr!("Settings in effect"), in_effect(&board)));
-    add_configurations(&board, &mut body, cx);
-    (
-        Head::new(
-            tr!("Devices"),
-            tr!("Where your first mates live and which devices reach them."),
-        ),
-        body,
-    )
-}
-
-fn add_requests(board: &DeviceBoard, body: &mut Vec<AnyElement>, cx: &mut Context<Shell>) {
-    orbist_trace::skip!("Render desktop access requests");
-    if !board.requests.is_empty() {
-        let rows = board.requests.iter().enumerate().map(|(index, request)| {
-            let title = tr!(
-                "Desktop requesting {role} access",
-                role = format!("{:?}", request.role)
-            );
-            let action = |label: &str, key: &str, allow, cx: &mut Context<Shell>| {
-                outline(
-                    format!("{label} {}", request.fingerprint),
-                    label.to_owned(),
-                    Intent::DecideDesktop(request.clone(), allow),
-                    cx,
-                )
-                .gap(px(8.0))
-                .when(index == 0, |button| button.child(keycap(keycap_for(key))))
-            };
-            row(format!("{title} · {}", request.fingerprint))
-                .child(
-                    div()
-                        .flex_1()
-                        .child(title)
-                        .child(mono(request.fingerprint.clone(), 12.0).text_color(theme::muted())),
-                )
-                .child(action(tr!("Allow"), ALLOW_DESKTOP_KEY, true, cx))
-                .child(
-                    action(tr!("Refuse"), REFUSE_DESKTOP_KEY, false, cx).text_color(theme::lava()),
-                )
-                .into_any_element()
-        });
-        body.push(section(tr!("Desktops asking to connect"), divided(rows)));
-    }
-}
-
-fn add_configurations(board: &DeviceBoard, body: &mut Vec<AnyElement>, cx: &mut Context<Shell>) {
-    orbist_trace::skip!("Render machine revisions and conflict controls");
     for config in &board.configurations {
         let mut rows = vec![
             row(format!("standalone-homes-{}", config.node.0))
@@ -1441,6 +1439,13 @@ fn add_configurations(board: &DeviceBoard, body: &mut Vec<AnyElement>, cx: &mut 
             divided(rows),
         ));
     }
+    (
+        Head::new(
+            tr!("Devices"),
+            tr!("Where your first mates live and which devices reach them."),
+        ),
+        body,
+    )
 }
 
 #[cfg(test)]

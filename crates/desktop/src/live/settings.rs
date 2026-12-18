@@ -743,6 +743,16 @@ fn device(name: String, role: String, status: &str) -> Device {
     }
 }
 
+fn move_percent(moving: &orbist_protocol::fleet::HomeMoveView) -> (String, u8) {
+    orbist_trace::skip!("Projects home move progress for the Devices board");
+    let percent = if moving.status == "completed" {
+        100
+    } else {
+        u8::try_from((u16::from(moving.step) * 100) / 6).unwrap_or(0)
+    };
+    (moving.target.clone(), percent)
+}
+
 fn live_configuration(fleet: &orbist_protocol::fleet::View, home: &Home) -> Configuration {
     orbist_trace::skip!("Projects live machine configuration view into desktop rows");
     let Some(machine) = fleet.configurations.first() else {
@@ -872,16 +882,6 @@ fn election_status(
     } else {
         (None, None)
     }
-}
-
-fn move_percent(moving: &orbist_protocol::fleet::HomeMoveView) -> (String, u8) {
-    orbist_trace::skip!("Projects home move progress for the Devices board");
-    let percent = if moving.status == "completed" {
-        100
-    } else {
-        u8::try_from((u16::from(moving.step) * 100) / 6).unwrap_or(0)
-    };
-    (moving.target.clone(), percent)
 }
 
 fn takeover_mates(computer: &str, standby: &Standby) -> Vec<Mate> {
@@ -1150,48 +1150,6 @@ impl Home {
     }
 }
 
-thread_local! {
-    static HEAVY_NOTICE: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
-}
-
-const HEAVY_TASK: &str = "devices-heavy";
-
-impl Home {
-    fn heavy_outcome(&self, command: &str) -> String {
-        orbist_trace::skip!("The service records the heavy request");
-        let task = HEAVY_TASK.to_owned();
-        let allow = LocalRequest::AllowCommands {
-            task: task.clone(),
-            limit: 1000,
-        };
-        match self.link.request(allow) {
-            Ok(LocalReply::Done) => {}
-            Ok(LocalReply::Refused { reason }) | Err(reason) => return reason,
-            Ok(_) => return tr!("The heavy job could not be allowed").to_owned(),
-        }
-        let run = LocalRequest::RunDeviceHeavy {
-            task,
-            command: command.to_owned(),
-        };
-        match self.link.request(run) {
-            Ok(LocalReply::Output(report)) => {
-                if let Some(failure) = report["hook_failure"].as_str() {
-                    tr!("A pre hook held the job: {failure}", failure = failure)
-                } else if report["succeeded"] == true {
-                    tr!("Started").to_owned()
-                } else {
-                    report["output"]
-                        .as_str()
-                        .unwrap_or(tr!("Not started"))
-                        .to_owned()
-                }
-            }
-            Ok(LocalReply::Refused { reason }) | Err(reason) => reason,
-            Ok(_) => tr!("The heavy job did not start").to_owned(),
-        }
-    }
-}
-
 fn workload(preset: Preset) -> Workload {
     orbist_trace::skip!("Pure mapping to desktop workload labels");
     match preset {
@@ -1281,6 +1239,38 @@ impl Home {
     }
 }
 
+thread_local! {
+    static HEAVY_NOTICE: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+const HEAVY_TASK: &str = "devices-heavy";
+
+impl Home {
+    fn heavy_outcome(&self, command: &str) -> String {
+        orbist_trace::skip!("The service records the heavy request");
+        let start = LocalRequest::StartHeavy {
+            task: HEAVY_TASK.to_owned(),
+            command: command.to_owned(),
+        };
+        match self.link.request(start) {
+            Ok(LocalReply::Output(report)) => {
+                if let Some(failure) = report["hook_failure"].as_str() {
+                    tr!("A pre hook held the job: {failure}", failure = failure)
+                } else if report["ran"]["succeeded"] == true {
+                    tr!("Started").to_owned()
+                } else {
+                    report["ran"]["output"]
+                        .as_str()
+                        .unwrap_or_else(|| tr!("Not started"))
+                        .to_owned()
+                }
+            }
+            Ok(LocalReply::Refused { reason }) | Err(reason) => reason,
+            Ok(_) => tr!("The heavy job did not start").to_owned(),
+        }
+    }
+}
+
 impl DeviceSource for Home {
     fn heavy_gate(&self) -> Option<HeavyGate> {
         orbist_trace::skip!("Frequent poll of local load; the service records requests");
@@ -1290,11 +1280,7 @@ impl DeviceSource for Home {
         let LocalReply::Output(status) = self.link.request(LocalRequest::HeavyStatus).ok()? else {
             return None;
         };
-        let load = tr!(
-            "{cpu}% CPU, {free} MiB free",
-            cpu = status["cpu_percent"],
-            free = status["free_mib"]
-        );
+        let load = tr!("{load}% CPU", load = status["cpu_percent"]);
         let last = status["last"].as_object().map(|last| {
             let how = if last["stopped"] == true {
                 tr!("Stopped")
@@ -2947,25 +2933,6 @@ impl SecretSource for Home {
             .export()
             .map(|p| p.display().to_string())
             .map_err(|e| e.to_string())
-    }
-    fn stop_leftover_jobs(&self) -> Result<String, String> {
-        orbist_trace::skip!("The service records the cleanup");
-        if self.link.mirror().remote {
-            return Err(tr!("Use the host computer").into());
-        }
-        let scope = desktop::JOB_SCOPE.to_owned();
-        match self.link.request(LocalRequest::CleanupJobs { scope })? {
-            LocalReply::Output(report) => {
-                let count = |key: &str| report[key].as_array().map_or(0, Vec::len);
-                Ok(tr!(
-                    "{stopped} stopped, {unresolved} could not be resolved",
-                    stopped = count("terminated"),
-                    unresolved = count("unresolved")
-                ))
-            }
-            LocalReply::Refused { reason } => Err(reason),
-            _ => Err(tr!("Cleanup failed").into()),
-        }
     }
     fn check_secret(&self, name: &str) -> Result<(), String> {
         orbist_trace::skip!("The service records the child check");

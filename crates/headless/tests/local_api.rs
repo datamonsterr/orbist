@@ -508,70 +508,40 @@ fn bounded_task_commands_stop_on_runaway_limit_and_withdrawal() {
 }
 
 #[test]
-fn heavy_commands_settings_and_job_cleanup_use_production_services() {
-    orbist_trace::skip!("Exercise the service in a temporary folder");
+fn heavy_start_gate_status_and_settings_use_production_services() {
     let dir = scratch("heavy-wiring");
     let bin = agent(&dir, FINISHES);
     let state = dir.join("home");
     let (home, _) = coordinator(&state, &bin, &[]);
     let mut client = Client::connect(&state);
-
-    let LocalReply::Accepted { task } = client.call(&LocalRequest::Submit(Command::Ask {
-        request: RequestId("heavy-task".into()),
-        target: NavigationTarget::Global,
-        capture: Capture::Typed("run checks".into()),
-    })) else {
-        panic!("expected accepted task");
+    let config = |pre: Option<&str>| LocalRequest::SetHeavyConfig {
+        allowlist: vec!["echo heavy".into()],
+        pre_hook: pre.map(str::to_owned),
+        post_hook: None,
     };
-    client.until(|v| {
-        v.runs
-            .iter()
-            .any(|r| r.task == task && r.status == CrewStatus::Landed)
-    });
+    let start = |command: &str| LocalRequest::StartHeavy {
+        task: "heavy-task".into(),
+        command: command.into(),
+    };
 
     assert_eq!(
-        client.call(&LocalRequest::AllowCommands {
-            task: task.clone(),
-            limit: 2,
-        }),
+        client.call(&config(Some("echo vetoed by hook; exit 1"))),
         LocalReply::Done
     );
-    assert_eq!(
-        client.call(&LocalRequest::SetHeavyConfig {
-            allowlist: vec!["echo heavy".into()],
-            pre_hook: None,
-            post_hook: None,
-        }),
-        LocalReply::Done
-    );
-    let hooks = state.join("hooks");
-    fs::create_dir_all(&hooks).unwrap();
-    let pre = hooks.join("pre");
-    fs::write(&pre, "#!/bin/sh\necho vetoed by hook\nexit 1\n").unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&pre, fs::Permissions::from_mode(0o755)).unwrap();
-    }
-    match client.call(&LocalRequest::RunDeviceHeavy {
-        task: task.clone(),
-        command: "echo heavy".into(),
-    }) {
+    match client.call(&start("echo heavy")) {
         LocalReply::Output(report) => {
-            assert_eq!(report["started"], false, "{report}");
+            assert!(report["ran"].is_null(), "{report}");
             assert!(report["hook_failure"].as_str().unwrap().contains("vetoed"));
         }
-        LocalReply::Refused { reason } => assert!(reason.contains("machine is"), "{reason}"),
+        LocalReply::Refused { reason } => assert!(reason.contains("machine is busy"), "{reason}"),
         other => panic!("unexpected {other:?}"),
     }
-    fs::remove_file(&pre).unwrap();
-    match client.call(&LocalRequest::RunDeviceHeavy {
-        task,
-        command: "echo heavy".into(),
-    }) {
+    assert_eq!(client.call(&config(None)), LocalReply::Done);
+    let outside = client.call(&start("echo elsewhere"));
+    assert!(matches!(outside, LocalReply::Refused { .. }), "{outside:?}");
+    match client.call(&start("echo heavy")) {
         LocalReply::Output(report) => {
-            assert_eq!(report["started"], true, "{report}");
-            assert!(report["output"].as_str().unwrap().contains("background"));
+            assert_eq!(report["ran"]["succeeded"], true, "{report}");
             let mut finished = None;
             for _ in 0..100 {
                 let LocalReply::Output(status) = client.call(&LocalRequest::HeavyStatus) else {
@@ -587,7 +557,7 @@ fn heavy_commands_settings_and_job_cleanup_use_production_services() {
             assert_eq!(finished["succeeded"], true, "{finished}");
             assert!(finished["output"].as_str().unwrap().contains("heavy"));
         }
-        LocalReply::Refused { reason } => assert!(reason.contains("machine is"), "{reason}"),
+        LocalReply::Refused { reason } => assert!(reason.contains("machine is busy"), "{reason}"),
         other => panic!("unexpected {other:?}"),
     }
     assert!(matches!(
@@ -595,12 +565,6 @@ fn heavy_commands_settings_and_job_cleanup_use_production_services() {
         LocalReply::Refused { .. }
     ));
 
-    verify_installation(&mut client, &state);
-    drop((client, home));
-}
-
-fn verify_installation(client: &mut Client, state: &std::path::Path) {
-    orbist_trace::skip!("Check installation receipts and scoped cleanup");
     let LocalReply::Output(receipt) = client.call(&LocalRequest::ApplySetting {
         name: "theme".into(),
         revision: 1,
@@ -623,14 +587,7 @@ fn verify_installation(client: &mut Client, state: &std::path::Path) {
         panic!("expected receipts");
     };
     assert_eq!(listed.as_array().unwrap().len(), 1, "{listed}");
-
-    let LocalReply::Output(cleanup) = client.call(&LocalRequest::CleanupJobs {
-        scope: "commands".into(),
-    }) else {
-        panic!("expected a cleanup report");
-    };
-    assert_eq!(cleanup["terminated"], serde_json::json!([]), "{cleanup}");
-    assert_eq!(cleanup["unresolved"], serde_json::json!([]), "{cleanup}");
+    drop((client, home));
 }
 
 #[test]

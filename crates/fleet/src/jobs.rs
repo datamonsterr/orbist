@@ -40,14 +40,6 @@ pub fn register_job(journal: &mut impl Durable, job: &Job) -> Result<(), Replica
     journal.record(&[put(Scope::Engine, &key(job), job, 0)?])
 }
 
-pub fn forget_job(journal: &mut impl Durable, job: &Job) -> Result<(), ReplicaError> {
-    orbist_trace::skip!("Bookkeeping; the caller records the command outcome");
-    journal.record(&[Change::Delete {
-        scope: Scope::Engine,
-        key: key(job),
-    }])
-}
-
 pub fn cleanup_jobs(
     journal: &mut impl Durable,
     processes: &mut impl Processes,

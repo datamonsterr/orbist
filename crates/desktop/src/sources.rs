@@ -711,7 +711,6 @@ pub trait SecretSource {
     fn check_keyring(&self);
     fn delete_history(&self);
     fn export_history(&self) -> Result<String, String>;
-    fn stop_leftover_jobs(&self) -> Result<String, String>;
     fn check_secret(&self, name: &str) -> Result<(), String>;
     fn pi_key(&self, _provider: &str, _key: String) -> Result<(), String> {
         orbist_trace::skip!("Fixture sources have no vault");

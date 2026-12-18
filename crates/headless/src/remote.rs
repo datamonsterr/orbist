@@ -536,10 +536,9 @@ fn allowed_workspace_request(role: Role, request: &LocalRequest) -> bool {
         | LocalRequest::ApplySetting { .. }
         | LocalRequest::DeviceSignIn { .. }
         | LocalRequest::AppliedSettings
-        | LocalRequest::RunDeviceHeavy { .. }
+        | LocalRequest::StartHeavy { .. }
         | LocalRequest::HeavyStatus
         | LocalRequest::StopHeavy
-        | LocalRequest::CleanupJobs { .. }
         | LocalRequest::PinTask { .. }
         | LocalRequest::CloseTask { .. }
         | LocalRequest::RetainTasks { .. }
@@ -3529,13 +3528,12 @@ fn remote_roles_cannot_use_local_task_controls_or_read_lessons_and_command_recor
             value: orbist_protocol::control::SettingValue::On,
             base_revision: 0,
         },
-        LocalRequest::RunDeviceHeavy {
+        LocalRequest::StartHeavy {
             task: "1".into(),
             command: "pwd".into(),
         },
         LocalRequest::HeavyStatus,
         LocalRequest::StopHeavy,
-        LocalRequest::CleanupJobs { scope: "1".into() },
         LocalRequest::PinTask { task: "1".into() },
         LocalRequest::CloseTask {
             task: "1".into(),

@@ -20,9 +20,40 @@ pub(crate) struct Pending {
     started: Instant,
 }
 
+macro_rules! quiet_reads {
+    () => {
+        Request::CloudStatus(..)
+            | Request::SyncConflicts(..)
+            | Request::DeviceHealth(..)
+            | Request::DeviceHistory(..)
+            | Request::ReadPermissions
+            | Request::ReadSystem1 { .. }
+            | Request::View
+            | Request::Status
+            | Request::Watch
+            | Request::Records { .. }
+            | Request::PreviewRetain { .. }
+            | Request::ServiceReport
+            | Request::Tools { .. }
+            | Request::RecallLessons { .. }
+            | Request::CommandRecord { .. }
+            | Request::ListKnowledge
+            | Request::AppliedSettings
+            | Request::HeavyStatus
+            | Request::DiscoverDevices
+            | Request::MachineConfiguration { .. }
+    };
+}
+
 macro_rules! operation_only {
     () => {
         Request::Fleet(..)
+            | Request::DeviceConfig { .. }
+            | Request::SetDeviceSetting { .. }
+            | Request::DeviceSignIn { .. }
+            | Request::ApplySetting { .. }
+            | Request::StartHeavy { .. }
+            | Request::StopHeavy
             | Request::PlanCloud(..)
             | Request::ApplyCloud(..)
             | Request::ResumeMove(..)
@@ -143,13 +174,6 @@ macro_rules! operation_only {
             | Request::AllowCommands { .. }
             | Request::WithdrawCommands { .. }
             | Request::RunCommand { .. }
-            | Request::DeviceConfig { .. }
-            | Request::SetDeviceSetting { .. }
-            | Request::DeviceSignIn { .. }
-            | Request::ApplySetting { .. }
-            | Request::RunDeviceHeavy { .. }
-            | Request::StopHeavy
-            | Request::CleanupJobs { .. }
             | Request::PinTask { .. }
             | Request::CloseTask { .. }
             | Request::RetainTasks { .. }
@@ -235,26 +259,7 @@ pub(crate) fn begin(caller: &Caller, mut request: &Request) -> Option<Pending> {
                 orbist_trace::skip!("Unsent drafts stay private");
                 return None;
             }
-            Request::CloudStatus(..)
-            | Request::SyncConflicts(..)
-            | Request::DeviceHealth(..)
-            | Request::DeviceHistory(..)
-            | Request::ReadPermissions
-            | Request::ReadSystem1 { .. }
-            | Request::View
-            | Request::Status
-            | Request::Watch
-            | Request::Records { .. }
-            | Request::PreviewRetain { .. }
-            | Request::ServiceReport
-            | Request::Tools { .. }
-            | Request::RecallLessons { .. }
-            | Request::CommandRecord { .. }
-            | Request::AppliedSettings
-            | Request::HeavyStatus
-            | Request::ListKnowledge
-            | Request::DiscoverDevices
-            | Request::MachineConfiguration { .. } => {
+            quiet_reads!() => {
                 orbist_trace::skip!("Repeated read-only queries and watches");
                 return None;
             }
@@ -410,6 +415,10 @@ mod tests {
             }),
             Request::View,
             Request::Watch,
+            Request::ReadPermissions,
+            Request::ListKnowledge,
+            Request::AppliedSettings,
+            Request::HeavyStatus,
             Request::DeviceHealth(orbist_protocol::cloud::Id::default()),
             Request::CloudStatus(orbist_protocol::cloud::Id::default()),
         ] {

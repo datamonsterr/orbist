@@ -3868,6 +3868,9 @@ fn remote_roles_cannot_refresh_quota_or_access_local_routing() {
         LocalRequest::SetRoutingMode {
             mode: "Active".into(),
         },
+        LocalRequest::ForgetDesktop {
+            fingerprint: "desk".into(),
+        },
         LocalRequest::ChangeAccount {
             identity: "account".into(),
             change: orbist_protocol::AccountAction::Reserve(true),

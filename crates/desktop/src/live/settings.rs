@@ -1513,9 +1513,11 @@ impl DeviceSource for Home {
     fn end_connection(&self, address: &str) {
         orbist_trace::skip!("Forwards connection revocation to the local service");
         report(
-            self.send(&LocalRequest::ForgetDesktop {
-                fingerprint: address.to_owned(),
-            }),
+            self.link
+                .request(LocalRequest::ForgetDesktop {
+                    fingerprint: address.to_owned(),
+                })
+                .map(drop),
             "end the connection",
         );
     }

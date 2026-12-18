@@ -176,7 +176,9 @@ impl Runtime {
         }
         if let Err(reason) = self.resume(home, &mut view, id, false) {
             self.moving = None;
-            let Ok(saved) = self.read(home) else { return };
+            let Ok(saved) = self.read_state(home) else {
+                return;
+            };
             view = saved;
             if let Some(status) = &mut view.migration {
                 status.paused = Some(reason.to_owned());

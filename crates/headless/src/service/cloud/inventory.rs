@@ -36,10 +36,11 @@ fn memory(home: &Coordinator) -> Result<InventoryMemory> {
 
 impl Runtime {
     pub(crate) fn poll_inventory(&mut self, home: &mut Coordinator, data: &Path) -> Result<()> {
+        orbist_trace::skip!("Inventory polling can reveal private machine details");
         if self.inventory.is_none() {
             return Ok(());
         }
-        let mut view = self.read(home)?;
+        let mut view = self.read_state(home)?;
         if view.inventory.mode != ScanMode::Continuous {
             return Ok(());
         }

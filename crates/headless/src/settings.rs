@@ -1036,7 +1036,8 @@ pub(crate) fn answer(
     }
     if matches!(
         request,
-        LocalRequest::ExpireSession { .. }
+        LocalRequest::MachinePolicy { .. }
+            | LocalRequest::ExpireSession { .. }
             | LocalRequest::TeachLesson { .. }
             | LocalRequest::RecallLessons { .. }
             | LocalRequest::SaveRunbook { .. }

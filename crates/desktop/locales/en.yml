@@ -1699,7 +1699,7 @@ _version: 1
 "{a0}: Switch": "{a0}: Switch"
 "{a0}: Undo": "{a0}: Undo"
 "{kind}: {subject} ({evidence})": "{kind}: {subject} ({evidence})"
-"{repository}: Remove": "{repository}: Remove"
+"{repository}: Remove repository": "{repository}: Remove repository"
 "{repository}: Select": "{repository}: Select"
 "{subject}: All projects": "{subject}: All projects"
 "{subject}: Dismiss": "{subject}: Dismiss"

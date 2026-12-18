@@ -43,7 +43,10 @@ pub(super) fn stage(home: &mut Coordinator, task: &str) -> Result<(), ReplicaErr
     else {
         return Ok(());
     };
-    let Some(project) = desktop::projects(home)?.into_iter().find(|p| p.id == id) else {
+    let Some(project) = desktop::all_projects(home)?
+        .into_iter()
+        .find(|p| p.id == id)
+    else {
         return Ok(());
     };
     let (Some(head), Some(base)) = (
@@ -102,6 +105,7 @@ pub(super) fn answer(
 
 struct Job {
     folder: PathBuf,
+    spec: PathBuf,
     copy: PathBuf,
     data: PathBuf,
     programs: Programs,
@@ -226,7 +230,7 @@ impl Queue {
             {
                 continue;
             }
-            let Some(project) = desktop::projects(home)?
+            let Some(project) = desktop::all_projects(home)?
                 .into_iter()
                 .find(|p| p.id == r.project)
             else {
@@ -263,8 +267,10 @@ impl Queue {
                 }
                 r.login = login;
             }
+            let spec = work::project_layout(home, r.project, &project.folder)?.spec;
             let job = Job {
                 folder: project.folder,
+                spec,
                 copy: run.directory,
                 data: data.to_owned(),
                 programs: programs.clone(),

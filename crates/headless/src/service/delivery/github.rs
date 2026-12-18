@@ -116,12 +116,21 @@ impl Job {
             })
     }
 
+    fn clean_besides_spec(&self) -> Option<bool> {
+        orbist_trace::skip!("Read-only checkout inspection before delivery.merge");
+        let spec = self.spec.strip_prefix(&self.folder).ok()?.to_str()?;
+        let exclude = format!(":(top,exclude,literal){spec}");
+        git(
+            &self.folder,
+            &["status", "--porcelain", "-uall", "--", ":/", &exclude],
+        )
+        .map(|status| status.is_empty())
+    }
+
     pub(super) fn merge(&self, r: &Release) -> Option<String> {
         orbist_trace::event!("delivery.merge","task":r.task.0);
         if r.mode == 1 {
-            if git(&self.folder, &["rev-parse", "HEAD"])? != r.base
-                || !git(&self.folder, &["status", "--porcelain"])?.is_empty()
-            {
+            if git(&self.folder, &["rev-parse", "HEAD"])? != r.base || !self.clean_besides_spec()? {
                 return None;
             }
             git(&self.folder, &["merge", "--ff-only", &r.head])?;

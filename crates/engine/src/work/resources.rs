@@ -30,7 +30,7 @@ pub fn skill_bank(
     let scope = match target {
         NavigationTarget::Global => Scope::Computer { machine },
         NavigationTarget::Project(id) => {
-            if let Some(project) = crate::desktop::projects(home)?
+            if let Some(project) = crate::desktop::all_projects(home)?
                 .into_iter()
                 .find(|p| p.id == id)
             {

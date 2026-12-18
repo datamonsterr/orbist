@@ -129,7 +129,7 @@ impl Setup<'_> {
             return Ok(execution::pi_launch(&provider, &root, Some(key)));
         }
         let ask_before_tools = match task.target {
-            NavigationTarget::Project(id) => projects::projects(home)
+            NavigationTarget::Project(id) => projects::all_projects(home)
                 .ok()
                 .and_then(|list| list.into_iter().find(|project| project.id == id))
                 .is_some_and(|project| project.settings.ask_before_tools),
@@ -763,7 +763,7 @@ pub fn prepare_runs(home: &mut Coordinator, setup: Setup<'_>) -> Result<Vec<Orde
         }
         if let Some(NavigationTarget::Project(id)) =
             task_of(home, &run.task)?.map(|task| task.target)
-            && let Some(project) = projects(home)?.into_iter().find(|p| p.id == id)
+            && let Some(project) = super::all_projects(home)?.into_iter().find(|p| p.id == id)
             && project.at_limit(home)?
         {
             refuse(

@@ -526,7 +526,7 @@ fn repository_rows(
                 cx,
             ))
             .child(outline(
-                tr!("{repository}: Remove", repository = repository),
+                tr!("{repository}: Remove repository", repository = repository),
                 tr!("Remove"),
                 Intent::RemoveRepository(index, repo_index),
                 cx,

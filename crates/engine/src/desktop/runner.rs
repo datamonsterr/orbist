@@ -269,7 +269,7 @@ pub fn declaration_matches(home: &Coordinator, rule: &Rule) -> bool {
         return false;
     }
     let Some(id) = rule.project else { return true };
-    let Some(project) = super::projects(home)
+    let Some(project) = super::all_projects(home)
         .ok()
         .and_then(|items| items.into_iter().find(|p| p.id.0 == id))
     else {

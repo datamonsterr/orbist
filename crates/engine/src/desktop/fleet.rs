@@ -184,7 +184,7 @@ pub fn set_participation(
 
 fn project_folder(home: &Coordinator, id: ProjectId) -> Result<Option<PathBuf>, ReplicaError> {
     orbist_trace::skip!("Read-only project folder lookup");
-    Ok(projects(home)?
+    Ok(super::all_projects(home)?
         .into_iter()
         .find(|p| p.id == id)
         .map(|p| p.folder))
